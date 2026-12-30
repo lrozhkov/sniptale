@@ -17,6 +17,7 @@ import {
 import {
   decodeEditorRasterPixels,
   encodeEditorRasterPixels,
+  encodeRasterCoverage,
   encodeRasterFragment,
   RasterImageResourceLimitError,
 } from './image-state';
@@ -45,6 +46,7 @@ export class RasterComputeError extends Error {
 type Rgba = readonly [number, number, number, number];
 /** Dedicated-worker requests contain admitted immutable source snapshots. */
 export type RasterComputeCommand =
+  | { kind: 'encode-mask'; width: number; height: number; coverage: Uint8Array }
   | { kind: 'decode'; metadata: EditorRasterMetadata }
   | { kind: 'source-filters'; image: ImageData; stack: SourceImageFilterStack }
   | {
@@ -72,13 +74,20 @@ export type RasterComputeCommand =
       pixelResult?: true;
       color: Rgba;
     }
-  | { kind: 'fragment'; pixels: RasterPixelData; selection: SelectionMask; bounds: PixelBounds };
+  | {
+      kind: 'fragment';
+      pixels: RasterPixelData;
+      selection: SelectionMask;
+      bounds: PixelBounds;
+      coverage?: Uint8Array;
+    };
 type RasterEncodedCandidate = { metadata: EditorRasterMetadata; visibleFullDataUrl: string };
 export type RasterComputeValue =
   | { kind: 'decoded' | 'edited'; pixels: RasterPixelData }
   | { kind: 'filtered-source'; pixels: Uint8ClampedArray }
   | { kind: 'encoded'; candidate: RasterEncodedCandidate }
   | { kind: 'region'; mask: Uint8Array }
+  | { kind: 'mask-png'; dataUrl: string }
   | { kind: 'fragment'; dataUrl: string };
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -177,6 +186,17 @@ function parseCommand(value: unknown): RasterComputeCommand {
       throw new RasterComputeError('invalid-command');
     return { kind: 'source-filters', image, stack };
   }
+  if (value['kind'] === 'encode-mask') {
+    const { width, height, coverage } = value;
+    if (
+      typeof width !== 'number' ||
+      typeof height !== 'number' ||
+      !(coverage instanceof Uint8Array) ||
+      coverage.length !== assertRasterSize({ width, height })
+    )
+      throw new RasterComputeError('invalid-command');
+    return { kind: 'encode-mask', width, height, coverage };
+  }
   if (value['kind'] === 'decode') return { kind: 'decode', metadata: metadata(value['metadata']) };
   if (value['kind'] === 'encode') {
     const before = pixels(value['before']),
@@ -194,13 +214,22 @@ function parseCommand(value: unknown): RasterComputeCommand {
   const source = pixels(value['pixels']),
     count = assertRasterSize(source),
     mask = selection(value['selection'], count);
-  if (value['kind'] === 'fragment')
+  if (value['kind'] === 'fragment') {
+    const crop = bounds(value['bounds'], source);
+    const coverage = value['coverage'];
+    if (
+      coverage !== undefined &&
+      (!(coverage instanceof Uint8Array) || coverage.length !== crop.width * crop.height)
+    )
+      throw new RasterComputeError('invalid-command');
     return {
       kind: 'fragment',
       pixels: source,
       selection: mask,
-      bounds: bounds(value['bounds'], source),
+      bounds: crop,
+      ...(coverage ? { coverage } : {}),
     };
+  }
   if (value['kind'] === 'region') {
     if (
       !record(value['seed']) ||
@@ -280,6 +309,11 @@ export async function executeRasterCompute(
         pixels: await renderSourceFiltersForEditor(command.image, command.stack),
       };
     }
+    case 'encode-mask':
+      return {
+        kind: 'mask-png',
+        dataUrl: await encodeRasterCoverage(command, command.coverage, signal),
+      };
     case 'decode':
       return { kind: 'decoded', pixels: await decodeEditorRasterPixels(command.metadata, signal) };
     case 'encode':
@@ -299,7 +333,8 @@ export async function executeRasterCompute(
           command.pixels,
           command.bounds,
           command.selection,
-          signal
+          signal,
+          command.coverage
         ),
       };
     case 'region':
@@ -371,6 +406,12 @@ function parseResult(value: unknown): RasterComputeValue {
         visibleFullDataUrl: value['candidate']['visibleFullDataUrl'],
       },
     };
+  if (
+    value['kind'] === 'mask-png' &&
+    isImageDataUrl(value['dataUrl']) &&
+    value['dataUrl'].startsWith('data:image/png;')
+  )
+    return { kind: 'mask-png', dataUrl: value['dataUrl'] };
   if (value['kind'] === 'region' && value['mask'] instanceof Uint8Array) {
     assertSelectionMask(value['mask'], value['mask'].length);
     return { kind: 'region', mask: value['mask'] };
@@ -385,6 +426,10 @@ function parseResult(value: unknown): RasterComputeValue {
 }
 function checkedResult(command: RasterComputeCommand, value: unknown): RasterComputeValue {
   const result = parseResult(value);
+  if (command.kind === 'encode-mask') {
+    if (result.kind === 'mask-png') return result;
+    throw new RasterComputeError('compute-failed');
+  }
   if (command.kind === 'source-filters') {
     if (result.kind === 'filtered-source' && result.pixels.length === command.image.data.length)
       return result;

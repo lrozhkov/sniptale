@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { createReviewCommandFixture } from './editor-fixture.test-support';
+import { clipboardActions } from './keyboard-context';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import * as packets from './insert-frame-step';
 import { useReviewEditorShortcuts } from './use-review-shortcuts';
 
-it('navigates from the live clock without a periodic editor render', () => {
+it('steps from the live clock, chains taps, and rejects stale packet reads', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   host.dataset['ui'] = 'gallery.videoReview.dialog';
@@ -14,10 +16,20 @@ it('navigates from the live clock without a periodic editor render', () => {
   host.focus();
   const root = createRoot(host);
   const seek = vi.fn();
+  const seekResult = vi.fn();
+  const unavailable = vi.fn();
+  const pause = vi.fn();
   let clock = 2;
+  const commands = createReviewCommandFixture(() => ({ duration: 10, time: clock }), { pause });
+  const slow = Promise.withResolvers<number>();
+  const read = vi.fn(async (time: number, direction: -1 | 1) => time + direction / 10);
+  const open = vi.spyOn(packets, 'openInsertFrames').mockResolvedValue(read);
   function Harness() {
     useReviewEditorShortcuts({
-      commands: createReviewCommandFixture(() => ({ duration: 10, time: clock })),
+      commands,
+      seekResult,
+      unavailable,
+      frameRate: 10,
       time: clock,
       navigation: { start: 0, end: 10 },
       seek,
@@ -41,9 +53,32 @@ it('navigates from the live clock without a periodic editor render', () => {
   try {
     act(() => root.render(<Harness />));
     clock = 6;
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-    expect(seek).toHaveBeenCalledWith(6 + 1 / 30, false);
+    const tap = (key = 'ArrowRight') => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key }));
+    };
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => {
+      tap();
+      tap();
+      tap('ArrowLeft');
+    });
+    expect(pause).toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(seekResult).toHaveBeenCalledExactlyOnceWith(expect.closeTo(6.1, 6));
+    expect(seek).not.toHaveBeenCalled();
+    read.mockReturnValueOnce(slow.promise);
+    await act(async () => tap());
+    window.dispatchEvent(new Event('blur'));
+    await act(async () => slow.resolve(7));
+    expect(open.mock.calls[0]![1].aborted).toBe(true);
+    expect(seekResult).toHaveBeenCalledTimes(1);
+    open.mockRejectedValueOnce(new Error('missing-video'));
+    await act(async () => tap('ArrowLeft'));
+    expect(seekResult).toHaveBeenLastCalledWith(5.9);
+    expect(unavailable).toHaveBeenCalledOnce();
   } finally {
+    open.mockRestore();
     act(() => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
@@ -420,6 +455,10 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
   const toolOne = vi.fn();
   const toolTwo = vi.fn();
   const toolThree = vi.fn();
+  const copy = vi.fn(),
+    paste = vi.fn();
+  const commands = createReviewCommandFixture(() => ({ duration: 10, time: 2 }));
+  clipboardActions.set(commands, { canCopy: true, canPaste: true, copy, paste, menu: vi.fn() });
   const removeLegacy = vi.fn();
   const duplicate = vi.fn();
   const interval = vi.fn();
@@ -442,7 +481,7 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
     sequenceSelected?: boolean;
   }) {
     useReviewEditorShortcuts({
-      commands: createReviewCommandFixture(() => ({ duration: 10, time: 2 })),
+      commands,
       time: 2,
       navigation: { start: 0, end: 10 },
       seek: vi.fn(),
@@ -536,6 +575,17 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
     const inspectorButton = host.querySelector<HTMLButtonElement>('[data-inspector-btn]')!;
     const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
 
+    expect(send(plane, 'с', { code: 'KeyC', ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(send(plane, 'м', { code: 'KeyV', metaKey: true }).defaultPrevented).toBe(true);
+    expect(send(plane, 'v', { code: 'KeyV', ctrlKey: true, repeat: true }).defaultPrevented).toBe(
+      true
+    );
+    expect(send(textarea, 'v', { code: 'KeyV', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(
+      send(plane, 'v', { code: 'KeyV', ctrlKey: true, isComposing: true }).defaultPrevented
+    ).toBe(false);
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(paste).toHaveBeenCalledTimes(1);
     // Digits work only in timeline, keep disabled slot position, accept AZERTY Shift+digit and Numpad.
     expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(true);
     expect(send(plane, '1', { code: 'Numpad1' }).defaultPrevented).toBe(true);

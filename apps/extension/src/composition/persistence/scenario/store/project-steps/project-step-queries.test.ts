@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { blobToDataUrlMock, getScenarioAssetBlobMock, getScenarioProjectMock, readEntry } =
-  vi.hoisted(() => ({
-    blobToDataUrlMock: vi.fn(),
-    getScenarioAssetBlobMock: vi.fn(),
-    getScenarioProjectMock: vi.fn(),
-    readEntry: vi.fn(),
-  }));
+const {
+  blobToDataUrlMock,
+  getScenarioAssetBlobMock,
+  getScenarioProjectMock,
+  readEntry,
+  readAsset,
+} = vi.hoisted(() => ({
+  blobToDataUrlMock: vi.fn(),
+  getScenarioAssetBlobMock: vi.fn(),
+  getScenarioProjectMock: vi.fn(),
+  readEntry: vi.fn(),
+  readAsset: vi.fn(),
+}));
 
 vi.mock('../../../../../platform/media-utils/data-url', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../platform/media-utils/data-url')>()),
@@ -22,13 +28,18 @@ vi.mock('../../projects', async (importOriginal) => ({
 vi.mock('../project-records/assets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../project-records/assets')>()),
   getScenarioAssetBlob: getScenarioAssetBlobMock,
+  readCommittedScenarioAssetBlob: readAsset,
 }));
 
 import {
   createScenarioStoreProjectFixture,
   createCapturedGuideStepFixture,
 } from '../test.helpers.ts';
-import { listRecentScenarioSteps, readCommittedScenarioPreviewSteps } from './project-step-queries';
+import {
+  listRecentScenarioSteps,
+  readCommittedScenarioRecentSteps,
+  readCommittedScenarioPreviewSteps,
+} from './project-step-queries';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -39,6 +50,27 @@ beforeEach(() => {
 });
 
 describe('project step queries', () => {
+  it('reads recent steps from committed data without replaying publications', async () => {
+    await expect(readCommittedScenarioRecentSteps('missing')).resolves.toEqual([]);
+    expect(readAsset).not.toHaveBeenCalled();
+    const step = createCapturedGuideStepFixture('asset-1', 'Saved');
+    const project = { ...createScenarioStoreProjectFixture(), items: [step] };
+    readEntry.mockResolvedValue({ project, workspaceRevision: 7 });
+    readAsset.mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
+    expect(await readCommittedScenarioRecentSteps(project.id)).toEqual([
+      expect.objectContaining({
+        id: step.id,
+        title: 'Saved',
+        previewDataUrl: 'data:image/png;base64,preview',
+      }),
+    ]);
+    expect(readAsset).toHaveBeenCalledExactlyOnceWith('asset-1');
+    readEntry.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(readCommittedScenarioRecentSteps(project.id)).rejects.toThrow('unavailable');
+    expect(getScenarioProjectMock).not.toHaveBeenCalled();
+    expect(getScenarioAssetBlobMock).not.toHaveBeenCalled();
+  });
+
   it('uses captured image assets for recent steps and preserves document order in library previews', async () => {
     const first = createCapturedGuideStepFixture('asset-1', 'First');
     const second = createCapturedGuideStepFixture('asset-2', 'Second');

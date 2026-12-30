@@ -38,6 +38,9 @@ it('changes only handle fill during active capture, preserving its pixel footpri
   const normal = paint(false),
     active = paint(true);
   for (let i = 3; i < normal.length; i += 4) expect(active[i]).toBe(normal[i]);
+  const center = 4 * (20 * 40 + 20);
+  expect([...normal.slice(center, center + 4)]).toEqual([255, 255, 255, 255]);
+  expect([...active.slice(center, center + 4)]).toEqual([37, 99, 235, 255]);
   expect([...normal]).not.toEqual([...active]);
 });
 it('uses extension theme colors with a canonical fallback for unthemed surfaces', () => {

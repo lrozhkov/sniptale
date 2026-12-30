@@ -7,6 +7,7 @@ import {
   formatKeyboardCommandLines,
   KeyboardCommandNote,
   KeyboardCommandSection,
+  KeyboardShortcutKeys,
   KeyboardShortcutsDialog,
 } from './index';
 
@@ -36,6 +37,25 @@ describe('KeyboardShortcutsDialog', () => {
     vi.unstubAllGlobals();
   });
 
+  it('separates modifier symbols, alternatives and directional keys in the command column', () => {
+    const keys = '⌘⇧Z / Ctrl+Shift+Z / Shift + ← ↑ ↓ →';
+    act(() => root.render(<KeyboardShortcutKeys keys={keys} />));
+    expect(host.textContent).toBe(keys);
+    expect([...host.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual([
+      '⌘',
+      '⇧',
+      'Z',
+      'Ctrl',
+      'Shift',
+      'Z',
+      'Shift',
+      '←',
+      '↑',
+      '↓',
+      '→',
+    ]);
+  });
+
   it('formats commands, renders sections/notes, copies text, and closes on Escape', async () => {
     mocks.writeClipboard.mockResolvedValue(undefined);
     const onClose = vi.fn();
@@ -52,6 +72,7 @@ describe('KeyboardShortcutsDialog', () => {
           width="600px"
           gridClassName="grid gap-4"
           copyText={formatKeyboardCommandLines(commands)}
+          preferences={<button>Preferences</button>}
           closeLabel="Close"
           copyLabel="Copy"
           copiedLabel="Copied"
@@ -69,6 +90,9 @@ describe('KeyboardShortcutsDialog', () => {
     expect(dialog?.textContent).toContain('Shortcuts');
     expect(dialog?.textContent).toContain('General');
     expect(dialog?.textContent).toContain('Use arrows');
+    expect(dialog?.querySelector('.sniptale-modal-scroll')?.textContent).toContain('Preferences');
+    expect(dialog?.querySelector('footer')?.textContent).not.toContain('Preferences');
+    expect(dialog?.querySelectorAll('kbd')).toHaveLength(6);
 
     const copyButton = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) =>
       button.textContent?.includes('Copy')

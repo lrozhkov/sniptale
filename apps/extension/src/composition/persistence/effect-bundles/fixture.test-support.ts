@@ -80,12 +80,13 @@ export async function readValidAnimationSourceEntry() {
   if (!artifact.ok) throw Error(JSON.stringify(artifact.diagnostics));
   return createAnimationCatalogEntry(artifact, 123);
 }
-export function createValidGlPresetSourceEntry(name = 'Saved transition', version = '3.2.0') {
+export function createValidGlPresetSourceEntry(name = 'Saved transition', version?: string) {
+  const selection = createGlTransitionSelection('Fade')!;
   const source = JSON.stringify({
       format: 'sniptale-gl-preset',
       version: 1,
       name,
-      transition: { ...createGlTransitionSelection('Fade'), version },
+      transition: { ...selection, version: version ?? selection.version },
     }),
     sourceSha256 = createHash('sha256').update(source).digest('hex');
   const entry = parseGlPresetCatalogEntry({

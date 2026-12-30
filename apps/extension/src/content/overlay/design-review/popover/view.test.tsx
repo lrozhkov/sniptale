@@ -371,7 +371,9 @@ it('shows five compact action choices with only the selected label and colored i
   expect(choices[0]?.hasAttribute('title')).toBe(false);
   expect(choices[1]?.textContent).toBe('');
   expect(choices[1]?.getAttribute('title')).toBe('Исправить');
-  expect(choices[0]?.querySelector('svg')?.getAttribute('class')).toContain('text-[#8b5cf6]');
+  expect(choices[0]?.querySelector('svg')?.getAttribute('class')).toContain(
+    'text-[var(--sniptale-color-refine)]'
+  );
   expect(choices[1]?.querySelector('svg')?.getAttribute('class')).not.toContain(
     'text-[var(--sniptale-color-danger)]'
   );

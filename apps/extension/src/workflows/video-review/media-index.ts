@@ -1,3 +1,5 @@
+import { reviewContainerCodecs } from '../../features/video/review/output-codecs';
+import { probeReviewAv1 } from './av1-probe';
 import type { VideoExportDetailMode } from '../../features/video/project/types/export';
 import {
   getVideoExportConfigCandidates,
@@ -21,9 +23,11 @@ export interface ReviewRenderSettings {
   resolution?: VideoResolutionPreset;
   /** Missing quality preserves source packets when no other choice requires rendering. */
   quality?: VideoQuality;
+  /** Target for VBR only, resolved from the actual output timeline. */
+  videoBitrate?: number;
   detailEnhancement?: VideoExportDetailMode;
   frameRate: 0 | 24 | 30 | 60;
-  frameRateMode?: 'constant' | 'adaptive';
+  frameRateMode?: 'constant';
 }
 
 import type { ReviewMediaIndex } from './original-source';
@@ -39,27 +43,62 @@ export async function chooseReviewVideoCodec(
 
 export async function supportedReviewVideoCodecs(
   container: 'mp4' | 'webm',
-  dimensions: { width: number; height: number; bitrate?: number; fps?: number }
+  dimensions: {
+    width: number;
+    height: number;
+    bitrate?: number;
+    fps?: number;
+    av1Quality?: VideoQuality;
+    variableOnly?: boolean;
+    onlyCodec?: ReviewOutputCodec;
+  }
 ): Promise<ReviewOutputCodec[]> {
   if (typeof VideoEncoder === 'undefined') return [];
-  const candidates =
-    container === 'mp4' ? (['avc', 'hevc', 'vp9'] as const) : (['vp9', 'vp8'] as const);
   const supported: ReviewOutputCodec[] = [];
-  for (const codec of candidates) {
-    const base = resolveReviewVideoEncoderConfig(codec, dimensions);
-    for (const requested of getVideoExportConfigCandidates(base)) {
-      try {
-        const result = await VideoEncoder.isConfigSupported(requested);
-        if (supportsVideoExportConfig(requested, result)) {
-          supported.push(codec);
-          break;
-        }
-      } catch {
-        // A rejected rate-control mode must not hide the codec's supported fallback.
-      }
+  for (const codec of reviewContainerCodecs[container]) {
+    if (dimensions.onlyCodec && codec !== dimensions.onlyCodec) continue;
+    try {
+      if (!(await checkReviewEncoder(codec, dimensions))) continue;
+      supported.push(codec);
+    } catch {
+      // A refused level or a failed encoder must not hide another usable codec.
     }
   }
   return supported;
+}
+
+async function checkReviewEncoder(
+  codec: ReviewOutputCodec,
+  dimensions: Parameters<typeof supportedReviewVideoCodecs>[1]
+) {
+  // Indexing and packet-only work must not start a trial encoder.
+  const quality = dimensions.av1Quality;
+  if (codec === 'av1' && !quality) return false;
+  const base = resolveReviewVideoEncoderConfig(codec, dimensions);
+  if (!(await supportsEncoder(base, dimensions.variableOnly))) return false;
+  if (codec !== 'av1' || !quality) return true;
+  return probeReviewAv1({
+    codec: base.codec,
+    width: base.width,
+    height: base.height,
+    fps: base.framerate!,
+    quality,
+    bitrate: base.bitrate!,
+    ...(dimensions.variableOnly ? { variableOnly: true } : {}),
+  });
+}
+
+async function supportsEncoder(base: VideoEncoderConfig, variableOnly = false) {
+  for (const requested of getVideoExportConfigCandidates(base)) {
+    if (variableOnly && requested.bitrateMode !== 'variable') continue;
+    try {
+      if (supportsVideoExportConfig(requested, await VideoEncoder.isConfigSupported(requested)))
+        return true;
+    } catch {
+      // A rejected rate-control mode must not hide the codec's supported fallback.
+    }
+  }
+  return false;
 }
 
 /** Indexes actual independent packets; no decoded frames or retained packet payloads. */

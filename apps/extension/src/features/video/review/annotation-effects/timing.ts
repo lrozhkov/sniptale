@@ -1,10 +1,13 @@
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import {
   projectReviewVisualAnchor,
+  visualPhaseAt,
+  visualPhaseRateAt,
+  type ProjectedVisualClock,
   resolveReviewVisualAnchorTime,
   VISUAL_EDGE_TOLERANCE,
 } from '../visual-anchor';
-import type { ReviewTimeSegment } from '../time-segment';
+import { reviewSegmentResultTime, type ReviewTimeSegment } from '../time-segment';
 import {
   REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
@@ -172,13 +175,9 @@ export function resolveReviewAnnotationPhaseTiming(
 }
 
 /** A retained result interval carries its phase in the complete annotation, including fragment export. */
-interface ReviewAnnotationEffectSlice {
+interface ReviewAnnotationEffectSlice extends ProjectedVisualClock {
   sourceStart: number;
   sourceEnd: number;
-  start: number;
-  end: number;
-  offset: number;
-  rate?: number;
 }
 
 /** Projects a source interval without changing its authored anchor or restarting animation after cuts. */
@@ -219,8 +218,8 @@ export function projectReviewAnnotationEffect(
     const sourceStart = Math.max(annotation.start, segment.sourceStart);
     const sourceEnd = Math.min(annotation.end, segment.sourceEnd);
     if (sourceEnd <= sourceStart) continue;
-    const start = segment.resultStart + (sourceStart - segment.sourceStart) / segment.rate;
-    const end = segment.resultStart + (sourceEnd - segment.sourceStart) / segment.rate;
+    const start = reviewSegmentResultTime(segment, sourceStart);
+    const end = reviewSegmentResultTime(segment, sourceEnd);
     slices.push({ sourceStart, sourceEnd, start, end, offset: duration });
     duration += end - start;
   }
@@ -338,8 +337,8 @@ export function sampleReviewAnnotationEffect(
   const rates = phaseTiming ? validatePhaseTiming(phaseTiming, documentDuration) : null;
   const slice = activeReviewAnnotationSlice(projection, globalResultTime);
   if (!slice) return null;
-  const rate = slice.rate ?? 1;
-  const elapsed = Math.max(0, slice.offset + (globalResultTime - slice.start) * rate);
+  const rate = visualPhaseRateAt(slice, globalResultTime);
+  const elapsed = Math.max(0, visualPhaseAt(slice, globalResultTime));
   if (!phaseTiming || !rates) {
     const time = Math.min(documentDuration, elapsed);
     return {

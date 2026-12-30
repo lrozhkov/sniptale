@@ -51,7 +51,7 @@ export function ColorSelectorSwatchSection(props: {
               ].join(' ')}
             >
               <span
-                className="block h-full w-full rounded-[inherit] shadow-[inset_0_0_0_1px_#7776]"
+                className="block h-full w-full rounded-[inherit] shadow-[var(--sniptale-shadow-swatch)]"
                 style={{ backgroundColor: color }}
               />
             </span>

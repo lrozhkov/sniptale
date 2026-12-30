@@ -1,4 +1,6 @@
+import { beginActionRecovery } from '../../../media/video/runtime/session-state/badge-state/recovery';
 import { prepareTranslations } from '../../../../platform/i18n';
+import { recoverScenarioAssetPublications } from '../../../../composition/persistence/scenario/aggregate-mutations';
 import { ensurePersistentStorage } from '../../../../composition/persistence/infrastructure/indexed-db/core';
 import { removeRetiredSynchronizedSettings } from '../../../../composition/persistence/settings';
 import { startDraftMaintenance } from './draft-maintenance';
@@ -34,6 +36,13 @@ export function runStartupMaintenance(
   logger: RuntimeWiringLogger
 ): void {
   reconcileBackgroundRuntimeStartupState(state);
+
+  state.scenarioSessionService.recoverPendingAssets().catch((error) => {
+    logger.warn('Scenario pending asset cleanup failed', error);
+  });
+  recoverScenarioAssetPublications().catch((error) => {
+    logger.warn('Scenario publication recovery failed', error);
+  });
 
   Promise.all([clearRetiredFullPageCaptureLease(), clearRetiredDiagnosticSnapshots()]).catch(
     (error) => {
@@ -103,11 +112,14 @@ export function runStartupMaintenance(
       logger.warn('Step badge preset catalog migration failed (non-critical)', error);
     });
 
+  const restoreAction = beginActionRecovery();
   resetVideoRecordingRuntimeState();
   recoverPendingVideoRecordingCameraPeerCleanup().catch((error) => {
     logger.warn('Embedded camera peer retirement recovery failed', error);
   });
-  recoverVideoCaptureSurfaceOnStartup(ensureActivePageAccessRuntime).catch((error) => {
+  const surface = recoverVideoCaptureSurfaceOnStartup(ensureActivePageAccessRuntime);
+  void restoreAction(presetTranslations, surface);
+  surface.catch((error) => {
     logger.warn('Capture surface recovery failed; new preset mutations remain blocked', error);
   });
 }

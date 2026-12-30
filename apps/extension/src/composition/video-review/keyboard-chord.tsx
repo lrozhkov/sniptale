@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus } from 'lucide-react';
+import { X } from 'lucide-react';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductDropdownMenu, ProductDropdownItem } from '@sniptale/ui/product-menus/dropdown';
 import { useGlassSelectOverlay } from '@sniptale/ui/glass-select/overlay-state';
@@ -16,6 +16,7 @@ import {
 import { translate, useAppLocale } from '../../platform/i18n';
 import { ReviewButton, reviewIconButtonClassName } from './controls';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
+import { useOverflowTitle } from '../../ui/compact-inspector-controls/overflow-hint';
 
 function KeyChoice({
   value,
@@ -37,8 +38,7 @@ function KeyChoice({
     [query, setQuery] = useState(''),
     [active, setActive] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null),
-    menuRef = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLInputElement>(null);
+    menuRef = useRef<HTMLDivElement>(null);
   const id = useId(),
     theme = useResolvedPortalTheme(containerRef.current);
   const { portalStyle } = useGlassSelectOverlay({
@@ -52,12 +52,27 @@ function KeyChoice({
   const options = REVIEW_KEY_CATALOG.filter(
     (p) =>
       !excluded.includes(p.value) &&
-      (!query ||
+      (!open ||
+        !query ||
         `${p.label} ${p.value} ${p.search} ${keyAliases(p.value)}`
           .toLocaleLowerCase()
           .includes(query.toLocaleLowerCase()))
   );
-  const chosen = REVIEW_KEY_CATALOG.find((p) => p.value === value);
+  if (open && query) {
+    const needle = query.toLocaleLowerCase();
+    const match = options.findIndex(
+      ({ value, label }) =>
+        value.toLocaleLowerCase() === needle || label.toLocaleLowerCase() === needle
+    );
+    if (match > 0) options.unshift(...options.splice(match, 1));
+  }
+  const display = REVIEW_KEY_CATALOG.find((p) => p.value === value)?.label ?? value;
+  const { ref: input, title } = useOverflowTitle<HTMLInputElement>(open ? undefined : display);
+  const openMenu = (index = -1) => {
+    setQuery('');
+    setActive(index);
+    setOpen(true);
+  };
   const choose = (key: string) => {
     onChange(key);
     setOpen(false);
@@ -66,7 +81,7 @@ function KeyChoice({
   };
   useEffect(() => {
     if (autoFocus) input.current?.focus({ preventScroll: true });
-  }, [autoFocus]);
+  }, [autoFocus, input]);
   useEffect(() => {
     if (open)
       menuRef.current
@@ -90,21 +105,16 @@ function KeyChoice({
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-activedescendant={open && options[active] ? `${id}-${active}` : undefined}
-        value={open ? query : (chosen?.label ?? value)}
+        value={open ? query : display}
+        title={title}
         placeholder={translate(
-          adding
-            ? 'gallery.videoReview.addChordKey'
-            : !value && !open
-              ? 'gallery.videoReview.chooseChordKey'
-              : 'gallery.videoReview.searchChordKey'
+          !adding && !value && !open
+            ? 'gallery.videoReview.chooseChordKey'
+            : 'gallery.videoReview.searchChordKey'
         )}
         className="sniptale-input-compact"
         onClick={() => {
-          if (!open) {
-            setQuery('');
-            setActive(-1);
-            setOpen(true);
-          }
+          if (!open) openMenu();
         }}
         onChange={(event) => {
           setQuery(event.currentTarget.value);
@@ -118,7 +128,10 @@ function KeyChoice({
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            setOpen(true);
+            if (!open) {
+              openMenu(event.key === 'ArrowDown' ? 0 : options.length - 1);
+              return;
+            }
             setActive((i) =>
               options.length
                 ? i < 0
@@ -131,11 +144,7 @@ function KeyChoice({
           } else if (event.key === 'Enter') {
             event.preventDefault();
             if (open && options[active]) choose(options[active]!.value);
-            else if (!open) {
-              setOpen(true);
-              setQuery('');
-              setActive(-1);
-            }
+            else if (!open) openMenu();
           } else if (event.key === 'Escape') {
             if (open) {
               event.preventDefault();
@@ -241,59 +250,62 @@ export function ReviewKeyboardChord({
   autoFocus?: boolean | undefined;
   onCancel?: (() => void) | undefined;
 }) {
+  const root = useRef<HTMLDivElement>(null);
   const values = reviewChordKeys(label, keys);
   const change = (next: string[]) => {
     if (next.length && next.length <= 8) onChange(reviewChordLabel(next), next);
   };
+  const remove = (index: number) => {
+    const choices = root.current?.querySelectorAll<HTMLInputElement>('[role="combobox"]');
+    choices?.[Math.min(index, values.length - 2)]?.focus({ preventScroll: true });
+    change(values.filter((_, i) => i !== index));
+  };
   return (
     <div
-      className="space-y-1.5"
+      ref={root}
+      className="sniptale-parameter-stack"
       data-ui="gallery.videoReview.keyboardChord"
       data-pending={values.length === 0 ? 'true' : undefined}
     >
-      <InspectorParameterRow label={translate('gallery.videoReview.keyCombination')} stacked>
-        <div className="sniptale-parameter-stack">
-          {(values.length ? values : ['']).map((value, index) => (
-            <div className="sniptale-text-compound" key={index}>
-              <KeyChoice
-                value={value}
-                excluded={values.length ? values.filter((_, i) => i !== index) : []}
-                autoFocus={!values.length && autoFocus}
-                onCancel={!values.length ? onCancel : undefined}
-                onChange={(v) =>
-                  change(values.length ? values.map((k, i) => (i === index ? v : k)) : [v])
-                }
-              />
-              {values.length ? (
-                <ReviewButton
-                  label={translate('gallery.videoReview.removeChordKey')}
-                  className={reviewIconButtonClassName}
-                  disabled={values.length === 1}
-                  onClick={() => change(values.filter((_, i) => i !== index))}
-                >
-                  <X size={14} />
-                </ReviewButton>
-              ) : null}
-            </div>
-          ))}
-          {values.length > 0 && values.length < 8 ? (
-            <div className="sniptale-text-compound">
-              <KeyChoice
-                value=""
-                adding
-                excluded={values}
-                onChange={(value) => change([...values, value])}
-              />
-              <span
-                aria-hidden="true"
-                className="flex size-8 items-center justify-center text-[var(--sniptale-color-text-secondary)]"
+      {(values.length ? values : ['']).map((value, index) => (
+        <InspectorParameterRow
+          key={index}
+          label={translate('gallery.videoReview.keyCombination')}
+          hideLabel={index > 0}
+        >
+          <div className={values.length > 1 ? 'sniptale-text-compound' : 'contents'}>
+            <KeyChoice
+              value={value}
+              excluded={values.filter((_, i) => i !== index)}
+              autoFocus={!values.length && autoFocus}
+              onCancel={!values.length ? onCancel : undefined}
+              onChange={(v) =>
+                change(values.length ? values.map((k, i) => (i === index ? v : k)) : [v])
+              }
+            />
+            {values.length > 1 ? (
+              <ReviewButton
+                label={translate('gallery.videoReview.removeChordKey')}
+                aria-description={value}
+                className={reviewIconButtonClassName}
+                onClick={() => remove(index)}
               >
-                <Plus size={14} />
-              </span>
-            </div>
-          ) : null}
-        </div>
-      </InspectorParameterRow>
+                <X size={14} aria-hidden="true" />
+              </ReviewButton>
+            ) : null}
+          </div>
+        </InspectorParameterRow>
+      ))}
+      {values.length > 0 && values.length < 8 ? (
+        <InspectorParameterRow label={translate('gallery.videoReview.addChordKey')}>
+          <KeyChoice
+            value=""
+            adding
+            excluded={values}
+            onChange={(value) => change([...values, value])}
+          />
+        </InspectorParameterRow>
+      ) : null}
     </div>
   );
 }

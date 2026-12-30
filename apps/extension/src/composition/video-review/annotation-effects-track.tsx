@@ -10,7 +10,7 @@ import {
   type GraphicFocusPreview,
   type GraphicLaneLayoutContextValue,
 } from './graphic-lane-layout';
-import { graphicName, trackEffectLabel } from './graphic-kind';
+import { graphicIcons, graphicName, trackEffectLabel, type PrivacyMode } from './graphic-kind';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import {
@@ -49,13 +49,16 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, EyeOff, Layers, Sticker, Scan, Type, Shapes } from 'lucide-react';
+import { Eye, EyeOff, Group, Layers, Sticker, Scan, Type, Shapes } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
-import type {
-  ReviewAnnotationEffect,
-  ReviewAnnotationEffectSnapshot,
-  ReviewShapeClip,
-  ReviewAnnotationTextClip,
+import { formatPreciseTime } from '../library-preview/time-format';
+import {
+  graphicAttachment,
+  type ReviewAnnotationEffect,
+  type ReviewAnnotationEffectSnapshot,
+  type ReviewGraphicGroup,
+  type ReviewShapeClip,
+  type ReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/types';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import {
@@ -84,6 +87,7 @@ type TimelineClip = TrackRange & {
   order: number;
   attachment?: ReviewAnnotationEffect['attachment'];
   graphic?: 'live' | 'text' | 'shape';
+  privacyMode?: PrivacyMode;
   snapshotId?: string;
   text?: string;
   clipDuration?: number;
@@ -108,7 +112,12 @@ type Drag = {
 };
 
 type CurveStore = ReturnType<typeof useReviewAnnotationEffects>['curveSelection'];
+type LayoutStore = {
+  read(): { ids: readonly string[] } | null;
+  subscribe(listener: () => void): () => void;
+};
 const emptyCurve = () => null;
+const emptyLayout = () => null;
 const idleSubscribe = () => () => {};
 const EMPTY_FOCUS_REGIONS: readonly QuickEditZoomRegion[] = [];
 const EMPTY_FOCUS_ROWS: ReadonlyMap<string, number> = new Map();
@@ -118,6 +127,8 @@ type TrackProps = {
   onSolo?: ((id: string) => () => void) | undefined;
   onSeekResult?: ((time: number) => void) | undefined;
   curveSelection?: CurveStore;
+  layout?: LayoutStore | undefined;
+  graphicGroups?: readonly ReviewGraphicGroup[] | undefined;
   instances: readonly ReviewAnnotationEffect[];
   shapeClips?: readonly ReviewShapeClip[] | undefined;
   textClips?: readonly ReviewAnnotationTextClip[] | undefined;
@@ -230,6 +241,20 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
     incoming.curveSelection?.subscribe ?? idleSubscribe,
     incoming.curveSelection?.read ?? emptyCurve
   );
+  const layout = useSyncExternalStore(
+    incoming.layout?.subscribe ?? idleSubscribe,
+    incoming.layout?.read ?? emptyLayout
+  );
+  const selectedIds = useMemo(() => {
+    if (
+      !incoming.selectedId ||
+      !layout ||
+      layout.ids.length <= 1 ||
+      layout.ids[0] !== incoming.selectedId
+    )
+      return null;
+    return new Set(layout.ids);
+  }, [incoming.selectedId, layout]);
   const locale = useAppLocale();
   const display = incoming.projection?.display;
   const segments = useMemo(() => display?.parts.map((part) => part.segment), [display]);
@@ -260,7 +285,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       ...[...(incoming.textClips ?? []), ...(incoming.shapeClips ?? [])].flatMap<TimelineClip>(
         (clip) => {
           if (!clip.visualAnchor && clip.start >= duration) return [];
-          const attachment = 'text' in clip ? (clip.attachment ?? 'viewport') : 'viewport';
+          const attachment = graphicAttachment(clip);
           const overviewKeys =
             'keys' in clip && clip.keys
               ? projectReviewShapeOverviewKeys(clip, segments)
@@ -277,8 +302,9 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                 ? clip.text
                 : clip.sourceX !== undefined
                   ? translate('gallery.videoReview.liftRegion', locale)
-                  : graphicName(clip.kind),
+                  : graphicName(clip),
             graphic,
+            ...('kind' in clip && clip.privacy ? { privacyMode: clip.privacy.mode } : {}),
             isText: true,
             ...(overviewKeys?.length ? { overviewKeys } : {}),
           };
@@ -436,6 +462,8 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
         projection={incoming.projection}
         curve={curve?.id === incoming.selectedId ? curve : null}
         selectedId={incoming.selectedId}
+        selectedIds={selectedIds}
+        graphicGroups={incoming.graphicGroups}
         {...commands}
       />
     </MotionLaneContext.Provider>
@@ -475,6 +503,8 @@ type AnnotationTrackVisual = {
   projection: TrackProps['projection'];
   curve: ReturnType<CurveStore['read']>;
   selectedId: TrackProps['selectedId'];
+  selectedIds: ReadonlySet<string> | null;
+  graphicGroups: TrackProps['graphicGroups'];
 };
 
 /** Local preview/capture stays in this owner; transport and command closures are not visual inputs. */
@@ -596,6 +626,13 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     .sort()
     .join(',');
   const neededSnapshots = useMemo(() => new Set(snapshotIds.split(',')), [snapshotIds]);
+  const groups = useMemo(
+    () =>
+      new Map(
+        props.graphicGroups?.flatMap((group) => group.members.map((id) => [id, group] as const))
+      ),
+    [props.graphicGroups]
+  );
   const labels = useMemo(
     () =>
       new Map(
@@ -938,14 +975,19 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           />
         ) : null}
         {props.instances.map((instance) => {
+          const selected =
+            props.selectedId === instance.id || Boolean(props.selectedIds?.has(instance.id));
           const shown = preview?.id === instance.id;
           const dragging = shown && !preview.released;
           const range = shown ? preview : instance;
           const pieces = sequence && !shown ? sequenceRanges(instance.visualAnchor) : undefined;
-          const name = instance.snapshotId
+          const group = groups.get(instance.id);
+          const ShapeIcon = instance.privacyMode ? graphicIcons[instance.privacyMode] : Shapes;
+          const label = instance.snapshotId
             ? (labels.get(instance.snapshotId) ??
               translate('gallery.videoReview.annotationEffects'))
             : instance.text?.trim() || translate('gallery.videoReview.annotationText');
+          const name = group ? label + ' · ' + group.name : label;
           const value = reviewTimeLabel(pieces?.duration ?? range.end - range.start);
           const interval = `${reviewTimeLabel(range.start)} – ${reviewTimeLabel(range.end)}`;
           // Keep tooltip attributes stable during drag to avoid per-pointermove hint observer churn.
@@ -960,9 +1002,10 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               role="button"
               tabIndex={props.busy ? -1 : 0}
               aria-label={`${name} ${interval}`}
-              aria-pressed={props.selectedId === instance.id}
+              aria-pressed={selected}
               aria-disabled={props.busy}
               data-annotation-effect-id={instance.id}
+              data-graphic-group={group?.id}
               data-review-removal-key={`annotation:${instance.id}`}
               data-review-snap-start={hintRange.start}
               data-review-snap-end={hintRange.end}
@@ -981,7 +1024,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 'group/pill absolute touch-none cursor-grab rounded border px-3 text-[11px]',
                 'focus-visible:outline focus-visible:outline-2',
                 'focus-visible:outline-[var(--sniptale-color-accent)]',
-                reviewTimelineItemTone(props.selectedId === instance.id, 'neutral'),
+                reviewTimelineItemTone(selected, 'neutral'),
                 instance.enabled ? '' : 'opacity-60',
               ].join(' ')}
               style={{
@@ -1183,10 +1226,12 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               >
                 <ReviewTimelineLabel
                   icon={
-                    instance.graphic === 'text' ? (
+                    group ? (
+                      <Group size={12} aria-hidden />
+                    ) : instance.graphic === 'text' ? (
                       <Type size={12} aria-hidden />
                     ) : instance.graphic === 'shape' ? (
-                      <Shapes size={12} aria-hidden />
+                      <ShapeIcon size={12} aria-hidden />
                     ) : instance.graphic === 'live' ? (
                       <Scan size={13} aria-hidden />
                     ) : (
@@ -1215,7 +1260,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   />
                 ) : instance.overviewKeys?.length ? (
                   <ReviewKeyframeMarkers
-                    pillSelected={props.selectedId === instance.id}
+                    pillSelected={selected}
                     dataAttr="property-key"
                     verticalBand="top"
                     disabled={props.busy || !!props.drawing}
@@ -1273,6 +1318,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               (a, b) =>
                 Number(b.enabled) - Number(a.enabled) ||
                 Number(a.attachment === 'content') - Number(b.attachment === 'content') ||
+                Number(!!a.privacyMode) - Number(!!b.privacyMode) ||
                 b.order - a.order
             )
             .map((c) => ({
@@ -1355,15 +1401,6 @@ function PropertyKeyRow(
   }
 ) {
   const { curve } = props;
-  const row = useRef<HTMLDivElement>(null);
-  const expanded = !!curve.speed;
-  useLayoutEffect(() => {
-    if (!expanded) return;
-    const frame = requestAnimationFrame(() => {
-      row.current?.scrollIntoView?.({ block: 'end', inline: 'nearest' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [expanded, curve.selectedId]);
   const display = props.projection?.display;
   const magnet = useReviewTimelineMagnet({
     domain: display ? 'display' : 'source',
@@ -1485,7 +1522,7 @@ function PropertyKeyRow(
       const point = draft ?? item;
       const target = display?.resultToDisplay(point.target) ?? point.target;
       if (draft) draftDisplayTime = target;
-      const label = curve.name + ' · ' + point.at.toFixed(1);
+      const label = curve.name + ' · ' + formatPreciseTime(point.at);
       const boundary: 'start' | 'end' | undefined =
         item.at <= 1e-6 ? 'start' : item.at >= props.clipDuration - 1e-6 ? 'end' : undefined;
       return {
@@ -1524,7 +1561,6 @@ function PropertyKeyRow(
     <div
       role="group"
       aria-label={curve.name}
-      ref={row}
       data-shape-key-row=""
       className="pointer-events-none absolute inset-0"
       onPointerDown={(event) => {

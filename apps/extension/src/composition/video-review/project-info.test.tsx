@@ -86,12 +86,16 @@ it('waits for camera publication, then displays the retained source facts and or
   try {
     await act(async () => root.render(<ReviewProjectInfo {...base} />));
     expect(read).not.toHaveBeenCalled();
+    const camera = host.querySelector('[data-ui="gallery.videoReview.projectCameraInfo"]')!;
+    expect(camera.querySelector('[role="status"]')?.textContent).toContain(
+      translate('common.states.loading')
+    );
     await act(async () => root.render(<ReviewProjectInfo {...base} cameraPending={false} />));
     expect(read).toHaveBeenCalledOnce();
     expect(read.mock.calls[0]?.[0]).toBe('project-asset:camera');
-    const camera = host.querySelector('[data-ui="gallery.videoReview.projectCameraInfo"]')!;
     expect(camera.textContent).toContain('original-camera.webm');
     expect(camera.textContent).toContain('640 × 480');
+    expect(camera.textContent).toContain('0:12.000');
     expect(camera.textContent).not.toContain('project-asset:');
     expect(host.textContent).toContain('Project');
   } finally {
@@ -121,14 +125,16 @@ it('cancels a stale metadata read and permits an explicit recovery attempt after
     read.mockRejectedValueOnce(new Error('unavailable'));
     await act(async () => root.render(<ReviewProjectInfo {...base} cameraPending={false} />));
     expect(host.textContent).toContain('Project');
-    expect(
-      host.querySelector('[data-ui="gallery.videoReview.projectCameraInfo"]')?.textContent
-    ).toContain(translate('gallery.preview.sourceMissing'));
+    const camera = host.querySelector('[data-ui="gallery.videoReview.projectCameraInfo"]')!;
+    expect(camera.querySelector('[role="alert"]')?.textContent).toContain(
+      translate('gallery.preview.sourceMissing')
+    );
     read.mockResolvedValueOnce({ source, filename: 'recovered.webm' });
     await act(async () =>
       root.render(<ReviewProjectInfo {...base} cameraPending={false} cameraAttempt={1} />)
     );
     expect(host.textContent).toContain('recovered.webm');
+    expect(camera.querySelector('[role="alert"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
   }
@@ -154,7 +160,15 @@ it('keeps the previous cover after refusal and replaces it on explicit retry', a
     await act(async () =>
       root.render(<ReviewProjectInfo {...base} readCover={async () => old} onSetCover={save} />)
     );
-    const button = host.querySelector('button')!;
+    const cover = host.querySelector('[data-ui="gallery.videoReview.projectCover"]')!;
+    const title = cover.previousElementSibling!;
+    expect(title.getAttribute('data-layout')).toBe('inline');
+    expect(title.querySelector('.sniptale-parameter-name')?.textContent).toBe(
+      translate('videoEditor.app.projectNameLabel')
+    );
+    expect(title.querySelector('.sniptale-parameter-value')?.textContent).toBe(base.name);
+    expect(cover.closest('.sniptale-parameter-row')).toBeNull();
+    const button = cover.querySelector('button')!;
     expect(host.querySelector('img')?.src).toBe('blob:old');
     await act(async () => button.click());
     expect(host.querySelector('img')?.src).toBe('blob:old');

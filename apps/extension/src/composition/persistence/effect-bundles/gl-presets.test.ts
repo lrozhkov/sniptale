@@ -11,6 +11,7 @@ import {
 import {
   createGlTransitionSelection,
   GL_TRANSITION_PRESET_MAX_BYTES,
+  GL_TRANSITIONS,
 } from '../../../features/video/project/transition/gl-catalog';
 import { readVisualCatalogPreferences } from './preferences';
 import {
@@ -107,14 +108,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function source(name = 'Mine', version = '3.2.0') {
+function source(name = 'Mine', version?: string) {
   const transition = createGlTransitionSelection('Fade');
   if (!transition) throw new Error('Missing shipped Fade transition');
   return JSON.stringify({
     format: 'sniptale-gl-preset',
     version: 1,
     name,
-    transition: { ...transition, version },
+    transition: { ...transition, version: version ?? transition.version },
   });
 }
 const hash = (source: string) => createHash('sha256').update(source).digest('hex');
@@ -184,7 +185,7 @@ it(
       setBuiltinGlTransitionEnabled('CrossZoom', false),
     ]);
     const list = await listBuiltinGlTransitionAvailability();
-    expect(list).toHaveLength(214);
+    expect(list).toHaveLength(GL_TRANSITIONS.length);
     expect(list.find((item) => item.transition.name === 'Fade')?.enabled).toBe(false);
     expect(list.find((item) => item.transition.name === 'CrossZoom')?.enabled).toBe(false);
     expect(list.filter((item) => !item.enabled)).toHaveLength(2);

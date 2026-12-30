@@ -5,12 +5,14 @@ import { expect, it } from 'vitest';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import {
   workspace as template,
+  sequenceWithSources,
   annotation,
 } from '../review-workspaces/backup-restore.test-support';
 import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
-import type { VideoWorkspace } from '../review-workspaces/contracts';
-import { replaceWorkspaceStorage } from '../review-workspaces/storage';
+import { createReviewPrivacy } from '../../../features/video/review/annotation-effects/shape';
+import type { RampWorkspace, VideoWorkspace } from '../review-workspaces/contracts';
+import { replaceRampWorkspaceStorage, replaceWorkspaceStorage } from '../review-workspaces/storage';
 import {
   createMediaLibraryEntry,
   createProjectAssetEntry,
@@ -22,12 +24,16 @@ import { updateQuickEditBackground } from '../../../features/video/review/advanc
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
 import { createSequence } from '../../../features/video/review/montage/clips';
-import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../../features/video/review/montage/history';
 import { captureVideoReviewInTransaction } from './capture';
 import { collectSyncCaptureClaims } from './claims';
 import { collectNativeOutgoingAssetRefs } from './outgoing';
 import {
   createReviewAdvancedContentOperation,
+  replayReviewHistory,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
 import {
@@ -810,4 +816,248 @@ it('refuses canonical recording review sources with foreign owners and telemetry
   await expect(freezeVideoReviewInTransaction(recordingTransaction(f), media.id)).rejects.toThrow(
     'ownership'
   );
+});
+
+async function storeRampProject(f: ReturnType<typeof fixture>, project: RampWorkspace) {
+  const tx = f.database.transaction([...f.rows.keys()], 'readwrite');
+  await replaceRampWorkspaceStorage(tx, project);
+  await tx.done;
+}
+
+it('freezes linked ramp history in one transaction with an exact redo original and first sample', async () => {
+  const f = fixture();
+  const source = (id: string, startedAt: number) => {
+    const { recording } = seedRecording(f, id);
+    const recordingGroup = {
+      role: 'display' as const,
+      groupId: 'group-' + id,
+      order: 0,
+      sourceLabel: null,
+      startedAt,
+    };
+    const owner = { ...recording, recordingGroup };
+    const media = buildRecordingMediaEntry(owner);
+    f.seed('recordings', id, owner);
+    f.seed('media_library', media.id, media);
+    return {
+      ...template.source,
+      duration: 12,
+      id,
+      assetId: owner.assetId,
+      mediaId: media.id,
+      hasAudio: true,
+      recording: { id, role: recordingGroup.role, groupId: recordingGroup.groupId, startedAt },
+    };
+  };
+  const base = sequenceWithSources(0, source('one', 0), source('two', 3.125));
+  const before = replayReviewHistory(base.history, 2, base.source, base.baseline).sequence!;
+  const track = before.tracks[0]!;
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    curve: 'smooth',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    windowStart: 0,
+    windowEnd: 2.45,
+  } as const;
+  const clip = { ...track.clips[0]!, sourceStart: 2, sourceEnd: 10, rate: 4, ramp };
+  const change = differenceOfSequence(before, { ...before, tracks: [{ ...track, clips: [clip] }] });
+  base.history.push({ target: 'sequence', action: 'speed', change, id: 'ramp', at: 4 });
+  await storeRampProject(f, { ...base, formatVersion: 7 });
+  const read = () => freezeVideoReviewInTransaction(recordingTransaction(f), base.aggregateId);
+  const rows = await read();
+  expect(rows.review.workspace).toMatchObject({ formatVersion: 7, cursor: 0 });
+  expect(capturedReviewMediaIds(rows)).toEqual(['recording:one', 'recording:two']);
+  expect(rows.source.media.recordingGroup?.startedAt).toBe(0);
+  expect(rows.reviewSources![0]!.media.recordingGroup?.startedAt).toBe(3.125);
+  const digest = digestCapturedVideoReviewRows(rows);
+  expect(digestCapturedVideoReviewRows(await read())).toBe(digest);
+  const changed = structuredClone(rows);
+  changed.review.workspace.cursor = 3;
+  expect(parseCapturedVideoReviewRows(changed)).toBeNull();
+  changed.source = rows.reviewSources![0]!;
+  changed.reviewSources = [rows.source];
+  expect(digestCapturedVideoReviewRows(changed)).not.toBe(digest);
+  const alias = structuredClone(changed);
+  alias.review.workspace.aggregateId = rows.source.media.id;
+  expect(parseCapturedVideoReviewRows(alias)).toBeNull();
+  delete alias.review.workspace.sourceMediaId;
+  expect(parseCapturedVideoReviewRows(alias)).toBeNull();
+  const linear = structuredClone(rows);
+  const newClip = { ...clip, ramp: { ...ramp, curve: 'linear' as const } };
+  linear.review.workspace.history[2] = {
+    target: 'sequence',
+    action: 'speed',
+    id: 'ramp',
+    at: 4,
+    change: differenceOfSequence(before, { ...before, tracks: [{ ...track, clips: [newClip] }] }),
+  };
+  expect(digestCapturedVideoReviewRows(linear)).not.toBe(digest);
+  const renamed = structuredClone(rows);
+  renamed.source.media.filename = 'Renamed.webm';
+  expect(digestCapturedVideoReviewRows(renamed)).toBe(digest);
+  const readRows = (value: unknown) => parseCapturedVideoReviewRows(value);
+  expect(readRows({ ...rows, reviewSources: undefined })).toBeNull();
+  expect(readRows({ ...rows, reviewSources: [rows.source, ...rows.reviewSources!] })).toBeNull();
+  for (const time of [0, undefined]) {
+    const substituted = structuredClone(rows);
+    const second = substituted.reviewSources![0]!;
+    if (!('recording' in second)) throw new Error('Missing recording.');
+    for (const entry of [second.recording, second.media])
+      Object.assign(entry.recordingGroup!, { startedAt: time });
+    expect(readRows(substituted)).toBeNull();
+    expect(() => digestCapturedVideoReviewRows(substituted)).toThrow();
+  }
+  expect(parseCapturedVideoReviewRows(rows)).toEqual(rows);
+  const owners = f.rows.get('asset_owners')!;
+  const key = JSON.stringify(['recording', 'two', 'body']);
+  const owner = owners.get(key);
+  owners.delete(key);
+  await expect(read()).rejects.toThrow();
+  owners.set(key, owner);
+  expect(await read()).toEqual(rows);
+});
+
+it('rejects incomplete ramp capture and keeps the remaining mask and draft independent', async () => {
+  const f = fixture();
+  const base = f.workspace('project-asset:quick-project:covered');
+  const id = base.aggregateId;
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    curve: 'smooth',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    windowStart: 0,
+    windowEnd: 0.4,
+  } as const;
+  const visualAnchor = [{ start: 2, end: 3, offset: 0, rate: 4, ramp }];
+  const advanced = {
+    ...base.advanced,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [{ ...createReviewPrivacy(2, 2.4, 0, 'cover'), visualAnchor }],
+    },
+  };
+  await storeRampProject(f, {
+    ...base,
+    formatVersion: 6,
+    source: { ...base.source, duration: 12 },
+    advanced,
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+  });
+  const draft = { aggregateId: id, revision: 3, annotation, before: null, updatedAt: 4 };
+  f.seed('video_workspace_drafts', id, draft);
+  f.seed('thumbnails', id, {
+    assetId: id,
+    blob: new Blob(['preview'], { type: 'image/png' }),
+    width: 100,
+    height: 64,
+    createdAt: 1,
+    updatedAt: 2,
+  });
+  const read = () => freezeVideoReviewInTransaction(f.tx(), id);
+  const rows = await read();
+  expect(rows.review.draft).toEqual(draft);
+  expect(rows.review.workspace.history).toEqual([]);
+  expect(rows.review.workspace.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor).toEqual(
+    visualAnchor
+  );
+  expect(rows.thumbnail?.assetId).toBe(id);
+  const parse = (value: unknown) => parseCapturedVideoReviewRows(value);
+  const broken = structuredClone(rows);
+  broken.review.workspace.advanced.annotationEffects!.shapeClips![0]!.visualAnchor![0]!.ramp!.sourceEnd = 13;
+  expect(parse(broken)).toBeNull();
+  expect(parse({ ...rows, thumbnail: { ...rows.thumbnail, assetId: f.mediaId } })).toBeNull();
+  expect(parse({ ...rows, privateReviews: [rows.review] })).toBeNull();
+  const unlinked = structuredClone(rows);
+  unlinked.review.workspace.aggregateId = f.mediaId;
+  unlinked.review.draft = null;
+  delete unlinked.review.workspace.sourceMediaId;
+  delete unlinked.thumbnail;
+  expect(parse(unlinked)).toBeNull();
+  const history = f.rows.get('video_workspace_history')!;
+  const [key, row] = [...history][0]!;
+  history.delete(key);
+  await expect(read()).rejects.toThrow();
+  history.set(key, row);
+  f.seed('video_workspace_drafts', id, { ...draft, aggregateId: 'foreign' });
+  await expect(read()).rejects.toThrow();
+  expect(rows.review.draft).toEqual(draft);
+  f.seed('video_workspace_drafts', id, draft);
+  expect(await read()).toEqual(rows);
+  await expect(freezeVideoReviewInTransaction(f.tx(), f.mediaId)).resolves.toMatchObject({
+    review: { workspace: { formatVersion: 3 } },
+  });
+});
+
+it('refuses a speed profile on an original before a deferred checkpoint can commit', async () => {
+  const f = fixture();
+  f.seed('sync_capture', 'profile', {
+    version: 1,
+    kind: 'profile',
+    key: 'profile',
+    createdAt: 1,
+    enabled: true,
+    spaceId: 'linked-space',
+    connectionGeneration: 1,
+    checkpointIntervalMs: 300000,
+  });
+  const original = structuredClone(f.rows);
+  const stores = [...f.rows.keys()];
+  const upgrade = async (tx: ReturnType<typeof f.database.transaction>, id: string) => {
+    const base = f.workspace(id);
+    await replaceRampWorkspaceStorage(tx, {
+      ...base,
+      formatVersion: 6,
+      baseline: {
+        edits: [],
+        annotations: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(base.advanced),
+      },
+    });
+    return captureVideoReviewInTransaction(
+      tx as unknown as Parameters<typeof captureVideoReviewInTransaction>[0],
+      id
+    );
+  };
+  const failed = f.database.transaction(stores, 'readwrite');
+  await expect(upgrade(failed, f.mediaId)).rejects.toThrow('independent identity');
+  failed.abort();
+  await expect(failed.done).rejects.toMatchObject({ name: 'AbortError' });
+  expect(f.rows).toEqual(original);
+
+  const linked = f.database.transaction(stores, 'readwrite');
+  const id = 'project-asset:quick-project:independent';
+  expect(await upgrade(linked, id)).toBeNull();
+  await linked.done;
+  expect(f.rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 9 });
+  const flush = f.database.transaction(stores, 'readwrite');
+  const captured = await captureVideoReviewInTransaction(
+    flush as unknown as Parameters<typeof captureVideoReviewInTransaction>[0],
+    id,
+    { checkpoint: 'freeze' }
+  );
+  await flush.done;
+  if (captured?.phase !== 'native' || captured.change.kind !== 'video-review')
+    throw new Error('Review capture is missing.');
+  expect(captured.change.rows.review.workspace.formatVersion).toBe(6);
+  expect(captured.change.mediaDependencies.map((item) => item.mediaId)).toEqual([f.mediaId]);
+  expect(collectNativeOutgoingAssetRefs(captured).map((item) => item.assetId)).toEqual([
+    f.original.assetId,
+  ]);
 });

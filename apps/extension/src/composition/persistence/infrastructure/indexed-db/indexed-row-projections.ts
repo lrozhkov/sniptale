@@ -19,6 +19,8 @@ import {
   IMAGE_WORKSPACE_SUMMARIES_STORE,
   MEDIA_LIBRARY_STORE,
 } from './core.stores';
+import { ownsFolderItem, withFolderLifetime } from '../../library-folders/lifecycle';
+import { LIBRARY_FOLDER_STATE_STORE, LIBRARY_PLACEMENTS_STORE } from './core.stores';
 import { sanitizeStoredProvenance } from './maintenance/provenance-fields';
 
 interface Transaction extends WorkspaceIndexTransaction {
@@ -27,6 +29,7 @@ interface Transaction extends WorkspaceIndexTransaction {
 }
 
 interface ProjectionDatabase {
+  readonly objectStoreNames?: DOMStringList;
   transaction(
     names: string[],
     mode: IDBTransactionMode,
@@ -36,6 +39,7 @@ interface ProjectionDatabase {
 const indexedStores: ReadonlySet<string> = new Set([
   ...REFERENCE_INDEX_STORES,
   'editor_vector_library',
+  'font_library',
 ]);
 const workspaceStores: ReadonlySet<string> = new Set([
   WORKSPACE_HEAD_STORE,
@@ -234,21 +238,37 @@ function transactionQueue(raw: Transaction) {
   return { afterPending, serialized, markAborted, isAborted };
 }
 
+function addFolderParticipants(db: ProjectionDatabase, selected: string[]): boolean {
+  if (!selected.some(ownsFolderItem) || !db.objectStoreNames?.contains(LIBRARY_FOLDER_STATE_STORE))
+    return false;
+  for (const name of [LIBRARY_PLACEMENTS_STORE, LIBRARY_FOLDER_STATE_STORE])
+    if (!selected.includes(name)) selected.push(name);
+  return true;
+}
+
 function wrapTransaction(
   raw: Transaction,
   singleStore: string | undefined,
   mode: IDBTransactionMode,
+  includeFolders: boolean,
   database: () => object
 ): Transaction {
   const stores = new Map<string, ReturnType<Transaction['objectStore']>>();
-  const workspace = createWorkspaceIndexMutation(raw);
+  const projected = (name: string) => {
+    const source = raw.objectStore(name);
+    return includeFolders ? withFolderLifetime(raw, name, source) : source;
+  };
+  // Review can publish an admitted head directly through its delta writer.
+  const workspace = createWorkspaceIndexMutation({ objectStore: projected });
   const { afterPending, serialized, markAborted, isAborted } = transactionQueue(raw);
   function store(name: string): ReturnType<Transaction['objectStore']> {
     const known = stores.get(name);
     if (known) return known;
-    const source = raw.objectStore(name);
+    const source = projected(name);
+    const queueWrite = includeFolders && ownsFolderItem(name) ? serialized : afterPending;
     const indexed = indexedStores.has(name);
-    const blockCursorMutations = indexed || name === IMAGE_WORKSPACE_SUMMARIES_STORE;
+    const blockCursorMutations =
+      indexed || ownsFolderItem(name) || name === IMAGE_WORKSPACE_SUMMARIES_STORE;
     const readable = wrapRead(source, {
       indexed,
       blockCursorMutations,
@@ -292,7 +312,7 @@ function wrapTransaction(
                 }
                 return primaryKey;
               });
-            return afterPending(() =>
+            return queueWrite(() =>
               write.call(source, indexed ? projectIndexedRow(name, value) : value, rowKey)
             );
           };
@@ -333,7 +353,7 @@ function wrapTransaction(
           const method = boundMember(source, key);
           if (typeof method === 'function')
             return (...args: unknown[]) =>
-              afterPending(async () => {
+              queueWrite(async () => {
                 const value: unknown = await Reflect.apply(method, source, args);
                 return value;
               });
@@ -377,8 +397,9 @@ async function writeShortcut(
     : name === IMAGE_WORKSPACES_STORE
       ? [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE]
       : [name];
+  const includeFolders = addFolderParticipants(db, selected);
   const native = db.transaction(selected, 'readwrite');
-  const current = wrapTransaction(native, name, 'readwrite', database);
+  const current = wrapTransaction(native, name, 'readwrite', includeFolders, database);
   const source = current.objectStore(name);
   const call = (method: string, args: unknown[]) => {
     const member = boundMember(source, method);
@@ -438,10 +459,12 @@ export function withIndexedRowProjections<T extends ProjectionDatabase>(db: T): 
               selected.push(IMAGE_WORKSPACE_SUMMARIES_STORE);
             }
           }
+          const includeFolders = mode === 'readwrite' && addFolderParticipants(target, selected);
           return wrapTransaction(
             target.transaction(selected, mode, options),
             originalSingle,
             mode,
+            includeFolders,
             () => admitted
           );
         };

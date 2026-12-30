@@ -3,6 +3,8 @@ import type {
   CalloutSettings,
 } from '@sniptale/runtime-contracts/highlighter/callout';
 import type { CalloutSaveSectionProps } from '../../../ui/highlighter-preset-editor/callout/inspector-save';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import { translate } from '../../../platform/i18n';
 import { getPreferredSideFromAnchor } from '../../../features/highlighter/frame-annotation/callout/geometry';
 
 type CreateInput = {
@@ -24,6 +26,9 @@ export function createCalloutSaveSection(args: {
   presets: CalloutPreset[];
   settings: CalloutSettings;
 }): CalloutSaveSectionProps {
+  const editorOnly =
+    isLibraryFont(args.settings.style.typography.fontFamily) ||
+    isLibraryFont(args.settings.style.title.fontFamily);
   const placement: CalloutPreset['placement'] = {
     anchor: args.settings.placement.anchor,
     connectorAttachments: args.settings.placement.connectorAttachments ?? {
@@ -33,9 +38,11 @@ export function createCalloutSaveSection(args: {
     side: getPreferredSideFromAnchor(args.settings.placement.anchor) ?? 'top',
   };
   return {
-    error: args.error,
+    disabled: editorOnly,
+    error: editorOnly ? translate('content.callout.libraryFontPresetError') : args.error,
     isSaving: args.isSaving,
     onCreate: async (name, tagIds) => {
+      if (editorOnly) return false;
       const result = await args.create({
         content: { titleText: args.settings.content.titleText },
         name,
@@ -50,6 +57,7 @@ export function createCalloutSaveSection(args: {
       return true;
     },
     onOverwrite: async (presetId) => {
+      if (editorOnly) return false;
       const preset = args.presets.find((item) => item.id === presetId);
       if (!preset) return false;
       const result = await args.overwrite({

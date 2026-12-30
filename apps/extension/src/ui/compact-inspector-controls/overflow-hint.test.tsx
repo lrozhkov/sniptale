@@ -130,6 +130,8 @@ describe('overflow hints', () => {
     expect(buttons[0]?.getAttribute('aria-label')).toBe('Left');
     expect(buttons[0]?.hasAttribute('title')).toBe(false);
     expect(buttons[1]?.getAttribute('title')).toBe('Align text to center');
+    expect(buttons[1]?.getAttribute('aria-description')).toBe('Align text to center');
+    expect(buttons[1]?.textContent).toBe('Center');
     expect(buttons[2]?.getAttribute('aria-label')).toBe('Right');
     expect(buttons[2]?.getAttribute('title')).toBe('Right');
   });

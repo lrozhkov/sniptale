@@ -60,6 +60,13 @@ it('opens an accessible bounded help dialog, traps Tab and restores its trigger 
   expect(dialog.textContent).toContain('Space');
   expect(dialog.textContent).toContain('Видео:');
   expect(dialog.textContent).toContain('Ctrl+A');
+  const selectAll = [...dialog.querySelectorAll('dd')].find(
+    (cell) => cell.textContent === 'Ctrl+A'
+  );
+  expect([...selectAll!.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual([
+    'Ctrl',
+    'A',
+  ]);
   const close = dialog.querySelector<HTMLButtonElement>('button')!;
   expect(close.getAttribute('aria-label')).toBeTruthy();
   expect(document.activeElement).toBe(close);

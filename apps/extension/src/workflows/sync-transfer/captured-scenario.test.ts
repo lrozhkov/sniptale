@@ -19,7 +19,10 @@ import {
 import { createScenarioProjectEntry } from '../../composition/persistence/scenario/projects/entry';
 import { parseScenarioAssetEntry } from '../../composition/persistence/scenario/read-guards';
 import { createEditorDocumentFixture } from '../../editor/document/page-session/document.test-support';
-import { createPersistedEditorDocumentFixture } from '../../composition/persistence/document-assets/test-support';
+import {
+  createPersistedEditorDocumentFixture,
+  withDisabledLayerMask,
+} from '../../composition/persistence/document-assets/test-support';
 import { createMediaLibraryEntry } from '../../composition/persistence/projects/index.test-support';
 import {
   parseCapturedScenarioRows,
@@ -41,6 +44,7 @@ import { preparePortableScenarioRoot } from './prepared-scenario';
 import { parsePortableSyncRoot, preparePortableReplica } from './prepared-root';
 import {
   createSyncAttempt,
+  syncOperationVersionForRoot,
   hashSyncText,
   parseSyncAttemptText,
   parseSyncOperationText,
@@ -101,7 +105,10 @@ function retainBytes(assetId: string, blob: Blob): AssetRef {
   };
 }
 
-async function acceptedRows(mode: 'guide' | 'tour' = 'guide'): Promise<CapturedScenarioRows> {
+async function acceptedRows(
+  mode: 'guide' | 'tour' = 'guide',
+  historicalMask = false
+): Promise<CapturedScenarioRows> {
   const project = createGuideProject(`Saved ${mode}`, 'scenario-roundtrip', 1);
   const currentRef = retainBytes(
     'physical-current',
@@ -161,6 +168,7 @@ async function acceptedRows(mode: 'guide' | 'tour' = 'guide'): Promise<CapturedS
   oldStep.blocks.push(
     createGuideImageBlock({
       id: 'old-image',
+      ...(historicalMask ? { editDocumentId: 'history-image' } : {}),
       assetId: assets[1]!.id,
       width: 100,
       height: 80,
@@ -189,6 +197,22 @@ async function acceptedRows(mode: 'guide' | 'tour' = 'guide'): Promise<CapturedS
           currentRef.assetId
         ),
       },
+      ...(historicalMask
+        ? [
+            {
+              projectId: project.id,
+              stepId: 'history-image',
+              createdAt: 1,
+              updatedAt: 2,
+              document: withDisabledLayerMask(
+                createPersistedEditorDocumentFixture(
+                  createEditorDocumentFixture(),
+                  historicalRef.assetId
+                )
+              ),
+            },
+          ]
+        : []),
     ],
     exports: [
       {
@@ -245,7 +269,7 @@ async function wireRoundtrip(rows: CapturedScenarioRows) {
   );
   const text = JSON.stringify({
     format: 'sniptale-sync-operation',
-    version: 1,
+    version: syncOperationVersionForRoot(portable.envelope, 'scenario-project'),
     spaceId: 'space',
     operationId: 'scenario-operation',
     rootKind: 'scenario-project',
@@ -260,6 +284,23 @@ async function wireRoundtrip(rows: CapturedScenarioRows) {
   if (!wire.envelope) throw new Error('Missing Scenario wire envelope.');
   return { portable, wire, text };
 }
+
+it.each(['guide', 'tour'] as const)(
+  'requires operation six for a mask in a current or historical %s step',
+  async (mode) => {
+    const plain = await acceptedRows(mode);
+    expect((await wireRoundtrip(plain)).wire.version).toBe(1);
+    plain.documents[0]!.document = withDisabledLayerMask(plain.documents[0]!.document);
+    const current = await wireRoundtrip(plain);
+    expect(current.wire.version).toBe(6);
+    const retained = await wireRoundtrip(await acceptedRows(mode, true));
+    expect(retained.wire.version).toBe(6);
+    expect(syncOperationVersionForRoot(retained.wire.envelope)).toBe(6);
+    await expect(
+      parseSyncOperationText(JSON.stringify({ ...retained.wire, version: 1 }))
+    ).rejects.toThrow();
+  }
+);
 
 async function prepareOwned(rows: CapturedScenarioRows) {
   const { portable, wire } = await wireRoundtrip(rows);

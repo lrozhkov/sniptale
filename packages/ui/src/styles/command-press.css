@@ -125,7 +125,11 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
     color: var(--sniptale-color-text-secondary) !important;
   }
 
-  button[data-command-press][data-command-chrome='true']:enabled:hover {
+  button[data-command-press][data-command-chrome='true']:enabled:hover:not(
+      [aria-disabled='true'],
+      [aria-busy='true']
+    ) {
+    background: var(--sniptale-color-surface-hover) !important;
     color: var(--sniptale-color-text-primary) !important;
   }
 

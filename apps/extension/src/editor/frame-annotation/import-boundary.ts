@@ -1,12 +1,18 @@
 // policyStateIds: [] - canonical proxy keys are an immutable import allowlist, not authority state.
-import { parseSerializedFrameAnnotationSnapshot } from '../../features/highlighter/frame-annotation';
+import {
+  parseSerializedFrameAnnotationSnapshot,
+  type FrameAnnotationSnapshotV1,
+} from '../../features/highlighter/frame-annotation';
 import { CUSTOM_JSON_PROPS } from '../document/model/custom-json-props';
 import { createFrameAnnotationProxy, FRAME_ANNOTATION_PROXY_FILL } from './proxy';
 
-export function normalizeFrameAnnotationsInCanvasJson(canvasJson: string): string {
+export function normalizeFrameAnnotationsInCanvasJson(
+  canvasJson: string,
+  onSnapshot?: (snapshot: FrameAnnotationSnapshotV1) => void
+): string {
   const parsed = parseCanvasJson(canvasJson);
   if (!isRecord(parsed) || !Array.isArray(parsed['objects'])) return canvasJson;
-  const objects = parsed['objects'].map((value) => normalizeTopLevelFrameProxy(value));
+  const objects = parsed['objects'].map((value) => normalizeTopLevelFrameProxy(value, onSnapshot));
   const normalized = JSON.stringify({ ...parsed, objects });
   assertValidFrameAnnotationsInCanvasJson(normalized);
   return normalized;
@@ -69,7 +75,10 @@ const CANONICAL_PROXY_KEYS = new Set([
   'width',
 ]);
 
-function normalizeTopLevelFrameProxy(value: unknown): unknown {
+function normalizeTopLevelFrameProxy(
+  value: unknown,
+  onSnapshot?: (snapshot: FrameAnnotationSnapshotV1) => void
+): unknown {
   if (!isRecord(value)) return value;
   const hasFrameMetadata =
     value['sniptaleType'] === 'frame-annotation' ||
@@ -79,9 +88,9 @@ function normalizeTopLevelFrameProxy(value: unknown): unknown {
     validateFabricObject(value, false);
     return value;
   }
-  if (isCanonicalFrameProxy(value)) return value;
-
   const snapshot = parseSerializedFrameAnnotationSnapshot(value['sniptaleFrameAnnotationJson']);
+  if (snapshot) onSnapshot?.(snapshot);
+  if (isCanonicalFrameProxy(value, snapshot)) return value;
   if (
     !snapshot ||
     value['type'] !== 'Rect' ||
@@ -128,8 +137,10 @@ function validateFabricObject(value: unknown, nested: boolean): void {
   if (value['clipPath'] !== undefined) validateFabricObject(value['clipPath'], true);
 }
 
-function isCanonicalFrameProxy(value: Record<string, unknown>): boolean {
-  const snapshot = parseSerializedFrameAnnotationSnapshot(value['sniptaleFrameAnnotationJson']);
+function isCanonicalFrameProxy(
+  value: Record<string, unknown>,
+  snapshot = parseSerializedFrameAnnotationSnapshot(value['sniptaleFrameAnnotationJson'])
+): boolean {
   return Boolean(
     snapshot &&
     Object.keys(value).every((key) => CANONICAL_PROXY_KEYS.has(key)) &&

@@ -456,45 +456,61 @@ def cloud_init(
 ):
     if not image_reference.startswith("ghcr.io/lrozhkov/sniptale-qa@sha256:"):
         raise RuntimeError("Selectel runner requires an immutable QA image reference.")
-    archive = policy["runner"]["archive"]
-    metadata_deny = (
-        "iptables --wait --insert DOCKER-USER 1 --destination 169.254.169.254/32 --jump REJECT && "
-        "iptables --wait --check DOCKER-USER --destination 169.254.169.254/32 --jump REJECT"
-    )
+    runner = policy["runner"]
     metadata_guard = (
         "iptables --wait --check DOCKER-USER --destination 169.254.169.254/32 --jump REJECT"
     )
-    runner_command = (
-        f"{metadata_guard} && cd /opt/actions-runner && "
-        "runuser -u runner -- ./run.sh --jitconfig \"$(cat /run/sniptale-jit)\"; "
-        "status=$?; shred -u /run/sniptale-jit || rm -f /run/sniptale-jit; exit $status"
-    )
-    jit_install = (
-        "install -m 600 /dev/null /run/sniptale-jit && "
-        f"printf %s {shlex.quote(jit_config)} > /run/sniptale-jit"
-    )
-    cloud_scrub = (
-        "shred -u /var/lib/cloud/instance/user-data.txt "
-        "/var/lib/cloud/instance/scripts/runcmd 2>/dev/null || true"
-    )
+    # cloud-init runs runcmd in /bin/sh without errexit. Keep one failure boundary
+    # and parse the whole launch function before it removes the running script.
+    bootstrap = f"""set -eu
+archive={shlex.quote('/tmp/' + runner['archive'])}
+remove_secret() {{
+  if [ -f "$1" ]; then
+    shred -u "$1" 2>/dev/null || rm -f -- "$1"
+  fi
+}}
+scrub_cloud_init() {{
+  remove_secret /var/lib/cloud/instance/user-data.txt
+  remove_secret /var/lib/cloud/instance/scripts/runcmd
+}}
+cleanup() {{
+  status=$?
+  set +e
+  rm -f -- "$archive"
+  remove_secret /run/sniptale-jit
+  scrub_cloud_init
+  exit "$status"
+}}
+trap cleanup EXIT
+systemctl enable --now docker
+useradd --create-home --shell /bin/bash runner
+usermod --append --groups docker runner
+mkdir --parents /opt/actions-runner
+curl --fail --location --silent --show-error --output "$archive" {shlex.quote(runner['url'])}
+printf '%s  %s\\n' {shlex.quote(runner['sha256'])} "$archive" | sha256sum --check --strict
+tar --extract --gzip --file "$archive" --directory /opt/actions-runner
+rm -f -- "$archive"
+chown --recursive runner:runner /opt/actions-runner
+docker pull {shlex.quote(image_reference)}
+iptables --wait --insert DOCKER-USER 1 --destination 169.254.169.254/32 --jump REJECT
+{metadata_guard}
+install -m 600 /dev/null /run/sniptale-jit
+printf %s {shlex.quote(jit_config)} > /run/sniptale-jit
+start_runner() {{
+  scrub_cloud_init
+  {metadata_guard}
+  cd /opt/actions-runner
+  jit=$(cat /run/sniptale-jit)
+  runuser -u runner -- ./run.sh --jitconfig "$jit"
+}}
+start_runner
+"""
     host_packages = ", ".join(read_host_tools()["packages"])
     source = f"""#cloud-config
 package_update: true
 packages: [{host_packages}]
 runcmd:
-  - [systemctl, enable, --now, docker]
-  - [useradd, --create-home, --shell, /bin/bash, runner]
-  - [usermod, --append, --groups, docker, runner]
-  - [mkdir, --parents, /opt/actions-runner]
-  - [curl, --fail, --location, --silent, --show-error, --output, /tmp/{archive}, {policy['runner']['url']}]
-  - [bash, -c, {json.dumps(f"echo '{policy['runner']['sha256']}  /tmp/{archive}' | sha256sum --check --strict")}]
-  - [tar, --extract, --gzip, --file, /tmp/{archive}, --directory, /opt/actions-runner]
-  - [chown, --recursive, runner:runner, /opt/actions-runner]
-  - [docker, pull, {image_reference}]
-  - [bash, -c, {json.dumps(metadata_deny)}]
-  - [bash, -c, {json.dumps(jit_install)}]
-  - [bash, -c, {json.dumps(cloud_scrub)}]
-  - [bash, -c, {json.dumps(runner_command)}]
+  - {json.dumps(bootstrap)}
 """
     return base64.b64encode(source.encode()).decode(), f"sha256:{hashlib.sha256(source.encode()).hexdigest()}"
 

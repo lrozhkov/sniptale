@@ -22,6 +22,13 @@ export const graphicTypes = {
   arrow: 'ARROW',
 } as const;
 export const connectorWidth = scalar(1, 32, 1, 'px', 4);
+export const privacyBlurRadius = scalar(1, 40, 1, 'px', 12);
+export const privacyBox = {
+  x: rectangleFields.x.initial,
+  y: 0.45,
+  width: rectangleFields.width.initial,
+  height: 0.1,
+} as const;
 export function isGraphicKind(value: unknown): value is GraphicKind {
   return graphicKinds.some((kind) => kind === value);
 }

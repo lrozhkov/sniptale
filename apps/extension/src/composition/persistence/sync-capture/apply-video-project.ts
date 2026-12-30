@@ -80,6 +80,7 @@ import {
   parseVideoProjectEntry,
   parseProjectAssetEntry,
   parseProjectExportEntry,
+  withProjectExportMimeType,
 } from '../projects/read-guards';
 import type { VideoProjectEntry } from '../projects/contracts';
 import {
@@ -619,8 +620,10 @@ async function publishApplication(
       const owner = parseAssetOwner(
         await tx.objectStore(ASSET_OWNERS_STORE).get(['project-export', item.entry.id, 'body'])
       );
+      const existing = parseProjectExportEntry(raw);
       if (
-        JSON.stringify(parseProjectExportEntry(raw)) !== JSON.stringify(item.entry) ||
+        !existing ||
+        JSON.stringify(withProjectExportMimeType(existing)) !== JSON.stringify(item.entry) ||
         JSON.stringify(parseAssetRef(ref)) !== JSON.stringify(item.ref) ||
         !owner ||
         owner.assetId !== item.ref.assetId
@@ -735,9 +738,10 @@ export async function loadProjectReplicaExport(input: {
     await tx.done;
     return null;
   }
-  const entry = parseProjectExportEntry(raw);
-  if (!entry || entry.id !== input.exportId || entry.projectId !== input.projectId)
+  const stored = parseProjectExportEntry(raw);
+  if (!stored || stored.id !== input.exportId || stored.projectId !== input.projectId)
     throw new VideoProjectApplyConflictError('project-changed');
+  const entry = withProjectExportMimeType(stored);
   const ref = parseAssetRef(await tx.objectStore(ASSET_REFS_STORE).get(entry.assetId));
   const owner = parseAssetOwner(
     await tx.objectStore(ASSET_OWNERS_STORE).get(['project-export', entry.id, 'body'])

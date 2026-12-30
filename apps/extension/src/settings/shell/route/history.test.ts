@@ -3,8 +3,13 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { hasPaletteDraft } from '../../../composition/persistence/interface-palette';
 import { useSettingsRoute } from './history';
 import { navigateWithinSettings } from '../../runtime/route-navigation';
+
+vi.mock('../../../composition/persistence/interface-palette', () => ({
+  hasPaletteDraft: vi.fn(() => false),
+}));
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -32,6 +37,7 @@ afterEach(() => {
   container = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it('normalizes the initial legacy route with replaceState', () => {
@@ -287,4 +293,29 @@ it('syncs navigateWithinSettings when unlocked and restores the locked URL when 
   expect(latest?.route).toEqual({ section: 'saving', view: 'connection' });
   expect(location.search).toBe('?keep=1&section=saving&view=connection');
   expect(location.hash).toBe('#anchor');
+});
+
+it('restores a connected appearance draft without putting it into the address', () => {
+  vi.stubEnv('MODE', 'standalone');
+  vi.mocked(hasPaletteDraft).mockReturnValueOnce(true);
+  history.replaceState(null, '', '/settings.html?section=events-logs&source=delivery');
+  act(() => root?.render(createElement(Harness)));
+  expect(latest?.route).toEqual({ section: 'interface-browser', view: 'interface' });
+  expect(location.search).toBe('?source=delivery&section=interface-browser&view=interface');
+});
+
+it('preserves the exact implicit appearance address until the editor releases navigation', () => {
+  history.replaceState(null, '', '/settings.html?keep=appearance#anchor');
+  navigationBlocked = true;
+  act(() => root?.render(createElement(Harness)));
+  act(() => {
+    history.replaceState(null, '', '/settings.html?section=saving&keep=other');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(location.search + location.hash).toBe('?keep=appearance#anchor');
+  expect(latest?.route).toEqual({ section: 'interface-browser', view: 'interface' });
+  navigationBlocked = false;
+  act(() => root?.render(createElement(Harness)));
+  act(() => latest?.navigate({ section: 'saving' }));
+  expect(location.search).toContain('section=saving');
 });

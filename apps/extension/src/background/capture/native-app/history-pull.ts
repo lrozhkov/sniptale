@@ -163,20 +163,24 @@ export function createNativeRecordingHistoryPuller(deps: NativeHistoryPullDepend
           intent,
           writer.writerGeneration,
           () => store.getHead(writer),
-          () =>
-            store.begin(
+          () => {
+            lease(intent);
+            return store.begin(
               writer,
               { width: intent.width, height: intent.height },
               intent.recordingId,
               intent.operationId
-            )
+            );
+          }
         );
       },
       async append(entry, bytes) {
         if (!writer || !store) throw new NativeRecordingHistoryError('invalid');
+        lease(intent);
         await store.append(writer, { entry, bytes });
       },
       async finalize(descriptor) {
+        lease(intent);
         if (writer && store) await store.finalize(writer, descriptor, descriptor.state);
       },
       save: (descriptor, pull) => commit(intent, { kind: 'cursor', descriptor, pull }),
@@ -224,14 +228,19 @@ export function createNativeRecordingHistoryPuller(deps: NativeHistoryPullDepend
           intent,
           writer.writerGeneration,
           () => store.getHead(writer),
-          () => store.begin(writer, intent.recordingId, intent.operationId)
+          () => {
+            lease(intent);
+            return store.begin(writer, intent.recordingId, intent.operationId);
+          }
         );
       },
       async append(entry, bytes) {
         if (!writer || !store) throw new NativeRecordingHistoryError('invalid');
+        lease(intent);
         await store.append(writer, { entry, bytes });
       },
       async finalize(descriptor) {
+        lease(intent);
         if (writer && store) await store.finalize(writer, descriptor);
       },
       save: (descriptor, pull) => commit(intent, { kind: 'events', descriptor, pull }),

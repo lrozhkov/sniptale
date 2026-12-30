@@ -1,8 +1,6 @@
 import { saveScenarioCaptureStepToProject } from '../../../composition/persistence/scenario/store/capture-step';
-import {
-  getScenarioProjectRecord,
-  listScenarioProjectSummaries,
-} from '../../../composition/persistence/scenario/store/public';
+import { listScenarioProjectSummaries } from '../../../composition/persistence/scenario/store/public';
+import { getScenarioProjectEntry } from '../../../composition/persistence/scenario/projects';
 import type { ScenarioSaveCaptureStepMessage } from '../../../contracts/messaging/contracts/types';
 import type { ScenarioSessionService } from '../session-service';
 import type { PendingScenarioCapture, PendingScenarioCaptureInput } from '../session-service/types';
@@ -89,6 +87,16 @@ export function saveScenarioCaptureForProject(projectId: string, args: ScenarioC
   );
 }
 
+export async function listWritableScenarioProjects() {
+  const projects = await listScenarioProjectSummaries({ recoverPublications: false });
+  return projects.filter(
+    (item) =>
+      item.availability === 'available' &&
+      item.lifecycle?.trashedAt === undefined &&
+      item.purpose !== 'step-template'
+  );
+}
+
 export async function buildScenarioSessionPayload(
   tabId: number,
   scenarioSessionService: ScenarioSessionService
@@ -96,7 +104,7 @@ export async function buildScenarioSessionPayload(
   const [session, surface, projects] = await Promise.all([
     scenarioSessionService.getSession(tabId),
     scenarioSessionService.getSurface(tabId),
-    listScenarioProjectSummaries(),
+    listWritableScenarioProjects(),
   ]);
   const activeProject = session.projectId
     ? (projects.find(
@@ -111,7 +119,17 @@ export async function buildScenarioSessionPayload(
   return {
     session,
     surface,
-    projects,
+    projects: activeProject
+      ? [
+          {
+            id: activeProject.id,
+            name: activeProject.name,
+            availability: activeProject.availability,
+            createdAt: activeProject.createdAt,
+            updatedAt: activeProject.updatedAt,
+          },
+        ]
+      : [],
     projectRevision,
     recentSteps,
     snapshot: {
@@ -130,14 +148,19 @@ export async function resolveProjectSelection(projectId: string | null): Promise
     return { id: null, name: null };
   }
 
-  const project = await getScenarioProjectRecord(projectId);
-  if (!project) {
+  const entry = await getScenarioProjectEntry(projectId);
+  if (
+    !entry ||
+    entry.project.id !== projectId ||
+    entry.project.purpose === 'step-template' ||
+    entry.lifecycle?.trashedAt !== undefined
+  ) {
     throw new Error(`Scenario project not found: ${projectId}`);
   }
 
   return {
-    id: project.id,
-    name: project.name,
+    id: entry.project.id,
+    name: entry.project.name,
   };
 }
 

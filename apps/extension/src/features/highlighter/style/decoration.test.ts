@@ -23,7 +23,7 @@ describe('frame custom-css decoration projection', () => {
     });
     expect(projectFrameDecorationCssStyles(validation.styles)).toEqual({
       backgroundImage: 'linear-gradient(red, blue)',
-      boxShadow: '0 0 4px red',
+      boxShadow: 'red 0px 0px 4px',
     });
   });
 

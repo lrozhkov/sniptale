@@ -24,6 +24,7 @@ export function renderToggleGridPreview(locale: AppLocale) {
               setActive((prev) => ({ ...prev, [key]: !prev[key] }));
             return (
               <ToggleGrid
+                appearance="segments"
                 ariaLabel={translate('designSystem.page.previewFormatting', locale)}
                 options={[
                   {

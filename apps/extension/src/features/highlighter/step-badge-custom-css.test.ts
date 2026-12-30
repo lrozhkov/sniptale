@@ -16,7 +16,7 @@ text-transform: uppercase;
   ).toMatchObject({
     error: null,
     styles: {
-      badge: { borderRadius: '6px', boxShadow: '0 2px 6px #0004' },
+      badge: { borderRadius: '6px', boxShadow: 'rgba(0, 0, 0, 0.267) 0px 2px 6px' },
       text: { fontStyle: 'italic', textTransform: 'uppercase' },
     },
   });

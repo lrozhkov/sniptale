@@ -35,7 +35,9 @@ import { sameReviewValue } from './history-value';
 import { applySequenceChange } from './montage/history';
 import { replaySequenceContent } from './montage/links';
 import { sequenceBindingsFit } from './montage/anchors';
-import { loadQuickEditAdvancedContentState } from './advanced/validation';
+import { speedRamp, sameSpeedMotion } from './speed-ramp';
+import { parseSpeedRamp, readSpeedRamps } from './speed-ramp-storage';
+import { loadQuickEditAdvancedContentState, reviewMotionFits } from './advanced/validation';
 import {
   timelineAudioFits,
   anchorReviewAudioClipBounded,
@@ -168,18 +170,23 @@ export function reviewAdvancedContentBaseline(state: {
   };
 }
 
+/** Keep the legacy encoding for ordinary entries. A draft has no durable identity. */
+function itemComparisonValue(item: { id: string } | null) {
+  if (item && speedRamp in item) throw new ReviewHistoryError('identity-invalid');
+  return item && 'ramp' in item ? item : JSON.stringify(item);
+}
+
 function replaceItem<T extends { id: string }>(items: T[], before: T | null, after: T | null): T[] {
   const id = before?.id ?? after?.id;
   if (!id || (before && after && before.id !== after.id)) {
     throw new ReviewHistoryError('identity-invalid');
   }
   const existing = items.find((item) => item.id === id) ?? null;
-  const existingJson = JSON.stringify(existing);
-  const beforeJson = JSON.stringify(before);
-  if (existingJson !== beforeJson) {
+  const prior = itemComparisonValue(before);
+  if (!sameReviewValue(itemComparisonValue(existing), prior)) {
     throw new ReviewHistoryError('before-mismatch');
   }
-  if (beforeJson === JSON.stringify(after)) {
+  if (sameReviewValue(prior, itemComparisonValue(after))) {
     throw new ReviewHistoryError('no-change');
   }
   return [...items.filter((item) => item.id !== id), ...(after ? [after] : [])].sort((a, b) =>
@@ -472,6 +479,8 @@ export function checkTimelinePlacement(
   previous?: ReviewDocument
 ) {
   const duration = durationOf(document, source);
+  if (!document.sequence && !reviewMotionFits(document.advancedContent, duration))
+    throw new ReviewHistoryError('identity-invalid');
   const old = document.sequence ? previous?.advancedContent : undefined;
   const retained = !!document.sequence && !previous;
   function stays(
@@ -720,6 +729,14 @@ function projectEditChanges(
   let edits = document.edits;
   for (const [index, { before, after }] of changes.entries()) {
     try {
+      for (const edit of [before, after]) {
+        if (
+          edit?.kind === 'speed' &&
+          'ramp' in edit &&
+          !parseSpeedRamp(edit.ramp, edit.rate, edit.start, edit.end, source.duration)
+        )
+          throw new ReviewHistoryError('identity-invalid');
+      }
       edits = replaceItem(edits, before, after);
     } catch (error) {
       if (!(error instanceof ReviewHistoryError)) throw error;
@@ -758,23 +775,24 @@ function projectEditChanges(
     .filter((e): e is ReviewEdit => !!e);
   if (changed.every((edit) => edit.kind === 'transition')) return { ...document, edits };
   const cutChanged = changed.some((edit) => edit.kind === 'cut');
-  const preserveVisuals = flags.preserveVisualAnchors && cutChanged;
   const speeds = changes.flatMap(({ before, after }) => {
     if (
       before?.kind === 'speed' &&
       after?.kind === 'speed' &&
       before.start === after.start &&
       before.end === after.end &&
-      before.rate === after.rate
+      sameSpeedMotion(before, after)
     )
       return [];
     return [before, after].filter(
       (edit): edit is Extract<ReviewEdit, { kind: 'speed' }> => edit?.kind === 'speed'
     );
   });
-  const visualMap = preserveVisuals
-    ? buildReviewTimeMap(source.duration, document.edits)
-    : undefined;
+  const rampChanged = speeds.some((edit) => edit.ramp);
+  const visualMap =
+    flags.preserveVisualAnchors && (cutChanged || rampChanged)
+      ? buildReviewTimeMap(source.duration, document.edits)
+      : undefined;
   const initial = document.advancedContent;
   const needsSourceVisualMap =
     visualMap &&
@@ -820,9 +838,12 @@ function projectEditChanges(
       if (
         !clip.visualAnchor &&
         generated &&
-        (!parseReviewVisualAnchor(generated, clip.end - clip.start) ||
+        (!parseReviewVisualAnchor(generated, clip.end - clip.start, { format: readSpeedRamps }) ||
           !isCanonicalReviewVisualAnchor(generated) ||
-          generated.some((span) => span.freezeId === undefined && span.end > source.duration))
+          generated.some(
+            (span) =>
+              span.freezeId === undefined && (span.ramp?.sourceEnd ?? span.end) > source.duration
+          ))
       ) {
         throw new ReviewHistoryError('text-invalid');
       }
@@ -900,7 +921,7 @@ function projectEditChanges(
   const editsFreeze = changed.some((edit) => edit.kind === 'freeze');
   if (camera && flags.preserveWebcamAnchors && (visualMap || editsFreeze)) {
     const cameraMap =
-      visualMap ??
+      (rampChanged ? undefined : visualMap) ??
       (camera.timeDomain === 'result' && !hasReviewWebcamAnchors(camera)
         ? buildReviewCameraTimeMap(source.duration, document.edits)
         : []);
@@ -1017,7 +1038,7 @@ function projectEditChanges(
         speeds
       ),
     };
-    const admitted = loadQuickEditAdvancedContentState(advancedContent);
+    const admitted = loadQuickEditAdvancedContentState(advancedContent, readSpeedRamps);
     if (!admitted) throw new ReviewHistoryError('text-invalid');
     advancedContent = admitted;
   }
@@ -1035,6 +1056,16 @@ function projectEditChanges(
   {
     admitWebcamProjection(advancedContent, source, edits);
     const clockChanges = changes.flatMap(({ before, after }) => {
+      if (
+        before?.kind === 'speed' &&
+        after?.kind === 'speed' &&
+        before.ramp &&
+        after.ramp &&
+        before.start === after.start &&
+        before.end === after.end &&
+        sameSpeedMotion(before, after)
+      )
+        return [];
       if (
         before?.kind === 'freeze' &&
         after?.kind === 'freeze' &&
@@ -1171,19 +1202,22 @@ function projectEditChanges(
       }
       return nextClips;
     };
-    const content = loadQuickEditAdvancedContentState({
-      ...advancedContent,
-      audio: {
-        ...advancedContent.audio,
-        voiceoverSegments: next,
-        music: anchorLane(
-          advancedContent.audio.music,
-          (clip) => Boolean(clip.sourceAnchor) || preserveCutAudio || editsFreeze,
-          false
-        ),
-        voiceover: anchorLane(advancedContent.audio.voiceover, () => true, true),
+    const content = loadQuickEditAdvancedContentState(
+      {
+        ...advancedContent,
+        audio: {
+          ...advancedContent.audio,
+          voiceoverSegments: next,
+          music: anchorLane(
+            advancedContent.audio.music,
+            (clip) => Boolean(clip.sourceAnchor) || preserveCutAudio || editsFreeze,
+            false
+          ),
+          voiceover: anchorLane(advancedContent.audio.voiceover, () => true, true),
+        },
       },
-    });
+      readSpeedRamps
+    );
     if (!content) throw new ReviewHistoryError('voiceover-invalid');
     if (nextAudio !== next) admitHeldAudioProjection(content.audio, () => nextAudio);
     return { ...document, edits, advancedContent: content };

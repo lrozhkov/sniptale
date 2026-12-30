@@ -1,3 +1,4 @@
+import type { StoredSpeedRamp } from './speed-ramp';
 import type { SequenceAction } from './montage/model';
 import type { ReviewTransitionSettings } from './source-types';
 export type { ReviewSource, ReviewTransitionSettings } from './source-types';
@@ -78,7 +79,7 @@ export type ReviewEdit =
   | (ReviewEditRange &
       (
         | { kind: 'cut'; transition?: ReviewTransitionSettings }
-        | { kind: 'speed'; rate: number; audio: 'speed' | 'mute' }
+        | { kind: 'speed'; rate: number; audio: 'speed' | 'mute'; ramp?: StoredSpeedRamp }
         | {
             kind: 'freeze';
             /** Added project seconds; the original source interval stays empty. */

@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import istanbulCoverage from 'istanbul-lib-coverage';
 
-import { runRepoNodeEntryAsync, runUnitTests } from '../unit/verify-unit-tests.mjs';
+import {
+  isTestExecutionInterrupted,
+  runRepoNodeEntryAsync,
+  runUnitTests,
+} from '../unit/verify-unit-tests.mjs';
 import { isTimeoutOnlyFile, parseUnitAttemptReport } from '../unit/unit-timeout-reporter.mjs';
 
 const { createCoverageMap } = istanbulCoverage;
@@ -34,7 +38,7 @@ function attemptExecutor({ cwd, directory, execute, retry }) {
       [
         ...args.filter((arg) => arg !== '--passWithNoTests'),
         '--retry=0',
-        '--reporter=default',
+        ...(args.includes('--reporter=default') ? [] : ['--reporter=default']),
         `--reporter=${path.join(cwd, REPORTER)}`,
         '--coverage.reportOnFailure=true',
         `--coverage.reportsDirectory=${directory}`,
@@ -57,6 +61,7 @@ function readAttempt({ directory, expectedFiles, processResult, number, file }) 
   );
   if (
     processResult.signal ||
+    processResult.interrupted ||
     ![0, 1].includes(processResult.status) ||
     (processResult.status === 0) !== (report.reason === 'passed')
   ) {
@@ -65,7 +70,7 @@ function readAttempt({ directory, expectedFiles, processResult, number, file }) 
   return { number, file, process: processResult, report, directory };
 }
 
-function mergeCoverage(attempts, destination, cwd) {
+export function mergeCoverage(attempts, destination, cwd, requiredFiles = []) {
   const merged = createCoverageMap({});
   for (const attempt of attempts) {
     const map = createCoverageMap(readJson(path.join(attempt.directory, 'coverage-final.json')));
@@ -75,6 +80,11 @@ function mergeCoverage(attempts, destination, cwd) {
       if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
         throw new Error('Unit attempt coverage escapes the repository.');
       }
+    }
+    const files = new Set(map.files().map((file) => path.resolve(cwd, file)));
+    for (const file of requiredFiles) {
+      if (!files.has(path.resolve(cwd, file)))
+        throw new Error('Missing batch coverage for ' + file);
     }
     merged.merge(map);
   }
@@ -88,9 +98,10 @@ export async function runCoverageWithTimeoutRetry({
   pool,
   expectedInputDigest,
   getInputDigest,
+  expectedFiles = null,
+  root = path.join(cwd, '.tmp/coverage/unit'),
   execute = runRepoNodeEntryAsync,
 }) {
-  const root = path.join(cwd, '.tmp/coverage/unit');
   const attempts = [];
   const assertUnchanged = () => {
     if (getInputDigest() !== expectedInputDigest)
@@ -114,7 +125,7 @@ export async function runCoverageWithTimeoutRetry({
     attempts.push(evidence);
     const completed = readAttempt({
       directory,
-      expectedFiles: file ? [file] : null,
+      expectedFiles: file ? [file] : expectedFiles,
       processResult,
       number,
       file,
@@ -139,7 +150,10 @@ export async function runCoverageWithTimeoutRetry({
     mergeCoverage(attempts, reportPath, cwd);
     return result(0, attempts, null, reportPath);
   } catch (error) {
-    return result(1, attempts, error instanceof Error ? error.message : String(error), null);
+    return {
+      ...result(1, attempts, error instanceof Error ? error.message : String(error), null),
+      ...(isTestExecutionInterrupted(error) ? { interrupted: true } : {}),
+    };
   }
 }
 
@@ -196,6 +210,7 @@ export function readUnitAttemptEvidence(text) {
       attempt.number !== index + 1 ||
       !attempt.process ||
       attempt.process.signal ||
+      attempt.process.interrupted ||
       typeof attempt.process.stdout !== 'string' ||
       typeof attempt.process.stderr !== 'string' ||
       ![0, 1].includes(attempt.process.status) ||

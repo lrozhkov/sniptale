@@ -1,4 +1,4 @@
-import { openWebSnapshotViewerPage } from '../../../platform/navigation/extension-pages';
+import { openLibraryTab, type LaunchLibraryPage } from './library-page';
 import { translate } from '../../../platform/i18n';
 import {
   importWebSnapshotPackage,
@@ -61,7 +61,8 @@ export function createImportDroppedLibraryFilesAction(
 
 export function createConfirmWebSnapshotImportAction(
   controller: GalleryImportController,
-  withBusy: GalleryBusyAction
+  withBusy: GalleryBusyAction,
+  launch: LaunchLibraryPage = openLibraryTab
 ) {
   return async (): Promise<void> => {
     const pending = controller.state.storage.pendingWebSnapshotImport;
@@ -80,8 +81,9 @@ export function createConfirmWebSnapshotImportAction(
       } catch {
         refreshFailed = true;
       }
+      controller.state.folders?.offerImport([assetId]);
       try {
-        await openWebSnapshotViewerPage(assetId);
+        await launch({ kind: 'archive', snapshotId: assetId });
       } catch {
         controller.actions.surface.setBanner(
           translate('gallery.importModal.webSnapshotImportedOpenFailed')

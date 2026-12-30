@@ -1,5 +1,7 @@
 import { Type } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
 import {
   DEFAULT_DRAWING_COLORS,
   DRAWING_TEXT_FONT_FAMILIES,
@@ -9,11 +11,15 @@ import {
 } from '../../features/drawing/public';
 import { translate } from '../../platform/i18n';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
+import { FontField } from '../../ui/font-field';
 import { DrawingColorOptions, DrawingTextBackgroundOptions } from '../../ui/drawing-tools/options';
 import { useEditorStore } from '../state/useEditorStore';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 
-const fontLabels: Record<DrawingFontFamily, Parameters<typeof translate>[0]> = {
+const fontLabels: Record<
+  (typeof DRAWING_TEXT_FONT_FAMILIES)[number],
+  Parameters<typeof translate>[0]
+> = {
   sans: 'content.toolbar.drawingTextFontSans',
   serif: 'content.toolbar.drawingTextFontSerif',
   mono: 'content.toolbar.drawingTextFontMono',
@@ -35,6 +41,9 @@ export function EditorTechnicalDataTextSettings() {
   const boundaryRef = useRef<HTMLDivElement>(null);
   const settings = useEditorStore((state) => state.technicalDataTextSettings);
   const updateSettings = useEditorStore((state) => state.updateTechnicalDataTextSettings);
+  const [nameSlot, setNameSlot] = useState<HTMLSpanElement | null>(null);
+  const custom = isLibraryFont(settings.fontFamily);
+  const label = translate('editor.compact.font');
 
   return (
     <div
@@ -43,27 +52,48 @@ export function EditorTechnicalDataTextSettings() {
       data-ui="editor.technical-data.text-settings"
     >
       <InspectorParameterRow
-        label={translate('editor.compact.font')}
+        label={label}
+        labelAccessory={custom ? <span ref={setNameSlot} className="inline-flex" /> : null}
         dataUi="editor.technical-data.font-row"
       >
-        <SegmentedRow<DrawingFontFamily>
-          ariaLabel={translate('editor.compact.font')}
-          columns={4}
+        <FontField
+          editor="image"
           value={settings.fontFamily}
+          text=""
+          label={label}
           onChange={(fontFamily) => updateSettings({ fontFamily })}
-          options={DRAWING_TEXT_FONT_FAMILIES.map((fontFamily) => ({
-            value: fontFamily,
-            label: translate(fontLabels[fontFamily]),
-            icon: (
-              <span
-                aria-hidden="true"
-                style={{ fontFamily: resolveDrawingTextFontFamily(fontFamily) }}
-              >
-                {fontPreview}
-              </span>
-            ),
-          }))}
-        />
+        >
+          {(name) => (
+            <>
+              {custom &&
+                nameSlot &&
+                createPortal(
+                  <span className="max-w-14 truncate" title={name}>
+                    {name}
+                  </span>,
+                  nameSlot
+                )}
+              <SegmentedRow<DrawingFontFamily>
+                ariaLabel={custom ? `${label} · ${name}` : label}
+                columns={4}
+                value={settings.fontFamily}
+                onChange={(fontFamily) => updateSettings({ fontFamily })}
+                options={DRAWING_TEXT_FONT_FAMILIES.map((fontFamily) => ({
+                  value: fontFamily,
+                  label: translate(fontLabels[fontFamily]),
+                  icon: (
+                    <span
+                      aria-hidden="true"
+                      style={{ fontFamily: resolveDrawingTextFontFamily(fontFamily) }}
+                    >
+                      {fontPreview}
+                    </span>
+                  ),
+                }))}
+              />
+            </>
+          )}
+        </FontField>
       </InspectorParameterRow>
       <InspectorParameterRow
         label={translate('content.toolbar.drawingTextSize')}

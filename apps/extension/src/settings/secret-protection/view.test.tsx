@@ -55,9 +55,17 @@ it('keeps AI unenrolled when only WebDAV uses the locked common phrase', () => {
   act(() => actions[1]?.click());
   expect(state.handleOpenDisableDialog).toHaveBeenCalledWith('webdav');
 });
-it('names enrolled WebDAV credentials and AI keys in global reset consent', () => {
+it('names protected WebDAV and S3 credentials and AI keys in both reset translations', () => {
   const description = translate('settings.secretProtection.resetDescription', 'en');
-  expect(description).toContain('WebDAV');
+  expect(description).toContain('WebDAV or S3 credentials');
+  expect(description).toContain('WebDAV password or S3 keys');
+  const russian = translate('settings.secretProtection.resetDescription', 'ru');
+  expect(russian).toContain('API-ключи провайдеров AI');
+  expect(russian).toContain('учётные данные WebDAV или S3');
+  expect(russian).toContain('пароль WebDAV или ключи S3');
+  expect(russian).toContain('удалённые файлы');
+  for (const locale of ['en', 'ru'] as const)
+    expect(translate('settings.secretProtection.webdavParticipant', locale)).toMatch(/WebDAV.+S3/u);
   expect(description).toContain('AI provider API keys');
   expect(description).toContain('remote files');
 });

@@ -2,7 +2,7 @@ import type {
   ScenarioRecorderSurfaceState,
   ScenarioSessionState,
 } from '@sniptale/runtime-contracts/scenario/types/session';
-import type { PendingScenarioAssetEntry } from '../../../composition/persistence/scenario/contracts';
+import type { ScenarioSessionServiceCore } from './runtime/types/core';
 import {
   deletePendingScenarioAsset,
   listPendingScenarioAssets,
@@ -28,39 +28,25 @@ type ScenarioSessionMaps = {
   surfaces: Map<number, ScenarioRecorderSurfaceState>;
 };
 
-function collectExpectedPendingAssetTabs(
-  pendingCaptures: Map<number, PendingScenarioCapture>
-): Map<string, number> {
-  const expectedTabsByAssetId = new Map<string, number>();
-  pendingCaptures.forEach((capture, tabId) => {
-    expectedTabsByAssetId.set(capture.pendingAssetId, tabId);
-  });
-  return expectedTabsByAssetId;
-}
-
-function isOwnedPendingScenarioAsset(
-  entry: PendingScenarioAssetEntry,
-  expectedTabsByAssetId: Map<string, number>
-): boolean {
-  return expectedTabsByAssetId.get(entry.id) === entry.tabId;
-}
-
-async function reconcilePendingScenarioAssetStore(
-  pendingCaptures: Map<number, PendingScenarioCapture>
+/** Recheck the accepted references under the same queue that stages and saves captures. */
+export async function recoverPendingScenarioAssets(
+  core: Pick<ScenarioSessionServiceCore, 'pendingCaptures' | 'runPersistedWrite'>
 ): Promise<void> {
-  const expectedTabsByAssetId = collectExpectedPendingAssetTabs(pendingCaptures);
-  let pendingAssets: PendingScenarioAssetEntry[];
-  try {
-    pendingAssets = await listPendingScenarioAssets();
-  } catch (error) {
-    logger.warn('Failed to list pending scenario capture assets for recovery cleanup', { error });
-    return;
-  }
+  const candidates = await listPendingScenarioAssets();
+  if (!candidates.length) return;
 
-  await Promise.all(
-    pendingAssets
-      .filter((entry) => !isOwnedPendingScenarioAsset(entry, expectedTabsByAssetId))
-      .map(async (entry) => {
+  await core.runPersistedWrite(async () => {
+    const stored = await readStoredScenarioSessions({ requireCompleteOwnership: true });
+    const owned = new Set<string>();
+    for (const { pendingCapture } of stored.values()) {
+      if (pendingCapture) owned.add(pendingCapture.pendingAssetId);
+    }
+    for (const capture of core.pendingCaptures.values()) owned.add(capture.pendingAssetId);
+
+    await Promise.all(
+      candidates.map(async (entry) => {
+        // Deletion uses only the asset id, so a conflicting tab id cannot prove absence.
+        if (owned.has(entry.id)) return;
         try {
           await deletePendingScenarioAsset(entry.id);
         } catch (error) {
@@ -71,7 +57,8 @@ async function reconcilePendingScenarioAssetStore(
           });
         }
       })
-  );
+    );
+  });
 }
 
 export async function hydrateScenarioSessionState(state: ScenarioSessionMaps): Promise<void> {
@@ -82,7 +69,6 @@ export async function hydrateScenarioSessionState(state: ScenarioSessionMaps): P
     storedSessions,
     surfaces: state.surfaces,
   });
-  await reconcilePendingScenarioAssetStore(state.pendingCaptures);
 }
 
 export async function persistScenarioSessionState(state: ScenarioSessionMaps): Promise<void> {

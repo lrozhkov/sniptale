@@ -52,3 +52,14 @@ it('installs the standalone client without opening a second persistence owner', 
   expect(markup).toContain('Connected editor');
   expect(markup).not.toContain('<main>');
 });
+
+it('keeps extension Gallery recovery inside library admission even with a connected global', async () => {
+  vi.stubEnv('MODE', 'production');
+  vi.stubGlobal('location', new URL('chrome-extension://extension/gallery/index.html'));
+  const install = vi.fn();
+  vi.stubGlobal('sniptaleConnectedGallery', { install });
+  await import('./index');
+  const markup = renderToStaticMarkup(bootstrap.mock.calls[0]?.[0].element);
+  expect(markup).toContain('<main>Library</main>');
+  expect(install).not.toHaveBeenCalled();
+});

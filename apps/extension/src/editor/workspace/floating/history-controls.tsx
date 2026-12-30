@@ -5,7 +5,7 @@ import { FloatingChromeToolbar, floatingChromeClassNames } from '@sniptale/ui/fl
 import { translate } from '../../../platform/i18n';
 import { useEditorController } from '../../application/controller-context';
 import { fireAndReportEditorAction } from '../../runtime/async-actions';
-import { getRedoButtonTitle, getUndoButtonTitle } from '../toolbar/history-titles';
+import { getHistoryButtonHints } from '../toolbar/history-titles';
 import { EditorHistoryResetPopover, type EditorHistoryResetMode } from './history-reset-popover';
 import { useEditorTopChromeLayout } from './top-chrome-layout';
 
@@ -67,7 +67,7 @@ export function EditorFloatingToolHistoryControls(props: {
       >
         <ContentToolbarButton
           tone="utility"
-          title={getUndoButtonTitle(props.history.canUndo)}
+          {...getHistoryButtonHints('undo', props.history.canUndo)}
           disabled={!props.history.canUndo}
           onClick={() => runSelectionAwareAction('toolbar-undo', () => controller.undo())}
           dataUi="editor.floating.tool-rail.history.undo"
@@ -76,7 +76,7 @@ export function EditorFloatingToolHistoryControls(props: {
         </ContentToolbarButton>
         <ContentToolbarButton
           tone="utility"
-          title={getRedoButtonTitle(props.history.canRedo)}
+          {...getHistoryButtonHints('redo', props.history.canRedo)}
           disabled={!props.history.canRedo}
           onClick={() => runSelectionAwareAction('toolbar-redo', () => controller.redo())}
           dataUi="editor.floating.tool-rail.history.redo"

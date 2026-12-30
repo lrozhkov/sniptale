@@ -22,6 +22,8 @@ const delegatedMutationHelpers = new Set([
   'apps/extension/src/composition/persistence/effect-bundles/preferences.ts',
   // Validates the caller's active permit before returning its transaction writer.
   'apps/extension/src/composition/persistence/effect-bundles/settings-transfer.ts',
+  // Validates the active atomic permit from font-library/cleanup before reading templates and mutating.
+  'apps/extension/src/composition/persistence/font-library/retention.ts',
   'apps/extension/src/composition/persistence/image-workspaces/backup-restore.ts',
   // Both projections write only through the admitted native versionchange transaction.
   'apps/extension/src/composition/persistence/infrastructure/indexed-db/deletion-index-migration.ts',
@@ -44,6 +46,8 @@ const delegatedMutationHelpers = new Set([
   'apps/extension/src/composition/persistence/recordings/recovery/publication.ts',
   // Recovery and cascade owners acquire mutation admission before requesting strict transactions.
   'apps/extension/src/composition/persistence/recordings/recovery/transaction.ts',
+  // Duplicate writes a cover only inside runReviewWorkspaceWriteTransaction.
+  'apps/extension/src/composition/persistence/review-workspaces/duplicate.ts',
   // Uses only the caller's transaction under its existing active mutation permit.
   'apps/extension/src/composition/persistence/review-workspaces/storage.ts',
   // Projects only in the caller's native transaction; has no admission or commit authority.
@@ -102,6 +106,16 @@ it('keeps every IndexedDB mutation leaf behind the persistent mutation barrier',
     .sort();
 
   expect(unguardedMutationFiles).toEqual([...delegatedMutationHelpers].sort());
+});
+
+it('keeps project duplication under the admitted Review write transaction', () => {
+  const review = join(repoRoot, 'apps/extension/src/composition/persistence/review-workspaces');
+  const duplicate = readFileSync(join(review, 'duplicate.ts'), 'utf8');
+  const writer = readFileSync(join(review, 'write-transaction.ts'), 'utf8');
+  expect(duplicate).toContain('runReviewWorkspaceWriteTransaction(lifecyclePermit, async (tx) =>');
+  expect(duplicate).not.toMatch(/\.transaction\s*\(/u);
+  expect(writer).toContain('await runWithIndexedDbMutation(async (db) =>');
+  expect(writer).toContain('await execute(tx, physicalDelete)');
 });
 
 it('commits project assets and their media rows inside one admitted transaction', () => {

@@ -10,16 +10,18 @@ const storage = vi.hoisted(() => ({
 vi.mock('../infrastructure/browser-storage', () => ({
   browserStorage: {
     sync: storage,
+    canObserveChanges: () => true,
     subscribeToChanges: storage.subscribe,
   },
 }));
 
-function installCrossContextLocks() {
+function installCrossContextLocks(onSettingsRequest?: () => void) {
   let settingsQueue: Promise<unknown> = Promise.resolve();
   vi.stubGlobal('navigator', {
     locks: {
       request: <T>(name: string, _options: unknown, operation: () => Promise<T>) => {
         if (name !== 'sniptale:settings') return Promise.resolve().then(operation);
+        onSettingsRequest?.();
         const next = settingsQueue.then(operation);
         settingsQueue = next.catch(() => undefined);
         return next;
@@ -304,6 +306,133 @@ function controlledGate() {
   });
   return { promise, release };
 }
+
+async function openInteractionWindows() {
+  const waiting = controlledGate();
+  let requests = 0;
+  installCrossContextLocks(() => {
+    if (++requests === 2) waiting.release();
+  });
+  let persisted: Record<string, unknown> = {
+    interaction: {
+      hand: true,
+      details: false,
+      keys: true,
+      image: { details: true, keys: false },
+      scenario: { keys: false },
+    },
+  };
+  const entered = controlledGate();
+  const release = controlledGate();
+  storage.get.mockImplementation(async () => ({ sniptale_settings: persisted }));
+  storage.set.mockImplementation(async (items: { sniptale_settings: Record<string, unknown> }) => {
+    if (storage.set.mock.calls.length === 1) {
+      entered.release();
+      await release.promise;
+    }
+    persisted = items.sniptale_settings;
+  });
+  const first = await import('./index');
+  vi.resetModules();
+  const second = await import('./index');
+  return { first, second, entered, waiting, release };
+}
+
+it('merges concurrent interaction patches across windows and scopes', async () => {
+  const { first, second, entered, waiting, release } = await openInteractionWindows();
+  const general = first.patchSettings({ interaction: { hand: false, video: { details: true } } });
+  await entered.promise;
+  const editor = second.patchSettings({ interaction: { video: { keys: false } } });
+  await waiting.promise;
+  release.release();
+  await Promise.all([general, editor]);
+  expect((await first.loadSettings()).interaction).toEqual({
+    hand: false,
+    details: false,
+    keys: true,
+    image: { details: true, keys: false },
+    video: { details: true, keys: false },
+    scenario: { keys: false },
+  });
+});
+
+it('preserves a recreated editor override after a stale reset', async () => {
+  const { first, second, entered, waiting, release } = await openInteractionWindows();
+  const reset = first.patchSettings({ interaction: { image: null } });
+  await entered.promise;
+  const recreate = second.patchSettings({ interaction: { image: { keys: true } } });
+  await waiting.promise;
+  release.release();
+  const [cleared] = await Promise.all([reset, recreate]);
+  expect(cleared.interaction).not.toHaveProperty('image');
+  expect((await first.loadSettings()).interaction).toEqual({
+    hand: true,
+    details: false,
+    keys: true,
+    image: { keys: true },
+    scenario: { keys: false },
+  });
+});
+
+it('observes interaction changes, removal and restore without unrelated updates', async () => {
+  const settings = await import('./index');
+  const listener = vi.fn();
+  const unsubscribe = vi.fn();
+  storage.subscribe.mockReturnValueOnce(unsubscribe);
+  const stop = settings.subscribeToInteractionPreferencesChanges(listener);
+  const notify = storage.subscribe.mock.calls[0]?.[0];
+  const interaction = { hand: false, details: true, keys: true, video: { details: false } };
+  const selected = { interaction };
+  notify({ sniptale_settings: { newValue: selected } }, 'local');
+  notify({ unrelated: { newValue: selected } }, 'sync');
+  notify({ sniptale_settings: { oldValue: {}, newValue: { imageQuality: 87 } } }, 'sync');
+  expect(listener).not.toHaveBeenCalled();
+  notify({ sniptale_settings: { oldValue: {}, newValue: selected } }, 'sync');
+  notify({ sniptale_settings: { oldValue: selected } }, 'sync');
+  notify({ sniptale_settings: { newValue: selected } }, 'sync');
+  expect(listener.mock.calls).toEqual([
+    [interaction],
+    [{ hand: true, details: false, keys: true }],
+    [interaction],
+  ]);
+  stop();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(storage.set).not.toHaveBeenCalled();
+});
+
+it('uses connected settings and observes reset broadcasts without chrome or an old value', async () => {
+  const settings = await import('./index');
+  const { subscribeStandaloneChanges } =
+    await import('../infrastructure/browser-storage/standalone');
+  const interaction = { hand: false, details: false, keys: true, video: { keys: false } };
+  const defaults = { hand: true, details: false, keys: true };
+  const configure = vi
+    .fn()
+    .mockResolvedValueOnce({ interaction })
+    .mockResolvedValueOnce({ interaction: defaults });
+  const unsubscribe = vi.fn();
+  const onPreference = vi.fn().mockReturnValue(unsubscribe);
+  vi.stubGlobal('chrome', undefined);
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal('sniptaleConnectedGallery', { configure, onPreference });
+  storage.subscribe.mockImplementationOnce(subscribeStandaloneChanges);
+  const listener = vi.fn();
+  const stop = settings.subscribeToInteractionPreferencesChanges(listener);
+  expect((await settings.loadSettings()).interaction).toEqual(interaction);
+  expect(configure).toHaveBeenCalledWith({ action: 'preferences' });
+  const patch = { interaction: { video: null, hand: true } };
+  expect((await settings.patchSettings(patch)).interaction).toEqual(defaults);
+  expect(configure).toHaveBeenCalledWith({ action: 'patch', patch });
+  const notify = onPreference.mock.calls[0]?.[0];
+  notify({ sniptale_settings: { newValue: { interaction: defaults } } }, 'sync');
+  notify({ sniptale_settings: { newValue: { interaction: defaults } } }, 'sync');
+  notify({ sniptale_settings: { newValue: { interaction } } }, 'sync');
+  expect(listener.mock.calls).toEqual([[defaults], [interaction]]);
+  stop();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(storage.set).not.toHaveBeenCalled();
+  expect(storage.get).not.toHaveBeenCalled();
+});
 
 it('completes an in-flight Crop and corner write before a queued reset', async () => {
   let persisted: Record<string, unknown> = {};

@@ -4,6 +4,8 @@ import {
   type EditorRasterEffect,
 } from '../../../features/editor/document/effects';
 import { createEditorRasterFilter } from './filter-catalog';
+import { isListFilter } from './registry';
+import { maskedFilterOutput } from './apply-layer-mask';
 import {
   assignSharedSourceFilterOutput,
   getRasterEffectSourceSize,
@@ -45,12 +47,19 @@ export function hasSharedEditorRasterFilters(effects: readonly EditorRasterEffec
   return effects.some((effect) => effect.enabled && isSharedSourceFilter(effect));
 }
 
-function retainsSharedProjection(object: FabricObject): object is FabricImage {
-  return (
-    object.sniptaleRole !== 'background' &&
-    isEditorRasterObject(object) &&
-    hasSharedEditorRasterFilters(object.sniptaleEffects ?? [])
-  );
+/** Count the shared source projection and the additional masked display, if present. */
+export function reserveRasterProjections(
+  image: FabricImage,
+  effects: readonly EditorRasterEffect[],
+  mask: FabricImage['sniptaleFilterMask'],
+  reserve?: (image: FabricImage) => void
+) {
+  const shared = hasSharedEditorRasterFilters(effects);
+  const masked =
+    !!mask?.enabled && effects.some((effect) => effect.enabled && isListFilter(effect));
+  if (shared) reserve?.(image);
+  if (masked) reserve?.(image);
+  return shared || masked;
 }
 
 /** Cap the cumulative RGBA planes retained by native filtered layers to 512 MiB. */
@@ -65,7 +74,13 @@ export function createRasterEffectProjectionBudget(
   };
   const visit = (object: FabricObject) => {
     if (object === replacing) return;
-    if (retainsSharedProjection(object)) reserve(object);
+    if (object.sniptaleRole !== 'background' && isEditorRasterObject(object))
+      reserveRasterProjections(
+        object,
+        object.sniptaleEffects ?? [],
+        object.sniptaleFilterMask,
+        reserve
+      );
     if (object.sniptaleType === 'group' && object instanceof Group)
       object.getObjects().forEach(visit);
   };
@@ -90,9 +105,16 @@ export async function prepareEditorRasterEffects(
 export function publishPreparedRasterEffects(
   image: FabricImage,
   effects: readonly EditorRasterEffect[],
-  output: HTMLCanvasElement
+  output: HTMLCanvasElement,
+  display: FabricImage['_element'] = maskedFilterOutput(
+    image,
+    effects,
+    output,
+    image.sniptaleFilterMask
+  )
 ): void {
   assignSharedSourceFilterOutput(image, output);
+  image._element = display;
   const accepted = effects.map((effect) => ({ ...effect }));
   image.sniptaleEffects = accepted;
   prepared.set(image, { source: image._originalElement, filtered: output, effects: accepted });
@@ -104,10 +126,13 @@ export async function prepareStoredRasterEffects(
   reserve?: (image: FabricImage) => void
 ): Promise<void> {
   if (object.sniptaleRole === 'background') return;
-  if (retainsSharedProjection(object)) {
-    reserve?.(object);
-    if (!hasPreparedRasterEffects(object)) {
-      await prepareEditorRasterEffects(object, object.sniptaleEffects ?? []);
+  if (isEditorRasterObject(object)) {
+    const effects = object.sniptaleEffects ?? [];
+    if (
+      reserveRasterProjections(object, effects, object.sniptaleFilterMask, reserve) &&
+      !hasPreparedRasterEffects(object)
+    ) {
+      await prepareEditorRasterEffects(object, effects);
     }
   } else if (object.sniptaleType === 'group' && object instanceof Group) {
     for (const child of object.getObjects()) await prepareStoredRasterEffects(child, reserve);
@@ -125,28 +150,35 @@ function hasPreparedRasterEffects(image: FabricImage): boolean {
 }
 
 function renderEditorRasterEffects(image: FabricImage, effects: EditorRasterEffect[]): void {
-  if (hasSharedEditorRasterFilters(effects)) {
-    renderSharedSourceFilters(image, effects);
-    return;
-  }
-  prepared.delete(image);
-  const filters = effects
-    .filter((effect) => !isSharedSourceFilter(effect))
-    .map((effect) => createEditorRasterFilter(effect))
-    .filter((filter) => filter !== null);
   const previous = {
     filters: image.filters,
     element: image._element,
     filteredElement: image._filteredEl,
     dirty: image.dirty,
   };
-  // Fabric clears an existing filtered canvas before its backend can fail.
-  // Start from the full original so that failed work cannot clear accepted pixels.
-  image._element = image._originalElement;
-  delete image._filteredEl;
-  image.filters = filters;
   try {
-    image.applyFilters();
+    if (hasSharedEditorRasterFilters(effects)) {
+      renderSharedSourceFilters(image, effects);
+    } else {
+      // Fabric clears an existing filtered canvas before its backend can fail.
+      image._element = image._originalElement;
+      delete image._filteredEl;
+      image.filters = effects
+        .filter((effect) => !isSharedSourceFilter(effect))
+        .map((effect) => createEditorRasterFilter(effect))
+        .filter((filter) => filter !== null);
+      image.applyFilters();
+    }
+    if (image._filteredEl && image.sniptaleFilterMask)
+      image._element = maskedFilterOutput(
+        image,
+        effects,
+        image._filteredEl,
+        image.sniptaleFilterMask
+      );
+    if (image.sniptaleFilterMask && image._filteredEl)
+      prepared.set(image, { source: image._originalElement, filtered: image._filteredEl, effects });
+    else prepared.delete(image);
   } catch (error) {
     image.filters = previous.filters;
     image._element = previous.element;

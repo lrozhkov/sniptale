@@ -1,3 +1,4 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
 import {
   pendingVisualSequence,
   editSequenceVisuals,
@@ -547,7 +548,8 @@ export function useReviewAdvancedContent(
     checkpointEdit.current = null;
     // Keep malformed captures open for correction. Close valid groups at the interaction boundary.
     const tail = pending.current.at(-1);
-    if (!tail || loadQuickEditAdvancedContentState(tail.value)) commandGroup.current = null;
+    if (!tail || loadQuickEditAdvancedContentState(tail.value, readSpeedRamps))
+      commandGroup.current = null;
   }, []);
   const stage = useCallback(
     (mutate: ContentMutation, target?: ReviewTextTypingTarget): ReviewContentCapture => {

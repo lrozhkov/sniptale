@@ -1,5 +1,5 @@
 import { enhancementProof } from './export-enhancement';
-import { adaptiveExportProof, adaptiveReadbackProof } from './adaptive-video-export';
+import { exportFrameRateProof } from './export-frame-rate';
 import { harnessReady } from './browser-mocks/browser-mocks';
 import { recordingContext } from '../../../apps/extension/src/offscreen/recording/context';
 import { stageProjectExportInput } from '../../../apps/extension/src/composition/persistence/project-export-inputs';
@@ -74,8 +74,7 @@ type MostlyStaticLiveRecordingResult = {
 
 type OffscreenHarnessBridge = {
   enhancementProof: typeof enhancementProof;
-  adaptiveExportProof: typeof adaptiveExportProof;
-  adaptiveReadbackProof: typeof adaptiveReadbackProof;
+  exportFrameRateProof: typeof exportFrameRateProof;
   recordCanvasCadence: (
     frameRate: number,
     recordingDurationMs: number
@@ -601,8 +600,7 @@ function setMediaRecorderState(state: HarnessMediaRecorderState) {
 
 window.__sniptaleOffscreenHarness = {
   enhancementProof,
-  adaptiveExportProof,
-  adaptiveReadbackProof,
+  exportFrameRateProof,
   async reset() {
     await window.__sniptaleHarness?.reset();
     resetOffscreenHarnessState();

@@ -6,11 +6,16 @@ import { isStillRecordingMediaId } from '../../features/media-hub/media-id';
 import type { MediaLibraryEntry, MediaLibraryItem } from '../persistence/media-library/contracts';
 import { ReviewPresentationContext, type ReviewPresentationSource } from './review-resources';
 import { importSequenceImage } from './sequence-image';
-import { importSequenceVideo } from './sequence-import';
+import {
+  importSequenceAudio,
+  importSequenceVideo,
+  importSequenceVideoDetailed,
+} from './sequence-import';
 import { useSequenceImport } from './use-sequence-import';
 
 const io = vi.hoisted(() => ({
   importLocalMediaFile: vi.fn(),
+  inspectReviewAudio: vi.fn(),
   saveRecordingsBatchSafely: vi.fn(),
   prepareBackgroundImage: vi.fn(),
   readLibraryBackground: vi.fn(),
@@ -33,6 +38,10 @@ const codec = vi.hoisted(() => ({
 
 vi.mock('../../workflows/media-hub/import-file', () => ({
   importLocalMediaFile: io.importLocalMediaFile,
+}));
+
+vi.mock('../../workflows/video-review/audio-import', () => ({
+  inspectReviewAudio: io.inspectReviewAudio,
 }));
 
 vi.mock('../../workflows/media-hub/store', () => ({
@@ -198,6 +207,7 @@ beforeEach(() => {
   io.getMediaAssetBlob.mockResolvedValue(undefined);
   io.getMediaLibraryEntry.mockResolvedValue(undefined);
   io.importLocalMediaFile.mockResolvedValue('rec-1');
+  io.inspectReviewAudio.mockResolvedValue(5.5);
   io.saveRecordingsBatchSafely.mockResolvedValue(undefined);
   io.prepareBackgroundImage.mockImplementation(async (file: File) => file);
   io.readLibraryBackground.mockImplementation(async (id: string) => ({
@@ -271,6 +281,52 @@ describe('importSequenceVideo', () => {
     );
   });
 
+  it('checks duplicate access and forwards the grant check for new videos', async () => {
+    const file = new File(['video-bytes'], 'clip.mp4', { type: 'video/mp4' });
+    const signal = new AbortController().signal;
+    let allowed = true;
+    const check = () => {
+      if (!allowed) throw new Error('stale');
+    };
+    const load = () => importSequenceVideoDetailed(file, false, signal, undefined, check);
+    const live = makeLibraryItem({ size: file.size });
+    const trashed = makeLibraryItem({
+      size: file.size,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 2 },
+    });
+    io.listMediaLibrary.mockResolvedValueOnce([trashed]);
+    await expect(load()).resolves.toMatchObject({ kind: 'imported', mediaId: 'recording:rec-1' });
+    expect(io.getMediaAssetBlob).not.toHaveBeenCalled();
+    io.importLocalMediaFile.mockClear();
+
+    io.listMediaLibrary.mockResolvedValueOnce([live]);
+    io.getMediaAssetBlob.mockResolvedValueOnce(file);
+    io.getMediaLibraryEntry.mockResolvedValueOnce(trashed);
+    await expect(load()).rejects.toThrow('missing-media');
+    expect(io.importLocalMediaFile).not.toHaveBeenCalled();
+
+    io.listMediaLibrary.mockResolvedValueOnce([live]);
+    io.getMediaAssetBlob.mockResolvedValueOnce(file);
+    io.getMediaLibraryEntry.mockResolvedValueOnce(live);
+    await expect(load()).resolves.toMatchObject({ kind: 'duplicate', existingId: live.id });
+
+    io.listMediaLibrary.mockResolvedValueOnce([live]);
+    io.getMediaAssetBlob.mockImplementationOnce(async () => {
+      allowed = false;
+      return new Blob(['video-bytes'], { type: 'video/mp4' });
+    });
+    await expect(load()).rejects.toThrow('stale');
+    expect(io.importLocalMediaFile).not.toHaveBeenCalled();
+
+    allowed = true;
+    io.importLocalMediaFile.mockImplementationOnce(async () => {
+      allowed = false;
+      return 'rec-1';
+    });
+    await expect(load()).resolves.toEqual({ kind: 'imported', mediaId: 'recording:rec-1' });
+    expect(io.importLocalMediaFile).toHaveBeenCalledWith(file, signal, { assertCurrent: check });
+  });
+
   it('aborts before work starts, during duplicate scan, and before local import', async () => {
     const file = new File(['video-bytes'], 'clip.mp4', { type: 'video/mp4' });
 
@@ -304,7 +360,166 @@ describe('importSequenceVideo', () => {
   });
 });
 
+describe('importSequenceAudio', () => {
+  it('rejects non-audio and unsupported files before inspecting or importing', async () => {
+    const signal = new AbortController().signal;
+    const video = new File(['video-bytes'], 'clip.mp4', { type: 'video/mp4' });
+    const text = new File(['plain'], 'notes.txt', { type: 'text/plain' });
+
+    await expect(importSequenceAudio(video, false, signal)).rejects.toThrow('audio-required');
+    await expect(importSequenceAudio(text, false, signal)).rejects.toThrow(
+      'Unsupported media file.'
+    );
+    expect(io.inspectReviewAudio).not.toHaveBeenCalled();
+    expect(io.listMediaLibrary).not.toHaveBeenCalled();
+    expect(io.importLocalMediaFile).not.toHaveBeenCalled();
+  });
+
+  it('detects audio duplicates with stored or inspected duration and imports copies', async () => {
+    const file = new File(['audio-bytes'], 'theme.wav', { type: 'audio/wav' });
+    const signal = new AbortController().signal;
+
+    io.listMediaLibrary.mockResolvedValueOnce([
+      makeLibraryItem({
+        id: 'project-asset:existing-audio',
+        kind: 'audio',
+        source: { kind: 'project-asset', projectAssetId: 'existing-audio' },
+        filename: 'theme.wav',
+        mimeType: 'audio/wav',
+        size: file.size,
+        duration: 12.5,
+      }),
+    ]);
+    io.getMediaAssetBlob.mockResolvedValueOnce(new Blob(['audio-bytes'], { type: 'audio/wav' }));
+
+    await expect(importSequenceAudio(file, false, signal)).resolves.toEqual({
+      kind: 'duplicate',
+      existingId: 'project-asset:existing-audio',
+      existingFilename: 'theme.wav',
+      duration: 12.5,
+    });
+    expect(io.importLocalMediaFile).not.toHaveBeenCalled();
+
+    io.listMediaLibrary.mockResolvedValueOnce([
+      makeLibraryItem({
+        id: 'project-asset:unknown-duration',
+        kind: 'audio',
+        source: { kind: 'project-asset', projectAssetId: 'unknown-duration' },
+        filename: 'theme.wav',
+        mimeType: 'audio/wav',
+        size: file.size,
+        duration: null,
+      }),
+    ]);
+    io.getMediaAssetBlob.mockResolvedValueOnce(new Blob(['audio-bytes'], { type: 'audio/wav' }));
+
+    await expect(importSequenceAudio(file, false, signal)).resolves.toEqual({
+      kind: 'duplicate',
+      existingId: 'project-asset:unknown-duration',
+      existingFilename: 'theme.wav',
+      duration: 5.5,
+    });
+
+    io.importLocalMediaFile.mockResolvedValueOnce('audio-copy-1');
+    await expect(importSequenceAudio(file, true, signal, 'audio-attempt-1')).resolves.toEqual({
+      kind: 'imported',
+      mediaId: 'project-asset:audio-copy-1',
+      duration: 5.5,
+    });
+    expect(io.listMediaLibrary).toHaveBeenCalledTimes(2);
+    expect(io.importLocalMediaFile).toHaveBeenCalledWith(file, signal, {
+      attemptId: 'audio-attempt-1',
+    });
+  });
+
+  it('imports unique audio without attemptId and rejects when import returns no asset id', async () => {
+    const file = new File(['unique-audio'], 'voice.mp3', { type: 'audio/mpeg' });
+    const signal = new AbortController().signal;
+    io.inspectReviewAudio.mockResolvedValue(8.25);
+    io.listMediaLibrary.mockResolvedValueOnce([]);
+    io.importLocalMediaFile.mockResolvedValueOnce('asset-42');
+
+    await expect(importSequenceAudio(file, false, signal)).resolves.toEqual({
+      kind: 'imported',
+      mediaId: 'project-asset:asset-42',
+      duration: 8.25,
+    });
+    expect(io.importLocalMediaFile).toHaveBeenCalledWith(file, signal, undefined);
+
+    io.importLocalMediaFile.mockResolvedValueOnce(undefined);
+    await expect(importSequenceAudio(file, true, signal)).rejects.toThrow('audio-required');
+  });
+
+  it('aborts before inspection, after inspection, and after duplicate scan', async () => {
+    const file = new File(['audio-bytes'], 'clip.wav', { type: 'audio/wav' });
+
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('audio-pre-aborted'));
+    await expect(importSequenceAudio(file, false, preAborted.signal)).rejects.toThrow(
+      'audio-pre-aborted'
+    );
+    expect(io.inspectReviewAudio).not.toHaveBeenCalled();
+
+    const afterInspect = new AbortController();
+    io.inspectReviewAudio.mockImplementationOnce(async () => {
+      afterInspect.abort(new Error('audio-after-inspect'));
+      return 3;
+    });
+    await expect(importSequenceAudio(file, false, afterInspect.signal)).rejects.toThrow(
+      'audio-after-inspect'
+    );
+    expect(io.listMediaLibrary).not.toHaveBeenCalled();
+
+    const afterScan = new AbortController();
+    io.listMediaLibrary.mockResolvedValueOnce([
+      makeLibraryItem({
+        id: 'project-asset:one',
+        kind: 'audio',
+        filename: 'clip.wav',
+        mimeType: 'audio/wav',
+        size: file.size,
+      }),
+    ]);
+    io.getMediaAssetBlob.mockImplementationOnce(async () => {
+      afterScan.abort(new Error('audio-after-scan'));
+      return undefined;
+    });
+    await expect(importSequenceAudio(file, false, afterScan.signal)).rejects.toThrow(
+      'audio-after-scan'
+    );
+    expect(io.importLocalMediaFile).not.toHaveBeenCalled();
+  });
+});
+
 describe('importSequenceImage', () => {
+  it('refuses access revoked during still encoding and permits a fresh import', async () => {
+    const file = new File(['png'], 'frame.png', { type: 'image/png' });
+    const signal = new AbortController().signal;
+    const close = vi.fn();
+    const bitmap = { width: 640, height: 360, close };
+    createImageBitmapMock.mockResolvedValueOnce(bitmap).mockResolvedValueOnce(bitmap);
+    let allowed = true;
+    const check = () => {
+      if (!allowed) throw new Error('stale');
+    };
+    codec.finalize.mockImplementationOnce(async () => {
+      if (codec.lastTarget) codec.lastTarget.buffer = new Uint8Array([9, 8]).buffer;
+      allowed = false;
+    });
+    await expect(importSequenceImage({ file }, signal, check)).rejects.toThrow('stale');
+    expect(close).toHaveBeenCalledOnce();
+    expect(io.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+
+    allowed = true;
+    io.saveRecordingsBatchSafely.mockImplementationOnce(async () => {
+      allowed = false;
+    });
+    const id = await importSequenceImage({ file }, signal, check);
+    expect(isStillRecordingMediaId(id)).toBe(true);
+    expect(io.saveRecordingsBatchSafely).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
   it('encodes an uploaded image with bounded even dimensions and saves a temporary still recording', async () => {
     const sourceFile = new File(['raw'], 'poster.svg', { type: 'image/svg+xml' });
     const preparedFile = new File(['png'], 'poster.png', { type: 'image/png' });
@@ -659,5 +874,43 @@ describe('useSequenceImport', () => {
     } finally {
       await harness.unmount();
     }
+  });
+
+  it('returns the matching library media ID on duplicate video import and forwards attemptId', async () => {
+    const file = new File(['same-video'], 'clip.mp4', { type: 'video/mp4' });
+    const existing = makeLibraryEntry({
+      id: 'recording:existing-1',
+      filename: 'clip.mp4',
+      size: file.size,
+      duration: 7,
+    });
+    io.listMediaLibrary.mockResolvedValueOnce([existing]);
+    io.getMediaAssetBlob.mockResolvedValueOnce(new Blob(['same-video'], { type: 'video/mp4' }));
+
+    const duplicate = await importSequenceVideoDetailed(
+      file,
+      false,
+      new AbortController().signal,
+      'attempt-1'
+    );
+    expect(duplicate).toEqual({
+      kind: 'duplicate',
+      existingId: 'recording:existing-1',
+      existingFilename: 'clip.mp4',
+      duration: 7,
+    });
+    expect(io.importLocalMediaFile).not.toHaveBeenCalled();
+
+    io.importLocalMediaFile.mockResolvedValueOnce('new-rec-1');
+    const copied = await importSequenceVideoDetailed(
+      file,
+      true,
+      new AbortController().signal,
+      'attempt-2'
+    );
+    expect(copied).toEqual({ kind: 'imported', mediaId: 'recording:new-rec-1' });
+    expect(io.importLocalMediaFile).toHaveBeenCalledWith(file, expect.any(AbortSignal), {
+      attemptId: 'attempt-2',
+    });
   });
 });

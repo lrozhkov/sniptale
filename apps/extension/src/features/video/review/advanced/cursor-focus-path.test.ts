@@ -1,3 +1,5 @@
+import { SpeedRamp } from '../speed-ramp';
+import { projectReviewCursorPath } from '../timeline-placement';
 import { createQuickEditAdvancedContent } from './defaults';
 import { loadQuickEditAdvancedContentState } from './validation';
 import {
@@ -546,4 +548,58 @@ it('continuously centers the new Gallery cursor workflow when 3D is off', () => 
     evaluateQuickEditCameraAtTime([region], 3).centerX -
       evaluateQuickEditCameraAtTime([region], 1).centerX
   ).toBeGreaterThan(0.03);
+});
+
+it('evaluates sparse recorded observations at the ramp sample on both source and result paths', () => {
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, curve: 'smooth', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 2 }
+  );
+  const timeMap = [
+    {
+      kind: 'speed' as const,
+      rate: 2,
+      resultStart: 0,
+      resultEnd: ramp.profile.seconds,
+      sourceStart: 0,
+      sourceEnd: 3,
+      ramp: ramp.window(0, 3),
+    },
+  ];
+  const path: CursorFocusPath = {
+    version: 1,
+    mode: 'follow',
+    smoothing: 0,
+    sensitivity: 0.5,
+    gapPolicy: 'hold',
+    segments: [
+      {
+        id: 'sample',
+        binding: { kind: 'project' },
+        start: 0,
+        end: 1,
+        keys: [
+          { id: 'left', time: 0, x: 0, y: 0.5, anchor: 'movement', interpolation: 'linear' },
+          { id: 'right', time: 1, x: 1, y: 0.5, anchor: 'movement', interpolation: 'linear' },
+        ],
+      },
+    ],
+  };
+  const projected = structuredClone(projectReviewCursorPath(path, timeMap)!);
+  expect(evaluateReviewCursorFocus(projected, 0.5)?.x).toBeCloseTo(0.59375, 12);
+  for (const cursorFocus of [
+    { path, observed: path, timeMap },
+    { path: projected, observed: projected },
+  ]) {
+    const observations = reviewCameraPlanObservations({
+      id: 'follow',
+      start: 0,
+      end: 0.5,
+      cursorFocus,
+      transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+    });
+    expect(observations.at(-1)?.actual?.x).toBeCloseTo(0.59375, 12);
+  }
 });

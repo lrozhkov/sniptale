@@ -4,7 +4,8 @@ import { GuideBlockRows } from './block-rows';
 import { GuideVoiceField } from './voice-field';
 import { GuideBlockReorder, GuideBlockReorderHandle } from './block-reorder';
 import { GuideBlockLayout } from './block-layout';
-import { guideDocumentStyle, guideTextAppearance } from './document-appearance';
+import { guideDocumentFonts, guideDocumentStyle, guideTextAppearance } from './document-appearance';
+import { useScenarioFonts } from './fonts';
 import { guideDocumentSelection, useGuideSelectionInput } from './document-selection';
 import { Fragment, memo, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -79,6 +80,7 @@ export function GuideDocument({
   ...callbacks
 }: GuideDocumentProps) {
   const commands = useGuideDocumentCommands({ project, disabled, ...callbacks });
+  const fontStatus = useScenarioFonts(guideDocumentFonts(project));
   const { showBoundaries } = useGuideLayoutAssistance();
   const content = useRef<HTMLDivElement>(null);
   const instructions = useId();
@@ -107,6 +109,7 @@ export function GuideDocument({
         style={guideDocumentStyle(project.style)}
         {...selection}
       >
+        {fontStatus === 'failed' && <p role="alert">{t('scenario.editor.fontUnavailable')}</p>}
         <span id={instructions} className="sr-only">
           {t('scenario.editor.guideSelectionHelp')}
         </span>

@@ -8,6 +8,7 @@ import type { CursorFocusPath } from '../../features/video/project/cursor-focus-
 vi.mock('../../platform/i18n', () => ({
   translate: (key: string) => key,
   formatNumber: (value: number) => String(value),
+  getCurrentLocale: () => 'en',
 }));
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -108,6 +109,9 @@ it('inspector adds a manual key and reset uses the existing content writer witho
       />
     )
   );
+  const schematic = host.querySelector('[data-ui="cursorFocusPath.pointSchematic"]')!;
+  expect(schematic.querySelectorAll('circle')).toHaveLength(1);
+  expect(schematic.querySelector('line')).toBeNull();
   act(() =>
     host
       .querySelector<HTMLButtonElement>('button[aria-label="videoEditor.sidebar.cursorFocusAdd"]')!
@@ -894,6 +898,7 @@ it('point schematic drags preview and commit once, while Escape, cancel, and gua
     );
   renderEditor();
   const svg = host.querySelector<SVGSVGElement>('svg[data-ui="cursorFocusPath.pointSchematic"]')!;
+  expect(svg.querySelectorAll('line')).toHaveLength(1);
   const capture = attachSchematicCapture(svg);
   const activeCircle = () => [...svg.querySelectorAll('circle')].at(-1)!;
   const restingCx = activeCircle().getAttribute('cx');
@@ -975,7 +980,12 @@ it('inspector updates Y, switches interpolation curves, and selects keys from na
         />
       )
     );
+  renderEditor(twoKeys, 'first');
+  const schematic = host.querySelector('[data-ui="cursorFocusPath.pointSchematic"]')!;
+  expect(schematic.querySelectorAll('line')).toHaveLength(1);
+  const nextX = schematic.querySelector('line')!.getAttribute('x2');
   renderEditor(twoKeys, 'second');
+  expect(schematic.querySelector('circle:last-of-type')!.getAttribute('cx')).toBe(nextX);
 
   commitCursorNumber('Y', '0.65');
   expect(onChange.mock.lastCall![0].segments[0].keys[1]).toMatchObject({ y: 0.65 });

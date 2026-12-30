@@ -1,7 +1,7 @@
 import { measureImageBlob } from '@sniptale/platform/browser/media/image-dimensions';
 import type { SyncProductCompletion } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import type { scanSyncCatalog } from '../../workflows/sync-transfer/catalog';
-import type { createWebdavRemoteStore } from '../../workflows/sync-transfer/webdav';
+import type { SyncRemoteStore } from '../../workflows/sync-transfer/remote-store';
 import { parsePortableSyncRoot } from '../../workflows/sync-transfer/prepared-root';
 import { digestBackupObject } from '../../workflows/media-hub-backup/v6/shared-objects';
 
@@ -10,7 +10,7 @@ type CatalogOperation =
   Catalog['operations'] extends Map<string, infer Operation> ? Operation : never;
 
 async function readCheckedThumbnailBytes(
-  remote: Awaited<ReturnType<typeof createWebdavRemoteStore>>,
+  remote: SyncRemoteStore,
   remoteKey: string,
   object: { size: number; mimeType: string },
   expectedDigest: string,
@@ -43,7 +43,7 @@ async function readCheckedThumbnailBytes(
 
 /** Read only the checked preview slot, with independent byte, digest and decoded-pixel bounds. */
 export async function readSyncProductThumbnail(
-  remote: Awaited<ReturnType<typeof createWebdavRemoteStore>>,
+  remote: SyncRemoteStore,
   operation: CatalogOperation,
   signal: AbortSignal
 ): Promise<Extract<SyncProductCompletion, { kind: 'thumbnail' }>> {

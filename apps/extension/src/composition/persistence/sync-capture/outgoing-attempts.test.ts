@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { createMediaLibraryEntry } from '../projects/index.test-support';
-import { captureRootKey, type CapturedChange } from './contracts';
+import { captureProfileBounds, captureRootKey, type CapturedChange } from './contracts';
 import {
   commitPreparedOutgoingOperation,
   preparedOutgoingOperationKey,
@@ -25,6 +25,8 @@ import {
   commitCompletedOutgoingFile,
   loadCompletedOutgoingFiles,
   loadOutgoingDispatchAttempt,
+  matchesOutgoingDispatchPrepared,
+  parseOutgoingDispatchAttempt,
   type OutgoingDispatchAttemptDraft,
 } from './outgoing-attempts';
 function preparedDraft(
@@ -163,6 +165,35 @@ async function prepared() {
   const accepted = await commitPreparedOutgoingOperation(f.capture, preparedDraft(f.capture));
   return { ...f, accepted };
 }
+
+it('keeps large attempt capacity restricted to the matching prepared video project', async () => {
+  const f = await prepared();
+  const { attempt: small } = await commitOutgoingDispatchAttempt(f.accepted, attempt());
+  expect(small).not.toHaveProperty('rootKind');
+  const objects = Array.from(
+    { length: captureProfileBounds('video-project').objects + 1 },
+    (_, index) => ({ objectId: `object-${index}`, remoteKey: `Files/${index}` })
+  );
+  expect(parseOutgoingDispatchAttempt({ ...small, objects: objects.slice(0, 65) })).toBeNull();
+  expect(parseOutgoingDispatchAttempt({ ...small, rootKind: 'video-project', objects })).toBeNull();
+  const project = parseOutgoingDispatchAttempt({
+    ...small,
+    rootKind: 'video-project',
+    objects: objects.slice(0, 65),
+  });
+  if (!project) throw new Error('Expected large project attempt');
+  const media = {
+    ...f.accepted,
+    objects: project.objects.map(({ objectId }) => ({ ...f.accepted.objects[0]!, objectId })),
+  };
+  expect(matchesOutgoingDispatchPrepared(project, media)).toBe(false);
+  expect(
+    matchesOutgoingDispatchPrepared(project, {
+      ...media,
+      rootKey: captureRootKey('space', 'video-project', 'project'),
+    })
+  ).toBe(true);
+});
 
 it('detaches the complete expected and draft evidence before awaiting admission', async () => {
   const f = await prepared();

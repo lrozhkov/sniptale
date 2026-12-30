@@ -56,7 +56,7 @@
 }
 
 .gallery-preview-action[aria-busy='true']:disabled {
-  cursor: pointer !important;
+  cursor: default !important;
 }
 
 .gallery-preview-related {

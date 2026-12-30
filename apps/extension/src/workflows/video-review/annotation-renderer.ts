@@ -669,12 +669,10 @@ export async function createReviewAnnotationRenderer(
         try {
           return standby.reserve(rasters);
         } catch (error) {
-          if (
-            !(
-              error instanceof EffectRuntimeResourceError ||
-              error instanceof PreviewRenderResourceError
-            )
-          )
+          if (!(
+            error instanceof EffectRuntimeResourceError ||
+            error instanceof PreviewRenderResourceError
+          ))
             throw error;
           sample.retentionRefused = true;
         }

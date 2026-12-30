@@ -337,6 +337,7 @@ it('uses the opt-in policy for computer and Library and exposes acquisition erro
   expect(io.prepare).not.toHaveBeenCalled();
   expect(onSelect).not.toHaveBeenCalled();
   expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'animated' }));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   await click('Custom');
   expect(io.library).toHaveBeenCalledWith('image', expect.any(AbortSignal), policy);
 });

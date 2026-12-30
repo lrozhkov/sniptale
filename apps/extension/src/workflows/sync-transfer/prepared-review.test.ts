@@ -1,3 +1,5 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { reviewAttemptFixture, reviewFormatFixture } from './review-format.test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { AssetRef } from '../../composition/persistence/assets';
@@ -25,6 +27,7 @@ import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
 import { parsePortableMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
 import {
   parsePortableSyncRoot,
+  parseRampSyncRoot,
   portableSyncDependencyIds,
   portableSyncEditingObjectIds,
 } from './prepared-root';
@@ -704,3 +707,121 @@ it('prepares portable sync review containing timelineDeleteBatch in redo suffix 
   expect(redone.edits).toEqual([]);
   expect(redone.advancedContent.audio.music).toEqual([]);
 });
+
+it('retains a linked ramp original and its exact first sample through redo', async () => {
+  const { operation } = reviewFormatFixture(7);
+  const read = (raw: unknown) =>
+    parseRampSyncRoot(raw, operation.reviewSourceMediaId, readSpeedRamps);
+  const parsed = await read(operation.envelope);
+  expect(portableSyncDependencyIds(parsed)).toEqual(['recording:one', 'recording:two']);
+  const review = parsed.metadata.videoReview!;
+  expect(review.workspace.formatVersion).toBe(7);
+  expect(review.workspace.cursor).toBe(0);
+  expect(review.draft?.annotation.text).toBe('Comment');
+  const { source, history, baseline } = review.workspace;
+  expect(
+    replayReviewHistory(history, history.length, source, baseline).sequence?.tracks[0]?.clips[0]
+      ?.ramp?.seconds
+  ).toBe(2.45);
+  for (const change of [
+    { startedAt: 0 },
+    { startedAt: undefined },
+    { role: 'microphone' },
+    { groupId: 'foreign' },
+  ]) {
+    const raw = JSON.parse(JSON.stringify(operation.envelope));
+    const redo = raw.metadata.reviewSources[0];
+    Object.assign(redo.entry.recordingGroup, change);
+    Object.assign(redo.recording.entry.recordingGroup, change);
+    await expect(read(raw)).rejects.toThrow();
+  }
+  const missing = JSON.parse(JSON.stringify(operation.envelope));
+  delete missing.metadata.recording.entry.recordingGroup.startedAt;
+  await expect(read(missing)).rejects.toThrow();
+  await expect(
+    parsePortableSyncRoot(operation.envelope, operation.reviewSourceMediaId)
+  ).resolves.toEqual(parsed);
+  await expect(parsePortableSyncRoot(operation.envelope)).rejects.toThrow();
+});
+
+it('rejects damaged ramp masks and a substituted review source in the admitted envelope', async () => {
+  const { operation } = reviewFormatFixture();
+  const read = (root: unknown, id = operation.reviewSourceMediaId) =>
+    parseRampSyncRoot(root, id, readSpeedRamps);
+  const input = JSON.parse(reviewAttemptFixture(operation).operationText).envelope;
+  const accepted = await read(input);
+  const project = accepted.metadata.videoReview!.workspace;
+  expect(project.history).toEqual([]);
+  expect(
+    project.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor?.[0]?.ramp?.windowEnd
+  ).toBe(0.4);
+  await expect(read(input, 'recording:other')).rejects.toThrow();
+  const mismatch = structuredClone(input);
+  mismatch.metadata.linkedSourceMediaId = 'recording:other';
+  await expect(read(mismatch, 'recording:other')).rejects.toThrow();
+  const changed = structuredClone(input);
+  changed.metadata.recording.entry.recordingGroup.startedAt = 1;
+  await expect(read(changed)).rejects.toThrow();
+  const damaged = input.metadata.videoReview.workspace;
+  for (const content of [damaged.advanced, damaged.baseline.advancedContent])
+    content.annotationEffects.shapeClips[0].visualAnchor[0].ramp.sourceEnd = 13;
+  await expect(read(input)).rejects.toThrow();
+  expect(
+    project.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor?.[0]?.ramp?.sourceEnd
+  ).toBe(10);
+});
+
+it.each([6, 7] as const)(
+  'restores linked format %i against local original identities and exact recording times',
+  async (version) => {
+    const { operation, metadata } = reviewFormatFixture(version);
+    const parsed = await parsePortableSyncRoot(operation.envelope, operation.reviewSourceMediaId);
+    if (parsed.kind !== 'video-review') throw new Error('Review root expected.');
+    const dependencies = [metadata, ...(metadata.reviewSources ?? [])].map((material) => {
+      const original = ref('local-' + material.originalObjectId);
+      return {
+        entry: buildRecordingMediaEntry({ ...material.recording.entry, assetId: original.assetId }),
+        ref: original,
+        expectedGeneration: 1,
+        expectedBasis: ['original-' + material.originalObjectId],
+      };
+    });
+    const restore = (rows = dependencies) =>
+      preparePortableVideoReviewRoot({
+        metadata: parsed.metadata,
+        sourceMediaId: parsed.sourceMediaId,
+        expectedLocalGeneration: 0,
+        dependencies: rows,
+        refFor: (id) => ref('local-' + id),
+      });
+    const root = await restore();
+    expect(root.review.workspace).toMatchObject({
+      formatVersion: version,
+      sourceMediaId: 'recording:one',
+      sourceAssetId: 'local-one',
+    });
+    expect(root.review.draft?.annotation.text).toBe('Comment');
+    expect(root.thumbnail).toBeUndefined();
+    if (version === 7) {
+      const { history, baseline, source } = root.review.workspace;
+      const redone = replayReviewHistory(history, history.length, source, baseline);
+      expect(redone.sequence?.sources[0]).toMatchObject({
+        mediaId: 'recording:two',
+        assetId: 'local-two',
+        recording: { startedAt: 3.125 },
+      });
+      expect(redone.sequence?.tracks[0]?.clips[0]?.ramp?.seconds).toBe(2.45);
+      await expect(restore(dependencies.slice(0, 1))).rejects.toThrow();
+    } else {
+      expect(
+        root.review.workspace.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor?.[0]?.ramp
+          ?.windowEnd
+      ).toBe(0.4);
+    }
+    for (const index of dependencies.keys()) {
+      const changed = structuredClone(dependencies);
+      changed[index]!.entry.recordingGroup!.startedAt = 1;
+      await expect(restore(changed)).rejects.toThrow();
+    }
+  }
+);

@@ -112,13 +112,11 @@ for (const variant of [
           .toBe(true);
         await expect(toggle).toBeFocused();
         await button('gallery.videoReview.advancedEditing').click();
-        const inspectorNav = '[data-ui="gallery.videoReview.inspectorSectionNavigation"]';
         await dialog
-          .locator(`[data-ui="gallery.videoReview.trackWorkspace"] > ${inspectorNav}`)
-          .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+          .locator('[data-review-header-track="style"] [data-review-track-select]')
           .click();
         await dialog
-          .locator(`[data-ui="gallery.videoReview.sourceStyleInspector"] > ${inspectorNav}`)
+          .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
           .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
           .click();
         const headerSettings = dialog.locator('[data-ui="window-header-settings"]');

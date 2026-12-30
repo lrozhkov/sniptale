@@ -647,6 +647,98 @@ function portableMediaRoot(args: {
   };
 }
 
+describe('media backup v6 Library organization', () => {
+  const privacy = {
+    includeSourceMetadata: true,
+    includeTelemetry: false,
+    includeWebSnapshots: false,
+  };
+  const folders = [
+    { tree: 'files' as const, id: 'one', name: 'Private files', parentId: null },
+    { tree: 'projects' as const, id: 'two', name: 'Private projects', parentId: null },
+  ];
+  const libraryFolders = {
+    version: 1 as const,
+    scope: 'all' as const,
+    folders,
+    placements: [{ item: { kind: 'media' as const, id: 'image' }, folderId: 'one' }],
+  };
+
+  it.each([false, true])(
+    'round-trips an archive with no roots and two empty folders (partial %s)',
+    async (allowPartialLibraryBackup) => {
+      const empty = { ...libraryFolders, placements: [] };
+      const plan = buildMediaHubBackupExportPlanV6({ libraryFolders: empty, roots: [], privacy });
+      const output = createArchiveMemorySink();
+      await exportMediaHubBackupV6({ plan, sink: output.sink, allowPartialLibraryBackup });
+      const inspected = await inspectMediaHubBackupV6(output.blob());
+      expect(inspected.rootKeys).toEqual([]);
+      expect(inspected.manifest).toMatchObject({
+        layout: 'library-folders-v8',
+        libraryFolders: empty,
+      });
+    }
+  );
+
+  it('leaves object paths flat and preserves the exact saved placement in the manifest', async () => {
+    const item = portableMediaRoot({ id: 'image', bodyText: 'original' });
+    const plan = buildMediaHubBackupExportPlanV6({ roots: [item], privacy, libraryFolders });
+    const output = createArchiveMemorySink();
+    await exportMediaHubBackupV6({ plan, sink: output.sink });
+    const inspected = await inspectMediaHubBackupV6(output.blob());
+    expect(inspected.manifest.libraryFolders).toEqual(libraryFolders);
+    const reader = await openArchiveReader(output.blob());
+    try {
+      expect(await reader.entry('Screenshots/image.png')?.text()).toBe('original');
+      expect(reader.entries().some((entry) => entry.path.includes('Private'))).toBe(false);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it('refuses dangling placements before writing the manifest', async () => {
+    const plan = buildMediaHubBackupExportPlanV6({ roots: [], privacy, libraryFolders });
+    const output = createArchiveMemorySink();
+    await expect(exportMediaHubBackupV6({ plan, sink: output.sink })).rejects.toThrow(
+      'does not match'
+    );
+    expect(output.aborted).toBe(true);
+  });
+
+  it('removes a late omission and its private path without dropping an explicitly selected empty folder', async () => {
+    const item = portableMediaRoot({
+      id: 'image',
+      bodyText: 'missing',
+      openBody: async () => {
+        throw new DOMException('Source unavailable', 'NotFoundError');
+      },
+    });
+    const plan = buildMediaHubBackupExportPlanV6({
+      roots: [item],
+      privacy,
+      libraryFolders: { ...libraryFolders, scope: 'selected' },
+    });
+    plan.explicitBranches = new Set(['two']);
+    plan.explicitRootKeys = new Set(['media:library-item:image']);
+    const output = createArchiveMemorySink();
+    const onOmittedRoots = vi.fn();
+    await exportMediaHubBackupV6({
+      plan,
+      sink: output.sink,
+      allowPartialLibraryBackup: true,
+      onOmittedRoots,
+    });
+    expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(1);
+    const inspected = await inspectMediaHubBackupV6(output.blob());
+    expect(inspected.manifest.libraryFolders).toEqual({
+      version: 1,
+      scope: 'selected',
+      folders: [folders[1]],
+      placements: [],
+    });
+  });
+});
+
 describe('media backup v6 late source failure isolation', () => {
   it.each(['reopen-unavailable', 'mid-stream-truncation'] as const)(
     'isolates %s during partial library backup without leaking omitted bytes or breaking shared objects',

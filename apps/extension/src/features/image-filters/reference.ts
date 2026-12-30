@@ -1,13 +1,18 @@
-import { compileSourceImageFilters, type SourceFilterStep, type SourceFilterTexture } from './plan';
+import {
+  compileSourceImageFilters,
+  type SourceFilterStep,
+  type SourceFilterTexture,
+  type SourceImageFilterProgram,
+} from './plan';
 import { SourceImageFilterError, type SourceImageFilterSize } from './contract';
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 
-function prepareTapAxis(size: number, step: number, stride: number) {
+function prepareTapAxis(size: number, step: number, stride: number, first = 0) {
   const lower = new Uint32Array(size);
   const upper = new Uint32Array(size);
   const fraction = new Float64Array(size);
   for (let i = 0; i < size; i++) {
-    const position = clamp(i + step, 0, size - 1);
+    const position = clamp(first + i + step, first, first + size - 1) - first;
     const index = Math.floor(position);
     lower[i] = index * stride;
     upper[i] = Math.min(index + 1, size - 1) * stride;
@@ -36,14 +41,15 @@ function applyKawase(
   output: Float32Array,
   size: SourceImageFilterSize,
   dx: number,
-  dy: number
+  dy: number,
+  firstRow: number
 ): void {
   const { width, height } = size;
   // The interpolation coordinates are shared by all pixels on an axis and by all channels.
   const left = prepareTapAxis(width, -dx, 4);
   const right = prepareTapAxis(width, dx, 4);
-  const top = prepareTapAxis(height, -dy, width * 4);
-  const bottom = prepareTapAxis(height, dy, width * 4);
+  const top = prepareTapAxis(height, -dy, width * 4, firstRow);
+  const bottom = prepareTapAxis(height, dy, width * 4, firstRow);
   for (let y = 0; y < height; y++) {
     const topLow = top.lower[y]!;
     const topHigh = top.upper[y]!;
@@ -75,6 +81,67 @@ function applyKawase(
   }
 }
 
+/** Size the immutable input, output, overlapping float bands and interpolation tables. */
+export function planSourceImageFilterReadback(
+  program: SourceImageFilterProgram,
+  { width, height }: SourceImageFilterSize
+) {
+  const count = width * height * 4;
+  const floatBytes = Float32Array.BYTES_PER_ELEMENT * (program.scratchCount + 1);
+  const fullBytes = count * (floatBytes + 2);
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isSafeInteger(fullBytes)
+  )
+    throw new SourceImageFilterError();
+  let padding = 0;
+  for (const step of program.steps) {
+    if (step.kind === 'sharpen') padding += Math.ceil(height / program.logical.height);
+    if (step.kind === 'kawase' || step.kind === 'pixelate')
+      padding += Math.ceil((step.values[0]! * height) / program.logical.height);
+  }
+  // At UHD, 128 rows of RGBA floats cost 7.5 MiB per plane before neighboring samples.
+  const bandRows = 128;
+  const bufferedRows = Math.min(height, bandRows + 2 * padding);
+  const rows = bufferedRows === height ? height : bandRows;
+  const capacity = width * bufferedRows * 4;
+  // Two tap directions per axis, each with two Uint32 offsets and one Float64 weight.
+  const tapBytes = program.steps.some((step) => step.kind === 'kawase')
+    ? 2 *
+      (width + bufferedRows) *
+      (2 * Uint32Array.BYTES_PER_ELEMENT + Float64Array.BYTES_PER_ELEMENT)
+    : 0;
+  return {
+    bytes: 2 * count + capacity * floatBytes + tapBytes,
+    fullBytes,
+    rows,
+    padding,
+    capacity,
+  };
+}
+
+/** Apply the CPU size guard only when the caller actually needs a readback. */
+export function prepareSourceImageFilterReadback(
+  stack: unknown,
+  raster: SourceImageFilterSize,
+  logical: SourceImageFilterSize,
+  projectTime: number
+) {
+  const program = compileSourceImageFilters(stack, logical, projectTime);
+  const plan = planSourceImageFilterReadback(program, raster);
+  const { width, height } = raster;
+  if (Math.max(plan.fullBytes, plan.bytes) > 640 * 1024 * 1024) throw new SourceImageFilterError();
+  return {
+    bytes: plan.bytes,
+    apply(data: Uint8ClampedArray) {
+      return filterBands(data, width, height, program, plan);
+    },
+  };
+}
+
 /** Independent straight-RGBA adapter for static images and conformance, with no browser or timeline clock. */
 export function applySourceImageFilters(
   data: Uint8ClampedArray,
@@ -91,13 +158,56 @@ export function applySourceImageFilters(
     !Number.isSafeInteger(height) ||
     width <= 0 ||
     height <= 0 ||
-    data.length !== count ||
     count * 4 * (program.scratchCount + 1) + count > 640 * 1024 * 1024
   )
     throw new SourceImageFilterError();
+  return filterBands(data, width, height, program, { rows: height, padding: 0, capacity: count });
+}
+
+function filterBands(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  program: SourceImageFilterProgram,
+  { rows, padding, capacity }: { rows: number; padding: number; capacity: number }
+) {
+  const stride = width * 4;
+  if (data.length !== stride * height) throw new SourceImageFilterError();
   if (!program.steps.length) return data.slice();
-  const source = new Float32Array(count),
-    scratch = Array.from({ length: program.scratchCount }, () => new Float32Array(count));
+  const source = new Float32Array(capacity);
+  const scratch = Array.from({ length: program.scratchCount }, () => new Float32Array(capacity));
+  const out = new Uint8ClampedArray(data.length);
+  for (let start = 0; start < height; start += rows) {
+    const end = Math.min(height, start + rows);
+    const first = Math.max(0, start - padding);
+    const last = Math.min(height, end + padding);
+    const result = filterBand(
+      data.subarray(first * stride, last * stride),
+      { width, height, first, last },
+      program,
+      source,
+      scratch
+    );
+    for (let i = start * stride; i < end * stride; i += 4) {
+      const offset = i - first * stride;
+      const alpha = result[offset + 3]!;
+      out[i + 3] = Math.round(clamp(alpha) * 255);
+      for (let c = 0; c < 3; c++)
+        out[i + c] = alpha ? Math.round(clamp(result[offset + c]! / alpha) * 255) : 0;
+    }
+  }
+  return out;
+}
+
+function filterBand(
+  data: Uint8ClampedArray,
+  { width, height, first, last }: SourceImageFilterSize & { first: number; last: number },
+  program: SourceImageFilterProgram,
+  source: Float32Array,
+  scratch: Float32Array[]
+) {
+  const { logical } = program;
+  const count = data.length;
   for (let i = 0; i < count; i += 4) {
     const alpha = data[i + 3]! / 255;
     source[i] = (data[i]! / 255) * alpha;
@@ -108,11 +218,11 @@ export function applySourceImageFilters(
   const texture = (id: SourceFilterTexture) => (id === -1 ? source : scratch[id]!);
   const tap = (pixels: Float32Array, x: number, y: number, channel: number) => {
     const px = clamp(x, 0, width - 1),
-      py = clamp(y, 0, height - 1),
+      py = clamp(y, first, last - 1) - first,
       x0 = Math.floor(px),
       y0 = Math.floor(py),
       x1 = Math.min(x0 + 1, width - 1),
-      y1 = Math.min(y0 + 1, height - 1),
+      y1 = Math.min(y0 + 1, last - first - 1),
       fx = px - x0,
       fy = py - y0;
     return (
@@ -133,15 +243,16 @@ export function applySourceImageFilters(
       applyKawase(
         input,
         output,
-        { width, height },
+        { width, height: last - first },
         (p[0]! * width) / logical.width,
-        (p[0]! * height) / logical.height
+        (p[0]! * height) / logical.height,
+        first
       );
       return;
     }
-    for (let y = 0; y < height; y++)
+    for (let y = first; y < last; y++)
       for (let x = 0; x < width; x++) {
-        const offset = (y * width + x) * 4;
+        const offset = ((y - first) * width + x) * 4;
         if (step.kind === 'monochrome' || step.kind === 'sepia') {
           const r = input[offset]!,
             g = input[offset + 1]!,
@@ -256,13 +367,5 @@ export function applySourceImageFilters(
       }
   };
   for (const step of program.steps) process(step);
-  const result = texture(program.result),
-    out = new Uint8ClampedArray(count);
-  for (let i = 0; i < count; i += 4) {
-    const alpha = result[i + 3]!;
-    out[i + 3] = Math.round(clamp(alpha) * 255);
-    for (let c = 0; c < 3; c++)
-      out[i + c] = alpha ? Math.round(clamp(result[i + c]! / alpha) * 255) : 0;
-  }
-  return out;
+  return texture(program.result);
 }

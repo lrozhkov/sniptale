@@ -25,6 +25,7 @@ import { routePageAccessMessage } from '../../../page-access/route';
 import { routeNativeAppRuntimeMessage } from '../../native-app/route';
 import { routeContentRuntimeWakeupMessage } from '../../page-access/wakeup-route';
 import { routePagePackageJobMessage } from '../../../capture/page-package/job/route';
+import { eraseLocalExtensionDataFromBackground } from '../runtime-wiring/privacy-erasure';
 import { routeLocalDataErasureMessage } from '../../../application/privacy-erasure/route';
 import { routeSettingsTransferMessage } from '../../../application/settings-transfer/route';
 import { routePopupTabRouteCapabilityRequest } from '../capabilities/popup-tab/route-capabilities';
@@ -182,9 +183,17 @@ function routeVoiceInputOffscreenEventAction(action: BackgroundOwnedAction): Act
   );
 }
 
-function routeNativeAppRuntimeAction(action: BackgroundOwnedAction): ActionResult | null {
+function routeNativeAppRuntimeAction(
+  action: BackgroundOwnedAction,
+  routeContext: BackgroundOwnedRouteContext | null
+): ActionResult | null {
   return keepOpen(
-    routeNativeAppRuntimeMessage(action.message, action.context.sender, action.context.sendResponse)
+    routeNativeAppRuntimeMessage(
+      action.message,
+      action.context.sender,
+      action.context.sendResponse,
+      routeContext
+    )
   );
 }
 
@@ -287,13 +296,20 @@ function routeLocalDataErasureAction(action: BackgroundOwnedAction): ActionResul
     routeLocalDataErasureMessage(
       action.message,
       action.context.sendResponse,
-      action.context.runtimeState
+      action.context.runtimeState,
+      eraseLocalExtensionDataFromBackground
     )
   );
 }
 
 function routeSettingsTransferAction(action: BackgroundOwnedAction): ActionResult | null {
-  return keepOpen(routeSettingsTransferMessage(action.message, action.context.sendResponse));
+  return keepOpen(
+    routeSettingsTransferMessage(
+      action.message,
+      action.context.sendResponse,
+      action.context.runtimeState.secretProtection
+    )
+  );
 }
 
 function routeLlmAction(action: BackgroundOwnedAction): ActionResult | null {

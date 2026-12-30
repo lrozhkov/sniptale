@@ -38,18 +38,29 @@ import type {
 import type { RecordingTelemetryEntry } from '../../../../composition/persistence/recordings/contracts';
 import { createCleanupWebSnapshotRecord } from '../../../media-hub/cleanup.test-support';
 import { createPagePackageManifestFixture as createWebSnapshotManifest } from '../../../../features/web-snapshot/manifest.test-support';
-import { buildMediaRootInventory } from './media';
+import { buildMediaRootInventory, readArchivedReview } from './media';
+import { readSpeedRamps } from '../../../../features/video/review/speed-ramp-storage';
+import { reviewWorkspaceUsageKeys } from '../../../../composition/persistence/media-library/usage-index-keys';
+import {
+  retainedSequenceSources,
+  sequenceCarrier,
+} from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import { createMediaHubBackupExportOptions } from '../options';
 import { createArchivePathAllocator } from '../../../../composition/archive-transfer';
 import {
   sequenceBackupWorkspace,
+  snapshotDatabase,
   workspace as reviewWorkspace,
 } from '../../../../composition/persistence/review-workspaces/backup-restore.test-support';
 import {
+  prepareRampWorkspaceStorage,
   workspaceStorageHead,
   workspaceStorageRows,
 } from '../../../../composition/persistence/review-workspaces/storage-format';
-import { replayReviewHistory } from '../../../../features/video/review/document';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+} from '../../../../features/video/review/document';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseVideoWorkspace } from '../../../../composition/persistence/review-workspaces/parser';
 import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence/review-workspaces/contracts';
@@ -1237,4 +1248,137 @@ it('offers a failed media root for omission and continues with the remaining roo
     })
   ).rejects.toBe(aborted);
   expect(rootFailure).not.toHaveBeenCalled();
+});
+
+it('reads a complete profiled project and refuses changed or incomplete archive reads', async () => {
+  const { db, aggregateId, snapshot, source } = archivedReviewInventoryFixture();
+  const project = {
+    ...snapshot.workspace,
+    generation: 'selected',
+    formatVersion: 6 as const,
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(snapshot.workspace.advanced),
+    },
+  };
+  const { head, rows } = prepareRampWorkspaceStorage(project, reviewWorkspaceUsageKeys)!;
+  const live = (raw: unknown, history: unknown[], draft?: unknown) => ({
+    ...snapshotDatabase(raw, draft, history),
+    get: db.get,
+  });
+
+  const selected = await readArchivedReview(live(head, rows), aggregateId, readSpeedRamps);
+  expect(selected.workspace.formatVersion).toBe(6);
+  await expect(readArchivedReview(live(head, rows), aggregateId)).rejects.toThrow();
+  for (const invalid of [
+    live(head, rows.slice(1)),
+    live(head, rows, {}),
+    live({ ...head, formatVersion: 11 }, rows),
+  ])
+    await expect(readArchivedReview(invalid, aggregateId, readSpeedRamps)).rejects.toThrow();
+  const open = (generation: string) =>
+    buildMediaRootInventory({
+      db: live({ ...head, generation }, rows),
+      items: [item(source)],
+      reviewWorkspaceHeads: [head],
+      expectedReview: selected,
+      reader: readSpeedRamps,
+      includeLibraryRelationships: true,
+      paths: createArchivePathAllocator(),
+      options: createMediaHubBackupExportOptions({
+        scope: 'selected',
+        selected: { mediaAssetIds: [aggregateId], videoProjectIds: [], scenarioProjectIds: [] },
+      }),
+    });
+  mocks.readFile.mockResolvedValue(new File(['video!'], 'source.webm', { type: 'video/webm' }));
+  await expect(open('recreated')).rejects.toThrow('changed before backup');
+  await expect(open('selected')).resolves.toHaveLength(1);
+});
+
+it('retains a profiled sequence carrier and every redo original during inventory', async () => {
+  for (const cursor of [0, 2] as const) {
+    const project = { ...sequenceBackupWorkspace(cursor), formatVersion: 7 as const };
+    const { head, rows } = prepareRampWorkspaceStorage(project, reviewWorkspaceUsageKeys)!;
+    const db = { ...snapshotDatabase(head, undefined, rows), get: vi.fn() };
+    const { workspace } = await readArchivedReview(db, project.aggregateId, readSpeedRamps);
+    expect(sequenceCarrier(workspace)?.id).toBe(cursor === 0 ? 'A' : 'B');
+    expect(retainedSequenceSources(workspace).map((source) => source.id)).toEqual(['A', 'B']);
+    await expect(
+      buildMediaRootInventory({
+        db,
+        items: [],
+        reviewWorkspaceHeads: [head],
+        includeLibraryRelationships: true,
+        reader: readSpeedRamps,
+        paths: createArchivePathAllocator(),
+        options: createMediaHubBackupExportOptions({ scope: 'all' }),
+      })
+    ).rejects.toThrow('carrier');
+  }
+});
+
+function frozenInventory() {
+  const { db, snapshot, source, aggregateId } = archivedReviewInventoryFixture();
+  const project = {
+    ...snapshot.workspace,
+    formatVersion: 6 as const,
+    generation: 'detached',
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(snapshot.workspace.advanced),
+    },
+  };
+  const frozen = { workspace: project, draft: null };
+  const inventory = { ...db, frozenRampReview: frozen };
+  const build = (expectedReview = frozen) =>
+    buildMediaRootInventory({
+      db: inventory,
+      items: [item(source)],
+      expectedReview,
+      reviewWorkspaceHeads: [project],
+      reader: readSpeedRamps,
+      includeLibraryRelationships: true,
+      paths: createArchivePathAllocator(),
+      options: createMediaHubBackupExportOptions({
+        scope: 'selected',
+        selected: { mediaAssetIds: [aggregateId], videoProjectIds: [], scenarioProjectIds: [] },
+      }),
+    });
+  return { inventory, frozen, build, source, aggregateId, snapshot };
+}
+
+it('reads an admitted frozen ramp project without falling back to the live review', async () => {
+  const { inventory, build, source, aggregateId, frozen } = frozenInventory();
+  mocks.readFile.mockResolvedValue(new File(['video!'], 'source.webm', { type: 'video/webm' }));
+  expect(await readArchivedReview(inventory, aggregateId, readSpeedRamps)).toEqual(frozen);
+  const roots = await build();
+  expect(roots).toHaveLength(1);
+  const { metadata } = await roots[0]!.load();
+  const parsed = parsePortableMediaMetadata(metadata, {
+    allowLibraryRelationships: true,
+    reader: readSpeedRamps,
+  });
+  expect(parsed.videoReview?.workspace.formatVersion).toBe(6);
+  expect(parsed.videoReview?.workspace).not.toHaveProperty('generation');
+  expect(parsed.linkedSourceMediaId).toBe(source.id);
+  expect(inventory.transaction).not.toHaveBeenCalled();
+});
+
+it('rejects unadmitted or mismatched frozen ramp inventory before issuing a root', async () => {
+  const { inventory, aggregateId, frozen, build, snapshot } = frozenInventory();
+  mocks.readFile.mockResolvedValue(new File(['video!'], 'source.webm', { type: 'video/webm' }));
+  await expect(readArchivedReview(inventory, aggregateId)).rejects.toThrow();
+  await expect(readArchivedReview(inventory, 'foreign', readSpeedRamps)).rejects.toThrow();
+  await expect(
+    readArchivedReview({ ...inventory, frozenReview: snapshot }, aggregateId, readSpeedRamps)
+  ).rejects.toThrow();
+  await expect(
+    build({ ...frozen, workspace: { ...frozen.workspace, generation: 'recreated' } })
+  ).rejects.toThrow('changed before backup');
+  expect(inventory.transaction).not.toHaveBeenCalled();
+  await expect(build()).resolves.toHaveLength(1);
 });

@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest';
+import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
+import { createCleanupWebSnapshotRecord } from '../../../workflows/media-hub/cleanup.test-support';
 import { workspaceStorageHead, workspaceStorageRows } from '../review-workspaces/storage-format';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import {
@@ -15,6 +17,7 @@ import {
 } from '../projects/index.test-support';
 import { VideoProjectAssetType } from '../../../features/video/project/types';
 import { parseRecordingTelemetryEntry } from '../recordings/telemetry.guards';
+import eventsFixture from '../../../features/video/project/recording-events/fixtures.json';
 import { parseCapturedMediaRows } from '../sync-capture/media-snapshot';
 import { betaV1Fixture } from '../infrastructure/indexed-db/fixtures/beta-v1';
 import { reference } from '../sync-capture/test-support/freeze';
@@ -172,6 +175,69 @@ it.each([false, true])(
     }
   }
 );
+
+it('projects only selected original bytes without image history, parent files or Review dependencies', async () => {
+  const f = fixture();
+  f.image('screen');
+  f.image('photo', 'stored-asset');
+  const video = f.asset('video', 'video/webm', 'photo');
+  const id = f.publish(video);
+  f.review(video, f.asset('background'));
+  const original = (rootId: string) =>
+    collectNativeEditingResources(f.tx(), { rootKind: 'media', rootId }, 'original');
+  expect(await original('screen')).toEqual({ refs: [], inlineMediaIds: ['screen'] });
+  expect(await original('photo')).toEqual({
+    refs: [reference('original-photo', 'image/png', 6)],
+    inlineMediaIds: [],
+  });
+  expect(await original(id)).toEqual({
+    refs: [reference(video.assetId, video.mimeType, video.size)],
+    inlineMediaIds: [],
+  });
+  await expect(
+    collectNativeEditingResources(
+      f.tx(),
+      { rootKind: 'image-project', rootId: 'photo' },
+      'original'
+    )
+  ).rejects.toThrow('unavailable');
+  f.rows.get('asset_owners')!.clear();
+  await expect(original(id)).rejects.toThrow('unavailable');
+});
+
+it('selects the page package without the web snapshot screenshot', async () => {
+  const f = fixture();
+  const snapshot = createCleanupWebSnapshotRecord('snapshot');
+  f.seed(
+    'media_library',
+    snapshot.id,
+    createMediaLibraryEntry({
+      id: snapshot.id,
+      kind: 'web-archive',
+      source: { kind: 'web-snapshot', snapshotId: snapshot.id },
+      size: snapshot.size,
+      mimeType: PAGE_PACKAGE_ARCHIVE_MIME_TYPE,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    })
+  );
+  f.seed('web_snapshots', snapshot.id, snapshot);
+  for (const [assetId, role, size, mimeType] of [
+    [snapshot.packageAssetId, 'package', snapshot.size, PAGE_PACKAGE_ARCHIVE_MIME_TYPE],
+    [
+      snapshot.screenshotAssetId,
+      'screenshot',
+      snapshot.screenshotSize,
+      snapshot.screenshotMimeType,
+    ],
+  ] as const) {
+    f.seed('asset_refs', assetId, reference(assetId, mimeType, size));
+    f.owner('web-snapshot', snapshot.id, assetId, role);
+  }
+  const root = { rootKind: 'media' as const, rootId: snapshot.id };
+  const resources = await collectNativeEditingResources(f.tx(), root, 'original');
+  expect(resources.refs.map((ref) => ref.assetId)).toEqual([snapshot.packageAssetId]);
+  expect((await collectNativeEditingResources(f.tx(), root, 'cache')).refs).toHaveLength(2);
+});
 
 it('projects an original-only image after its workspace was removed at a nonzero revision', async () => {
   const f = fixture();
@@ -717,7 +783,7 @@ it('collects the original before the first Review opening creates its workspace'
   expect(f.rows.get('video_workspaces')!.size).toBe(0);
 });
 
-it('includes native project exports for backup while ordinary editing keeps its smaller closure', async () => {
+function archivedExport() {
   const f = fixture();
   const entry = createVideoProjectEntryWithMediaClip();
   const source = entry.project.assets[0]!;
@@ -741,6 +807,39 @@ it('includes native project exports for backup while ordinary editing keeps its 
   f.seed('project_exports', saved.id, saved);
   f.seed('asset_refs', saved.assetId, reference(saved.assetId, 'video/webm', 6));
   f.owner('project-export', saved.id, saved.assetId);
+  return { f, entry, saved };
+}
+
+it.each(['backup', 'cache', 'repair'] as const)(
+  'checks the export container before including it in project archives (%s)',
+  async (purpose) => {
+    const { f, entry, saved } = archivedExport();
+    const collect = () =>
+      collectNativeEditingResources(
+        f.tx(),
+        { rootKind: 'video-project', rootId: entry.id },
+        purpose === 'repair' ? 'backup' : purpose,
+        purpose === 'repair' ? { thumbnails: new Map() } : undefined
+      );
+    const { mimeType: _implicit, ...legacy } = saved;
+    f.seed('project_exports', saved.id, legacy);
+    const webm = reference(saved.assetId, 'video/webm', saved.size);
+    expect((await collect()).refs).toContainEqual(webm);
+    f.seed('project_exports', saved.id, { ...saved, mimeType: '' });
+    await expect(collect()).rejects.toThrow('unavailable');
+    const mp4 = reference(saved.assetId, 'video/mp4', saved.size);
+    f.seed('asset_refs', saved.assetId, mp4);
+    f.seed('project_exports', saved.id, legacy);
+    await expect(collect()).rejects.toThrow('unavailable');
+    f.seed('project_exports', saved.id, { ...saved, mimeType: mp4.mimeType });
+    expect((await collect()).refs).toContainEqual(mp4);
+    f.seed('asset_refs', saved.assetId, { ...mp4, size: mp4.size + 1 });
+    await expect(collect()).rejects.toThrow('unavailable');
+  }
+);
+
+it('includes native project exports for backup while ordinary editing keeps its smaller closure', async () => {
+  const { f, entry, saved } = archivedExport();
   expect((await f.project(entry.id)).refs.map((ref) => ref.assetId)).not.toContain(saved.assetId);
   expect(
     (
@@ -753,7 +852,235 @@ it('includes native project exports for backup while ordinary editing keeps its 
   ).toContain(saved.assetId);
 });
 
-it.each(['project-asset', 'export'] as const)(
+function repairThumbnail(assetId: string) {
+  return {
+    assetId,
+    blob: new Blob([assetId], { type: 'image/png' }),
+    createdAt: 1,
+    updatedAt: 1,
+    width: 10,
+    height: 10,
+  };
+}
+
+it('keeps linked image presentations separate from the borrowed media and rejects stale revisions', async () => {
+  const f = fixture();
+  f.image('source', 'stored-asset');
+  const root = { rootKind: 'image-project' as const, rootId: 'linked' };
+  const workspace = {
+    aggregateId: root.rootId,
+    sourceMediaId: 'source',
+    revision: 3,
+    createdAt: 1,
+    updatedAt: 1,
+    sourceTitle: null,
+    sourceUrl: null,
+    document: createPersistedEditorDocumentFixture(createEditorDocumentFixture(), 'linked-bytes'),
+  };
+  f.seed('image_workspaces', root.rootId, workspace);
+  f.seed('asset_refs', 'linked-bytes', reference('linked-bytes', 'image/png', 6));
+  const present = (id: string, revision: number) =>
+    f.seed('aggregate_presentations', ['image', id], {
+      aggregateKind: 'image',
+      aggregateId: id,
+      presentationRevision: revision,
+      updatedAt: 1,
+      thumbnailBlob: new Blob([id]),
+      previewBlob: new Blob([id + '-preview']),
+    });
+  present('source', 1);
+  const selection = { thumbnails: new Map<string, string>(), presentationPreview: 'preview' };
+  const read = () => collectNativeEditingResources(f.tx(), root, 'backup', selection);
+  expect((await read()).repairImages).toBeUndefined();
+  present('linked', 2);
+  expect((await read()).repairImages).toBeUndefined();
+  present('linked', 3);
+  const images = (await read()).repairImages!;
+  expect([...images.keys()]).toEqual(['preview']);
+  expect(await images.get('preview')?.text()).toBe('linked-preview');
+  await expect(collectNativeEditingResources(f.tx(), root, 'cache', selection)).rejects.toThrow(
+    'unavailable'
+  );
+});
+
+it('requires the admitted Review workspace before selecting its thumbnail', async () => {
+  const f = fixture();
+  const video = f.asset('repair-review', 'video/webm');
+  const id = f.publish(video);
+  f.seed('thumbnails', id, repairThumbnail(id));
+  const read = () =>
+    collectNativeEditingResources(f.tx(), { rootKind: 'video-review', rootId: id }, 'backup', {
+      thumbnails: new Map([[id, 'image']]),
+    });
+  expect((await read()).repairImages).toBeUndefined();
+  f.review(video);
+  expect(await (await read()).repairImages?.get('image')?.text()).toBe(id);
+  f.seed('thumbnails', id, repairThumbnail('project-asset:other'));
+  expect((await read()).repairImages).toBeUndefined();
+});
+
+it('binds Scenario images and history to their project and retained presentation revision', async () => {
+  const f = fixture();
+  const project = createGuideProject('Guide', 'guide', 100);
+  const root = { rootKind: 'scenario-project' as const, rootId: project.id };
+  const entry = {
+    ...createScenarioProjectEntry({ project, existing: undefined, updatedAt: 200 }),
+    workspaceRevision: 3,
+    history: [{ revision: 1, savedAt: 100, project: { ...project, name: 'Old guide' } }],
+  };
+  f.seed('scenario_projects', project.id, entry);
+  const presentation = {
+    aggregateKind: 'scenario',
+    aggregateId: project.id,
+    presentationRevision: 2,
+    updatedAt: 1,
+    thumbnailBlob: new Blob(['image']),
+    previewBlob: new Blob(['preview']),
+  };
+  const key = ['scenario', project.id];
+  f.seed('aggregate_presentations', key, presentation);
+  for (const id of ['own', 'foreign']) {
+    f.seed('scenario_exports', id, {
+      id,
+      projectId: id === 'own' ? project.id : 'other',
+      createdAt: 1,
+      filename: 'export.html',
+      format: 'html',
+      size: 1,
+    });
+  }
+  const keys = [`scenario:${project.id}`, 'scenario-export:own', 'scenario-export:foreign'];
+  for (const id of keys) f.seed('thumbnails', id, repairThumbnail(id));
+  const read = () =>
+    collectNativeEditingResources(f.tx(), root, 'backup', {
+      thumbnails: new Map(keys.map((id) => [id, id])),
+      presentationThumbnail: 'presentation',
+      presentationPreview: 'preview',
+      scenarioPresentationRevision: 2,
+      scenarioHistory: 'history',
+    });
+  const projected = await read();
+  expect([...projected.repairImages!.keys()].sort()).toEqual(
+    [`scenario:${project.id}`, 'scenario-export:own', 'presentation', 'preview'].sort()
+  );
+  expect(projected.repairScenario?.history?.[0]?.project.name).toBe('Old guide');
+  expect(await collectNativeEditingResources(f.tx(), root, 'backup')).not.toHaveProperty(
+    'repairScenario'
+  );
+  f.seed('aggregate_presentations', key, { ...presentation, presentationRevision: 3 });
+  expect((await read()).repairImages?.has('preview')).toBe(false);
+});
+
+it('selects recording attachments only through their recording owner and exact snapshot roles', async () => {
+  const f = fixture();
+  const recording = betaV1Fixture.records.recordings[0];
+  const media = betaV1Fixture.records.media_library[0];
+  const body = betaV1Fixture.records.asset_refs[0];
+  const events = eventsFixture.descriptor;
+  const cursor = {
+    format: 'cursor-trajectory-v1',
+    formatVersion: 1,
+    algorithm: 'sed-window-v1',
+    encoding: 'json-ascii-int-v1',
+    trajectoryId: 'a'.repeat(32),
+    state: 'complete',
+    finalized: true,
+    totalBlocks: 1,
+    totalRecords: 3,
+    totalSamples: 1,
+    totalBytes: 512,
+    streamSha256: 'b'.repeat(64),
+  };
+  const attach = (id: string, descriptor: typeof events | typeof cursor) => {
+    const ref = {
+      ...reference(
+        id,
+        'application/octet-stream',
+        descriptor.totalBytes + 4 * descriptor.totalBlocks
+      ),
+      sha256: descriptor.streamSha256,
+    };
+    f.seed('asset_refs', id, ref);
+    f.owner('recording', recording.id, id, id);
+    return { sourceRecordingId: 'canonical', ref };
+  };
+  f.seed('recordings', recording.id, recording);
+  f.seed('media_library', media.id, media);
+  f.seed('asset_refs', body.assetId, body);
+  f.owner('recording', recording.id, body.assetId);
+  f.seed('recording_telemetry', recording.id, {
+    recordingId: recording.id,
+    createdAt: 1,
+    updatedAt: 1,
+    captureMode: null,
+    viewport: null,
+    cursorTrack: null,
+    actionEvents: [],
+    signals: [],
+    cursorTrajectory: cursor,
+    cursorTrajectorySnapshot: { ...attach('cursor-trajectory', cursor), width: 160, height: 90 },
+    recordingEvents: events,
+    recordingEventsSnapshot: attach('recording-events', events),
+  });
+  const root = { rootKind: 'media' as const, rootId: media.id };
+  const read = (mediaId: string) =>
+    collectNativeEditingResources(f.tx(), root, 'backup', {
+      thumbnails: new Map<string, string>(),
+      recording: { mediaId, cursor: 'cursor', events: 'events' },
+    });
+  expect((await read('foreign')).repairAttachments).toBeUndefined();
+  const selected = await read(media.id);
+  expect(selected.refs).toEqual([body]);
+  expect(selected.repairAttachments?.get('cursor')?.assetId).toBe('cursor-trajectory');
+  expect(selected.repairAttachments?.get('events')?.assetId).toBe('recording-events');
+  f.owner('recording', recording.id, 'cursor-trajectory', 'recording-events');
+  await expect(read(media.id)).rejects.toThrow();
+  expect((await collectNativeEditingResources(f.tx(), root, 'backup')).refs).toEqual([body]);
+});
+
+it('selects only requested thumbnails owned by the repaired project in the same read transaction', async () => {
+  const f = fixture();
+  const entry = createVideoProjectEntryWithMediaClip();
+  const clip = entry.project.assets[0]!;
+  if (clip.source.kind !== 'project-asset') throw new Error('Expected project source');
+  const source = f.asset(clip.source.projectAssetId, clip.metadata.mimeType);
+  clip.metadata.size = source.size;
+  f.seed('video_projects', entry.id, entry);
+  const root = { rootKind: 'video-project' as const, rootId: entry.id };
+  const saved = createProjectExportEntry({
+    id: 'checked',
+    projectId: entry.id,
+    assetId: 'bytes-checked',
+    size: 6,
+    mimeType: 'video/webm',
+  });
+  f.seed('project_exports', saved.id, saved);
+  f.seed('asset_refs', saved.assetId, reference(saved.assetId, 'video/webm', 6));
+  f.owner('project-export', saved.id, saved.assetId);
+  const exportKey = `export:${saved.id}`;
+  const key = `video-project:${entry.id}`;
+  for (const id of [key, exportKey, 'export:other', 'video-project:other'])
+    f.seed('thumbnails', id, repairThumbnail(id));
+  const request = {
+    thumbnails: new Map([
+      [exportKey, 'export-image'],
+      ['export:other', 'foreign-export'],
+      ['video-project:other', 'foreign-root'],
+    ]),
+  };
+  for (const purpose of ['editing', 'cache', 'backup'] as const)
+    expect(await collectNativeEditingResources(f.tx(), root, purpose)).not.toHaveProperty(
+      'repairImages'
+    );
+  const read = () => collectNativeEditingResources(f.tx(), root, 'backup', request);
+  expect([...(await read()).repairImages!.keys()]).toEqual(['export-image']);
+  f.seed('thumbnails', exportKey, repairThumbnail('export:other'));
+  expect((await read()).repairImages?.size ?? 0).toBe(0);
+  f.owner('project-export', saved.id, 'other');
+  await expect(read()).rejects.toThrow('unavailable');
+});
+
+it.each(['project-asset', 'export', 'legacy export'] as const)(
   'prepares a %s Review source from its native owner without creating a media mirror',
   async (kind) => {
     const f = fixture();
@@ -761,7 +1088,7 @@ it.each(['project-asset', 'export'] as const)(
     const child = f.asset('review-image');
     const workspace = f.review(source, child);
     const id = kind === 'project-asset' ? `project-asset:${source.id}` : 'export:retained';
-    if (kind === 'export') {
+    if (kind !== 'project-asset') {
       const entry = createProjectExportEntry({
         id: 'retained',
         projectId: 'project',
@@ -770,6 +1097,7 @@ it.each(['project-asset', 'export'] as const)(
         mimeType: source.mimeType,
         size: source.size,
       });
+      if (kind === 'legacy export') delete entry.mimeType;
       f.seed('project_exports', entry.id, entry);
       f.owner('project-export', entry.id, source.assetId);
     }

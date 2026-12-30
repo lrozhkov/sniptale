@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { z } from 'zod';
 import { parseColor } from '@sniptale/foundation/color';
 import type {
@@ -6,6 +8,7 @@ import type {
 } from '@sniptale/runtime-contracts/effect-controls';
 import generated from './gl-catalog.generated.json' with { type: 'json' };
 
+const GL_TRANSITION_VERSION = '3.9.0';
 const identifier = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u);
 const numeric = z.number().finite();
 const uniformType = z.enum(['bool', 'float', 'int', 'ivec2', 'vec2', 'vec3', 'vec4']);
@@ -52,7 +55,7 @@ const descriptor = z.strictObject({
   }),
   implementation: z.strictObject({
     package: z.literal('gl-transitions'),
-    version: z.literal('3.2.0'),
+    version: z.literal(GL_TRANSITION_VERSION),
     adapter: z.literal(1),
     wgsl: asset,
     glsl3: asset,
@@ -60,7 +63,7 @@ const descriptor = z.strictObject({
 });
 const catalogSchema = z.strictObject({
   package: z.literal('gl-transitions'),
-  version: z.literal('3.2.0'),
+  version: z.literal(GL_TRANSITION_VERSION),
   adapter: z.literal(1),
   resources: z
     .array(
@@ -71,14 +74,14 @@ const catalogSchema = z.strictObject({
       })
     )
     .length(2),
-  transitions: z.array(descriptor).length(214),
+  transitions: z.array(descriptor).length(501),
 });
 const catalog = catalogSchema.parse(generated);
 type GlTransitionDescriptor = z.infer<typeof descriptor>;
 type GlTransitionParameters = Record<string, number | boolean | number[]>;
 export type GlTransitionSelection = {
   name: string;
-  version: '3.2.0';
+  version: typeof GL_TRANSITION_VERSION;
   adapter: 1;
   wgslSha256: string;
   glsl3Sha256: string;
@@ -87,7 +90,30 @@ export type GlTransitionSelection = {
 export const GL_TRANSITIONS: readonly GlTransitionDescriptor[] = catalog.transitions;
 export const GL_TRANSITION_RESOURCES = catalog.resources;
 const byName = new Map(GL_TRANSITIONS.map((entry) => [entry.name, entry]));
-if (byName.size !== 214) throw new Error('GL transition identifiers are not unique.');
+if (byName.size !== GL_TRANSITIONS.length)
+  throw new Error('GL transition identifiers are not unique.');
+
+export const BUILTIN_GL_PACK_ID = `builtin:${catalog.package}@${catalog.version}`;
+const builtinDigests = new Map<string, string>();
+
+/** Availability belongs to one exact shader pair and adapter, independent of user controls. */
+export function builtinGlTransitionSha256(name: string): string | null {
+  const entry = byName.get(name);
+  if (!entry) return null;
+  const cached = builtinDigests.get(name);
+  if (cached) return cached;
+  const { version, adapter, wgsl, glsl3 } = entry.implementation;
+  const identity = JSON.stringify({
+    name,
+    version,
+    adapter,
+    wgslSha256: wgsl.sha256,
+    glsl3Sha256: glsl3.sha256,
+  });
+  const digest = bytesToHex(sha256(new TextEncoder().encode(identity)));
+  builtinDigests.set(name, digest);
+  return digest;
+}
 
 /** Unknown or mismatched identities are unsupported; callers must not substitute another transition. */
 export function resolveGlTransition(
@@ -182,7 +208,7 @@ export function createGlTransitionSelection(name: string): GlTransitionSelection
   if (!entry) return null;
   return {
     name,
-    version: '3.2.0',
+    version: GL_TRANSITION_VERSION,
     adapter: 1,
     wgslSha256: entry.implementation.wgsl.sha256,
     glsl3Sha256: entry.implementation.glsl3.sha256,
@@ -324,7 +350,8 @@ const glPresetFileSchema = z.strictObject({
 /** Project admission accepts only an exact bundled implementation and a complete uniform set. */
 export function parseGlTransitionSelection(value: unknown): GlTransitionSelection | null {
   const parsed = glSelectionSchema.safeParse(value);
-  if (!parsed.success || parsed.data.version !== '3.2.0' || parsed.data.adapter !== 1) return null;
+  if (!parsed.success || parsed.data.version !== GL_TRANSITION_VERSION || parsed.data.adapter !== 1)
+    return null;
   const selection: GlTransitionSelection = {
     ...parsed.data,
     version: parsed.data.version,
@@ -353,7 +380,7 @@ export function parseGlTransitionPresetJson(source: unknown): GlTransitionPreset
   const parsed = glPresetFileSchema.safeParse(value);
   if (!parsed.success) return { ok: false, code: 'invalid' };
   const reference = parsed.data.transition;
-  if (reference.version !== '3.2.0' || reference.adapter !== 1)
+  if (reference.version !== GL_TRANSITION_VERSION || reference.adapter !== 1)
     return {
       ok: false,
       code: 'unsupported',

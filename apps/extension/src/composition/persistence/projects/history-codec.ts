@@ -163,7 +163,11 @@ export async function hydratePersistedVideoProjectHistory(args: {
   history: unknown;
   refs: readonly unknown[];
   current: VideoProjectMetadata;
+  signal?: AbortSignal;
+  /** Retention may inspect restored metadata. Discard its evidence if admission fails. */
+  visit?: (project: VideoProjectMetadata) => void;
 }): Promise<HydratedVideoProjectHistory> {
+  args.signal?.throwIfAborted();
   const history = parsePersistedVideoProjectHistory(args.history);
   if (!history) throw new Error('Stored video history reference envelope is invalid.');
   const needed = new Set(videoProjectHistoryAssetBindings(history).map((entry) => entry.assetId));
@@ -192,6 +196,7 @@ export async function hydratePersistedVideoProjectHistory(args: {
   const changes = new Map<string, unknown>();
   const assetsByValue = new Map<string, AssetRef>();
   for (const [id, ref] of refs) {
+    args.signal?.throwIfAborted();
     const file = await readAssetFile(ref, `history-${id}.json`);
     if (file.size !== ref.size || file.type !== 'application/json')
       throw new Error('Stored video history bytes are inconsistent.');
@@ -239,6 +244,7 @@ export async function hydratePersistedVideoProjectHistory(args: {
     if (!isHydratableVideoProject(anchor))
       throw new Error('Stored video history recovery project is invalid.');
     await verifyVideoProjectEffectSnapshotIntegrity(anchor);
+    args.visit?.(anchor);
     recovery = {
       change,
       value: entryValue(history.recovery),
@@ -270,11 +276,13 @@ export async function hydratePersistedVideoProjectHistory(args: {
     const indices = entries.map((_, index) => index);
     if (backwards) indices.reverse();
     for (const index of indices) {
+      args.signal?.throwIfAborted();
       const change = parsed[index]!;
       project = applyVideoProjectHistoryChangeValues(project, change);
       if (!isHydratableVideoProject(project))
         throw new Error('Stored video history native project is invalid.');
       await verifyVideoProjectEffectSnapshotIntegrity(project);
+      args.visit?.(project);
       const sources = collectVideoProjectHistorySources(project);
       for (const source of sources) expectedSources.add(JSON.stringify([source.kind, source.id]));
       restored[index] = {

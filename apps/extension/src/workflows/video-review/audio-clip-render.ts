@@ -1,4 +1,10 @@
-import { hasReviewAudioProcessing, createReviewProcessedClip } from './audio-clip-processing';
+import {
+  hasReviewAudioProcessing,
+  createReviewProcessedClip,
+  dryProcessing,
+  reviewDspConfiguration,
+} from './audio-clip-processing';
+import type { ReviewSpeechProcessing } from '../../features/video/review/speech-enhancement';
 import { CANONICAL_AUDIO_RATE } from '../../features/video/audio/effects/source';
 import type { AudioProcessingRenderer } from '../../features/video/audio/effects/prepare';
 import { readReviewAudioClipRange, type ReviewAudioClipInput } from './audio-clip-source';
@@ -34,6 +40,7 @@ export function createReviewAudioClipRenderer(): ReviewAudioClipRenderer {
       buffer: ReviewAudioClipInput;
       signal: AbortSignal;
       signature: string;
+      levels: ReviewSpeechProcessing['speechLevels'];
       promise: Promise<AudioProcessingRenderer>;
       release(): void;
     }
@@ -49,24 +56,40 @@ export function createReviewAudioClipRenderer(): ReviewAudioClipRenderer {
     },
     async render(entry, buffer, from, to, signal) {
       if (disposed) throw new Error('Audio clip renderer is disposed.');
-      if (hasReviewAudioProcessing(entry.audioProcessing)) {
+      // Dry motion still uses the canonical 48 kHz source and the same grain boundaries as preview.
+      const processing: ReviewSpeechProcessing | undefined = hasReviewAudioProcessing(
+        entry.audioProcessing
+      )
+        ? entry.audioProcessing
+        : entry.ramp
+          ? dryProcessing
+          : undefined;
+      if (processing) {
         signal.throwIfAborted();
+        // The immutable speech envelope can be shared by thousands of input windows.
+        const levels = processing.speechLevels;
         const signature = JSON.stringify([
-          entry.audioProcessing,
+          reviewDspConfiguration(processing),
           entry.sourceOffset,
           entry.duration,
           entry.playbackRate,
+          entry.ramp,
         ]);
         let state = processed.get(entry);
         if (
           !state ||
           state.buffer !== buffer ||
           state.signal !== signal ||
+          state.levels !== levels ||
           state.signature !== signature
         ) {
           state?.release();
           let released = false;
-          const promise = createReviewProcessedClip(entry, buffer, signal).then((renderer) => {
+          const promise = createReviewProcessedClip(
+            { ...entry, audioProcessing: processing },
+            buffer,
+            signal
+          ).then((renderer) => {
             if (released) {
               renderer.dispose();
               throw new Error('Audio clip renderer is disposed.');
@@ -77,6 +100,7 @@ export function createReviewAudioClipRenderer(): ReviewAudioClipRenderer {
             buffer,
             signal,
             signature,
+            levels,
             promise,
             release() {
               if (released) return;
@@ -107,6 +131,13 @@ export function createReviewAudioClipRenderer(): ReviewAudioClipRenderer {
         });
         for (let channel = 0; channel < planes.length; channel++)
           output.getChannelData(channel).set(planes[channel]!);
+        // Use the scheduler's clock before rounding. Subtracting the origin can flip a half sample.
+        const clipEnd = entry.timelineStart + entry.duration;
+        const complete = to >= entry.duration || to >= clipEnd - entry.timelineStart;
+        if (complete && processed.get(entry) === state) {
+          processed.delete(entry);
+          state.release();
+        }
         return output;
       }
       processed.get(entry)?.release();

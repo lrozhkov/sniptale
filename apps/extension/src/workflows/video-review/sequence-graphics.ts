@@ -145,7 +145,7 @@ export function sequenceFocus(
 }
 
 /** Lay active graphic slices around zero. Even the retained end of a seam stays half-open. */
-export function sequenceGraphics(sample: SequenceLayerSample, viewport: Size = sample.source) {
+export function sequenceGraphicLane(sample: SequenceLayerSample): ReviewAnnotationEffects {
   const textClips: ReviewAnnotationTextClip[] = [];
   const shapeClips: ReviewShapeClip[] = [];
   const instances: ReviewAnnotationEffect[] = [];
@@ -159,7 +159,11 @@ export function sequenceGraphics(sample: SequenceLayerSample, viewport: Size = s
     else if (binding.kind === 'shape') shapeClips.push(active as ReviewShapeClip);
     else instances.push({ ...active, timeDomain: 'result' } as ReviewAnnotationEffect);
   }
-  const lane: ReviewAnnotationEffects = { enabled: true, instances, textClips, shapeClips };
+  return { enabled: true, instances, textClips, shapeClips };
+}
+
+export function sequenceGraphics(sample: SequenceLayerSample, viewport: Size = sample.source) {
+  const lane = sequenceGraphicLane(sample);
   return { lane, clips: reviewGraphicsAt(lane, 0, undefined, viewport) };
 }
 

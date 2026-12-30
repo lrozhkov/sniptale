@@ -48,7 +48,13 @@
   flex-direction: column;
   gap: 4px;
   padding-right: 2px;
-  scrollbar-width: thin;
+}
+.story-scroll > .review-inspector-columns {
+  --sniptale-inspector-detail-column-min: var(--sniptale-inspector-column-min);
+}
+.story-details > .sniptale-parameter-row {
+  /* At the minimum column width keep the full chapter source next to its short label. */
+  --sniptale-editor-rail: clamp(64px, 100% - 166px, var(--sniptale-inspector-label-max));
 }
 .story-scroll > * {
   flex-shrink: 0;
@@ -82,7 +88,7 @@
 .story-slot-name,
 .story-flag,
 .story-card {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   border: none;
   background: transparent;
   font: inherit;
@@ -125,6 +131,10 @@
 }
 .story-footer {
   min-height: 32px;
+  flex: none;
+  gap: 8px;
+  border-block-start: 1px solid var(--sniptale-color-border-soft);
+  padding-block-start: 6px;
   font-variant-numeric: tabular-nums;
   color: var(--story-dim);
 }
@@ -251,7 +261,7 @@
   border-radius: var(--sniptale-control-radius, 6px);
 }
 .story-danger {
-  color: var(--sniptale-color-text-danger, #ec8880);
+  color: var(--sniptale-color-text-danger);
 }
 .story-details textarea,
 .story-popover textarea {
@@ -289,6 +299,8 @@
   display: grid;
   place-items: center;
   background: currentColor;
+  outline: 1px solid var(--story-ink);
+  outline-offset: -1px;
   border-radius: 50%;
   width: 18px;
   height: 18px;
@@ -468,7 +480,15 @@
   opacity: 0.7;
   pointer-events: none;
 }
+/* Keep the project color as the fill, even on a matching surface. */
+.story-flag svg,
+.story-row svg[data-ink],
+.story-meta svg[data-ink] {
+  stroke: var(--story-ink);
+}
 .story-flag sup {
+  color: var(--story-ink);
+  line-height: 1;
   position: absolute;
   left: 100%;
   top: 2px;
@@ -607,7 +627,7 @@
   background: var(--sniptale-color-accent-soft);
   color: var(--sniptale-color-accent);
 }
-.story-scroll {
+.story-scroll:has(> .story-form) {
   flex: auto;
 }
 .story-ghosts {
@@ -629,10 +649,10 @@
   display: grid;
   place-items: center;
   aspect-ratio: 16/9;
-  background: #17171b;
+  background: var(--sniptale-color-media-poster);
   border-radius: 5px;
   overflow: hidden;
-  color: #92929a;
+  color: var(--sniptale-color-media-placeholder);
 }
 .story-row .story-thumb {
   width: 46px;
@@ -649,8 +669,8 @@
   position: absolute;
   right: 10px;
   top: 10px;
-  background: #131317ca;
-  color: #fff;
+  background: var(--sniptale-color-media-label);
+  color: var(--sniptale-color-media-ink);
   padding: 1px 4px;
   font-size: 11px;
   border-radius: 4px;
@@ -741,14 +761,19 @@
 }
 
 .story-line.story-head {
+  flex-shrink: 0;
   flex-wrap: nowrap;
   gap: 2px;
 }
-.story-head strong {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.story-footer-output {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  border-inline-start: 1px solid var(--sniptale-color-border-soft);
+  padding-inline-start: 8px;
+}
+.story-footer-output time {
+  color: var(--story-ink);
 }
 .story-drop span small {
   display: block;

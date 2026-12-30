@@ -9,17 +9,20 @@ import {
   type ViewerPreparationCommand,
 } from '../../../workflows/page-preparation';
 import { isOwnedSnapshotViewerPage } from '../../../features/tab-capabilities/url';
-import {
-  startViewerPortRequestLifecycle,
-  type ViewerPortRegistration,
-} from './viewer-port-request-lifecycle';
+import { isLibraryToolSender } from '../../../platform/navigation/extension-pages/library-frame';
+import type {
+  WebSnapshotViewerPortRegistration,
+  WebSnapshotViewerPorts,
+} from '../../routing-contracts/tab-mode-state';
+import { startViewerPortRequestLifecycle } from './viewer-port-request-lifecycle';
 import { waitForViewerPreparationResponse } from './viewer-preparation-command';
 
 const VIEWER_POPUP_EXPORT_TIMEOUT_MS = 60000;
 
-export type WebSnapshotViewerPortRegistration = ViewerPortRegistration;
-
-export type WebSnapshotViewerPorts = Map<number, WebSnapshotViewerPortRegistration>;
+export type {
+  WebSnapshotViewerPortRegistration,
+  WebSnapshotViewerPorts,
+} from '../../routing-contracts/tab-mode-state';
 
 export function createWebSnapshotViewerPorts(): WebSnapshotViewerPorts {
   return new Map();
@@ -50,7 +53,31 @@ function toViewerPortError(error: unknown): Error {
   return error instanceof Error ? error : new Error('Web snapshot viewer request failed.');
 }
 
-export function registerWebSnapshotViewerPorts(ports: WebSnapshotViewerPorts): () => void {
+function publishViewerPort(
+  ports: WebSnapshotViewerPorts,
+  tabId: number,
+  registration: WebSnapshotViewerPortRegistration,
+  onLibraryViewerClosed: (tabId: number) => void
+) {
+  const previous = ports.get(tabId);
+  if ((previous?.connectionOrder ?? 0) > (registration.connectionOrder ?? 0)) return;
+  ports.set(tabId, registration);
+  if (!previous) return;
+  rejectPendingViewerPortRequests(
+    previous,
+    new Error('Web snapshot viewer was replaced before export responded.')
+  );
+  previous.port.disconnect();
+  if (previous.port.sender?.frameId && previous.generation !== registration.generation) {
+    onLibraryViewerClosed(tabId);
+  }
+}
+
+export function registerWebSnapshotViewerPorts(
+  ports: WebSnapshotViewerPorts,
+  onLibraryViewerClosed: (tabId: number) => void = () => undefined
+): () => void {
+  let connectionOrder = 0;
   return browserRuntime.subscribeToConnections((port) => {
     if (
       port.name !== WEB_SNAPSHOT_VIEWER_PORT ||
@@ -61,29 +88,35 @@ export function registerWebSnapshotViewerPorts(ports: WebSnapshotViewerPorts): (
     }
 
     const tabId = port.sender.tab.id;
-    const previousRegistration = ports.get(tabId);
-    if (previousRegistration) {
-      rejectPendingViewerPortRequests(
-        previousRegistration,
-        new Error('Web snapshot viewer was replaced before export responded.')
-      );
-      previousRegistration.port.disconnect();
-    }
-
+    const child = Boolean(port.sender.frameId);
+    if (!child && !isOwnedSnapshotViewerPage(port.sender.tab.url)) return;
+    let disconnected = false;
     const registration: WebSnapshotViewerPortRegistration = {
+      connectionOrder: ++connectionOrder,
       generation: createViewerPortGeneration(port),
       pendingRequests: new Set(),
       port,
     };
-    ports.set(tabId, registration);
     port.onDisconnect.addListener(() => {
+      disconnected = true;
       if (ports.get(tabId) === registration) {
         ports.delete(tabId);
+        if (child) onLibraryViewerClosed(tabId);
       }
       rejectPendingViewerPortRequests(
         registration,
         new Error('Web snapshot viewer disconnected before export responded.')
       );
+    });
+    if (!child) {
+      publishViewerPort(ports, tabId, registration, onLibraryViewerClosed);
+      return;
+    }
+
+    void isLibraryToolSender(port.sender, 'archive').then((allowed) => {
+      if (allowed && !disconnected) {
+        publishViewerPort(ports, tabId, registration, onLibraryViewerClosed);
+      }
     });
   });
 }
@@ -98,6 +131,14 @@ export function sendViewerPreparationCommand(
     throw new Error('Web snapshot viewer is not ready for page preparation.');
   }
 
+  if (registration.port.sender?.frameId) {
+    return isLibraryToolSender(registration.port.sender, 'archive').then((current) => {
+      if (!current || registration !== ports.get(tabId)) {
+        throw new Error('The Library viewer has closed.');
+      }
+      return waitForViewerPreparationResponse(registration, command);
+    });
+  }
   return waitForViewerPreparationResponse(registration, command);
 }
 

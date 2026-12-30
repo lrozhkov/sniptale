@@ -79,16 +79,16 @@ function texture(name: 'displacementMap' | 'luma'): Uint8Array {
 /** Emit only the pinned browser shader languages and bounded local resources, with reproducible identities. */
 export async function buildGlTransitionCatalog() {
   const metadata = z
-    .object({ version: z.literal('3.2.0') })
+    .object({ version: z.literal('3.9.0') })
     .parse(JSON.parse(await readFile(resolve(ROOT, 'package.json'), 'utf8')));
   const entries = z
     .array(entry)
-    .length(214)
+    .length(501)
     .parse(JSON.parse(await readFile(resolve(ROOT, 'gl-transitions.json'), 'utf8')));
   const layouts = z
     .record(ID, layout)
     .parse(JSON.parse(await readFile(resolve(ROOT, 'layouts.json'), 'utf8')));
-  if (new Set(entries.map((item) => item.name)).size !== 214 || Object.keys(layouts).length !== 214)
+  if (new Set(entries.map((item) => item.name)).size !== 501 || Object.keys(layouts).length !== 501)
     throw new Error('GL transition inventory is incomplete.');
   const assets = new Map<string, string | Uint8Array>();
   const shaders = [];

@@ -1,4 +1,10 @@
 import { useToolPropertiesSelection } from './tool-properties-selection';
+import { CreateMaskButton, LayerMaskProperties } from './layer-mask-actions';
+import { CompoundButton } from './compound-actions';
+import type { CompoundActions } from '../../controller/layer-actions/compound';
+import type { FabricObject } from 'fabric';
+import type { DrawingFontFamily } from '../../../features/drawing/public';
+import { isTextbox } from '../../controller/core/helpers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
 import { resolveToolbarSurfacePlacement } from '@sniptale/ui/floating-interactions/placement';
@@ -10,6 +16,7 @@ import { type CompactCommand } from '../../inspector/compact';
 import type { EditorToolbarSelectionState } from '../toolbar/types';
 import { useEditorController } from '../../application/controller-context';
 import { EditorDrawingOptions } from '../../drawing/options';
+import { readEditorDrawingObject } from '../../drawing/object/metadata';
 import {
   DrawingSelectionActions,
   useDrawingSelectionDisclosure,
@@ -159,10 +166,12 @@ function ToolSelectionActions({
   layers,
   disclosure,
   hasSelection,
+  compound,
 }: {
   layers: ReturnType<typeof useToolPropertiesSelection>['layers'];
   disclosure: ReturnType<typeof useDrawingSelectionDisclosure>;
   hasSelection: boolean;
+  compound: CompoundActions | null;
 }) {
   const controller = useEditorController();
   const selectedLayerCount = hasSelection ? layers.filter((layer) => layer.selected).length : 0;
@@ -175,6 +184,7 @@ function ToolSelectionActions({
     >
       <DrawingSelectionActions
         disclosure={disclosure}
+        shapeActions={compound ? <CompoundButton actions={compound} /> : null}
         canReorder={hasSelection && canReorderLayerSelection(layers)}
         canDuplicate={hasSelection && canDuplicateLayerSelection(layers)}
         canDelete={hasSelection && canDeleteLayerSelection(layers)}
@@ -206,6 +216,18 @@ function ToolSelectionActions({
   );
 }
 
+function sharedTextFont(objects?: FabricObject[]): DrawingFontFamily | null | undefined {
+  let family: DrawingFontFamily | undefined;
+  for (const object of objects ?? []) {
+    const drawing = readEditorDrawingObject(object);
+    if (drawing?.kind !== 'text') continue;
+    const current = drawing.fontFamily ?? 'handwritten';
+    if (family && family !== current) return null;
+    family = current;
+  }
+  return family;
+}
+
 export function EditorFloatingToolPropertiesRail({
   activeTool,
   collapsedDrawingOptionsTool,
@@ -218,6 +240,8 @@ export function EditorFloatingToolPropertiesRail({
   const {
     controller,
     layers,
+    mask,
+    createMask,
     standardPropertiesEnabled,
     drawingPropertiesEnabled,
     drawingOptionsTool,
@@ -240,10 +264,14 @@ export function EditorFloatingToolPropertiesRail({
   const selectionDisclosure = useDrawingSelectionDisclosure(
     selection.hasSelection || retainSelectionActions
   );
+  const compound =
+    showSelectionActions && selection.hasSelection
+      ? (controller.getCompoundActions?.() ?? null)
+      : null;
   const placement = useToolRailPlacement(
     enabled,
     activeTool,
-    rasterEnabled || rasterActionsEnabled || vectorEnabled
+    rasterEnabled || rasterActionsEnabled || vectorEnabled || !!mask || !!createMask
   );
   useDismissToolProperties(placement.panelRef, activeGroupId, () => setActiveGroupId(null));
 
@@ -257,15 +285,34 @@ export function EditorFloatingToolPropertiesRail({
     return null;
   }
 
+  const selectedTexts =
+    selectedDrawingTool === 'text' && selection.selectedObjectCount > 1
+      ? controller.canvas?.getActiveObjects()
+      : undefined;
+
   return (
     <div className="contents">
       <div
         ref={placement.panelRef}
-        className={[TOOL_PROPERTIES_PAIR_CLASS_NAME, vectorEnabled ? '!overflow-visible' : ''].join(
-          ' '
-        )}
+        className={[
+          TOOL_PROPERTIES_PAIR_CLASS_NAME,
+          vectorEnabled || compound ? '!overflow-visible' : '',
+        ].join(' ')}
         style={placement.style}
       >
+        {(createMask && !rasterActionsEnabled) || mask ? (
+          <FloatingChromeToolbar
+            dataUi="editor.floating.mask-tools"
+            className="min-w-0 max-w-full"
+            keyboardNavigation
+          >
+            {createMask ? (
+              <CreateMaskButton create={createMask} />
+            ) : mask ? (
+              <LayerMaskProperties actions={mask} />
+            ) : null}
+          </FloatingChromeToolbar>
+        ) : null}
         {vectorEnabled ? (
           <FloatingChromeToolbar
             dataUi="editor.floating.vector-tools"
@@ -290,7 +337,7 @@ export function EditorFloatingToolPropertiesRail({
             className="shrink-0"
             keyboardNavigation
           >
-            <EditorRasterSelectionActions runtime={rasterRuntime} />
+            <EditorRasterSelectionActions runtime={rasterRuntime} createMask={createMask} />
           </FloatingChromeToolbar>
         ) : null}
         {(standardPropertiesEnabled || drawingPropertiesEnabled) &&
@@ -302,12 +349,29 @@ export function EditorFloatingToolPropertiesRail({
           >
             {drawingOptionsTool ? (
               <EditorDrawingOptions
+                key={
+                  selectedTexts
+                    ? JSON.stringify(selectedTexts.map((object) => object.sniptaleId))
+                    : drawingOptionsTool === 'text'
+                      ? selection.selectedObjectId
+                      : undefined
+                }
+                selectedFontFamily={sharedTextFont(selectedTexts)}
+                getText={() => {
+                  const object = controller.canvas?.getActiveObjects()[0];
+                  if (!object || !isTextbox(object)) return '';
+                  return (object.isEditing && object.getSelectedText()) || object.text;
+                }}
                 {...(selectedDrawingTool === 'simplify'
                   ? { onRebuild: () => controller.applyActiveSettingsToSelection() }
                   : {})}
                 onDirectionChange={() => controller.applyToolMode()}
-                onApplyToSelection={() => controller.applyActiveSettingsToSelection()}
-                onPreviewSelection={() => controller.previewActiveSettingsOnSelection()}
+                onApplyToSelection={(textPatch) =>
+                  controller.applyActiveSettingsToSelection(textPatch)
+                }
+                onPreviewSelection={(textPatch) =>
+                  controller.previewActiveSettingsOnSelection(textPatch)
+                }
                 onClearSelection={() => controller.clearSelection()}
                 onDeleteSelection={() => controller.deleteSelection()}
                 selectedType={selection.selectedObjectType}
@@ -326,6 +390,7 @@ export function EditorFloatingToolPropertiesRail({
         ) : null}
         {showSelectionActions ? (
           <ToolSelectionActions
+            compound={compound}
             layers={layers}
             disclosure={selectionDisclosure}
             hasSelection={selection.hasSelection}

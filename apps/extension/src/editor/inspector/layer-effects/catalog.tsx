@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Contrast, Copy, SquareDashedMousePointer, Trash2 } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { EditorIconButton } from '../../chrome/ui';
+import { EditorIconButton, NumericValueField } from '../../chrome/ui';
+import { useOptionalEditorController } from '../../application/controller-context';
+import { MAX_LAYER_MASK_FEATHER } from '../../../features/editor/document/layer-mask';
 import { CompactStateButton } from '../../../ui/compact-inspector-controls';
 import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { PresetDrawerField } from '../../../ui/preset-drawer/drawer';
@@ -27,6 +29,114 @@ const configurable = new Set<EditorRasterEffectId>([
   'grain',
   'bloom',
 ]);
+
+function FilterMaskRow({ id, controls }: { id: string; controls: LayerEffectControls }) {
+  const controller = useOptionalEditorController();
+  const actions = controller?.getFilterMaskActions?.(id);
+  if (!actions) return null;
+  const { mask, copy } = actions;
+  const label = translate('editor.layerEffects.filterMask');
+  const select = () => {
+    controls.stopPreview();
+    actions.select();
+  };
+  if (!mask)
+    return (
+      <div className="flex items-center gap-1" data-ui="editor.filters.addMask">
+        <ProductActionButton
+          type="button"
+          className="min-w-0 flex-1"
+          tone="secondary"
+          disabled={controls.pending}
+          onClick={select}
+        >
+          {translate('editor.layerEffects.addFilterMask')}
+        </ProductActionButton>
+        {copy ? (
+          <EditorIconButton
+            variant="utility"
+            data-ui="editor.filters.copyMask"
+            title={translate('editor.layerEffects.copyLayerMask')}
+            disabled={controls.pending}
+            onClick={() => {
+              controls.stopPreview();
+              copy();
+            }}
+          >
+            <Copy size={16} aria-hidden />
+          </EditorIconButton>
+        ) : null}
+      </div>
+    );
+  const feather = translate('editor.toolbar.layerMaskFeather');
+  const invert = translate('editor.toolbar.layerMaskInvert');
+  return (
+    <fieldset
+      className="sniptale-parameter-stack min-w-0"
+      aria-label={label}
+      data-ui="editor.filters.mask"
+      disabled={controls.pending}
+    >
+      <div className="flex items-center gap-1">
+        <EditorIconButton
+          variant="utility"
+          title={translate('editor.layerEffects.editFilterMask')}
+          data-ui="editor.filters.mask.thumbnail"
+          onClick={select}
+        >
+          {actions.thumbnail ? (
+            <img src={actions.thumbnail} width={22} height={22} alt="" className="rounded-sm" />
+          ) : (
+            <SquareDashedMousePointer size={16} aria-hidden />
+          )}
+        </EditorIconButton>
+        <span className="min-w-0 flex-1 text-xs">{label}</span>
+        <CompactStateButton
+          value={mask.enabled}
+          aria-label={translate(
+            mask.enabled ? 'editor.toolbar.layerMaskDisable' : 'editor.toolbar.layerMaskEnable'
+          )}
+          onChange={(enabled) => actions.change({ enabled })}
+        />
+        <EditorIconButton
+          variant="utility"
+          title={invert}
+          aria-pressed={mask.inverted}
+          active={mask.inverted}
+          data-ui="editor.filters.mask.invert"
+          onClick={() => actions.change({ inverted: !mask.inverted })}
+        >
+          <Contrast size={16} aria-hidden />
+        </EditorIconButton>
+        <EditorIconButton
+          variant="utility"
+          danger
+          title={translate('editor.toolbar.layerMaskDelete')}
+          data-ui="editor.filters.mask.remove"
+          onClick={() => actions.remove()}
+        >
+          <Trash2 size={16} aria-hidden />
+        </EditorIconButton>
+      </div>
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-xs">{feather}</span>
+        <div className="w-[84px] shrink-0">
+          <NumericValueField
+            label={feather}
+            value={mask.feather}
+            min={0}
+            max={MAX_LAYER_MASK_FEATHER}
+            density="compact"
+            unit="px"
+            enterBehavior="blur"
+            keyboardStep
+            onChange={(value) => actions.change({ feather: value })}
+          />
+        </div>
+      </div>
+    </fieldset>
+  );
+}
 
 export function LayerEffectsFilters(
   props: Pick<LayerEffectControlsProps, 'layer' | 'updateLayerEffect' | 'removeLayerEffect'> & {
@@ -86,6 +196,7 @@ export function LayerEffectsFilters(
             </span>
           )}
         />
+        <FilterMaskRow id={props.layer.id} controls={controls} />
         {added.length === 0 ? (
           <p className="px-1 text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('editor.layerEffects.filtersEmpty')}

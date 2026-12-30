@@ -1,6 +1,6 @@
 import { CompactTextarea } from '../../ui/compact-inspector-controls/primitives';
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { SquareDashed } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { Check, SquareDashed, X } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { VoiceInputButton } from '../voice-input/button';
 import type { ReviewAnnotation, ReviewNoteContext } from '../../features/video/review/types';
@@ -63,6 +63,8 @@ export function ReviewComposer(props: {
 }) {
   const composer = useRef<HTMLElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const noticeId = useId();
+  const hasNotice = !!props.notice;
   const voice = useReviewVoice({
     annotation: props.annotation,
     textarea,
@@ -108,17 +110,18 @@ export function ReviewComposer(props: {
     field.scrollIntoView?.({ block: 'nearest' });
   }, [props.annotation.id]);
   useEffect(() => {
-    if (!props.focusVersion) return;
+    if (!props.focusVersion || !hasNotice) return;
     const field = textarea.current;
     if (!field) return;
     field.focus({ preventScroll: true });
     const end = field.value.length;
     field.setSelectionRange(end, end);
-  }, [props.focusVersion]);
+    composer.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [props.focusVersion, hasNotice]);
   const { anchor } = props.annotation;
   const timedAnchor = anchor.kind === 'point' || anchor.kind === 'range';
-  const voicePersistent =
-    voice.state.active || voice.state.pending || voice.state.errorCode !== null;
+  const dictating = voice.state.active || voice.state.pending;
+  const voicePersistent = dictating || voice.state.errorCode !== null;
   const fieldLabel = translate('gallery.videoReview.commentText');
   return (
     <section
@@ -167,7 +170,7 @@ export function ReviewComposer(props: {
         if (submitFromTextarea || submitWithModifier) {
           event.preventDefault();
           event.stopPropagation();
-          if (event.repeat || props.busy || !props.annotation.text.trim()) return;
+          if (event.repeat || dictating || props.busy || !props.annotation.text.trim()) return;
           voice.cancel();
           props.onSave();
         }
@@ -205,6 +208,8 @@ export function ReviewComposer(props: {
       <CompactTextarea
         ref={textarea}
         aria-label={fieldLabel}
+        aria-invalid={hasNotice || undefined}
+        aria-describedby={hasNotice ? noticeId : undefined}
         placeholder={translate('gallery.videoReview.commentPlaceholder')}
         title={translate('gallery.videoReview.commentRegionHint')}
         value={props.annotation.text}
@@ -240,7 +245,11 @@ export function ReviewComposer(props: {
           </div>
         </div>
         <div className="review-composer-actions flex min-w-0 flex-wrap items-center justify-end gap-1">
+          {voice.state.pending && (
+            <span role="status">{translate('settings.voiceInput.phaseProcessingAsr')}</span>
+          )}
           <ReviewButton
+            leadingIcon={X}
             label={translate('gallery.videoReview.discard')}
             disabled={props.busy}
             onClick={() => {
@@ -249,9 +258,10 @@ export function ReviewComposer(props: {
             }}
           />
           <ReviewButton
+            leadingIcon={Check}
             label={translate('gallery.videoReview.save')}
             primary
-            disabled={props.busy || !props.annotation.text.trim()}
+            disabled={props.busy || dictating || !props.annotation.text.trim()}
             onClick={() => {
               voice.cancel();
               props.onSave();
@@ -275,6 +285,7 @@ export function ReviewComposer(props: {
       ) : null}
       {props.notice ? (
         <p
+          id={noticeId}
           role="status"
           data-ui="gallery.videoReview.commentRefusal"
           className="mt-2 text-xs text-[var(--sniptale-color-text-muted)]"

@@ -14,8 +14,18 @@ import type { MediaLibraryEntry } from '../media-library/contracts';
 import { parseMediaLibraryEntry, parseMediaThumbnailEntry } from '../media-library/read-guards';
 import type { StoredProjectAssetEntry, StoredProjectExportEntry } from '../projects/contracts';
 import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
-import type { VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
-import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import {
+  readArchiveSnapshot,
+  isRampSnapshot,
+  type ArchiveSnapshot,
+} from '../review-workspaces/backup-restore';
+import { isSequenceWorkspace, type VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
+import {
+  inspectVideoWorkspace,
+  parseVideoWorkspace,
+  parseRetainedVideoWorkspaceDraft,
+} from '../review-workspaces/parser';
 import { readWorkspaceStorage } from '../review-workspaces/storage';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import {
@@ -41,8 +51,15 @@ type ReadTransaction = IDBPTransaction<unknown, string[], 'readonly' | 'readwrit
 
 /** Admit the native workspace and its matching optional draft together. */
 export function parseCapturedReview(value: unknown): VideoWorkspaceSnapshot | null {
+  return parseSnapshot(value, parseVideoWorkspace);
+}
+
+function parseSnapshot<W extends ArchiveSnapshot['workspace']>(
+  value: unknown,
+  read: (input: unknown) => W | null
+) {
   if (!isRecord(value)) return null;
-  const workspace = parseVideoWorkspace(value['workspace']);
+  const workspace = read(value['workspace']);
   if (!workspace) return null;
   const draft =
     value['draft'] === null ? null : parseRetainedVideoWorkspaceDraft(value['draft'], workspace);
@@ -82,7 +99,7 @@ function matchesRef(
 }
 
 function matchesReview(
-  review: VideoWorkspaceSnapshot,
+  review: ArchiveSnapshot,
   asset: { assetId: string; size: number; mimeType: string }
 ): boolean {
   return (
@@ -105,12 +122,12 @@ export function capturedReviewMediaIds(rows: CapturedVideoReviewRows) {
 }
 
 function matchesOriginals(
-  review: VideoWorkspaceSnapshot,
+  review: ArchiveSnapshot,
   primary: CapturedVideoReviewRows['source'],
   others: CapturedVideoReviewRows['reviewSources']
 ) {
   const { workspace } = review;
-  if (workspace.formatVersion !== 5) {
+  if (!isSequenceWorkspace(workspace)) {
     return (
       others === undefined &&
       (workspace.sourceMediaId ?? workspace.aggregateId) === primary.media.id &&
@@ -140,6 +157,26 @@ function matchesOriginals(
   }
 }
 
+/** Only top-level review roots can retain a speed profile. */
+export function parseLinkedReviewSnapshot(value: unknown): VideoWorkspaceSnapshot | null {
+  const snapshot = parseSnapshot(value, (input) =>
+    isRecord(input) && (input['formatVersion'] === 6 || input['formatVersion'] === 7)
+      ? inspectVideoWorkspace(input, readSpeedRamps).workspace
+      : parseVideoWorkspace(input)
+  );
+  if (!snapshot || !isRampSnapshot(snapshot)) return snapshot;
+  const { aggregateId, sourceMediaId } = snapshot.workspace;
+  if (
+    !sourceMediaId ||
+    aggregateId === sourceMediaId ||
+    !/^(recording|export|project-asset):quick-project:.+$/.test(aggregateId) ||
+    (!isSequenceWorkspace(snapshot.workspace) &&
+      !aggregateId.startsWith(sourceMediaId.slice(0, sourceMediaId.indexOf(':') + 1)))
+  )
+    return null;
+  return snapshot;
+}
+
 /** Validate the exact retained closure, including private review cycles and published source bindings. */
 export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoReviewRows | null {
   if (
@@ -167,7 +204,7 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
     )
   )
     return null;
-  const review = parseCapturedReview(value['review']);
+  const review = parseLinkedReviewSnapshot(value['review']);
   const thumbnail =
     value['thumbnail'] === undefined ? undefined : parseMediaThumbnailEntry(value['thumbnail']);
   const source = parseCapturedMediaRows(value['source']);
@@ -204,7 +241,7 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
     (source.media.kind !== 'video' &&
       source.media.kind !== 'recording' &&
       !(
-        review.workspace.formatVersion === 5 &&
+        isSequenceWorkspace(review.workspace) &&
         source.media.kind === 'audio' &&
         source.media.source.kind === 'recording' &&
         source.media.recordingGroup?.role === 'microphone'
@@ -225,15 +262,14 @@ export function parseCapturedVideoReviewRows(value: unknown): CapturedVideoRevie
     privateReviews,
     ...(thumbnail ? { thumbnail } : {}),
   };
-  return completeClosure(rows) && capturedReviewMediaIds(rows).length <= MAX_CAPTURE_ROWS
-    ? structuredClone(rows)
-    : null;
+  if (!completeClosure(rows)) return null;
+  const ids = capturedReviewMediaIds(rows);
+  // A change of carrier must not turn a linked project into one of its original media roots.
+  if (isRampSnapshot(review) && ids.includes(review.workspace.aggregateId)) return null;
+  return ids.length <= MAX_CAPTURE_ROWS ? structuredClone(rows) : null;
 }
 
-function retainReviewReferences(
-  review: VideoWorkspaceSnapshot,
-  neededAssets: Set<string>
-): boolean {
+function retainReviewReferences(review: ArchiveSnapshot, neededAssets: Set<string>): boolean {
   for (const reference of collectReviewAssetReferences(review.workspace)) {
     if (!reference.startsWith('project-asset:')) return false;
     neededAssets.add(reference.slice('project-asset:'.length));
@@ -242,7 +278,7 @@ function retainReviewReferences(
 }
 
 function matchesEffectResources(
-  review: VideoWorkspaceSnapshot,
+  review: ArchiveSnapshot,
   assets: Map<string, StoredProjectAssetEntry>,
   refs: Map<string, AssetRef>
 ): boolean {
@@ -362,7 +398,7 @@ function completeClosure(rows: CapturedVideoReviewRows): boolean {
   const neededRefs = new Set<string>();
   const neededMedia = new Set<string>();
   const neededReviews = new Set<string>();
-  const admitReviewResources = (review: VideoWorkspaceSnapshot): boolean =>
+  const admitReviewResources = (review: ArchiveSnapshot): boolean =>
     retainReviewReferences(review, neededAssets) && matchesEffectResources(review, assets, refs);
   if (!admitReviewResources(rows.review)) return false;
   // Set iteration visits each newly discovered resource once, including cycles.
@@ -545,12 +581,16 @@ export async function freezeVideoReviewInTransaction(
   tx: ReadTransaction,
   aggregateId: string
 ): Promise<CapturedVideoReviewRows> {
-  const review = await readReview(tx, aggregateId);
+  const review = await readArchiveSnapshot(tx, aggregateId, readSpeedRamps);
   if (!review) throw new Error('Missing native review.');
-  const sourceId =
-    review.workspace.formatVersion === 5
-      ? sequenceCarrier(review.workspace)?.mediaId
-      : (review.workspace.sourceMediaId ?? aggregateId);
+  if (
+    isRampSnapshot(review) &&
+    (await tx.objectStore(MEDIA_LIBRARY_STORE).get(aggregateId)) !== undefined
+  )
+    throw new Error('Review project must have an independent identity.');
+  const sourceId = isSequenceWorkspace(review.workspace)
+    ? sequenceCarrier(review.workspace)?.mediaId
+    : (review.workspace.sourceMediaId ?? aggregateId);
   if (!sourceId) throw new Error('Review has no retained original.');
   const source = await readReviewSource(tx, sourceId);
   const reviewSources: CapturedVideoReviewRows['source'][] = [];

@@ -654,7 +654,7 @@ it('renders independent inherited and local element styles in the standalone art
   expect(hint.style.borderRadius).toBe('5px');
   doc.querySelector<HTMLButtonElement>('[data-tour-hint-next]')!.click();
   expect(hint.dataset['presentation']).toBe('caption-top');
-  expect(hint.style.borderRadius).toBe('0 0 8px 8px');
+  expect(hint.style.borderRadius).toBe('0px 0px 8px 8px');
   const effects = doc.querySelectorAll<HTMLElement>('.tour-mask-effect');
   const stageWidth = Number.parseFloat(
     doc.querySelector<HTMLElement>('[data-tour-stage]')!.style.width

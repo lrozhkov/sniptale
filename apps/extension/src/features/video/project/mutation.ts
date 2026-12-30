@@ -1,4 +1,5 @@
 import { usesCameraLens, usesFocusSpeed } from './motion/focus-keyframes';
+import { usesGraphicPose } from './motion/rectangle';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
 import {
@@ -16,6 +17,7 @@ import {
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
   SHAPE_PARENT_PROJECT_VERSION,
+  GRAPHIC_POSE_PROJECT_VERSION,
   MOTION_VISIBILITY_PROJECT_VERSION,
   FOCUS_SPEED_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
@@ -136,6 +138,7 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some(usesGraphicPose)) return GRAPHIC_POSE_PROJECT_VERSION;
   if (clips.some((c) => c.type === 'TEXT' && (c.title?.parent || c.title?.clipToBox)))
     return SHAPE_PARENT_PROJECT_VERSION;
   if (clips.some((c) => c.type === 'SHAPE' && c.rectangle && c.shapeType !== 'RECTANGLE'))

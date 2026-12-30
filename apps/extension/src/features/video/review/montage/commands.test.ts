@@ -1,8 +1,10 @@
+import { SpeedRamp } from '../speed-ramp';
+import { readSpeedRamps } from '../speed-ramp-storage';
 import { expect, it } from 'vitest';
 import { differenceOfSequence, replaySequenceChange } from './change';
 import { parseReviewSequence, parseSequenceChange } from './parser';
-import { stretchClip } from './clips';
-import { sequenceDuration, trackClock } from './clock';
+import { stretchClip, trimSourceAtDelta, rangeSpeedMotion } from './clips';
+import { sequenceDuration, trackClock, spanDuration, clipEnd, spanSegments } from './clock';
 import { editSequence, type SequenceCommand } from './commands';
 import { sequenceFixture } from './test-support';
 import { createSequenceAudioPlan, sequenceTrackHasAudio } from './audio';
@@ -602,4 +604,111 @@ it('preserves animation phases on both sides of a ripple and leaves a timeline s
     { start: 2, end: 5, phaseIn: 3 },
     styles[1]!,
   ]);
+});
+
+it('round trips a track matte and blend through history without baking the source', () => {
+  const value = {
+    blend: 'multiply',
+    mask: { sourceId: 'matte', inverted: true, feather: 8 },
+  } as const;
+  const styled = apply(project, { kind: 'layer-style', trackId, value });
+  expect(parseReviewSequence(styled)?.tracks[0]?.layerStyle).toEqual(value);
+  const change = parseSequenceChange(differenceOfSequence(project, styled))!;
+  expect(replaySequenceChange(styled, change, 'undo')).toEqual(project);
+  expect(replaySequenceChange(project, change, 'redo')).toEqual(styled);
+  expect(apply(styled, { kind: 'layer-style', trackId, value: {} })).toEqual(project);
+});
+
+it('loads a track with reset appearance without forcing layer composition', () => {
+  const input = { ...project, tracks: project.tracks.map((item) => ({ ...item, layerStyle: {} })) };
+  expect(parseReviewSequence(input)).toEqual(project);
+  expect(input.tracks[0]?.layerStyle).toEqual({});
+});
+
+const ramp = SpeedRamp.create(
+  { sourceStart: 2, sourceEnd: 10, inSeconds: 0.4, outSeconds: 0.8, curve: 'smooth' },
+  { mode: 'speed', rate: 4 }
+)
+  .lock('duration')
+  .store();
+const curved = apply(project, {
+  kind: 'speed',
+  trackIds: [trackId],
+  range: { start: 2, end: 10 },
+  rate: 4,
+  spacing: 'ripple',
+  ramp,
+});
+
+it('preserves the parent window when a hold splits into a motionless piece and a moving tail', () => {
+  const middle = curved.tracks[0]!.clips[1]!;
+  const held = apply(curved, {
+    kind: 'hold',
+    trackId,
+    clipId: middle.id,
+    hold: {
+      id: 'pause',
+      at: 6,
+      duration: 1,
+      frameTime: 5.98,
+      frameDuration: 0.04,
+      shiftCamera: false,
+      shiftAudio: true,
+    },
+  });
+  const piece = held.tracks[0]!.clips[1]!;
+  const pause = spanSegments(piece).find((part) => part.freezeId === 'pause')!;
+  expect(pause.resultStart).toBeCloseTo(3.15, 12);
+  expect(spanDuration(piece)).toBeCloseTo(3.45, 12);
+  expect(
+    rangeSpeedMotion(held.tracks[0]!, { start: pause.resultStart, end: pause.resultEnd })
+  ).toBeUndefined();
+  const before = apply(held, { kind: 'split', trackId, clipId: piece.id, time: pause.resultEnd });
+  const split = apply(before, {
+    kind: 'split',
+    trackId,
+    clipId: piece.id,
+    time: pause.resultStart,
+  });
+  const [, left, still, right] = split.tracks[0]!.clips;
+  expect(still!.ramp!.windowStart).toBe(still!.ramp!.windowEnd);
+  expect(clipEnd(still!)).toBeCloseTo(pause.resultEnd, 12);
+  expect(spanDuration(still!)).toBe(1);
+  expect(left!.ramp!.windowEnd).toBe(right!.ramp!.windowStart);
+  expect(right!.ramp!.windowStart).toBeCloseTo(1.15, 12);
+  expect(right!.ramp!.windowEnd).toBeCloseTo(2.45, 12);
+  expect(spanDuration(right!)).toBeCloseTo(1.3, 12);
+  expect(trackClock([right!])(right!.start + 0.1)?.address.sourceTime).toBeCloseTo(6.4, 12);
+  expect(parseReviewSequence(split, readSpeedRamps)).toEqual(split);
+});
+
+it('rolls and trims through the same curve and continues at normal speed beyond its parent', () => {
+  const clip = curved.tracks[0]!.clips[1]!;
+  const split = apply(curved, { kind: 'split', trackId, clipId: clip.id, time: 2.2 });
+  const partner = split.tracks[0]!.clips[2]!;
+  const rolled = apply(split, {
+    kind: 'trim',
+    trackId,
+    clipId: clip.id,
+    partnerId: partner.id,
+    edge: 'end',
+    sourceTime: trimSourceAtDelta(split.tracks[0]!.clips[1]!, 'end', 0.1),
+  });
+  const at = trackClock(rolled.tracks[0]!.clips);
+  expect(rolled.tracks[0]!.clips[2]!.start).toBeCloseTo(2.3, 12);
+  expect(at(2.2)?.address.sourceTime).toBeCloseTo(2.3125, 12);
+  expect(at(4.65)?.address.sourceTime).toBeCloseTo(10.2, 12);
+  const single = { ...curved, tracks: [{ ...curved.tracks[0]!, clips: [clip] }] };
+  const trim = { kind: 'trim', trackId, clipId: clip.id, edge: 'start' } as const;
+  const shorter = apply(single, { ...trim, sourceTime: 2.3125 });
+  const start = shorter.tracks[0]!.clips[0]!;
+  expect(start.start).toBeCloseTo(2.2, 12);
+  const extended = apply(shorter, { ...trim, sourceTime: trimSourceAtDelta(start, 'start', -1.2) });
+  const parts = extended.tracks[0]!.clips;
+  expect(parts).toHaveLength(2);
+  expect(parts[0]?.rate).toBe(1);
+  expect(parts[1]?.ramp).toEqual(ramp);
+  expect(trackClock(parts)(1.5)?.address.sourceTime).toBeCloseTo(1.5, 12);
+  expect(trackClock(parts)(2.2)?.address.sourceTime).toBeCloseTo(2.3125, 12);
+  expect(() => apply(single, { ...trim, edge: 'end', sourceTime: 13 })).toThrow();
 });

@@ -55,6 +55,9 @@ function createLauncherElements() {
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
   style.textContent = launcherStyles;
+  // Keep the palette inside the shadow tree and outside the group's replaceable position styles.
+  const surface = document.createElement('div');
+  surface.className = 'surface';
   const group = document.createElement('div');
   group.className = 'group';
   group.setAttribute('role', 'toolbar');
@@ -69,7 +72,8 @@ function createLauncherElements() {
     'M16 19a1 1 0 1 1-2 0a1 1 0 0 1 2 0Z',
   ]);
   group.append(grip, open, actions);
-  shadow.append(style, group);
+  surface.append(group);
+  shadow.append(style, surface);
   document.documentElement.append(host);
   const guide = document.createElement('div');
   guide.className = 'guide';
@@ -85,7 +89,7 @@ function createLauncherElements() {
     zone.style.setProperty(corner.startsWith('top') ? 'top' : 'bottom', '8px');
     guide.append(zone);
   }
-  return { host, shadow, group, open, actions, grip, guide };
+  return { host, shadow, surface, group, open, actions, grip, guide };
 }
 function button(className: string, paths: string[]) {
   const element = document.createElement('button');
@@ -95,18 +99,103 @@ function button(className: string, paths: string[]) {
   return element;
 }
 
+// The injected shim cannot import @sniptale/ui. Only its three icon buttons need a hint.
+// Keep the timing in sync with HINT_TIMING. The menu shows full labels and shortcuts inline.
+function bindLauncherHints({
+  group,
+  open,
+  actions,
+  grip,
+}: ReturnType<typeof createLauncherElements>) {
+  const hint = document.createElement('div');
+  hint.setAttribute('role', 'tooltip');
+  let target: HTMLButtonElement | null = null;
+  let timer: number | undefined;
+  let warmUntil = 0;
+  function hide() {
+    window.clearTimeout(timer);
+    hint.remove();
+    target = null;
+  }
+  function show(button: HTMLButtonElement, immediate: boolean) {
+    hide();
+    target = button;
+    function openHint() {
+      if (
+        !button.isConnected ||
+        button.disabled ||
+        button.hidden ||
+        group.dataset['hidden'] === 'true' ||
+        group.dataset['dragging'] === 'true' ||
+        actions.getAttribute('aria-expanded') === 'true'
+      )
+        return;
+      hint.textContent = button.getAttribute('aria-label');
+      group.append(hint);
+      warmUntil = Date.now() + 500;
+    }
+    if (immediate) openHint();
+    else timer = window.setTimeout(openHint, Date.now() < warmUntil ? 250 : 600);
+  }
+  function leave() {
+    window.clearTimeout(timer);
+    if (!hint.isConnected) hide();
+    else timer = window.setTimeout(hide, 140);
+  }
+  for (const button of [open, actions, grip]) {
+    button.addEventListener('pointerenter', (event) => {
+      if (!event.buttons && event.pointerType !== 'touch') show(button, false);
+    });
+    button.addEventListener('pointerleave', leave);
+    button.addEventListener('focus', () => {
+      if (button.matches(':focus-visible')) show(button, true);
+    });
+    button.addEventListener('blur', hide);
+  }
+  hint.addEventListener('pointerenter', () => window.clearTimeout(timer));
+  hint.addEventListener('pointerleave', leave);
+  group.addEventListener('pointerdown', hide);
+  group.addEventListener('pointercancel', hide);
+  function escape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !target) return;
+    if (hint.isConnected && event.composedPath().includes(group)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    hide();
+  }
+  window.addEventListener('keydown', escape, true);
+  window.addEventListener('blur', hide);
+  return {
+    refresh(blocked: boolean) {
+      if (blocked || target?.hidden) hide();
+      else if (target && hint.isConnected && hint.textContent !== target.getAttribute('aria-label'))
+        hint.textContent = target.getAttribute('aria-label');
+    },
+    dispose() {
+      hide();
+      window.removeEventListener('keydown', escape, true);
+      window.removeEventListener('blur', hide);
+    },
+  };
+}
+
 class ShimLauncherView {
   private options: ShimLauncherOptions;
   private disposed = false;
   private pending = false;
   private near = false;
+  private media: MediaQueryList | undefined;
+  private activeColors: ShimPagePresentation['colors']['dark'] | undefined;
   private menu: HTMLDivElement | null = null;
   private error: HTMLDivElement | null = null;
   private dragState: CornerGroupDragState = { draft: null, pending: false, dragging: false };
   private readonly elements = createLauncherElements();
+  private readonly hints = bindLauncherHints(this.elements);
   private readonly drag: ReturnType<typeof installCornerGroupDrag>;
   constructor(initial: ShimLauncherOptions) {
     this.options = initial;
+    this.applyPalette();
     const { open, actions, shadow, group, grip } = this.elements;
     open.addEventListener('click', (event) => {
       void this.run(event, () => this.options.open(event));
@@ -140,7 +229,7 @@ class ShimLauncherView {
     this.error.className = 'error';
     this.error.setAttribute('role', 'alert');
     this.error.textContent = this.label('failed');
-    this.elements.shadow.append(this.error);
+    this.elements.surface.append(this.error);
     this.render();
   }
   private label(key: keyof TranslationDictionary['content']['pageLauncher']) {
@@ -159,17 +248,37 @@ class ShimLauncherView {
     element.style.top = corner.startsWith('top') ? `${offset}px` : '';
     element.style.bottom = corner.startsWith('bottom') ? `${offset}px` : '';
   }
+  private stopSystemTheme() {
+    this.media?.removeEventListener?.('change', this.applyPalette);
+    this.media = undefined;
+  }
+  private applyPalette = () => {
+    if (this.disposed) return;
+    const { theme, colors } = this.options.presentation;
+    if (theme !== 'system') this.stopSystemTheme();
+    else if (!this.media) {
+      this.media = window.matchMedia?.('(prefers-color-scheme: dark)');
+      this.media?.addEventListener?.('change', this.applyPalette);
+    }
+    const mode = theme === 'system' ? (this.media?.matches ? 'dark' : 'light') : theme;
+    const next = colors[mode];
+    if (this.activeColors === next) return;
+    this.activeColors = next;
+    const { host, surface } = this.elements;
+    host.dataset['theme'] = mode;
+    host.style.setProperty('color-scheme', mode, 'important');
+    for (const [role, color] of Object.entries(next)) {
+      surface.style.setProperty('--sniptale-launcher-' + role, color);
+    }
+  };
   private render = () => {
     if (this.disposed) return;
-    const { preferences, theme } = this.options.presentation;
+    const { preferences } = this.options.presentation;
     const corner = this.dragState.draft?.corner ?? preferences.corner;
-    const resolvedTheme =
-      theme === 'system'
-        ? matchMedia('(prefers-color-scheme: dark)').matches
-          ? 'dark'
-          : 'light'
-        : theme;
-    this.elements.host.setAttribute('data-theme', resolvedTheme);
+    this.elements.host.style.setProperty(
+      '--sniptale-action-cursor',
+      this.options.presentation.hand === false ? 'default' : 'pointer'
+    );
     this.elements.group.dataset['hoverOnly'] = String(preferences.hoverOnly);
     this.elements.group.dataset['left'] = String(corner.endsWith('left'));
     this.elements.group.dataset['dragging'] = String(this.dragState.dragging);
@@ -192,16 +301,22 @@ class ShimLauncherView {
         (preferences.hoverOnly && !this.near && !focused && !this.menu && !this.dragState.dragging)
     );
     this.elements.open.setAttribute('aria-label', this.label('open'));
-    this.elements.open.title = this.label('open');
     this.elements.grip.setAttribute('aria-label', this.label('move'));
-    this.elements.grip.title = this.label('move');
     this.elements.actions.setAttribute('aria-label', this.label('actions'));
-    this.elements.actions.title = this.label('actions');
     this.elements.actions.setAttribute('aria-haspopup', 'menu');
     this.elements.actions.dataset['menuSide'] = corner.startsWith('bottom') ? 'up' : 'down';
     this.elements.actions.hidden = !preferences.quickActionsCorner;
     this.elements.open.disabled = this.pending;
     this.elements.actions.disabled = this.pending;
+    this.elements.group.dataset['top'] = String(corner.startsWith('top'));
+    this.hints.refresh(
+      Boolean(
+        this.menu ||
+        this.error ||
+        this.dragState.dragging ||
+        this.elements.group.dataset['hidden'] === 'true'
+      )
+    );
     if (this.menu) this.position(this.menu, corner, 68);
     if (this.error) this.position(this.error, corner, 68);
     if (this.dragState.dragging) {
@@ -209,7 +324,7 @@ class ShimLauncherView {
         if (zone instanceof HTMLElement)
           zone.dataset['active'] = String(zone.dataset['corner'] === corner);
       }
-      if (!this.elements.guide.isConnected) this.elements.shadow.append(this.elements.guide);
+      if (!this.elements.guide.isConnected) this.elements.surface.append(this.elements.guide);
     } else this.elements.guide.remove();
   };
   private async run(event: Event, command: () => Promise<void>) {
@@ -227,7 +342,7 @@ class ShimLauncherView {
         this.error.className = 'error';
         this.error.setAttribute('role', 'alert');
         this.error.textContent = this.label('failed');
-        this.elements.shadow.append(this.error);
+        this.elements.surface.append(this.error);
       }
     } finally {
       this.pending = false;
@@ -286,7 +401,7 @@ class ShimLauncherView {
     this.menu.className = 'menu';
     this.menu.setAttribute('role', 'menu');
     this.refreshMenu();
-    this.elements.shadow.append(this.menu);
+    this.elements.surface.append(this.menu);
     this.elements.actions.setAttribute('aria-expanded', 'true');
     this.render();
     this.menu.querySelector('button')?.focus();
@@ -355,6 +470,7 @@ class ShimLauncherView {
   update = (next: ShimLauncherOptions) => {
     const menuChanged = this.menu && menuProjection(this.options) !== menuProjection(next);
     this.options = next;
+    this.applyPalette();
     if (next.busy || !next.presentation.preferences.quickActionsCorner) this.closeMenu();
     else if (menuChanged) this.refreshMenu();
     this.drag.refresh();
@@ -362,6 +478,8 @@ class ShimLauncherView {
   };
   dispose = () => {
     this.disposed = true;
+    this.stopSystemTheme();
+    this.hints.dispose();
     this.drag.dispose();
     window.removeEventListener('pointermove', this.pointer);
     window.removeEventListener('pointerdown', this.outside, true);

@@ -235,3 +235,32 @@ it('projects recognized speech on its occurrence and excludes unrelated fragment
     words: [{ start: 2, end: 4 }],
   });
 });
+
+it('duplicates speech corrections with fresh recording and linked take identities', () => {
+  const { sequence, content, command } = fixture();
+  const phrases = [{ start: 0.25, end: 0.75, gain: 1.4, clarity: true }];
+  content.audio.speechEnhancement = [
+    { kind: 'occurrence', id: 'first', phrases, denoise: false },
+    { kind: 'voiceover', id: 'voice', phrases, denoise: false },
+  ];
+  const linked = changeClipTiming(sequence, content, command, undefined, ids).sequence;
+  const after = editSequence(
+    linked,
+    {
+      kind: 'duplicate',
+      trackId: 'screen',
+      toTrackId: 'screen',
+      time: 12,
+      clipId: 'a1',
+      ripple: true,
+    },
+    ids
+  );
+  const copied = clipDuplicate(linked, after, content, ['a1'], ids).content!.after.audio;
+  expect(copied.speechEnhancement).toEqual([
+    ...content.audio.speechEnhancement,
+    { kind: 'occurrence', id: after.tracks[0]!.clips[1]!.occurrenceId, phrases, denoise: false },
+    { kind: 'voiceover', id: copied.voiceover[1]!.id, phrases, denoise: false },
+  ]);
+  expect(copied.speechEnhancement?.[3]?.phrases).not.toBe(phrases);
+});

@@ -15,9 +15,12 @@ import { replaceDeferredOwnerGuardSteps } from '../../shared/owner-guard-step-he
 import { createSchedulerLaneTask } from '../../runtime/scheduler-lane-task.mjs';
 import { COMMON_SCHEDULER_RESULT_SHAPES } from '../../runtime/scheduler-result-shapes.mjs';
 import {
+  resolveFullTypecheckResources,
   TYPECHECK_CHECKERS,
   TYPESCRIPT_TOOL_VERSION,
 } from '../../../analysis/source/typescript-cli.mjs';
+import { resolveAffectedTypecheckProjects } from '../../../proof/typecheck/typecheck-project-map.mjs';
+import { shouldRunFocusedTypecheck } from '../focused-triggered/helpers.mjs';
 import { OXLINT_TOOL_VERSION } from '../../../guards/quality/verify-oxlint.mjs';
 import { orderQaResultSteps } from '../../catalog/catalog.mjs';
 import { projectQaSchedulerLanes } from '../../catalog/scheduler-profiles.mjs';
@@ -34,6 +37,7 @@ const FOCUSED_RESULT_SHAPES = Object.freeze({
 
 export function runFocusedLaneWorker({
   context,
+  singleThreadedGo = false,
   lane,
   memoryMiB,
   signal,
@@ -42,6 +46,7 @@ export function runFocusedLaneWorker({
   vitestMaxWorkers,
 }) {
   return runQaLaneWorker({
+    singleThreadedGo,
     label: `Focused QA worker ${lane}`,
     memoryMiB,
     resultParser: (value) => parseLaneResult(value, { lane, shapes: FOCUSED_RESULT_SHAPES }),
@@ -76,25 +81,33 @@ function createFocusedWorkerContext(context) {
 
 function createFocusedLaneTasks({ context, profile, workerRunner }) {
   const workerContext = createFocusedWorkerContext(context);
-  const typecheckCheckerCount = Math.min(TYPECHECK_CHECKERS.affected, profile.cpuTokens);
+  const typecheckCpuTokens = Math.min(TYPECHECK_CHECKERS.affected, profile.cpuTokens);
+  const full = resolveFullTypecheckResources(profile);
+  const files = context.targetFiles ?? context.existingTargetFiles ?? [];
+  const isolateFullTypecheck =
+    full.exclusive &&
+    shouldRunFocusedTypecheck(files) &&
+    resolveAffectedTypecheckProjects(files).mode === 'full';
+  const typecheckCheckerCount = isolateFullTypecheck ? full.checkerCount : typecheckCpuTokens;
   const typecheckMaxConcurrency = 1;
   return projectQaSchedulerLanes({ mode: 'focused' }).map(
     ({ lane, resources: catalogResources, triggerProfiles }) => {
       const fullOxlintClosure = lane === 'lint' && context.shouldRunFullOxlint;
+      const exclusive = lane === 'typecheck' && isolateFullTypecheck;
       const resources = fullOxlintClosure
         ? { cpuTokens: Math.min(2, profile.cpuTokens), memoryMiB: 6144 }
-        : lane === 'typecheck'
-          ? { ...catalogResources, cpuTokens: typecheckCheckerCount }
-          : catalogResources;
+        : catalogResources;
       const cpuTokens =
         lane === 'tests'
           ? profile.vitestMaxWorkers
           : lane === 'typecheck'
-            ? typecheckCheckerCount
+            ? typecheckCpuTokens
             : resources.cpuTokens;
       const memoryMiB = resources.memoryMiB;
       return createSchedulerLaneTask({
+        mode: 'focused',
         cpuTokens,
+        exclusive,
         executionProfile:
           lane === 'typecheck'
             ? {
@@ -110,7 +123,7 @@ function createFocusedLaneTasks({ context, profile, workerRunner }) {
         profile,
         typecheckCheckerCount,
         triggerProfiles,
-        workerArguments: { typecheckMaxConcurrency },
+        workerArguments: { typecheckMaxConcurrency, singleThreadedGo: exclusive },
         workerContext,
         workerRunner,
       });

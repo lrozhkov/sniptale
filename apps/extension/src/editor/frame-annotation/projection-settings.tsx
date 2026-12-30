@@ -1,4 +1,6 @@
 import type { FrameAnnotationSnapshotV1 } from '../../features/highlighter/frame-annotation';
+import { FontField } from '../../ui/font-field';
+import { CalloutFontFieldContext } from '../../ui/highlighter-preset-editor/callout/inspector-typography';
 import { FutureCalloutSettingsPopover } from '../../composition/frame-annotation-controls/callout/popover';
 import { FutureStepBadgeSettingsPopover } from '../../composition/frame-annotation-controls/step-badge/popover';
 import {
@@ -45,25 +47,27 @@ export function FrameProjectionSettings(props: {
   return (
     <>
       {activeCallout?.enabled ? (
-        <FutureCalloutSettingsPopover
-          anchorEl={props.anchor}
-          headerContext="element"
-          hideDisableAction={props.snapshot.annotationKind !== undefined}
-          isOpen={props.menu === 'callout'}
-          onApplyToFuture={() => applyEditorCalloutToFutureDefaults(activeCallout)}
-          onChange={(callout) =>
-            props.onPreview(setFrameCallout(props.snapshot, props.activeCalloutIndex, callout))
-          }
-          onClose={closeDraft}
-          onDisable={() => {
-            props.onChange(removeFrameCallout(props.snapshot, props.activeCalloutIndex));
-            props.close();
-          }}
-          portalTarget={props.controlsRoot}
-          resetKey={`${props.snapshot.id}:${activeCallout.instanceId ?? props.activeCalloutIndex}`}
-          settings={activeCallout}
-          frameColors={getCalloutFrameColors(props.snapshot.borderSettings)}
-        />
+        <CalloutFontFieldContext.Provider value={FontField}>
+          <FutureCalloutSettingsPopover
+            anchorEl={props.anchor}
+            headerContext="element"
+            hideDisableAction={props.snapshot.annotationKind !== undefined}
+            isOpen={props.menu === 'callout'}
+            onApplyToFuture={() => applyEditorCalloutToFutureDefaults(activeCallout)}
+            onChange={(callout) =>
+              props.onPreview(setFrameCallout(props.snapshot, props.activeCalloutIndex, callout))
+            }
+            onClose={closeDraft}
+            onDisable={() => {
+              props.onChange(removeFrameCallout(props.snapshot, props.activeCalloutIndex));
+              props.close();
+            }}
+            portalTarget={props.controlsRoot}
+            resetKey={`${props.snapshot.id}:${activeCallout.instanceId ?? props.activeCalloutIndex}`}
+            settings={activeCallout}
+            frameColors={getCalloutFrameColors(props.snapshot.borderSettings)}
+          />
+        </CalloutFontFieldContext.Provider>
       ) : null}
       <FrameAnnotationCreationFramePopover
         anchorEl={props.anchor}

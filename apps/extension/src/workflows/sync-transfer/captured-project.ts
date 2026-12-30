@@ -1,3 +1,4 @@
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   matchesCapturedObjectBinding,
   loadCapturedInventory,
@@ -23,7 +24,11 @@ import {
 } from '../../composition/persistence/infrastructure/indexed-db/core.stores';
 import { createArchivePathAllocator } from '../../composition/archive-transfer';
 import type { AssetRef } from '../../composition/persistence/assets';
-import type { CapturedVideoProjectRows } from '../../composition/persistence/sync-capture/contracts';
+import {
+  MAX_CAPTURE_ROWS,
+  type CapturedVideoProjectRows,
+} from '../../composition/persistence/sync-capture/contracts';
+import { createProjectExportParts } from '../../composition/persistence/sync-capture/project-export-parts';
 import { parseCapturedVideoProjectRows } from '../../composition/persistence/sync-capture/guards';
 import { collectCapturedProjectScenarioDependencies } from '../../composition/persistence/sync-capture/project-snapshot';
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
@@ -73,6 +78,13 @@ export async function encodeCapturedProjectRoot(
   const portable = parsePortableVideoProjectMetadata(metadata);
   const assets = new Map(rows.assets.map((entry) => [entry.id, entry]));
   const exports = new Map(rows.exports.map((entry) => [entry.id, entry]));
+  if (
+    !isRecord(metadata) ||
+    !Array.isArray(metadata['projectExports']) ||
+    portable.projectExports.length !== exports.size ||
+    new Set(portable.projectExports.map((item) => item.entry.id)).size !== exports.size
+  )
+    throw new Error('Frozen export inventory differs from its project.');
   const objectById = new Map(objects.map((object) => [object.ref.objectId, object]));
   const objectRefs = [...objects.map((object) => object.ref), ...deferred.descriptors()].sort(
     (a, b) => a.objectId.localeCompare(b.objectId)
@@ -100,7 +112,13 @@ export async function encodeCapturedProjectRoot(
   }
   const envelope = parseRootEnvelope({
     descriptor: { ...roots[0]!.descriptor, metadataPath: 'Metadata/sync-root.json' },
-    metadata,
+    metadata:
+      exports.size > MAX_CAPTURE_ROWS
+        ? {
+            ...metadata,
+            projectExports: createProjectExportParts(rows.project.id, metadata['projectExports']),
+          }
+        : metadata,
     objects: objectRefs,
   });
   return {

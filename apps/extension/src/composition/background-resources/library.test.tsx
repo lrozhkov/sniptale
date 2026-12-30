@@ -223,7 +223,7 @@ it('retains the header after listing failure and retries with image admission', 
   expect(drawer.querySelector('[title="Removed.png"]')).toBeNull();
   expect(io.list).toHaveBeenCalledTimes(2);
 });
-it('loads a visible fallback thumbnail once and revokes only its owned URL on unmount', async () => {
+it('loads only visible thumbnail bytes, leaves a placeholder on a miss and revokes its URL', async () => {
   let visible!: IntersectionObserverCallback;
   const disconnect = vi.fn();
   vi.stubGlobal(
@@ -250,7 +250,13 @@ it('loads a visible fallback thumbnail once and revokes only its owned URL on un
   await act(async () => intersect(false));
   expect(io.thumbnail).not.toHaveBeenCalled();
   await act(async () => intersect(true));
-  expect(io.asset).toHaveBeenCalledWith('private-image');
+  expect(io.asset).not.toHaveBeenCalled();
+  expect(host.querySelector('img')).toBeNull();
+  io.thumbnail.mockResolvedValue({ blob });
+  await act(async () =>
+    root.render(<BackgroundLibraryThumbnail mediaId="available" fit="contain" />)
+  );
+  await act(async () => intersect(true));
   expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:thumbnail');
   expect(host.querySelector('img')?.className).toContain('object-contain');
   expect(create).toHaveBeenCalledWith(blob);

@@ -1,4 +1,5 @@
 .sniptale-watermark-columns {
+  --sniptale-parameter-textarea-min: 54px;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 256px), 1fr));
   gap: 12px;

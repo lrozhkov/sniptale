@@ -18,7 +18,7 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--sniptale-text-dim);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-ctrl-btn {
@@ -47,7 +47,7 @@
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-btn-secondary {
@@ -112,7 +112,7 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--sniptale-text-dim);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-toggle-btn:hover:not(:disabled),
@@ -187,7 +187,7 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--sniptale-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   flex: 1;
 }
 

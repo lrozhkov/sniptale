@@ -1,4 +1,5 @@
 import { readPersistedSyncCatalogCards } from '../../workflows/sync-transfer/catalog-view';
+import { mergeGalleryItems } from './folders/items';
 import { createRemoteRootGalleryItem } from './items';
 import { listVideoWorkspaceSummaries } from '../../composition/persistence/review-workspaces/summaries';
 import { listImageWorkspaceProjectSummaries } from '../../composition/persistence/image-workspaces/read';
@@ -50,16 +51,22 @@ function readCatalogBranches<T extends readonly unknown[]>(reads: T) {
 }
 
 async function loadRemoteGalleryItems() {
-  const cards = await readPersistedSyncCatalogCards();
+  let unavailable = false;
+  let checkedAt: number | undefined;
+  const cards = await readPersistedSyncCatalogCards((lastCheckedAt) => {
+    unavailable = true;
+    checkedAt = lastCheckedAt;
+  });
   return {
-    items: cards.filter((card) => !card.deleted).map(createRemoteRootGalleryItem),
-    unavailable: false,
+    items: cards.filter((card) => !card.deleted || card.conflict).map(createRemoteRootGalleryItem),
+    unavailable,
+    checkedAt,
   };
 }
 
 export function loadGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions = {}) {
   // Both the mounted Gallery and direct local-only callers use this read queue.
-  const snapshot = snapshotTail.then(() => {
+  const snapshot = snapshotTail.then<GalleryLibrarySnapshot>(() => {
     options.signal?.throwIfAborted();
     const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
       | {
@@ -82,11 +89,16 @@ export function loadGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOption
   return snapshot;
 }
 
-async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions): Promise<{
+interface GalleryLibrarySnapshot {
   estimate: Promise<StorageEstimateInfo | null>;
   nextItems: GalleryItem[];
   remoteUnavailable?: boolean;
-}> {
+  remoteCheckedAt?: number;
+}
+
+async function readGalleryLibrarySnapshot(
+  options: GalleryLibrarySnapshotOptions
+): Promise<GalleryLibrarySnapshot> {
   const settings = await loadSettings().catch(() => null);
   const policy = settings?.localStoragePolicy ?? DEFAULT_LOCAL_STORAGE_POLICY;
   const [
@@ -126,33 +138,14 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
     thumbnailIds,
     videoProjects,
   }).map((item) => applyGalleryDraftExpiry(item, policy));
-  const localRoots = new Set(
-    localItems.flatMap((item) => {
-      const kind =
-        item.type === 'video-project'
-          ? 'video-project'
-          : item.type === 'quick-edit-project'
-            ? 'video-review'
-            : item.type === 'image-project'
-              ? 'image-project'
-              : isGalleryMediaItem(item)
-                ? 'media'
-                : null;
-      return kind ? [JSON.stringify([kind, item.entityId ?? item.id])] : [];
-    })
-  );
-  const remoteItems = remote.items.filter(
-    (item) =>
-      !item.remote.materialized ||
-      !localRoots.has(
-        JSON.stringify([item.remote.selection.rootKind, item.remote.selection.rootId])
-      )
-  );
   return {
     ...(remote.unavailable ? { remoteUnavailable: true } : {}),
+    ...('checkedAt' in remote && remote.checkedAt !== undefined
+      ? { remoteCheckedAt: remote.checkedAt }
+      : {}),
     estimate: runStorageStartupPhase('gallery-storage-estimate', getStorageEstimateInfo).catch(
       () => null
     ),
-    nextItems: [...localItems, ...remoteItems],
+    nextItems: mergeGalleryItems(localItems, remote.items),
   };
 }

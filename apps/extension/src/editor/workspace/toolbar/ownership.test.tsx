@@ -108,16 +108,12 @@ describe('editor toolbar ownership seam', () => {
       controller
     );
 
-    expect(
-      queryButtonByTitle(
-        `${translate('editor.toolbar.undo')} · ${translate('editor.toolbar.undoUnavailableReason')}`
-      ).disabled
-    ).toBe(true);
-    expect(
-      queryButtonByTitle(
-        `${translate('editor.toolbar.redo')} · ${translate('editor.toolbar.redoUnavailableReason')}`
-      ).disabled
-    ).toBe(true);
+    const undo = queryButtonByTitle(translate('editor.toolbar.undo'));
+    const redo = queryButtonByTitle(translate('editor.toolbar.redo'));
+    expect(undo.disabled).toBe(true);
+    expect(redo.disabled).toBe(true);
+    expect(undo.dataset['hintDescription']).toBe(translate('editor.toolbar.undoUnavailableReason'));
+    expect(redo.dataset['hintDescription']).toBe(translate('editor.toolbar.redoUnavailableReason'));
     expect(
       queryButtonByTitle(
         `${translate('editor.toolbar.file')} · ${translate('editor.toolbar.documentRequiredReason')}`

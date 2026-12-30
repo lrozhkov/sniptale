@@ -31,7 +31,7 @@ describe('css-sanitizer validateCssString', () => {
       rawError: null,
       styles: {
         border: '20px dashed blue',
-        boxShadow: '0 0 4px red',
+        boxShadow: 'red 0px 0px 4px',
       },
     });
   });

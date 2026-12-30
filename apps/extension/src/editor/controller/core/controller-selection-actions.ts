@@ -1,6 +1,7 @@
 import { flushEditorFreehandCompletion } from '../draw-workflow/released';
 import type { EditorTextInlineStyleCommand } from '../text-formatting';
 import type { EditorDocument } from '../../../features/editor/document/types';
+import type { DrawingToolDefaults } from '../../../features/drawing/public';
 import type { EditorSelectionNudge } from '../tools/nudge';
 import type {
   EditorTechnicalDataKind,
@@ -31,14 +32,14 @@ import { readEditorHistoryEntries } from '../history';
 import { seekEditorControllerSnapshot } from '../public-api/document';
 
 export abstract class ImageEditorControllerSelectionActions extends ImageEditorControllerLifecycleActions {
-  applyActiveSettingsToSelection() {
+  applyActiveSettingsToSelection(textPatch?: Partial<DrawingToolDefaults['text']>) {
     flushEditorFreehandCompletion(this.canvas);
-    applySelectionSettingsForController(this.getControllerInstance());
+    applySelectionSettingsForController(this.getControllerInstance(), textPatch);
   }
 
-  previewActiveSettingsOnSelection() {
+  previewActiveSettingsOnSelection(textPatch?: Partial<DrawingToolDefaults['text']>) {
     flushEditorFreehandCompletion(this.canvas);
-    previewSelectionSettingsForController(this.getControllerInstance());
+    previewSelectionSettingsForController(this.getControllerInstance(), textPatch);
   }
 
   applyTextSelectionStyle(command: EditorTextInlineStyleCommand) {

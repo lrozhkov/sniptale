@@ -1,4 +1,5 @@
 import {
+  Folder,
   ListFilter,
   ArrowDownUp,
   ArrowDownAZ,
@@ -11,6 +12,7 @@ import {
 import { useId, useState, type ReactNode } from 'react';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
+import { PickerFolderBar, type FolderNavigation } from '../../ui/library-folders';
 import {
   DURATION_BUCKETS,
   LIBRARY_DATE_BUCKET_IDS,
@@ -86,6 +88,7 @@ export function useMediaBrowser<T>(
 
 export type MediaControls = ReturnType<typeof useMediaBrowser>['controls'];
 type MediaView = {
+  navigation?: FolderNavigation | undefined;
   viewId: string;
   onViewChange(id: string): void;
   options: Option[];
@@ -103,7 +106,11 @@ export function MediaSearchTools(
   const id = useId();
   const { filters, setFilters, sort, setSort, timed, formats } = props.controls;
   const initial = props.options[0]?.value ?? '';
-  const count = Number(initial !== props.viewId) + Object.values(filters).filter(Boolean).length;
+  const folders = props.navigation;
+  const foldersLabel = translate('shared.libraryPicker.folders');
+  const hideViews = folders?.enabled;
+  const count =
+    Number(!hideViews && initial !== props.viewId) + Object.values(filters).filter(Boolean).length;
   const filterTitle = translate('gallery.videoReview.mediaFilters');
   const sortTitle = translate('gallery.app.sortLabel');
   const orders: { value: Sort; label: string }[] = [
@@ -131,8 +138,26 @@ export function MediaSearchTools(
   }
   return (
     <>
+      {folders && (
+        <div className="px-3 pt-2 empty:hidden">
+          <PickerFolderBar navigation={folders} externalMode />
+        </div>
+      )}
       <div className="review-preset-tools">
         {props.children}
+        {folders?.source && (
+          <button
+            type="button"
+            className="review-preset-tool"
+            data-folder-view=""
+            aria-label={foldersLabel}
+            title={folders.enabled ? translate('shared.libraryPicker.all') : foldersLabel}
+            aria-pressed={folders.enabled}
+            onClick={() => folders.source?.change(!folders.enabled)}
+          >
+            <Folder size={16} aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           className="review-preset-tool relative"
@@ -176,7 +201,7 @@ export function MediaSearchTools(
       <div id={id} hidden={!panel} className="review-media-filters">
         {panel && (
           <>
-            {props.options.length > 1 && (
+            {!hideViews && props.options.length > 1 && (
               <ProductSelect
                 dataUi="gallery.videoReview.presentationLibrary.filter"
                 controlSize="sm"
@@ -217,7 +242,7 @@ export function MediaSearchTools(
                 className="text-xs underline"
                 onClick={() => {
                   setFilters(defaults);
-                  props.onViewChange(initial);
+                  if (!hideViews) props.onViewChange(initial);
                   props.resetScroll?.();
                 }}
               >

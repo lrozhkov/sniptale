@@ -1,9 +1,16 @@
 import {
-  getMediaAssetBlob,
   getMediaLibraryEntry,
   getMediaThumbnail,
   listMediaLibrary,
 } from '../../composition/persistence/media-library';
+import {
+  pickerMediaRows,
+  pickerProjects,
+  pickerSyncActive,
+  preparePickerMedia,
+  readPickerRemote,
+} from '../../composition/library-preview/catalog';
+import type { EditorStartSourceItem } from '../../ui/editor-start';
 import { getAggregatePresentation } from '../../composition/persistence/aggregate-presentations';
 import { formatDateTime, getCurrentLocale, translate, type AppLocale } from '../../platform/i18n';
 
@@ -11,9 +18,19 @@ import { formatDateTime, getCurrentLocale, translate, type AppLocale } from '../
 export async function listRecentEditorImages(
   detail: 'dimensions' | 'source' = 'dimensions',
   locale: AppLocale = getCurrentLocale()
-) {
-  const images = await listMediaLibrary();
-  return images
+): Promise<EditorStartSourceItem[]> {
+  const [media, cards, active, projects] = await Promise.all([
+    listMediaLibrary(),
+    readPickerRemote(),
+    pickerSyncActive(),
+    typeof indexedDB === 'undefined'
+      ? []
+      : import('../../composition/persistence/image-workspaces/read').then((owner) =>
+          owner.listImageWorkspaceProjectSummaries()
+        ),
+  ]);
+  const images = pickerMediaRows(media, cards, active);
+  const files = images
     .filter(
       (item) =>
         (item.kind === 'image' || item.kind === 'screenshot') &&
@@ -21,6 +38,11 @@ export async function listRecentEditorImages(
     )
     .map((item) => ({
       id: item.id,
+      ...(item.folderItem && { folderItem: item.folderItem }),
+      ...((item.remote || item.prepareNative) && {
+        unavailable: !!item.remote?.conflict,
+        prepare: (signal: AbortSignal) => preparePickerMedia(item, signal),
+      }),
       title: item.filename,
       detail:
         detail === 'source'
@@ -33,8 +55,56 @@ export async function listRecentEditorImages(
             ? `${item.width} × ${item.height}`
             : '',
       updatedAt: item.updatedAt,
-      thumbnailId: item.id,
+      ...(!item.folderItem && { thumbnailId: item.id }),
     }));
+  const titles = new Map(media.map((item) => [item.id, item.filename]));
+  const local = projects.filter((item) => item.lifecycle.trashedAt === undefined);
+  const remote = pickerProjects(
+    cards,
+    'image-project',
+    local.map((project) => project.aggregateId)
+  );
+  return [
+    ...files,
+    ...local.map((project) => ({
+      id: project.aggregateId,
+      folderItem: { kind: 'image-project' as const, id: project.aggregateId },
+      title: project.name ?? titles.get(project.sourceMediaId) ?? project.aggregateId,
+      detail:
+        detail === 'source'
+          ? formatDateTime(project.updatedAt, undefined, locale)
+          : `${project.width} × ${project.height}`,
+      updatedAt: project.updatedAt,
+      async loadThumbnail(signal: AbortSignal) {
+        const presentation = await getAggregatePresentation(
+          { kind: 'image', id: project.aggregateId },
+          { signal }
+        );
+        return presentation?.presentationRevision === project.revision
+          ? presentation.thumbnailBlob
+          : undefined;
+      },
+      async prepare(signal: AbortSignal) {
+        const { readStoredImageWorkspace } =
+          await import('../../composition/persistence/image-workspaces/read');
+        const current = await readStoredImageWorkspace(project.aggregateId, { signal });
+        if (
+          current?.revision !== project.revision ||
+          current.sourceMediaId !== project.sourceMediaId ||
+          current.lifecycle?.trashedAt !== undefined
+        )
+          throw Error('Project changed');
+        return project.aggregateId;
+      },
+    })),
+    ...remote.map((item) => ({
+      ...item,
+      detail: translate(
+        item.unavailable ? 'shared.libraryPicker.conflict' : 'shared.libraryPicker.remote',
+        locale
+      ),
+    })),
+  ];
 }
 
 function recentImageSource(url: string | null | undefined, kind: string, locale: AppLocale) {
@@ -52,7 +122,7 @@ function recentImageSource(url: string | null | undefined, kind: string, locale:
   );
 }
 
-/** Prefers a current edited presentation and uses the original image while it is unavailable. */
+/** Browsing a folder never reads an original to synthesize a missing thumbnail. */
 export async function readRecentEditorThumbnail(id: string): Promise<Blob | undefined> {
   const entry = await getMediaLibraryEntry(id);
   if (!entry || entry.lifecycle?.trashedAt !== undefined) return undefined;
@@ -61,9 +131,7 @@ export async function readRecentEditorThumbnail(id: string): Promise<Blob | unde
   const blob =
     (presentation?.presentationRevision === revision
       ? (presentation.previewBlob ?? presentation.thumbnailBlob)
-      : undefined) ??
-    (await getMediaThumbnail(id))?.blob ??
-    (await getMediaAssetBlob(id));
+      : undefined) ?? (await getMediaThumbnail(id))?.blob;
   const latest = await getMediaLibraryEntry(id);
   return latest &&
     latest.lifecycle?.trashedAt === undefined &&

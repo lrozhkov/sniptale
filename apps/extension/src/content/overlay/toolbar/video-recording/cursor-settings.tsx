@@ -1,11 +1,9 @@
 import { CircleDot, MousePointer2, MousePointerClick, SunDim } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
 import { multiplyColorAlpha } from '@sniptale/foundation/color';
 import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
-import { resolvePickerColor } from '@sniptale/ui/color-selector/helpers';
-import { useResolvedPortalTheme } from '@sniptale/ui/theme/safe-portal';
 import {
+  DEFAULT_VIDEO_CURSOR_EFFECT_COLOR,
   DEFAULT_VIDEO_CURSOR_EFFECTS,
   VIDEO_CURSOR_EFFECT_LIMITS,
   type VideoCursorEffectSettings,
@@ -124,15 +122,7 @@ export function RecordingCursorSettingsPanel(props: {
   onClose(): void;
 }) {
   const effects = props.settings.cursorEffects ?? DEFAULT_VIDEO_CURSOR_EFFECTS;
-  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
-  const theme = useResolvedPortalTheme(surface);
-  const [accent, setAccent] = useState(() => resolvePickerColor(''));
-  useLayoutEffect(() => {
-    if (surface)
-      setAccent(
-        resolvePickerColor(getComputedStyle(surface).getPropertyValue('--sniptale-color-accent'))
-      );
-  }, [surface, theme]);
+  const effectColor = DEFAULT_VIDEO_CURSOR_EFFECT_COLOR;
   const sections = [
     {
       id: 'click',
@@ -154,7 +144,6 @@ export function RecordingCursorSettingsPanel(props: {
   };
   return (
     <InspectorSurface
-      ref={setSurface}
       className="sniptale-content-appearance-surface"
       role="dialog"
       tabIndex={-1}
@@ -211,9 +200,12 @@ export function RecordingCursorSettingsPanel(props: {
                 title={translate('content.toolbar.cursorEffectColor')}
                 value={
                   section === 'halo'
-                    ? (multiplyColorAlpha(effects.haloColor ?? accent, effects.haloOpacity / 100) ??
-                      accent)
-                    : (effects[COLOR_KEYS[section]] ?? (section === 'dimming' ? '#000000' : accent))
+                    ? (multiplyColorAlpha(
+                        effects.haloColor ?? effectColor,
+                        effects.haloOpacity / 100
+                      ) ?? effectColor)
+                    : (effects[COLOR_KEYS[section]] ??
+                      (section === 'dimming' ? '#000000' : effectColor))
                 }
                 disabled={props.disabled}
                 allowAlpha={section !== 'dimming'}

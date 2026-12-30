@@ -260,7 +260,7 @@ it.each(['cut', 'freeze'] as const)(
   }
 );
 
-it('restores sound to selected clips without changing the rest of either audio lane', async () => {
+it('shows mixed mute states and changes only the selected clips across audio lanes', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -298,12 +298,12 @@ it('restores sound to selected clips without changing the rest of either audio l
     session: { getSnapshot: () => ({ document: documentState }), commit },
     setMessage: vi.fn(),
   } as unknown as Parameters<typeof ReviewTimelineBatchInspector>[0]['state'];
-  try {
-    await act(async () =>
+  const render = (keys: string[]) =>
+    act(async () =>
       root.render(
         <ReviewTimelineMultiSelectionContext
           value={{
-            keys: ['audio:voice', 'audio:music'],
+            keys,
             clear,
             captureModified: () => false,
             deleteAction: { current: null },
@@ -313,9 +313,29 @@ it('restores sound to selected clips without changing the rest of either audio l
         </ReviewTimelineMultiSelectionContext>
       )
     );
+  try {
+    await render(['audio:other-voice', 'audio:music']);
+    const mute = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.timelineSelectionMute"]'
+    )!;
+    expect(mute.getAttribute('aria-pressed')).toBe('mixed');
+    expect(mute.textContent).toContain('gallery.videoReview.clickMixed');
+    await act(async () => mute.click());
+    expect(commit).toHaveBeenCalledOnce();
+    expect(commit.mock.lastCall?.[0].after.audio).toMatchObject({
+      voiceover: [
+        { id: 'voice', volume: 0, muted: false },
+        { ...otherVoice, muted: true },
+      ],
+      music: [{ id: 'music', volume: 0.5, muted: true }, otherMusic],
+    });
+    commit.mockClear();
+    await render(['audio:voice', 'audio:music']);
     const unmute = host.querySelector<HTMLButtonElement>(
       '[aria-label="gallery.videoReview.timelineSelectionUnmute"]'
     )!;
+    expect(unmute.getAttribute('aria-pressed')).toBe('true');
+    expect(unmute.textContent).not.toContain('gallery.videoReview.clickMixed');
     await act(async () => unmute.click());
     expect(commit).toHaveBeenCalledOnce();
     expect(commit.mock.lastCall?.[0].after.audio).toMatchObject({
@@ -1062,13 +1082,12 @@ it('uses drainAdvanced for clone, batch mute and batch remove', async () => {
         </ReviewTimelineMultiSelectionContext>
       )
     );
-    await act(async () =>
-      host
-        .querySelector<HTMLButtonElement>(
-          '[aria-label="gallery.videoReview.timelineSelectionMute"]'
-        )!
-        .click()
-    );
+    const mute = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.timelineSelectionMute"]'
+    )!;
+    expect(mute.getAttribute('aria-pressed')).toBe('false');
+    expect(mute.textContent).not.toContain('gallery.videoReview.clickMixed');
+    await act(async () => mute.click());
     expect(drainAdvanced).toHaveBeenCalledTimes(2);
     await act(async () =>
       host

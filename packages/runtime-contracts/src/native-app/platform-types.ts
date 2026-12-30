@@ -1,4 +1,5 @@
 import type { NativeAudioSourceMode } from '../video/types/types';
+import { NATIVE_RECORDING_MAX_TOTAL_BYTES } from './constants';
 
 export type NativePlatformKind = 'windows' | 'macos' | 'linux';
 export type NativeCaptureMode = 'screen' | 'active-window' | 'all-screens' | 'region';
@@ -76,7 +77,20 @@ export interface NativeHistoryAttachmentLimits {
   maxManifestEntries: number;
 }
 
+/** Fixed wire limits. A peer can impose smaller capture and storage limits. */
+export const NATIVE_RECORDING_SETS_V1 = {
+  version: 1,
+  maxMembers: 4,
+  maxSegmentsPerStream: 256,
+  maxSessionUs: 43_200_000_000,
+  maxTotalBytes: NATIVE_RECORDING_MAX_TOTAL_BYTES,
+} as const;
+
 export interface NativeAppCapabilities {
+  /** A host offer alone does not authorize delivery. */
+  recordingSets?: typeof NATIVE_RECORDING_SETS_V1;
+  /** An independent offer. Capture and controller authority do not grant an export. */
+  renderJobs?: import('../video/render-jobs').RenderOffer;
   attachments?: NativeHistoryAttachmentLimits & {
     cursorTrajectoryFormats: Array<'cursor-trajectory-v1'>;
   };

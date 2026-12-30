@@ -8,6 +8,7 @@ import { normalizePaintColor } from '@sniptale/foundation/paint';
 import {
   reviewShapeAt,
   checkedShape,
+  createReviewPrivacy,
   createReviewRectangle,
   editRectangleKeys,
   splitReviewRectangle,
@@ -304,6 +305,25 @@ function insertSpatialTarget(
 
 type SceneSizeAt = (document: ReviewDocument, at: number) => { width: number; height: number };
 
+function privacyTrack(
+  { sequence }: ReviewDocument,
+  { graphicTrack, privacy }: Extract<EditingOperation, { type: 'shape.create' }>
+) {
+  if (!privacy || !sequence) {
+    if (graphicTrack !== undefined) throw Error('track-unavailable');
+    return;
+  }
+  if (graphicTrack === undefined && sequence.tracks.length > 1) throw Error('choose-track');
+  const track =
+    graphicTrack === undefined
+      ? sequence.tracks[0]
+      : sequence.tracks.find(({ id }) => id === graphicTrack);
+  if (!track || !track.visible || track.hiddenLanes?.includes('annotationEffects'))
+    throw Error('track-unavailable');
+  if (track.locked) throw Error('track-locked');
+  return track.id;
+}
+
 function planStep(
   document: ReviewDocument,
   duration: number,
@@ -350,9 +370,16 @@ function planStep(
       const area = input.source;
       const kind = input.kind ?? 'rectangle';
       if (!isConnector(kind) && input.strokeWidth !== undefined) throw Error('invalid-shape');
+      const graphicTrack = privacyTrack(document, input);
+      const shape = input.privacy
+        ? createReviewPrivacy(range.start, range.end, order, input.privacy.mode)
+        : createReviewRectangle(range.start, range.end, order);
+      if (shape.privacy && input.privacy?.blurRadius !== undefined)
+        shape.privacy.blurRadius = input.privacy.blurRadius;
       const clip = editRectangleKeys(
         checkedShape({
-          ...createReviewRectangle(range.start, range.end, order),
+          ...shape,
+          ...(graphicTrack ? { graphicTrack } : {}),
           kind,
           ...(isConnector(kind)
             ? { strokeWidth: input.strokeWidth ?? connectorWidth.initial }
@@ -420,7 +447,11 @@ function planStep(
         source
       );
       if (planned.operation.target !== 'advancedContent') throw new Error('use-timeline-edit');
-      return { after: planned.operation.after, result: { id: planned.id } };
+      return {
+        after: planned.operation.after,
+        result: { id: planned.id },
+        cueCopies: 'cueCopies' in planned ? planned.cueCopies : undefined,
+      };
     }
     case 'track.patch': {
       const after = patchTrackContent(content, input.changes, undefined, {
@@ -585,6 +616,9 @@ function planStep(
     case 'captions.style': {
       const captions = parseReviewCaptionSettings(input);
       if (!captions) throw new Error('invalid-style');
+      if (!captions.style.font && content.captions?.style.font) {
+        captions.style.font = content.captions.style.font;
+      }
       return {
         after: { ...content, captions },
         result: { count: content.text?.fragments.length ?? 0 },
@@ -720,6 +754,26 @@ function connectCamera(
   return { ...content, zoom: { ...zoom, regions } };
 }
 
+// A cue can start inheriting mid-batch, or pass its first override on to a copy.
+// Track only surviving overrides. This is local to the rebase, never part of a receipt.
+function inheritedFontsAfterStep(
+  before: QuickEditAdvancedContent,
+  after: QuickEditAdvancedContent,
+  inherited: Set<string>,
+  copies?: ReadonlyMap<string, string>
+) {
+  if (before.text === after.text) return inherited;
+  const previous = new Map(before.text?.fragments.map((cue) => [cue.id, cue]));
+  const next = new Set<string>();
+  for (const cue of after.text?.fragments ?? []) {
+    if (!cue.style) continue;
+    const source = previous.get(copies?.get(cue.id) ?? cue.id);
+    if (!source || (source.style && !inherited.has(source.id))) continue;
+    if (cue.style.font === (source.style ?? before.captions?.style)?.font) next.add(cue.id);
+  }
+  return next;
+}
+
 export function planReviewBatch(
   document: ReviewDocument,
   duration: number,
@@ -730,6 +784,7 @@ export function planReviewBatch(
   source?: ReturnType<SceneSizeAt>
 ) {
   let after = document.advancedContent;
+  let inheritedFontCues = new Set<string>();
   const refs = new Map<string, string>();
   const results = operations.map((input, index) => {
     try {
@@ -783,6 +838,12 @@ export function planReviewBatch(
         sceneSizeAt,
         source
       );
+      inheritedFontCues = inheritedFontsAfterStep(
+        after,
+        step.after,
+        inheritedFontCues,
+        'cueCopies' in step ? step.cueCopies : undefined
+      );
       if ('connect' in input && input.connect && 'id' in step.result && step.result.id) {
         const { from, easing } = input.connect;
         const previous = from.startsWith('$') ? refs.get(from.slice(1)) : from;
@@ -824,6 +885,14 @@ export function planReviewBatch(
               ? 'Use XYZ or tilt and distance for each pose. Roll and aim work with both.'
               : 'Use lens blur or depthOfField for a single pose.',
         });
+      } else if (code === 'choose-track' && input.type === 'shape.create') {
+        issues.push({
+          section: 'operations',
+          index,
+          code,
+          path: ['graphicTrack'],
+          expected: 'Select a video track ID from tracks.read sequence.tracks.',
+        });
       } else if (input.type === 'track.patch')
         issues.push(
           ...patchIssues(
@@ -862,7 +931,7 @@ export function planReviewBatch(
       return {};
     }
   });
-  return { after, results };
+  return { after, results, inheritedFontCues };
 }
 
 export function createReviewFreeze(

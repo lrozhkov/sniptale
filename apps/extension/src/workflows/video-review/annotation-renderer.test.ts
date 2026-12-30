@@ -1,6 +1,6 @@
 import * as sandboxRuntime from '../video/effect-runtime-sandbox';
 import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
-import { readFileSync } from 'node:fs';
+import { createBundledAnimationReader } from '../../features/video/review/annotation-effects/bundled-animation.test-support';
 import { expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
@@ -39,6 +39,7 @@ import type { ReviewAnnotationScene } from './annotation-scene';
 import { PreviewRenderResourceError } from './preview-render-resources';
 
 const density = { content: { width: 0.5, height: 0.5 }, viewport: { width: 0.5, height: 0.5 } };
+const readAnimation = createBundledAnimationReader();
 async function fixture(names = ['title']) {
   const plane = { width: 1920, height: 1080 };
   const snapshots: ReviewAnnotationEffectSnapshot[] = [];
@@ -48,24 +49,7 @@ async function fixture(names = ['title']) {
   >();
   const instances: ReviewAnnotationScene['lane']['instances'] = [];
   for (const name of names) {
-    const source = readFileSync(
-      name === 'callout'
-        ? 'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json'
-        : `apps/extension/public/video-effects/animations/${name}.sniptale-animation.json`,
-      'utf8'
-    );
-    const document = readReviewAnnotationEffectDocument(source)!;
-    const hash = createHash('sha256').update(source).digest('hex');
-    const snapshot: ReviewAnnotationEffectSnapshot = {
-      id: `effect:${hash}`,
-      sha256: hash,
-      source,
-      documentId: document.id,
-      schemaVersion: 'sniptale.animation.v1',
-      kind: 'standalone',
-      retainedByteLength: new TextEncoder().encode(source).byteLength,
-      assets: [],
-    };
+    const { document, snapshot } = readAnimation(name);
     snapshots.push(snapshot);
     documents.set(snapshot.id, document);
     const layout = document.objectLayout;

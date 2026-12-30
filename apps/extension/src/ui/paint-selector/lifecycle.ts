@@ -67,6 +67,14 @@ export function usePaintSelectorLifecycle(options: {
     };
     const keyboard = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (
+          event
+            .composedPath()
+            .some(
+              (node) => node instanceof Element && node.hasAttribute('data-picker-local-escape')
+            )
+        )
+          return;
         if (layerRef.current?.querySelector('[data-picker-local-layer]')) return;
         if (getOwnedLayers(layerRef.current).length > 0) return;
         event.preventDefault();

@@ -1,3 +1,4 @@
+import { resolvePrivateContentInput } from '../../platform/dom-host/ui-roots';
 import { isTrustedDomEvent } from '../../platform/trusted-events';
 
 const ACTIVATABLE_SELECTOR = [
@@ -143,6 +144,36 @@ function createTextControlMirror(target: HTMLInputElement | HTMLTextAreaElement)
   return mirror;
 }
 
+/** A scaled sidebar is the containing block for fixed descendants of its closed menu.
+ * Compare both points in viewport pixels relative to the field and the mirror, respectively.
+ */
+function privateInputPoint(
+  target: HTMLInputElement | HTMLTextAreaElement,
+  mirror: HTMLDivElement,
+  x: number
+) {
+  const root = target.getRootNode();
+  if (
+    !(target instanceof HTMLInputElement) ||
+    !(root instanceof ShadowRoot) ||
+    root.mode !== 'closed'
+  )
+    return null;
+  const field = target.getBoundingClientRect();
+  const width = target.offsetWidth || field.width;
+  // The field has one line. Vertical padding must not move its caret to an end of the line.
+  Object.assign(mirror.style, {
+    left: '0px',
+    top: '0px',
+    boxSizing: 'border-box',
+    borderStyle: 'solid',
+    width: width + 'px',
+  });
+  const box = mirror.getBoundingClientRect();
+  const scale = width ? box.width / width : 1;
+  return box.left + (x - field.left) + target.scrollLeft * scale;
+}
+
 function compareMarkerToPoint(rect: DOMRect, x: number, y: number): number {
   if (rect.bottom <= y) return -1;
   if (rect.top > y) return 1;
@@ -171,10 +202,13 @@ export function resolveTextControlOffsetAtPoint(
   let low = 0;
   let high = target.value.length;
   try {
+    const privateX = privateInputPoint(target, mirror, x);
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
       prefix.textContent = target.value.slice(0, middle);
-      if (compareMarkerToPoint(marker.getBoundingClientRect(), x, y) <= 0) low = middle;
+      const rect = marker.getBoundingClientRect();
+      if (privateX === null ? compareMarkerToPoint(rect, x, y) <= 0 : rect.left <= privateX)
+        low = middle;
       else high = middle - 1;
     }
     return low;
@@ -507,7 +541,9 @@ export function resolveEditableTarget(event: Event, root: EventTarget): HTMLElem
       return null;
     }
     if (target instanceof HTMLElement) {
-      const editableTarget = target.closest(EDITABLE_SELECTOR);
+      const editableTarget =
+        resolvePrivateContentInput(target, event instanceof MouseEvent ? event : undefined) ??
+        target.closest(EDITABLE_SELECTOR);
       if (editableTarget instanceof HTMLElement) {
         return editableTarget;
       }

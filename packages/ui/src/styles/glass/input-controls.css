@@ -19,7 +19,7 @@
   height: 28px;
   padding: 0;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -31,7 +31,7 @@
   height: 32px;
   padding: 0;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -53,7 +53,7 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition:
     background-color 0.15s ease,
     color 0.15s ease,

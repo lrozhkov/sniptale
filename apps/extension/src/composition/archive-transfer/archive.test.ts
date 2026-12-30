@@ -1,10 +1,27 @@
 import { BlobWriter, TextReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createBoundedArchiveBlobReader, openArchiveReader } from './reader';
-import { createArchiveMemorySink } from './test-support';
+import { createArchiveMemorySink, createZipEntryFixture } from './test-support';
 import { createArchiveWriter } from './writer';
 
 describe('archive transfer', () => {
+  it('rejects Deflate64 before exposing an archive entry', async () => {
+    const file = await createZipEntryFixture('item.txt', 'item', { method: 9 });
+    await expect(openArchiveReader(file)).rejects.toThrow('Unsupported ZIP compression');
+  });
+
+  it('requires native Deflate even after loading the ZIP writer', async () => {
+    const file = await createZipEntryFixture('item.txt', 'item');
+    const reader = await openArchiveReader(file);
+    try {
+      vi.stubGlobal('DecompressionStream', undefined);
+      await expect(reader.entry('item.txt')?.text()).rejects.toThrow('DecompressionStream');
+    } finally {
+      vi.unstubAllGlobals();
+      await reader.close();
+    }
+  });
+
   it('writes a local stream without fabricated ZIP entry metadata', async () => {
     const output = createArchiveMemorySink();
     const writer = createArchiveWriter(output.sink);

@@ -1,5 +1,6 @@
 import eventsFixture from '../../features/video/project/recording-events/fixtures.json';
 import { expect, it } from 'vitest';
+import { NATIVE_RECORDING_SETS_V1 } from '@sniptale/runtime-contracts/native-app/platform-types';
 
 import {
   estimateNativeMessageJsonUtf8Bytes,
@@ -345,3 +346,85 @@ it.each(['cursor', 'events'] as const)(
     }
   }
 );
+
+it('admits only a closed render offer and leaves capture available on old or malformed peers', () => {
+  const base = createHello();
+  const offer = {
+    protocol: 'render-jobs-v1',
+    engine: 'sniptale-1',
+    recipeVersion: 1,
+    profiles: [
+      {
+        profileId: 'avc-mf',
+        encoder: 'media-foundation',
+        control: 'vbr',
+        video: 'avc',
+        audio: 'aac',
+        container: 'mp4',
+        maxWidth: 160,
+        maxHeight: 90,
+        maxFps: 30,
+      },
+    ],
+    features: ['background'],
+    maxBytes: 16777216,
+    maxChunkBytes: 1048576,
+    resume: true,
+  };
+  const hello = (renderJobs: unknown) => ({
+    ...base,
+    capabilities: { ...base.capabilities, renderJobs },
+  });
+  expect(parseNativeAppInboundMessage(hello(offer))).toEqual({ ok: true, value: hello(offer) });
+  const both = (renderJobs: unknown, recordingSets: unknown) => ({
+    ...base,
+    capabilities: { ...base.capabilities, renderJobs, recordingSets },
+  });
+  const sets = NATIVE_RECORDING_SETS_V1;
+  const valid = both(offer, sets);
+  expect(parseNativeAppInboundMessage(valid)).toStrictEqual({ ok: true, value: valid });
+  for (const bad of [null, {}, { ...sets, maxMembers: 5 }, { ...sets, path: 'unexpected' }]) {
+    expect(parseNativeAppInboundMessage(both(offer, bad))).toStrictEqual({
+      ok: true,
+      value: hello(offer),
+    });
+  }
+  expect(parseNativeAppInboundMessage(both({}, sets))).toStrictEqual({
+    ok: true,
+    value: { ...base, capabilities: { ...base.capabilities, recordingSets: sets } },
+  });
+  expect(parseNativeAppInboundMessage(both(null, null))).toStrictEqual({ ok: true, value: base });
+  for (const bad of [
+    null,
+    {},
+    { ...offer, profiles: [] },
+    { ...offer, ticket: 'untrusted' },
+    { ...offer, profiles: [...offer.profiles, ...offer.profiles] },
+    { ...offer, maxChunkBytes: 8388609 },
+  ]) {
+    expect(parseNativeAppInboundMessage(hello(bad))).toEqual({ ok: true, value: base });
+  }
+  expect(
+    parseNativeAppInboundMessage({ ...base, capabilities: { renderJobs: offer } })
+  ).toMatchObject({ ok: false });
+});
+
+it('keeps explicit quit independent of a render offer and refuses incomplete controller authority', () => {
+  const quit = { type: 'app.connection.closed', protocolVersion: 2, reason: 'user-quit' };
+  expect(parseNativeAppInboundMessage(quit)).toEqual({ ok: true, value: quit });
+  for (const value of [
+    { ...quit, reason: 'render-jobs-v1' },
+    {
+      type: 'app.controller.lease',
+      protocolVersion: 2,
+      status: 'granted',
+      selectionStatus: 'selected',
+    },
+    { type: 'app.pong', protocolVersion: 2, nonce: 'render-jobs-v1' },
+  ]) {
+    expect(parseNativeAppInboundMessage(value)).toMatchObject({
+      ok: false,
+      reason: 'malformed-message',
+    });
+  }
+});

@@ -5,7 +5,7 @@ const SELECTION_MODE_CANCEL_BUTTON_STYLE = `
     gap: 0;
     padding: 0;
     border: 0;
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     border-radius: 4px;
     background: var(--sniptale-color-surface-input);
   }
@@ -22,7 +22,7 @@ const SELECTION_MODE_CANCEL_BUTTON_STYLE = `
     background: transparent;
     background-clip: content-box;
     color: var(--sniptale-color-text-secondary);
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
   }
 
   .sniptale-selection-toolbar .sniptale-selection-mode-switch:hover .sniptale-selection-mode-option[data-active='false'] {
@@ -214,7 +214,7 @@ const SELECTION_MODE_OVERLAY_INPUT_STYLE = `
     border-radius: 12px;
     background: color-mix(in srgb, var(--sniptale-color-surface-hover) 60%, transparent);
     color: var(--sniptale-color-text-secondary);
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -247,7 +247,7 @@ const SELECTION_MODE_OVERLAY_TOGGLE_STYLE = `
     border-radius: 12px;
     border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 82%, transparent);
     background: color-mix(in srgb, var(--sniptale-color-surface-hover) 44%, transparent);
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
   }
   .sniptale-selection-size-checkbox {
     appearance: none;

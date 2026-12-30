@@ -77,7 +77,7 @@ type DrawUniform = {
   binding: DrawBinding | undefined;
 };
 // WebGPU IDL flag values; the DOM types omit the GPU*Usage namespace constants.
-const TEXTURE_USAGE = 0x02 | 0x04 | 0x10;
+const TEXTURE_USAGE = 0x01 | 0x02 | 0x04 | 0x10;
 const UNIFORM_USAGE = 0x08 | 0x40;
 function reuseKeyBase(
   frame: VideoFrame,
@@ -990,16 +990,18 @@ export async function createGpuPreviewSlot({
           ? viewOf(rasterFor(layer.operationClip, `${prefix}/${index + startIndex}/operation-clip`))
           : null
       );
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: destination.createView(),
-            loadOp: 'clear',
-            storeOp: 'store',
-            clearValue: [0, 0, 0, 0],
-          },
-        ],
-      });
+      const begin = (loadOp: GPULoadOp) =>
+        encoder.beginRenderPass({
+          colorAttachments: [
+            {
+              view: destination.createView(),
+              loadOp,
+              storeOp: 'store',
+              clearValue: [0, 0, 0, 0],
+            },
+          ],
+        });
+      let pass = begin('clear');
       const passOccluders = computePassOccluders(layers, output, logical, (layer) =>
         imageFilterPlans.has(layer)
       );
@@ -1069,8 +1071,20 @@ export async function createGpuPreviewSlot({
         const mask = masks[index] ?? null;
         const clip = operationClips[index] ?? null;
         if (!pipeline || !pixels) throw new Error('GPU preview pipeline is unavailable.');
+        let backdrop: GPUTextureView | undefined;
+        if (
+          layer.blend === 'multiply' ||
+          layer.blend === 'overlay' ||
+          layer.blend === 'difference'
+        ) {
+          pass.end();
+          const copy = targetFor(prefix + '/backdrop', output, destination.format);
+          encoder.copyTextureToTexture({ texture: destination }, { texture: copy }, output);
+          backdrop = viewOf(copy);
+          pass = begin('load');
+        }
         pass.setPipeline(pipeline);
-        const existing = uniform.binding;
+        const existing = !backdrop && uniform.binding;
         if (
           request.retainDraws &&
           !external &&
@@ -1089,12 +1103,13 @@ export async function createGpuPreviewSlot({
               { binding: 1, resource: sampler },
               { binding: 2, resource: pixels },
               ...(mask ? [{ binding: 3, resource: mask }] : []),
+              ...(backdrop ? [{ binding: 5, resource: backdrop }] : []),
               ...(clip ? [{ binding: 4, resource: clip }] : []),
             ],
           });
           // Imported video textures belong to this frame, including on a static camera hold.
           uniform.binding =
-            request.retainDraws && !external
+            request.retainDraws && !external && !backdrop
               ? { pipeline, pixels: pixels as GPUTextureView, mask, clip, group }
               : undefined;
           pass.setBindGroup(0, group);
@@ -1251,7 +1266,7 @@ export async function createGpuPreviewSlot({
           outputReservation = reserve(request.output.width * request.output.height * 8);
           surface.width = request.output.width;
           surface.height = request.output.height;
-          context.configure({ device, format, alphaMode: 'premultiplied' });
+          context.configure({ device, format, usage: 0x01 | 0x10, alphaMode: 'premultiplied' });
         }
         for (const [key, entry] of textures)
           if (!plan.retainedKeys.has(key)) dropTexture(key, entry);

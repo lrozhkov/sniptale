@@ -345,7 +345,7 @@ function usePreparationModeState(): ContentAppModeState {
   return {
     ...flags,
     ...controls,
-    ...useContentSurfaceState(),
+    ...useContentSurfaceState('viewer'),
   };
 }
 

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, ChevronUp, Clapperboard, Plus } from 'lucide-react';
+import { ArrowUpRight, ChevronUp, Plus } from 'lucide-react';
+import { IrisImageEditor, IrisVideoEditor } from '../../../ui/application-icons';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { browserTabs } from '@sniptale/platform/browser/tabs';
+import { openLibraryTab, useLibraryPage } from '../actions/library-page';
 import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
-import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import { listImageProjectsForEditing } from '../../../composition/persistence/image-workspaces/read';
 import { openVideoEditorPage } from '../../../platform/navigation/extension-pages';
 import { videoProjects, type ReviewChoice as ProjectChoice } from '../review-target';
@@ -72,6 +72,7 @@ function ProjectActions(props: {
     <>
       <div ref={triggerHost}>
         <ReviewActionPair
+          library={props.dataUi === 'gallery.libraryPage.enter'}
           primary
           pending={pending}
           openTab={
@@ -116,6 +117,7 @@ function ProjectActions(props: {
             const placement = reviewPlacementLabel(project);
             return (
               <ReviewActionPair
+                library={props.dataUi === 'gallery.libraryPage.enter'}
                 key={project.id}
                 name={project.name}
                 pending={pending}
@@ -150,6 +152,7 @@ function ProjectActions(props: {
           })}
           <div className="border-t border-[var(--sniptale-color-border-subtle)] pt-1">
             <ReviewActionPair
+              library={props.dataUi === 'gallery.libraryPage.enter'}
               name={translate(props.newLabel)}
               pending={pending}
               openTab={props.onOpenTab ? () => run(() => props.onOpenTab?.(), true) : undefined}
@@ -196,22 +199,29 @@ export function ImageEditorActions({
   request?: string | undefined;
   onRequested?: ((request: string) => void) | undefined;
 }) {
+  const library = useLibraryPage();
+  const launch = library?.launch ?? openLibraryTab;
+  const Icon = library ? IrisImageEditor : ArrowUpRight;
+  function open(assetId?: string, tab = false) {
+    return launch(
+      assetId
+        ? { kind: 'image', assetId }
+        : { kind: 'image', assetId: createSecureRandomUuid(), originalId: mediaId },
+      tab
+    );
+  }
   return (
     <ProjectActions
+      dataUi="gallery.libraryPage.enter"
       label="gallery.preview.openInEditor"
       newLabel="gallery.preview.newImageProject"
-      icon={<ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      icon={<Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
       request={request}
       onRequested={onRequested}
       load={() => listImageProjectsForEditing(mediaId)}
-      onOpenExisting={async (assetId) => {
-        await browserTabs.create({ url: buildEditorUrl({ assetId }) });
-      }}
-      onOpenNew={async () => {
-        await browserTabs.create({
-          url: buildEditorUrl({ assetId: createSecureRandomUuid(), originalId: mediaId }),
-        });
-      }}
+      onOpenExisting={(id) => open(id)}
+      onOpenNew={() => open()}
+      {...(library ? { onOpenTab: (id?: string) => open(id, true) } : {})}
     />
   );
 }
@@ -235,7 +245,7 @@ export function VideoReviewActions({
       label="gallery.videoReview.enter"
       newLabel="videoEditor.app.newProjectAction"
       dataUi="gallery.videoReview.enter"
-      icon={<Clapperboard className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      icon={<IrisVideoEditor className="h-4 w-4 shrink-0" aria-hidden="true" />}
       load={() => videoProjects(mediaId)}
       onOpenExisting={onOpen}
       onOpenNew={() => onOpen()}

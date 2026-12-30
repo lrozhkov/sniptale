@@ -36,6 +36,7 @@ afterEach(() => {
 async function draw(
   options: {
     commandsDisabled?: boolean;
+    historyAvailable?: boolean;
     appearanceActive?: boolean;
     contextControls?: ReactNode;
     feedback?: ReactNode;
@@ -78,8 +79,8 @@ async function draw(
           previewRef={previewRef}
           previewLabel={options.previewLabel}
           previewDisabled={options.previewDisabled ?? false}
-          canUndo={false}
-          canRedo={false}
+          canUndo={options.historyAvailable ?? false}
+          canRedo={options.historyAvailable ?? false}
           onUndo={vi.fn()}
           onRedo={vi.fn()}
           onChange={change}
@@ -97,6 +98,19 @@ function headerButton(name: string) {
     (entry) => entry.textContent?.trim() === name || entry.title === name
   );
 }
+
+it('exposes short history names and only the active keyboard bindings', async () => {
+  await draw({ historyAvailable: true });
+  const undo = headerButton('Undo')!;
+  const redo = headerButton('Redo')!;
+  expect(undo.getAttribute('aria-label')).toBe('Undo');
+  expect(redo.getAttribute('aria-label')).toBe('Redo');
+  expect(undo.getAttribute('aria-keyshortcuts')).toBe('Control+Z');
+  expect(redo.getAttribute('aria-keyshortcuts')).toBe('Control+Shift+Z');
+  await draw({ historyAvailable: true, disabled: true });
+  expect(headerButton('Undo')!.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(headerButton('Redo')!.hasAttribute('aria-keyshortcuts')).toBe(false);
+});
 
 it('keeps Appearance in the header and groups Export and shortcuts in both modes', async () => {
   const { appearance, preview, previewRef } = await draw({ showSnap: true });

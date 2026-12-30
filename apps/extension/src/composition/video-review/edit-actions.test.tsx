@@ -20,8 +20,9 @@ import {
   ReviewTimelineTools,
   ReviewFragmentAction,
   ReviewSpeedOptions,
-  ReviewRenderOptions,
+  ReviewFreezeDuration,
   ReviewInspectorActions,
+  trialDescription,
 } from './edit-actions';
 import { translate } from '../../platform/i18n';
 
@@ -193,7 +194,10 @@ it('sets speed creation defaults without a toolbar delete action', () => {
     host.querySelector<HTMLButtonElement>(`button[aria-label="${translate(key)}"]`)!;
   try {
     act(() => root.render(<ReviewTimelineTools {...props} />));
-    act(() => button('gallery.videoReview.pointerTool').click());
+    const pointer = button('gallery.videoReview.pointerTool');
+    expect(pointer.getAttribute('aria-keyshortcuts')).toBe('V');
+    expect(pointer.getAttribute('aria-label')).not.toContain('(V)');
+    act(() => pointer.click());
     expect(props.onPointer).toHaveBeenCalledOnce();
     act(() => button('gallery.videoReview.cutMode').click());
     expect(props.onToggle).toHaveBeenLastCalledWith('cut');
@@ -249,6 +253,18 @@ it('offers independent initial downloads and shows actionable processing failure
   try {
     act(() => root.render(<ReviewEditActions {...props} />));
     expect(download().disabled).toBe(false);
+    act(() =>
+      root.render(
+        <ReviewEditActions {...props} available advancedBlockers={['privacy-disabled']} />
+      )
+    );
+    expect(host.textContent).toContain(translate('gallery.videoReview.privacyDisabled'));
+    expect(download().disabled).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>(
+        `[aria-label="${translate('gallery.videoReview.exportVideo')}"]`
+      )?.disabled
+    ).toBe(true);
     act(() => root.render(<ReviewEditActions {...props} advancedBlockers={['watermark']} />));
     expect(host.textContent).toContain(translate('gallery.videoReview.watermark'));
     act(() => root.render(<ReviewEditActions {...props} advancedBlockers={['presentation']} />));
@@ -311,6 +327,15 @@ it('offers independent initial downloads and shows actionable processing failure
     expect(download().disabled).toBe(false);
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       translate('gallery.videoReview.actionAudioResource')
+    );
+    act(() =>
+      root.render(
+        <ReviewEditActions {...props} available hasEdits advancedBlockers={['font-unavailable']} />
+      )
+    );
+    expect(download().disabled).toBe(false);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      translate('fonts.unavailable')
     );
     act(() =>
       root.render(
@@ -443,122 +468,17 @@ it('keeps labelled inspector speed and audio choices editable and respects the b
   }
 });
 
-it('applies export frame rate and quality options without adding section dividers', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const host = document.createElement('div');
-  const root = createRoot(host);
-  const exporter: Parameters<typeof ReviewRenderOptions>[0]['exporter'] = {
-    hasBookends: false,
-    sourceVideoAvailable: false,
-    presentationDuration: null,
-    index: {
-      duration: 12,
-      boundaries: [0, 12],
-      container: 'mp4',
-      videoCodec: 'avc',
-      audioCodec: null,
-      rotation: 0,
-      processedVideoCodec: 'avc',
-    },
-    indexing: false,
-    timeEstimate: null,
-    checkingCodecs: false,
-    phase: 'idle',
-    previewActive: false,
-    progress: 0,
-    failed: false,
-    failureDetail: null,
-    blocked: [],
-    cameraConflicts: [],
-    result: null,
-    completion: null,
-    dismissCompletion: vi.fn(),
-    plan: () => ({ kind: 'ready', video: 'render', audio: 'copy', reasons: [] }),
-    renderSettings: { frameRate: 0, quality: 'HIGH' },
-    setRenderSettings: vi.fn(),
-    sizeEstimate: {
-      kind: 'ready',
-      estimate: { bytes: 1000000, lowerBytes: 750000, upperBytes: 1350000, sampledSeconds: 2 },
-    },
-    setSizeEstimateVisible: vi.fn(),
-    start: vi.fn(async () => {}),
-    retryAssetAvailability: vi.fn(),
-    downloadSelection: vi.fn(async () => {}),
-    renderSelectionPreview: vi.fn(async () => ({
-      file: new File(['preview'], 'preview.webm'),
-      receipt: {
-        videoPackets: 0,
-        audioPackets: 0,
-        resultDuration: 0,
-        audioRanges: [],
-        revision: 1,
-        mediaId: null,
-        filename: 'preview.webm',
-        createdAt: 1,
-      },
-    })),
-    cancel: vi.fn(),
-    download: vi.fn(async () => {}),
-  };
-  try {
-    await act(async () => root.render(<ReviewRenderOptions exporter={exporter} busy={false} />));
-    expect(exporter.setSizeEstimateVisible).toHaveBeenCalledWith(true);
-    expect(host.querySelector('[data-ui="video.exportSizeEstimate"]')?.textContent).toContain('≈');
-    const [, , , rate, quality] = host.querySelectorAll<HTMLButtonElement>(
-      '[aria-haspopup="listbox"]'
-    );
-    await act(async () => rate!.click());
-    await act(async () =>
-      document.querySelectorAll<HTMLButtonElement>('[role="option"]')[2]!.click()
-    );
-    expect(exporter.setRenderSettings).toHaveBeenLastCalledWith({
-      frameRate: 24,
-      quality: 'HIGH',
-      frameRateMode: 'constant',
-    });
-    await act(async () => rate!.click());
-    await act(async () =>
-      document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]!.click()
-    );
-    expect(exporter.setRenderSettings).toHaveBeenLastCalledWith({
-      frameRate: 60,
-      quality: 'HIGH',
-      frameRateMode: 'adaptive',
-    });
-    await act(async () => quality!.click());
-    await act(async () =>
-      document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]!.click()
-    );
-    expect(exporter.setRenderSettings).toHaveBeenLastCalledWith({
-      frameRate: 0,
-      quality: 'LOW',
-    });
-    const enhancement = host.querySelector<HTMLButtonElement>(
-      '[data-ui="video.exportDetailEnhancement"] button[aria-haspopup="listbox"]'
-    )!;
-    await act(async () => enhancement.click());
-    const sharpen = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
-      (option) =>
-        option.textContent === translate('videoEditor.exportDialog.detailEnhancementBicubic')
-    )!;
-    await act(async () => sharpen.click());
-    expect(exporter.setRenderSettings).toHaveBeenLastCalledWith({
-      frameRate: 0,
-      quality: 'HIGH',
-      detailEnhancement: 'bicubic-sharpen',
-    });
-    await act(async () => root.render(<ReviewRenderOptions exporter={exporter} busy />));
-    expect(rate!.disabled).toBe(true);
-    expect(enhancement.disabled).toBe(true);
-  } finally {
-    await act(async () => root.unmount());
-    vi.unstubAllGlobals();
-  }
+it('distinguishes target sizes one inspector step apart', () => {
+  const profile = { version: 1, preset: 'size', settings: { frameRate: 0 } } as const;
+  const first = { ...profile, targetBytes: 1024 ** 2 };
+  const second = { ...profile, targetBytes: Math.round(1.01 * 1024 ** 2) };
+  expect(trialDescription([first, second])).toBe('A → B · Target, MiB (1 → 1.01)');
 });
 
 it('plans and downloads the retained fragment inside the mounted export controls', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
+  document.body.append(host);
   const root = createRoot(host);
   const selection = { kind: 'range' as const, start: 2, end: 4 };
   const plan = vi.fn(() => ({
@@ -590,14 +510,17 @@ it('plans and downloads the retained fragment inside the mounted export controls
     plan,
     dismissCompletion: vi.fn(),
     downloadSelection,
+    exportMaterial: vi.fn(),
     cancel: vi.fn(),
     download: vi.fn(),
   } as unknown as Parameters<typeof ReviewInspectorActions>[0]['exporter'];
-  const render = () =>
+  const compare = vi.fn();
+  const render = (advanced = false) =>
     root.render(
       <ReviewInspectorActions
         exporter={exporter}
-        advanced={false}
+        onCompare={compare}
+        advanced={advanced}
         hasEdits
         busy={false}
         composerBusy={false}
@@ -610,6 +533,7 @@ it('plans and downloads the retained fragment inside the mounted export controls
   try {
     await act(async () => render());
     expect(plan).toHaveBeenCalledWith(selection);
+    expect(host.querySelector('[data-ui="common.renderServer"]')).toBeNull();
     const fragment = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) =>
         button.getAttribute('aria-label') === translate('gallery.videoReview.exportSelection')
@@ -624,8 +548,91 @@ it('plans and downloads the retained fragment inside the mounted export controls
     exporter.phase = 'exporting';
     await act(async () => render());
     expect(fragment.disabled).toBe(true);
+    const action = (name: 'pin' | 'unpin' | 'compare') =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${translate(`gallery.videoReview.renderProfile.${name}`)}"]`
+      );
+    expect(action('pin')).toBeNull();
+    exporter.phase = 'idle';
+    const pinned = { frameRate: 24, quality: 'MEDIUM', codec: 'vp8' } as const;
+    exporter.renderSettings = pinned;
+    exporter.profile = {
+      preset: 'balanced',
+      setPreset: vi.fn(),
+      modified: true,
+      reset: vi.fn(),
+      targetBytes: 100000,
+      setTargetBytes: vi.fn(),
+      library: undefined,
+      effective: exporter.renderSettings,
+      budgetTooSmall: false,
+    };
+    await act(async () => render(true));
+    action('pin')!.focus();
+    act(() => action('pin')!.click());
+    expect(document.activeElement).toBe(action('unpin'));
+    const switchMode = (mode: 'Audio' | 'Video') => {
+      const buttons = host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.exportMode"] button'
+      );
+      const label = translate(`gallery.videoReview.exportMode${mode}`);
+      const button = [...buttons].find((item) => item.textContent === label)!;
+      button.focus();
+      act(() => button.click());
+      expect(document.activeElement).toBe(button);
+    };
+    switchMode('Audio');
+    expect(action('compare')).toBeNull();
+    switchMode('Video');
+    expect(action('compare')!.disabled).toBe(true);
+    for (const [change, detail] of [
+      [{ format: 'webm' }, 'Format (Auto → WebM)'],
+      [{ codec: 'vp9' }, 'Codec (VP8 → VP9)'],
+      [{ quality: 'HIGH' }, 'Quality (Medium → High)'],
+      [{ resolution: '720P' }, 'Resolution (Scene size → 720p)'],
+      [{ detailEnhancement: 'bicubic-sharpen' }, 'Sharpness (Off → Sharpen)'],
+      [{ frameRate: 0 }, '24 fps → Source'],
+    ] as const) {
+      exporter.renderSettings = { ...pinned, ...change };
+      await act(async () => render(true));
+      const summary = host.querySelector('[data-ui="gallery.videoReview.compareSettings"] span');
+      expect(summary?.textContent).toBe(`A → B · ${detail}`);
+      expect(action('compare')!.disabled).toBe(false);
+    }
+    exporter.renderSettings = {
+      ...pinned,
+      resolution: 'SOURCE',
+      detailEnhancement: 'off',
+      frameRateMode: 'constant',
+    };
+    await act(async () => render(true));
+    expect(action('compare')!.disabled).toBe(true);
+    exporter.renderSettings = { frameRate: 30 };
+    await act(async () => render(true));
+    act(() => action('compare')!.click());
+    expect(compare).toHaveBeenCalledWith(selection, action('compare'), { start: 2, end: 4 }, [
+      {
+        version: 1,
+        preset: 'balanced',
+        settings: { frameRate: 24, quality: 'MEDIUM', codec: 'vp8' },
+      },
+      { version: 1, preset: 'balanced', settings: { frameRate: 30 } },
+    ]);
+    exporter.checkingCodecs = true;
+    await act(async () => render(true));
+    expect(action('compare')!.disabled).toBe(true);
+    expect(action('unpin')!.disabled).toBe(false);
+    exporter.checkingCodecs = false;
+    await act(async () => render(true));
+    action('unpin')!.focus();
+    act(() => action('unpin')!.click());
+    expect(document.activeElement).toBe(action('pin'));
+    expect(action('pin')!.disabled).toBe(false);
+    expect(downloadSelection).toHaveBeenCalledOnce();
+    expect(exporter.exportMaterial).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });
@@ -662,6 +669,60 @@ it('downloads a retained export after completion is dismissed without starting a
     expect(start).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps clip timing drafts isolated when switching inspector controls', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const exact = vi.fn(),
+    draft = vi.fn(),
+    hold = vi.fn();
+  const step = (direction: 'increase' | 'decrease') => {
+    const button = host.querySelector<HTMLButtonElement>(`[aria-label="Rate ${direction}"]`)!;
+    act(() => {
+      button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerup'));
+    });
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewSpeedOptions
+          rate={1}
+          layout="inspector"
+          audio="speed"
+          busy={false}
+          rateLabel="Rate"
+          onRate={vi.fn()}
+          onDraft={draft}
+          onExactRate={exact}
+          onAudio={vi.fn()}
+          onNormal={vi.fn()}
+        />
+      )
+    );
+    step('increase');
+    expect(exact.mock.calls[0]?.[0]).toBeGreaterThan(1);
+    expect(draft).toHaveBeenLastCalledWith(null);
+    step('decrease');
+    expect(exact.mock.calls[1]?.[0]).toBeLessThan(1);
+    await act(async () =>
+      root.render(<ReviewFreezeDuration duration={3} disabled={false} onChange={hold} />)
+    );
+    expect(host.querySelector('input')?.value).toBe('3');
+    await act(async () =>
+      root.render(<ReviewFreezeDuration duration={4} disabled={false} onChange={hold} />)
+    );
+    expect(host.querySelector('input')?.value).toBe('4');
+    expect(hold).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

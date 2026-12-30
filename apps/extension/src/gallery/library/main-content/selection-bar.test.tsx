@@ -253,10 +253,13 @@ it('uses current result count and prevents selecting empty or busy results', () 
   );
   expect(container?.textContent).toContain('gallery.app.facetResults: 3');
   expect(enabled?.textContent).toBe('gallery.app.selectAllResults');
+  expect(enabled?.getAttribute('aria-keyshortcuts')).toBe('Control+A');
+  expect(enabled?.title).toBe('');
   act(() => enabled?.click());
   expect(onSelectAll).toHaveBeenCalledOnce();
   const empty = render(0);
   expect(empty?.disabled).toBe(true);
+  expect(empty?.hasAttribute('aria-keyshortcuts')).toBe(false);
   act(() => empty?.click());
   const busy = render(3, true);
   expect(busy?.disabled).toBe(true);
@@ -308,6 +311,7 @@ it('disables all selection actions while storage is busy', () => {
   }
 
   expect(clearButton.disabled).toBe(true);
+  expect(clearButton.hasAttribute('aria-keyshortcuts')).toBe(false);
   expect(addTagsButton.matches(':disabled')).toBe(true);
   expect(zipButton.disabled).toBe(true);
   expect(backupButton.disabled).toBe(true);
@@ -329,4 +333,18 @@ it('disables all selection actions while storage is busy', () => {
   expect(props.onSelectionBackup).not.toHaveBeenCalled();
   expect(props.onDeleteMany).not.toHaveBeenCalled();
   expect(props.onApplySelectionTag).not.toHaveBeenCalled();
+});
+
+it('offers the exact original for a saved export while legacy metadata stays unavailable', () => {
+  const entry = createScenarioExportItem({ format: 'html' });
+  renderSelectionBar(createProps({ selectedItems: [entry] }));
+  expect(container?.textContent).toContain('gallery.folders.missing');
+  entry.exportEntry.html = { assetId: 'saved', mode: 'tour' };
+  const props = createProps({ selectedItems: [entry] });
+  renderSelectionBar(props);
+  const button = container?.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.preview.downloadOriginal"]'
+  );
+  act(() => button?.click());
+  expect(props.onSelectionZip).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
+import { useFloatingEscapeLayer } from '@sniptale/ui/floating-interactions/dismissal';
 import type { ScenarioRecorderSidebarStep } from './types';
 
 export function useScenarioRecorderSidebarTransientState(
@@ -22,19 +23,17 @@ export function useScenarioRecorderSidebarTransientState(
     if (pendingProjectSelection) setProjectMenuOpen(true);
   }, [pendingProjectSelection]);
 
+  const closeProjectMenu = () => {
+    setProjectMenuOpen(false);
+    sidebarRef.current
+      ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
+      ?.focus();
+  };
+  // The listbox registers on the same stack when it opens inside the private menu.
+  useFloatingEscapeLayer({ enabled: projectMenuOpen, onEscape: closeProjectMenu });
+
   useEffect(() => {
     if (!projectMenuOpen) return;
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      setProjectMenuOpen(false);
-      sidebarRef.current
-        ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
-        ?.focus();
-    };
     const handleOutsidePointer = (event: PointerEvent) => {
       const path = event.composedPath();
       const trigger = sidebarRef.current?.querySelector(
@@ -43,28 +42,17 @@ export function useScenarioRecorderSidebarTransientState(
       const picker = sidebarRef.current?.querySelector(
         '[data-ui="content.scenario.sidebar.project-picker"]'
       );
-      if (!path.includes(trigger as EventTarget) && !path.includes(picker as EventTarget)) {
-        setProjectMenuOpen(false);
-      }
+      if ((trigger && path.includes(trigger)) || (picker && path.includes(picker))) return;
+      setProjectMenuOpen(false);
     };
-
-    window.addEventListener('keydown', handleEscape, true);
     document.addEventListener('pointerdown', handleOutsidePointer, true);
-    return () => {
-      window.removeEventListener('keydown', handleEscape, true);
-      document.removeEventListener('pointerdown', handleOutsidePointer, true);
-    };
+    return () => document.removeEventListener('pointerdown', handleOutsidePointer, true);
   }, [projectMenuOpen, sidebarRef]);
 
   return {
     closeInspectedStep: () => setInspectedStep(null),
     closePreviewStep: () => setPreviewStep(null),
-    closeProjectMenu: () => {
-      setProjectMenuOpen(false);
-      sidebarRef.current
-        ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
-        ?.focus();
-    },
+    closeProjectMenu,
     deleteStepId,
     inspectedStep,
     openDeleteStep: (stepId: string) => {

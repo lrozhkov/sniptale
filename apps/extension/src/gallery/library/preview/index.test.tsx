@@ -531,7 +531,13 @@ it.each(['ready', 'changed focus', 'collapsed'])(
   }
 );
 
-it('resets video review mode when the unkeyed preview changes items', () => {
+it('resets video review mode when the unkeyed preview changes items', ({ onTestFinished }) => {
+  const icon = document.createElement('link');
+  icon.rel = 'icon';
+  icon.href = '/icons/library-16.png';
+  icon.dataset['galleryIcon'] = '16';
+  document.head.append(icon);
+  onTestFinished(() => icon.remove());
   const video = createMediaItem({
     id: 'video-a',
     filename: 'first.webm',
@@ -540,8 +546,10 @@ it('resets video review mode when the unkeyed preview changes items', () => {
   });
   render(createProps({ item: video, initialMode: 'edit' }));
   expect(container?.querySelector('[data-ui="preview.videoReview"]')?.textContent).toBe('video-a');
+  expect(icon.getAttribute('href')).toBe('/icons/video-editor-16.png');
 
   render(createProps({ item: { ...createProps().item, id: 'image-b' } }));
+  expect(icon.getAttribute('href')).toBe('/icons/library-16.png');
   expect(container?.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
   expect(container?.querySelector('[data-ui="preview.media"]')).not.toBeNull();
 
@@ -815,7 +823,8 @@ it('keeps reset in the rename slot for all editable names without moving inspect
     const onResetChanges = vi.fn();
     const props = createProps({ item, onResetChanges });
     render(props);
-    expect(button('renameItem')).toBeTruthy();
+    expect(button('renameItem')?.title).toBe('gallery.preview.renameItem');
+    expect(button('renameItem')?.getAttribute('aria-keyshortcuts')).toBe('F2');
     render({ ...props, hasChanges: true });
     expect(button('renameItem')).toBeNull();
     act(() => button('resetChanges')!.click());

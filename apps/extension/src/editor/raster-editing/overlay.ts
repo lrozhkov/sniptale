@@ -1,3 +1,7 @@
+import {
+  DEFAULT_COLOR_CANVAS_SELECTION,
+  DEFAULT_COLOR_CANVAS_HANDLE,
+} from '@sniptale/ui/default-colors/constants';
 import { util, type Canvas, type TMat2D } from 'fabric';
 import type { RasterTarget } from './adapters';
 import type { PixelBounds, RasterSourceGeometry, SourcePoint } from './contracts';
@@ -7,6 +11,7 @@ import { rasterCropHandles } from './crop';
 
 type Cursor = { point: SourcePoint; diameter: number };
 const SELECTION_DASH_LENGTH = 4;
+const OUTLINE_SHADOW = '#111';
 const SELECTION_DASH_TICK_MS = 100;
 function drawCursor(
   context: CanvasRenderingContext2D,
@@ -27,10 +32,10 @@ function drawCursor(
     );
     context.beginPath();
     context.arc(0, 0, cursor.diameter / 2, 0, Math.PI * 2);
-    context.strokeStyle = '#111';
+    context.strokeStyle = OUTLINE_SHADOW;
     context.lineWidth = 3 / scale;
     context.stroke();
-    context.strokeStyle = '#fff';
+    context.strokeStyle = DEFAULT_COLOR_CANVAS_HANDLE;
     context.lineWidth = 1 / scale;
     context.stroke();
   } finally {
@@ -77,10 +82,10 @@ function drawCrop(
   drawSourceEdge(context, matrix, { x: left, y: bottom }, { x: left, y: top });
   context.closePath();
   context.setLineDash([]);
-  context.strokeStyle = '#111';
+  context.strokeStyle = OUTLINE_SHADOW;
   context.lineWidth = 3;
   context.stroke();
-  context.strokeStyle = '#fff';
+  context.strokeStyle = DEFAULT_COLOR_CANVAS_HANDLE;
   context.lineWidth = 1;
   context.stroke();
   context.setLineDash([]);
@@ -94,8 +99,8 @@ function drawCrop(
     drawSourceEdge(context, matrix, { x: left, y }, { x: right, y });
   }
   context.stroke();
-  context.fillStyle = '#fff';
-  context.strokeStyle = '#2563eb';
+  context.fillStyle = DEFAULT_COLOR_CANVAS_HANDLE;
+  context.strokeStyle = DEFAULT_COLOR_CANVAS_SELECTION;
   for (const [, point] of rasterCropHandles(bounds)) {
     const x = matrix[0] * point.x + matrix[2] * point.y + matrix[4];
     const y = matrix[1] * point.x + matrix[3] * point.y + matrix[5];
@@ -156,11 +161,11 @@ function selectionOutline(geometry: RasterSourceGeometry, mask: Uint8Array): Sel
 }
 function strokeBoundary(context: CanvasRenderingContext2D, offset = 0) {
   context.setLineDash([]);
-  context.strokeStyle = '#111';
+  context.strokeStyle = OUTLINE_SHADOW;
   context.stroke();
   context.setLineDash([SELECTION_DASH_LENGTH, SELECTION_DASH_LENGTH]);
   context.lineDashOffset = offset;
-  context.strokeStyle = '#fff';
+  context.strokeStyle = DEFAULT_COLOR_CANVAS_HANDLE;
   context.stroke();
 }
 function drawPoints(
@@ -274,7 +279,7 @@ export function createRasterOverlay(
     canvas.clearContext(context);
     context.save();
     try {
-      context.strokeStyle = '#fff';
+      context.strokeStyle = DEFAULT_COLOR_CANVAS_HANDLE;
       context.lineWidth = 1;
       context.setLineDash([4, 4]);
       if (cursor) drawCursor(context, matrix, canvas.viewportTransform, cursor);

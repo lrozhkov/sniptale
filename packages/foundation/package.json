@@ -1,6 +1,6 @@
 {
   "name": "@sniptale/foundation",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "author": "Lev Rozhkov",
@@ -23,7 +23,7 @@
     "./history/retention": "./src/history/retention.ts"
   },
   "devDependencies": {
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "scripts": {
     "test": "vitest run --root ../.. packages/foundation/src",

@@ -103,6 +103,7 @@ it('does not replay accumulated layout drift when the first pointer drag begins'
   const animate = vi.fn();
   HTMLElement.prototype.animate = animate;
   const container = document.createElement('div');
+  document.body.append(container);
   const root = createRoot(container);
   const draggableItems = [first, second].map((item) => ({
     ...item,
@@ -121,11 +122,14 @@ it('does not replay accumulated layout drift when the first pointer drag begins'
   );
   phase = 1;
   const handle = container.querySelector<HTMLElement>('[aria-label="Изменить позицию"]');
-  act(() => dispatchPointer(handle!, 'pointerdown'));
-  act(() => dispatchPointer(window, 'pointermove'));
-
-  expect(animate).not.toHaveBeenCalled();
-  act(() => root.unmount());
+  try {
+    act(() => dispatchPointer(handle!, 'pointerdown'));
+    act(() => dispatchPointer(window, 'pointermove'));
+    expect(animate).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
 });
 
 it('keeps rapid reversals bounded and cancels only owned animations on teardown', () => {

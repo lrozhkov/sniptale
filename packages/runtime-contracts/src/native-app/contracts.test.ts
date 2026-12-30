@@ -1,4 +1,5 @@
-import { expectTypeOf, it } from 'vitest';
+import { expect, expectTypeOf, it } from 'vitest';
+import { NATIVE_RECORDING_SETS_V1 } from './platform-types';
 
 import type {
   AppControllerLeaseMessage,
@@ -34,4 +35,29 @@ it('keeps native platform, settings, and status restrictions explicit', () => {
   expectTypeOf<NativeTrayActionKind>().not.toEqualTypeOf<'unknown'>();
   expectTypeOf<NativeRecordingStatus['status']>().not.toEqualTypeOf<'stopped'>();
   expectTypeOf<NativeAppError>().toMatchTypeOf<{ recoverable: boolean }>();
+});
+
+it('keeps recording sets optional and bounds the complete delivery', () => {
+  expectTypeOf<AppHelloMessage['capabilities']['recordingSets']>().toEqualTypeOf<
+    typeof NATIVE_RECORDING_SETS_V1 | undefined
+  >();
+  expectTypeOf<'recording-set-v1'>().toMatchTypeOf<
+    import('./handshake-message-types').ExtensionHelloMessage['capabilities'][number]
+  >();
+  expect(NATIVE_RECORDING_SETS_V1).toEqual({
+    version: 1,
+    maxMembers: 4,
+    maxSegmentsPerStream: 256,
+    maxSessionUs: 43_200_000_000,
+    maxTotalBytes: 8_589_934_592,
+  });
+});
+
+it('keeps render negotiation optional on the v2 capture handshake', () => {
+  expectTypeOf<AppHelloMessage['capabilities']['renderJobs']>().toEqualTypeOf<
+    import('../video/render-jobs').RenderOffer | undefined
+  >();
+  expectTypeOf<'render-jobs-v1'>().toMatchTypeOf<
+    import('./handshake-message-types').ExtensionHelloMessage['capabilities'][number]
+  >();
 });

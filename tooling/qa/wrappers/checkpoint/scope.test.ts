@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
 
+import { PRODUCT_SOURCE_ROOTS } from '../../analysis/repository/src-production-targets.mjs';
+
 import {
   createTempRoot,
   importFresh,
@@ -7,6 +9,7 @@ import {
   runGit,
   withCwd,
   writeFile,
+  writeJson,
 } from '../../test-support/test-helpers';
 
 async function seedFreshAdvisoryState() {
@@ -172,13 +175,116 @@ it('expands focused i18n coverage when i18n contracts change', async () => {
   );
 });
 
-it('runs dependency-graph triggers only for topology-level files', async () => {
-  const module = await import('../checkpoint.mjs');
+it('selects the dependency graph for nested modules and module resolution inputs', async () => {
+  const { shouldRunDependencyGraph } = await import('../checkpoint.mjs');
 
-  expect(module.shouldRunDependencyGraph(['apps/extension/vite.config.ts'])).toBe(true);
+  for (const file of [
+    'apps/extension/src/content/overlay/toolbar/view.tsx',
+    'apps/extension/src/features/video/review/visual-anchor.ts',
+    'apps/extension/src/composition/video-review/sequence-clip.tsx',
+    'apps/extension/src/editor/controller/input/window-events.test.ts',
+    'apps/extension/src/index.mjs',
+    'apps/extension/src/editor/worker.cts',
+    'apps/extension/src/editor/types.d.ts',
+    'apps/extension/src/editor/nested/package.json',
+    'apps/extension/vite.config.ts',
+    'apps/extension/package.json',
+    'packages/foundation/package.json',
+    'packages/platform/tsconfig.json',
+    'packages/ui/src/component.tsx',
+    'tsconfig.node.json',
+    'package-lock.json',
+  ]) {
+    expect(shouldRunDependencyGraph([file]), file).toBe(true);
+  }
+});
+
+it('keeps unrelated content and extension styles outside the module graph', async () => {
+  const { shouldRunDependencyGraph } = await import('../checkpoint.mjs');
+
   expect(
-    module.shouldRunDependencyGraph(['apps/extension/src/content/overlay/toolbar/view.tsx'])
+    shouldRunDependencyGraph([
+      'README.md',
+      'apps/extension/src/editor/nested/toolbar.css',
+      'apps/extension/src/editor/nested/toolbar.tsx.md',
+      'tasks/example/tsconfig.json',
+    ])
   ).toBe(false);
+});
+
+async function runFixtureGraph(target: string, sources: Record<string, string>) {
+  const { collectFocusedGraphLane } =
+    await import('../../composition/checkpoint/focused/execution.mjs');
+  const root = createTempRoot('focused-graph-');
+  const src = 'apps/extension/src';
+  writeJson(root, 'package.json', { name: 'focused-graph', type: 'module' });
+  writeJson(root, 'tsconfig.json', {
+    compilerOptions: {
+      module: 'ESNext',
+      moduleResolution: 'bundler',
+      paths: { '@editor/*': ['./apps/extension/src/editor/*'] },
+    },
+    include: PRODUCT_SOURCE_ROOTS,
+  });
+  for (const dir of PRODUCT_SOURCE_ROOTS) writeFile(root, `${dir}/empty.ts`, 'export {};');
+  for (const [file, contents] of Object.entries(sources)) {
+    writeFile(root, `${src}/${file}`, contents);
+  }
+  const targetFiles = [`${src}/${target}`];
+  const existingTargetFiles = Object.hasOwn(sources, target) ? targetFiles : [];
+  const { dependencySteps } = await withCwd(root, () =>
+    collectFocusedGraphLane(
+      { targetFiles, existingTargetFiles },
+      { deadExportsRunner: () => ({ skipped: true }) }
+    )
+  );
+  return dependencySteps;
+}
+
+it('reports a cycle through a nested dynamic import, re-export and type-only return', async () => {
+  const steps = await runFixtureGraph('editor/nested/view.tsx', {
+    'editor/nested/view.tsx':
+      "export type View = string; export const load = () => import('../index');",
+    'editor/index.ts': "export { draw } from './draw';",
+    'editor/draw.ts':
+      "import type { View } from './nested/view'; export const draw = (v: View) => v;",
+  });
+
+  expect(steps).toMatchObject([
+    { label: 'Dependency boundaries', status: 'ok' },
+    { label: 'Cycles', status: 'failed', failures: [expect.stringContaining('nested/view.tsx')] },
+  ]);
+});
+
+it('reports a broken incoming import when the only changed module was deleted', async () => {
+  const steps = await runFixtureGraph('editor/nested/deleted.ts', {
+    'editor/unchanged.ts': "export { draw } from './nested/deleted';",
+  });
+
+  expect(steps).toMatchObject([
+    {
+      label: 'Dependency boundaries',
+      status: 'failed',
+      stdout: expect.stringContaining('not-to-unresolvable'),
+    },
+    { label: 'Cycles', status: 'ok' },
+  ]);
+});
+
+it('rejects an incoming type re-export across runtime boundaries through an alias', async () => {
+  const steps = await runFixtureGraph('editor/nested/shape.ts', {
+    'editor/nested/shape.ts': 'export type Shape = string;',
+    'popup/unchanged.ts': "export type { Shape } from '@editor/nested/shape';",
+  });
+
+  expect(steps).toMatchObject([
+    {
+      label: 'Dependency boundaries',
+      status: 'failed',
+      stdout: expect.stringContaining('runtime-isolation-popup'),
+    },
+    { label: 'Cycles', status: 'ok' },
+  ]);
 });
 
 it('runs focused typecheck for TypeScript-bearing changes outside topology triggers too', async () => {

@@ -1,4 +1,3 @@
-import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { ToggleField, SelectField } from '../../ui/compact-inspector-controls';
@@ -25,7 +24,7 @@ type SubtitlesProps = {
 function useReviewSubtitleFile(props: SubtitlesProps) {
   const segments = useContext(ReviewIntervalMap);
   const [format, setFormat] = useState<'srt' | 'vtt'>('vtt');
-  const [language, setLanguage] = useState<string | null>(null);
+  const [chosenLanguage, setLanguage] = useState<string | null>(null);
   const [onlyShown, setOnlyShown] = useState(false);
   const [normalizeOverlaps, setNormalizeOverlaps] = useState(false);
   const [download, setDownload] = useState<'idle' | 'started' | 'complete' | 'failed'>('idle');
@@ -39,7 +38,16 @@ function useReviewSubtitleFile(props: SubtitlesProps) {
   const ids = props.wholeDocument
     ? props.document.fragments.map((fragment) => fragment.id)
     : props.ids;
-  const languages = [...new Set(props.document.fragments.map((entry) => entry.language ?? ''))];
+  const selectedIds = new Set(ids);
+  const languages = [
+    ...new Set(
+      props.document.fragments
+        .filter((entry) => selectedIds.has(entry.id))
+        .map((entry) => entry.language ?? '')
+    ),
+  ];
+  const language =
+    chosenLanguage !== null && languages.includes(chosenLanguage) ? chosenLanguage : null;
   const result = useMemo(() => {
     if (!segments || props.mainOffset === null) return null;
     return exportReviewSubtitles({
@@ -109,6 +117,16 @@ function useReviewSubtitleFile(props: SubtitlesProps) {
 export function ReviewTextSubtitlesForm(props: SubtitlesProps) {
   const file = useReviewSubtitleFile(props);
   const { ids, result, download } = file;
+  const scope = translate(
+    props.wholeDocument
+      ? 'gallery.videoReview.textRewriteAllScope'
+      : 'gallery.videoReview.textRewriteSelectedScope'
+  ).replace('{count}', String(ids.length));
+  const format = translate(
+    file.format === 'vtt'
+      ? 'gallery.videoReview.subtitlesWebVtt'
+      : 'gallery.videoReview.subtitlesSrt'
+  );
   return (
     <ReviewTextInspectorForm
       dataUi="gallery.videoReview.textSubtitles"
@@ -121,22 +139,8 @@ export function ReviewTextSubtitlesForm(props: SubtitlesProps) {
           <ReviewDetails
             initiallyOpen
             preferenceId="text-subtitles-settings"
-            label={translate('gallery.videoReview.subtitlesFileTitle')}
+            label={`${scope} · ${format}`}
           >
-            {props.wholeDocument || ids.length > 1 ? (
-              <InspectorParameterRow
-                stacked
-                label={translate('gallery.videoReview.subtitlesScope')}
-              >
-                <span className="tabular-nums">
-                  {translate(
-                    props.wholeDocument
-                      ? 'gallery.videoReview.textRewriteAllScope'
-                      : 'gallery.videoReview.textRewriteSelectedScope'
-                  ).replace('{count}', String(ids.length))}
-                </span>
-              </InspectorParameterRow>
-            ) : null}
             <fieldset
               disabled={props.disabled || download === 'started'}
               className="sniptale-parameter-stack min-w-0"

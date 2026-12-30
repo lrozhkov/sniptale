@@ -347,3 +347,14 @@ it('reads ruler geometry before focus can invalidate layout', () => {
   expect(order.slice(0, 2)).toEqual(['measure', 'focus']);
   expect(options.onSeek).toHaveBeenCalledWith(5, false);
 });
+
+it('delegates plain arrows to the editor while Shift extends the ruler range locally', () => {
+  const onFrameStep = vi.fn();
+  const { ruler, options } = mount({ onFrameStep });
+  key(ruler, 'keydown', 'ArrowRight');
+  key(ruler, 'keydown', 'ArrowLeft', true);
+  expect(onFrameStep).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ key: 'ArrowRight' })
+  );
+  expect(options.onSeek).not.toHaveBeenCalled();
+});

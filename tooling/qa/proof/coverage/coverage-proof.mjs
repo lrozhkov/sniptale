@@ -97,7 +97,12 @@ export function createCoverageProofInputs({ cwd = process.cwd(), pool = 'threads
     dependency: fingerprint(cwd, new Set(['package.json', 'package-lock.json'])),
     image: containerDigest,
   };
-  return { ...inputs, inputDigest: sha256(stableStringify(inputs)), policy };
+  return {
+    ...inputs,
+    inputDigest: sha256(stableStringify(inputs)),
+    policy,
+    testFiles: unitInputs.testFiles,
+  };
 }
 
 function reportDigests(root, policy) {

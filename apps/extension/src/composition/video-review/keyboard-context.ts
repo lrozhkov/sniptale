@@ -1,3 +1,4 @@
+import type { ClipSelection } from '../../features/video/review/montage/clipboard';
 import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
 import { formatHotkey } from '../../features/keyboard-shortcuts/hotkey-format';
 
@@ -280,8 +281,9 @@ export function focusReviewRegion(target: HTMLElement, backwards: boolean): bool
   if (!next) return false;
   const focusable = 'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]';
   const visibleControl = (root: ParentNode, selector: string): HTMLElement | null =>
-    Array.from(root.querySelectorAll<HTMLElement>(selector)).find((el) => !el.closest(hidden)) ??
-    null;
+    Array.from(root.querySelectorAll<HTMLElement>(selector)).find(
+      (el) => !el.closest(hidden) && el.checkVisibility?.() !== false
+    ) ?? null;
   const pointDrawer = visibleControl(next, pointDrawerSelector);
   const control =
     visibleControl(next, `${presetDrawerSelector} input[type="search"]`) ??
@@ -297,3 +299,15 @@ export function focusReviewRegion(target: HTMLElement, backwards: boolean): bool
   destination.focus();
   return true;
 }
+
+export type ClipboardActions = {
+  canCopy: boolean;
+  canPaste: boolean;
+  copy(selection?: ClipSelection): void;
+  paste(destination?: { time: number; trackId?: string | undefined }): void;
+  menu(destination: { time: number; trackId?: string | undefined }, x: number, y: number): void;
+};
+export const clipboardActions = new WeakMap<
+  import('./command-context').ReviewCommandPort,
+  ClipboardActions
+>();

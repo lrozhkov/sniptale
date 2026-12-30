@@ -1,6 +1,7 @@
 import { Waves, Palette, Clock3, Move, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { translate } from '../../platform/i18n';
+import { reviewActionColumns } from './action-audio-section';
 import { PointerFeedbackFields } from '../../ui/pointer-feedback/fields';
 import type { ReviewClickStyle } from '../../features/video/review/advanced/click-animation';
 import { ReviewDetails, ReviewButton, reviewTextButtonClassName } from './controls';
@@ -14,7 +15,7 @@ import {
 export function ReviewClickFields(props: Parameters<typeof reviewClickSections>[0]) {
   return (
     <div className="min-w-0" data-ui="gallery.videoReview.clickFields">
-      <ReviewInspectorSections sections={reviewClickSections(props)} />
+      <ReviewInspectorSections {...reviewActionColumns(reviewClickSections(props))} />
     </div>
   );
 }

@@ -143,6 +143,8 @@ it('selects the same range from the ruler as from the lane, without a separate s
 });
 it('resizes edges by frame with keyboard and ignores all gestures while unavailable', () => {
   const end = host.querySelector('[data-source-edge="end"]')!;
+  expect(end.getAttribute('aria-keyshortcuts')).toBe('ArrowLeft ArrowRight Home End');
+  expect(end.getAttribute('aria-label')).not.toContain('(O)');
   act(() => end.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
   expect(range().end).toBeCloseTo(3 - 1 / 30);
   commit.mockClear();

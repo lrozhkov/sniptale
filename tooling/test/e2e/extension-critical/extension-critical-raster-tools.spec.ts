@@ -100,7 +100,7 @@ test('Ctrl+A selects raster pixels with the cursor and selects text in a raster 
 }) => {
   await openRasterFixture(page, hostOrigin, { width: 1280, height: 560 }, { locale: 'ru' });
   await rasterControl(page, 'cursor').click();
-  const recent = page.locator('[data-ui="editor.recent-images.trigger"]');
+  const recent = page.locator('[data-ui="editor.floating.document-bar.menu-button"]');
   await recent.click();
   await expect(recent).toHaveAttribute('aria-expanded', 'true');
   await recent.focus();
@@ -466,10 +466,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect.poll(() => rasterHistory(page)).toBe(before + 2);
     expect((await rasterDocument(page)).canvasJson).toContain('"flipX":false');
     await rasterControl(page, 'adjustments').click();
-    const brightness = page.getByRole('slider', { name: 'Brightness', exact: true });
+    const brightness = page.getByRole('slider', { name: 'Brightness range', exact: true });
     await expect(brightness).toHaveValue('0');
-    await page.getByRole('button', { name: 'Brightness', exact: true }).click();
-    const amount = page.getByRole('spinbutton', { name: 'Brightness', exact: true });
+    const amount = page.getByRole('textbox', { name: 'Brightness', exact: true });
+    await amount.click();
+    await expect(amount).toBeFocused();
     await amount.fill('0.2');
     await amount.press('Enter');
     await expect
@@ -603,21 +604,78 @@ test('raster inline numbers and adjacent selection actions remain usable at desk
   }
 });
 
+// NativeHints and the document focus owner are mounted by the extension entry point.
+async function checkNativeRasterHint(page: Page, extensionId: string, png: string) {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.goto(`chrome-extension://${extensionId}/apps/extension/src/editor/index.html`);
+  await expect(page.locator('[data-ui="editor.start"]')).toBeVisible();
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: 'Raster.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png.split(',')[1]!, 'base64'),
+    });
+  const title = page.locator('[data-ui="editor.floating.document-bar.title"]');
+  await expect(title).toContainText('Raster');
+  await page.evaluate(() => document.fonts.ready);
+  await page
+    .locator('[data-ui="editor.layers.list-viewport"]')
+    .getByRole('button', { name: 'Raster.png', exact: true })
+    .click();
+  const entry = rasterControl(page, 'enter');
+  const label = (await entry.innerText()).trim();
+  expect(label).toMatch(/^(Edit|Редактировать)$/);
+  const hint = page.getByRole('tooltip');
+  await entry.hover();
+  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await expect(hint).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await entry.evaluate((button) => (button.style.maxInlineSize = '40px'));
+  await expect
+    .poll(() =>
+      entry.locator('span.truncate').evaluate((text) => text.scrollWidth > text.clientWidth)
+    )
+    .toBe(true);
+  await entry.focus();
+  await entry.hover();
+  await expect(hint).toBeVisible();
+  await expect(hint).toHaveText(label);
+  await entry.evaluate((button) => button.style.removeProperty('max-inline-size'));
+  await expect(hint).toHaveCount(0);
+  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await entry.click();
+  await rasterControl(page, 'brush').click();
+  const decrease = label === 'Edit' ? 'Brush size decrease' : 'Размер кисти уменьшить';
+  const minus = rasterControl(page, 'brushSize').getByRole('button', {
+    name: decrease,
+    exact: true,
+  });
+  await minus.hover();
+  await expect(hint).toHaveText(decrease);
+  await expect(hint).toBeVisible();
+  await expect(minus).not.toHaveAttribute('title', /\S/);
+}
+
 test('raster properties share control geometry and show hints on demand', async ({
   page,
+  context,
+  extensionId,
   hostOrigin,
 }, info) => {
   await openRasterFixture(page, hostOrigin, { width: 1920, height: 900 }, { locale: 'ru' });
   await rasterControl(page, 'exit').click();
   await page.getByRole('button', { name: 'Основное изображение', exact: true }).click();
   const entry = rasterControl(page, 'enter');
-  await entry.hover();
-  await expect(entry).not.toHaveAttribute('title', /\S/);
-  await entry.evaluate((button) => (button.style.maxInlineSize = '40px'));
-  await entry.focus();
-  await expect(entry).toHaveAttribute('title', 'Редактировать');
-  await entry.evaluate((button) => button.style.removeProperty('max-inline-size'));
-  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await expect(entry).toHaveAttribute('data-popup-hint', 'Редактировать');
+  const native = await context.newPage();
+  try {
+    await checkNativeRasterHint(native, extensionId, (await rasterDocument(page)).sourceImageData);
+  } finally {
+    await native.close();
+  }
+  await page.bringToFront();
   await enterRasterEditing(page);
 
   for (const [tool, options] of Object.entries({
@@ -672,7 +730,7 @@ test('raster properties share control geometry and show hints on demand', async 
   expect(left.y + left.height / 2).toBeCloseTo(number.y + number.height / 2, 0);
   expect(right.y + right.height / 2).toBeCloseTo(number.y + number.height / 2, 0);
   await minus.hover();
-  await expect(minus).toHaveAttribute('title', 'Размер кисти уменьшить');
+  await expect(minus).toHaveAccessibleName('Размер кисти уменьшить');
   await minus.click();
   await expect.poll(() => rasterSnapshot(page)).toMatchObject({ settings: { brushSize: 511 } });
   await value.press('ArrowUp');
@@ -824,5 +882,112 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       }
     }
     expect(await rasterHistory(page)).toBe(initial);
+  });
+}
+
+for (const corrected of [false, true]) {
+  test(`image layer mask stays on transient tools and copied pixels with correction ${corrected}`, async ({
+    page,
+    hostOrigin,
+  }) => {
+    await openRasterFixture(page, hostOrigin, { width: 1366, height: 768 });
+    await page.evaluate(async (corrected) => {
+      const h = window.__sniptaleEditorHarness!;
+      const doc = h.exportDocument();
+      const canvas: { objects: Record<string, unknown>[] } = JSON.parse(doc.canvasJson);
+      const source = canvas.objects.find((object) => object['sniptaleType'] === 'source-image')!;
+      source['sniptaleLayerMask'] = {
+        kind: 'vector',
+        version: 1,
+        enabled: true,
+        linked: true,
+        inverted: false,
+        feather: 6,
+        shape: {
+          id: 'half',
+          name: 'Half',
+          kind: 'rectangle',
+          width: 160,
+          height: 180,
+          skewX: 0,
+          matrix: [1, 0, 0, 1, 80, 90],
+          style: { stroke: '#000', fill: null, opacity: 1, strokeWidth: 1, shadow: null },
+        },
+      };
+      if (corrected) source['sniptaleEffects'] = [{ id: 'brightness', enabled: true, amount: 0.2 }];
+      await h.loadDocument({ ...doc, version: 6, canvasJson: JSON.stringify(canvas) });
+      h.clearSelection();
+      h.setZoomLevel(1);
+    }, corrected);
+    const title = page.getByRole('button', {
+      name: translate('editor.runtime.sourceImage', 'en'),
+      exact: true,
+    });
+    await title.click();
+    await enterRasterEditing(page);
+    const initial = await rasterHistory(page);
+    const canvas = page.locator('[data-ui="editor.canvas.layer"] canvas.lower-canvas');
+    const nativePixel = async (x: number) =>
+      canvas.evaluate(
+        (surface, point) => {
+          if (!(surface instanceof HTMLCanvasElement)) throw new Error('Missing canvas');
+          const rect = surface.getBoundingClientRect();
+          return [
+            ...surface
+              .getContext('2d')!
+              .getImageData(
+                Math.floor(((point.x - rect.left) * surface.width) / rect.width),
+                Math.floor(((point.y - rect.top) * surface.height) / rect.height),
+                1,
+                1
+              ).data,
+          ];
+        },
+        await sourceClientPoint(page, x, 85)
+      );
+    const inside = await nativePixel(90);
+    const hidden = await nativePixel(240);
+    expect(hidden).not.toEqual([244, 197, 66, 255]);
+    for (const tool of ['brush', 'erase']) {
+      await rasterControl(page, tool).click();
+      const start = await sourceClientPoint(page, 75, 85);
+      const end = await sourceClientPoint(page, 253, 85);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(end.x, end.y, { steps: 2 });
+      await expect.poll(() => nativePixel(90)).not.toEqual(inside);
+      expect(await nativePixel(240)).toEqual(hidden);
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect.poll(() => nativePixel(90)).toEqual(inside);
+      expect(await nativePixel(240)).toEqual(hidden);
+      expect(await rasterHistory(page)).toBe(initial);
+    }
+    await rasterControl(page, 'crop').click();
+    await rasterDrag(page, [24, 20], [276, 145], 1);
+    await expect.poll(() => rasterSnapshot(page)).toMatchObject({ cropPending: true });
+    expect(await nativePixel(240)).toEqual(hidden);
+    await page.keyboard.press('Escape');
+    await rasterControl(page, 'select').click();
+    await rasterDrag(page, [50, 35], [280, 135], 1);
+    await (await rasterParameter(page, 'copySelected')).click();
+    await expect
+      .poll(() => rasterSnapshot(page))
+      .toMatchObject({ targetKind: 'image', editing: false });
+    expect(await rasterSourcePixel(page, 40, 50)).toEqual(inside);
+    expect(await rasterSourcePixel(page, 190, 50)).toEqual([0, 0, 0, 0]);
+    const edge = await rasterSourcePixel(page, 110, 50);
+    expect(edge?.[3]).toBeGreaterThan(0);
+    expect(edge?.[3]).toBeLessThan(255);
+    const scene: { objects: Record<string, unknown>[] } = JSON.parse(
+      (await rasterDocument(page)).canvasJson
+    );
+    const copy = scene.objects.find((item) => item['sniptaleType'] === 'image');
+    expect(copy).toBeDefined();
+    expect(copy).not.toHaveProperty('sniptaleLayerMask');
+    expect(copy?.['globalCompositeOperation'] ?? 'source-over').toBe('source-over');
+    expect(scene.objects.find((item) => item['sniptaleType'] === 'source-image')).toHaveProperty(
+      'sniptaleLayerMask'
+    );
   });
 }

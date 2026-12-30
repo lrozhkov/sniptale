@@ -53,6 +53,7 @@ const SECONDARY_ACTION_TONE_CLASS_NAME = [
 const SEGMENTED_IDLE_TONE_CLASS_NAME = [
   'bg-transparent',
   'text-[var(--sniptale-color-text-primary)]',
+  'enabled:hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_66%,transparent)]',
   'hover:text-[var(--sniptale-color-text-primary-strong)]',
   'focus-visible:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_66%,transparent)]',
   'active:translate-y-px',

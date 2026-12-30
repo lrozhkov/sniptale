@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { test as extensionTest } from '../support/extension-fixture';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
-import {
-  addReviewFocus,
-  seedReviewVideo,
-  seedReviewWebcamBundle,
-} from '../support/quick-editor-media-fixture';
+import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 for (const variant of [
@@ -17,7 +14,7 @@ for (const variant of [
 ]) {
   test(
     [
-      'quick editor dismisses and repeats cut feedback in ',
+      'quick editor repeats and expires cut guidance in ',
       String(variant.locale),
       '/',
       String(variant.theme),
@@ -56,67 +53,26 @@ for (const variant of [
           })
         ).toBeVisible();
         await button('gallery.videoReview.advancedEditing').click();
-        await button('gallery.videoReview.cutMode').click();
-        const lane = dialog.locator('[data-ui="gallery.videoReview.sourceLane"]');
-        const box = (await lane.boundingBox())!;
-        await page.mouse.move(box.x + box.width / 6, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2, { steps: 8 });
-        await page.mouse.up();
-        await dialog.locator('[data-ui="gallery.videoReview.timePlane"]').press('v');
         const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
         const rulerBox = (await ruler.boundingBox())!;
         await ruler.click({ position: { x: rulerBox.width / 2, y: rulerBox.height / 2 } });
-        await expect
-          .poll(() =>
-            dialog
-              .locator('video')
-              .first()
-              .evaluate((video: HTMLVideoElement) => video.currentTime)
-          )
-          .toBeGreaterThan(4);
-        await dialog
-          .locator('[data-review-header-track="originalAudio"] [data-review-track-select]')
-          .click();
-        const audioTool = button('gallery.videoReview.originalAudioRange');
-        const trigger = async () => {
-          if ((await audioTool.getAttribute('aria-pressed')) !== 'true') await audioTool.click();
-          const original = dialog.locator('[data-original-audio-lane]');
-          await original.scrollIntoViewIfNeeded();
-          await dialog
-            .locator('[data-ui="gallery.videoReview.timelineViewport"]')
-            .evaluate((viewport) => {
-              const lane = viewport.querySelector('[data-original-audio-lane]')!;
-              const ruler = viewport.querySelector('[data-ui="gallery.videoReview.rulerRow"]')!;
-              viewport.scrollTop +=
-                lane.getBoundingClientRect().top - ruler.getBoundingClientRect().bottom - 4;
-            });
-          await expect
-            .poll(() =>
-              original.evaluate((node) => {
-                const box = node.getBoundingClientRect();
-                return node.contains(
-                  document.elementFromPoint(box.x + box.width * 0.18, box.y + box.height / 2)
-                );
-              })
-            )
-            .toBe(true);
-          const area = (await original.boundingBox())!;
-          await page.mouse.move(area.x + area.width * 0.18, area.y + area.height / 2);
-          await page.mouse.down();
-          await page.mouse.move(area.x + area.width * 0.28, area.y + area.height / 2, { steps: 5 });
-          await page.mouse.up();
-        };
+        const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const trigger = () => plane.press('c');
+        const frame = dialog.locator('[data-ui="gallery.videoReview.previewFrame"]');
+        const toolbar = dialog.locator('.review-timeline-toolbar');
+        const geometry = async () => [await frame.boundingBox(), await toolbar.boundingBox()];
+        const before = await geometry();
         await trigger();
         const feedback = dialog.locator('[data-ui="gallery.videoReview.feedback"]');
         const dismiss = button('gallery.videoReview.dismissFeedback');
-        await feedback.scrollIntoViewIfNeeded();
-        await expect(feedback).toHaveAttribute('role', 'alert');
+        await expect(feedback.locator('.sniptale-toast-info[role="status"]')).toBeVisible();
+        await expect(feedback.locator('button')).toHaveCount(0);
         await expect(feedback).toContainText(
-          translate('gallery.videoReview.originalAudioCut', variant.locale)
+          translate('gallery.videoReview.sequenceSelectInterval', variant.locale)
         );
         await expect(feedback).toBeInViewport({ ratio: 1 });
-        await expect(dismiss).toBeInViewport({ ratio: 1 });
+        await expect(dismiss).toHaveCount(0);
+        expect(await geometry()).toEqual(before);
         await expect(
           dialog.locator('[data-ui="gallery.videoReview.zoomLane"] [data-zoom-edge]')
         ).toHaveCount(0);
@@ -124,26 +80,28 @@ for (const variant of [
           path: info.outputPath(`feedback-${variant.locale}.png`),
           fullPage: false,
         });
-        await dismiss.click();
-        await expect(feedback).toHaveCount(0);
+        await trigger();
+        await expect(feedback).toHaveCount(1);
+        await expect(feedback).toBeVisible();
+        await expect(feedback).toHaveCount(0, { timeout: 8000 });
         await expect(dialog).toBeVisible();
-        for (const key of ['Enter', 'Escape']) {
-          await trigger();
-          await expect(feedback).toBeVisible();
-          await dismiss.focus();
-          await dismiss.press(key);
-          await expect(feedback).toHaveCount(0);
-          await expect(dialog.locator('video').first()).toHaveJSProperty('paused', true);
-        }
-        await dialog.locator('[data-ui="gallery.videoReview.timePlane"]').press('v');
+        await expect(
+          dialog.getByRole('button', {
+            name: translate('gallery.videoReview.play', variant.locale),
+            exact: true,
+          })
+        ).toBeVisible();
+        await plane.press('v');
         await ruler.click({ position: { x: rulerBox.width * 0.6, y: rulerBox.height / 2 } });
-        await addReviewFocus(page);
+        await addReviewFocus(page, variant.locale);
         await expect(
           dialog.locator('[data-ui="gallery.videoReview.zoomLane"] [data-zoom-edge]')
         ).toHaveCount(2);
         await expect(feedback).toHaveCount(0);
         if (variant.width === 1100) {
-          await dialog
+          const menu = dialog.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]');
+          if (await menu.isVisible()) await menu.click();
+          await page
             .getByRole('slider', {
               name: translate('videoEditor.timeline.zoom', variant.locale),
               exact: true,
@@ -154,12 +112,23 @@ for (const variant of [
           await viewport.evaluate((node) => {
             node.scrollLeft = node.scrollWidth;
           });
-          await expect(button('common.actions.close')).toBeInViewport({ ratio: 1 });
+          if ((await menu.isVisible()) && (await menu.getAttribute('aria-expanded')) === 'true')
+            await page.keyboard.press('Escape');
+          await expect(
+            dialog.locator('[data-ui="gallery.videoReview.moreActions"]')
+          ).toBeInViewport({ ratio: 1 });
         }
         await page.screenshot({ path: info.outputPath('recovered.png'), fullPage: false });
-        await button('common.actions.close').click();
+        await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+        await page
+          .getByRole('menuitem', {
+            name: translate('common.actions.close', variant.locale),
+            exact: true,
+          })
+          .click();
         await expect(dialog).toHaveCount(0);
       } finally {
+        host.server.closeAllConnections();
         await new Promise<void>((resolve, reject) =>
           host.server.close((error) => (error ? reject(error) : resolve()))
         );
@@ -173,7 +142,7 @@ for (const { locale, theme, width, height } of [
   { locale: 'ru', theme: 'light', width: 1280, height: 560 },
   { locale: 'en', theme: 'light', width: 1920, height: 900 },
 ] as const) {
-  test(`camera Retry and playback Dismiss stay reachable at ${width}x${height} ${locale}`, async ({
+  test(`save Retry and fullscreen Dismiss stay reachable at ${width}x${height} ${locale}`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height });
@@ -186,49 +155,52 @@ for (const { locale, theme, width, height } of [
       });
       await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
       await page.locator('[data-ui="gallery.page.root"]').waitFor();
-      await seedReviewWebcamBundle(page);
-      const cameraBytes = await page.evaluate(async () => {
-        const root = await navigator.storage.getDirectory();
-        const assets = await root.getDirectoryHandle('sniptale-assets');
-        const objects = await assets.getDirectoryHandle('objects');
-        const camera = await objects.getFileHandle('webcam-clock-asset');
-        const bytes = new Uint8Array(await (await camera.getFile()).arrayBuffer());
-        await objects.removeEntry('webcam-clock-asset');
-        return [...bytes];
-      });
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
       await page.reload();
-      await page
-        .getByRole('button', { name: /: Screen$/u })
-        .first()
-        .click();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
-      const recovery = dialog.locator('[data-ui="gallery.videoReview.previewNotices"]');
-      const feedback = dialog.locator('[data-ui="gallery.videoReview.feedback"]');
-      await expect(recovery).toContainText(label('gallery.videoReview.webcamFailed'));
-      const video = dialog.locator('[data-ui="gallery.videoReview.stage"] video').first();
-      await video.evaluate((node: HTMLVideoElement) => {
-        const load = node.load.bind(node);
-        node.load = () => {
-          node.dataset['proofReloaded'] = 'true';
+      // Block only writes to the editor workspace while the user adds a focus region.
+      await page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+          if (this.name === 'video_workspaces')
+            throw new DOMException('Full', 'QuotaExceededError');
+          return put.apply(this, args);
         };
-        Object.defineProperty(node, 'error', { configurable: true, value: { code: 3 } });
-        node.addEventListener(
-          'proof-restore-native-video',
+        window.addEventListener(
+          'proof-restore-storage',
           () => {
-            node.load = load;
-            Reflect.deleteProperty(node, 'error');
+            IDBObjectStore.prototype.put = put;
           },
           { once: true }
         );
-        node.dispatchEvent(new Event('error'));
       });
-      await expect(video).toHaveAttribute('data-proof-reloaded', 'true');
-      await video.dispatchEvent('error');
-      await expect(feedback).toContainText(label('gallery.videoReview.playbackFailed'));
+      await addReviewFocus(page, locale);
+      const recovery = dialog.locator('[data-review-issue="save"]');
+      const feedback = dialog.locator('[data-review-issue="fullscreen"]');
+      const frame = dialog.locator('[data-ui="gallery.videoReview.previewFrame"]');
+      const next = frame.getByRole('button', {
+        name: label('gallery.videoReview.nextIssue'),
+        exact: true,
+      });
+      await expect(recovery).toContainText(label('gallery.videoReview.saveFailed'));
+      await expect(dialog.locator('[data-zoom-edge="start"]')).toHaveCount(1);
+      // A sequence owns its playback. Use an independent browser failure at the frame boundary.
+      await frame.evaluate((node) => {
+        node.requestFullscreen = async () => {
+          Reflect.deleteProperty(node, 'requestFullscreen');
+          throw new DOMException('Unavailable', 'NotAllowedError');
+        };
+      });
+      const fullscreen = dialog.locator('[data-ui="gallery.videoReview.fullscreen"]');
+      await fullscreen.click();
+      await expect(next).toBeVisible();
+      await expect(frame.locator('[data-review-issue]')).toHaveCount(1);
+      await expect(feedback).toHaveCount(0);
       const retry = recovery.getByRole('button', {
         name: label('gallery.videoReview.retry'),
         exact: true,
@@ -244,30 +216,50 @@ for (const { locale, theme, width, height } of [
             document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
           );
         });
-      const retryBox = (await recovery.boundingBox())!;
-      const dismissBox = (await feedback.boundingBox())!;
-      expect.soft(dismissBox.y).toBeGreaterThanOrEqual(retryBox.y + retryBox.height - 1);
       expect(await hit(retry)).toBe(true);
-      expect(await hit(dismiss)).toBe(true);
+      for (const control of ['previewSettings', 'fullscreen']) {
+        expect(await hit(dialog.locator(`[data-ui="gallery.videoReview.${control}"]`))).toBe(true);
+      }
       await page.screenshot({
-        path: info.outputPath('camera-and-playback-notices.png'),
+        path: info.outputPath('save-and-fullscreen-notices.png'),
         fullPage: false,
       });
-      await dismiss.click();
+      await next.press('Enter');
+      await expect(feedback).toContainText(label('gallery.videoReview.fullscreenFailed'));
+      await expect(recovery).toHaveCount(0);
+      expect(await hit(dismiss)).toBe(true);
+      await expect(next).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(dismiss).toBeFocused();
+      if (locale === 'ru') await dismiss.press('Escape');
+      else await dismiss.click();
       await expect(feedback).toHaveCount(0);
       await expect(retry).toBeVisible();
-      await page.evaluate(async (bytes) => {
-        const root = await navigator.storage.getDirectory();
-        const assets = await root.getDirectoryHandle('sniptale-assets');
-        const objects = await assets.getDirectoryHandle('objects');
-        const camera = await objects.getFileHandle('webcam-clock-asset', { create: true });
-        const writer = await camera.createWritable();
-        await writer.write(Uint8Array.from(bytes));
-        await writer.close();
-      }, cameraBytes);
+      if (locale === 'ru') {
+        await fullscreen.click();
+        await expect(frame).toHaveAttribute('data-fullscreen', 'true');
+        await expect(retry).toBeVisible();
+        await page.screenshot({ path: info.outputPath('fullscreen.png'), fullPage: false });
+        await page.keyboard.press('Escape');
+        await expect(frame).toHaveAttribute('data-fullscreen', 'false');
+      }
+      await recovery
+        .getByRole('button', { name: label('gallery.videoReview.reload'), exact: true })
+        .click();
+      const cancel = page.getByRole('button', {
+        name: label('common.actions.cancel'),
+        exact: true,
+      });
+      await expect(cancel).toBeVisible();
+      await expect.poll(() => hit(cancel)).toBe(true);
+      await cancel.click();
+      await expect(retry).toBeVisible();
+      await expect(dialog.locator('[data-review-panel-resize="timeline"]')).toBeVisible();
+      await expect(dialog.locator('[data-zoom-edge="start"]')).toHaveCount(1);
+      await page.evaluate(() => window.dispatchEvent(new Event('proof-restore-storage')));
       await retry.click();
       await expect(recovery).toHaveCount(0);
-      await video.dispatchEvent('proof-restore-native-video');
+      await expect(dialog.locator('[data-zoom-edge="start"]')).toHaveCount(1);
       await expect(dialog.locator('[data-ui="gallery.videoReview.previewSettings"]')).toBeEnabled();
     } finally {
       host.server.closeAllConnections();
@@ -275,3 +267,161 @@ for (const { locale, theme, width, height } of [
     }
   });
 }
+
+for (const [locale, theme] of [
+  ['ru', 'light'],
+  ['en', 'dark'],
+] as const) {
+  test(`one toast after settings and object copy in ${locale}`, async ({ page }, info) => {
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const ui = (name: string) => dialog.locator(`[data-ui="gallery.videoReview.${name}"]`);
+      const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+        .click();
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.annotationTextAdd'), exact: true })
+        .click();
+      await ui('templateMenuTrigger').click();
+      await ui('templateMenu')
+        .getByRole('menuitem', { name: label('toolTemplates.copy'), exact: true })
+        .click();
+      const notice = ui('feedback');
+      await expect(notice).toContainText(label('toolTemplates.copied'));
+      const first = await notice.evaluate((node) => ({
+        role: node.querySelector('[role]')?.getAttribute('role'),
+        success: !!node.querySelector('.lucide-check'),
+        buttons: node.querySelectorAll('button').length,
+      }));
+      await ui('timePlane').press('Control+c');
+      await expect(
+        notice.filter({
+          hasText: label('gallery.videoReview.clipboardCopied').replace('{count}', '1'),
+        })
+      ).toBeVisible();
+      expect.soft(first).toEqual({ role: 'status', success: true, buttons: 0 });
+      expect.soft(await notice.count()).toBe(1);
+      for (const control of ['previewSettings', 'fullscreen']) {
+        expect
+          .soft(
+            await ui(control).evaluate((node) => {
+              const rect = node.getBoundingClientRect();
+              return node.contains(
+                document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+              );
+            })
+          )
+          .toBe(true);
+      }
+      await expect(notice.getByRole('button')).toHaveCount(0);
+      await expect(notice.locator('.lucide-check')).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`copy-${locale}.png`), fullPage: false });
+      await expect(notice).toHaveCount(0, { timeout: 6000 });
+      await ui('timePlane').press('End');
+      await ui('timePlane').press('Control+v');
+      await expect(notice.locator('.sniptale-toast-warning[role="status"]')).toContainText(
+        label('gallery.videoReview.clipboardSpace')
+      );
+      await expect(notice.getByRole('button')).toHaveCount(0);
+      await expect(notice).toHaveCount(0, { timeout: 8000 });
+      await ui('fullscreen').click();
+      await expect(ui('previewFrame')).toHaveAttribute('data-fullscreen', 'true');
+      await page.keyboard.press('Escape');
+      await expect(ui('previewFrame')).toHaveAttribute('data-fullscreen', 'false');
+      await ui('previewSettings').click();
+      await expect(ui('previewShowFrameRate')).toBeVisible();
+      await expect(ui('previewActions')).toHaveCount(0);
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
+extensionTest(
+  'standalone editor shows one confirmation inside the preview',
+  async ({ page, extensionId }, info) => {
+    const base = `chrome-extension://${extensionId}/apps/extension/src`;
+    await page.goto(`${base}/gallery/index.html`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await page.evaluate(async () => {
+      localStorage.setItem('sniptale-locale-preference', 'en');
+      await chrome.storage.local.set({ 'sniptale-locale-preference': 'en' });
+    });
+    await seedReviewVideo(
+      page,
+      'review-vp8-opus.webm',
+      { width: 160, height: 90, duration: 12 },
+      false,
+      false,
+      undefined,
+      undefined,
+      { modeChoice: 'manual' }
+    );
+    await page.goto(`${base}/video-editor/index.html?id=beta-v1-recording`);
+    const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+    await dialog.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+    await dialog
+      .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+      .click();
+    await dialog
+      .getByRole('button', {
+        name: translate('gallery.videoReview.annotationTextAdd', 'en'),
+        exact: true,
+      })
+      .click();
+    await dialog.locator('[data-ui="gallery.videoReview.templateMenuTrigger"]').click();
+    await dialog
+      .locator('[data-ui="gallery.videoReview.templateMenu"]')
+      .getByRole('menuitem', { name: translate('toolTemplates.copy', 'en'), exact: true })
+      .click();
+    await expect(dialog.locator('[data-ui="gallery.videoReview.feedback"]')).toContainText(
+      translate('toolTemplates.copied', 'en')
+    );
+    await dialog.locator('[data-ui="gallery.videoReview.timePlane"]').press('Control+c');
+    const status = dialog.locator(
+      '[data-ui="gallery.videoReview.previewFrame"] .sniptale-toast-success[role="status"]'
+    );
+    await expect(status).toHaveCount(1);
+    await expect(status).toContainText(
+      translate('gallery.videoReview.clipboardCopied', 'en').replace('{count}', '1')
+    );
+    await page.screenshot({ path: info.outputPath('standalone.png'), fullPage: false });
+  }
+);
+
+extensionTest(
+  'video feedback in the product catalog shows the working issue switch',
+  async ({ page, extensionId }, info) => {
+    await page.goto(
+      `chrome-extension://${extensionId}/apps/extension/src/design-system/index.html#components`
+    );
+    await page.locator('.component-list [data-page="feedback"]').click();
+    const entry = page.locator('.component-stage');
+    await entry.getByRole('button', { name: /^(Camera failure|Сбой камеры)$/ }).click();
+    await entry.getByRole('button', { name: /^(Playback failure|Сбой воспроизведения)$/ }).click();
+    await expect(entry.locator('[data-review-issue]')).toHaveCount(1);
+    const panel = entry.locator('[data-review-issue="webcam"]');
+    await panel.scrollIntoViewIfNeeded();
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('catalog.png'), fullPage: false });
+    await panel.getByRole('button').filter({ hasText: '1/2' }).click();
+    await expect(entry.locator('[data-review-issue="playback"]')).toBeVisible();
+    await expect(panel).toHaveCount(0);
+  }
+);

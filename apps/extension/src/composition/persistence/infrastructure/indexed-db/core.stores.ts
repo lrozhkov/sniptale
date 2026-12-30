@@ -8,7 +8,7 @@ import { DRAFT_EXPIRY_INDEX, ROW_REFERENCE_INDEX } from './row-index-contract';
 // This is the first stable beta persistence generation. Alpha databases use a different name and
 // are intentionally excluded from the supported migration graph.
 export const DB_NAME = 'sniptale-db';
-export const DB_VERSION = 101;
+export const DB_VERSION = 103;
 export const LEGACY_ALPHA_DB_NAMES = ['sniptale-video-db'] as const;
 export const ALPHA_RESET_JOURNAL_KEY = 'sniptale.persistence.alpha-reset.v1';
 export const DATABASE_RESET_JOURNAL_KEY = 'sniptale.persistence.database-reset.v1';
@@ -60,6 +60,10 @@ export const VIDEO_GL_TRANSITION_PRESETS_STORE = 'video_gl_transition_presets';
 export const PROJECT_EXPORT_INPUTS_STORE = 'project_export_inputs';
 export const FRAME_ANNOTATION_RASTER_JOBS_STORE = 'frame_annotation_raster_jobs';
 export const EDITOR_VECTOR_LIBRARY_STORE = 'editor_vector_library';
+export const FONT_LIBRARY_STORE = 'font_library';
+export const LIBRARY_FOLDERS_STORE = 'library_folders';
+export const LIBRARY_PLACEMENTS_STORE = 'library_placements';
+export const LIBRARY_FOLDER_STATE_STORE = 'library_folder_state';
 export const EDITOR_CUSTOM_SHAPES_STORE = 'editor_custom_shapes';
 export const STATE_MANAGER_STORE = 'state_manager';
 export const NATIVE_TRANSFER_SESSIONS_STORE = 'native_transfer_sessions';
@@ -113,6 +117,10 @@ export const EXPECTED_STORES = [
   FRAME_ANNOTATION_RASTER_JOBS_STORE,
   EDITOR_CUSTOM_SHAPES_STORE,
   EDITOR_VECTOR_LIBRARY_STORE,
+  FONT_LIBRARY_STORE,
+  LIBRARY_FOLDERS_STORE,
+  LIBRARY_PLACEMENTS_STORE,
+  LIBRARY_FOLDER_STATE_STORE,
   STATE_MANAGER_STORE,
   NATIVE_TRANSFER_SESSIONS_STORE,
   NATIVE_TRANSFER_CHUNKS_STORE,
@@ -218,6 +226,10 @@ export const EXPECTED_INDEXES = {
   [PROJECT_EXPORT_INPUTS_STORE]: ['createdAt', ROW_REFERENCE_INDEX],
   [FRAME_ANNOTATION_RASTER_JOBS_STORE]: ['createdAt'],
   [EDITOR_VECTOR_LIBRARY_STORE]: ['kind', 'definitionId', ROW_REFERENCE_INDEX],
+  [FONT_LIBRARY_STORE]: [ROW_REFERENCE_INDEX],
+  [LIBRARY_FOLDERS_STORE]: ['nameKey', 'parentKey'],
+  [LIBRARY_PLACEMENTS_STORE]: ['folderId'],
+  [LIBRARY_FOLDER_STATE_STORE]: ['kind'],
   [EDITOR_CUSTOM_SHAPES_STORE]: ['enabled', 'updatedAt'],
   [STATE_MANAGER_STORE]: ['domain', 'updatedAtEpochMs'],
   [NATIVE_TRANSFER_SESSIONS_STORE]: ['createdAt', 'updatedAt'],

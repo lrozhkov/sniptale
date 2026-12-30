@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import { createNewWorkspacePresentationSettings } from '../../features/video/review/advanced/presentation';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import { renderPresentationVideo } from './presentation-video';
@@ -12,15 +12,12 @@ const samples = vi.hoisted(
       close: ReturnType<typeof vi.fn>;
     }[]
 );
-const faults = vi.hoisted(() => ({ sample: false, clone: false }));
+const faults = vi.hoisted(() => ({ sample: false }));
 vi.mock('mediabunny', () => ({
   VideoSample: class {
     timestamp: number;
     duration: number;
-    close = vi.fn(() => {
-      if (typeof VideoFrame !== 'undefined' && this.source instanceof VideoFrame)
-        this.source.close();
-    });
+    close = vi.fn();
     constructor(
       readonly source: unknown,
       options: { timestamp: number; duration: number }
@@ -33,39 +30,12 @@ vi.mock('mediabunny', () => ({
   },
 }));
 
-const nativeFrames: NativeFrame[] = [];
-class NativeFrame {
-  readonly pixels: Uint8Array;
-  close = vi.fn();
-  constructor(source: { pixels: Uint8Array }) {
-    this.pixels = source.pixels.slice();
-    nativeFrames.push(this);
-  }
-  async copyTo(target: Uint8Array) {
-    target.set(this.pixels);
-  }
-  clone() {
-    if (faults.clone) throw new Error('Clone failed');
-    return new NativeFrame(this);
-  }
-}
-beforeEach(() => {
-  nativeFrames.length = 0;
-  faults.sample = faults.clone = false;
-  vi.stubGlobal('VideoFrame', NativeFrame);
-  vi.spyOn(performance, 'now').mockReturnValue(0);
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-function setup() {
+function setup(duration = 0.105) {
   samples.length = 0;
   const settings = createNewWorkspacePresentationSettings();
   const planned = planReviewPresentationSequence({
     settings,
-    mainDuration: 0.105,
+    mainDuration: duration,
     fragmentOffset: 4,
     includeBookends: true,
     rate: { numerator: 30, denominator: 1 },
@@ -140,84 +110,8 @@ describe('presentation video draining', () => {
   });
 });
 
-function adaptiveSetup(duration = 0.105) {
-  const state = setup();
-  const planned = planReviewPresentationSequence({
-    settings: createNewWorkspacePresentationSettings(),
-    mainDuration: duration,
-    fragmentOffset: 4,
-    includeBookends: true,
-    rate: { numerator: 30, denominator: 1 },
-  });
-  if (!planned.ok) throw new Error('Expected plan');
-  state.args.plan = planned.plan;
-  const canvas = { width: 1, height: 1, pixels: new Uint8Array([10, 20, 30, 255]) };
-  const context = { canvas } as unknown as CanvasRenderingContext2D;
-  state.render.mockImplementation(async () => {
-    const release = vi.fn<() => void>();
-    state.releases.push(release);
-    return { canvas: canvas as unknown as HTMLCanvasElement, context, release };
-  });
-  return { ...state, args: { ...state.args, adaptive: true }, canvas, context };
-}
-function assertReleased(releases: Mock<() => void>[]) {
-  expect(nativeFrames.length).toBeGreaterThan(0);
-  expect(nativeFrames.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
-  expect(samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
-  expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
-}
-
-it('coalesces static pixels while preserving endpoints and final partial duration', async () => {
-  const { args, releases } = adaptiveSetup();
-  expect(await renderPresentationVideo(args)).toBe(3);
-  expect(samples.map(({ timestamp, duration }) => [timestamp, duration])).toEqual([
-    [0, 0.033333],
-    [0.033333, 0.066667],
-    [0.1, 0.005],
-  ]);
-  expect(samples.every((sample) => sample.source instanceof NativeFrame)).toBe(true);
-  assertReleased(releases);
-});
-
-it('retains a changed final-composition pixel rather than hiding it through adaptive merging', async () => {
-  const { args, render, canvas, releases } = adaptiveSetup();
-  const original = render.getMockImplementation()!;
-  let calls = 0;
-  render.mockImplementation(async () => {
-    const frame = await original();
-    canvas.pixels[0] = calls++ === 2 ? 99 : 10;
-    return frame;
-  });
-  expect(await renderPresentationVideo(args)).toBe(4);
-  expect(samples.map((sample) => (sample.source as NativeFrame).pixels[0])).toEqual([
-    10, 10, 99, 10,
-  ]);
-  assertReleased(releases);
-});
-
-it('flushes a borrowed adaptive owner before switching composition contexts', async () => {
-  const { args, render, releases } = adaptiveSetup();
-  const original = render.getMockImplementation()!;
-  let calls = 0;
-  render.mockImplementation(async () => {
-    const frame = await original();
-    if (calls++ < 2) return frame;
-    const canvas = { width: 1, height: 1, pixels: new Uint8Array([40, 50, 60, 255]) };
-    return {
-      ...frame,
-      canvas: canvas as unknown as HTMLCanvasElement,
-      context: { canvas } as unknown as CanvasRenderingContext2D,
-    };
-  });
-  expect(await renderPresentationVideo(args)).toBe(4);
-  expect(samples.map((sample) => (sample.source as NativeFrame).pixels[0])).toEqual([
-    10, 10, 40, 40,
-  ]);
-  assertReleased(releases);
-});
-
-it('never bridges a sparse-window gap even when retained pixels match', async () => {
-  const { args, releases } = adaptiveSetup(0.305);
+it('does not bridge a gap between sparse probes', async () => {
+  const { args, releases } = setup(0.305);
   expect(
     await renderPresentationVideo({
       ...args,
@@ -226,47 +120,25 @@ it('never bridges a sparse-window gap even when retained pixels match', async ()
         { start: 0.16, end: 0.2 },
       ],
     })
-  ).toBe(2);
+  ).toBe(3);
   expect(samples.map(({ timestamp, duration }) => [timestamp, duration])).toEqual([
-    [0.033333, 0.066667],
+    [0.033333, 0.033334],
+    [0.066667, 0.033333],
     [0.166667, 0.033333],
   ]);
-  assertReleased(releases);
+  for (const release of releases) expect(release).toHaveBeenCalledOnce();
 });
 
-it.each(['sample', 'clone', 'output'] as const)(
-  'closes original, cloned and composition leases after %s failure',
-  async (failure) => {
-    const { args, releases } = adaptiveSetup();
-    if (failure === 'sample') faults.sample = true;
-    else if (failure === 'clone') faults.clone = true;
-    else args.output.add.mockRejectedValueOnce(new Error('Output failed'));
-    await expect(renderPresentationVideo(args)).rejects.toThrow();
-    assertReleased(releases);
+it('releases the composition if sample construction fails', async () => {
+  const { args, releases } = setup();
+  faults.sample = true;
+  try {
+    await expect(renderPresentationVideo(args)).rejects.toThrow('Sample construction failed');
+  } finally {
+    faults.sample = false;
   }
-);
-
-it('releases the retained native frame when cancellation interrupts the next composition', async () => {
-  const { args, controller, render, releases } = adaptiveSetup(0.205);
-  const original = render.getMockImplementation()!;
-  let calls = 0;
-  render.mockImplementation(async () => {
-    const frame = await original();
-    if (++calls === 3) controller.abort();
-    return frame;
-  });
-  await expect(renderPresentationVideo(args)).rejects.toMatchObject({ name: 'AbortError' });
-  expect(args.output.add).toHaveBeenCalledOnce();
-  assertReleased(releases);
-});
-
-it('closes both adaptive references when output cancels during backpressure', async () => {
-  const { args, controller, releases } = adaptiveSetup();
-  args.output.add.mockImplementation(async () => {
-    controller.abort();
-  });
-  await expect(renderPresentationVideo(args)).rejects.toMatchObject({ name: 'AbortError' });
-  assertReleased(releases);
+  expect(releases[0]).toHaveBeenCalledOnce();
+  expect(args.output.add).not.toHaveBeenCalled();
 });
 
 it('does no work for empty windows and reports progress on the full sequence clock', async () => {
@@ -276,26 +148,6 @@ it('does no work for empty windows and reports progress on the full sequence clo
   const onProgress = vi.fn();
   await renderPresentationVideo({ ...args, windows: [{ start: 0.03, end: 0.07 }], onProgress });
   expect(onProgress.mock.calls.flat()).toEqual([66667 / 105000, 100000 / 105000]);
-});
-
-it('releases the newly acquired composition when flushing the previous context fails', async () => {
-  const { args, render, releases } = adaptiveSetup();
-  const original = render.getMockImplementation()!;
-  let calls = 0;
-  render.mockImplementation(async () => {
-    const frame = await original();
-    if (++calls < 3) return frame;
-    const canvas = { width: 1, height: 1, pixels: new Uint8Array([40, 50, 60, 255]) };
-    return {
-      ...frame,
-      canvas: canvas as unknown as HTMLCanvasElement,
-      context: { canvas } as unknown as CanvasRenderingContext2D,
-    };
-  });
-  args.output.add.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Flush failed'));
-  await expect(renderPresentationVideo(args)).rejects.toThrow('Flush failed');
-  expect(render).toHaveBeenCalledTimes(3);
-  assertReleased(releases);
 });
 
 it('emits mixed gpu-surface and canvas2d frames in exact timing and retains leases through encode', async () => {
@@ -386,27 +238,6 @@ it('releases a direct gpu-surface lease and closes its sample when cancelled dur
   await expect(running).rejects.toMatchObject({ name: 'AbortError' });
   expect(gpuRender).toHaveBeenCalledOnce();
   expect(samples[0]?.close).toHaveBeenCalledOnce();
-  expect(releases[0]).toHaveBeenCalledOnce();
-});
-
-it('fails fast and releases the lease when adaptive presentation export lacks a 2D context', async () => {
-  const { args, releases } = adaptiveSetup();
-  const directGpuRender = vi.fn(async () => {
-    const release = vi.fn<() => void>();
-    releases.push(release);
-    return {
-      canvas: { width: 1, height: 1 } as HTMLCanvasElement,
-      outputKind: 'gpu-surface' as const,
-      release,
-    };
-  });
-  await expect(
-    renderPresentationVideo({
-      ...args,
-      renderer: { render: directGpuRender } as unknown as typeof args.renderer,
-    })
-  ).rejects.toThrow(/2D canvas context/i);
-  expect(args.output.add).not.toHaveBeenCalled();
   expect(releases[0]).toHaveBeenCalledOnce();
 });
 
@@ -807,36 +638,7 @@ describe('bounded two-frame presentation video pipeline', () => {
     expect(unhandled).toEqual([]);
   });
 
-  it('keeps adaptive and sparse-window presentation draining strictly serial', async () => {
-    const adaptive = adaptiveSetup();
-    const adaptiveAddEntered = Promise.withResolvers<void>();
-    const adaptiveAddGate = Promise.withResolvers<void>();
-    const adaptiveRenderTicks: number[] = [];
-    const originalAdaptiveRender = adaptive.render.getMockImplementation()!;
-    adaptive.render.mockImplementation(async (candidate?: { tick: number }) => {
-      if (candidate) adaptiveRenderTicks.push(candidate.tick);
-      return originalAdaptiveRender(candidate);
-    });
-    adaptive.args.output.add.mockImplementationOnce(async () => {
-      adaptiveAddEntered.resolve();
-      await adaptiveAddGate.promise;
-    });
-
-    let adaptiveOverlapped = false;
-    try {
-      const running = runPresentationVideoPipeline({ ...adaptive.args, overlap: true });
-      await adaptiveAddEntered.promise;
-      await flushPresentationMicrotasks();
-      // Tick 0 is an endpoint and flushes immediately; tick 1 must not start while tick 0 is encoding.
-      adaptiveOverlapped = adaptiveRenderTicks.length > 1;
-      adaptiveAddGate.resolve();
-      await running;
-    } finally {
-      adaptiveAddGate.resolve();
-    }
-    expect(adaptiveOverlapped).toBe(false);
-    assertReleased(adaptive.releases);
-
+  it('keeps sparse-window presentation draining strictly serial', async () => {
     const probe = setup();
     const probeAddEntered = Promise.withResolvers<void>();
     const probeAddGate = Promise.withResolvers<void>();

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openReviewExport } from '../support/inspector-utilities';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
@@ -43,15 +44,10 @@ for (const variant of [
         await page.locator('[data-ui="gallery.videoReview.enter"]').click();
         await button('gallery.videoReview.advancedEditing').click();
         await dialog
-          .locator('[data-review-header-track="source"] [data-review-track-select]')
+          .locator('[data-review-header-track="composition"] [data-review-track-select]')
           .click();
-        await dialog
-          .getByRole('tab', {
-            name: label('videoEditor.sidebar.inspectorGroupStyle'),
-            exact: true,
-          })
-          .click();
-        const style = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+        const style = dialog.locator('[data-ui="gallery.videoReview.sequencePositionInspector"]');
+        await style.locator('[role="tab"][aria-controls$="-sequence-background"]').click();
         const solid = style.getByRole('button', {
           name: label('gallery.videoReview.backgroundSolid'),
           exact: true,
@@ -75,7 +71,8 @@ for (const variant of [
           name: label('gallery.videoReview.returnBasicMode'),
           exact: true,
         });
-        await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
+        await openReviewExport(page);
+        await dialog.locator('[data-ui="gallery.videoReview.profileDetails"] summary').click();
         const detailField = dialog.locator('[data-ui="video.exportDetailEnhancement"]');
         const detailChoice = detailField.getByRole('button', {
           name: label('videoEditor.exportDialog.detailEnhancementLabel'),
@@ -135,7 +132,17 @@ for (const variant of [
             });
           };
         });
+        // The editor can present decoded frames while its source video stays paused.
+        const toggle = dialog.locator('[data-play-toggle]');
+        const head = dialog.locator('[data-ui="gallery.videoReview.rulerPlayhead"]');
+        const position = () => head.evaluate((node) => node.getBoundingClientRect().x);
         const video = dialog.locator('video').first();
+        const expectStopped = async () => {
+          await expect(toggle).toHaveAttribute('data-playing', 'false');
+          await expect
+            .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && node.paused))
+            .toBe(true);
+        };
         for (const outcome of ['complete', 'cancel', 'error'] as const) {
           if (outcome === 'cancel') {
             await back.click();
@@ -147,13 +154,11 @@ for (const variant of [
             await page.mouse.move(box.x + box.width * 0.7, box.y + 12, { steps: 8 });
             await page.mouse.up();
           }
-          const exportOpener = dialog.locator('[data-ui="gallery.videoReview.openExport"]');
-          if ((await exportOpener.getAttribute('aria-pressed')) !== 'true')
-            await exportOpener.click();
+          await openReviewExport(page);
           await button('gallery.videoReview.play').click();
-          await expect
-            .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && !node.paused))
-            .toBe(true);
+          await expect(toggle).toHaveAttribute('data-playing', 'true');
+          const playingX = await position();
+          await expect.poll(position).toBeGreaterThan(playingX);
           const start =
             outcome === 'cancel'
               ? button('gallery.videoReview.exportSelection')
@@ -165,19 +170,26 @@ for (const variant of [
           ).toBeVisible();
           await expect(dialog.getByRole('progressbar')).toBeVisible();
           await expect(button('gallery.videoReview.play')).toBeDisabled();
-          await expect(button('gallery.videoReview.cutMode')).toBeDisabled();
+          // This project is editing the composition track. Its keyframe command owns the edit lock.
+          await expect(button('gallery.videoReview.sequenceAddPoint')).toBeDisabled();
           await more.press('ArrowDown');
           await expect(basicMode).toBeDisabled();
           await page.keyboard.press('Escape');
           await expect(basicMode).toBeHidden();
-          await expect
-            .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && node.paused))
-            .toBe(true);
+          // The menu trigger owns Space locally. Send the playback shortcut to the timeline.
+          await dialog.locator('[data-ui="gallery.videoReview.timePlane"]').focus();
+          await expectStopped();
+          const stoppedX = await position();
           await page.keyboard.press('Space');
-          await expect
-            .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && node.paused))
-            .toBe(true);
           await expect(page.locator('body')).toHaveAttribute('data-export-held', 'true');
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+              )
+          );
+          await expectStopped();
+          expect(await position()).toBe(stoppedX);
           await dialog.locator('.review-inspector-scroll').evaluate((node) => {
             node.scrollTop = node.scrollHeight;
           });
@@ -209,6 +221,7 @@ for (const variant of [
             });
           } else await expect(dialog.getByRole('progressbar')).toHaveCount(0);
           await expect(button('gallery.videoReview.play')).toBeEnabled();
+          await expect(button('gallery.videoReview.sequenceAddPoint')).toBeEnabled();
           await expect(button('gallery.videoReview.exportVideo')).toBeEnabled();
           await more.press('ArrowDown');
           await expect(basicMode).toBeEnabled();
@@ -291,13 +304,12 @@ for (const viewport of [
       await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       const dialog = page.locator('dialog');
-      const open = dialog.locator('[data-ui="gallery.videoReview.openExport"]');
       const actions = dialog.locator('[data-ui="gallery.videoReview.exportActions"]');
       const fragment = actions.getByRole('button', {
         name: label('gallery.videoReview.exportSelection'),
         exact: true,
       });
-      await open.click();
+      await openReviewExport(page);
       await expect(fragment).toHaveCount(0);
       const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
       const box = (await ruler.boundingBox())!;
@@ -305,7 +317,7 @@ for (const viewport of [
       await page.mouse.down();
       await page.mouse.move(box.x + box.width * 0.7, box.y + 12, { steps: 8 });
       await page.mouse.up();
-      if (!(await fragment.isVisible())) await open.click();
+      await openReviewExport(page);
       await expect(fragment).toBeEnabled();
       await expect(
         actions.getByRole('button', { name: label('gallery.videoReview.exportVideo'), exact: true })
@@ -328,7 +340,7 @@ for (const viewport of [
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
-      if (!(await fragment.isVisible())) await open.click();
+      await openReviewExport(page);
       await expect(fragment).toBeEnabled();
       await fragment.scrollIntoViewIfNeeded();
       await page.screenshot({

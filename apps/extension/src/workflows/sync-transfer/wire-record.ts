@@ -1,3 +1,5 @@
+import { layerMaskMediaVersion } from '../media-hub-backup/v6/root-codecs/media';
+import { layerMaskScenarioVersion } from '../media-hub-backup/v6/root-codecs/projects';
 import { isPortableRecordingEventsAttachment } from '../media-hub-backup/v6/root-codecs/recording-events';
 import {
   isCaptureRootKind,
@@ -9,10 +11,16 @@ import {
   type CausalRootDependency,
 } from '../../composition/persistence/sync-capture/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { isPlainRecord, isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseBoundedJson } from '../media-hub-backup/v6/codec';
 import type { MediaHubBackupRootEnvelope } from '../media-hub-backup/v6/contracts';
-import { parsePortableSyncRoot, portableSyncDependencyIds } from './prepared-root';
+import { readSpeedRamps, type RampFormat } from '../../features/video/review/speed-ramp-storage';
+import {
+  parseRampSyncRoot,
+  parsePortableSyncRoot,
+  portableSyncDependencyIds,
+} from './prepared-root';
 import {
   hasCursorAttachmentMetadata,
   hasImageHistoryMetadata,
@@ -20,12 +28,14 @@ import {
 import { isPortableCursorTrajectoryAttachment } from '../media-hub-backup/v6/root-codecs/cursor-trajectory';
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+const OPERATION_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+const ATTEMPT_VERSION = 1;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 
 /** Logical changes contain portable metadata and hashes, never native file locations. */
 interface SyncOperation {
   format: 'sniptale-sync-operation';
-  version: 1 | 2 | 3 | 4;
+  version: (typeof OPERATION_VERSIONS)[number];
   spaceId: string;
   operationId: string;
   rootKind: CaptureRootKind;
@@ -39,11 +49,96 @@ interface SyncOperation {
   objects: { objectId: string; sha256: string }[];
 }
 
-/** History-bearing roots require a reader that understands their typed attachment inventory. */
+function hasRampReviewEnvelope(envelope: unknown) {
+  if (!isRecord(envelope)) return false;
+  const descriptor = envelope['descriptor'];
+  const metadata = envelope['metadata'];
+  if (
+    !isRecord(descriptor) ||
+    descriptor['rootKind'] !== 'media' ||
+    descriptor['mediaSubtype'] !== 'library-item' ||
+    !isRecord(metadata)
+  )
+    return false;
+  const review = metadata['videoReview'];
+  const workspace = isRecord(review) ? review['workspace'] : undefined;
+  return (
+    isRecord(workspace) && (workspace['formatVersion'] === 6 || workspace['formatVersion'] === 7)
+  );
+}
+
+function layerMaskRoot(envelope: unknown): { kind: CaptureRootKind; version: number } | undefined {
+  if (!isRecord(envelope)) return undefined;
+  const descriptor = envelope['descriptor'];
+  const metadata = envelope['metadata'];
+  if (!isRecord(descriptor) || !isRecord(metadata)) return undefined;
+  if (descriptor['rootKind'] === 'scenario-project') {
+    const version = layerMaskScenarioVersion(metadata);
+    if (version) return { kind: 'scenario-project', version };
+  }
+  if (descriptor['rootKind'] === 'media' && descriptor['mediaSubtype'] === 'library-item') {
+    const version = layerMaskMediaVersion(metadata);
+    if (version)
+      return {
+        kind: typeof metadata['linkedSourceMediaId'] === 'string' ? 'image-project' : 'media',
+        version,
+      };
+  }
+  return undefined;
+}
+
+/** Check the owning root before decoding anything that could be mistaken for corrupt data. */
+function operationReader(
+  value: Record<string, unknown>,
+  reader: RampFormat = readSpeedRamps
+): RampFormat | undefined {
+  const maskRoot = layerMaskRoot(value['envelope']);
+  const linkedReview = hasRampReviewEnvelope(value['envelope']);
+  if (maskRoot) {
+    if (
+      linkedReview ||
+      maskRoot.kind !== value['rootKind'] ||
+      maskRoot.version !== value['version'] ||
+      'reviewSourceMediaId' in value
+    )
+      throw new UnsupportedSyncVersionError();
+    return undefined;
+  }
+  if (linkedReview) {
+    if (value['version'] !== 6 || value['rootKind'] !== 'video-review' || reader !== readSpeedRamps)
+      throw new UnsupportedSyncVersionError();
+    return reader;
+  }
+  if (value['version'] === 6 || value['version'] === 7 || value['version'] === 8)
+    throw new UnsupportedSyncVersionError();
+  return undefined;
+}
+
+/** Select a reader that understands the complete typed inventory of this root. */
 export function syncOperationVersionForRoot(
   envelope: MediaHubBackupRootEnvelope | null,
   rootKind?: CaptureRootKind
-): SyncOperation['version'] {
+): (typeof OPERATION_VERSIONS)[number] {
+  const maskRoot = layerMaskRoot(envelope);
+  if (hasRampReviewEnvelope(envelope)) {
+    if (maskRoot || (rootKind !== undefined && rootKind !== 'video-review'))
+      throw new UnsupportedSyncVersionError();
+    return 6;
+  }
+  if (maskRoot) {
+    if (
+      (rootKind !== undefined && rootKind !== maskRoot.kind) ||
+      (maskRoot.version !== 6 && maskRoot.version !== 7 && maskRoot.version !== 8)
+    )
+      throw new UnsupportedSyncVersionError();
+    return maskRoot.version;
+  }
+  if (
+    envelope?.descriptor.rootKind === 'video-project' &&
+    isRecord(envelope.metadata) &&
+    isPlainRecord(envelope.metadata['projectExports'])
+  )
+    return 5;
   if (
     rootKind === 'image-project' ||
     (envelope &&
@@ -58,6 +153,27 @@ export function syncOperationVersionForRoot(
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid sync record.');
 }
+
+/** A newer record can contain a live head. Do not silently skip it as corrupt. */
+export class UnsupportedSyncVersionError extends Error {
+  constructor() {
+    super('Unsupported sync version.');
+    this.name = 'UnsupportedSyncVersionError';
+  }
+}
+
+function checkWireFormat(
+  value: Record<string, unknown>,
+  format: string,
+  supported: readonly number[]
+) {
+  check(value['format'] === format);
+  const version = value['version'];
+  check(typeof version === 'number' && Number.isSafeInteger(version));
+  if (version > Math.max(...supported)) throw new UnsupportedSyncVersionError();
+  check(supported.includes(version));
+}
+
 function identity(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 256;
 }
@@ -134,10 +250,27 @@ function parseRootDependencies(value: unknown): CausalRootDependency[] {
   return dependencies;
 }
 
+async function parseOperationRoot(
+  envelope: unknown,
+  reviewSourceMediaId: string | undefined,
+  reader: RampFormat | undefined
+) {
+  if (reader === readSpeedRamps) {
+    check(reviewSourceMediaId !== undefined);
+    return parseRampSyncRoot(envelope, reviewSourceMediaId, reader);
+  }
+  return envelope === null ? null : parsePortableSyncRoot(envelope, reviewSourceMediaId);
+}
+
 /** Parse bounded versioned logical bytes through the existing domain codec before admission. */
-export async function parseSyncOperationText(text: string): Promise<SyncOperation> {
+export async function parseSyncOperationText(
+  text: string,
+  reader?: RampFormat
+): Promise<SyncOperation> {
   const value = parseBoundedJson(text, MAX_TEXT_BYTES);
   check(isRecord(value));
+  checkWireFormat(value, 'sniptale-sync-operation', OPERATION_VERSIONS);
+  const admitted = operationReader(value, reader);
   fields(value, [
     'format',
     'version',
@@ -153,13 +286,6 @@ export async function parseSyncOperationText(text: string): Promise<SyncOperatio
     'envelope',
     'objects',
   ]);
-  check(
-    value['format'] === 'sniptale-sync-operation' &&
-      (value['version'] === 1 ||
-        value['version'] === 2 ||
-        value['version'] === 3 ||
-        value['version'] === 4)
-  );
   check(identity(value['spaceId']) && identity(value['operationId']) && identity(value['rootId']));
   check(isCaptureRootKind(value['rootKind']));
   check(value['kind'] === 'edit' || value['kind'] === 'restore' || value['kind'] === 'delete');
@@ -172,12 +298,9 @@ export async function parseSyncOperationText(text: string): Promise<SyncOperatio
   const rootDependencies =
     'rootDependencies' in value ? parseRootDependencies(value['rootDependencies']) : undefined;
   const objects = parseObjects(value['objects'], value['rootKind']);
-  const portable =
-    value['envelope'] === null
-      ? null
-      : await parsePortableSyncRoot(value['envelope'], reviewSourceMediaId);
+  const portable = await parseOperationRoot(value['envelope'], reviewSourceMediaId, admitted);
   const envelope = portable?.envelope ?? null;
-  const version = syncOperationVersionForRoot(envelope, value['rootKind']);
+  const version = admitted ? 6 : syncOperationVersionForRoot(envelope, value['rootKind']);
   check(value['version'] === version);
   const recording = envelope && isRecord(envelope.metadata) ? envelope.metadata['recording'] : null;
   if (isRecord(recording) && recording['cursorAttachment'] !== undefined) {
@@ -294,34 +417,33 @@ function objectKeys(
   });
 }
 
-function physicalText(
-  operationText: string,
-  attemptId: string,
-  objects: { objectId: string; remoteKey: string }[]
-) {
-  return JSON.stringify({
-    format: 'sniptale-sync-attempt',
-    version: 1,
-    attemptId,
-    operationText,
-    operationSha256: hashSyncText(operationText),
-    objects,
-  });
+/** Bound the input before handing large records to the browser's native digest implementation. */
+export async function hashSyncRecordText(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  check(bytes.byteLength <= MAX_TEXT_BYTES);
+  // Keep the common small-record path synchronous within this turn.
+  if (bytes.byteLength <= 64 * 1024) return bytesToHex(sha256(bytes));
+  return bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
 }
 
-/** Freeze canonical fresh or retained same-space file mappings under an independent manifest. */
-export async function createSyncAttempt(
+async function encodeAttempt(
+  operation: SyncOperation,
   operationText: string,
+  operationSha256: string,
   attemptId: string,
   retained?: { objectId: string; remoteKey: string }[]
 ) {
-  check(UUID.test(attemptId));
-  const operation = await parseSyncOperationText(operationText);
   const objects = objectKeys(operation, attemptId, retained);
   check(new Set(objects.map((item) => item.remoteKey)).size === objects.length);
-  const recordText = physicalText(operationText, attemptId, objects);
-  check(new TextEncoder().encode(recordText).byteLength <= MAX_TEXT_BYTES);
-  const recordSha256 = hashSyncText(recordText);
+  const recordText = JSON.stringify({
+    format: 'sniptale-sync-attempt',
+    version: ATTEMPT_VERSION,
+    attemptId,
+    operationText,
+    operationSha256,
+    objects,
+  });
+  const recordSha256 = await hashSyncRecordText(recordText);
   return {
     attemptId,
     recordText,
@@ -331,18 +453,66 @@ export async function createSyncAttempt(
   };
 }
 
+async function checkedAttempt(
+  operationText: string,
+  attemptId: string,
+  retained?: { objectId: string; remoteKey: string }[],
+  reader?: RampFormat
+) {
+  check(UUID.test(attemptId));
+  const operation = await parseSyncOperationText(operationText, reader);
+  return encodeAttempt(
+    operation,
+    operationText,
+    await hashSyncRecordText(operationText),
+    attemptId,
+    retained
+  );
+}
+
+/** Freeze canonical fresh or retained same-space file mappings under an independent manifest. */
+export async function createSyncAttempt(
+  operationText: string,
+  attemptId: string,
+  retained?: { objectId: string; remoteKey: string }[]
+) {
+  return checkedAttempt(operationText, attemptId, retained);
+}
+
+/** Validate an existing immutable record without issuing a new key or manifest. */
+export async function verifyArchivedSyncAttempt(
+  attempt: {
+    recordKey: string;
+    operationText: string;
+    attemptId: string;
+    objects: { objectId: string; remoteKey: string }[];
+  },
+  reader?: RampFormat
+) {
+  const physical = await checkedAttempt(
+    attempt.operationText,
+    attempt.attemptId,
+    attempt.objects,
+    reader
+  );
+  check(
+    physical.recordKey === attempt.recordKey &&
+      JSON.stringify(physical.objects) === JSON.stringify(attempt.objects)
+  );
+  return physical.objects;
+}
+
 /** Reject changed mappings, unknown fields and noncanonical physical or logical bytes. */
-export async function parseSyncAttemptText(text: string) {
+export async function parseSyncAttemptText(text: string, reader?: RampFormat) {
   const value = parseBoundedJson(text, MAX_TEXT_BYTES);
   check(isRecord(value));
+  checkWireFormat(value, 'sniptale-sync-attempt', [ATTEMPT_VERSION]);
   fields(value, ['format', 'version', 'attemptId', 'operationText', 'operationSha256', 'objects']);
-  check(value['format'] === 'sniptale-sync-attempt' && value['version'] === 1);
   check(typeof value['attemptId'] === 'string' && UUID.test(value['attemptId']));
-  check(
-    typeof value['operationText'] === 'string' &&
-      hashSyncText(value['operationText']) === value['operationSha256']
-  );
-  const operation = await parseSyncOperationText(value['operationText']);
+  check(typeof value['operationText'] === 'string');
+  const operationSha256 = await hashSyncRecordText(value['operationText']);
+  check(operationSha256 === value['operationSha256']);
+  const operation = await parseSyncOperationText(value['operationText'], reader);
   check(
     Array.isArray(value['objects']) &&
       value['objects'].length <= captureProfileBounds(operation.rootKind).objects
@@ -353,7 +523,13 @@ export async function parseSyncAttemptText(text: string) {
     check(identity(item['objectId']) && typeof item['remoteKey'] === 'string');
     return { objectId: item['objectId'], remoteKey: item['remoteKey'] };
   });
-  const expected = await createSyncAttempt(value['operationText'], value['attemptId'], objects);
+  const expected = await encodeAttempt(
+    operation,
+    value['operationText'],
+    operationSha256,
+    value['attemptId'],
+    objects
+  );
   check(expected.recordText === text);
-  return { ...expected, operation };
+  return { ...expected, operation, operationSha256 };
 }

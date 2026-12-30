@@ -35,6 +35,9 @@ function CanvasToolButton(props: { action: CanvasToolAction; dataUi: string }) {
         aria-pressed={props.action.active ? true : undefined}
         disabled={props.action.disabled ?? false}
         title={props.action.label}
+        data-hint-description={props.action.hintDescription}
+        data-hint-gesture={props.action.hintGesture}
+        data-hint-gesture-label={props.action.hintGestureLabel}
         onClick={onClick}
         dataUi={`${props.dataUi}.${props.action.id}`}
       >

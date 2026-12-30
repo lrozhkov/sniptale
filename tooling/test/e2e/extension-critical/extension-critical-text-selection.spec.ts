@@ -230,6 +230,193 @@ async function glyphPaint(png: Buffer) {
   return ink;
 }
 
+async function fontInk(png: Buffer, x = 0, y = 0) {
+  const image = await loadImage(png);
+  const ink = await glyphPaint(png);
+  const edges = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (let index = 0; index < ink.length; index++) {
+    if (!ink[index]) continue;
+    const column = x + (index % image.width);
+    const row = y + Math.floor(index / image.width);
+    edges.left = Math.min(edges.left, column);
+    edges.right = Math.max(edges.right, column);
+    edges.top = Math.min(edges.top, row);
+    edges.bottom = Math.max(edges.bottom, row);
+  }
+  expect(edges.right - edges.left).toBeGreaterThan(30);
+  return edges;
+}
+
+for (const viewport of [
+  { width: 1280, height: 560 },
+  { width: 1920, height: 900 },
+]) {
+  test(`image font library keeps the selected text and exported ink aligned ${viewport.width}`, async ({
+    context,
+    hostOrigin,
+  }, info) => {
+    const page = await context.newPage();
+    await page.setViewportSize(viewport);
+    const dataUrl = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 900;
+      canvas.height = 480;
+      const paint = canvas.getContext('2d')!;
+      paint.fillStyle = '#fff';
+      paint.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL();
+    });
+    await applyHarnessBootstrap(page, {
+      editorBootstrapPayload: { dataUrl, title: 'Image font library' },
+    });
+    try {
+      await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.__sniptaleEditorHarness?.getInteractionState().historyReady)
+        )
+        .toBe(true);
+      await page.evaluate(() => window.__sniptaleEditorHarness!.setZoomLevel(1));
+      await page.locator('[data-ui="editor.floating.tool-rail.text"]').click();
+      const toolbar = page.locator('[data-ui="editor.drawing.options"]');
+      const toggle = toolbar.locator('[data-ui="font-toggle"]');
+      const quick = toolbar.locator('[data-ui="content.toolbar.drawing-options.text.font-sans"]');
+      await quick.click();
+      const size = toolbar.locator('[data-ui="content.toolbar.drawing-options.text.size-24"]');
+      await size.click();
+      const boundary = (await page
+        .locator('[data-ui="editor.canvas.document-boundary"]')
+        .boundingBox())!;
+      const text = 'Глава Aa 123';
+      await page.mouse.click(boundary.x + 250, boundary.y + 205);
+      await page.keyboard.insertText(text);
+      await page.keyboard.press('Enter');
+      const project = () => page.evaluate(() => window.__sniptaleEditorHarness!.exportDocument());
+      const render = () => page.evaluate(() => window.__sniptaleEditorHarness!.renderImage());
+      const history = () =>
+        page.evaluate(() => window.__sniptaleEditorHarness!.getInteractionState().historyIndex);
+      const object = () =>
+        page.evaluate(() =>
+          window
+            .__sniptaleEditorHarness!.getCanvasObjects()
+            .find((item) => item['sniptaleType'] === 'text')!
+        );
+      await expect.poll(async () => (await object())?.['active']).toBe(true);
+      const before = await history();
+      const original = await render();
+      const sizeBox = await size.boundingBox();
+      await toggle.click();
+      const search = page.locator('[data-ui="font-search"]');
+      await expect(search).toBeFocused();
+      await search.fill('Literata');
+      const item = page.locator('[data-ui="font-option"][data-font-id="face-literata"]');
+      await expect(item).toContainText(text);
+      expect(await history()).toBe(before);
+      expect(await size.boundingBox()).toEqual(sizeBox);
+      await page.screenshot({ path: info.outputPath('image-font-search.png'), fullPage: false });
+      await search.press('Escape');
+      await expect(search).toBeHidden();
+      expect((await object())['active']).toBe(true);
+      await toolbar.locator('[data-ui="font-trigger"]').click();
+      await search.fill('Literata');
+      await item.click();
+      await expect.poll(async () => (await project()).canvasJson).toContain('face-literata');
+      expect(await history()).toBe(before + 1);
+      const saved = await project();
+      await toggle.click();
+      await expect(quick).toHaveAttribute('aria-pressed', 'false');
+      expect(await history()).toBe(before + 1);
+      expect(await size.boundingBox()).toEqual(sizeBox);
+      await toggle.blur();
+      await page.keyboard.press('Control+z');
+      await expect.poll(async () => (await project()).canvasJson).not.toContain('face-literata');
+      expect(await render()).toBe(original);
+      await page.keyboard.press('Control+Shift+z');
+      await expect.poll(async () => (await project()).canvasJson).toContain('face-literata');
+      const styled = await render();
+      expect(styled).not.toBe(original);
+      await page.evaluate(async (document) => {
+        await window.__sniptaleEditorHarness!.loadDocument(document);
+        window.__sniptaleEditorHarness!.setZoomLevel(1);
+        window.__sniptaleEditorHarness!.clearSelection();
+      }, saved);
+      expect(await render()).toBe(styled);
+      const restored = await object();
+      const scene = (await page
+        .locator('[data-ui="editor.canvas.document-boundary"]')
+        .boundingBox())!;
+      const clip = {
+        x: Math.floor(scene.x + Number(restored['left'])) - 2,
+        y: Math.floor(scene.y + Number(restored['top'])) - 2,
+        width: Math.ceil(Number(restored['width'])) + 4,
+        height: Math.ceil(Number(restored['height'])) + 4,
+      };
+      const preview = await fontInk(
+        await page.screenshot({
+          path: info.outputPath('library-preview.png'),
+          clip,
+          fullPage: false,
+        }),
+        clip.x - scene.x,
+        clip.y - scene.y
+      );
+      const output = await fontInk(Buffer.from(styled.split(',')[1]!, 'base64'));
+      for (const edge of ['left', 'top', 'right', 'bottom'] as const) {
+        expect(Math.abs(output[edge] - preview[edge]), edge).toBeLessThanOrEqual(1);
+      }
+      await page.mouse.dblclick(clip.x + 18, clip.y + 18);
+      const input = page.locator('textarea[data-fabric="textarea"]');
+      await expect(input).toHaveValue(text);
+      await expect(input).toHaveCSS('font-family', /Sniptale-face-literata/);
+      await input.press('Control+a');
+      expect(
+        await input.evaluate(
+          (element: HTMLTextAreaElement) => element.selectionEnd - element.selectionStart
+        )
+      ).toBe(text.length);
+      const draft = 'Черновик Aa';
+      await page.keyboard.insertText(draft);
+      await input.press('Control+a');
+      const editing = await history();
+      await toggle.click();
+      await expect(search).toBeFocused();
+      await search.fill('Literata');
+      await expect(item).toContainText(draft);
+      expect(await history()).toBe(editing);
+      await search.press('Escape');
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(draft);
+      expect(
+        await input.evaluate(
+          (element: HTMLTextAreaElement) => element.selectionEnd - element.selectionStart
+        )
+      ).toBe(draft.length);
+      await toolbar.locator('[data-ui="font-trigger"]').click();
+      await search.fill('Golos');
+      await page.locator('[data-ui="font-option"][data-font-id="face-golos"]').click();
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(draft);
+      await expect(input).toHaveCSS('font-family', /Sniptale-face-golos/);
+      expect(await history()).toBe(editing + 1);
+      expect(
+        await input.evaluate(
+          (element: HTMLTextAreaElement) => element.selectionEnd - element.selectionStart
+        )
+      ).toBe(draft.length);
+      await page.keyboard.insertText('discarded');
+      await input.press('Escape');
+      await expect(input).toHaveCount(0);
+      const restoredDraft = (await project()).canvasJson;
+      expect(restoredDraft).toContain('face-golos');
+      expect(restoredDraft).toContain(draft);
+      expect(restoredDraft).not.toContain('discarded');
+      await toggle.click();
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 560 },
   { width: 1920, height: 900 },

@@ -1,5 +1,6 @@
 import { projectReviewTextFragment } from './text-projection';
 import { wrapReviewCaptionText } from './caption-lines';
+import { reviewCaptionMargin } from './text-validation';
 import type { ReviewTimeSegment } from './time-segment';
 import type {
   ReviewCaptionSettings,
@@ -112,10 +113,11 @@ function positionCaptionComponent(
       cue.y = -cue.height - gap;
       continue;
     }
+    const margin = cue.style.margin ?? reviewCaptionMargin.default;
     cue.y =
       cue.style.position === 'bottom'
-        ? output.height * 0.95 - offsets[slot]! - cue.height
-        : output.height * 0.05 + offsets[slot]!;
+        ? output.height * (1 - margin) - offsets[slot]! - cue.height
+        : output.height * margin + offsets[slot]!;
   }
 }
 
@@ -148,7 +150,7 @@ type CaptionPlanInput = {
   settings: ReviewCaptionSettings | undefined;
   segments: readonly ReviewTimeSegment[];
   output: { width: number; height: number };
-  measure(text: string, pixels: number): number;
+  measure(text: string, pixels: number, style: ReviewCaptionStyle): number;
   project?(fragment: ReviewTextFragment): ReturnType<typeof projectReviewTextFragment>;
   reservations?: readonly ReviewCaptionReservation[] | undefined;
 };
@@ -181,11 +183,12 @@ function collectCaptionCues(
     const padding = pixels * 0.35;
     const wrap = (text: string) =>
       wrapReviewCaptionText(text, output.width * 0.9 - padding * 2, (line) =>
-        args.measure(line, pixels)
+        args.measure(line, pixels, style)
       );
     blocks: for (const [blockIndex, block] of captionBlocks(fragment, wrap).entries()) {
       const lines = wrap(block.text);
-      const width = Math.max(...lines.map((line) => args.measure(line, pixels))) + padding * 2;
+      const width =
+        Math.max(...lines.map((line) => args.measure(line, pixels, style))) + padding * 2;
       const lineHeight = pixels * 1.25;
       for (const [slice, range] of project({ ...fragment, ...block }).ranges.entries()) {
         if (cues.length >= MAX_CUES) {
@@ -220,11 +223,16 @@ function validateCaptionCues(
   const { output } = args;
   const active: ReviewCaptionCue[] = [];
   for (const cue of [...cues].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))) {
+    // Only the chosen edge can move inside the original safe area.
+    const safe = reviewCaptionMargin.default;
+    const inset = Math.min(safe, cue.style.margin ?? safe);
+    const top = cue.style.position === 'top' ? inset : safe;
+    const bottom = cue.style.position === 'bottom' ? inset : safe;
     const unsafe =
       cue.x < output.width * 0.05 ||
       cue.x + cue.width > output.width * 0.95 ||
-      cue.y < output.height * 0.05 ||
-      cue.y + cue.height > output.height * 0.95;
+      cue.y < output.height * top ||
+      cue.y > output.height * (1 - bottom) - cue.height;
     if (unsafe) conflict(cue.fragmentId, 'space', cue);
     for (let index = active.length - 1; index >= 0; index--)
       if (active[index]!.end <= cue.start) active.splice(index, 1);

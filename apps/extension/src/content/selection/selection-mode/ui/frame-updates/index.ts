@@ -30,7 +30,7 @@ function createDragFrameSizeLabel(): HTMLDivElement {
     bottom: -24px;
     left: 50%;
     transform: translateX(-50%);
-    box-shadow: var(--sniptale-shadow-md);
+    box-shadow: var(--sniptale-shadow-floating);
   `;
 
   return label;
@@ -156,6 +156,7 @@ export function updateDragFrame(dom: SelectionModeDom, rect: SelectionRect): voi
 
   label.textContent = sizeText;
   if (dom.dragOverlay) {
+    dom.paintedDragRect = rect;
     paintSelectionModeDragMask(dom.dragOverlay, rect);
   }
 }
@@ -216,6 +217,9 @@ export function cleanupSelectionModeDom(dom: SelectionModeDom): void {
   cancelScheduledDragFrameUpdate(dom);
   cancelScheduledFinalFrameUpdate(dom);
   closeSelectionCaptureActionMenu(dom.overlayContainer, false);
+  dom.disposeTheme?.();
+  delete dom.disposeTheme;
+  delete dom.paintedDragRect;
   dom.overlayContainer?.remove();
 
   dom.overlayContainer = null;

@@ -1,7 +1,7 @@
 // policyStateId: frame-annotation-raster-jobs - bounded one-shot raster payloads are
 // deleted on consume, cancellation, expiry, or offscreen startup recovery.
 import type { FrameAnnotationSnapshotV1 } from '../../../features/highlighter/frame-annotation';
-import { parseFrameAnnotationSnapshot } from '../../../features/highlighter/frame-annotation';
+import { parseEditorFrameAnnotationSnapshot } from '../../../features/highlighter/frame-annotation';
 import { FRAME_ANNOTATION_RASTER_JOBS_STORE, initDB } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 
@@ -184,7 +184,7 @@ function assertInput(input: FrameAnnotationRasterInput): void {
       (!Number.isSafeInteger(input.requestedWidth) || input.requestedWidth <= 0)) ||
     (input.requestedHeight !== undefined &&
       (!Number.isSafeInteger(input.requestedHeight) || input.requestedHeight <= 0)) ||
-    input.snapshots.some((snapshot) => parseFrameAnnotationSnapshot(snapshot) === null)
+    input.snapshots.some((snapshot) => parseEditorFrameAnnotationSnapshot(snapshot) === null)
   ) {
     throw new Error('Invalid frame annotation raster input');
   }
@@ -194,12 +194,28 @@ function assertInput(input: FrameAnnotationRasterInput): void {
   }
 }
 
+/** Inspect retained snapshots, including jobs awaiting expiry, without reading image bytes. */
+export function parseFrameAnnotationRasterSnapshots(
+  value: unknown
+): FrameAnnotationSnapshotV1[] | null {
+  if (!isRecord(value) || !isRecord(value['input'])) return null;
+  const raw = value['input']['snapshots'];
+  if (!Array.isArray(raw) || raw.length > 5_000) return null;
+  const snapshots: FrameAnnotationSnapshotV1[] = [];
+  for (const entry of raw) {
+    const snapshot = parseEditorFrameAnnotationSnapshot(entry);
+    if (!snapshot) return null;
+    snapshots.push(snapshot);
+  }
+  return snapshots;
+}
+
 function parseRecord(value: unknown, now: number): FrameAnnotationRasterJobRecord | null {
   if (!isRecord(value) || !isRecord(value['input'])) return null;
   const input = value['input'];
-  if (!Array.isArray(input['snapshots'])) return null;
-  const snapshots = input['snapshots'].map(parseFrameAnnotationSnapshot);
+  const snapshots = parseFrameAnnotationRasterSnapshots(value);
   if (
+    !snapshots ||
     typeof value['jobId'] !== 'string' ||
     value['jobId'].length === 0 ||
     !Number.isSafeInteger(value['revision']) ||
@@ -220,8 +236,6 @@ function parseRecord(value: unknown, now: number): FrameAnnotationRasterJobRecor
       (!Number.isSafeInteger(input['requestedWidth']) || Number(input['requestedWidth']) <= 0)) ||
     (input['requestedHeight'] !== undefined &&
       (!Number.isSafeInteger(input['requestedHeight']) || Number(input['requestedHeight']) <= 0)) ||
-    snapshots.length > 5_000 ||
-    snapshots.some((snapshot) => snapshot === null) ||
     (value['output'] !== undefined &&
       (!(value['output'] instanceof Blob) ||
         value['output'].type !== 'image/png' ||
@@ -234,7 +248,7 @@ function parseRecord(value: unknown, now: number): FrameAnnotationRasterJobRecor
     return null;
   const record = value as unknown as FrameAnnotationRasterJobRecord;
   try {
-    assertInput({ ...record.input, snapshots: snapshots as FrameAnnotationSnapshotV1[] });
+    assertInput({ ...record.input, snapshots });
     if (record.output !== undefined || record.outputMetadata !== undefined) {
       if (!record.output || !record.outputSha256 || !record.outputMetadata) return null;
       assertOutput(record.output, record.outputMetadata);
@@ -244,7 +258,7 @@ function parseRecord(value: unknown, now: number): FrameAnnotationRasterJobRecor
   }
   return {
     ...record,
-    input: { ...record.input, snapshots: snapshots as FrameAnnotationSnapshotV1[] },
+    input: { ...record.input, snapshots },
   };
 }
 
@@ -322,7 +336,7 @@ function encodeInputMetadata(input: FrameAnnotationRasterInput): Uint8Array {
       requestedWidth: input.requestedWidth,
       requestedHeight: input.requestedHeight,
       snapshots: input.snapshots.map((snapshot) => {
-        const parsed = parseFrameAnnotationSnapshot(snapshot);
+        const parsed = parseEditorFrameAnnotationSnapshot(snapshot);
         if (!parsed) throw new Error('Invalid frame annotation raster input');
         return parsed;
       }),

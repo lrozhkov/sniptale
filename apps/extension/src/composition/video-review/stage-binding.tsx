@@ -1,3 +1,4 @@
+import { ReviewIssue } from './feedback';
 import { videoItemOwner } from '../../features/video/review/montage/links';
 import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import { ReviewSequenceContext, useSequenceExecution, useSequenceValue } from './use-sequence';
@@ -578,12 +579,17 @@ export function ReviewStageBinding(input: ReviewStageBindingProps) {
   });
   return (
     <>
-      {image.failed ? (
-        <div role="alert" className="flex items-center gap-2 text-sm">
-          <span>{translate('gallery.videoReview.backgroundLoadFailed')}</span>
-          <ReviewButton label={translate('gallery.videoReview.retry')} onClick={image.retry} />
-        </div>
-      ) : null}
+      {image.failed && (
+        <ReviewIssue
+          id="background"
+          tone="error"
+          actions={
+            <ReviewButton label={translate('gallery.videoReview.retry')} onClick={image.retry} />
+          }
+        >
+          {translate('gallery.videoReview.backgroundLoadFailed')}
+        </ReviewIssue>
+      )}
       <ReviewSequenceContext.Provider value={previewExecution}>
         <ReviewStage
           captions={props.captions}

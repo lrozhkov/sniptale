@@ -6,7 +6,7 @@ import {
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../../features/video/review/document';
-import type { VideoWorkspace } from './contracts';
+import type { RampWorkspace, VideoWorkspace } from './contracts';
 
 import { reviewOperationEncodedBytes } from '../../../features/video/review/validation';
 
@@ -55,8 +55,18 @@ function selectVideoWorkspaceRetentionWindow(
   );
 }
 
-/** Compacts a fully admitted graph in its owner mutation; current content is always retained. */
-export function compactVideoWorkspaceHistory(workspace: VideoWorkspace) {
+type CompactedHistory<T> = { workspace: T; start: number; end: number };
+
+/** Only legacy projects need promotion to a complete baseline. Retain the reader family across Undo. */
+export function compactVideoWorkspaceHistory(
+  workspace: RampWorkspace
+): CompactedHistory<RampWorkspace>;
+export function compactVideoWorkspaceHistory(
+  workspace: VideoWorkspace
+): CompactedHistory<VideoWorkspace>;
+export function compactVideoWorkspaceHistory(
+  workspace: VideoWorkspace | RampWorkspace
+): CompactedHistory<VideoWorkspace | RampWorkspace> {
   const window = selectVideoWorkspaceRetentionWindow(workspace.history, workspace.cursor);
   const changed = window.start > 0 || window.end < workspace.history.length;
   if (!changed) return { workspace, start: 0, end: workspace.history.length };
@@ -66,9 +76,10 @@ export function compactVideoWorkspaceHistory(workspace: VideoWorkspace) {
     workspace.source,
     reviewDocumentBaseline(workspace)
   );
-  const next: VideoWorkspace = {
+  const next: VideoWorkspace | RampWorkspace = {
     ...workspace,
-    formatVersion: workspace.formatVersion === 5 ? 5 : workspace.project ? 4 : 2,
+    formatVersion:
+      workspace.formatVersion >= 5 ? workspace.formatVersion : workspace.project ? 4 : 2,
     baseline,
     advanced: {
       ...baseline.advancedContent,

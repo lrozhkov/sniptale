@@ -1,5 +1,9 @@
-import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
-import { graphicName, trackEffectLabel } from './graphic-kind';
+import { graphicGroupFor } from '../../features/video/review/annotation-effects/graphic-groups';
+import {
+  graphicAttachment,
+  removeReviewGraphics,
+} from '../../features/video/review/annotation-effects/types';
+import { graphicName, trackEffectLabel, type PrivacyMode } from './graphic-kind';
 import { removeReviewFocusRegions } from '../../features/video/review/advanced/zoom';
 import { reviewCursorMotionShapeTitleKeys } from '../../ui/cursor-shape-labels';
 import type {
@@ -80,7 +84,9 @@ export type ReviewTrackItem = {
   removable: boolean;
   inactive?: boolean;
   layerOrder?: number;
+  layerGroup?: { id: string; name: string } | undefined;
   layerPlane?: 'content' | 'viewport';
+  privacyMode?: PrivacyMode;
 };
 
 export function sequenceSoundLabel(
@@ -262,7 +268,10 @@ export function reviewTrackItems(args: {
           start: region.sourceAnchor?.start ?? axis.source(region.start),
           end: region.sourceAnchor?.end ?? axis.source(region.end, 'end'),
           label: reviewFocusLabel(type),
-          detail: type === 'zoom' ? `${number(region.transform.scale)}×` : '',
+          detail:
+            type === 'zoom' && !region.keys?.length
+              ? `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, args.locale)}×`
+              : '',
           selection: { kind: 'zoom' as const, id: region.id },
           timelineKey: `focus:${region.id}`,
           removable: true,
@@ -289,6 +298,7 @@ export function reviewTrackItems(args: {
           selection: { kind: 'annotation-effect' as const, id: item.id },
           timelineKey: `annotation:${item.id}`,
           layerOrder: item.order,
+          layerGroup: graphicGroupFor(content.annotationEffects, item.id),
           layerPlane: item.attachment,
           removable: true,
           inactive: !item.enabled,
@@ -312,12 +322,14 @@ export function reviewTrackItems(args: {
               ? clip.text.trim() || translate('gallery.videoReview.annotationText')
               : clip.sourceX !== undefined
                 ? translate('gallery.videoReview.liftRegion')
-                : graphicName(clip.kind),
+                : graphicName(clip),
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: clip.id },
           timelineKey: `annotation:${clip.id}`,
           layerOrder: clip.order,
-          layerPlane: 'text' in clip ? (clip.attachment ?? 'viewport') : ('viewport' as const),
+          layerGroup: graphicGroupFor(content.annotationEffects, clip.id),
+          layerPlane: graphicAttachment(clip),
+          ...('kind' in clip && clip.privacy ? { privacyMode: clip.privacy.mode } : {}),
           removable: true,
           inactive: !clip.enabled || (!clip.visualAnchor && clip.start >= axis.resultDuration),
         };
@@ -438,7 +450,8 @@ export function removeReviewTrackItems(
   track: QuickEditTrack,
   ids: ReadonlySet<string>,
   duration: number,
-  audioTimeline?: readonly ReviewTimeSegment[]
+  audioTimeline?: readonly ReviewTimeSegment[],
+  pose?: Parameters<typeof removeReviewGraphics>[2]
 ): QuickEditAdvancedContent {
   if ((track === 'keyboard' || track === 'mouse') && content.interactionTimeline) {
     const presses = content.interactionTimeline.presses;
@@ -479,7 +492,7 @@ export function removeReviewTrackItems(
   if (track === 'annotationEffects' && content.annotationEffects)
     return {
       ...content,
-      annotationEffects: removeReviewGraphics(content.annotationEffects, ids),
+      annotationEffects: removeReviewGraphics(content.annotationEffects, ids, pose),
     };
   if (track === 'voiceover' || track === 'music')
     return {

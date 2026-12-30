@@ -10,15 +10,6 @@ const mocks = vi.hoisted(() => ({
   releaseOwners: vi.fn(),
 }));
 
-vi.mock('../../capture/page-package/job', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../capture/page-package/job')>()),
-  erasePopupExportJobState: mocks.erasePagePackageJobState,
-}));
-
-vi.mock('../../capture/quick-actions/flow/surface', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../capture/quick-actions/flow/surface')>()),
-  getQuickActionSurfaceTransactionTabIds: mocks.getQuickActionTabIds,
-}));
 vi.mock('../../capture-surface/screenshot-session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../capture-surface/screenshot-session')>()),
   getScreenshotSurfaceSessionTabIds: mocks.getSessionTabIds,
@@ -37,9 +28,14 @@ vi.mock('../../storage/capture-surface', async (importOriginal) => ({
 
 import { createBackgroundRuntimeState } from '../runtime-state';
 import {
-  backgroundRuntimeCleanupAdapter,
+  createBackgroundRuntimeCleanupAdapter,
   configureBackgroundRuntimeScreenshotCleanupPort,
 } from './runtime-cleanup';
+
+const backgroundRuntimeCleanupAdapter = createBackgroundRuntimeCleanupAdapter({
+  getQuickActionSurfaceTransactionTabIds: mocks.getQuickActionTabIds,
+  erasePopupExportJobState: mocks.erasePagePackageJobState,
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

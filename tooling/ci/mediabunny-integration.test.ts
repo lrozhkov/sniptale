@@ -16,34 +16,39 @@ const inputs = [
 ].map((name) => `tooling/ci/mediabunny/${name}`);
 const read = (file: string) => fs.readFileSync(file, 'utf8');
 
-it.each(['_canonical-proof', 'release', 'provenance-finalize'])(
-  'normalizes every product installation in %s after scripts-disabled installation',
-  (name) => {
-    const workflow = YAML.parse(read(`.github/workflows/${name}.yml`)) as {
-      jobs: Record<string, { steps?: { run?: string }[] }>;
-    };
-    let installations = 0;
-    for (const job of Object.values(workflow.jobs)) {
-      for (const step of job.steps ?? []) {
-        const lines = (step.run ?? '').split('\n').map((line) => line.trim());
-        for (const [index, line] of lines.entries()) {
-          if (
-            line !== 'npm ci --ignore-scripts' &&
-            line !== 'npm ci --ignore-scripts --prefix proof-source'
-          )
-            continue;
-          installations++;
-          expect(lines[index + 1]).toBe(
-            line.includes('proof-source')
-              ? '(cd proof-source && node tooling/ci/mediabunny/normalize.mjs)'
-              : 'node tooling/ci/mediabunny/normalize.mjs'
-          );
-        }
+it.each([
+  '_canonical-proof',
+  '_additional-reports',
+  'release',
+  'provenance-finalize',
+  'prepare-version',
+])('normalizes every product installation in %s after scripts-disabled installation', (name) => {
+  const workflow = YAML.parse(read(`.github/workflows/${name}.yml`)) as {
+    jobs: Record<string, { steps?: { run?: string }[] }>;
+  };
+  let installations = 0;
+  for (const job of Object.values(workflow.jobs)) {
+    for (const step of job.steps ?? []) {
+      const lines = (step.run ?? '').split('\n').map((line) => line.trim());
+      for (const [index, line] of lines.entries()) {
+        if (
+          line !== 'npm ci --ignore-scripts' &&
+          line !== 'npm ci --ignore-scripts --prefix proof-source'
+        )
+          continue;
+        installations++;
+        expect(lines[index + 1]).toBe(
+          line.includes('proof-source')
+            ? '(cd proof-source && node tooling/ci/mediabunny/normalize.mjs)'
+            : 'node tooling/ci/mediabunny/normalize.mjs'
+        );
       }
     }
-    expect(installations).toBe(2);
   }
-);
+  expect(installations).toBe(
+    ['_canonical-proof', '_additional-reports', 'prepare-version'].includes(name) ? 1 : 2
+  );
+});
 
 it('keeps normalization inside the existing candidate wrapper execution boundary', () => {
   for (const name of ['proof', 'release']) {
@@ -65,9 +70,9 @@ it('pins both package declarations and exposes explicit setup without a lifecycl
   const root = JSON.parse(read('package.json'));
   const extension = JSON.parse(read('apps/extension/package.json'));
   const lock = JSON.parse(read('package-lock.json'));
-  expect(root.dependencies?.mediabunny ?? root.devDependencies.mediabunny).toBe('1.61.6');
-  expect(extension.dependencies.mediabunny).toBe('1.61.6');
-  expect(lock.packages['node_modules/mediabunny'].version).toBe('1.61.6');
+  expect(root.dependencies?.mediabunny ?? root.devDependencies.mediabunny).toBe('1.66.8');
+  expect(extension.dependencies.mediabunny).toBe('1.66.8');
+  expect(lock.packages['node_modules/mediabunny'].version).toBe('1.66.8');
   expect(root.scripts['dependencies:normalize']).toBe('node tooling/ci/mediabunny/normalize.mjs');
   for (const lifecycle of ['preinstall', 'install', 'postinstall'])
     expect(root.scripts[lifecycle]).toBeUndefined();

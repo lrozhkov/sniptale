@@ -7,7 +7,7 @@ import {
 } from '../../features/video/review/montage/composition';
 import { overrideAppearance } from '../../features/video/review/montage/appearance';
 import { trackClock } from '../../features/video/review/montage/clock';
-import type { ReviewSequence } from '../../features/video/review/montage/model';
+import type { ClipFraming, ReviewSequence } from '../../features/video/review/montage/model';
 import type { QuickEditSourceStyle } from '../../features/video/review/advanced/types';
 import type { SequenceStyle, SequenceTrack } from '../../features/video/review/montage/model';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
@@ -36,7 +36,7 @@ export function styleItems(track: SequenceTrack): QuickEditSourceStyle[] {
   });
 }
 
-function timelineStyle(item: QuickEditSourceStyle, previous?: SequenceStyle): SequenceStyle {
+export function timelineStyle(item: QuickEditSourceStyle, previous?: SequenceStyle): SequenceStyle {
   const { id, start, end, inherit, windowHeader, sourceFilters, enter, exit } = item;
   return {
     id,
@@ -93,7 +93,10 @@ export type WindowPreview = {
   placement: SequenceTrack['position']['placement'];
 };
 
-export type SequencePaintPreview = WindowPreview;
+export type SequencePaintPreview =
+  | WindowPreview
+  | { basis: ReviewSequence; canvasLayout: true }
+  | { track: SequenceTrack; clipId: string; framing: ClipFraming | null };
 
 /** Preview is discarded if the committed track changes. No gesture data enters project history. */
 export function previewSequencePaint(
@@ -101,7 +104,25 @@ export function previewSequencePaint(
   preview: SequencePaintPreview | undefined
 ) {
   if (!preview) return sequence;
+  if ('canvasLayout' in preview)
+    return sameReviewValue(sequence, preview.basis)
+      ? { ...sequence, canvasLayout: true as const }
+      : sequence;
   const { track } = preview;
+  if ('clipId' in preview) {
+    const index = sequence.tracks.findIndex((item) => item.id === track.id);
+    if (index < 0 || !sameReviewValue(sequence.tracks[index], track)) return sequence;
+    const tracks = sequence.tracks.slice();
+    const clips = track.clips.map((clip) => {
+      if (clip.id !== preview.clipId) return clip;
+      const next = { ...clip };
+      if (preview.framing) next.framing = preview.framing;
+      else delete next.framing;
+      return next;
+    });
+    tracks[index] = { ...track, clips };
+    return { ...sequence, tracks };
+  }
   const screens = preview.basis && !track.webcam?.enabled ? screenSequence(sequence) : sequence;
   const participants =
     preview.basis && !track.webcam?.enabled ? compositionTracks(screens) : sequence.tracks;

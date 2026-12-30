@@ -7,6 +7,9 @@ export interface CanvasToolAction {
   active?: boolean;
   disabled?: boolean;
   group?: CanvasToolGroup;
+  hintDescription?: string;
+  hintGesture?: string;
+  hintGestureLabel?: string;
   icon: ReactNode;
   id: string;
   label: string;

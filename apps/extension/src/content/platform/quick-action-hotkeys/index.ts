@@ -26,6 +26,7 @@ export type QuickActionHotkeyTrigger = (
 
 export type QuickActionHotkeyRuntimeDeps = {
   getActions?: () => Promise<QuickActionHotkeyAction[]>;
+  shouldIgnoreEvent?: (event: KeyboardEvent) => boolean;
   logger?: QuickActionHotkeyLogger;
   now?: () => number;
   storage?: QuickActionHotkeyStorage;
@@ -35,6 +36,7 @@ export type QuickActionHotkeyRuntimeDeps = {
 
 type ResolvedQuickActionHotkeyRuntimeDeps = {
   getActions: () => Promise<QuickActionHotkeyAction[]>;
+  shouldIgnoreEvent: (event: KeyboardEvent) => boolean;
   logger: QuickActionHotkeyLogger;
   now: () => number;
   storage: QuickActionHotkeyStorage;
@@ -141,6 +143,7 @@ class QuickActionHotkeyRuntimeController implements QuickActionHotkeyRuntime {
       isTopLevelWindow(this.deps.targetWindow) &&
       isTrustedKeyboardEvent(event) &&
       !this.isHotkeyThrottled() &&
+      !this.deps.shouldIgnoreEvent(event) &&
       !isEditableKeyboardTarget(event)
     );
   }
@@ -167,6 +170,7 @@ class QuickActionHotkeyRuntimeController implements QuickActionHotkeyRuntime {
 
 export function createQuickActionHotkeyRuntime({
   getActions,
+  shouldIgnoreEvent = () => false,
   logger = defaultLogger,
   now = () => Date.now(),
   storage = {
@@ -182,6 +186,7 @@ export function createQuickActionHotkeyRuntime({
 
   return new QuickActionHotkeyRuntimeController({
     getActions,
+    shouldIgnoreEvent,
     logger,
     now,
     storage,

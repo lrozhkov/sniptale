@@ -1,4 +1,5 @@
 import { createSyncProductClient } from '../../../platform/runtime-messaging/sync-product-client';
+import { prepareLibraryFonts } from '../../../workflows/fonts/prepare';
 import type { ScenarioProjectSnapshot } from '../../../composition/persistence/scenario/contracts';
 import {
   getTourImages,
@@ -65,7 +66,7 @@ type GuideCommitCommand =
       kind: 'template';
       input: Omit<
         Parameters<typeof applyScenarioStepTemplate>[0],
-        'project' | 'baseUpdatedAt' | 'expectedRevision'
+        'project' | 'baseUpdatedAt' | 'expectedRevision' | 'prepareFont'
       >;
     }
   | {
@@ -535,6 +536,7 @@ function runGuideCommitCommand(
   if (command.kind === 'template')
     return applyScenarioStepTemplate({
       ...command.input,
+      prepareFont: (font) => prepareLibraryFonts([font], { portable: true, strict: true }),
       project,
       baseUpdatedAt: base.project.updatedAt,
       expectedRevision: base.workspaceRevision,

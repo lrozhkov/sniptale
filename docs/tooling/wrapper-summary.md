@@ -1,72 +1,54 @@
 # Wrapper summary
 
-This document owns wrapper scope, freshness, locks, handoffs, and observability. Public commands belong in [operator-handbook.md](operator-handbook.md). Quality policy belongs in [code-quality.md](code-quality.md).
-
-`AGENTS.md` owns implementation, QA, review, and closeout order, including conditional workflow requirements. This document describes each wrapper's behavior within that workflow.
+Use the [operator handbook](operator-handbook.md) for command syntax and [code quality](code-quality.md) for exceptions. Local `AGENTS.md` defines when agents must run QA, request review or commit. The wrappers do not record review completion.
 
 ## Local wrappers
 
-- `qa:preflight` reads the current diff or explicit files. It writes an observability record. It does not format, lock, build, or write proof state. In the Codex desktop sandbox, run it with escalated command permissions on the first attempt. Its Git subprocesses can fail with `spawnSync git EPERM` under default sandbox permissions.
-- Advisory diagnosis is an embedded, non-blocking stage of `qa:preflight`, `qa:checkpoint`, and checkpoint reuse in `qa:closeout`. It has no standalone workflow command.
-- `qa:structural-audit` writes a manual non-blocking repository topology report.
-- `qa:release-harness` formats supported changed files. It checks QA composition and applicable dependencies. It runs selected harness proof. It writes a content-bound freshness stamp.
-- `qa:checkpoint` formats supported changed files and recollects the diff. It requires applicable harness freshness. It records advisory results and runs selected focused controls and tests.
+| Wrapper | What it does |
+| --- | --- |
+| [`qa:preflight`](../../tooling/qa/wrappers/preflight.mjs) | Inspects the current diff or explicit paths. Records owners, affected consumers, risks and suggested QA steps. It takes no blocking lock and writes no proof state. |
+| [`qa:structural-audit`](../../tooling/qa/wrappers/structural-audit.mjs) | Writes an optional report on repository structure. Findings are advisory. |
+| [`qa:release-harness`](../../tooling/qa/wrappers/release-harness.mjs) | Formats supported changes, verifies QA composition and dependencies, runs the selected harness tasks and records the resulting inputs. |
+| [`qa:checkpoint`](../../tooling/qa/wrappers/checkpoint.mjs) | Formats supported changes, reads the diff again and verifies the required harness evidence. It runs selected controls and tests without building or committing. |
+| [`qa:closeout`](../../tooling/qa/wrappers/closeout.mjs) | Reuses a matching checkpoint or runs one. For an eligible diff, it transfers the lock to the internal build and commit steps. |
 
-  Its change-risk report detects a bounded set of classified seams and routes human review. That report does not determine that unmatched changes are low risk or waive executor review assessment. It does not affect status or create review state. The wrapper does not build, stage, or commit.
-- `qa:closeout` reuses a matching checkpoint or runs one. It hands its lock to the internal build. It checks the unchanged diff and stages allowed files. It rejects `tasks/**`. It commits after successful build proof.
+Preflight needs working Git subprocesses. For a permission error, identify the denied operation and follow the current environment's permission rules. A failed preflight supplies no evidence about the proposed change.
 
-`qa:internal:build` is an internal closeout script. Its observed identity is `qa:build`. It owns artifact construction and commit automation, not checkpoint semantics. `ci:build` is a build-only bypass without QA or provenance evidence.
+Preflight, checkpoint and checkpoint reuse include advisory analysis. The change-risk report identifies known boundaries and routes reviews. The [test selector](../../tooling/qa/composition/checkpoint/focused/test-steps.mjs) uses a separate policy. An empty risk classification cannot establish test coverage. Compare the actual implementation with the review requirements.
 
-The control catalog owns wrapper membership and order. The scope classifier owns harness and inventory classification. Do not copy either mapping into documentation.
+Closeout records `qa:internal:build` as `qa:build`. The [commit steps](../../tooling/qa/wrappers/build/execution/commit-steps.mjs) verify freshness before staging and reject staged `tasks/**`. A failed step stops subsequent commit steps. A plain `ci:build` produces no QA or provenance evidence. A Git push starts no local QA wrapper.
 
 ## Freshness and reuse
 
-Harness state binds harness/shared-control content. Checkpoint state binds the current diff. A change to bound content invalidates the state.
+[Harness state](../../tooling/qa/composition/harness/execution/state.mjs) covers the selected harness and shared controls. [Checkpoint state](../../tooling/qa/composition/checkpoint/verify-checkpoint.state.helpers.mjs) covers the selected targets and the complete diff. Both require success, a valid producer run, matching versions, runtime identity, target lists and content fingerprints.
 
-Unit, coverage, build, archive, CodeQL, and release proof are separate receipts. A consumer may reuse a receipt only if all these values match:
+If bound inputs change, repeat the affected step. A missing or incompatible harness record blocks checkpoint when harness proof applies. Closeout cannot reuse a stale checkpoint. Never edit a record to obtain reuse.
 
-- Machine-registered inputs.
-- Candidate tree.
-- Control digest.
-- Environment identity.
-- Suite.
-- Output hashes.
+Unit, coverage, build, archive, CodeQL and release tasks use separate receipts. Each consumer verifies the relevant inputs, candidate, controls, environment, suite and output hashes. A changed control digest prevents reuse. Resource settings describe execution and do not reduce scope.
 
-Missing, malformed, partial, or incompatible proof triggers execution or fails admission according to its owner.
-
-Resource settings are execution metadata from the run record. They do not change semantic scope. Cross-control-digest reuse is forbidden.
-
-`ci:proof` owns full product tests and coverage. It creates Fast proof without archive evidence. `ci:release` requires exact admitted Fast proof. It runs only release-owned controls and archive construction.
+`ci:proof` creates [Fast proof](ci-cd.md#proof-graph) with the release UI scenarios, product tests, coverage and audits. `ci:release` requires matching Fast proof and adds release verification and packaging. See [CI admission](ci-cd.md#proof-identity-and-reuse) for local and external evidence.
 
 ## Locks and scheduling
 
-`qa:release-harness`, `qa:checkpoint`, `qa:closeout`, `ci:proof`, and `ci:release` share the blocking lifecycle. Closeout alone may hand its lock to the internal build.
+Run one blocking wrapper at a time. This applies to `qa:release-harness`, `qa:checkpoint`, `qa:closeout`, `ci:proof` and `ci:release`. Only closeout can transfer its lock to the internal build. Local CI retains the locks through setup, verification and artifact sealing.
 
-On Linux, including WSL, these wrappers share one FIFO queue across directories under the same user. An active wrapper holds the slot. Other wrappers wait before formatting or checks. The kernel lock suspends the waiting process. The wrapper prints one waiting message and records a separate `host-admission` timeline activity. It reads the candidate after admission.
+On Linux and WSL, the [host queue](../../tooling/qa/runtime/locking/host-queue.mjs) admits one blocking wrapper per user across directories. It serves waiting commands in arrival order. The wrapper reports the wait once and records `host-admission` separately. Wait for admission or press Ctrl+C to cancel. The wrapper reads the candidate after admission.
 
-The queue uses private records in `/tmp/sniptale-qa-<uid>`. Cancellation removes the waiting ticket. Recovery checks the Linux boot identity and process start time. Before admission, recovery stops abandoned QA descendants that inherit the ticket marker. Cleanup requires a readable process environment. It never signals a process without the matching marker.
+The [repository lock](../../tooling/qa/runtime/locking/blocking-wrapper-lock.helpers.mjs) also protects the current directory on other platforms. Look for an active owner if a second command reports a lock. Preflight and help stay outside the host queue.
 
-The repository lock still rejects a second active wrapper in the same directory. Other platforms retain this repository lock. Preflight and help do not enter the host queue. An authenticated closeout/build handoff retains the existing host slot.
-
-Local CI holds both slots through setup, canonical checks, and artifact sealing. It executes the canonical operation in the same process. Standalone CI wrappers also normalize dependencies and admit inherited evidence after host admission. Observability refreshes candidate identity after admission, including a derived workflow ID when HEAD changes.
-
-Checkpoint completes formatting before parallel focused lanes start. Fast proof schedules repository controls, product proof, harness proof, audits, and build through the machine catalog. Release does not rerun product or harness tests.
-
-Git push does not start QA or create a worktree. Run the required QA wrappers explicitly before a push.
+Private queue records reside in `/tmp/sniptale-qa-<uid>`. Recovery verifies the Linux boot ID and process start time. It stops abandoned descendants only when a readable process environment contains the matching ticket. A PID alone cannot establish ownership.
 
 ## Observability and failure
 
-Wrappers write atomic structured run records and bounded sanitized logs under `.tmp`. Records include scope, controls, states, timing, waits, resources, reuse, skips, and failures. Preflight context, checkpoint change risk, and advisory introduced/worsened/existing buckets are structured record fields, not log-only prose.
+Read the first failed step before repeating a command.
 
-Correlation uses the task ID plus an explicit workflow ID or a deterministic candidate workflow. It derives that candidate workflow from the task and base Git HEAD. It does not record review completion. Full gates also collect allowlisted reports, receipts, manifests, checksums, and release artifacts under `build/ci-artifacts`.
+| Location | Evidence |
+| --- | --- |
+| `.tmp/qa-observability/runs/` | Run ID, task, workflow, scope, controls, waits, resources, reuse, skips and failures |
+| `.tmp/qa-logs/` | Bounded, sanitized logs by date and run ID |
+| `.tmp/qa/` | Local state for freshness and reuse |
+| `build/ci-artifacts/` | CI manifests, reports, receipts, checksums and available artifacts |
 
-A failed full gate still seals available diagnostic evidence. Timeout handling writes best-effort incremental evidence before external cleanup.
+The run record separates new, worse and existing advisory findings. It links runs by task and workflow ID. Without an explicit workflow ID, the wrapper derives one from the task and base commit.
 
-Use the operator handbook's [focused diagnostics](operator-handbook.md#focused-diagnostics) after a wrapper failure.
-
-
-Failed checks print bounded source locations in the initial blocker summary. For unit failures, the test name identifies the scenario and invariant. The assertion adds the failure reason. The summary includes the test file and a quoted Vitest reproduction command.
-
-Unlocated failures do not receive invented locations or commands. Full output remains in the sanitized run log.
-
-Persistence concurrency tests use the existing affected-test discovery and focused owner map. Reviewers check scenario selection and reasons for inapplicable cases. Checkpoint controls test execution.
+For a unit failure, use the test name, assertion, location and reproduction command when available. If the summary lacks a location, inspect the log. A failed CI run can retain diagnostic files. After a timeout, these files can be incomplete. Use [focused diagnostics](operator-handbook.md#focused-diagnostics) before repeating the failed stage.

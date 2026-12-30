@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Sniptale",
-  "version": "0.5.3",
-  "version_name": "0.5.3 alpha",
+  "version": "0.6.0",
+  "version_name": "0.6.0 alpha",
   "minimum_chrome_version": "148",
   "description": "Workspace for capturing, understanding, annotating, recording, editing, and exporting the web.",
   "default_locale": "en",
@@ -49,6 +49,20 @@
     "type": "module"
   },
   "action": {
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "19": "icons/icon-19.png",
+      "20": "icons/icon-20.png",
+      "24": "icons/icon-24.png",
+      "28": "icons/icon-28.png",
+      "32": "icons/icon-32.png",
+      "36": "icons/icon-36.png",
+      "38": "icons/icon-38.png",
+      "40": "icons/icon-40.png",
+      "48": "icons/icon-48.png",
+      "56": "icons/icon-56.png",
+      "64": "icons/icon-64.png"
+    },
     "default_popup": "apps/extension/src/popup/index.html",
     "default_title": "Open Sniptale"
   },
@@ -107,8 +121,20 @@
   },
   "icons": {
     "16": "icons/icon-16.png",
+    "19": "icons/icon-19.png",
+    "20": "icons/icon-20.png",
+    "24": "icons/icon-24.png",
+    "28": "icons/icon-28.png",
+    "32": "icons/icon-32.png",
+    "36": "icons/icon-36.png",
+    "38": "icons/icon-38.png",
+    "40": "icons/icon-40.png",
     "48": "icons/icon-48.png",
-    "128": "icons/icon-128.png"
+    "56": "icons/icon-56.png",
+    "64": "icons/icon-64.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png",
+    "256": "icons/icon-256.png"
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",

@@ -1,5 +1,10 @@
-import { SETTINGS_TRANSFER_MAX_BYTES } from './limits';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import example from '../../../../../docs/specs/settings-transfer/v1.example.json';
+import schema from '../../../../../docs/specs/settings-transfer/v1.schema.json';
+import { SETTINGS_TRANSFER_MAX_BYTES } from './limits';
 import { cloneSettingsTransferJsonValue } from './json-value';
 import {
   parseSettingsTransferPackageText,
@@ -25,6 +30,30 @@ describe('settings transfer package parser', () => {
         packageText({ 'capture.image': { schemaVersion: 1, data: { format: 'png' } } })
       ).domains['capture.image']
     ).toEqual({ schemaVersion: 1, data: { format: 'png' } });
+  });
+
+  it('keeps the published domain length limit consistent with the importer', () => {
+    const dateTime = z.iso.datetime({ offset: true });
+    const validate = new Ajv2020({ allowUnionTypes: true })
+      .addFormat('date-time', (value: string) => dateTime.safeParse(value).success)
+      .compile(schema);
+    expect(validate(example)).toBe(true);
+    expect(parseSettingsTransferPackageText(JSON.stringify(example))).toEqual(example);
+
+    const domain = example.domains['capture.image'];
+    const withName = (length: number) => ({
+      ...example,
+      domains: { ['a'.repeat(length)]: domain },
+    });
+    const limit = withName(128);
+    expect(validate(limit)).toBe(true);
+    expect(parseSettingsTransferPackageText(JSON.stringify(limit))).toEqual(limit);
+
+    const oversized = withName(129);
+    expect(validate(oversized)).toBe(false);
+    expect(() => parseSettingsTransferPackageText(JSON.stringify(oversized))).toThrowError(
+      expect.objectContaining({ code: 'invalid-package' })
+    );
   });
 
   it('rejects future formats with a stable error code', () => {

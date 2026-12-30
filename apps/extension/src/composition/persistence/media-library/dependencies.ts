@@ -10,7 +10,7 @@ import type {
   VideoProjectAssetSource,
   VideoProjectSource,
 } from '../../../features/video/project/types';
-import type { VideoWorkspace } from '../review-workspaces/contracts';
+import type { RampWorkspace, VideoWorkspace } from '../review-workspaces/contracts';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import { parsePersistedVideoProjectHistory } from '../projects/history-contracts';
 import {
@@ -111,11 +111,11 @@ export function reviewReferencesForMedia(media: MediaDependencyTarget): Readonly
 
 /** Auxiliary quick-edit refs include saved history/recovery, excluding the root's own sidecar. */
 export function reviewWorkspaceUsesMedia(
-  workspace: VideoWorkspace,
+  workspace: VideoWorkspace | RampWorkspace,
   media: MediaDependencyTarget,
   includeHistory = true
 ): boolean {
-  if (includeHistory && workspace.formatVersion === 5) {
+  if (includeHistory && (workspace.formatVersion === 5 || workspace.formatVersion === 7)) {
     if (retainedSequenceSources(workspace).some((source) => source.mediaId === media.id))
       return true;
   } else if (activeReviewMedia(workspace).has(media.id)) return true;

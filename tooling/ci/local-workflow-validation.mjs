@@ -48,6 +48,7 @@ export function requiresLocalWorkflowValidation(files) {
       file.startsWith('.github/actions/') ||
       file.startsWith('tooling/ci/fixtures/actionlint/') ||
       file === 'tooling/ci/validate-workflows.mjs' ||
+      file === 'tooling/ci/workflow-diagnostics.mjs' ||
       file === 'tooling/ci/local-workflow-validation.mjs' ||
       file === 'tooling/configs/ci/toolchain.lock.json' ||
       file === 'tooling/configs/ci/github-policy.json' ||

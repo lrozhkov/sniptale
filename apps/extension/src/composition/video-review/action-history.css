@@ -32,7 +32,7 @@
   height: 16px;
   margin: 0;
   accent-color: var(--sniptale-color-accent);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .review-history-checkbox:focus-visible {
   outline: 2px solid var(--sniptale-color-focus-ring, var(--sniptale-color-accent));
@@ -124,7 +124,7 @@
   background: transparent;
   color: var(--sniptale-color-text-primary);
   text-align: start;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .review-history-open:disabled,
 .review-track-items-open:disabled {

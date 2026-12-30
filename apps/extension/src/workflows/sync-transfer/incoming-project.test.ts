@@ -1,10 +1,15 @@
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { encodePortableReviewAssetRefs } from '../../composition/persistence/review-workspaces/asset-refs';
 import { loadProjectReplicaExport } from '../../composition/persistence/sync-capture/apply-video-project';
+import { captureRootKey } from '../../composition/persistence/sync-capture/contracts';
+import {
+  hydratePreparedVideoProjectReplicaRoot,
+  parsePreparedVideoProjectReplicaRoot,
+} from '../../composition/persistence/sync-capture/prepared-project';
 vi.mock('../../composition/persistence/sync-capture/apply-video-project', () => ({
   loadProjectReplicaExport: vi.fn(async () => null),
 }));
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   parsePortableVideoProjectMetadata,
@@ -15,7 +20,17 @@ import { createVideoProjectHistoryChange } from '../../features/video/project/hi
 import { collectVideoProjectHistorySources } from '../../features/video/project/history-capture';
 import type { AssetRef } from '../../composition/persistence/assets';
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
-import { projectSyncCatalog } from './catalog-graph';
+import { projectSyncCatalog, syncCatalogRootKey } from './catalog-graph';
+import { scanSyncCatalog } from './catalog';
+import { resolveCatalogConflict } from './conflict-resolution';
+import { createSyncDownloadAllowance } from './native-residency';
+import { dispatchPreparedOutgoing } from './outgoing';
+import { SyncRemoteError } from './remote-store';
+import {
+  authorization,
+  createReconciliationFixture,
+  scope,
+} from '../../composition/persistence/sync-capture/queue-reconciliation.test-support';
 import { createSyncAttempt, hashSyncText, parseSyncAttemptText } from './wire-record';
 import { prepareCatalogReplica } from './incoming';
 
@@ -24,12 +39,15 @@ import {
   ref,
   mediaEnvelope,
   projectEnvelope,
+  projectWithExportsAttempt,
   attempt,
   fixture,
   resetIncomingTestIO,
 } from './incoming.test-support';
 
 const io = vi.hoisted(() => ({
+  preparedDatabase: vi.fn(),
+  initializeDatabase: vi.fn(),
   active: false,
   reading: false,
   staged: [] as string[],
@@ -42,6 +60,13 @@ const io = vi.hoisted(() => ({
   scenarioPredecessor: vi.fn(),
   releaseReader: vi.fn(),
   resident: vi.fn(),
+}));
+vi.mock('../../composition/persistence/infrastructure/indexed-db/core', async (original) => ({
+  ...(await original<
+    typeof import('../../composition/persistence/infrastructure/indexed-db/core')
+  >()),
+  capturePreparedDatabase: io.preparedDatabase,
+  initDB: io.initializeDatabase,
 }));
 vi.mock('../../composition/persistence/sync-capture/catalog-admission', () => ({
   loadCatalogReplicaResidentCandidates: io.resident,
@@ -128,7 +153,14 @@ it.each(['success', 'journal-refusal', 'malformed-history'])(
     envelope.descriptor.objectCount++;
     envelope.descriptor.totalBytes += historyBlob.size;
     envelope.metadata = parseRootEnvelope({ ...envelope, metadata }).metadata;
-    const selected = await attempt(parseRootEnvelope(envelope), 'history-op', 6);
+    const selected = await attempt(
+      parseRootEnvelope(envelope),
+      'history-op',
+      6,
+      [],
+      1,
+      new Map([['history', hashSyncText(value)]])
+    );
     const media = await attempt(mediaEnvelope().envelope, 'media-op');
     for (const item of selected.objects)
       f.data.set(
@@ -161,6 +193,7 @@ it.each(['success', 'journal-refusal', 'malformed-history'])(
           );
           const assetId = `staged-${item.objectId}`;
           const file = new File(parts, item.filename, { type: item.mimeType });
+          expect(args.expectedSha256?.get(item.objectId)).toBe(hashSyncText(await file.text()));
           files.set(assetId, file);
           staged.push({
             objectId: item.objectId,
@@ -169,7 +202,7 @@ it.each(['success', 'journal-refusal', 'malformed-history'])(
               createdAt: 1,
               size: file.size,
               mimeType: file.type,
-              sha256: hashSyncText(await file.text()),
+              sha256: null,
               location: { kind: 'opfs' as const, objectKey: `objects/${assetId}` },
             },
           });
@@ -215,6 +248,285 @@ it.each(['success', 'journal-refusal', 'malformed-history'])(
   }
 );
 
+it.each([32, 33])(
+  'keeps both v1 and v5 heads and restores the selected %s exports through conflict resolution',
+  async (count) => {
+    const db = createReconciliationFixture();
+    io.preparedDatabase.mockReturnValue(db.database);
+    io.initializeDatabase.mockResolvedValue(db.database);
+    vi.stubGlobal('IDBKeyRange', {
+      bound: (lower: string, upper: string) => ({ lower, upper }),
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      io.preparedDatabase.mockReset();
+      io.initializeDatabase.mockReset();
+    });
+    const f = await fixture(true);
+    const media = await attempt(mediaEnvelope().envelope, 'media-op');
+    const legacy = await projectWithExportsAttempt(32, 'legacy', 3);
+    const next = await projectWithExportsAttempt(33, 'next', 4);
+    const selected = count === 32 ? legacy : next;
+    for (const entry of [media, next, legacy]) {
+      const record = await createSyncAttempt(entry.operationText, entry.attemptId);
+      f.data.set(record.recordKey, new Blob([record.recordText]));
+      for (const item of record.objects) f.data.set(item.remoteKey, new Blob([new Uint8Array(3)]));
+    }
+    // Neither attempt has a complete set. The smaller project also reuses one
+    // valid key for a different object with the same filename, digest and size.
+    const editing = selected.objects.find((item) => item.objectId === 'private')!;
+    const last = selected.objects.find((item) => item.objectId === `export-${count - 1}`)!;
+    const fresh = await createSyncAttempt(
+      selected.operationText,
+      '00000000-0000-0000-0000-000000000005'
+    );
+    const shared = selected.objects.find((item) => item.objectId === 'export-0')!;
+    const alias = selected.objects.find((item) => item.objectId === 'export-1')!;
+    const repair = await createSyncAttempt(
+      selected.operationText,
+      fresh.attemptId,
+      selected.objects.map((item, index) => {
+        if (count === 32 && item === alias) return { ...item, remoteKey: shared.remoteKey };
+        if (item === editing || item === last || (count === 32 && item === shared))
+          return fresh.objects[index]!;
+        return item;
+      })
+    );
+    const recovered = repair.objects.find((item) => item.objectId === 'private')!;
+    f.data.set(repair.recordKey, new Blob([repair.recordText]));
+    f.data.set(recovered.remoteKey, f.data.get(editing.remoteKey)!);
+    f.data.delete(editing.remoteKey);
+    const replaced = repair.objects.find((item) => item.objectId === shared.objectId)!;
+    if (count === 32) {
+      f.data.set(replaced.remoteKey, f.data.get(shared.remoteKey)!);
+      f.data.delete(alias.remoteKey);
+    }
+    const retained = selected.objects.map((item, index) =>
+      item === editing || (count === 32 && (item === shared || item === alias))
+        ? repair.objects[index]!
+        : item
+    );
+    const remote = {
+      ...f.remote,
+      stat: async (key: string) => {
+        const body = f.data.get(key);
+        if (!body) throw new SyncRemoteError('missing');
+        return { size: body.size };
+      },
+      write: vi.fn(async (key: string, body: Blob) => {
+        if (key.startsWith('Files/') || f.data.has(key)) throw new Error('Unexpected file write.');
+        f.data.set(key, body);
+      }),
+      list: async (prefix: string) => ({
+        objects: [...f.data]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, body]) => ({ key, size: body.size })),
+        prefixes: [],
+        nextCursor: null,
+      }),
+    };
+    const signal = new AbortController().signal;
+    const catalog = await scanSyncCatalog(remote, scope.spaceId, signal);
+    const rootKind = 'video-project';
+    const rootId = 'project';
+    const rootKey = syncCatalogRootKey(rootKind, rootId);
+    const expectedHeads = ['legacy', 'next'];
+    expect(catalog.invalid).toEqual([]);
+    expect(catalog.roots.get(rootKey)).toMatchObject({
+      heads: expectedHeads,
+      conflict: true,
+      blocked: false,
+    });
+    expect(catalog.operations.get('legacy')?.operation.version).toBe(1);
+    expect(catalog.operations.get('next')?.operation.version).toBe(5);
+    const admission = {
+      ...f.admission,
+      ...scope,
+      authorization,
+      ...(count === 33
+        ? { expectedBasis: ['legacy'], expectedLocalGeneration: 1, expectedWorkspaceRevision: 1 }
+        : {}),
+    };
+    if (count === 33) {
+      const nativeKey = captureRootKey(scope.spaceId, rootKind, rootId);
+      const key = JSON.stringify(['root-state', nativeKey]);
+      db.table('sync_capture').set(key, {
+        version: 1,
+        kind: 'root-state',
+        key,
+        createdAt: 1,
+        spaceId: scope.spaceId,
+        rootKind,
+        rootId,
+        rootKey: nativeKey,
+        generation: 1,
+        basis: ['legacy'],
+      });
+      const local = parsePortableVideoProjectMetadata(legacy.operation.envelope!.metadata);
+      vi.mocked(loadProjectReplicaExport).mockImplementation(async ({ exportId }) => {
+        const previous = local.projectExports.find(({ entry }) => entry.id === exportId);
+        if (!previous) return null;
+        const asset = ref(`legacy-${exportId}`);
+        return {
+          entry: { ...previous.entry, assetId: asset.assetId },
+          ref: asset,
+          copy: null,
+        };
+      });
+    }
+    await expect(
+      prepareCatalogReplica({ remote, catalog, rootKind, rootId, admission, signal })
+    ).rejects.toThrow('not ready');
+    expect(io.stage).not.toHaveBeenCalled();
+    expect(io.journal).not.toHaveBeenCalled();
+    const operationId = '10000000-0000-4000-8000-000000000001';
+    const expectedReads = [
+      editing.remoteKey,
+      recovered.remoteKey,
+      ...(count === 32 ? [shared.remoteKey, alias.remoteKey, replaced.remoteKey] : []),
+      last.remoteKey,
+    ];
+    const decision = await resolveCatalogConflict({
+      catalog,
+      remote,
+      signal,
+      downloadAllowance: createSyncDownloadAllowance({
+        maxBytes: expectedReads.length * 3,
+        maxObjects: expectedReads.length,
+      }),
+      scope,
+      authorization,
+      expectedHeads,
+      operationId,
+      selection: {
+        rootKind,
+        rootId,
+        operationId: selected.operation.operationId,
+        sourceDigest: hashSyncText(selected.operationText),
+      },
+    });
+    if (decision.phase !== 'prepared') throw new Error('Expected prepared resolution');
+    expect(decision.prepared.retainedObjects).toEqual(retained);
+    expect(f.reads.filter((key) => key.startsWith('Files/'))).toEqual(expectedReads);
+    f.reads.length = 0;
+    const published = await dispatchPreparedOutgoing(scope.spaceId, operationId, remote, signal, {
+      catalog,
+    });
+    expect(published.objects).toEqual(retained);
+    expect(remote.write.mock.calls.map(([key]) => key)).toEqual([published.recordKey]);
+    const resolved = await scanSyncCatalog(remote, scope.spaceId, signal);
+    expect(resolved.invalid).toEqual([]);
+    expect(resolved.roots.get(rootKey)).toMatchObject({ heads: [operationId], conflict: false });
+    expect(resolved.operations.get(operationId)?.operation).toEqual({
+      ...selected.operation,
+      kind: 'restore',
+      operationId,
+      parents: expectedHeads,
+    });
+    for (const branch of [legacy, next]) {
+      const saved = resolved.operations.get(branch.operation.operationId);
+      expect(saved?.operationText).toBe(branch.operationText);
+      expect(saved?.attempts[0]?.objects).toEqual(branch.objects);
+    }
+    const journal = await prepareCatalogReplica({
+      remote,
+      catalog: resolved,
+      rootKind,
+      rootId,
+      admission,
+      signal,
+    });
+    if (journal.payload.kind !== 'video-project') throw new Error('Expected project');
+    const staged = parsePreparedVideoProjectReplicaRoot(
+      JSON.parse(JSON.stringify(journal.payload.input.root))
+    );
+    const restored = await hydratePreparedVideoProjectReplicaRoot(staged);
+    expect(restored.exports?.map((row) => row.entry.id)).toEqual(
+      Array.from({ length: count }, (_, index) => `export-${index}`)
+    );
+    expect(restored.exports?.filter((row) => row.reuseExisting)).toHaveLength(
+      count === 33 ? 32 : 0
+    );
+    for (const row of restored.exports!) {
+      const binding = retained.find((item) => item.objectId === row.entry.id)!;
+      expect(row.remote).toEqual({
+        key: binding.remoteKey,
+        sha256: hashSyncText(await f.data.get(binding.remoteKey)!.text()),
+      });
+    }
+    expect(f.reads.filter((key) => key.startsWith('Files/'))).toEqual([recovered.remoteKey]);
+
+    const other = await fixture(true);
+    vi.mocked(loadProjectReplicaExport).mockResolvedValue(null);
+    f.reads.length = 0;
+    const received = await prepareCatalogReplica({
+      remote,
+      catalog: await scanSyncCatalog(remote, scope.spaceId, signal),
+      rootKind,
+      rootId,
+      signal,
+      admission: { ...other.admission, profileCreatedAt: 2 },
+    });
+    if (received.payload.kind !== 'video-project') throw new Error('Expected project');
+    const imported = await hydratePreparedVideoProjectReplicaRoot(received.payload.input.root);
+    expect(imported.exports?.map((row) => row.remote)).toEqual(
+      restored.exports?.map((row) => row.remote)
+    );
+    expect(imported.exports?.every((row) => !row.reuseExisting)).toBe(true);
+    expect(f.reads.filter((key) => key.startsWith('Files/'))).toEqual([recovered.remoteKey]);
+  }
+);
+
+it.each([32, 33])(
+  'restores every remote binding for %s saved exports without downloading their bodies',
+  async (count) => {
+    const f = await fixture(true);
+    const selected = await projectWithExportsAttempt(count);
+    const media = await attempt(mediaEnvelope().envelope, 'media-op');
+    const catalog = { ...f.catalog, ...projectSyncCatalog('space', [media, selected]) };
+    const editing = selected.objects.find((item) => item.objectId === 'private')!;
+    f.data.set(editing.remoteKey, new Blob([new Uint8Array(3)]));
+    const journal = await prepareCatalogReplica({
+      ...f,
+      catalog,
+      rootKind: 'video-project',
+      rootId: 'project',
+      signal: new AbortController().signal,
+    });
+    if (journal.payload.kind !== 'video-project') throw new Error('Expected project');
+    const staged = parsePreparedVideoProjectReplicaRoot(
+      JSON.parse(JSON.stringify(journal.payload.input.root))
+    );
+    const restored = await hydratePreparedVideoProjectReplicaRoot(staged);
+    expect(restored.exports).toHaveLength(count);
+    expect(new Set(restored.exports!.map((item) => item.ref.assetId)).size).toBe(count);
+    for (const item of restored.exports!) {
+      const object = selected.objects.find((object) => object.objectId === item.entry.id)!;
+      expect(item.entry.assetId).toBe(item.ref.assetId);
+      expect(item.entry.projectId).toBe(restored.entry.id);
+      expect(item.remote).toEqual({ key: object.remoteKey, sha256: hashSyncText('\0\0\0') });
+      expect(item.ref.sha256).toBe(item.remote.sha256);
+    }
+    expect(io.staged).toEqual(['private']);
+    expect(f.reads).toEqual([editing.remoteKey]);
+    if (count === 33) {
+      const broken = structuredClone(staged);
+      broken.exportParts!.parts.pop();
+      await expect(hydratePreparedVideoProjectReplicaRoot(broken)).rejects.toThrow();
+      expect(() =>
+        parsePreparedVideoProjectReplicaRoot({ ...staged, exports: restored.exports })
+      ).toThrow();
+      expect(() =>
+        parsePreparedVideoProjectReplicaRoot({
+          entry: staged.entry,
+          assets: staged.assets,
+          exports: restored.exports,
+        })
+      ).toThrow();
+    }
+  }
+);
+
 it('prepares editing bytes and checks borrowed originals without downloading exports', async () => {
   const f = await fixture(true);
   const journal = await prepareCatalogReplica({
@@ -239,6 +551,38 @@ it('prepares editing bytes and checks borrowed originals without downloading exp
     f.selected.objects.find((item) => item.objectId === 'private')!.remoteKey,
   ]);
 });
+it('refuses a saved export from a different lifetime even with matching bytes', async () => {
+  const f = await fixture(true);
+  const metadata = parsePortableVideoProjectMetadata(f.selected.operation.envelope!.metadata);
+  const entry = metadata.projectExports[0]!.entry;
+  const retained = {
+    entry: { ...entry, assetId: 'previous-export' },
+    ref: ref('previous-export'),
+    copy: null,
+  };
+  const args = {
+    ...f,
+    rootKind: 'video-project' as const,
+    rootId: 'project',
+    signal: new AbortController().signal,
+  };
+  const replacement = { ...retained, entry: { ...retained.entry, createdAt: entry.createdAt + 1 } };
+  vi.mocked(loadProjectReplicaExport)
+    .mockResolvedValueOnce(retained)
+    .mockResolvedValue(replacement);
+  await expect(prepareCatalogReplica(args)).rejects.toThrow();
+  expect(io.journal).not.toHaveBeenCalled();
+  expect(io.discard).not.toHaveBeenCalledWith(retained.ref.assetId);
+  vi.mocked(loadProjectReplicaExport).mockResolvedValue(retained);
+  const journal = await prepareCatalogReplica(args);
+  if (journal.payload.kind !== 'video-project') throw new Error('Expected project.');
+  expect(journal.payload.input.root.exports![0]).toMatchObject({
+    entry: retained.entry,
+    ref: retained.ref,
+    reuseExisting: true,
+  });
+});
+
 it.each(['new', 'reused', 'conflicting-codec'] as const)(
   'preserves a parameterized saved export MIME during incoming %s admission',
   async (mode) => {

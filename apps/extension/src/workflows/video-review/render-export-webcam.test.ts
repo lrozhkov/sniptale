@@ -8,7 +8,6 @@ import { renderRenderWindowFrames } from './render-export-composition.test-suppo
 import { createReviewPreviewRenderer } from './render-preview';
 import { createPreviewRenderResources } from './preview-render-resources';
 import { renderSharedCompositionWindow } from './render-export';
-import { createAdaptiveComparisonBudget } from '../../features/video/project/export/adaptive-frames';
 import {
   createReviewRectangle,
   switchReviewShape,
@@ -419,8 +418,6 @@ it('draws shape clips in pre-split foreground before stationary background in sh
           sourceTimes: [0],
         },
         fps: 2,
-        adaptive: false,
-        adaptiveBudget: createAdaptiveComparisonBudget(),
         videoOut,
         resultDuration: 0.5,
         onProgress: undefined,

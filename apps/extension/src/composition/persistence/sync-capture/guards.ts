@@ -134,6 +134,18 @@ function parsePendingCheckpoint(
   const rootKind = value['rootKind'];
   const rootId = value['rootId'];
   const rootKey = value['rootKey'];
+  const failure = value['enrollmentFailure'];
+  let enrollmentFailure: SyncPendingCheckpoint['enrollmentFailure'];
+  if (failure !== undefined) {
+    if (
+      !isRecord(failure) ||
+      (failure['reason'] !== 'unsupported-root' && failure['reason'] !== 'capture-failed') ||
+      !identity(failure['label']) ||
+      value['flushRequested'] !== true
+    )
+      return null;
+    enrollmentFailure = { reason: failure['reason'], label: failure['label'] };
+  }
   if (
     !isCaptureRootKind(rootKind) ||
     !identity(rootId) ||
@@ -163,6 +175,7 @@ function parsePendingCheckpoint(
     revision: value['revision'],
     dueAt: value['dueAt'],
     ...(value['flushRequested'] === true ? { flushRequested: true } : {}),
+    ...(enrollmentFailure ? { enrollmentFailure } : {}),
   };
 }
 

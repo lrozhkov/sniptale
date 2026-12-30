@@ -31,10 +31,12 @@ import { useReviewPlayback } from './use-playback';
 import { useReviewTimeMap } from './use-review-time';
 import { useReviewEditorAudioRuntime } from './use-review-audio-runtime';
 import type { LoadedReview } from './use-session';
+import type { ReviewMaster } from '../../workflows/video-review/audio-master';
 
 /** One transport owner: source-time playback, the review time map, and preview audio. */
 export function useReviewTransport(args: {
   resource: LoadedReview;
+  master?: ReviewMaster | undefined;
   mode?: 'basic' | 'advanced';
   edits: readonly ReviewEdit[];
   originalAudio: QuickEditOriginalAudio;
@@ -238,6 +240,8 @@ export function useReviewTransport(args: {
     [comparison.mix, montage]
   );
   const actionSoundPreview = useReviewEditorAudioRuntime({
+    master: args.master,
+    masterAudition: !!comparison.controls?.target,
     mappedOriginal: !!montage || args.mappedOriginal === true,
     ...(sequenceAudio ? { sequenceAudio } : {}),
     sequenceMix: args.sequenceMix,

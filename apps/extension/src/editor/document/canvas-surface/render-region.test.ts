@@ -351,6 +351,78 @@ it('exports the entire document independent of tile position and zoom', () => {
   ]);
 });
 
+it.each([
+  { size: 800, zoom: 0.881 },
+  { size: 63, zoom: 0.201 },
+])(
+  'preserves the final row and column of a $size px document exported at zoom $zoom',
+  async ({ size, zoom }) => {
+    const element = document.createElement('canvas');
+    document.createElement('div').append(element);
+    const canvas = new EditorCanvas(element);
+    try {
+      canvas.setRenderViewport(document.createElement('div'), document.createElement('div'));
+      canvas.setDocumentGeometry({ width: size, height: size }, 2048);
+      canvas.setPresentationScale(zoom);
+      const marker = {
+        originX: 'left',
+        originY: 'top',
+        strokeWidth: 0,
+      } as const;
+      const right = new Rect({
+        ...marker,
+        left: size - 1,
+        top: 0,
+        width: 1,
+        height: size,
+        fill: '#f00',
+      });
+      const bottom = new Rect({
+        ...marker,
+        left: 0,
+        top: size - 1,
+        width: size - 1,
+        height: 1,
+        fill: '#00f',
+      });
+      canvas.add(right, bottom);
+      canvas.setActiveObject(bottom);
+      const viewport = [...canvas.viewportTransform];
+      for (const multiplier of [1, 2]) {
+        const output = canvas.renderDocumentCanvas(multiplier);
+        const side = size * multiplier;
+        expect([output.width, output.height]).toEqual([side, side]);
+        const context = output.getContext('2d')!;
+        const pixel = (x: number, y: number) => Array.from(context.getImageData(x, y, 1, 1).data);
+        expect(pixel(side - 1, 10)).toEqual([255, 0, 0, 255]);
+        expect(pixel(10, side - 1)).toEqual([0, 0, 255, 255]);
+        expect(pixel(side - multiplier - 1, side - multiplier - 1)).toEqual([0, 0, 0, 0]);
+        expect(canvas.viewportTransform).toEqual(viewport);
+        expect(canvas.getActiveObject()).toBe(bottom);
+      }
+    } finally {
+      await canvas.dispose();
+    }
+  }
+);
+
+it('keeps the requested preview width without rounding a fractional height up', async () => {
+  const element = document.createElement('canvas');
+  document.createElement('div').append(element);
+  const canvas = new EditorCanvas(element);
+  try {
+    canvas.setRenderViewport(document.createElement('div'), document.createElement('div'));
+    canvas.setDocumentGeometry({ width: 800, height: 520 }, 2048);
+    for (const zoom of [1, 0.2, 0.881, 1.25]) {
+      canvas.setPresentationScale(zoom);
+      const preview = canvas.renderDocumentCanvas(196 / 800);
+      expect([preview.width, preview.height]).toEqual([196, 127]);
+    }
+  } finally {
+    await canvas.dispose();
+  }
+});
+
 it('clears and paints only the visible part of the interactive canvases', () => {
   const canvas = new EditorCanvas(document.createElement('canvas'));
   const viewport = document.createElement('div');

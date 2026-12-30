@@ -1,3 +1,4 @@
+import { DEFAULT_COLOR_CANVAS_SELECTION } from '@sniptale/ui/default-colors/constants';
 import { LoaderCircle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DrawingPoint, DrawingSimplifyObject } from '../../features/drawing/public';
@@ -96,7 +97,10 @@ export function DrawingSimplifyLayer(props: {
         position: props.viewportOrigin ? 'absolute' : 'fixed',
         pointerEvents: 'none',
         ...(!props.object.result
-          ? { border: '1px dashed #2563eb', boxSizing: 'border-box' as const }
+          ? {
+              border: `1px dashed ${DEFAULT_COLOR_CANVAS_SELECTION}`,
+              boxSizing: 'border-box' as const,
+            }
           : {}),
         left: bounds.x - props.projection.x - (props.viewportOrigin?.x ?? 0),
         top: bounds.y - props.projection.y - (props.viewportOrigin?.y ?? 0),

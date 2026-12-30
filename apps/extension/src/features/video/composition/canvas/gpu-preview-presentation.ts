@@ -144,6 +144,7 @@ export function createGpuPreviewPresentationOwner(options: {
       entry.context.configure({
         device: options.device,
         format: options.format,
+        usage: 0x01 | 0x10,
         alphaMode: 'premultiplied',
       });
       entry.configured = true;

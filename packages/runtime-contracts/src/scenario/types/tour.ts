@@ -1,4 +1,5 @@
 import type { WindowHeader } from '../../window-header';
+import type { LibraryFont } from '../../validation/text';
 import type { Paint } from '@sniptale/foundation/paint';
 import type { GuideImageSource } from './image-source';
 
@@ -50,6 +51,7 @@ export const TOUR_HINT_SURFACE: TourHintSurface = {
 };
 
 export interface TourTextAppearance {
+  font?: 'sans' | LibraryFont | undefined;
   /** Distance from the hotspot center in CSS pixels; captions ignore it. */
   calloutGap?: number | undefined;
   surface?: TourHintSurface | undefined;
@@ -70,6 +72,7 @@ export function resolveTourTextAppearance(
   const appearance = value ?? defaults;
   return {
     ...appearance,
+    ...((appearance.font ?? defaults.font) ? { font: appearance.font ?? defaults.font } : {}),
     calloutGap: appearance.calloutGap ?? defaults.calloutGap ?? 30,
     ...((appearance.surface ?? defaults.surface)
       ? { surface: appearance.surface ?? defaults.surface }
@@ -213,6 +216,29 @@ export function tourTextDefaults(style: TourDocument['style'], kind: 'hotspot' |
   return kind === 'hotspot'
     ? (style.hotspotAppearance ?? style.textAppearance)
     : style.textAppearance;
+}
+
+/** Navigation and end cards use the caption default. Player controls keep their own fonts. */
+export function tourFontUsage(tour: TourDocument): Map<LibraryFont, string> {
+  const usage = new Map<LibraryFont, string>();
+  const add = (font: TourTextAppearance['font'], text: string) => {
+    const id = !font || font === 'sans' ? 'face-golos' : font;
+    if (text.trim()) usage.set(id, (usage.get(id) ?? '') + text);
+  };
+  if (tour.endScreen.enabled) {
+    add(tour.style.textAppearance.font, tour.endScreen.title);
+    add(tour.style.textAppearance.font, tour.endScreen.description);
+  }
+  for (const slide of tour.slides) {
+    if (slide.kind === 'navigation') {
+      add(tour.style.textAppearance.font, slide.title);
+      add(tour.style.textAppearance.font, slide.description);
+      continue;
+    }
+    for (const { type, object } of slide.actions)
+      add(object.appearance?.font ?? tourTextDefaults(tour.style, type).font, object.text);
+  }
+  return usage;
 }
 
 /** Independent audio reference, with an explicit trim inside the decoded duration. */

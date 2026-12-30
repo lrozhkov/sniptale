@@ -5,6 +5,7 @@ import { formatDuration } from '../../runtime/observability/run-metrics.helpers.
 import { summarizeTimeline } from '../../runtime/observability/timeline-metrics.mjs';
 
 const SUMMARY_PROBLEM_LIMIT = 6;
+const HARNESS_FRESHNESS_STEP_ID = 'qa.rule.harness-qa';
 
 function collectChildRunLogPaths(record) {
   const paths = new Set();
@@ -35,9 +36,8 @@ function problemCategory(step) {
 function skipReason(step) {
   if (step.skipReasonId) return step.skipReasonId;
   const detail = String(step.detail ?? '').toLowerCase();
-  if (step.status === 'blocked') return 'blocked-by-prerequisite';
+  if (step.label === 'No applicable targets') return 'no-applicable-targets';
   if (detail.includes('help requested')) return 'help-requested';
-  if (detail.includes('fresh') || detail.includes('reuse')) return 'fresh-proof-reused';
   if (
     detail.includes('no matching') ||
     detail.includes('no changed') ||
@@ -147,7 +147,9 @@ export function formatObservedBlocker(step, sanitizeText = sanitizeLogText) {
 function createStructuredDiagnostic(step, definition, failed) {
   const evidence = step.evidence ?? [];
   const locations = structuredLocations(step);
-  if (!failed && evidence.length === 0 && locations.length === 0) return null;
+  const harnessResult =
+    definition.id === HARNESS_FRESHNESS_STEP_ID && step.status === 'ok' && step.summary;
+  if (!failed && evidence.length === 0 && locations.length === 0 && !harnessResult) return null;
   return {
     summary: step.summary ?? step.detail ?? (failed ? 'step failed' : null),
     locations,
@@ -207,12 +209,82 @@ export function normalizeObservedStep(step) {
   };
 }
 
-export function formatObservedRunSummary({ label, record, runPath }) {
+function boundedList(items) {
+  const shown = items.slice(0, SUMMARY_PROBLEM_LIMIT);
+  if (shown.length < items.length) shown.push(`+${items.length - shown.length} more`);
+  return shown.join(', ');
+}
+
+function stepDecisionLines(steps) {
+  const skipped = steps.filter((step) => step.outcome === 'skipped');
+  const reasons = Map.groupBy(skipped, (step) => step.skipReasonId);
+  const inherited = steps.filter((step) => step.outcome === 'inherited');
+  const reused = reasons.get('fresh-proof-reused') ?? [];
+  const lines = [];
+  const harness = steps.find(
+    (step) => step.stepId === HARNESS_FRESHNESS_STEP_ID && step.outcome === 'passed'
+  );
+  if (harness?.diagnostic?.summary)
+    lines.push(oneLine(harness.diagnostic.summary, sanitizeLogText));
+  if (inherited.length) {
+    lines.push(`Inherited: ${boundedList(inherited.map((step) => step.stepId))}`);
+  }
+  if (reused.length) lines.push(`Reused: ${boundedList(reused.map((step) => step.stepId))}`);
+  if (skipped.length) {
+    const counts = [...reasons].map(([reason, group]) => `${reason}=${group.length}`);
+    lines.push(`Skipped: ${skipped.length} — ${boundedList(counts)}`);
+  }
+  return lines;
+}
+
+function timingLines(record) {
+  if (!record.timeline) return [];
   const timeline = summarizeTimeline(record);
+  const lines = [];
+  const hasWork = record.timeline.activities.some(
+    (activity) => activity.kind !== 'host-admission' && activity.startedAt != null
+  );
+  if (hasWork) {
+    lines.push(
+      [
+        `Timeline: wall=${formatDuration(timeline.wallClockMs)}`,
+        `critical=${formatDuration(timeline.criticalPathMs)}`,
+        `active=${formatDuration(timeline.activeExecutionMs)}`,
+      ].join('; ')
+    );
+  }
+  if (timeline.queueWaitMs || timeline.resourceWaitMs) {
+    lines.push(
+      [
+        `Wait totals: queue=${formatDuration(timeline.queueWaitMs)}`,
+        `resource=${formatDuration(timeline.resourceWaitMs)}`,
+      ].join('; ')
+    );
+  }
+  const slow = hasWork
+    ? timeline.topSlowActivities.map(({ activityId, durationMs }) => [activityId, durationMs])
+    : (record.steps ?? [])
+        .filter(
+          (step) =>
+            step.durationMs > 0 && !['inherited', 'skipped', 'blocked'].includes(step.outcome)
+        )
+        .toSorted((left, right) => right.durationMs - left.durationMs)
+        .slice(0, 5)
+        .map(({ stepId, durationMs }) => [stepId, durationMs]);
+  if (slow.length) {
+    const times = slow.map(([id, durationMs]) => `${id}=${formatDuration(durationMs)}`);
+    lines.push(`${hasWork ? 'Slow activities' : 'Slow steps'}: ${times.join(', ')}`);
+  }
+  if (timeline.reused.length) lines.push(`Reused activities: ${boundedList(timeline.reused)}`);
+  if (timeline.skipped.length) lines.push(`Skipped activities: ${boundedList(timeline.skipped)}`);
+  return lines;
+}
+
+export function formatObservedRunSummary({ label, record, runPath }) {
   const problems = record.summary.problemIds;
   const result =
-    record.status === 'skipped'
-      ? 'skipped'
+    record.status === 'skipped' || record.status === 'interrupted'
+      ? record.status
       : problems.length === 0
         ? 'all passed'
         : 'problems found';
@@ -224,6 +296,9 @@ export function formatObservedRunSummary({ label, record, runPath }) {
             ? `, +${problems.length - SUMMARY_PROBLEM_LIMIT} more`
             : ''
         }`;
+  const diagnostics =
+    record.repository?.mode === 'product-diagnostics' ||
+    record.repository?.mode === 'executed-product-diagnostics-checkpoint-only';
   const pathLines = [
     `Run record: ${runPath}`,
     record.log?.path ? `Run log: ${record.log.path}` : '',
@@ -231,30 +306,12 @@ export function formatObservedRunSummary({ label, record, runPath }) {
       (logPath) => `Child run log: ${logPath}`
     ),
   ].filter(Boolean);
-  const timingLines = record.timeline
-    ? [
-        [
-          `Timeline: wall=${formatDuration(timeline.wallClockMs)}`,
-          `critical=${formatDuration(timeline.criticalPathMs)}`,
-          `active=${formatDuration(timeline.activeExecutionMs)}`,
-        ].join('; '),
-        [
-          `Wait: queue=${formatDuration(timeline.queueWaitMs)}`,
-          `resource=${formatDuration(timeline.resourceWaitMs)}`,
-        ].join('; '),
-        `Slow: ${
-          timeline.topSlowActivities
-            .map(({ activityId, durationMs }) => `${activityId}=${formatDuration(durationMs)}`)
-            .join(', ') || 'none'
-        }`,
-        `Reused: ${timeline.reused.join(', ') || 'none'}`,
-        `Skipped: ${timeline.skipped.join(', ') || 'none'}`,
-      ]
-    : [];
   return `${[
     `${label}: ${result} in ${formatDuration(record.durationMs ?? 0)}`,
     problemLine,
-    ...timingLines,
+    ...(diagnostics ? ['Product diagnostics only. Harness approval is required.'] : []),
+    ...stepDecisionLines(record.steps ?? []),
+    ...timingLines(record),
     ...pathLines,
   ].join('\n')}\n`;
 }

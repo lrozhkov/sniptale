@@ -9,6 +9,10 @@ import {
 } from '../../../../catalog-fixture.test-support';
 
 import { translate } from '../../../../../platform/i18n';
+import {
+  SettingsNavigationLockProvider,
+  useSettingsNavigationLock,
+} from '../../../../section-surface';
 import { buildAppearanceContextMenuOptions, buildPopupStartupOptions } from '../copy';
 import { AppearanceSectionContent } from './index';
 import { CONTEXT_MENU_PENDING_DRAFT_KEY } from './context-menu-draft-recovery';
@@ -272,3 +276,45 @@ vi.mock('../../../../../platform/i18n/catalog-transport', () => ({
 }));
 
 beforeAll(() => prepareSettingsTranslations('ru'));
+
+it('disables the Interface and context menu tabs while the appearance editor owns navigation', async () => {
+  const change = vi.fn();
+  const state = createState();
+  function Surface() {
+    const { locked, setLocked } = useSettingsNavigationLock();
+    return (
+      <>
+        <button type="button" onClick={() => setLocked(!locked)}>
+          Toggle
+        </button>
+        <AppearanceSectionContent state={state} onViewChange={change} />
+      </>
+    );
+  }
+  setupAppearanceContentTest();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  try {
+    await act(async () =>
+      root?.render(
+        <SettingsNavigationLockProvider>
+          <Surface />
+        </SettingsNavigationLockProvider>
+      )
+    );
+    const lock = container.querySelector('button')!;
+    const tabs = container.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="settings.subpage-tabs"] button'
+    );
+    expect(tabs.length).toBeGreaterThan(1);
+    act(() => lock.click());
+    expect(Array.from(tabs).every((tab) => tab.disabled)).toBe(true);
+    act(() => tabs[1]?.click());
+    expect(change).not.toHaveBeenCalled();
+    act(() => lock.click());
+    expect(tabs[1]?.disabled).toBe(false);
+  } finally {
+    cleanupAppearanceContentTest();
+  }
+});

@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createReviewPreviewPerformance,
@@ -2762,4 +2763,57 @@ describe('Gallery transport diagnostic clock snapshot', () => {
     ]);
     unregister();
   });
+});
+
+const speedRampEdit = (curve: 'smooth' | 'linear'): ReviewEdit => ({
+  id: 'accelerate',
+  kind: 'speed',
+  start: 2,
+  end: 10,
+  requestedStart: 2,
+  requestedEnd: 10,
+  rate: 4,
+  audio: 'speed',
+  ramp: SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve, inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  ).store(),
+});
+
+it('advances a speed ramp on the result clock without audio and invalidates a changed curve', async () => {
+  const f = fixture({ edits: [speedRampEdit('smooth')] });
+  await f.controller.play();
+  f.advance(2200);
+  f.controller.tick();
+  const live = f.controller.readPosition();
+  expect(live.resultTime).toBeCloseTo(2.2, 10);
+  expect(live.source?.mediaTime).toBeCloseTo(2.3125, 10);
+  f.configure({ edits: [speedRampEdit('linear')] });
+  expect(f.controller.getStatusSnapshot().playing).toBe(false);
+  expect(f.controller.readPosition().mapRevision).toBe(live.mapRevision + 1);
+  f.controller.seekResult(2.2);
+  expect(f.media.time).toBeCloseTo(2.35, 10);
+  f.controller.seekResult(4.65);
+  expect(f.media.time).toBeCloseTo(10.2, 10);
+});
+
+it('samples a held frame inside the ramp on the graph clock and resumes the same motion', async () => {
+  const f = fixture({ edits: [speedRampEdit('smooth'), hold('middle', 6, 1)] });
+  f.audioTime(0);
+  await f.controller.play();
+  f.audioTime(3.2);
+  f.controller.tick();
+  expect(f.controller.readPosition().source).toMatchObject({
+    kind: 'freeze',
+    sourceTime: 6,
+    mediaTime: 5.98,
+  });
+  f.audioTime(5.05);
+  f.controller.tick();
+  expect(f.controller.readPosition().source?.mediaTime).toBeCloseTo(9.375, 10);
+  f.controller.pause();
+  expect(f.media.time).toBeCloseTo(9.375, 10);
+  await f.controller.play();
+  f.audioTime(5.65);
+  expect(f.controller.readPosition().source?.mediaTime).toBeCloseTo(10.2, 10);
 });

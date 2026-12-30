@@ -22,12 +22,16 @@ function deferred() {
   return { promise, resolve };
 }
 
-function createMuxer(target: Target, container: 'webm' | 'mp4' = 'webm') {
+function createMuxer(
+  target: Target,
+  container: 'webm' | 'mp4' = 'webm',
+  minimumClusterDuration = 1
+) {
   const output = new Output({
     target,
     format:
       container === 'webm'
-        ? new WebMOutputFormat({ appendOnly: true, minimumClusterDuration: 1 })
+        ? new WebMOutputFormat({ appendOnly: true, minimumClusterDuration })
         : new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 1 }),
   });
   const source = new EncodedAudioPacketSource('opus');
@@ -88,14 +92,29 @@ describe('live encoded output batching', () => {
   );
 
   it('reproduces the per-packet durable-write amplification of the previous target', async () => {
+    // The WebM muxer now buffers a complete cluster. Give each key packet its own
+    // cluster to exercise the previous write pattern on both targets.
+    async function mux(target: Target) {
+      const { output, source } = createMuxer(target, 'webm', 0);
+      await output.start();
+      await addPackets(source, 150);
+      source.close();
+      await output.finalize();
+    }
     const append = vi.fn(async (_chunk: Uint8Array) => undefined);
     const target = new AppendOnlyStreamTarget(new WritableStream<Uint8Array>({ write: append }));
-    const { output, source } = createMuxer(target);
-    await output.start();
-    await addPackets(source, 150);
-    source.close();
-    await output.finalize();
+    await mux(target);
     expect(append.mock.calls.length).toBeGreaterThan(100);
+    const chunks: Blob[] = [];
+    await mux(
+      createLiveOutputTarget({
+        async append(chunk) {
+          chunks.push(chunk);
+        },
+      })
+    );
+    expect(chunks.length).toBeLessThan(6);
+    expect(await readPackets(chunks)).toHaveLength(150);
   });
 
   it('does not finalize or publish until the final partial block is durably acknowledged', async () => {

@@ -1,3 +1,5 @@
+import type { FabricObject } from 'fabric';
+
 type EditorArrowKeyCode = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
 
 export interface EditorSelectionNudge {
@@ -10,6 +12,25 @@ export interface EditorSelectionNudge {
 export interface EditorSelectionNudgeSession {
   code: EditorArrowKeyCode;
   step: number;
+}
+
+interface HandleEdit {
+  handle: FabricObject;
+  current(): boolean;
+  finish(): boolean;
+}
+
+/** Only a missing edit lets the controller try another selection. */
+export function nudgeEditHandle(
+  edit: HandleEdit | undefined,
+  delta: Pick<EditorSelectionNudge, 'deltaX' | 'deltaY'>
+): boolean | null {
+  if (!edit) return null;
+  if (!edit.current()) return false;
+  const { handle } = edit;
+  handle.set({ left: handle.left + delta.deltaX, top: handle.top + delta.deltaY });
+  handle.setCoords();
+  return edit.finish();
 }
 
 export function createSelectionNudge(code: string, shiftKey: boolean): EditorSelectionNudge | null {

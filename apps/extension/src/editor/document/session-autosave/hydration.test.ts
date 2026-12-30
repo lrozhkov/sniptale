@@ -9,6 +9,24 @@ import {
 } from './autosave.test-support';
 
 describe('image document hydration ownership', () => {
+  it('keeps autosave closed when an existing project cannot be read', async () => {
+    const { createEditorSessionAutosaveService } = await import('./');
+    const autosave = createEditorSessionAutosaveService();
+    activate(autosave);
+    const hydration = autosave.beginHydration(() => true);
+    const invalid = new Error('Image project metadata is invalid.');
+    getWorkspaceMock.mockRejectedValueOnce(invalid);
+    await expect(autosave.restoreDraft('image-1')).rejects.toBe(invalid);
+    expect(getWorkspaceMock).toHaveBeenCalledWith('image-1', { throwOnUnreadable: true });
+    hydration.finish(false);
+    const serialize = vi.fn(() => createDocument('Previous canvas'));
+    autosave.scheduleAutosave(createDocument('Previous canvas'));
+    await autosave.flushAutosave(serialize, { background: true });
+    expect(serialize).not.toHaveBeenCalled();
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    autosave.dispose();
+  });
+
   it('rejects a queued explicit capture across same-root hydration even after it finishes', async () => {
     const { createEditorSessionAutosaveService } = await import('./');
     const autosave = createEditorSessionAutosaveService();

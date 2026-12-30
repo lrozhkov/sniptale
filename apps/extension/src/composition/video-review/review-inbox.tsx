@@ -1,4 +1,5 @@
 import { createLogger } from '@sniptale/platform/observability/logger';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import { ReviewHostContext } from './review-host';
 import { VoiceInputButton } from '../voice-input/button';
 import { getVoiceInputProviderErrorKey } from '../voice-input/provider-error-copy';
@@ -54,6 +55,7 @@ import type { ReviewInspectorNavigation } from './inspector-navigation';
 type ReviewAction = Extract<ReviewInput, { type: 'action' }>['action'];
 type Label = keyof TranslationDictionary['gallery']['reviewTasks'];
 const label = (key: Label) => translate(`gallery.reviewTasks.${key}`);
+type TaskGroup = 'general' | 'timed';
 type Sort = 'created' | 'timeline' | 'completed' | 'queue';
 type Connection = NonNullable<ReturnType<ReviewAgent['getSnapshot']>>;
 type Context = {
@@ -69,6 +71,37 @@ export const ReviewInboxContext = createContext<Context | null>(null);
 export function useReviewInbox() {
   return useContext(ReviewInboxContext);
 }
+/** Open a new connection once, allowing a focused inspector field to finish first. */
+export function useInboxEntry(
+  value: Context | null,
+  dismiss: ((next: null) => void) | null | undefined
+) {
+  const [opened, setOpened] = useState<string | null>(null);
+  const connection = value?.connection;
+  useEffect(() => {
+    if (!value || !connection || opened === connection.id) return;
+    let pending: Element | null = null;
+    const enter = () => {
+      if (value.agent.getSnapshot()?.id !== connection.id) return;
+      const field = document.activeElement;
+      if (
+        field?.closest('[data-ui="gallery.videoReview.inspector"]') &&
+        field.matches('textarea,input,select,[contenteditable=true]')
+      ) {
+        pending = field;
+        field.addEventListener('blur', enter, { once: true });
+        return;
+      }
+      setOpened(connection.id);
+      dismiss?.(null);
+      value.navigation.setSection('comments');
+    };
+    enter();
+    return () => pending?.removeEventListener('blur', enter);
+  }, [value, connection, opened, dismiss]);
+  return !!connection && opened === connection.id;
+}
+
 const names = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' };
 function name(connection: Connection) {
   return connection.client === 'other' ? label('other') : names[connection.client];
@@ -360,22 +393,30 @@ function Chip({
     </span>
   );
 }
+function closeOptions(details: HTMLDetailsElement) {
+  details.open = false;
+  details.querySelector('summary')?.focus();
+}
 function Action({
   actionKey: title,
   children,
+  pressed,
   run,
 }: {
   actionKey: Label;
   children?: ReactNode;
+  pressed?: boolean;
   run: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={(event) => {
-        event.currentTarget.closest('details')?.removeAttribute('open');
+        const details = event.currentTarget.closest('details');
+        if (details?.open) closeOptions(details);
         run();
       }}
+      aria-pressed={pressed}
       title={label(title)}
       aria-label={label(title)}
     >
@@ -411,12 +452,26 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
   const [done, setDone] = useState(!connection);
   const [orders, setOrders] = useState(() => ({ active: readOrder(false), done: readOrder(true) }));
   const sort = orders[done ? 'done' : 'active'];
-  const [fold, setFold] = useState({ general: false, timed: false });
+  const groupScope = done ? 'tasks:done' : 'tasks:active';
+  const groups = {
+    general: useInspectorDisclosure(groupScope + ':general', true),
+    timed: useInspectorDisclosure(groupScope + ':timed', true),
+  };
+  const [revealed, setRevealed] = useState<TaskGroup>();
   const [draft, setDraft] = useState<Draft>(() => ({
     text: '',
     anchor: reviewSelectionTarget(value.selection, doc) ?? value.current(),
   }));
   const [response, respond] = useState<Response>();
+  const responseDrafts = useRef(new Map<string, Response>());
+  useEffect(() => {
+    const drafts = responseDrafts.current;
+    if (!drafts.size) return;
+    const ids = new Set(doc.annotations.map((note) => note.id));
+    for (const [key, draft] of drafts) {
+      if (!ids.has(draft.row.note.id)) drafts.delete(key);
+    }
+  }, [doc.annotations]);
   const [stopEdit, setStopEdit] = useState<string>();
   const [pending, setPending] = useState(0);
   const [failed, setFailed] = useState<{ retry: (() => void) | null; text: string }[]>([]);
@@ -498,12 +553,13 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
       position: positions.get(note.id) ?? 0,
     }));
   }, [doc.annotations, ledger, resolve]);
+  const resumeEdit = useEffectEvent((row: Row) => begin(row, 'edit'));
   useEffect(() => {
     if (!stopEdit) return;
     const stopped = rows.find((row) => row.note.id === stopEdit);
     if (stopped?.job.state === 'draft') {
       setStopEdit(undefined);
-      begin(stopped, 'edit');
+      resumeEdit(stopped);
     }
   }, [rows, stopEdit]);
   const finished = rows.filter((row) => row.job.state === 'done');
@@ -534,11 +590,12 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
   });
   useLayoutEffect(() => followNewTask(), [lastId]);
   const revealSelection = useEffectEvent(() => {
-    if (!visible || !selectedId) return;
-    const row = rows.find((item) => item.note.id === selectedId);
-    if (!row) return;
-    const group = row.note.anchor.kind === 'project' ? 'general' : 'timed';
-    setFold((old) => (old[group] ? { ...old, [group]: false } : old));
+    const row = visible && selectedId && shown.find((item) => item.note.id === selectedId);
+    if (!row) {
+      setRevealed(undefined);
+      return;
+    }
+    setRevealed(row.note.anchor.kind === 'project' ? 'general' : 'timed');
     const id = requestAnimationFrame(() =>
       list.current
         ?.querySelector('[aria-pressed=true][data-note-row]')
@@ -546,11 +603,12 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     );
     return () => cancelAnimationFrame(id);
   });
-  useLayoutEffect(() => revealSelection(), [visible, selectedId]);
+  useLayoutEffect(() => revealSelection(), [visible, selectedId, done]);
   useLayoutEffect(() => {
     if (connection && lastConnection.current !== connection.id) {
       lastConnection.current = connection.id;
       setDone(false);
+      responseDrafts.current.clear();
       respond(undefined);
       setDraft((old) => ({
         ...old,
@@ -649,8 +707,24 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
       'text' in change ? change.text : ''
     );
   }
-  function begin(row: Row, kind: Response['kind']) {
-    respond({ row, kind, text: kind === 'edit' ? row.note.text : '', anchor: row.note.anchor });
+  function begin(row: Row, kind: Response['kind'], anchor?: ReviewNoteContext) {
+    const drafts = responseDrafts.current;
+    if (response) {
+      const note = response.row.note;
+      const initial = response.kind === 'edit' ? note.text : '';
+      // Keep the original revision so a restored draft cannot overwrite a newer edit.
+      if (response.text !== initial || response.anchor !== note.anchor)
+        drafts.set(response.kind + ':' + note.id, response);
+    }
+    const key = kind + ':' + row.note.id;
+    const next = drafts.get(key) ?? {
+      row,
+      kind,
+      text: kind === 'edit' ? row.note.text : '',
+      anchor: row.note.anchor,
+    };
+    drafts.delete(key);
+    respond(anchor ? { ...next, anchor } : next);
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
   }
   function save() {
@@ -748,7 +822,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
                 event.currentTarget.querySelector('div')?.scrollIntoView({ block: 'nearest' });
             }}
           >
-            <summary aria-label={label('more')}>
+            <summary aria-label={label('more')} title={label('more')}>
               <MoreHorizontal size={15} />
             </summary>
             <div>
@@ -836,41 +910,37 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
             <Action
               actionKey="rebind"
               run={() =>
-                respond({
-                  row,
-                  kind: 'edit',
-                  text: note.text,
-                  anchor: reviewSelectionTarget(value.selection, doc) ?? value.current(),
-                })
+                begin(row, 'edit', reviewSelectionTarget(value.selection, doc) ?? value.current())
               }
             />
-            <Action
-              actionKey="makeGeneral"
-              run={() =>
-                respond({ row, kind: 'edit', text: note.text, anchor: { kind: 'project' } })
-              }
-            />
+            <Action actionKey="makeGeneral" run={() => begin(row, 'edit', { kind: 'project' })} />
           </>
         )}
         {done && <Action actionKey="reopen" run={() => action(row, { kind: 'reopen' })} />}
       </article>
     );
   }
-  function group(key: 'general' | 'timed') {
+  function group(key: TaskGroup) {
     const items = shown.filter(
       (row) => (row.note.anchor.kind === 'project') === (key === 'general')
     );
     if (!items.length) return null;
+    const [expanded, setExpanded] = groups[key];
+    const open = expanded || revealed === key;
     return (
       <section>
         <button
           type="button"
-          aria-expanded={!fold[key]}
-          onClick={() => setFold({ ...fold, [key]: !fold[key] })}
+          aria-expanded={open}
+          onClick={() => {
+            if (revealed === key) setRevealed(undefined);
+            setExpanded(!open);
+          }}
         >
-          {fold[key] ? '▸' : '▾'} {label(key)} {items.length}
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+          {label(key)} {items.length}
         </button>
-        {!fold[key] && items.map(line)}
+        {open && items.map(line)}
       </section>
     );
   }
@@ -882,6 +952,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     : connection?.auto
       ? 'submit'
       : 'create';
+  const sortTitle = translate('gallery.app.sortLabel') + ' · ' + label(sort);
   const sorts: Sort[] = done
     ? ['completed', 'created', 'timeline']
     : ['created', 'timeline', 'queue'];
@@ -893,8 +964,19 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
         const details = event.target.closest('details');
         if (details?.open) {
           event.stopPropagation();
-          details.open = false;
-          details.querySelector('summary')?.focus();
+          closeOptions(details);
+        } else if (
+          !connection &&
+          !event.repeat &&
+          !event.defaultPrevented &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          exit();
         }
       }}
       onBlur={(event) => {
@@ -927,7 +1009,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
           />
         </div>
         <details className="review-options">
-          <summary aria-label={label(sort)} title={label(sort)}>
+          <summary aria-label={sortTitle} title={sortTitle}>
             <ArrowUpDown size={15} />
           </summary>
           <div>
@@ -935,6 +1017,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
               <Action
                 key={key}
                 actionKey={key}
+                pressed={sort === key}
                 run={() => {
                   setOrders({ ...orders, [done ? 'done' : 'active']: key });
                   order(done, key);
@@ -1080,7 +1163,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
                 event.keyCode !== 229
               ) {
                 event.preventDefault();
-                save();
+                if (!event.repeat) save();
               }
               if (event.key === 'Escape') {
                 if (dictating || voiceError) voice.cancel();

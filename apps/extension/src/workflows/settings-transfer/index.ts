@@ -1,5 +1,6 @@
 export * from './registry';
-export * from './fingerprint';
+export { fingerprintSettingsTransferDomains } from './fingerprint';
+export * from './palette-acceptance';
 export * from './backup';
 export * from './domain-parser';
 export * from './durable-catalogs';

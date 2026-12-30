@@ -59,11 +59,11 @@ it('preserves the current boundary through stale cleanup and scroll, then resets
   const guide = () => host.querySelector<HTMLElement>('[data-resizing]');
   try {
     render(true, false);
-    expect(guide()?.style.left).toBe('calc(19.5px + 0.2 * (100% - 20px))');
+    expect(guide()?.style.left).toBe('calc(20% + 15.5px)');
     render(true, true);
-    expect(guide()?.style.left).toBe('calc(19.5px + 0.4 * (100% - 20px))');
+    expect(guide()?.style.left).toBe('calc(40% + 11.5px)');
     render(false, true);
-    expect(guide()?.style.left).toBe('calc(19.5px + 0.4 * (100% - 20px))');
+    expect(guide()?.style.left).toBe('calc(40% + 11.5px)');
     act(() => {
       viewport.scrollLeft = 450;
       viewport.dispatchEvent(new Event('scroll'));
@@ -73,7 +73,7 @@ it('preserves the current boundary through stale cleanup and scroll, then resets
       viewport.scrollLeft = 300;
       viewport.dispatchEvent(new Event('scroll'));
     });
-    expect(guide()?.style.left).toBe('calc(19.5px + 0.4 * (100% - 20px))');
+    expect(guide()?.style.left).toBe('calc(40% + 11.5px)');
     render(false, false, 'two');
     expect(guide()).toBeNull();
   } finally {

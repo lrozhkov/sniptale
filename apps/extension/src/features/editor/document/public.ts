@@ -12,4 +12,4 @@ export {
 } from './highlighter-projection';
 export { hasSameEditorImageGeometry } from './image-geometry';
 export { isEditorDocument } from './guards';
-export { EDITOR_RASTER_BINARY_FIELDS } from './raster-state';
+export { EDITOR_RASTER_BINARY_FIELDS, EDITOR_CANVAS_RASTER_RESOURCES } from './raster-state';

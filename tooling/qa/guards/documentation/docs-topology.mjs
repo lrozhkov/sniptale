@@ -189,7 +189,8 @@ function indexContractErrors(root, policy) {
     .map((fragment) => `documentation index contract is incomplete: ${fragment}`);
 }
 
-function classificationErrors(root, policy, repositoryMarkdown, classified) {
+function classificationErrors(root, policy, paths, classified) {
+  const repositoryMarkdown = paths.filter((path) => path.endsWith('.md'));
   const errors = [];
   for (const path of repositoryMarkdown.filter((path) => !classified.includes(path))) {
     errors.push(`unclassified documentation: ${path}`);
@@ -198,7 +199,7 @@ function classificationErrors(root, policy, repositoryMarkdown, classified) {
     errors.push(`classified documentation is missing: ${path}`);
   }
   for (const prefix of policy.retiredActivePrefixes) {
-    if (currentRepositoryPaths(root).some((path) => path.startsWith(prefix))) {
+    if (paths.some((path) => path.startsWith(prefix))) {
       errors.push(`retired active documentation prefix remains: ${prefix}`);
     }
   }
@@ -208,15 +209,12 @@ function classificationErrors(root, policy, repositoryMarkdown, classified) {
   return errors;
 }
 
-export function docsTopologyErrors(root = process.cwd()) {
+export function docsTopologyErrors(root = process.cwd(), paths = currentRepositoryPaths(root)) {
   const policy = readDocsTopologyPolicy(root);
-  const repositoryMarkdown = currentRepositoryPaths(root)
-    .filter((path) => path.endsWith('.md'))
-    .sort();
   const classified = allClassified(policy);
   const errors = [
     ...indexCoverageErrors(root, policy),
-    ...classificationErrors(root, policy, repositoryMarkdown, classified),
+    ...classificationErrors(root, policy, paths, classified),
     ...indexContractErrors(root, policy),
   ];
   for (const path of liveDocuments(policy)) {

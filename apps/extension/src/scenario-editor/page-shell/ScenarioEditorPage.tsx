@@ -1,5 +1,7 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
+import { LibraryEditorExit } from '../../ui/library-editor-exit';
+import { isLibraryPage } from '../../ui/library-page-navigation';
 import '../../ui/compact-inspector-controls/inspector-surface.css';
 import './interface.css';
 import { GuideImageFramingProvider, useGuideImageFramingSession } from './image-framing-session';
@@ -18,6 +20,7 @@ import { GuideBlockInspector } from './block-inspector';
 import { GuideReader, useGuideReaderMode } from './reader';
 import { GuideAppearance } from './appearance';
 import { GuideDefaultAppearance } from './default-appearance';
+import { guideFontSample } from './document-appearance';
 import { getHtmlImagePreferences } from './html-image-settings';
 import { applyGuideDefaultStyle } from '../../features/scenario/project/public';
 import { GuidePageHeader, GuidePageFeedback } from './header';
@@ -492,7 +495,23 @@ function ScenarioHeader({
       onDelete={state.remove}
       leftControls={
         project && (
-          <GuidePanelControls panels={panels} t={t} side="left" representation={representation} />
+          <>
+            {isLibraryPage() && (
+              <LibraryEditorExit
+                key={project.id}
+                disabled={disabled}
+                confirmSave={() =>
+                  !state.autosaveEnabled &&
+                  (status === 'dirty' ||
+                    status === 'saving' ||
+                    status === 'failed' ||
+                    status === 'conflict')
+                }
+                prepareExit={state.prepareExit}
+              />
+            )}
+            <GuidePanelControls panels={panels} t={t} side="left" representation={representation} />
+          </>
         )
       }
       panelControls={project && <GuidePanelControls panels={panels} t={t} side="right" />}
@@ -578,6 +597,7 @@ function GuideContextualInspector({
     return (
       <GuideDefaultAppearance
         style={project.style}
+        sample={guideFontSample(project.items)}
         htmlImages={getHtmlImagePreferences(project)}
         onHtmlImagesChange={(patch) =>
           onChange({ ...project, htmlExport: { ...getHtmlImagePreferences(project), ...patch } })

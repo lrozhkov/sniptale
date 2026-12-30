@@ -67,7 +67,7 @@ function createDeferredResult(
     directTestFiles,
     ownerTestsByFile,
     reasons: [detail],
-    testFiles: [],
+    testFiles: [...new Set([...directTestFiles, ...[...ownerTestsByFile.values()].flat()])].sort(),
     verdict,
   };
 }
@@ -102,24 +102,20 @@ function createNoOwnerRequiredScope({ directTestFiles }) {
   };
 }
 
+export function getOwnerTestBudget(directTestFiles) {
+  return Math.max(OWNER_TEST_BUDGET, directTestFiles.length);
+}
+
 function createRunnableScope({ directTestFiles, ownerTestsByFile, rolloutFiles }) {
   const ownerTests = [...new Set([...ownerTestsByFile.values()].flat())].sort();
   const directTestSet = new Set(directTestFiles);
   const expandedOwnerTests = ownerTests.filter((testFile) => !directTestSet.has(testFile));
-  const ownerTestBudget = Math.max(OWNER_TEST_BUDGET, directTestFiles.length);
+  const ownerTestBudget = getOwnerTestBudget(directTestFiles);
   const testFiles = [...new Set([...directTestFiles, ...ownerTests])].sort();
-  if (expandedOwnerTests.length > ownerTestBudget) {
-    return createDeferredResult(
-      'defer-ambiguous-existing',
-      `local owner test expansion exceeds budget: ${expandedOwnerTests.length}; budget=${ownerTestBudget}`,
-      ownerTestsByFile,
-      directTestFiles
-    );
-  }
-
   const coverageTargetFiles = rolloutFiles.filter((file) => ownerTestsByFile.has(file));
   return {
     counts: createCounts(ownerTestsByFile, directTestFiles, coverageTargetFiles),
+    ...(expandedOwnerTests.length > ownerTestBudget ? { ownerTestBudget } : {}),
     coverageTargetFiles,
     detail: `local owner tests=${testFiles.length}; coverageTargets=${coverageTargetFiles.length}`,
     directTestFiles,

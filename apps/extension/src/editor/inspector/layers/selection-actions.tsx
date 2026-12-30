@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { EditorLayerItem } from '../../../features/editor/document/types';
+import { primaryAriaShortcut } from '../../../features/keyboard-shortcuts/hotkey-format';
 import { translate } from '../../../platform/i18n';
 import { useEditorController } from '../../application/controller-context';
 import { EditorIconButton } from '../../chrome/ui';
@@ -21,11 +22,13 @@ import {
   canGroupLayerSelection,
   canUngroupLayerSelection,
   canReorderLayerSelection,
-  getLayerActionTitle,
+  getLayerActionDescription,
 } from './helpers';
 
 interface LayerSelectionAction {
   danger?: true;
+  description?: string;
+  shortcut?: string;
   enabled: boolean;
   icon: LucideIcon;
   label: string;
@@ -95,6 +98,8 @@ function buildMassActions(
       enabled: canDuplicateLayerSelection(layers),
       icon: Copy,
       label: translate('editor.toolbar.duplicateLayer'),
+      description: translate('editor.toolbar.duplicateLayerHint'),
+      shortcut: primaryAriaShortcut('D'),
       onClick: () => void controller.duplicateSelection(),
     },
     {
@@ -102,6 +107,7 @@ function buildMassActions(
       enabled: canDeleteLayerSelection(layers),
       icon: Trash2,
       label: translate('editor.toolbar.deleteLayer'),
+      shortcut: 'Delete',
       onClick: () => controller.deleteSelection(),
     },
   ];
@@ -111,6 +117,7 @@ function LayerSelectionActionGroup(props: {
   actions: LayerSelectionAction[];
   className: string;
   dataUi: string;
+  selectedObjectCount: number;
   children?: React.ReactNode;
 }) {
   return (
@@ -120,7 +127,9 @@ function LayerSelectionActionGroup(props: {
         <EditorIconButton
           key={action.label}
           variant="utility"
-          title={getLayerActionTitle(action)}
+          title={action.label}
+          data-hint-description={getLayerActionDescription(action, props.selectedObjectCount)}
+          aria-keyshortcuts={action.enabled ? action.shortcut : undefined}
           onClick={action.onClick}
           disabled={!action.enabled}
           {...(action.danger === undefined ? {} : { danger: action.danger })}
@@ -145,11 +154,13 @@ export function LayerSelectionActions(props: {
       <div className="flex items-center justify-between gap-2">
         <LayerSelectionActionGroup
           actions={reorderActions}
+          selectedObjectCount={props.selectedObjectCount}
           className={actionGroupClassName}
           dataUi="editor.layers.selection-actions.reorder-group"
         />
         <LayerSelectionActionGroup
           actions={massActions}
+          selectedObjectCount={props.selectedObjectCount}
           className={massActionGroupClassName}
           dataUi="editor.layers.selection-actions.mass-group"
         />

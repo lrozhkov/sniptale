@@ -2,6 +2,7 @@ import { parseWindowHeader } from '../window-header';
 import { tourPaintSchema } from './tour-paint-schema';
 import { z } from 'zod';
 import { isPlainRecord } from '../validation/primitives';
+import { isPortableLibraryFont, portableFont } from '../validation/text';
 import { isBoundedScenarioInput } from './input-bounds';
 import { scenarioImageSourceSchema } from './image-source-schema';
 import { GUIDE_LIMITS } from './limits';
@@ -63,6 +64,12 @@ const markerAppearance = z
   .strict();
 const textAppearance = z
   .object({
+    font: z
+      .union([
+        z.literal('sans'),
+        z.string().refine(isPortableLibraryFont).meta({ pattern: portableFont.source }),
+      ])
+      .optional(),
     surface: z
       .object({
         fillPaint: tourPaintSchema,

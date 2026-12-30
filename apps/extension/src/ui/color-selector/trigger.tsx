@@ -19,7 +19,15 @@ import {
   resolvePickerColor,
   normalizeColorSelectorValue,
 } from '@sniptale/ui/color-selector/helpers';
-import type { ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
+import type {
+  ColorSelectorFormatMode,
+  CompactColorSelectorProps,
+} from '@sniptale/ui/color-selector/types';
+
+type LocalInputProps = Pick<
+  CompactColorSelectorProps,
+  'localOnly' | 'initialLocalInput' | 'onLocalInputChange'
+>;
 
 function buildTriggerDisplayValue(value: string, formatMode: ColorSelectorFormatMode) {
   if (value.trim().toLowerCase() === COLOR_SELECTOR_TRANSPARENT) {
@@ -45,7 +53,7 @@ function buildTriggerDisplayValue(value: string, formatMode: ColorSelectorFormat
 }
 
 /** Inline structured-color editing shared by solid color and paint triggers. */
-interface ColorValueProps {
+interface ColorValueProps extends LocalInputProps {
   value: string;
   displayValue: string;
   label: string;
@@ -63,7 +71,7 @@ export function resolveFramedColorHex(inspector: boolean, value: string): string
 }
 
 export function ColorValue(props: ColorValueProps) {
-  const hex = resolveFramedColorHex(useInspectorLayout(), props.value);
+  const hex = resolveFramedColorHex(useInspectorLayout() || props.localOnly === true, props.value);
   if (!hex) return <ColorValueEdit {...props} />;
   return <FramedColorValue {...props} hex={hex.toUpperCase()} />;
 }
@@ -99,6 +107,9 @@ function FramedColorValue(props: ColorValueProps & { hex: string }) {
         key={props.disabled ? 'hex-locked' : 'hex-ready'}
         value={isTransparent ? (transparentLabel ?? props.displayValue) : props.hex}
         transparentLabel={transparentLabel}
+        localOnly={props.localOnly === true}
+        initialLocalInput={props.initialLocalInput}
+        onLocalInputChange={props.onLocalInputChange}
         disabled={props.disabled}
         invalid={translate('shared.ui.colorSelectorInvalid')}
         errorTarget={errorTarget}
@@ -257,24 +268,29 @@ function ColorValueEdit(props: ColorValueProps) {
   );
 }
 
-export function ColorSelectorTrigger(props: {
-  active?: boolean;
-  variant?: 'value' | 'swatch';
-  disabled?: boolean;
-  formatMode: ColorSelectorFormatMode;
-  label: string;
-  pickerOnly?: boolean;
-  nativeValuePointerEditing?: boolean | undefined;
-  value: string;
-  allowAlpha?: boolean;
-  allowTransparent?: boolean;
-  onCommit: (value: string) => void;
-  onOpenPicker: () => void;
-}) {
+export function ColorSelectorTrigger(
+  props: LocalInputProps & {
+    active?: boolean;
+    variant?: 'value' | 'swatch';
+    disabled?: boolean;
+    formatMode: ColorSelectorFormatMode;
+    label: string;
+    pickerOnly?: boolean;
+    nativeValuePointerEditing?: boolean | undefined;
+    value: string;
+    allowAlpha?: boolean;
+    allowTransparent?: boolean;
+    onCommit: (value: string) => void;
+    onOpenPicker: () => void;
+  }
+) {
   const inspector = useInspectorLayout();
   const compactSwatch = props.pickerOnly === true && props.variant === 'swatch';
-  const framed = !props.pickerOnly && resolveFramedColorHex(inspector, props.value) !== null;
+  const framed =
+    !props.pickerOnly &&
+    resolveFramedColorHex(inspector || props.localOnly === true, props.value) !== null;
   const displayValue = buildTriggerDisplayValue(props.value, props.formatMode);
+  const descriptionId = useId();
   const [preview, setPreview] = useState<string | null>(null);
   const swatchColor =
     preview ??
@@ -297,12 +313,27 @@ export function ColorSelectorTrigger(props: {
         disabled={props.disabled}
         aria-label={translate('shared.ui.colorSelectorChooseColor')}
         aria-expanded={props.active === true}
-        title={displayValue}
+        // In the palette editor the adjacent field already shows the HEX value.
+        // A duplicate focus hint would consume Escape after the picker restores focus.
+        data-own-hints={props.localOnly ? 'true' : undefined}
+        aria-describedby={props.localOnly ? descriptionId : undefined}
+        title={props.localOnly ? undefined : displayValue}
         onMouseDown={(event) => {
           const input = event.currentTarget.parentElement?.querySelector('input');
           if (input) flushSync(() => input.blur());
         }}
-        onClick={props.onOpenPicker}
+        onClick={(event) => {
+          if (props.localOnly) {
+            const invalid = event.currentTarget.parentElement?.querySelector<HTMLInputElement>(
+              'input[aria-invalid="true"]'
+            );
+            if (invalid) {
+              invalid.focus();
+              return;
+            }
+          }
+          props.onOpenPicker();
+        }}
         className={[
           'inline-flex h-[var(--sniptale-compact-control-height,32px)] w-6 shrink-0',
           'items-center justify-center rounded-[7px] bg-transparent',
@@ -314,15 +345,19 @@ export function ColorSelectorTrigger(props: {
           aria-hidden="true"
           className="h-4 w-4 rounded-[6px] border border-[var(--sniptale-color-border-soft)]"
           style={{
-            backgroundColor: '#fff',
             backgroundImage: [
               `linear-gradient(${swatchColor}, ${swatchColor})`,
-              'conic-gradient(#d1d5db 25%, #fff 0 50%, #d1d5db 0 75%, #fff 0)',
+              'var(--sniptale-swatch-checkerboard)',
             ].join(', '),
             backgroundSize: '100% 100%, 8px 8px',
           }}
         />
       </button>
+      {props.localOnly ? (
+        <span id={descriptionId} hidden>
+          {displayValue}
+        </span>
+      ) : null}
       {props.pickerOnly ? null : (
         <ColorValue
           key={String(props.active === true)}
@@ -332,6 +367,9 @@ export function ColorSelectorTrigger(props: {
           disabled={props.disabled === true || props.active === true}
           allowAlpha={props.allowAlpha !== false}
           allowTransparent={props.allowTransparent !== false}
+          localOnly={props.localOnly === true}
+          initialLocalInput={props.initialLocalInput}
+          onLocalInputChange={props.onLocalInputChange}
           nativeValuePointerEditing={props.nativeValuePointerEditing}
           onPreviewColor={setPreview}
           onCommit={props.onCommit}

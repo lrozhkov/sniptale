@@ -4,26 +4,26 @@
   "node": {
     "version": "24.21.0",
     "npmVersion": "12.2.1",
-    "npmLockSha256": "4e0d6ff5c926681806c6405869e427574dd4d55fd15e142e86f7e73ffb1ae726",
+    "npmLockSha256": "e59335598e31900d530368089c21707ea8dda6f30267c6e3970303b9c204706d",
     "image": "node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20",
     "baseDebianSnapshot": "20261008T000000Z"
   },
   "projectToolchain": {
     "oxfmt": {
       "packagePath": "node_modules/oxfmt",
-      "version": "0.73.0"
+      "version": "0.84.0"
     },
     "oxlint": {
       "packagePath": "node_modules/oxlint",
-      "version": "1.88.0"
+      "version": "1.99.0"
     },
     "oxlintTsgolint": {
       "packagePath": "node_modules/oxlint-tsgolint",
-      "version": "7.0.2004"
+      "version": "7.1.2000"
     },
     "typescriptNative": {
       "packagePath": "node_modules/@typescript/native",
-      "version": "7.0.2"
+      "version": "7.1.2"
     },
     "typescriptCompilerApiShim": {
       "packagePath": "node_modules/typescript",
@@ -35,18 +35,18 @@
     },
     "viteReact": {
       "packagePath": "node_modules/@vitejs/plugin-react",
-      "version": "6.1.2"
+      "version": "6.4.0"
     }
   },
   "dependencyGraph": {
     "packagePath": "node_modules/dependency-cruiser",
-    "version": "18.6.0"
+    "version": "18.9.1"
   },
   "openstackController": {
-    "pythonVersion": "3.14.8",
-    "image": "python:3.14.8-slim-bookworm@sha256:48b13b003dda20b16f9442b8475aa05fe21bf6579a8c881db92ffb4d8fd20f83",
-    "openstacksdkVersion": "4.21.0",
-    "requirementsSha256": "640b8fd88450f47598a0d7e400089f427ca9a993ea3cba2376fe3e021074bd3c"
+    "pythonVersion": "3.14.11",
+    "image": "python:3.14.11-slim-bookworm@sha256:4d84f2ac464feeb211ba2fdc3e8766446938404b01ab71b16171404119d20b85",
+    "openstacksdkVersion": "4.27.0",
+    "requirementsSha256": "bd9dad832ae44ccecdaecac7d1a4f9519c39bae986001f3c6ba324049469b9ff"
   },
   "debian": {
     "snapshot": "20261008T000000Z",
@@ -63,23 +63,23 @@
     }
   },
   "playwright": {
-    "version": "1.64.1",
-    "npmLockSha256": "65e01057945f2af97c8abbe6dfa00da48d08fd55a47c6a8de29d1cb9871c4303",
+    "version": "1.66.1",
+    "npmLockSha256": "65637ed8e7f961fdecdecda679bca67cf05f7492ef9aeb5b2ddf90e67f38756d",
     "browser": "chromium",
-    "browserRevision": "1248",
-    "browserVersion": "156.0.8078.4",
+    "browserRevision": "1260",
+    "browserVersion": "161.0.8219.4",
     "assets": [
       {
-        "id": "chromium-1248",
-        "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux64/chrome-linux64.zip",
+        "id": "chromium-1260",
+        "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-linux64.zip",
         "executable": "chrome-linux64/chrome",
-        "sha256": "43fd31766c7533a02dda2ded5ad50c2f861cd5400be7509c0abad71129f79d79"
+        "sha256": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859"
       },
       {
-        "id": "chromium_headless_shell-1248",
-        "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux64/chrome-headless-shell-linux64.zip",
+        "id": "chromium_headless_shell-1260",
+        "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip",
         "executable": "chrome-headless-shell-linux64/chrome-headless-shell",
-        "sha256": "c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20"
+        "sha256": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
       },
       {
         "id": "ffmpeg-1013",
@@ -90,15 +90,15 @@
     ]
   },
   "codeql": {
-    "version": "2.27.2",
-    "url": "https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.2/codeql-bundle-linux64.tar.gz",
-    "sha256": "f002864be6dd8d5d7bdb123aaf7291ec8e291012bd9f70b6d2362f730db52aeb",
+    "version": "2.27.7",
+    "url": "https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.7/codeql-bundle-linux64.tar.gz",
+    "sha256": "3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae66e5fdc347ff60",
     "querySuite": "codeql/javascript-queries:codeql-suites/javascript-security-and-quality.qls"
   },
   "osvScanner": {
-    "version": "2.6.0",
-    "url": "https://github.com/google/osv-scanner/releases/download/v2.6.0/osv-scanner_linux_amd64",
-    "sha256": "ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108"
+    "version": "2.8.1",
+    "url": "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64",
+    "sha256": "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f"
   },
   "gitleaks": {
     "version": "8.30.1",

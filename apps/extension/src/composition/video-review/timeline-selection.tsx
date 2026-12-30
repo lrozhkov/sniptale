@@ -1,3 +1,4 @@
+import { SpeedRampSlot } from './speed-ramp';
 import { planReviewCutTransitions } from '../../features/video/review/cuts';
 import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
 import { SOURCE_STYLE_EDGE_EPSILON } from '../../features/video/review/advanced/source-style';
@@ -612,6 +613,7 @@ function ReviewEditBlock(
         />
       ) : null}
       <ReviewSpeedCutMasks edit={edit} cuts={covered} />
+      {selected && edit.kind === 'speed' && <SpeedRampSlot id={edit.id} />}
       {(['start', 'end'] as const)
         .filter((edge) => edit.kind !== 'freeze' || edge === 'end')
         .map((edge) => (
@@ -685,7 +687,9 @@ function reviewEditCaption(edit: ReviewEdit) {
           : 'gallery.videoReview.speedMode'
   );
   const value =
-    edit.kind === 'speed' ? `${edit.rate < 0.25 ? `1/${1 / edit.rate}` : edit.rate}×` : undefined;
+    edit.kind === 'speed'
+      ? `${edit.rate < 0.25 && Number.isInteger(1 / edit.rate) ? `1/${1 / edit.rate}` : Number(edit.rate.toFixed(4))}×`
+      : undefined;
   return { name, value, label: value ? `${name} ${value}` : name };
 }
 

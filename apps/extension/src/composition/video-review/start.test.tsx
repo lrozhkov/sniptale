@@ -1,10 +1,19 @@
 // @vitest-environment jsdom
+import { consumePendingStartBatchFiles, peekPendingStartBatchFiles } from './batch-import';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewStart } from './start';
 import type { StartProject, StartVideo } from './start-source';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
+const fileReader = vi.hoisted(() =>
+  vi.fn<(signal: AbortSignal) => (target: unknown) => Promise<Blob>>()
+);
+vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
+  createLibraryFileReader: fileReader,
+}));
 vi.mock('../../platform/i18n', () => ({
+  formatNumber: (value: number) => String(value),
   translate: (key: string) => key,
   useAppLocale: () => 'en',
   formatDateTime: (value: number) => String(value),
@@ -87,9 +96,138 @@ async function render(
   return source;
 }
 
+it('uses the file tree for recording groups independently of the project tree', async () => {
+  const snapshot = {
+    ...emptyFolderSnapshot(),
+    folders: [
+      { tree: 'files', id: 'course', name: 'Course', parentId: null, revision: '1' },
+      { tree: 'projects', id: 'docs', name: 'Projects', parentId: null, revision: '1' },
+    ],
+    placements: [
+      { item: { kind: 'media', id: 'screen' }, folderId: 'course', revision: '2' },
+      { item: { kind: 'video-review', id: '3' }, folderId: 'docs', revision: '2' },
+    ],
+  };
+  vi.stubGlobal('sniptaleConnectedGallery', {
+    read: vi.fn().mockResolvedValue({ snapshot, enabled: true }),
+  });
+  const source = await render([project(3)], [screen('screen', 0)]);
+  expect(cards()).toHaveLength(0);
+  expect(container.textContent).not.toContain('Course');
+  await click('startChooseVideo');
+  const dialog = document.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('Course');
+  expect(dialog.textContent).not.toContain('screen.webm');
+  await click('Course');
+  await click('screen');
+  expect(source.create).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'screen' }),
+    expect.anything()
+  );
+});
+
+it('keeps one remote start video preview across its own Library refresh and releases it on replacement', async () => {
+  const ready = new Blob(['clip'], { type: 'video/webm' });
+  const create = vi.fn(() => 'blob:selected-video');
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL = create;
+      static override revokeObjectURL = revoke;
+    }
+  );
+  const selection = {
+    rootKind: 'media' as const,
+    rootId: 'recording:screen',
+    operationId: 'op',
+    sourceDigest: 'f'.repeat(64),
+  };
+  const video: StartVideo = {
+    id: 'remote',
+    filename: 'clip.webm',
+    width: 320,
+    height: 180,
+    revision: '1',
+    folderItem: { kind: 'media', id: selection.rootId },
+    filters: {
+      filename: 'clip.webm',
+      size: 4,
+      mimeType: 'video/webm',
+      createdAt: 1,
+      updatedAt: 2,
+      tags: [],
+    },
+    remote: {
+      source: 'remote',
+      selection,
+      kind: 'video',
+      label: 'clip.webm',
+      tags: [],
+      mimeType: 'video/webm',
+      size: 4,
+      createdAt: 1,
+      updatedAt: 2,
+      conflict: false,
+      deleted: false,
+      unavailable: false,
+    },
+  };
+  const source = {
+    local: true,
+    list: vi.fn(async () => ({ projects: [], videos: [structuredClone(video)] })),
+    thumbnail: vi.fn().mockResolvedValue(undefined),
+    subscribe: vi.fn((_refresh: () => void) => () => {}),
+    create: vi.fn(),
+    open: vi.fn(),
+    importVideo: vi.fn(),
+  };
+  let release!: (blob: Blob) => void;
+  const bytes = new Promise<Blob>((resolve) => {
+    release = resolve;
+  });
+  const read = vi.fn(() => bytes);
+  fileReader.mockReset().mockReturnValue(read);
+  await act(async () => root.render(<ReviewStart source={source} />));
+  await click('startChooseVideo');
+  await click('mediaPreview · clip.webm');
+  await act(async () => vi.dynamicImportSettled());
+  expect(read).toHaveBeenCalledExactlyOnceWith({
+    kind: 'media',
+    id: selection.rootId,
+    remote: selection,
+  });
+  const refresh = source.subscribe.mock.calls[0]![0];
+  await act(async () => refresh());
+  await act(async () => vi.dynamicImportSettled());
+  expect(source.list).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledOnce();
+  const signal = fileReader.mock.calls[0]![0];
+  expect(signal.aborted).toBe(false);
+  await act(async () => release(ready));
+  expect(document.querySelector('dialog video')?.getAttribute('src')).toBe('blob:selected-video');
+  await act(async () => refresh());
+  expect(read).toHaveBeenCalledOnce();
+  expect(revoke).not.toHaveBeenCalled();
+  selection.operationId = 'new-op';
+  const next = vi.fn(async () => new Blob(['changed']));
+  fileReader.mockReturnValueOnce(next);
+  await act(async () => refresh());
+  await act(async () => vi.dynamicImportSettled());
+  expect(signal.aborted).toBe(true);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:selected-video');
+  expect(next).toHaveBeenCalledExactlyOnceWith({
+    kind: 'media',
+    id: selection.rootId,
+    remote: selection,
+  });
+  expect(source.create).not.toHaveBeenCalled();
+});
+
 it('opens an empty profile without creating work and restores the picker after cancellation', async () => {
   const source = await render([]);
   expect(container.textContent).toContain('startEmpty');
+  expect(container.querySelector('header [data-application-mark="video-editor"]')).not.toBeNull();
   await click('startChooseVideo');
   expect(document.querySelector('dialog')?.textContent).toContain('noVideos');
   await act(async () => {
@@ -195,6 +333,27 @@ it('shows all screens in recording order after search and chooses an existing pr
     second,
     expect.objectContaining({ signal: expect.any(AbortSignal) })
   );
+});
+
+it('returns from a nested screen preview to the same group card without choosing it', async () => {
+  const close = vi.fn();
+  const source = await render([], [screen('first', 0), screen('second', 1)], { id: 'g', close });
+  const eye = byText('mediaPreview · 2 · Desktop · 640 × 360');
+  eye.focus();
+  await act(async () => eye.click());
+  expect(document.activeElement).toBe(byText('startBack'));
+  expect(eye.closest('[inert]')).not.toBeNull();
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  await click('startBack');
+  act(() => {
+    frames.forEach((callback) => callback(0));
+  });
+  expect(eye.closest('[inert]')).toBeNull();
+  expect(document.activeElement).toBe(eye);
+  expect(close).not.toHaveBeenCalled();
+  expect(source.create).not.toHaveBeenCalled();
+  expect(source.open).not.toHaveBeenCalled();
 });
 
 it('keeps an imported video selectable if opening it failed', async () => {
@@ -356,4 +515,46 @@ it('retries a failed catalog read without dispatching the pending copy open', as
   await click('startRetryOpen');
   expect(open).toHaveBeenCalledTimes(2);
   expect(source.importVideo).toHaveBeenCalledOnce();
+});
+
+it('stages a dropped image, clears it and forwards only the remaining files on mixed video start', async () => {
+  const source = await render([]);
+  source.importVideo.mockResolvedValue(vi.fn());
+  await click('startChooseVideo');
+  const input = document.querySelector<HTMLInputElement>('dialog input[type=file]')!;
+  const audio = new File(['audio'], 'take.wav', { type: 'audio/wav' });
+  const image = new File(['image'], 'cover.png', { type: 'image/png' });
+  const video = new File(['video'], 'first.webm', { type: 'video/webm' });
+  const next = new File(['video'], 'second.mp4', { type: 'video/mp4' });
+  async function drag(type: string, files: File[]) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    const dataTransfer = { files, types: ['Files'], dropEffect: 'none' };
+    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+    await act(async () => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    return dataTransfer;
+  }
+  try {
+    await drag('dragenter', []);
+    expect((await drag('dragover', [])).dropEffect).toBe('copy');
+    await drag('dragleave', []);
+    await drag('drop', [image]);
+    expect(source.importVideo).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[data-ui="gallery.videoReview.startBatchNotice"]')?.textContent
+    ).toContain('batchStartVideoRequired');
+    await click('batchClearSelection');
+    expect(document.querySelector('[data-ui="gallery.videoReview.startBatchNotice"]')).toBeNull();
+    await drag('drop', [audio]);
+    expect(peekPendingStartBatchFiles()).toHaveLength(0);
+    await drag('drop', [video, next]);
+    expect(source.importVideo).toHaveBeenCalledOnce();
+    expect(source.importVideo.mock.calls[0]?.[0]).toBe(video);
+    expect(consumePendingStartBatchFiles()).toEqual([audio, next]);
+    expect(peekPendingStartBatchFiles()).toHaveLength(0);
+  } finally {
+    consumePendingStartBatchFiles();
+  }
 });

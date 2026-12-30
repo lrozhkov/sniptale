@@ -114,14 +114,19 @@ export function reviewAudioOriginal(
 ) {
   if (workspace.aggregateId !== scope.workspaceId) return null;
   if (!sequence) {
-    if (workspace.formatVersion === 5 || workspace.sourceAssetId !== scope.assetId) return null;
+    if (
+      workspace.formatVersion === 5 ||
+      workspace.formatVersion === 7 ||
+      workspace.sourceAssetId !== scope.assetId
+    )
+      return null;
     return {
       mediaId: workspace.sourceMediaId ?? workspace.aggregateId,
       source: workspace.source,
       ranges: null,
     };
   }
-  if (workspace.formatVersion !== 5) return null;
+  if (workspace.formatVersion !== 5 && workspace.formatVersion !== 7) return null;
   const source = sequence.sources.find((item) => item.assetId === scope.assetId && item.hasAudio);
   if (!source?.mediaId) return null;
   const ranges = sequence.tracks

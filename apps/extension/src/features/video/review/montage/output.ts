@@ -1,3 +1,4 @@
+import { reviewSegmentResultTime } from '../time-segment';
 import type { ReviewEdit } from '../types';
 import { retimeTrack } from './clips';
 import { endsAt, sequenceDuration, spanSegments } from './clock';
@@ -48,6 +49,7 @@ export function sequenceOutput(
   let render = !!(
     !!sequence.composition ||
     track.webcam?.enabled ||
+    track.layerStyle ||
     !track.visible ||
     track.hidden.length ||
     track.joins.length ||
@@ -75,7 +77,8 @@ export function sequenceOutput(
     remove(offset, clip.sourceStart);
     offset = clip.sourceEnd;
     previous = clip;
-    render ||= !!clip.appearance || !!clip.syncOffset || !!clip.fadeIn || !!clip.fadeOut;
+    render ||=
+      !!clip.framing || !!clip.appearance || !!clip.syncOffset || !!clip.fadeIn || !!clip.fadeOut;
     mix ||= !!clip.audio;
   }
   if (!previous || !endsAt(previous, duration)) return mixed;
@@ -95,22 +98,59 @@ export function sequenceOutput(
   return { cuts: render ? null : cuts, duration, mix, native: !render && !cuts.length };
 }
 
+/** Only an unmodified file clock can reuse the temporary exclusions of a selection. */
+export function sequencePacketCuts(
+  output: ReturnType<typeof sequenceOutput>,
+  edits: ReviewEdit[],
+  fragment?: { sourceDuration: number | undefined; boundaries: readonly number[] }
+): ReviewEdit[] | null {
+  if (!fragment || !output.native) return edits.length ? null : output.cuts;
+  const { sourceDuration, boundaries } = fragment;
+  if (!sourceDuration || boundaries.at(-1) !== sourceDuration) return null;
+  const cuts: ReviewEdit[] = [];
+  for (const edit of edits) {
+    if (
+      edit.kind !== 'cut' ||
+      edit.transition ||
+      (edit.start !== 0 && edit.end !== output.duration)
+    )
+      return null;
+    // Only the generated trailing exclusion ends on the computed timeline endpoint.
+    // Keep every selected edge exact, including Advanced requests just off a key.
+    const end = edit.end === output.duration ? sourceDuration : edit.end;
+    if (edit.start >= end || !boundaries.includes(edit.start) || !boundaries.includes(end))
+      return null;
+    cuts.push(end === edit.end ? edit : { ...edit, end, requestedEnd: end });
+  }
+  return cuts;
+}
+
 /** A file's independent sample boundaries are local to each occurrence on the output. */
 export function sequenceBoundaries(
   sequence: ReviewSequence,
   sourceId: string,
   keys: readonly number[]
 ) {
+  const source = sequence.sources[0];
   const points = new Set([0, sequenceDuration(sequence)]);
+  if (source?.id === sourceId && sequenceOutput(sequence).native) {
+    // The toolbar and End key use the projected end. Interior keys retain the file's exact PTS.
+    for (const key of keys) if (key > 0 && key < source.duration) points.add(key);
+    return [...points].sort((a, b) => a - b);
+  }
   for (const track of sequence.tracks)
     for (const clip of track.clips) {
       if (clip.cut || clip.sourceId !== sourceId) continue;
+      const segments = spanSegments(clip);
       for (const physical of keys) {
         const key = physical + (clip.syncOffset ?? 0);
         if (key < clip.sourceStart || key > clip.sourceEnd) continue;
-        let time = clip.start + (key - clip.sourceStart) / clip.rate;
-        for (const hold of clip.holds) if (hold.at < key) time += hold.duration;
-        points.add(time);
+        // A key exactly on an insertion belongs to its leading edge.
+        const part = segments.find((item) => key <= item.sourceEnd);
+        if (part)
+          points.add(
+            part.kind === 'freeze' ? part.resultStart : reviewSegmentResultTime(part, key)
+          );
       }
     }
   return [...points].sort((a, b) => a - b);

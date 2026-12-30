@@ -4,7 +4,8 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import {
   GL_TRANSITION_PRESET_MAX_BYTES,
   GL_TRANSITIONS,
-  createGlTransitionSelection,
+  BUILTIN_GL_PACK_ID,
+  builtinGlTransitionSha256,
   parseGlTransitionPresetJson,
 } from '../../../features/video/project/transition/gl-catalog';
 import {
@@ -28,7 +29,6 @@ export const GL_PRESET_CATALOG_MAX_ENTRIES = 256;
 export const GL_PRESET_CATALOG_MAX_BYTES =
   GL_PRESET_CATALOG_MAX_ENTRIES * GL_TRANSITION_PRESET_MAX_BYTES;
 const STORAGE_HEADROOM_BYTES = 64 * 1024 * 1024;
-const BUILTIN_GL_PACK_ID = 'builtin:gl-transitions';
 const entrySchema = z.strictObject({
   format: z.literal('sniptale-gl-preset-catalog'),
   version: z.literal(1),
@@ -271,17 +271,9 @@ export async function setGlPresetCatalogEnabled(id: string, enabled: boolean): P
   });
 }
 function builtinIdentity(name: string) {
-  const selection = createGlTransitionSelection(name);
-  if (!selection) throw new EffectBundlePersistenceError('catalogEntryInvalid');
-  return sourceHash(
-    JSON.stringify({
-      name,
-      version: selection.version,
-      adapter: selection.adapter,
-      wgslSha256: selection.wgslSha256,
-      glsl3Sha256: selection.glsl3Sha256,
-    })
-  );
+  const digest = builtinGlTransitionSha256(name);
+  if (!digest) throw new EffectBundlePersistenceError('catalogEntryInvalid');
+  return digest;
 }
 /** Catalogue availability never changes the pinned implementation or parameters of applied project transitions. */
 export async function listBuiltinGlTransitionAvailability(permit?: PersistenceMutationPermit) {

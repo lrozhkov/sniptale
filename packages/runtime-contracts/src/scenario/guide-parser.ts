@@ -1,6 +1,7 @@
 import { parseTourDocument, tourDocumentSchema } from './tour-parser';
 import { z } from 'zod';
 import { isPlainRecord } from '../validation/primitives';
+import { isPortableLibraryFont, portableFont } from '../validation/text';
 import { scenarioImageSourceSchema } from './image-source-schema';
 export { guideVideoActionSchema, guideVideoFrameSourceSchema } from './image-source-schema';
 import { areBoundedScenarioInputs, isBoundedScenarioInput } from './input-bounds';
@@ -81,7 +82,10 @@ const paragraphs = z
 const style = z
   .object({
     theme: z.enum(['paper', 'warm', 'graphite']),
-    font: z.enum(['sans', 'serif']),
+    font: z.union([
+      z.enum(['sans', 'serif']),
+      z.string().refine(isPortableLibraryFont).meta({ pattern: portableFont.source }),
+    ]),
     density: z.enum(['compact', 'comfortable', 'spacious']),
     contentWidth: z.enum(['narrow', 'standard', 'wide']),
     imageBorder: z.enum(['none', 'subtle', 'strong']),

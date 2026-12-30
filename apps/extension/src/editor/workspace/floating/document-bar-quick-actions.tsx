@@ -1,9 +1,10 @@
 import { createOutputFilename } from '../../../workflows/file-naming';
-import { Check, Copy, Download, ArrowLeft, FolderInput, Save, X } from 'lucide-react';
+import { Check, Copy, Download, ArrowLeft, FolderInput, Keyboard, Save, X } from 'lucide-react';
 import { useCallback, useRef, useState, type RefObject } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { FloatingChromeDivider } from '@sniptale/ui/floating-chrome';
 import { translate } from '../../../platform/i18n';
+import { InteractionSwitches } from '../../../ui/native-hints/preferences';
 import { useEditorController } from '../../application/controller-context';
 import { useEditorEmbedContext } from '../../application/embed-context/context';
 import { fireAndReportEditorAction, runAndReportEditorAction } from '../../runtime/async-actions';
@@ -19,6 +20,7 @@ import { useEditorStore } from '../../state/useEditorStore';
 import { closeEditorPageDocument } from '../../workflows/close-page-document';
 import { EditorAnchoredConfirmPopover } from './anchored-feedback';
 import type { EditorDocumentMenuAction } from './recent-images';
+import { ImageShortcutDialog } from './shortcut-dialog';
 
 const QUICK_ACTION_BUTTON_CLASS_NAME = 'shrink-0';
 const COPY_FEEDBACK_BUTTON_CLASS_NAME = [
@@ -58,6 +60,7 @@ export function useDocumentQuickActionsController(args: {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [saveDialogAnchorSource, setSaveDialogAnchorSource] = useState<'inline' | 'menu'>('inline');
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const saveToFolderButtonRef = useRef<HTMLButtonElement>(null);
   const [defaultFilename, setDefaultFilename] = useState('');
   const preparingFilename = useRef(false);
@@ -148,13 +151,23 @@ export function useDocumentQuickActionsController(args: {
       }
 
       items.push({
+        id: 'keyboard',
+        dataUi: 'editor.floating.document-bar.menu.keyboard',
+        label: translate('editor.toolbar.keyboardTitle'),
+        icon: <Keyboard size={16} aria-hidden="true" />,
+        dividerBefore: items.length > 0,
+        opensDialog: true,
+        onSelect: () => setShortcutsOpen(true),
+        after: <InteractionSwitches mode="image" menu />,
+      });
+      items.push({
         id: 'close-file',
         dataUi: 'editor.floating.document-bar.close-file-button',
         label: translate('editor.documentActions.closeFile'),
         icon: <X size={16} strokeWidth={2} />,
         danger: true,
         disabled: !hasImage,
-        dividerBefore: items.length > 0,
+        dividerBefore: true,
         opensDialog: true,
         onSelect: () => setCloseConfirmOpen(true),
       });
@@ -175,6 +188,8 @@ export function useDocumentQuickActionsController(args: {
     saveToFolderButtonRef,
     setCloseConfirmOpen,
     setSaveDialogOpen,
+    setShortcutsOpen,
+    shortcutsOpen,
     toggleSaveToFolderDialog,
   };
 }
@@ -247,6 +262,14 @@ export function EditorFloatingDocumentQuickActions({
           controller={documentController}
           defaultFilename={actions.defaultFilename}
           onClose={() => actions.setSaveDialogOpen(false)}
+        />
+      ) : null}
+      {actions.shortcutsOpen ? (
+        <ImageShortcutDialog
+          onClose={() => {
+            actions.setShortcutsOpen(false);
+            actions.menuTriggerRef.current?.focus({ preventScroll: true });
+          }}
         />
       ) : null}
       {actions.closeConfirmOpen ? (

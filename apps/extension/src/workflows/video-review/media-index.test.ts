@@ -200,6 +200,9 @@ async function quantizedWebm(rate: number, variableAfter = Infinity) {
     const repetitions = Number.isFinite(variableAfter) ? 3 : 1;
     for (let repeat = 0; repeat < repetitions; repeat++) {
       for await (const packet of new EncodedPacketSink(track).packets()) {
+        // WebM writes the final frame's duration in whole milliseconds. Stop one
+        // frame past a full second so rounding cannot cancel across the entire clip.
+        if (!Number.isFinite(variableAfter) && frame > rate) break;
         const time =
           frame < variableAfter
             ? frame / rate
@@ -236,6 +239,8 @@ it.each([30, 60])(
     const { average, metrics } = await indexedTiming(file);
     expect(metrics).toMatchObject({ underlyingFrameRate: fps, frameRateIsConstant: true });
     expect(average).not.toBe(fps);
+    const durationMs = Math.round(((fps + 1) * 1000) / average);
+    expect(durationMs).toBe(1000 + Math.round(1000 / fps));
     const index = await inspectReviewMedia(file, new AbortController().signal);
     expect(index.frameRate).toBe(fps);
     expect(resolveReviewOutputProfile(index, createQuickEditAdvancedState()).fps).toBe(fps);
@@ -250,4 +255,48 @@ it('keeps the measured packet average when the initially constant grid varies la
   expect(average).toBeLessThan(60);
   const index = await inspectReviewMedia(file, new AbortController().signal);
   expect(index.frameRate).toBe(average);
+});
+
+it('does not allocate an AV1 encoder during indexing or advertise it with only a config hint', async () => {
+  const support = vi.fn(async (config: VideoEncoderConfig) => ({ config, supported: true }));
+  vi.stubGlobal('VideoEncoder', { isConfigSupported: support });
+  vi.stubGlobal('VideoDecoder', undefined);
+  const size = { width: 1920, height: 1080, fps: 60, bitrate: 12_000_000 };
+  try {
+    expect(await supportedReviewVideoCodecs('webm', size)).toEqual(['vp9', 'vp8']);
+    expect(support.mock.calls.some(([request]) => request.codec.startsWith('av01'))).toBe(false);
+    expect(await supportedReviewVideoCodecs('webm', { ...size, av1Quality: 'HIGH' })).toEqual([
+      'vp9',
+      'vp8',
+    ]);
+    expect(support).toHaveBeenCalledWith(
+      expect.objectContaining({ codec: 'av01.0.09M.08', framerate: 60, contentHint: 'text' })
+    );
+    expect(await supportedReviewVideoCodecs('mp4', { ...size, av1Quality: 'HIGH' })).not.toContain(
+      'av1'
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('requires support for the requested VBR budget even if quantizers work', async () => {
+  const probe = vi.fn(async (config: VideoEncoderConfig) => ({
+    config,
+    supported: config.bitrateMode === 'quantizer',
+  }));
+  vi.stubGlobal('VideoEncoder', { isConfigSupported: probe });
+  try {
+    const target = { width: 160, height: 90, fps: 24, bitrate: 530000, onlyCodec: 'vp9' as const };
+    await expect(
+      supportedReviewVideoCodecs('webm', { ...target, variableOnly: true })
+    ).resolves.toEqual([]);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledWith(
+      expect.objectContaining({ bitrate: 530000, bitrateMode: 'variable' })
+    );
+    await expect(supportedReviewVideoCodecs('webm', target)).resolves.toEqual(['vp9']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1,4 +1,9 @@
-import { useRef, type ComponentProps } from 'react';
+import { createContext, useContext, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { createPortal } from 'react-dom';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import type { FontField } from '../../font-field';
+import { selectedFontEmphasis } from '../../font-field/emphasis';
+import { sanitizeCalloutHtml } from '../../../features/highlighter/frame-annotation/callout/html';
 import type {
   CalloutBadgeColorSource,
   CalloutFontFamily,
@@ -41,7 +46,9 @@ function CalloutTextInput({
   );
 }
 
-const FONT_FAMILIES: CalloutFontFamily[] = ['sans', 'serif', 'mono', 'cursive'];
+const FONT_FAMILIES = ['sans', 'serif', 'mono', 'cursive'] as const;
+/** Only extension editors provide this field. Site tools keep the preset buttons. */
+export const CalloutFontFieldContext = createContext<typeof FontField | null>(null);
 const DIRECTIONS: CalloutTextDirection[] = ['auto', 'ltr', 'rtl'];
 
 type TypographyValues = {
@@ -114,20 +121,68 @@ function TypographyButtons(props: {
 }
 
 function FontFamilyField(props: {
-  onChange: (fontFamily: CalloutFontFamily) => void;
+  onChange: (patch: { fontFamily: CalloutFontFamily } & Partial<TypographyValues>) => void;
+  onNestedLayerChange: ManualContentProps['onNestedLayerChange'];
   value: CalloutFontFamily;
+  style: TypographyValues;
+  content: { html: string } | { text: string };
 }) {
-  return (
-    <SegmentedRow
-      label={translate('content.callout.fontFamilyLabel')}
-      ariaLabel={translate('content.callout.fontFamilyLabel')}
+  const Picker = useContext(CalloutFontFieldContext);
+  const [nameSlot, setNameSlot] = useState<HTMLSpanElement | null>(null);
+  const custom = isLibraryFont(props.value);
+  const label = translate('content.callout.fontFamilyLabel');
+  const html = 'html' in props.content ? props.content.html : '';
+  const body = useMemo(() => {
+    if (!Picker || !html || typeof DOMParser === 'undefined') return '';
+    const parsed = new DOMParser().parseFromString(sanitizeCalloutHtml(html), 'text/html');
+    return parsed.body.textContent ?? '';
+  }, [Picker, html]);
+  const quick = (name?: string) => (
+    <SegmentedRow<CalloutFontFamily>
+      label={Picker ? undefined : label}
+      ariaLabel={custom && name ? `${label} · ${name}` : label}
       options={FONT_FAMILIES.map((value) => ({
         label: translate(`content.callout.font.${value}`),
         value,
       }))}
       value={props.value}
-      onChange={props.onChange}
+      onChange={(fontFamily) => props.onChange({ fontFamily })}
     />
+  );
+  if (!Picker) return quick();
+  return (
+    <PropertyField
+      label={label}
+      labelAccessory={custom ? <span ref={setNameSlot} className="inline-flex" /> : null}
+    >
+      <Picker
+        editor="image"
+        callout
+        label={label}
+        value={props.value}
+        text={'text' in props.content ? props.content.text : body}
+        weight={props.style.fontWeight}
+        italic={props.style.fontStyle === 'italic'}
+        onChange={(fontFamily, info) =>
+          props.onChange({ fontFamily, ...selectedFontEmphasis(props.style, info) })
+        }
+        {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
+      >
+        {(name) => (
+          <>
+            {custom &&
+              nameSlot &&
+              createPortal(
+                <span className="max-w-14 truncate" title={name}>
+                  {name}
+                </span>,
+                nameSlot
+              )}
+            {quick(name)}
+          </>
+        )}
+      </Picker>
+    </PropertyField>
   );
 }
 
@@ -163,8 +218,11 @@ export function CalloutTextSettings(props: ManualContentProps) {
         value={props.settings.style.surface.textColor}
       />
       <FontFamilyField
+        content={{ html: props.settings.content.bodyHtml }}
+        style={typography}
+        onNestedLayerChange={props.onNestedLayerChange}
         value={typography.fontFamily}
-        onChange={(fontFamily) => changeTypography({ fontFamily })}
+        onChange={changeTypography}
       />
       <TypographyButtons value={typography} onChange={changeTypography} />
       <NumericProperty
@@ -435,8 +493,11 @@ export function CalloutTitleSettings(props: ManualContentProps) {
             />
           </PropertyField>
           <FontFamilyField
+            content={{ text: props.settings.content.titleText }}
+            style={title}
+            onNestedLayerChange={props.onNestedLayerChange}
             value={title.fontFamily}
-            onChange={(fontFamily) => changeTitle({ fontFamily })}
+            onChange={changeTitle}
           />
           <TypographyButtons value={title} onChange={changeTitle} />
           <NumericProperty

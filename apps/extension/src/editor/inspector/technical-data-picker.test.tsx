@@ -173,6 +173,22 @@ it('keeps page-data typography and colors separate from the text tool', async ()
   );
 });
 
+it('names the selected library font beside the technical data presets until a quick choice is made', async () => {
+  const original = useEditorStore.getState().technicalDataTextSettings.fontFamily;
+  useEditorStore.getState().updateTechnicalDataTextSettings({ fontFamily: 'face-literata' });
+  await act(async () => root.render(<EditorTechnicalDataPicker onInsert={vi.fn()} />));
+  const row = container.querySelector('[data-ui="editor.technical-data.font-row"]')!;
+  expect(
+    row.querySelector('[data-parameter-label-accessory] [title="Literata"]')?.textContent
+  ).toBe('Literata');
+  const quick = row.querySelector('[aria-label="editor.compact.font · Literata"]')!;
+  expect(quick.querySelector('button[aria-pressed="true"]')).toBeNull();
+  act(() => quick.querySelector<HTMLButtonElement>('button')!.click());
+  expect(row.querySelector('[data-parameter-label-accessory]')).toBeNull();
+  expect(useEditorStore.getState().technicalDataTextSettings.fontFamily).toBe('sans');
+  act(() => useEditorStore.getState().updateTechnicalDataTextSettings({ fontFamily: original }));
+});
+
 it('keeps font and size in shared parameter slots with readable previews and quiet color pickers', async () => {
   await act(async () => root.render(<EditorTechnicalDataPicker onInsert={vi.fn()} />));
 
@@ -195,6 +211,9 @@ it('keeps font and size in shared parameter slots with readable previews and qui
   const serifPreview = container.querySelector<HTMLElement>(
     '[data-ui="editor.technical-data.font-row"] button[aria-label="content.toolbar.drawingTextFontSerif"] span[style]'
   );
+  expect(
+    container.querySelector('[data-ui="editor.technical-data.font-row"] [data-ui="font-toggle"]')
+  ).not.toBeNull();
   expect(serifPreview?.textContent).toBe('Aa');
   expect(serifPreview?.style.fontFamily).toContain('serif');
   const pickerTriggers = container.querySelectorAll('[data-ui="shared.ui.color-selector.trigger"]');

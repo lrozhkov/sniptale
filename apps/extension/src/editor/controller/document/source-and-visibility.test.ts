@@ -78,6 +78,48 @@ import {
 import { focusEditorObjectInViewport } from './visibility/viewport-focus';
 
 function registerSourceStateTests() {
+  it('uses the permanent source pose during mixed translation, rotation and scaling', async () => {
+    const { ActiveSelection, FabricImage, Rect } =
+      await vi.importActual<typeof import('fabric')>('fabric');
+    const image = Object.assign(
+      new FabricImage(document.createElement('canvas'), {
+        originX: 'left',
+        originY: 'top',
+        left: 50,
+        top: 40,
+        width: 40,
+        height: 40,
+      }),
+      { role: 'source', sniptaleType: 'source-image' as const }
+    );
+    const selection = new ActiveSelection([
+      image,
+      new Rect({ left: 10, top: 20, width: 32, height: 20 }),
+    ]);
+    const source = {
+      id: 'photo',
+      dataUrl: 'data:image/png;base64,abc',
+      name: null,
+      left: 50,
+      top: 40,
+      intrinsicWidth: 40,
+      intrinsicHeight: 40,
+      displayWidth: 40,
+      displayHeight: 40,
+      visible: true,
+      locked: false,
+    };
+    expect(syncSourceStateFromObject(source, image)).toBe(source);
+    selection.set({ left: selection.left + 1, angle: 90, scaleX: 2, scaleY: 3 });
+    const mixed = syncSourceStateFromObject(source, image);
+    expect(image.group).toBe(selection);
+    selection.removeAll();
+    expect(mixed).toEqual(syncSourceStateFromObject(source, image));
+    expect(mixed).toMatchObject({ displayWidth: 80, displayHeight: 120 });
+    selection.dispose();
+    image.dispose();
+  });
+
   it('syncs source state from source-image objects and preserves unrelated objects', () => {
     const source = {
       dataUrl: 'data:image/png;base64,abc',

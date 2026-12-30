@@ -16,6 +16,26 @@ const display = {
   recordingGroup: { groupId: 'group', role: 'display' as const, order: 0, sourceLabel: 'Screen' },
 };
 
+it('keeps both set displays as source choices without listing the cameras as displays', () => {
+  const member = (order: number, role: 'display' | 'webcam') => ({
+    ...display,
+    id: 'recording:' + order,
+    source: { kind: 'recording' as const, recordingId: String(order) },
+    recordingGroup: { ...display.recordingGroup, role, order, startedAt: order / 10 },
+  });
+  const result = startVideos([
+    member(0, 'display'),
+    member(1, 'display'),
+    member(2, 'webcam'),
+    member(3, 'webcam'),
+  ]);
+  expect(result.map((v) => [v.id, v.incompleteGroup, v.recordingGroup?.startedAt])).toEqual([
+    ['recording:0', false, 0],
+    ['recording:1', false, 0.1],
+  ]);
+  expect(requireStartVideo(result, 'recording:1', result[1])).toEqual(result[1]);
+});
+
 it('marks only the incomplete group and never offers its camera or microphone as a screen', () => {
   const group = display.recordingGroup;
   const videos = startVideos([

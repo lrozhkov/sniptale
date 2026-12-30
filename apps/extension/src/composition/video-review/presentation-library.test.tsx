@@ -5,8 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MediaLibraryItem } from '../persistence/media-library/contracts';
 import { ReviewPresentationLibrary, ReviewImageLibrary } from './presentation-library';
+import { ReviewPresetDrawerHost, ReviewPresetDrawerProvider } from './preset-drawer';
+import { clearInternalDrag, getInternalDrag } from './batch-import';
 import { usePresentationLibrary } from './use-presentation-library';
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 
 const library = vi.hoisted(() => ({
   list: vi.fn<() => Promise<MediaLibraryItem[]>>(),
@@ -65,6 +68,7 @@ beforeEach(() => {
   trigger.focus();
 });
 afterEach(async () => {
+  act(() => clearInternalDrag());
   await act(async () => root.unmount());
   parent.remove();
   vi.unstubAllGlobals();
@@ -187,6 +191,73 @@ it('does not present a microphone WebM as video when choosing and replacing foot
   expect(host.textContent).toBe('video.webm');
   await act(async () => root.render(<Listing microphone />));
   expect(host.textContent).toBe('mic.webm');
+});
+
+it('keeps the connected picker open when a selected folder row is refused and admits only the retried id', async () => {
+  const prepare = vi.fn().mockRejectedValueOnce(Error('refused')).mockResolvedValue({ id: 'clip' });
+  const folders = vi.fn(async () => ({
+    enabled: true,
+    snapshot: {
+      ...emptyFolderSnapshot(),
+      folders: [{ tree: 'files', id: 'one', name: 'Course', parentId: null, revision: '1' }],
+      placements: [{ item: { kind: 'media', id: 'clip' }, folderId: 'one', revision: '2' }],
+    },
+  }));
+  function read(query: { kind: string }): Promise<unknown> {
+    if (query.kind === 'library-folders') return folders();
+    if (query.kind === 'prepare-library-item') return prepare(query);
+    throw new Error('Unexpected request');
+  }
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const select = vi.fn();
+  const close = vi.fn();
+  const list = vi.fn().mockResolvedValue([
+    [
+      {
+        ...item('clip.webm', 'video'),
+        id: 'token',
+        folderItem: { kind: 'media', id: 'clip' },
+      },
+    ],
+    [],
+  ]);
+  await act(async () =>
+    root.render(
+      <ReviewPresentationContext.Provider value={{ list, thumbnail: vi.fn() }}>
+        <ReviewPresentationLibrary
+          anchor={host}
+          kind="video"
+          busy={false}
+          onSelect={select}
+          onClose={close}
+        />
+      </ReviewPresentationContext.Provider>
+    )
+  );
+  const drawer = document.querySelector<HTMLDialogElement>('dialog[aria-label]')!;
+  const folderMode = drawer.querySelector<HTMLButtonElement>(
+    '.review-preset-tools button[data-folder-view]'
+  )!;
+  expect(folderMode.getAttribute('aria-pressed')).toBe('true');
+  expect(drawer.querySelector('[data-ui="library-picker.navigation"] [aria-pressed]')).toBeNull();
+  const card = () => drawer.querySelector<HTMLButtonElement>('button[title="clip"]');
+  expect(card()).toBeNull();
+  await act(async () =>
+    drawer
+      .querySelector<HTMLButtonElement>('[data-ui="library-picker.directories"] button')!
+      .click()
+  );
+  expect(folders).toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  await act(async () => card()!.click());
+  expect(close).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+  expect(drawer.querySelector('[role=alert]')).toBeTruthy();
+  await act(async () => card()!.click());
+  const request = { kind: 'prepare-library-item', id: 'token' };
+  expect(prepare.mock.calls).toEqual([[request], [request]]);
+  expect(select).toHaveBeenCalledExactlyOnceWith('clip');
+  expect(library.list).not.toHaveBeenCalled();
 });
 
 it('offers only live matching media and passes identity without reading source bytes', async () => {
@@ -505,4 +576,378 @@ it('asks for confirmation before importing a duplicate video and refreshes the c
   expect(importVideo).toHaveBeenCalledWith(file, true, expect.any(AbortSignal));
   expect(onSelect).toHaveBeenCalledWith('recording:copy', file);
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('supports multi-card selection and multi-file upload while preserving single-file fast path', async () => {
+  const videoA = {
+    id: 'recording:a',
+    kind: 'video' as const,
+    source: { kind: 'recording' as const, recordingId: 'a' },
+    filename: 'a.mp4',
+    originalFilename: 'a.mp4',
+    createdAt: 100,
+    updatedAt: 100,
+    size: 100,
+    mimeType: 'video/mp4',
+    width: 1280,
+    height: 720,
+    duration: 4,
+    sourceUrl: null,
+    sourceTitle: null,
+    sourceFavicon: null,
+    tags: [],
+    hasThumbnail: false,
+  };
+  const videoB = { ...videoA, id: 'recording:b', filename: 'b.mp4', originalFilename: 'b.mp4' };
+  library.list.mockResolvedValue([videoA, videoB]);
+  const onBatchSelect = vi.fn();
+  const onBatchFiles = vi.fn();
+  const onSelect = vi.fn();
+
+  await act(async () =>
+    root.render(
+      <ReviewPresentationLibrary
+        kind="sequence"
+        anchor={host}
+        busy={false}
+        onClose={vi.fn()}
+        onSelect={onSelect}
+        onBatchSelect={onBatchSelect}
+        onBatchFiles={onBatchFiles}
+      />
+    )
+  );
+  const dialog = document.querySelector('dialog[aria-label]')!;
+  const toggles = dialog.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.batchCardToggle"]'
+  );
+  expect(toggles).toHaveLength(2);
+  await act(async () => {
+    toggles[0]!.click();
+    toggles[1]!.click();
+  });
+  const prepare = dialog.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.batchPrepareSelected"]'
+  )!;
+  expect(prepare).toBeTruthy();
+  await act(async () => prepare.click());
+  expect(onBatchSelect).toHaveBeenCalledWith([
+    expect.objectContaining({ kind: 'library', mediaId: 'recording:a', mediaKind: 'video' }),
+    expect.objectContaining({ kind: 'library', mediaId: 'recording:b', mediaKind: 'video' }),
+  ]);
+
+  const input = dialog.querySelector<HTMLInputElement>('input[type=file]')!;
+  expect(input.multiple).toBe(true);
+  const f1 = new File(['v1'], 'one.mp4', { type: 'video/mp4' });
+  const f2 = new File(['v2'], 'two.mp4', { type: 'video/mp4' });
+  Object.defineProperty(input, 'files', { configurable: true, value: [f1, f2] });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(onBatchFiles).toHaveBeenCalledWith([f1, f2]);
+});
+
+it('supports single/group inspector drag, collapse/restore, ctrl-toggle, clear, and unmount cleanup', async () => {
+  const videoA = { ...item('recording:a', 'video'), filename: 'a.mp4', originalFilename: 'a.mp4' };
+  const videoB = { ...item('recording:b', 'video'), filename: 'b.mp4', originalFilename: 'b.mp4' };
+  const videoC = { ...item('recording:c', 'video'), filename: 'c.mp4', originalFilename: 'c.mp4' };
+  library.list.mockResolvedValue([videoA, videoB, videoC]);
+  const onSelect = vi.fn();
+  const onBatchSelect = vi.fn();
+
+  const renderInline = (busy = false) =>
+    root.render(
+      <ReviewPresetDrawerProvider>
+        <ReviewPresetDrawerHost scope="sequence">
+          <div>Inspector</div>
+        </ReviewPresetDrawerHost>
+        <ReviewPresentationLibrary
+          kind="sequence"
+          inspectorTitle="Insert media"
+          anchor={host}
+          busy={busy}
+          onClose={vi.fn()}
+          onSelect={onSelect}
+          onBatchSelect={onBatchSelect}
+        />
+      </ReviewPresetDrawerProvider>
+    );
+
+  await act(async () => renderInline(false));
+  const drawer = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.sequenceLibrary"]'
+  )!;
+  const toggles = drawer.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.batchCardToggle"]'
+  );
+  const cardWrapperA = toggles[0]!.parentElement!;
+  const cardWrapperB = toggles[1]!.parentElement!;
+  const cardWrapperC = toggles[2]!.parentElement!;
+
+  // Ctrl-click toggles selection without triggering normal onSelect.
+  await act(async () => {
+    cardWrapperA
+      .querySelector<HTMLButtonElement>('button[title="a"]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+  });
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(drawer.querySelector('[data-ui="gallery.videoReview.batchSelectionBar"]')).not.toBeNull();
+
+  // Single drag of unselected card transfers only that card and collapses the inline drawer.
+  const dispatchDragStart = (target: HTMLElement) => {
+    const ev = new Event('dragstart', { bubbles: true, cancelable: true });
+    const dt = { effectAllowed: '', setData: vi.fn() };
+    Object.defineProperty(ev, 'dataTransfer', { value: dt });
+    act(() => {
+      target.dispatchEvent(ev);
+    });
+    return dt;
+  };
+
+  const singleDt = dispatchDragStart(cardWrapperC);
+  expect(singleDt.effectAllowed).toBe('copy');
+  expect(singleDt.setData).toHaveBeenCalledWith('text/plain', 'c.mp4');
+  expect(getInternalDrag()).toEqual({
+    kind: 'inspector-media',
+    label: 'c.mp4',
+    items: [
+      {
+        kind: 'library',
+        mediaId: 'recording:c',
+        mediaKind: 'video',
+        filename: 'c.mp4',
+        duration: null,
+      },
+    ],
+  });
+  expect(drawer.querySelector('[data-ui="gallery.videoReview.batchDragCollapsed"]')).not.toBeNull();
+
+  await act(async () => {
+    cardWrapperC.dispatchEvent(new Event('dragend', { bubbles: true }));
+  });
+  expect(getInternalDrag()).toBeNull();
+  expect(drawer.querySelector('[data-ui="gallery.videoReview.batchDragCollapsed"]')).toBeNull();
+
+  // Select second card and drag a selected card -> group drag with both items.
+  await act(async () => {
+    cardWrapperB
+      .querySelector<HTMLButtonElement>('button[title="b"]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
+  });
+  dispatchDragStart(cardWrapperA);
+  expect(getInternalDrag()?.items).toEqual([
+    expect.objectContaining({ kind: 'library', mediaId: 'recording:a', mediaKind: 'video' }),
+    expect.objectContaining({ kind: 'library', mediaId: 'recording:b', mediaKind: 'video' }),
+  ]);
+  expect(
+    drawer.querySelector('[data-ui="gallery.videoReview.batchDragCollapsed"]')?.textContent
+  ).toContain(getInternalDrag()!.label);
+  await act(async () => {
+    cardWrapperA.dispatchEvent(new Event('dragend', { bubbles: true }));
+  });
+  expect(getInternalDrag()).toBeNull();
+
+  // Clear selection button empties selected cards and hides selection bar.
+  const clearBtn = drawer.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.batchSelectionBar"] button'
+  )[0]!;
+  await act(async () => clearBtn.click());
+  expect(drawer.querySelector('[data-ui="gallery.videoReview.batchSelectionBar"]')).toBeNull();
+
+  // Busy drawer ignores dragstart.
+  await act(async () => renderInline(true));
+  dispatchDragStart(cardWrapperA);
+  expect(getInternalDrag()).toBeNull();
+
+  // Unmounting while a drag is active clears the internal drag payload.
+  await act(async () => renderInline(false));
+  dispatchDragStart(cardWrapperA);
+  expect(getInternalDrag()).not.toBeNull();
+  await act(async () => root.render(null));
+  expect(getInternalDrag()).toBeNull();
+});
+
+it('handles file drag-and-drop overlay depth, drop upload, and footer upload button click', async () => {
+  library.list.mockResolvedValue([item('clip.mp4', 'video')]);
+  const onBatchFiles = vi.fn();
+
+  await act(async () =>
+    root.render(
+      <ReviewPresentationLibrary
+        kind="sequence"
+        anchor={host}
+        busy={false}
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+        onBatchFiles={onBatchFiles}
+      />
+    )
+  );
+
+  const dialog = document.querySelector('dialog[aria-label]')!;
+  const section = dialog.querySelector<HTMLElement>('[data-review-drop-scope]')!;
+
+  // Footer upload button triggers the hidden file input.
+  const input = dialog.querySelector<HTMLInputElement>('input[type=file]')!;
+  const inputClick = vi.spyOn(input, 'click').mockImplementation(() => {});
+  await act(async () => {
+    dialog.querySelector<HTMLButtonElement>('.review-preset-audio-reference')!.click();
+  });
+  expect(inputClick).toHaveBeenCalledTimes(1);
+  inputClick.mockRestore();
+
+  // Non-file drags and unmatched dragleave are ignored.
+  const nonFileEnter = new Event('dragenter', { bubbles: true, cancelable: true });
+  Object.defineProperty(nonFileEnter, 'dataTransfer', {
+    value: { files: [], types: ['text/plain'], dropEffect: '' },
+  });
+  await act(async () => {
+    section.dispatchEvent(nonFileEnter);
+    section.dispatchEvent(new Event('dragleave', { bubbles: true, cancelable: true }));
+  });
+  expect(nonFileEnter.defaultPrevented).toBe(false);
+  expect(dialog.querySelector('[data-ui="gallery.videoReview.libraryDropOverlay"]')).toBeNull();
+
+  // Nested file dragenter/dragleave keeps overlay until depth returns to zero.
+  const f1 = new File(['v1'], 'one.mp4', { type: 'video/mp4' });
+  const f2 = new File(['v2'], 'two.mp4', { type: 'video/mp4' });
+  const fileTransfer = { files: [f1, f2], types: ['Files'], dropEffect: '' };
+  const makeDrag = (type: string) => {
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'dataTransfer', { value: fileTransfer });
+    return ev;
+  };
+
+  await act(async () => {
+    section.dispatchEvent(makeDrag('dragenter'));
+    section.dispatchEvent(makeDrag('dragenter'));
+  });
+  expect(dialog.querySelector('[data-ui="gallery.videoReview.libraryDropOverlay"]')).not.toBeNull();
+
+  const over = makeDrag('dragover');
+  await act(async () => {
+    section.dispatchEvent(over);
+  });
+  expect(over.defaultPrevented).toBe(true);
+  expect(fileTransfer.dropEffect).toBe('copy');
+
+  await act(async () => {
+    section.dispatchEvent(makeDrag('dragleave'));
+  });
+  expect(dialog.querySelector('[data-ui="gallery.videoReview.libraryDropOverlay"]')).not.toBeNull();
+
+  await act(async () => {
+    section.dispatchEvent(makeDrag('dragleave'));
+  });
+  expect(dialog.querySelector('[data-ui="gallery.videoReview.libraryDropOverlay"]')).toBeNull();
+
+  // Drop clears overlay and forwards dropped files to onBatchFiles.
+  await act(async () => {
+    section.dispatchEvent(makeDrag('dragenter'));
+    section.dispatchEvent(makeDrag('drop'));
+  });
+  expect(dialog.querySelector('[data-ui="gallery.videoReview.libraryDropOverlay"]')).toBeNull();
+  expect(onBatchFiles).toHaveBeenCalledWith([f1, f2]);
+});
+
+it('routes single/multi file uploads across batch, upload, import, still, and saved view options', async () => {
+  library.list.mockResolvedValue([item('poster.png', 'image'), item('clip.webm', 'video')]);
+  library.views.mockResolvedValue([savedView('screenshot'), savedView('recording')]);
+
+  const chooseFiles = async (files: File[]) => {
+    const input = document.querySelector<HTMLInputElement>('dialog[aria-label] input[type=file]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  };
+
+  // Single audio and unknown files route to onBatchFiles when enabled.
+  const onBatchFiles = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewPresentationLibrary
+        kind="media"
+        anchor={host}
+        busy={false}
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+        onBatchFiles={onBatchFiles}
+      />
+    )
+  );
+  const audioFile = new File(['wav'], 'sound.wav', { type: 'audio/wav' });
+  const textFile = new File(['txt'], 'notes.txt', { type: 'text/plain' });
+  await chooseFiles([audioFile]);
+  await chooseFiles([textFile]);
+  expect(onBatchFiles).toHaveBeenNthCalledWith(1, [audioFile]);
+  expect(onBatchFiles).toHaveBeenNthCalledWith(2, [textFile]);
+
+  // Direct onUpload handles single file and falls back to first file when multiple are chosen.
+  const onUpload = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewPresentationLibrary
+        kind="video"
+        anchor={host}
+        busy={false}
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+        onUpload={onUpload}
+      />
+    )
+  );
+  const v1 = new File(['v1'], 'first.mp4', { type: 'video/mp4' });
+  const v2 = new File(['v2'], 'second.mp4', { type: 'video/mp4' });
+  await chooseFiles([v1]);
+  await chooseFiles([v1, v2]);
+  expect(onUpload).toHaveBeenNthCalledWith(1, v1);
+  expect(onUpload).toHaveBeenNthCalledWith(2, v1);
+
+  // Connected importer handles non-video single fallback and multi-file first fallback when batch is off.
+  const importVideo = vi.fn().mockResolvedValue('recording:imported-1');
+  await act(async () =>
+    root.render(
+      <ReviewPresentationContext.Provider
+        value={{ list: async () => [[], []], thumbnail: vi.fn(), importVideo }}
+      >
+        <ReviewPresentationLibrary
+          kind="sequence"
+          anchor={host}
+          busy={false}
+          onClose={vi.fn()}
+          onSelect={vi.fn()}
+        />
+      </ReviewPresentationContext.Provider>
+    )
+  );
+  await chooseFiles([textFile]);
+  await chooseFiles([v1, v2]);
+  expect(importVideo).toHaveBeenNthCalledWith(1, textFile, false, expect.any(AbortSignal));
+  expect(importVideo).toHaveBeenNthCalledWith(2, v1, false, expect.any(AbortSignal));
+
+  // The image-mode adapter must leave other files to the batch validator.
+  const onStill = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewPresentationLibrary
+        onBatchFiles={onBatchFiles}
+        kind="sequence"
+        anchor={host}
+        busy={false}
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+        onStill={onStill}
+      />
+    )
+  );
+  const dialog = document.querySelector('dialog[aria-label]')!;
+  await act(async () =>
+    dialog.querySelectorAll<HTMLButtonElement>('.review-media-types button')[1]!.click()
+  );
+  await chooseFiles([textFile]);
+  await chooseFiles([v1]);
+  expect(onStill).not.toHaveBeenCalled();
+  expect(onBatchFiles).toHaveBeenNthCalledWith(3, [textFile]);
+  expect(onBatchFiles).toHaveBeenNthCalledWith(4, [v1]);
 });

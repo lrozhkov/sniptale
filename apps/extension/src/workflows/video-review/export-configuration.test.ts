@@ -2,6 +2,11 @@ import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cu
 import { isCursorTrajectoryDescriptor } from '../../features/video/project/cursor-trajectory/records';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { createReviewFragment } from '../../features/video/review/fragment';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { editSequence } from '../../features/video/review/montage/commands';
+import { sequenceBoundaries, sequenceOutput } from '../../features/video/review/montage/output';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { expect, it } from 'vitest';
 import {
   DEFAULT_QUICK_EDIT_CURSOR_STYLE,
@@ -559,4 +564,192 @@ it('keeps lossless copy for gap-only archive and renders positive or inline curs
       },
     ])
   ).toMatchObject(rendered);
+});
+
+it('admits only temporary sequence cuts on verified physical boundaries', () => {
+  const { advanced, index } = fixture();
+  const sequence = sequenceFixture();
+  index.boundaries = [0, 2, 6, 12];
+  const plan = (start: number, boundaries = index.boundaries, fragment = true) => {
+    const selection = createReviewFragment({
+      selection: { kind: 'range', start, end: 6 },
+      duration: index.duration,
+      boundaries: index.boundaries,
+      snapToKeyframes: false,
+      edits: [],
+    })!;
+    return configuredReviewExportPlan({
+      index,
+      advanced,
+      document: { sequence, edits: selection.edits, canvasComments: [] },
+      sequenceFragment: fragment,
+      videoCopyBoundaries: boundaries,
+    });
+  };
+  expect(plan(2)).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+    packetEdits: [
+      { start: 0, end: 2 },
+      { start: 6, end: 12 },
+    ],
+  });
+  expect(plan(0)).toMatchObject({ video: 'copy', packetEdits: [{ start: 6, end: 12 }] });
+  // An exact request in Advanced mode must not round to the nearest sample.
+  expect(plan(2.0000001)).toMatchObject({ video: 'render' });
+  expect(plan(2, [0, 6, 12])).toMatchObject({ video: 'render' });
+  expect(plan(2, [0, 2, 6, 12, 14])).toMatchObject({ video: 'render' });
+  expect(plan(2, index.boundaries, false)).toMatchObject({ video: 'render' });
+  sequence.tracks[0]!.visible = false;
+  expect(plan(2)).toMatchObject({ video: 'render' });
+  index.outputCodecs = { mp4: [], webm: [] };
+  expect(plan(2)).toMatchObject({
+    kind: 'unavailable',
+    reasons: ['video-encoder', 'original-audio'],
+  });
+});
+
+it('uses physical keys and duration after fractional splits without a video encoder', () => {
+  const { index, advanced } = fixture();
+  index.outputCodecs = { mp4: [], webm: [] };
+  advanced.ui.mode = 'basic';
+  for (const [duration, times] of [
+    [12, [0.3, 0.9]],
+    [12.001, [2.2]],
+    [10.6, [2.3]],
+  ] as const) {
+    index.duration = duration;
+    index.boundaries = [0, 2, 4, 6, 8, 10, duration];
+    let sequence = sequenceFixture(duration);
+    for (const time of times) {
+      const clipId = sequence.tracks[0]!.clips.at(-1)!.id;
+      sequence = editSequence(sequence, { kind: 'split', trackId: 'screen', clipId, time }, () =>
+        crypto.randomUUID()
+      );
+    }
+    const projected = sequenceDuration(sequence, advanced.audio);
+    const output = sequenceOutput(sequence, index.boundaries, advanced.audio);
+    const boundaries = sequenceBoundaries(sequence, 'A', index.boundaries);
+    for (const end of [4, projected - 0.1, projected]) {
+      const selection = { kind: 'range' as const, start: 2, end };
+      // The toolbar uses the timeline projection. End selects its exact last instant.
+      const display = createReviewFragment({
+        selection,
+        duration: projected,
+        boundaries,
+        edits: [],
+      });
+      const fragment = createReviewFragment({
+        selection,
+        duration: output.duration,
+        boundaries,
+        edits: [],
+      });
+      expect.soft(display, 'toolbar ' + duration).not.toBeNull();
+      expect.soft(fragment, 'export ' + duration).toEqual(display);
+      if (!fragment) continue;
+      const plan = configuredReviewExportPlan({
+        index,
+        advanced,
+        document: { sequence, edits: fragment.edits, canvasComments: [] },
+        sequenceFragment: true,
+        videoCopyBoundaries: index.boundaries,
+      });
+      expect(plan).toMatchObject({
+        kind: 'ready',
+        video: 'copy',
+        packetEdits:
+          end === 4
+            ? [
+                { start: 0, end: 2 },
+                { start: 4, end: duration, requestedEnd: duration },
+              ]
+            : [{ start: 0, end: 2 }],
+      });
+    }
+  }
+});
+
+it('processes an occurrence mute on a copied fragment or refuses without an audio encoder', () => {
+  const { index, advanced } = fixture();
+  index.outputCodecs = { mp4: [], webm: [] };
+  index.boundaries = [0, 2, 6, 12];
+  advanced.ui.mode = 'basic';
+  advanced.audio.original.mutes = [
+    { id: 'manual', kind: 'range', occurrenceId: 'first', start: 2, end: 6, volume: 0 },
+  ];
+  const fragment = createReviewFragment({
+    selection: { kind: 'range', start: 2, end: 6 },
+    duration: index.duration,
+    boundaries: index.boundaries,
+    edits: [],
+  })!;
+  const plan = () =>
+    configuredReviewExportPlan({
+      index,
+      advanced,
+      document: { sequence: sequenceFixture(), edits: fragment.edits, canvasComments: [] },
+      sequenceFragment: true,
+      videoCopyBoundaries: index.boundaries,
+    });
+  expect
+    .soft(plan())
+    .toMatchObject({ kind: 'ready', video: 'copy', audio: 'process', reasons: ['original-audio'] });
+  index.outputAudioCodecs!.mp4 = null;
+  expect(plan()).toEqual({ kind: 'unavailable', reasons: ['audio-encoder'] });
+});
+
+it('admits AV1 with Opus and refuses a missing encoder without switching container or removing sound', () => {
+  const args = fixture();
+  const settings = { ...args.renderSettings, codec: 'av1' as const };
+  const plan = () => configuredReviewExportPlan({ ...args, renderSettings: settings });
+  expect(plan()).toMatchObject({ kind: 'unavailable', reasons: ['video-encoder'] });
+  args.index.outputCodecs!.webm.push('av1');
+  expect(plan()).toMatchObject({ kind: 'ready', video: 'render', audio: 'process' });
+  expect(
+    configuredReviewExportPlan({ ...args, renderSettings: { ...settings, format: 'mp4' } })
+  ).toMatchObject({ kind: 'unavailable', reasons: ['video-encoder'] });
+  args.index.outputAudioCodecs!.webm = null;
+  args.index.processedAudioCodec = 'aac';
+  expect(plan()).toMatchObject({ kind: 'unavailable', reasons: ['audio-encoder'] });
+  args.index.audioCodec = 'opus';
+  expect(plan()).toMatchObject({ kind: 'ready', video: 'render', audio: 'copy' });
+});
+it('copies a WebM AV1 source even without encoders and requires a real encoder on a changed profile', () => {
+  const args = fixture();
+  args.index = {
+    ...args.index,
+    container: 'webm',
+    videoCodec: 'av1',
+    audioCodec: 'opus',
+    outputCodecs: { mp4: [], webm: [] },
+    outputAudioCodecs: { mp4: null, webm: null },
+  };
+  const settings = { format: 'webm' as const, codec: 'av1' as const, frameRate: 0 as const };
+  expect(configuredReviewExportPlan({ ...args, renderSettings: settings })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+  });
+  expect(
+    configuredReviewExportPlan({ ...args, renderSettings: { ...settings, frameRate: 24 } })
+  ).toMatchObject({ kind: 'unavailable', reasons: ['video-encoder'] });
+});
+
+it('can keep AVC packets and require AAC for compatible audio without an available video encoder', () => {
+  const args = fixture();
+  args.index.audioCodec = 'opus';
+  args.index.outputCodecs = { mp4: [], webm: [] };
+  const plan = () =>
+    configuredReviewExportPlan({
+      ...args,
+      renderSettings: { frameRate: 0, format: 'mp4', codec: 'avc' },
+      requireAac: true,
+    });
+  expect(plan()).toMatchObject({ kind: 'ready', video: 'copy', audio: 'process' });
+  args.index.outputAudioCodecs!.mp4 = 'opus';
+  expect(plan()).toEqual({ kind: 'unavailable', reasons: ['audio-encoder'] });
+  args.index.audioCodec = 'aac';
+  expect(plan()).toMatchObject({ kind: 'ready', video: 'copy', audio: 'copy' });
 });

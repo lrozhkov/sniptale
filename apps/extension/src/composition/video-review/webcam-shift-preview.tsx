@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import {
   projectQuickEditSourceStyles,
@@ -331,7 +332,11 @@ function ShiftSourcePane({
       </button>
       {status === 'failed' ? (
         <div className="absolute inset-0 grid place-items-center">
-          <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+          <ReviewButton
+            leadingIcon={RefreshCw}
+            label={translate('gallery.videoReview.retry')}
+            onClick={retry}
+          />
         </div>
       ) : null}
     </div>

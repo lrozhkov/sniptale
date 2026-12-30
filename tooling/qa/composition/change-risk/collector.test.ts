@@ -56,9 +56,14 @@ it('separates persistence schema, mutation, and test-only files', () => {
     'apps/extension/src/composition/persistence/projects/index-mutations.ts',
     'apps/extension/src/composition/persistence/projects/index-mutations.test.ts',
   ];
-  expect(collectChangeRisks({ targetFiles: files, mode: 'preflight' }).map(({ id }) => id)).toEqual(
-    ['persistence.mutation', 'persistence.schema']
-  );
+  const findings = collectChangeRisks({ targetFiles: files, mode: 'preflight' });
+  expect(findings.map(({ id }) => id)).toEqual(['persistence.mutation', 'persistence.schema']);
+  expect(findings.find(({ id }) => id === 'persistence.schema')).toMatchObject({
+    level: 'high',
+    docs: ['docs/architecture/storage-state-authority.md'],
+    reviews: ['architecture'],
+    requirements: ['Architecture review', 'Migration and backward compatibility test'],
+  });
 });
 
 it('classifies shared messaging contracts and authorization routes with stable evidence', () => {

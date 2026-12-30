@@ -225,7 +225,7 @@ function shapeLayerBounds(
   const clip = layer.clip;
   let bounds = pad(frame, Math.max(1, clip.style.strokeWidth) / 2);
   if (clip.shapeType === 'ARROW') {
-    const size = arrowHeadSize(Math.max(1, clip.style.strokeWidth));
+    const size = clip.rectangle?.headSize ?? arrowHeadSize(Math.max(1, clip.style.strokeWidth));
     bounds = union(bounds, {
       x: frame.x + frame.width - size,
       y: frame.y + frame.height / 2 - size / 2,

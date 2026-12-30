@@ -3,15 +3,32 @@ import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { MaterialBrowser } from '@sniptale/ui/material-browser';
 import { LibraryNavigation } from '../../composition/library-preview/navigation';
 import { LibraryMediaPlayer } from '../../composition/library-preview/player';
-import { GUIDE_LIBRARY_IMAGE_DRAG_TYPE } from './image-drop';
+import { writeGuideLibraryImageDrag } from './image-drop';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Film } from 'lucide-react';
 import { WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import { SearchField } from '../../ui/compact-inspector-controls/row-controls';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { listMediaLibrary, getMediaThumbnail } from '../../composition/persistence/media-library';
-import type { MediaLibraryItem } from '../../composition/persistence/media-library/contracts';
+import {
+  getMediaLibraryEntry,
+  getMediaThumbnail,
+} from '../../composition/persistence/media-library';
+import {
+  listPickerMedia,
+  needsPickerPreparation,
+  usePickerPreparation,
+  type PickerChoice,
+  type PickerMedia,
+} from '../../composition/library-preview/catalog';
+import { usePickerFolders } from '../../composition/library-preview/folders';
+import {
+  useFolderNavigation,
+  PickerFolderBar,
+  PickerFolderTree,
+  PickerDirectories,
+  PickerResultPath,
+} from '../../ui/library-folders';
 import {
   listGallerySavedViews,
   type GallerySavedView,
@@ -22,7 +39,7 @@ import type { Translate } from '../../platform/i18n';
 
 /** Reads library metadata; revisioned presentation bytes remain with the aggregate owner. */
 function useLibraryCatalog() {
-  const [catalog, setCatalog] = useState<{ items: MediaLibraryItem[]; views: GallerySavedView[] }>({
+  const [catalog, setCatalog] = useState<{ items: PickerMedia[]; views: GallerySavedView[] }>({
     items: [],
     views: [],
   });
@@ -32,7 +49,7 @@ function useLibraryCatalog() {
     const turn = ++generation.current;
     setStatus('loading');
     try {
-      const [items, views] = await Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+      const [items, views] = await Promise.all([listPickerMedia(), listGallerySavedViews()]);
       if (turn !== generation.current) return;
       setCatalog({
         items: items.filter(
@@ -41,7 +58,7 @@ function useLibraryCatalog() {
               item.mimeType.startsWith('video/')) ||
               item.kind === 'image' ||
               item.kind === 'screenshot') &&
-            item.source.kind !== 'web-snapshot'
+            item.source?.kind !== 'web-snapshot'
         ),
         views: views.filter((view) =>
           ['all', 'recording', 'screenshot'].includes(view.folderFilter)
@@ -73,13 +90,13 @@ function LibraryRaster({
   full = false,
   t,
 }: {
-  item: MediaLibraryItem;
+  item: PickerMedia;
   full?: boolean;
   t: Translate;
 }) {
   const video = item.kind !== 'image' && item.kind !== 'screenshot';
   const anchor = useRef<HTMLSpanElement>(null);
-  const [result, setResult] = useState<{ item: MediaLibraryItem; url: string | null } | null>(null);
+  const [result, setResult] = useState<{ item: PickerMedia; url: string | null } | null>(null);
   useEffect(() => {
     let alive = true;
     let url: string | null = null;
@@ -88,14 +105,23 @@ function LibraryRaster({
       if (started) return;
       started = true;
       try {
+        const source =
+          full && item.folderItem ? await getMediaLibraryEntry(item.folderItem.id) : item;
+        if (
+          !source ||
+          !alive ||
+          source.lifecycle?.trashedAt !== undefined ||
+          source.savedIndependently === false
+        )
+          throw Error('Image unavailable');
         const presentation = video
           ? null
-          : await getAggregatePresentation({ kind: 'image', id: item.id });
+          : await getAggregatePresentation({ kind: 'image', id: source.id });
         const thumbnail = video ? await getMediaThumbnail(item.id) : null;
         if (!alive) return;
         const blob = video
           ? thumbnail?.blob
-          : presentation?.presentationRevision === (item.workspaceRevision ?? 0)
+          : presentation?.presentationRevision === (source.workspaceRevision ?? 0)
             ? full
               ? presentation.previewBlob
               : presentation.thumbnailBlob
@@ -186,7 +212,7 @@ type GuideLibraryBrowserProps = {
   selectedIds: string[];
   onPreview?: () => void;
   onClosePreview?: () => void;
-  onChoose: (id: string, name: string, kind: 'image' | 'video') => void;
+  onChoose: (id: string, name: string, kind: 'image' | 'video', choice?: PickerChoice) => void;
   onDragStart?: (() => void) | undefined;
   previewContent?: ReactNode;
 };
@@ -203,6 +229,15 @@ export function GuideLibraryBrowser({
 }: GuideLibraryBrowserProps) {
   const catalog = useLibraryCatalog();
   const [query, setQuery] = useState('');
+  const folders = useFolderNavigation(
+    usePickerFolders('scenario-media'),
+    catalog.items,
+    query,
+    () => setQuery('')
+  );
+  const preparation = usePickerPreparation();
+  const [preparing, setPreparing] = useState(false);
+  const [prepareFailed, setPrepareFailed] = useState(false);
   const [category, setCategory] = useState<'all' | 'video' | 'image'>('image');
   const [viewId, setViewId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -213,18 +248,46 @@ export function GuideLibraryBrowser({
     cards.current.get(returnFocus.current)?.focus({ preventScroll: true });
     returnFocus.current = null;
   }, [previewId]);
-  const view = catalog.views.find((entry) => entry.id === viewId);
+  const view = !folders.enabled && catalog.views.find((entry) => entry.id === viewId);
   const normalized = query.trim().toLocaleLowerCase();
   const items = catalog.items.filter(
     (item) =>
-      (category === 'all' ||
+      folders.accepts(item) &&
+      (folders.enabled ||
+        category === 'all' ||
         (category === 'video'
           ? item.kind !== 'image' && item.kind !== 'screenshot'
           : item.kind === 'image' || item.kind === 'screenshot')) &&
       item.filename.toLocaleLowerCase().includes(normalized) &&
       (!view || matchesLibraryFilters(item, view.filters, Date.now()))
   );
-  const preview = items.find((item) => item.id === previewId);
+  const displayId = (item: PickerMedia) =>
+    item.remote?.conflict ? item.id : (item.folderItem?.id ?? item.id);
+  const preview = items.find((item) => displayId(item) === previewId);
+  function choose(item: PickerMedia, open: boolean) {
+    if (disabled || preparing || item.remote?.conflict) return;
+    const image = item.kind === 'image' || item.kind === 'screenshot';
+    const accept = (target: string) => {
+      if (open) {
+        setPreviewId(target);
+        if (image) onPreview?.();
+        else onChoose(target, item.filename, 'video');
+      } else if (needsPickerPreparation(item)) onChoose(target, item.filename, 'image', item);
+      else onChoose(target, item.filename, 'image');
+    };
+    setPrepareFailed(false);
+    if ((!open && selectedIds.includes(displayId(item))) || !needsPickerPreparation(item)) {
+      accept(displayId(item));
+      return;
+    }
+    setPreparing(true);
+    void preparation
+      .run([item], ([id]) => {
+        if (id) accept(id);
+      })
+      .catch(() => setPrepareFailed(true))
+      .finally(() => setPreparing(false));
+  }
   useEffect(() => {
     if (previewId !== null && !preview) {
       setPreviewId(null);
@@ -232,7 +295,7 @@ export function GuideLibraryBrowser({
     }
   }, [previewId, preview, onClosePreview]);
   const searchLabel = t(
-    category === 'video'
+    !folders.enabled && category === 'video'
       ? 'scenario.editor.guideLibraryVideoSearch'
       : 'scenario.editor.guideLibrarySearch'
   );
@@ -247,22 +310,29 @@ export function GuideLibraryBrowser({
           hide: t('gallery.preview.hideMaterials'),
         }}
         navigation={
-          <LibraryNavigation
-            compact
-            t={t}
-            label={t('scenario.editor.guideLibraryNavigation')}
-            category={category}
-            presetId={viewId}
-            savedViews={catalog.views}
-            onCategoryChange={(value) => {
-              setCategory(value);
-              setViewId(null);
-            }}
-            onPresetChange={(id, nextCategory) => {
-              setCategory(nextCategory);
-              setViewId(id);
-            }}
-          />
+          <>
+            <PickerFolderBar first="categories" compact={!!onDragStart} navigation={folders} />
+            {folders.enabled ? (
+              !onDragStart && <PickerFolderTree navigation={folders} />
+            ) : (
+              <LibraryNavigation
+                compact
+                t={t}
+                label={t('scenario.editor.guideLibraryNavigation')}
+                category={category}
+                presetId={viewId}
+                savedViews={catalog.views}
+                onCategoryChange={(value) => {
+                  setCategory(value);
+                  setViewId(null);
+                }}
+                onPresetChange={(id, nextCategory) => {
+                  setCategory(nextCategory);
+                  setViewId(id);
+                }}
+              />
+            )}
+          </>
         }
         search={
           <div className="guide-library-search">
@@ -277,6 +347,16 @@ export function GuideLibraryBrowser({
         }
         status={
           <>
+            {preparing && (
+              <p role="status" className="guide-library-status">
+                {t('scenario.editor.loading')}
+              </p>
+            )}
+            {prepareFailed && (
+              <p role="alert" className="guide-library-status">
+                {t('scenario.editor.guideImportFailed')}
+              </p>
+            )}
             {catalog.status === 'loading' && !catalog.items.length && (
               <p role="status" className="guide-library-status">
                 {t('scenario.editor.loading')}
@@ -293,31 +373,31 @@ export function GuideLibraryBrowser({
           </>
         }
       >
+        <PickerDirectories navigation={folders} empty={!items.length} />
         {items.map((item) => (
-          <LibraryCard
-            key={item.id}
-            cardRef={(node) => {
-              if (node) cards.current.set(item.id, node);
-              else cards.current.delete(item.id);
-            }}
-            item={item}
-            t={t}
-            disabled={disabled}
-            selected={selectedIds.includes(item.id) || preview?.id === item.id}
-            order={selectedIds.indexOf(item.id) + 1}
-            onSelect={() => onChoose(item.id, item.filename, 'image')}
-            onDragStart={onDragStart}
-            onChoose={() => {
-              setPreviewId(item.id);
-              if (item.kind === 'image' || item.kind === 'screenshot') onPreview?.();
-              else onChoose(item.id, item.filename, 'video');
-            }}
-          />
+          <div className={folders.searching ? 'grid min-w-0' : 'contents'} key={item.id}>
+            <LibraryCard
+              cardRef={(node) => {
+                const id = displayId(item);
+                if (node) cards.current.set(id, node);
+                else cards.current.delete(id);
+              }}
+              item={item}
+              t={t}
+              disabled={disabled || preparing || !!item.remote?.conflict}
+              selected={selectedIds.includes(displayId(item)) || preview?.id === item.id}
+              order={selectedIds.indexOf(displayId(item)) + 1}
+              onSelect={() => choose(item, false)}
+              onDragStart={onDragStart}
+              onChoose={() => choose(item, true)}
+            />
+            <PickerResultPath item={item} navigation={folders} />
+          </div>
         ))}
-        {catalog.status === 'ready' && !items.length && (
+        {catalog.status === 'ready' && !items.length && !folders.directories.length && (
           <p className="guide-library-empty">
             {t(
-              category === 'video'
+              !folders.enabled && category === 'video'
                 ? 'scenario.editor.guideLibraryVideoEmpty'
                 : 'scenario.editor.guideLibraryEmpty'
             )}
@@ -327,13 +407,14 @@ export function GuideLibraryBrowser({
       {preview ? (
         <LibraryPreview
           item={preview}
-          selected={selectedIds.includes(preview.id)}
-          disabled={disabled}
-          onSelect={() => onChoose(preview.id, preview.filename, 'image')}
+          selected={selectedIds.includes(displayId(preview))}
+          disabled={disabled || preparing}
+          onSelect={() => choose(preview, false)}
           t={t}
           videoContent={previewContent}
           onReturn={() => {
-            returnFocus.current = preview.id;
+            preparation.cancel();
+            returnFocus.current = displayId(preview);
             setPreviewId(null);
             onClosePreview?.();
           }}
@@ -353,7 +434,7 @@ function LibraryPreview({
   onSelect,
   onReturn,
 }: {
-  item: MediaLibraryItem;
+  item: PickerMedia;
   t: Translate;
   videoContent: ReactNode;
   selected: boolean;
@@ -431,7 +512,7 @@ function LibraryCard({
   onChoose,
 }: {
   cardRef: (node: HTMLButtonElement | null) => void;
-  item: MediaLibraryItem;
+  item: PickerMedia;
   t: Translate;
   disabled: boolean;
   selected: boolean;
@@ -460,10 +541,7 @@ function LibraryCard({
             return;
           }
           event.dataTransfer.effectAllowed = 'copy';
-          event.dataTransfer.setData(
-            GUIDE_LIBRARY_IMAGE_DRAG_TYPE,
-            JSON.stringify({ mediaId: item.id })
-          );
+          writeGuideLibraryImageDrag(event.dataTransfer, item);
           onDragStart();
         }}
         disabled={disabled}

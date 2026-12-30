@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   AUDIO_INPUT_MAX_SECONDS,
+  draftSpeechHash,
+  type AudioDraftJobScope,
   parseAudioJobClientMessage,
   parseAudioJobServerMessage,
   parseAudioJobScope,
@@ -459,5 +461,114 @@ it('retains admitted provider reasons and refuses raw audio failure metadata', (
   expect(parseAudioJobServerMessage(failure)).toEqual(failure);
   for (const failureReason of ['private response', { status: 402 }, 402]) {
     expect(parseAudioJobServerMessage({ ...failure, failureReason })).toBeNull();
+  }
+});
+
+const draftScope: AudioDraftJobScope = {
+  workspaceId: 'w',
+  workspaceRevision: 1,
+  workspaceGeneration: 'first',
+  target: { kind: 'voiceover-draft', draftId: 'line-1' },
+  basisHash: 'sha256:' + 'a'.repeat(64),
+};
+const approved = {
+  modelId: 'voice',
+  approvedProviderId: 'provider',
+  approvedModelCode: 'model-code',
+  approvedDestination: 'sha256:' + 'b'.repeat(64),
+};
+
+it('binds draft speech to the exact line, voice settings and approved destination', async () => {
+  const text = 'One line.';
+  const profile = { voiceId: 'v', responseFormat: 'wav' as const, speed: 1, instructions: 'Warm' };
+  const hash = await draftSpeechHash(text, profile, approved);
+  expect(hash).toMatch(/^sha256:[a-f0-9]{64}$/u);
+  expect(await draftSpeechHash(text + ' ', profile, approved)).not.toBe(hash);
+  for (const patch of [
+    { voiceId: 'other' },
+    { responseFormat: 'mp3' as const },
+    { speed: 1.1 },
+    { instructions: 'Slow' },
+  ])
+    expect(await draftSpeechHash(text, { ...profile, ...patch }, approved)).not.toBe(hash);
+  for (const patch of [
+    { modelId: 'other' },
+    { approvedProviderId: 'other' },
+    { approvedModelCode: 'other' },
+    { approvedDestination: 'sha256:' + 'c'.repeat(64) },
+  ])
+    expect(await draftSpeechHash(text, profile, { ...approved, ...patch })).not.toBe(hash);
+});
+
+it('admits only one approved draft speech line without an upload or saved phrase identity', () => {
+  const start = {
+    type: 'start',
+    requestId: 'r',
+    operation: 'speech',
+    modelId: approved.modelId,
+    approvedProviderId: approved.approvedProviderId,
+    approvedSelection: approved,
+    scope: draftScope,
+    text: 'a'.repeat(4096),
+    profile: { voiceId: 'v', responseFormat: 'mp3' },
+  };
+  const parsed = parseAudioJobClientMessage(start);
+  expect(parsed).toEqual(start);
+  for (const patch of [
+    { operation: 'transcription' },
+    { approvedProviderId: undefined },
+    { approvedSelection: undefined },
+    { approvedSelection: { ...approved, approvedDestination: 'unknown' } },
+    { approvedProviderId: 'other' },
+    { modelId: 'other' },
+    { profile: { ...start.profile, speed: 0 } },
+    { text: '' },
+    { text: 'first\nsecond' },
+    { text: 'a'.repeat(4097) },
+    { phraseId: 'saved' },
+    { textRevision: 1 },
+    { assetId: 'input' },
+  ])
+    expect(parseAudioJobClientMessage({ ...start, ...patch })).toBeNull();
+  start.profile.voiceId = 'changed';
+  expect(parsed).toMatchObject({ profile: { voiceId: 'v' } });
+  expect(
+    parseAudioJobServerMessage({
+      type: 'authorized',
+      requestId: start.requestId,
+      scope: draftScope,
+      ticket: '12345678-1234-4234-8234-123456789abc',
+    })
+  ).toBeNull();
+});
+
+it('rejects mixed draft authority and distinguishes every staging identity field', () => {
+  expect(parseAudioJobScope(draftScope)).toEqual(draftScope);
+  const legacy = { ...draftScope, workspaceGeneration: null };
+  expect(parseAudioJobScope(legacy)).toEqual(legacy);
+  expect(sameAudioJobScope(draftScope, structuredClone(draftScope))).toBe(true);
+  for (const patch of [
+    { workspaceGeneration: undefined },
+    { workspaceGeneration: '' },
+    { workspaceRevision: -1 },
+    { target: { ...draftScope.target, draftId: '' } },
+    { target: { ...draftScope.target, fragmentId: 'saved' } },
+    { basisHash: 'a'.repeat(64) },
+    { text: 'private' },
+    { assetId: 'input' },
+    { projectId: 'project' },
+  ])
+    expect(parseAudioJobScope({ ...draftScope, ...patch })).toBeNull();
+  for (const other of [
+    scope,
+    legacy,
+    { ...draftScope, workspaceId: 'other' },
+    { ...draftScope, workspaceRevision: 2 },
+    { ...draftScope, workspaceGeneration: 'second' },
+    { ...draftScope, target: { ...draftScope.target, draftId: 'line-2' } },
+    { ...draftScope, basisHash: 'sha256:' + 'b'.repeat(64) },
+  ]) {
+    expect(sameAudioJobScope(draftScope, other)).toBe(false);
+    expect(sameAudioJobScope(other, draftScope)).toBe(false);
   }
 });

@@ -66,3 +66,30 @@ it('resolves bounded relative, package, dynamic, resource, and unresolved import
     expect.objectContaining({ specifier: './missing', edgeKind: 'dynamic-import' }),
   ]);
 });
+
+it('reads each manifest once per graph and resolves exports again in the next graph', () => {
+  const entry = 'apps/extension/src/example.ts';
+  const manifest = 'packages/example/package.json';
+  const first = 'packages/example/src/first.ts';
+  const second = 'packages/example/src/second.ts';
+  const reads: string[] = [];
+  function graph(target: string) {
+    return collectModuleImportGraph({
+      root: '/injected-reader',
+      files: [entry, first, second],
+      readFile(file: string) {
+        reads.push(file);
+        if (file === entry)
+          return "export * from '@sniptale/example';\nimport('@sniptale/example');";
+        if (file === manifest) return JSON.stringify({ exports: { '.': target } });
+        return 'export {};';
+      },
+    });
+  }
+
+  expect(graph('./src/first.ts').codeEdges.map((edge) => edge.target)).toEqual([first, first]);
+  expect(graph('./src/second.ts').codeEdges.map((edge) => edge.target)).toEqual([second, second]);
+  for (const file of [entry, manifest, first, second]) {
+    expect(reads.filter((name) => name === file)).toHaveLength(2);
+  }
+});

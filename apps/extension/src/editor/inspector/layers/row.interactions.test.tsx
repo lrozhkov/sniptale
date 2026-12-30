@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const controllerMocks = vi.hoisted(() => ({ selectLayer: vi.fn() }));
+const controllerMocks = vi.hoisted(() => ({ selectLayer: vi.fn(), getLayerMaskActions: vi.fn() }));
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/i18n')>()),
@@ -234,4 +234,43 @@ it('passes modifier selection options from the layer row trigger', () => {
     range: true,
     toggle: false,
   });
+});
+
+it('keeps content, the mask thumbnail and chain separate from selecting by name', () => {
+  const edit = vi.fn(),
+    change = vi.fn();
+  controllerMocks.getLayerMaskActions.mockReturnValue({ edit, change });
+  controllerMocks.selectLayer.mockClear();
+  renderRow({
+    ...BASE_LAYER,
+    selected: true,
+    layerMask: {
+      content: null,
+      mask: null,
+      enabled: true,
+      linked: true,
+      editable: true,
+      editing: false,
+    },
+  });
+  const button = (name: string) =>
+    container!.querySelector<HTMLButtonElement>('[data-ui="editor.mask.' + name + '"]')!;
+  act(() => button('thumbnail').click());
+  expect(edit).toHaveBeenCalledOnce();
+  act(() => button('link').click());
+  expect(change).toHaveBeenCalledExactlyOnceWith({ linked: false });
+  expect(controllerMocks.selectLayer).not.toHaveBeenCalled();
+  act(() => button('content').click());
+  expect(controllerMocks.selectLayer).toHaveBeenCalledExactlyOnceWith('layer-1', {
+    focusViewport: false,
+  });
+  expect(container!.querySelectorAll('[data-editor-layer-id]')).toHaveLength(1);
+  const name = container!.querySelector<HTMLButtonElement>('button[title="Layer 1"]')!;
+  act(() => {
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  });
+  expect(controllerMocks.selectLayer).toHaveBeenLastCalledWith(
+    'layer-1',
+    expect.objectContaining({ additive: true, toggle: true })
+  );
 });

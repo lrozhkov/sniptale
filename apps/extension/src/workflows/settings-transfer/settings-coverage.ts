@@ -5,6 +5,7 @@ export const SETTINGS_TRANSFER_SECTION_COVERAGE = {
   'video-effects': ['styles.video-effects', 'action/status'],
   // Step templates are scenario media aggregates covered by Media Hub backup.
   'scenario-layouts': ['action/status'],
+  fonts: ['action/status'],
   'interface-browser': ['interface.preferences'],
   'quick-actions': ['capture.quick-actions', 'interface.preferences.page-launch'],
   'screen-sizes': ['capture.viewport-presets'],
@@ -204,7 +205,7 @@ export const SETTINGS_TRANSFER_PERSISTENCE_MUTATION_COVERAGE = [
   ),
   transferable(
     'general/interface-browser/controller.ts',
-    ['updateSettings'],
+    ['changeInterfacePalette', 'updateSettings'],
     ['interface.preferences']
   ),
   transferable(

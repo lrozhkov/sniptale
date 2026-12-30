@@ -89,6 +89,7 @@ function createFreshCheckpointReuseResult(context) {
     steps: [
       {
         ...createSkippedStep('QA checkpoint', 'fresh green checkpoint state'),
+        skipReasonId: 'fresh-proof-reused',
         consoleOutput: formatAdvisoryReport({ buckets: advisoryBuckets }),
         stdout: formatAdvisoryLog({ buckets: advisoryBuckets }),
         advisories: [...advisoryBuckets.introduced, ...advisoryBuckets.worsened],
@@ -144,6 +145,7 @@ function appendCloseoutBuildStep(result, input) {
 export async function runCloseout({
   argv = [],
   producerRunId,
+  refreshRepositoryContext,
   rootRunId,
   buildStepCollector = collectBuildStep,
   checkpointStateAsserter = assertFreshCheckpointState,
@@ -160,7 +162,9 @@ export async function runCloseout({
     checkpointStateAsserter,
     contextCollector,
   });
-  const result = reusableCheckpoint ?? (await checkpointRunner({ argv: [], producerRunId }));
+  const result =
+    reusableCheckpoint ??
+    (await checkpointRunner({ argv: [], producerRunId, refreshRepositoryContext }));
   const executionMode = createCloseoutExecutionMode(result, reusableCheckpoint);
   const resolvedBuildArgs = buildArgs;
   if (result.readyForBuild) {
@@ -198,6 +202,7 @@ if (isExecutedAsScript(import.meta.url)) {
       runCloseout({
         argv,
         producerRunId: session.runId,
+        refreshRepositoryContext: () => session.refreshRepositoryContext(),
         rootRunId: session.rootRunId,
         registerSensitiveValues: (values) => session.addSensitiveValues(values),
       }),

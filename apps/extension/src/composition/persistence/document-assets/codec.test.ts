@@ -8,8 +8,139 @@ import {
   preparePersistedEditorDocument,
 } from './codec';
 import { parsePersistedEditorDocument } from './parser';
+import {
+  createCompoundObjectFixture,
+  createMaskedImageFixture,
+  createPixelMaskedImageFixture,
+  createPersistedEditorDocumentFixture,
+} from './test-support';
 
 const mocks = getDocumentAssetCodecMocks();
+
+it('preserves the storage format of each supported document across a mixed history', async () => {
+  for (const version of [2, 3, 4, 5, 4] as const) {
+    const document = createEditorDocumentFixture();
+    document.version = version;
+    document.browserFrame = {
+      canvasMode: 'resize',
+      contentMode: 'push-down',
+      title: 'Page',
+      url: 'https://example.test',
+    };
+    if (version === 5) {
+      document.canvasJson = JSON.stringify({ objects: [createCompoundObjectFixture()] });
+    }
+    const prepared = await preparePersistedEditorDocument(document);
+    const stored = createPersistedEditorDocumentFixture(
+      document,
+      prepared.document.sourceImage.assetId
+    );
+    expect(prepared.document.version).toBe(version + 1);
+    expect(prepared.document).toEqual(stored);
+    expect(parsePersistedEditorDocument(stored)).toEqual(stored);
+  }
+});
+
+it('retains independent pixel coverage and refuses unsafe masks before staging the source', async () => {
+  const document = createEditorDocumentFixture();
+  document.version = 7;
+  const image = createPixelMaskedImageFixture(
+    document.sourceImageData,
+    'data:image/png;base64,QUJDRA=='
+  );
+  const bitmap = image.sniptaleLayerMask.shape.bitmap;
+  const canvasJson = JSON.stringify({ objects: [image] });
+  for (const invalid of [
+    { ...document, version: 6 as const, canvasJson },
+    ...[
+      { width: 32769 },
+      { height: 0 },
+      { width: 20000, height: 20000 },
+      { sniptaleLayerMaskData: 'data:image/jpeg;base64,QUJDRA==' },
+    ].map((value) => ({
+      ...document,
+      canvasJson: canvasJson.replace(
+        JSON.stringify(bitmap),
+        JSON.stringify({ ...bitmap, ...value })
+      ),
+    })),
+  ])
+    await expect(preparePersistedEditorDocument(invalid)).rejects.toThrow();
+  expect(mocks.writeBlobToAsset).not.toHaveBeenCalled();
+  const { document: stored } = await preparePersistedEditorDocument({ ...document, canvasJson });
+  expect(stored.version).toBe(8);
+  expect(stored.canvasJson).not.toContain('data:image');
+  expect(stored.assets.map((entry) => entry.role)).toContain(
+    'canvas:$.objects[0].sniptaleLayerMask.shape.bitmap.sniptaleLayerMaskData'
+  );
+  expect(parsePersistedEditorDocument(stored)).toEqual(stored);
+  expect(parsePersistedEditorDocument({ ...stored, version: 7 })).toBeNull();
+});
+
+it('keeps coverage for both masks and declines down-level storage before writing', async () => {
+  const source = createEditorDocumentFixture();
+  const image = createPixelMaskedImageFixture(source.sourceImageData);
+  const object = { ...image, sniptaleFilterMask: { ...image.sniptaleLayerMask, linked: true } };
+  const canvasJson = JSON.stringify({ objects: [object] });
+  await expect(
+    preparePersistedEditorDocument({ ...source, version: 7, canvasJson })
+  ).rejects.toThrow();
+  expect(mocks.writeBlobToAsset).not.toHaveBeenCalled();
+  const { document } = await preparePersistedEditorDocument({ ...source, version: 8, canvasJson });
+  expect(document.version).toBe(9);
+  expect(document.assets.map((item) => item.role)).toContain(
+    'canvas:$.objects[0].sniptaleFilterMask.shape.bitmap.sniptaleLayerMaskData'
+  );
+  expect(parsePersistedEditorDocument(document)).toEqual(document);
+  expect(parsePersistedEditorDocument({ ...document, version: 8 })).toBeNull();
+});
+
+it('retains mask geometry and contours in format seven without staging a mask resource', async () => {
+  const document = createEditorDocumentFixture();
+  document.version = 6;
+  const image = createMaskedImageFixture(document.sourceImageData);
+  image.sniptaleLayerMask.shape.id = 'mask-shape';
+  document.canvasJson = JSON.stringify({ objects: [image, createCompoundObjectFixture()] });
+  for (const version of [2, 3, 4, 5] as const)
+    await expect(preparePersistedEditorDocument({ ...document, version })).rejects.toThrow();
+  expect(mocks.writeBlobToAsset).not.toHaveBeenCalled();
+  const prepared = await preparePersistedEditorDocument(document);
+  const stored = prepared.document;
+  expect(stored.version).toBe(7);
+  expect(stored.assets.map((entry) => entry.role)).toEqual([
+    'source-image',
+    'canvas:$.objects[0].src',
+  ]);
+  expect(parsePersistedEditorDocument(stored)).toEqual(stored);
+  for (const version of [3, 4, 5, 6, 8])
+    expect(parsePersistedEditorDocument({ ...stored, version })).toBeNull();
+  expect(
+    parsePersistedEditorDocument({
+      ...stored,
+      canvasJson: stored.canvasJson.replace('"feather":8', '"feather":65'),
+    })
+  ).toBeNull();
+});
+
+it('rejects unknown versions and misplaced or incomplete contours before writing any asset', async () => {
+  const document = createEditorDocumentFixture();
+  const contour = { type: 'Path', sniptaleType: 'compound-shape', sniptaleCompoundShape: {} };
+  for (const [version, objects] of [
+    [6, []],
+    [5, []],
+    [5, [contour]],
+    [2, [contour]],
+    [4, [{ type: 'Group', objects: [contour] }]],
+    [3, [{ type: 'Rect', clipPath: contour }]],
+  ] as const) {
+    const invalid = Object.assign({}, document, {
+      version,
+      canvasJson: JSON.stringify({ objects }),
+    });
+    await expect(preparePersistedEditorDocument(invalid)).rejects.toThrow();
+    expect(mocks.writeBlobToAsset).not.toHaveBeenCalled();
+  }
+});
 
 it('extracts all supported editor raster fields into immutable asset slots', async () => {
   const document = createEditorDocumentFixture();

@@ -10,6 +10,11 @@ import type {
 import type { EditorRasterEffect } from '../../../features/editor/document/effects';
 import { INSPECTOR_PRIMARY_BUTTON_CLASS_NAME } from '../chrome';
 
+const getFilterMaskActions = vi.hoisted(() => vi.fn());
+vi.mock('../../application/controller-context', () => ({
+  useOptionalEditorController: () => ({ getFilterMaskActions }),
+}));
+
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/i18n')>()),
   translate: (key: string) => key,
@@ -116,6 +121,7 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  getFilterMaskActions.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -171,6 +177,47 @@ it('renders accepted brightness and neutral contrast sliders without opening a c
   ).not.toBeNull();
   expect(container?.querySelector('.review-preset-drawer')).toBeNull();
   expect(props.previewLayerEffect).not.toHaveBeenCalled();
+});
+
+it('offers a selection or a layer mask copy and keeps filter mask controls in an empty list', () => {
+  const commands = { select: vi.fn(), copy: vi.fn(), change: vi.fn(), remove: vi.fn() };
+  getFilterMaskActions.mockReturnValue(commands);
+  const props = renderPanel({
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
+    layers: [createLayer({ effects: [createDefaultEditorRasterEffect('grayscale')] })],
+  });
+  const click = (selector: string) => {
+    const button = container?.querySelector<HTMLButtonElement>(selector);
+    if (!button) throw new Error('Missing filter command ' + selector);
+    act(() => button.click());
+  };
+  expect(getFilterMaskActions).toHaveBeenCalledWith('layer-1');
+  click('[data-ui="editor.filters.addMask"] button');
+  click('[data-ui="editor.filters.copyMask"]');
+  expect(commands.select).toHaveBeenCalledOnce();
+  expect(commands.copy).toHaveBeenCalledOnce();
+  getFilterMaskActions.mockReturnValue({
+    ...commands,
+    mask: { enabled: true, inverted: false, feather: 6 },
+    thumbnail: 'data:image/png;base64,QUJDRA==',
+  });
+  act(() =>
+    root?.render(
+      <EditorInspectorLayerEffectsPanel
+        {...props}
+        layers={[createLayer({ effects: [], effectCount: 0 })]}
+      />
+    )
+  );
+  expect(container?.textContent).toContain('editor.layerEffects.filtersEmpty');
+  expect(queryNumericInput('editor.toolbar.layerMaskFeather')?.value).toBe('6');
+  click('[data-ui="editor.filters.mask.thumbnail"]');
+  click('[data-ui="editor.filters.mask.invert"]');
+  click('button[aria-label="editor.toolbar.layerMaskDisable"]');
+  click('[data-ui="editor.filters.mask.remove"]');
+  expect(commands.select).toHaveBeenCalledTimes(2);
+  expect(commands.change.mock.calls).toEqual([[{ inverted: true }], [{ enabled: false }]]);
+  expect(commands.remove).toHaveBeenCalledOnce();
 });
 
 it('shows a real poster in the catalogue and forwards Bake from the image inspector', async () => {

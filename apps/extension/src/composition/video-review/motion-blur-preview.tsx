@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { ReviewButton } from './controls';
 import { createReviewSpatialSession } from '../../workflows/video-review/spatial-render-session';
 import { translate } from '../../platform/i18n';
@@ -165,6 +166,7 @@ function MotionBlurCanvas(
         >
           <span>{translate('gallery.videoReview.spatialUnavailable')}</span>
           <ReviewButton
+            leadingIcon={RefreshCw}
             label={translate('gallery.videoReview.retry')}
             onClick={() => setRetry((v) => v + 1)}
           />

@@ -18,13 +18,17 @@ vi.mock('../../../platform/trusted-events', async (importOriginal) => ({
   isTrustedDomEvent: trustedEventMocks.isTrustedDomEvent,
 }));
 
-import { getCaptureActionOptions, getCaptureActionTooltip, ToolbarCaptureButtons } from './options';
+import {
+  getCaptureActionIcon,
+  getCaptureActionOptions,
+  getCaptureActionTooltip,
+  ToolbarCaptureButtons,
+} from './options';
 import type { ToolbarCaptureActionsProps } from '../types';
 import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import { useToolbarMenuState, type ToolbarMenuState } from '../state/menu';
 import { createToolbarMenuFocusOwner } from '../state/menu-focus';
-import { Library } from 'lucide-react';
-import { ImageEditorIcon } from '@sniptale/ui/editor-chrome';
+import { IrisGuidesTours, IrisImageEditor, IrisLibrary } from '../../../../ui/application-icons';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -102,8 +106,12 @@ function registerCaptureActionOptionTests() {
   it('provides a distinct icon for every after-capture action', () => {
     const options = getCaptureActionOptions();
     expect(options.every((option) => 'icon' in option)).toBe(true);
-    expect(options.find((option) => option.value === 'edit')?.icon.type).toBe(ImageEditorIcon);
-    expect(options.find((option) => option.value === 'save_to_library')?.icon.type).toBe(Library);
+    expect(options.find((option) => option.value === 'edit')?.icon.type).toBe(IrisImageEditor);
+    const save = options.find((option) => option.value === 'save_to_library');
+    expect(save?.icon.type).toBe(IrisLibrary);
+    expect(getCaptureActionIcon('edit').type).toBe(IrisImageEditor);
+    expect(getCaptureActionIcon('save_to_library').type).toBe(IrisLibrary);
+    expect(getCaptureActionIcon('scenario').type).toBe(IrisGuidesTours);
     expect(options.some((option) => option.value === 'scenario')).toBe(false);
   });
 

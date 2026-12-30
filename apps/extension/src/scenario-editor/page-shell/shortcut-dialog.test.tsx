@@ -76,6 +76,8 @@ it('ignores composing and repeated Escape and formats Mac shortcuts', () => {
   const close = dialog.querySelector<HTMLButtonElement>('button')!;
   expect(dialog.textContent).toContain('⌘Z');
   expect(dialog.textContent).toContain('⌘⇧Z');
+  const redo = [...dialog.querySelectorAll('dd')].find((cell) => cell.textContent === '⌘⇧Z');
+  expect([...redo!.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['⌘', '⇧', 'Z']);
   expect(dialog.textContent).toContain('⌘P');
 
   act(() =>

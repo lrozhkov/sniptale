@@ -2,11 +2,15 @@ import { expect, it, vi } from 'vitest';
 import {
   buildVideoEditorUrl,
   parseVideoEditorTarget,
+  resolveActiveVideoReviewTarget,
   resolveVideoEditorDocument,
 } from './video-editor';
 
 vi.mock('@sniptale/platform/browser/runtime', () => ({
-  runtimeInfo: { getURL: (path: string) => 'chrome-extension://test/' + path },
+  runtimeInfo: {
+    getURL: (path: string) => 'chrome-extension://test/' + path,
+    getContexts: (filter: chrome.runtime.ContextFilter) => chrome.runtime.getContexts(filter),
+  },
 }));
 
 it('starts the existing extension page with no implicit selection', () => {
@@ -83,6 +87,98 @@ it('admits only an active top-level document and a single valid destination', ()
       { url: sender.url + '#x' },
     ])
       expect(resolveVideoEditorDocument({ ...sender, ...patch })).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('binds Review AI only to the same live top-level editor and its current target', async () => {
+  const origin = 'chrome-extension://test';
+  const base = buildVideoEditorUrl();
+  const url = buildVideoEditorUrl({ kind: 'workspace', id: 'opened' });
+  const actor = {
+    id: 'test',
+    origin,
+    documentId: 'live',
+    documentLifecycle: 'active' as const,
+    frameId: 0,
+    url: base,
+    tab: { id: 21, url } as chrome.tabs.Tab,
+  };
+  const page = {
+    contextType: 'TAB',
+    tabId: 21,
+    frameId: 0,
+    documentOrigin: origin,
+    documentId: actor.documentId,
+    documentUrl: url,
+  };
+  const contexts = vi.fn().mockResolvedValue([page]);
+  vi.stubGlobal('chrome', { runtime: { id: 'test', getContexts: contexts } });
+  try {
+    expect(await resolveActiveVideoReviewTarget(actor)).toEqual({
+      kind: 'workspace',
+      id: 'opened',
+    });
+    expect(contexts).toHaveBeenCalledWith({ tabIds: [21] });
+    for (const patch of [
+      { id: 'other' },
+      { origin: 'https://example.test' },
+      { frameId: 1 },
+      { documentId: '' },
+      { documentLifecycle: 'cached' as const },
+      { url: base + '?project=legacy' },
+      { url: base.replace('test/', 'other/') },
+      { tab: { id: 21 } as chrome.tabs.Tab },
+      { tab: { url } as chrome.tabs.Tab },
+      { tab: { id: -1, url } as chrome.tabs.Tab },
+    ])
+      expect(await resolveActiveVideoReviewTarget({ ...actor, ...patch })).toBeNull();
+
+    for (const patch of [
+      { documentId: 'replaced' },
+      { documentOrigin: 'https://example.test' },
+      { documentUrl: base },
+      { documentUrl: url + '#other' },
+      { documentUrl: base + '?workspaceId=another' },
+      { frameId: 1 },
+      { tabId: 22 },
+      { contextType: 'POPUP' },
+    ]) {
+      contexts.mockResolvedValueOnce([{ ...page, ...patch }]);
+      expect(await resolveActiveVideoReviewTarget(actor)).toBeNull();
+    }
+    for (const invalid of [
+      base,
+      base + '?groupId=one',
+      url + '&id=two',
+      url.replace('test/', 'other/'),
+    ]) {
+      contexts.mockResolvedValue([{ ...page, documentUrl: invalid }]);
+      expect(
+        await resolveActiveVideoReviewTarget({
+          ...actor,
+          url,
+          tab: { id: 21, url: invalid } as chrome.tabs.Tab,
+        })
+      ).toBeNull();
+    }
+    contexts
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([page, page])
+      .mockRejectedValueOnce(Error('gone'));
+    expect(await resolveActiveVideoReviewTarget(actor)).toBeNull();
+    expect(await resolveActiveVideoReviewTarget(actor)).toBeNull();
+    expect(await resolveActiveVideoReviewTarget(actor)).toBeNull();
+    const media = buildVideoEditorUrl({ kind: 'media', id: 'recording:r' });
+    contexts.mockResolvedValue([{ ...page, documentUrl: media }]);
+    expect(
+      await resolveActiveVideoReviewTarget({
+        ...actor,
+        url: base + '?id=r',
+        tab: { id: 21, url: media } as chrome.tabs.Tab,
+      })
+    ).toEqual({ kind: 'media', id: 'recording:r' });
   } finally {
     vi.unstubAllGlobals();
   }

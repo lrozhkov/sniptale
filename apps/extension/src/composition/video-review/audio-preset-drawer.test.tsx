@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useMemo, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openReviewAudioClipSource } from '../../workflows/video-review/audio-clip-source';
 import { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
 import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
 import { translate } from '../../platform/i18n';
-import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
+import {
+  AudioTemplateHeader,
+  ReviewAudioPresetControls,
+  renderReviewAudioEffectAdd,
+  useReviewAudioExamples,
+  useTemplateOriginal,
+  type ReviewAudioAuditionSource,
+} from './audio-preset-drawer';
 
 vi.mock('../../workflows/video-review/audio-clip-source', async (original) => ({
   ...(await original<typeof import('../../workflows/video-review/audio-clip-source')>()),
@@ -79,7 +86,7 @@ const click = (node: HTMLButtonElement) => act(async () => node.click());
 const delay = () => translate('audioProcessing.effects.delay');
 const listen = (key: 'presetDrawerListen' | 'presetDrawerStopListening', name: string) =>
   button(translate(`gallery.videoReview.${key}`).replace('{name}', name));
-const renderAdd = (source = audition) =>
+const renderAdd = (source: ReviewAudioAuditionSource = audition) =>
   act(() =>
     root.render(
       renderReviewAudioEffectAdd(
@@ -136,6 +143,7 @@ it('reuses one running context and the finite reference without retaining the pr
   expect(read).toHaveBeenCalledWith(sampleRate, sampleRate * 1.5, expect.any(AbortSignal));
   expect(openSource).toHaveBeenCalledWith(asset, expect.any(AbortSignal));
   expect(stopDry().dataset['audioPreview']).toBe('playing');
+  expect(stopDry().querySelector('svg.lucide-square')).not.toBeNull();
   await click(listen('presetDrawerListen', delay()));
   const call = worklet.mock.calls[0]![0];
   expect(call.processing.effects[0]?.kind).toBe('delay');
@@ -151,7 +159,9 @@ it('reuses one running context and the finite reference without retaining the pr
   expect(instance.prime).toHaveBeenCalledWith(0);
   expect(instance.start).toHaveBeenCalledWith(2.08);
   expect(add).not.toHaveBeenCalled();
-  await click(listen('presetDrawerStopListening', delay()));
+  const stop = listen('presetDrawerStopListening', delay());
+  expect(stop.querySelector('svg.lucide-square')).not.toBeNull();
+  await click(stop);
   expect(call.signal.aborted).toBe(true);
   expect(contexts[0]!.close).not.toHaveBeenCalled();
   expect(listen('presetDrawerListen', delay())).toBeDefined();
@@ -173,11 +183,14 @@ it('keeps the first audition preparing when its control is clicked again', async
   await openAdd();
   await click(listen('presetDrawerListen', delay()));
   const loading = host.querySelector<HTMLButtonElement>('[data-audio-preview="loading"]')!;
+  expect(loading.getAttribute('aria-disabled')).toBe('true');
+  expect(dry().hasAttribute('aria-disabled')).toBe(false);
   await click(loading);
   await act(async () => release());
   expect(openSource).toHaveBeenCalledOnce();
   expect(worklet.mock.calls[0]![0].signal.aborted).toBe(false);
   expect(instance.start).toHaveBeenCalledOnce();
+  expect(loading.hasAttribute('aria-disabled')).toBe(false);
   expect(listen('presetDrawerStopListening', delay()).dataset['audioPreview']).toBe('playing');
 });
 
@@ -324,4 +337,70 @@ it('shows only the named audio preset trigger and import when empty', async () =
   await click(presetTrigger);
   await click(button(translate('common.actions.cancel')));
   expect(document.activeElement).toBe(presetTrigger);
+});
+
+it('cancels a detached sound read when the audio drawer closes', async () => {
+  let complete!: (file: Blob) => void;
+  const asset = vi.fn(
+    (_signal: AbortSignal) =>
+      new Promise<Blob>((resolve) => {
+        complete = resolve;
+      })
+  );
+  renderAdd({ ...audition, asset });
+  await openAdd();
+  expect(asset).not.toHaveBeenCalled();
+  await click(dry());
+  const loading = button(translate('gallery.videoReview.presetDrawerPreparingAudio'));
+  expect(loading.getAttribute('aria-disabled')).toBe('true');
+  const signal = asset.mock.calls[0]![0];
+  expect(signal.aborted).toBe(false);
+  await click(button(translate('common.actions.cancel')));
+  expect(signal.aborted).toBe(true);
+  await act(async () => complete(new Blob(['late'])));
+  expect(openSource).not.toHaveBeenCalled();
+});
+
+it('binds original previews to the active insertion, stops on switch and refuses an absent range', async () => {
+  function Source({ current }: { current: ReviewAudioAuditionSource | undefined }) {
+    useTemplateOriginal(current, current?.asset === asset ? 'A' : 'B:7-9');
+    return null;
+  }
+  function Header({ current }: { current: ReviewAudioAuditionSource | undefined }) {
+    const [original, setOriginal] = useState<ReviewAudioAuditionSource>();
+    const owner = useMemo(() => ({ setRole: vi.fn(), setOriginal }), []);
+    const examples = useReviewAudioExamples({ audition: original, prepare: () => null });
+    return (
+      <AudioTemplateHeader value={owner}>
+        <Source current={current} />
+        {examples.footerStart}
+        {examples.notice}
+      </AudioTemplateHeader>
+    );
+  }
+  const show = (current?: ReviewAudioAuditionSource) =>
+    act(() => root.render(<Header current={current} />));
+  show(audition);
+  await click(dry());
+  expect(openSource).toHaveBeenLastCalledWith(asset, expect.any(AbortSignal));
+  read.mockClear();
+  const second = new Blob(['B']);
+  show({ asset: second, start: () => 1, end: 3 });
+  expect(contexts[0]!.source.stop).toHaveBeenCalledOnce();
+  await click(dry());
+  expect(openSource).toHaveBeenLastCalledWith(second, expect.any(AbortSignal));
+  let frame = sampleRate;
+  for (const [start, end] of read.mock.calls) {
+    expect(start).toBe(frame);
+    expect(end).toBeGreaterThan(start);
+    frame = end;
+  }
+  expect(frame).toBe(3 * sampleRate);
+  show();
+  expect(dry().disabled).toBe(true);
+  await click(dry());
+  expect(host.textContent).not.toContain(
+    translate('gallery.videoReview.presetDrawerAudioUnavailable')
+  );
+  expect(openSource).toHaveBeenCalledTimes(2);
 });

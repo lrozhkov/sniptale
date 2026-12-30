@@ -13,8 +13,7 @@ interface PageBootstrapErrorBoundaryState {
 
 const fallbackShellStyle: React.CSSProperties = {
   alignItems: 'center',
-  background: 'linear-gradient(180deg, #f7f8fb 0%, #eef2f7 100%)',
-  color: '#172033',
+  background: 'var(--sniptale-color-surface-canvas, #eef2f7)',
   display: 'flex',
   fontFamily: '"Segoe UI", sans-serif',
   inset: 0,
@@ -25,10 +24,11 @@ const fallbackShellStyle: React.CSSProperties = {
 };
 
 const fallbackPanelStyle: React.CSSProperties = {
-  background: 'rgba(255, 255, 255, 0.92)',
-  border: '1px solid rgba(23, 32, 51, 0.12)',
+  background: 'var(--sniptale-color-surface-panel, #fff)',
+  color: 'var(--sniptale-color-text-primary, #172033)',
+  border: '1px solid var(--sniptale-color-border-soft, rgba(23, 32, 51, 0.12))',
   borderRadius: '16px',
-  boxShadow: '0 18px 50px rgba(23, 32, 51, 0.12)',
+  boxShadow: 'var(--sniptale-shadow-floating, 0 18px 50px rgba(23, 32, 51, 0.12))',
   maxWidth: '420px',
   padding: '24px',
 };
@@ -40,7 +40,7 @@ const fallbackTitleStyle: React.CSSProperties = {
 };
 
 const fallbackBodyStyle: React.CSSProperties = {
-  color: '#43506a',
+  color: 'var(--sniptale-color-text-secondary, #43506a)',
   fontSize: '14px',
   lineHeight: 1.5,
   margin: '12px 0 0',

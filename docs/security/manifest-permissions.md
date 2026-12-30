@@ -1,59 +1,55 @@
 # Manifest permissions
 
-This document owns permission-design decisions. `tooling/configs/qa/manifest-permissions.data.json` owns the complete inventory. It covers grants, owners, routes, disclosures, failure behavior, content scripts, and web-accessible resources. The generated [project facts](../engineering/project-facts.md) project the current capability set.
+The [manifest](../../apps/extension/manifest.json) declares access. The [permission inventory](../../tooling/configs/qa/manifest-permissions.data.json) gives each grant its owner, route, purpose, disclosure and failure behavior. See [generated project facts](../engineering/project-facts.md) for the current grants. A browser grant alone cannot authorize a privileged command.
 
 ## Authority rules
 
-- Keep all-sites access optional. Do not add required host permissions.
-- Use `activeTab` for work on the current tab that the user invokes.
-- Register the compact HTTP/HTTPS shim only while optional all-sites access is effective.
-- Inject the full content runtime through the page-access owner. Do not add a static source content script.
-- Require a separate Settings opt-in, the optional `file:///` grant, and `extension.isAllowedFileSchemeAccess()` before local-file tooling is effective.
-- If the matching grant or product opt-in is revoked, remove dynamic registrations that the owner created.
-- Keep extension pages usable without host permissions.
-- Before use, check optional capabilities at their owning browser or runtime seam.
-- After `nativeMessaging` revocation, disconnect the native port before you accept further native work.
-- Preserve browser-only behavior if an optional permission is absent, denied, or revoked.
+Keep host access optional and extension pages usable without it. Use `activeTab` for a user action on the current tab. For persistent access, request the selected site or explicit all-sites access. Visible capture outside `activeTab` requires the literal `<all_urls>` grant.
+
+The [page access owner](../../apps/extension/src/background/page-access/registration.ts) registers the HTTP and HTTPS shim only in the top frame. Inject the full runtime on demand. Keep static content scripts out of the manifest. On registration failure, restore previous grants and registrations. On revocation, remove affected registrations.
+
+Local files require a separate Settings choice, the `file:///` grant and `extension.isAllowedFileSchemeAccess()`. Recheck all three before use. Remove the file registration if any condition fails. Keep website access independent.
+
+## Network access
+
+- Request the selected provider origin in Settings. Check the grant and [network egress policy](data-handling.md#network-egress) before sending AI data. The [provider catalog](../../apps/extension/src/background/ai/settings/catalog-runtime.ts) checks access before reading credentials.
+- The [vector catalog](../../apps/extension/src/background/vector-catalog/route.ts) requires network enablement, accepted disclosure and the selected HTTPS origin. Check the source generation and permission on each request. Preserve local elements on refusal.
+- Only follow a Web Snapshot redirect if the capture session permits it. Use separate [redirect rules](../../apps/extension/src/platform/network/https-redirect-guard.ts) for anonymous GET and public HTTPS HEAD. Reject the request if rule installation fails. Check the final URL again.
+
+## Library synchronization
+
+Settings requests the final HTTPS origin for WebDAV or S3. For virtual addressing, include the bucket in the host. For path addressing, use the endpoint host. Check the selected root, bucket and prefix separately.
+
+The [executor](../../apps/extension/src/workflows/sync-transfer/connection-requests.ts) rechecks the connection and grant before each request. Reject redirects. Never request additional access during execution. On revocation, stop active work without sending cleanup requests. Keep the queue and local files.
+
+## Local render server
+
+Settings or Gallery can request `http://127.0.0.1/*` or the selected `https://host/*` after a user action. Chrome grants access by host. Check the full HTTPS origin, including the port, separately. Never request all sites for export. The [worker](../../apps/extension/src/background/runtime/routing/authorization/owned.ts) checks the extension ID, top frame, active document and tab. Only Gallery can submit jobs. Require a separate user action for each job.
+
+The [paired server](../../apps/extension/src/background/runtime/native-app/render-server.ts) requires matching approvals in the initiating document and terminal. It works without `nativeMessaging`. The [transport](../../apps/extension/src/background/runtime/native-app/server-transport.ts) checks the grant for each POST to `/render-jobs-v1/pair` or `/render-jobs-v1/exchange`. Omit browser credentials and reject redirects.
+
+Desktop export requires loopback access, `nativeMessaging`, the current controller and a fresh ticket for each block. Settings requests native access. [Native revocation](../../apps/extension/src/background/runtime/native-app/permission-lifecycle.ts) disconnects the port and stops Desktop work. Loss of loopback access stops Desktop and loopback transfers. Loss of the selected HTTPS grant stops HTTPS transfers. Remove only the affected server trust. A new grant cannot restore a revoked session. Send no cleanup request after permission loss. Keep browser export available.
 
 ## Resource and runtime rules
 
-- Expose only the exact font files, inert `cursors/text.svg` cursor and recording permission frame that the machine inventory lists. Keep the cursor self-contained, without scripts, external references or animation. Use dynamic resource URLs for the cursor and permission frame.
-- Expose `apps/extension/src/media-permission/index.html` only to HTTP/HTTPS pages. Do not expose its runtime bundle. This frame requests microphone or camera access after an explicit toolbar action.
-- Do not use wildcard web-accessible-resource entries.
-- Do not expose injected runtime bundles as web-accessible resources.
-- Use `file:///*` only for the web-accessible-resource match. Keep `file:///` as the optional Chrome permission.
-- Keep privileged work behind background-owned routes even if an entrypoint or manifest grant exists.
-- Keep the effect runtime declarative and isolated from network and storage. Enforce its owner-contract input and execution limits.
-- Share the offscreen document through its lifecycle owner. Require a user action in visible extension-owned UI before microphone access.
-- Apply the Web Snapshot [network-egress policy](data-handling.md#network-egress).
+Expose only the listed fonts, inert text cursor and recording permission frame through dynamic URLs. Reject wildcard resources and exposed runtime bundles. Keep the cursor free of scripts, external references and animation. Use `file:///*` only for resource matches. Expose the permission frame only on HTTP and HTTPS pages.
 
-The recording permission frame requests access for the extension, not the host site. Its dynamic resource URL can differ from the loaded extension origin. Content targets the canonical extension origin for bootstrap and explicit camera/microphone delegation. The frame returns results through one private `MessagePort`. It does not publish device labels or capability tokens to the host page.
+Share the offscreen document through its [lifecycle owner](../../apps/extension/src/background/offscreen-document/service.ts). Require an explicit action in visible extension controls before microphone access. After a toolbar action, the [frame](../../apps/extension/src/media-permission/index.ts) requests camera or microphone access for the extension. Target the canonical extension origin for device delegation and the private `MessagePort`.
 
-Chrome shows the native permission prompt without an additional pending card. The frame remains hidden during the request and after success. Only a failure makes its error card visible.
+The [sender policy](../../apps/extension/src/background/runtime/routing/boundary/sender-policy.ts) admits only `list-media-devices` with `requestPermission: false` from that child. Check the tab, frame, document, generation, epoch, recording identity and lease expiry. Keep device labels and capabilities private.
 
-When Chrome reports a denied extension permission, the error card offers an explicit settings action. Its fixed destination is site details for the canonical extension origin. Host input cannot select the destination. The action does not grant access or start recording. It adds no manifest permission.
+Show only the browser prompt during acquisition. On failure, show the error and keep the device off. Offer the fixed extension settings destination for an explicit denial. Never bypass host policy.
 
-Background admits this exact child document only for `list-media-devices` with `requestPermission: false`. It requires the sender-owned tab and child frame/document metadata. The existing surface owner checks the complete lease, generations, epoch, recording identity and expiry. This exception permits no mutating command.
+Retain one-time access through countdown. Release probes when recording acquires the sources or the user disables a device. Release remaining probes on cancellation, completion or disposal.
 
-The frame retains its permission stream through countdown to preserve one-time access. Content releases it after recording acquires its sources, accepted disable, toolbar deactivation or disposal. Live enable releases its probe after the recording owner accepts the source. Recording completion releases remaining recording probes. Denial, cancellation or host policy failure leaves the requested device disabled. The UI reports failure without opening a tab or bypassing host policy.
+Extension pages allow packaged scripts and WASM compilation through `wasm-unsafe-eval`. Deny remote scripts, inline scripts and JavaScript string evaluation there. [Audio processing](../../apps/extension/src/features/video/audio/effects/assets.ts) checks fixed local module lengths and digests before compilation. Imports cannot select executable bytes.
 
-## Permission changes
-
-Change a grant and its inventory entry together. Before you remove a grant from the manifest, require the owner-seam gate, denial or fallback behavior, and regression proof.
-
-Evaluate optional permissions independently. Do not infer optional status for `downloads`, `desktopCapture`, or `tabCapture` from another permission's request and failure handling.
-
-The tour preview sandbox receives a bounded prepared guide or tour HTML Blob from its owning scenario frame. It has no privileged API or automatic network authority. The nested file retains its own hashed script CSP.
-
-The shared sandbox policy permits local inline content, data fonts, and embedded WASM initialization. The effect sandbox head permits WASM compilation and `connect-src data:`. Its runtime guards deny network and storage APIs before execution.
-
-Extension pages permit WASM compilation through `wasm-unsafe-eval`. The audio processing owner loads only fixed local DSP modules and checks their byte lengths and SHA256 values before compilation. Project and preset imports cannot select executable bytes or module URLs. The compiler remains a build dependency and does not ship in release artifacts.
-
-The extension page policy retains `script-src 'self'` and `object-src 'self'`. It does not permit JavaScript string evaluation, inline scripts, or remote scripts. This uses the [documented Chrome MV3 WASM policy](https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy). It adds no host grant or web-accessible resource.
-
-The tour sandbox head meta retains its former restrictions. It blocks WASM compilation and all connections. Check both head policies in release artifacts. Neither sandbox is web-accessible. Explicit tour URL actions may open parser-checked HTTP(S) destinations in a new tab with no opener.
-
+Keep both sandboxes private. [Effects](../architecture/video-effect-bundles.md#runtime) deny network and storage access. [Scenario preview](../architecture/scenario-library-viewing.md#isolation) blocks connections and WASM compilation.
 
 ## Page recovery expiry
 
-The required `alarms` permission supports deletion of temporary page recovery data. The background recovery owner registers one fixed expiry alarm. The alarm contains a deadline, without page data or native identity values. The receiver refuses expired sets even when Chrome delays the alarm. Startup retries expiry cleanup. This feature adds no host grant or web-accessible resource.
+The [expiry alarm](../../apps/extension/src/background/page-recovery/ports.ts) carries only a deadline. Refuse expired data even if the alarm runs late. Retry cleanup at startup.
+
+## Permission changes
+
+Update the manifest and inventory together. Evaluate `downloads`, `desktopCapture` and `tabCapture` independently before changing their required status. Prove the checks at the owner, refusal, revocation and fallback before changing a grant. Check [both sandbox policies](../../tooling/release/artifact-security/sandbox-policy.mjs) in the packaged extension.

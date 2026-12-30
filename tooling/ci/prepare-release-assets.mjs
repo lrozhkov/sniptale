@@ -8,6 +8,7 @@ import {
   sha256ProofInput as sha256Bytes,
 } from '../qa/proof/contracts/proof-input.mjs';
 import { createDependencySourceArchive } from '../release/package/dependency-source-archive.mjs';
+import { releaseBuild } from './verify-release-assets.mjs';
 import { verifyReleaseProof } from './verify-main-proof.mjs';
 import { collectProofEvidenceSources } from './release-evidence.mjs';
 
@@ -52,10 +53,13 @@ async function writeEvidenceArchive(output, archiveName, sources, identity) {
   return sha256Bytes(archive);
 }
 
-const [artifactRoot, releaseCommit] = process.argv.slice(2);
+const [artifactRoot, releaseCommit, id, number, attempt] = process.argv.slice(2);
 if (!artifactRoot || !releaseCommit || !fs.statSync(artifactRoot).isDirectory()) {
-  throw new Error('Usage: prepare-release-assets.mjs <release-proof-root> <commit>');
+  throw new Error(
+    'Usage: prepare-release-assets.mjs <release-proof-root> <commit> <run-id> <run-number> <attempt>'
+  );
 }
+const build = releaseBuild(releaseCommit, { id, number, attempt });
 const releaseRoot = path.resolve(artifactRoot);
 const output = path.join(releaseRoot, 'release-assets');
 fs.mkdirSync(output, { recursive: false });
@@ -89,6 +93,7 @@ fs.writeFileSync(path.join(output, sourceArchive.file), sourceArchive.contents, 
 
 const provenance = {
   schemaVersion: 3,
+  build,
   artifactKind: 'sniptale-release-provenance',
   commit: releaseCommit,
   releaseProofSha256: proofSha256,

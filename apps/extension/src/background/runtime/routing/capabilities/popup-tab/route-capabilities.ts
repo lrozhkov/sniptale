@@ -4,6 +4,8 @@ import { browserScripting } from '@sniptale/platform/browser/scripting';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import type { ResponseSender } from '@sniptale/runtime-contracts/messaging/message-types';
 import { isOwnedSnapshotViewerPage } from '../../../../../features/tab-capabilities/url';
+import { isGallerySenderUrl } from '../../../../../platform/navigation/extension-pages/sender-url';
+import { resolveLibraryToolFrame } from '../../../../../platform/navigation/extension-pages/library-frame';
 import type {
   PopupTabRouteCapabilityPayload,
   PopupTabRouteOperation,
@@ -21,6 +23,8 @@ import { createPrivilegedCapabilityStore } from '../../../../routing-contracts/c
 
 const POPUP_TAB_ROUTE_CAPABILITY_TTL_MS = 60_000;
 
+type PopupTabRouteTarget = string | null | { libraryViewerDocumentId: string };
+
 type PopupTabRouteCapabilityRecord = {
   capabilityContext: CapabilityContext;
   state: 'admitted' | 'issued';
@@ -28,7 +32,7 @@ type PopupTabRouteCapabilityRecord = {
   requestId: string;
   senderUrl: string;
   tabId: number;
-  targetDocumentId: string | null;
+  target: PopupTabRouteTarget;
 };
 
 type PopupTabRouteCapabilityRequest = {
@@ -105,7 +109,7 @@ function deleteExpiredCapabilities(now: number): void {
 function issuePopupTabRouteCapability(
   message: PopupTabRouteCapabilityRequest,
   senderUrl: string,
-  targetDocumentId: string | null
+  target: PopupTabRouteTarget
 ): string {
   const now = Date.now();
   deleteExpiredCapabilities(now);
@@ -125,17 +129,23 @@ function issuePopupTabRouteCapability(
     requestId: message.requestId,
     senderUrl,
     tabId: message.tabId,
-    targetDocumentId,
+    target,
   });
   return token;
 }
 
 async function resolvePopupTabRouteTargetDocument(
   tabId: number
-): Promise<string | null | undefined> {
+): Promise<PopupTabRouteTarget | undefined> {
   const tab = await browserTabs.get(tabId);
   if (isOwnedSnapshotViewerPage(tab.url)) {
     return null;
+  }
+  if (isGallerySenderUrl(tab.url)) {
+    const frame = await resolveLibraryToolFrame(tabId, 'archive');
+    return frame && isOwnedSnapshotViewerPage(frame.url)
+      ? { libraryViewerDocumentId: frame.documentId }
+      : undefined;
   }
 
   if (!(await hasActivePageAccess(tabId))) return undefined;
@@ -169,17 +179,13 @@ export function routePopupTabRouteCapabilityRequest(
   }
 
   void resolvePopupTabRouteTargetDocument(capabilityRequest.tabId)
-    .then((targetDocumentId) => {
-      if (targetDocumentId === undefined) {
+    .then((target) => {
+      if (target === undefined) {
         sendResponse(createRouteErrorResponse('Page access is required for export.'));
         return;
       }
 
-      const capabilityToken = issuePopupTabRouteCapability(
-        capabilityRequest,
-        sender.url!,
-        targetDocumentId
-      );
+      const capabilityToken = issuePopupTabRouteCapability(capabilityRequest, sender.url!, target);
       sendResponse({ success: true, capabilityToken });
     })
     .catch((error: unknown) => {
@@ -229,18 +235,25 @@ export function assertPopupTabRouteCapability(args: {
 export async function assertPopupTabRouteTargetDocument(args: {
   tabId: number;
   token: string;
-}): Promise<string | null> {
+}): Promise<PopupTabRouteTarget> {
   const record = popupTabRouteCapabilities.get(args.token);
   popupTabRouteCapabilities.delete(args.token);
   if (!record || record.state !== 'admitted' || record.tabId !== args.tabId) {
     throw new Error('Invalid tab route capability');
   }
-  if (record.targetDocumentId === null) return null;
+  if (record.target === null) return null;
+  if (typeof record.target === 'object') {
+    const frame = await resolveLibraryToolFrame(args.tabId, 'archive');
+    if (frame?.documentId !== record.target.libraryViewerDocumentId) {
+      throw new Error('Invalid tab route capability target document');
+    }
+    return record.target;
+  }
   const [injection] = await browserScripting.executeScript({
     func: () => undefined,
     target: { frameIds: [0], tabId: args.tabId },
   });
-  if (injection?.documentId !== record.targetDocumentId) {
+  if (injection?.documentId !== record.target) {
     throw new Error('Invalid tab route capability target document');
   }
   return injection.documentId;

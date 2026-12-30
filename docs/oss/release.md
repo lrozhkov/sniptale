@@ -1,56 +1,33 @@
-# GitHub OSS release
+# GitHub extension release
 
-This runbook publishes a Sniptale extension archive from `https://github.com/lrozhkov/sniptale` within the [redistribution scope](provenance.md#scope).
+Use this procedure for the [Sniptale repository](https://github.com/lrozhkov/sniptale) and the [extension release scope](provenance.md#scope). See the [generated project facts](../engineering/project-facts.md) for repository settings. Report vulnerabilities through [SECURITY.md](../../.github/SECURITY.md).
 
-## Preconditions
+## Local preparation
 
-- Use the repository-declared toolchain and a clean `npm ci` installation.
-- Use a clean `main` checkout whose commit exists in the canonical GitHub repository.
-- Check that `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_DEPENDENCIES.json`, and `LICENSES/**` match `tooling/configs/qa/oss-release.data.json`.
-- Check that GitHub release immutability is on.
+1. Install the [locked toolchain and dependencies](../tooling/wsl-setup.md#install).
+2. Verify [provenance](provenance.md) for changed assets, dependencies, licenses and notices.
+3. For a version change, follow [Versions and compatibility](../architecture/versioning.md#extension). The version command updates the legal files. For separate changes to legal inputs, run `npm run release:legal`. Inspect the generated files and [policy digests](../../tooling/configs/qa/oss-release.data.json). Do not edit generated legal text.
+4. For tracked changes, run `npm run qa:release-harness` when preflight identifies harness or shared controls. Run `npm run qa:checkpoint` and complete the required reviews. For an authorized commit, use `npm run qa:closeout -- -m "chore(release): prepare release"`.
 
-The [generated project facts](../engineering/project-facts.md) own current GitHub checks, tag rules, and release settings.
+For local release diagnosis, run `npm run ci:proof` followed by `npm run ci:release` on the same inputs. A missing or incompatible proof blocks release verification. These commands do not publish.
 
-## Legal material
-
-Run `npm run release:legal` when the production dependency closure, reviewed license selection, pinned upstream source, bundled-asset mapping, authored notice, or product version changes. Do not edit generated legal output.
-
-For a pinned upstream refresh, acquire a version-tagged or commit-addressed resource. Check its package identity. Check its bytes. Update the checked-in source and its policy fields. Then regenerate the legal output. Ordinary validation must not fetch legal text.
-
-Font licenses use `LICENSES/fonts/` in the installer. Their original source paths remain in the repository.
-
-The installer contains the modified dependency license and a notice with its release source-archive URL. Preparation creates `sniptale-dependency-source-<version>.zip` from the checked source files. Publish this archive beside the installer. Checksums, provenance, and attestations bind both archives. The source archive contains the license, notice, reconstruction manifest, patch, and compressed replacement source. Missing or changed source files block preparation.
-
-See [OSS provenance](provenance.md) for the evidence policy.
-
-## Candidate proof
-
-Run these commands in order:
-
-```bash
-npm run qa:release-harness
-npm run qa:checkpoint
-npm run qa:closeout -- -m "chore(release): prepare release"
-npm run ci:proof
-npm run ci:release
-```
-
-`ci:release` requires the admitted candidate proof. It runs release-only history, supply-chain, and CodeQL controls. It builds in release mode, checks the artifact and legal closure, and writes the deterministic archive under `build/`. A failed command blocks publication.
-
-The extension archive is not a stand-alone source distribution. Publish Corresponding Source for the exact artifact under `AGPL-3.0-or-later` on the same distribution surface. Include the repository tree, lockfile, build and QA tooling, legal notices, and producing commit identity.
+Inspect the [installer ZIP](../../tooling/release/package/package-dist.mjs) under `build/`. Extract it into an empty directory to avoid stale assets. Verify the Manifest V3 entry points, legal files and modified dependency notice. For an unpacked smoke test, load `dist/`.
 
 ## Publication
 
-Follow the hosted release procedure in the [operator handbook](../tooling/operator-handbook.md). Publication requires the admitted `main` artifact and a matching GitHub-verifiable annotated version tag. Deployment must not rebuild or create a VM.
+Use a clean `main` checkout from the canonical repository. Verify release immutability and publisher access. Follow the [CI admission rules](../tooling/ci-cd.md#release-admission).
 
-Publish GitHub's source archive for the same tag beside the extension archive.
+1. Commit the version before you dispatch [`Release checks`](../../.github/workflows/provenance.yml) on `main`. Wait for completion. Verify that `Checks / Release result` and `Release result` both succeeded in the attempt that produced the ZIP.
+2. Create a signed annotated tag `vX.Y.Z` that matches the package version. Point it directly at the proven source commit. Push the tag. Verify that GitHub reports a valid signature.
+3. Keep the same commit for preparation. If you need a later control change, merge it through a pull request. The [classifier](../../tooling/ci/post-proof-classifier.mjs) must accept the complete difference as `post-proof-only`.
+4. Dispatch [Prepare release](../../.github/workflows/provenance-finalize.yml) from `main`. Set `proof_run_id` to the source run ID. Keep the tag on the source commit.
+5. Verify the prepared files below. Dispatch [Publish release](../../.github/workflows/release.yml) from `main` with `release_tag`, `release_notes` and `provenance_run_id`. Use the successful **Prepare release** run ID for `provenance_run_id`.
+6. Verify the published files and source links. Provide Corresponding Source for the exact release under `AGPL-3.0-or-later` on the same distribution channel. Include the tagged tree, lockfile, build and QA tools, notices and producing commit identity.
 
-## Inspection and correction
+## Files and recovery
 
-Load `dist/` for local browser smoke. Inspect the archive under `build/`. Check that it contains every policy-owned installer legal file. Check source-only files in the separate dependency source archive.
+[Preparation](../../tooling/ci/prepare-release-assets.mjs) produces the installer, QA evidence ZIP, `sniptale-dependency-source-<version>.zip`, `sbom.cdx.json`, `provenance.json` and `SHA256SUMS`. The separate [dependency archive](provenance.md#modified-dependency-source) supplements the project source available at the same tag.
 
-Extract a new installer ZIP into an empty directory. Do not extract it over an older unpacked extension. Older hashed assets otherwise remain and increase the installed directory size.
+[Verification](../../tooling/ci/verify-release-assets.mjs) rejects missing, additional or changed files, inconsistent hashes and mismatched proof. Publication also verifies the tag, source attempt and attestations. Do not rebuild during deployment. Use [diagnostic mode](../tooling/operator-handbook.md#github-operations) to verify admission without publishing.
 
-Before publication, revert the complete candidate to roll it back. After publication, preserve history. Use a forward corrective commit after publication.
-
-Security reporting is independent of release packaging. Current repository policy appears in the [generated project facts](../engineering/project-facts.md). Reporting instructions belong to [SECURITY.md](../../.github/SECURITY.md).
+Before publication, revert the complete candidate if rollback is necessary. For an interrupted publication, inspect the existing release state before retrying with the same inputs. After publication, preserve history and issue corrections through a new commit and release.

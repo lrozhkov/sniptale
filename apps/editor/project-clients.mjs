@@ -170,6 +170,14 @@ export async function connectProjects(page, media, uploads, downloads, settings)
       }, cursor),
     media
   );
+  // The host can recheck one pending operation after reading storage. Never send it the grant.
+  const paletteChecks = new Map();
+  await page.exposeBinding('sniptalePaletteAuthorized', ({ frame }, ticket) => {
+    if (frame !== page.mainFrame()) return false;
+    const valid = paletteChecks.get(ticket);
+    paletteChecks.delete(ticket);
+    return valid?.() === true;
+  });
   const journal = new WeakMap();
   await page.exposeBinding('sniptaleJournalChanged', ({ frame }) => {
     if (frame === page.mainFrame())
@@ -414,7 +422,15 @@ export async function connectProjects(page, media, uploads, downloads, settings)
         );
         return { generation, requestId, accepted };
       }
-      if (query.kind === 'library-download') {
+      if (query.kind === 'library-folders') {
+        const accepted = await page.evaluate(
+          ({ generation, query }) =>
+            globalThis.sniptaleLibraryCommand.readFolders(generation, query),
+          { generation, query }
+        );
+        return { generation, requestId, accepted };
+      }
+      if (query.kind === 'library-download' || query.kind === 'library-zip') {
         const handle = await page.evaluateHandle(
           ({ generation, query }) => globalThis.sniptaleLibraryCommand.download(generation, query),
           { generation, query }
@@ -499,6 +515,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
     );
   }
   const navigation = z.union([
+    z.strictObject({ kind: z.literal('duplicate-project') }),
     z.strictObject({
       kind: z.literal('new-project'),
       sourceId: z
@@ -514,6 +531,32 @@ export async function connectProjects(page, media, uploads, downloads, settings)
     }),
     z.strictObject({ kind: z.literal('create'), id: z.string().min(1).max(1024) }),
   ]);
+  const paletteCommand = z.strictObject({
+    kind: z.literal('configure'),
+    grant: z.uuid(),
+    input: z.record(z.string(), z.unknown()),
+  });
+  async function configurePalettes(socket, { generation, change }) {
+    const { input, grant } = paletteCommand.parse(change);
+    const valid = () => settings.allowed(socket, generation, grant);
+    if (!valid()) return { error: 'denied' };
+    const ticket = randomUUID();
+    paletteChecks.set(ticket, valid);
+    try {
+      const { result, appearance } = await page.evaluate(
+        ({ generation, input, ticket }) =>
+          globalThis.sniptaleLibraryCommand.configure(generation, input, () =>
+            globalThis.sniptalePaletteAuthorized(ticket)
+          ),
+        { generation, input, ticket }
+      );
+      if (input.action === 'palette-change' && result.status === 'ready')
+        clients.preferences({ area: 'local', values: appearance });
+      return { accepted: result };
+    } finally {
+      paletteChecks.delete(ticket);
+    }
+  }
   const submit = projectRequests(async (packet, owner, socket) => {
     if (packet.change.kind === 'voice') {
       const { generation, version, change } = packet;
@@ -571,6 +614,8 @@ export async function connectProjects(page, media, uploads, downloads, settings)
         generation,
         change: { input },
       } = packet;
+      if (['palette-read', 'palette-prepare', 'palette-change'].includes(input?.action))
+        return configurePalettes(socket, packet);
       const accepted = await page.evaluate(
         ({ generation, input }) => globalThis.sniptaleLibraryCommand.configure(generation, input),
         { generation, input }
@@ -643,6 +688,19 @@ export async function connectProjects(page, media, uploads, downloads, settings)
         clients.viewsChanged(generation);
       }
     }
+    if (packet.change.kind === 'folder-change') {
+      const {
+        generation,
+        change: { input },
+      } = packet;
+      const accepted = await page.evaluate(
+        ({ generation, input }) =>
+          globalThis.sniptaleLibraryCommand.folderChange(generation, input),
+        { generation, input }
+      );
+      if (!accepted?.error) clients.libraryChanged(generation);
+      return { accepted };
+    }
     if (packet.change.kind === 'library-change') {
       const {
         generation,
@@ -689,6 +747,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
       }
     }
     if (
+      packet.change.kind === 'duplicate-project' ||
       packet.change.kind === 'new-project' ||
       packet.change.kind === 'navigate' ||
       packet.change.kind === 'create'
@@ -697,6 +756,10 @@ export async function connectProjects(page, media, uploads, downloads, settings)
       return page.evaluate(
         async ({ generation, version, change }) => {
           try {
+            if (change.kind === 'duplicate-project')
+              return {
+                accepted: await globalThis.sniptaleLibraryCommand.duplicate(generation, version),
+              };
             if (change.kind === 'new-project')
               return {
                 accepted: await globalThis.sniptaleLibraryCommand.navigate(
@@ -779,7 +842,10 @@ export async function connectProjects(page, media, uploads, downloads, settings)
           !allowed()
         )
           return denied;
-        const result = packet.type === 'read' ? await read(socket, packet) : await submit(packet);
+        const result =
+          packet.type === 'read'
+            ? await read(socket, packet)
+            : await submit(packet, undefined, socket);
         return allowed() ? result : denied;
       }
       if (packet?.type === 'read') return read(socket, packet);

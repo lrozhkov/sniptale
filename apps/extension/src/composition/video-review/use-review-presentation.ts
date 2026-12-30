@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
   createNeutralPresentationSettings,
   parseQuickEditPresentationSettings,
+  presentationEdgeControl,
   type QuickEditPresentationSettings,
 } from '../../features/video/review/advanced/presentation';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import { sameReviewValue } from '../../features/video/review/history-value';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { createReviewPresentationAttachment } from '../../workflows/video-review/presentation-attachment';
 import { ReviewPresentationAdmissionError } from '../../workflows/video-review/presentation-admission';
@@ -43,6 +45,8 @@ type View = {
   picker: Picker | null;
   pending: boolean;
   error: string | null;
+  errorSlot?: SlotName | undefined;
+  retainedSlot?: SlotName | undefined;
   audioUnsupported: boolean;
   canRetry: boolean;
 };
@@ -80,6 +84,8 @@ export function useReviewPresentation(args: Arguments) {
     picker: view.picker,
     pending: view.pending,
     error: view.error,
+    ...(view.errorSlot && { errorSlot: view.errorSlot }),
+    ...(view.retainedSlot && { retainedSlot: view.retainedSlot }),
     canRetry: view.canRetry,
     audioUnsupported: view.audioUnsupported,
     preview: (value: Settings | null) => controller.preview(value),
@@ -201,7 +207,13 @@ class PresentationController {
     this.active = attempt;
     this.retryRequest = retry;
     const signal = AbortSignal.any([this.lifetime.signal, attempt.signal]);
-    this.update({ pending: true, error: null, audioUnsupported: false });
+    this.update({
+      pending: true,
+      error: null,
+      errorSlot: retry.selection.picker.slot,
+      retainedSlot: undefined,
+      audioUnsupported: false,
+    });
     this.current().pause();
     try {
       this.assert(signal);
@@ -221,23 +233,48 @@ class PresentationController {
       return false;
     } finally {
       if (this.active === attempt) this.active = null;
-      if (signal.aborted) {
-        const retained = this.hasRetained();
-        if (!retained) {
-          this.retained = null;
-          this.retryRequest = null;
-        }
-        this.update({ canRetry: retained });
+      // Only a retained resource needs the original attachment and its authored snapshot.
+      const retained = this.hasRetained();
+      if (!retained) {
+        this.retained = null;
+        if (signal.aborted) this.retryRequest = null;
       }
-      this.update({ pending: false });
+      this.update({
+        pending: false,
+        retainedSlot: retained ? retry.selection.picker.slot : undefined,
+        ...(signal.aborted && { canRetry: retained }),
+      });
     }
   }
   change(value: Settings | undefined) {
     const parsed = value === undefined ? undefined : parseQuickEditPresentationSettings(value);
     if (parsed === null || !this.available() || this.hasRetained()) return Promise.resolve(false);
+    const slot = this.view.errorSlot;
+    const current = this.current().settings ?? createNeutralPresentationSettings();
+    const transition = slot === 'intro' ? 'introTransition' : 'outroTransition';
+    const keepRetry =
+      slot &&
+      parsed &&
+      sameReviewValue(current[slot], parsed[slot]) &&
+      sameReviewValue(current[transition], parsed[transition]) &&
+      sameReviewValue(
+        presentationEdgeControl(current, slot),
+        presentationEdgeControl(parsed, slot)
+      );
     this.current().pause();
     this.current().stageSettings(parsed);
-    this.update({ draft: null, error: null, canRetry: false });
+    if (keepRetry) {
+      this.update({ draft: null });
+      return Promise.resolve(true);
+    }
+    this.retryRequest = null;
+    this.update({
+      draft: null,
+      error: null,
+      errorSlot: undefined,
+      canRetry: false,
+      audioUnsupported: false,
+    });
     return Promise.resolve(true);
   }
   preview(value: Settings | null) {
@@ -250,6 +287,10 @@ class PresentationController {
   async mode(slot: SlotName, mode: Settings[SlotName]['mode']) {
     if (!this.available() || this.hasRetained()) return false;
     if (this.view.picker?.slot === slot) this.update({ picker: null });
+    if (this.view.errorSlot === slot) {
+      this.retryRequest = null;
+      this.update({ error: null, errorSlot: undefined, canRetry: false, audioUnsupported: false });
+    }
     const settings = parseQuickEditPresentationSettings(this.current().settings)!;
     const next = parseQuickEditPresentationSettings({
       ...settings,
@@ -304,8 +345,9 @@ class PresentationController {
         const operation = this.retained!;
         operation.attempt.signal = signal;
         await operation.attachment.run();
-        this.assert(signal);
+        // A late cancellation cannot undo a successful publication or require a retry.
         this.retained = null;
+        this.assert(signal);
         this.update({
           modes: {},
         });

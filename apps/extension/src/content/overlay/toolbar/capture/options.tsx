@@ -1,6 +1,6 @@
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import React from 'react';
-import { Copy, Crop, Download, FolderInput, Library, Save } from 'lucide-react';
+import { Copy, Crop, Download, FolderInput, Save } from 'lucide-react';
 import { PageControlVisibility } from '../controls/control-visibility';
 import { translate } from '../../../../platform/i18n';
 import type { CaptureActionType } from '../../../../contracts/settings';
@@ -23,7 +23,7 @@ import {
 } from '../../../../ui/compact-inspector-controls/layout';
 import { useToolbarImagePreferences } from './image-preferences';
 import { useFullPageCapturePreferences } from './full-page-preferences';
-import { ImageEditorIcon, ScenarioEditorIcon } from '@sniptale/ui/editor-chrome';
+import { IrisGuidesTours, IrisImageEditor, IrisLibrary } from '../../../../ui/application-icons';
 
 export function renderMenuCheck() {
   return <PopoverCheckIcon />;
@@ -53,11 +53,11 @@ function getCaptureActionMenuIcon(captureAction: CaptureActionType) {
     case 'copy':
       return <Copy {...iconProps} />;
     case 'scenario':
-      return <ScenarioEditorIcon className="sniptale-popover-icon" />;
+      return <IrisGuidesTours {...iconProps} />;
     case 'edit':
-      return <ImageEditorIcon className="sniptale-popover-icon" />;
+      return <IrisImageEditor {...iconProps} />;
     case 'save_to_library':
-      return <Library {...iconProps} />;
+      return <IrisLibrary {...iconProps} />;
     case 'download_default':
     default:
       return <Download {...iconProps} />;
@@ -95,11 +95,11 @@ export function getCaptureActionIcon(captureAction: CaptureActionType) {
     case 'copy':
       return <Copy {...iconProps} />;
     case 'scenario':
-      return <ScenarioEditorIcon />;
+      return <IrisGuidesTours {...iconProps} />;
     case 'edit':
-      return <ImageEditorIcon />;
+      return <IrisImageEditor {...iconProps} />;
     case 'save_to_library':
-      return <Library {...iconProps} />;
+      return <IrisLibrary {...iconProps} />;
     case 'ask_preset':
       return <FolderInput {...iconProps} />;
     case 'ask_system':

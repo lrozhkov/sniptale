@@ -1,11 +1,19 @@
 import type { SettingsTransferDomainPayload } from '../../contracts/settings-transfer';
 
-export async function fingerprintSettingsTransferDomains(
-  domains: Record<string, SettingsTransferDomainPayload>
+export function fingerprintSettingsTransferDomains(
+  domains: Record<string, SettingsTransferDomainPayload>,
+  paletteIdentity?: string
 ): Promise<string> {
-  const bytes = new TextEncoder().encode(stableStringify(domains));
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return fingerprintTransferValue(
+    paletteIdentity === undefined ? domains : { domains, paletteIdentity }
+  );
+}
+
+/** Hash the canonical JSON representation before crossing the worker boundary. */
+export async function fingerprintTransferValue(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(stableStringify(value));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function stableStringify(value: unknown): string {

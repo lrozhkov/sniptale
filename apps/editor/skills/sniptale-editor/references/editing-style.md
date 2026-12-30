@@ -1,109 +1,119 @@
 # Edit a screen demonstration
 
-Follow the user's creative direction. Treat the numbers below as defaults for a new edit. Keep the project ID, version, and original track settings available. Check `sniptale-editor tools edit.batch` for supported operations.
+Follow the user's creative direction. Treat pacing and design suggestions as defaults for new edits. For a small correction, preserve the surrounding design. Keep the project ID, version and original track settings.
+
+## Use the examples
+
+Check `sniptale-editor tools edit.batch`. Prefix short CLI commands with `sniptale-editor`. For MCP help, use `editor.guide` with `action` or `field`.
+
+1. Put each operation in `operations`. Keep fields such as `follow` outside the array.
+2. Add the current `version`. For the CLI, set the outer `type` to `edit.batch`. For MCP, call `edit.batch` without the outer `type`. Keep each operation's `type`.
+3. Preview with `check --file PLAN.json` or `dryRun: true`. Use `inspectAt` for up to eight result times. Check `checks[].warnings`. Correct all `issues` and preview again.
+4. Omit `inspectAt` and `dryRun` for the write. Use the same version and a new request ID. If the project changes, inspect it again.
+5. Apply once. A successful preview shows that the editor accepts the operations. Check the actual result with `project.inspect` and `frames.render`.
+
+The [Lottie example](#custom-motion-cues) uses `timeline.edit`.
 
 ## Test the story before styling it
 
-Describe the decision that connects the shots. For example, a dispatcher sees a delay, checks the cause and changes the route. Show the revised arrival time if the footage contains it. A tour of three menus gives the viewer no reason to follow the sequence.
+Open with the task. Connect shots through a decision. A dispatcher sees a delay, checks its cause and changes the route. Show the revised arrival time if available. Keep the answer visible after the last word.
 
-Read the proposed lines without the picture. If you can exchange two lines without changing the meaning, check the connection between those shots. Combine repeated ideas. Replace generic claims with a consequence the viewer can check.
-
-Use the opening to establish the task. Give the important action more room than the navigation. End on evidence that answers the opening. Keep this evidence visible after the last word.
+Read the script alone. If exchanging two lines preserves the meaning, check the link between shots. Combine repeated ideas. Replace general claims with visible consequences.
 
 ## Direct a cinematic promo
 
-Start with the product benefit. Choose a visible problem, a decisive action and a result that proves the benefit. Cut setup time and repeated navigation. Let each shot change what the viewer knows. Hold the final result long enough to read it.
+Start with a benefit. Show a problem, one decisive action and proof of the result. Cut setup and repetition. Let each shot add information. Hold the result long enough to read.
 
-Choose one visual idea from the product. For example, use the geometry of a dashboard to align the first title and the final number. For a spatial reveal, inspect `zoom.regions.perspective` and `depthOfField` with `editor.guide`. Test a slight tilt, a consistent shadow and a restrained change of depth. Return to a readable front view for data. Check the middle of the move for clipped corners and blurred text. Avoid a camera reset at every cut.
-
-Plan the sound with the picture. Use a suitable authorized music bed if available. Align a change in the music with the reveal. Reserve a short effect for a meaningful action. Use `audio.import` for independent clips. Leave space for speech and fade the end. Never claim that a silent edit has a soundtrack.
+- Use one visual idea from the product. For example, align the opening title and final number with a dashboard grid.
+- Inspect `zoom.regions.perspective` and `depthOfField` with `editor.guide`. Try a slight tilt, consistent shadow and small depth change. Check corners and text halfway through. Return to a front view for data.
+- Match the reveal to a change in authorized music if available. Reserve short effects for meaningful actions. Save before using `audio.import` for independent clips. Leave room for speech and fade the end. Never claim that a silent edit has a soundtrack.
 
 ## Plan the picture before the camera
 
-1. Make one row per action. Record source time, result time, visible change, target, spoken cue, and camera choice.
-2. Start each row with a fixed wide shot. Open frames before and after the action. Find the actual click and completed state.
-3. Mark each target that viewers cannot read at delivery size. Only these targets need a closer view.
-4. Identify every requested crop, outline, and highlight separately. Check the tools for each effect.
-5. If an effect is unavailable, keep the wide shot. Report the missing operation. Never substitute repeated zooms.
-6. If browser controls must remain hidden, check a static crop before camera work. If necessary, request a source with that crop. A zoom can expose the controls at both ends. Never promise redaction with a zoom.
+1. Record each action's source time, result time, visible change, target, spoken cue and camera choice.
+2. Start each row with a stationary wide shot. Inspect frames around the click and completed action. Move closer only for targets viewers cannot read at delivery size.
+3. Check each crop, outline and highlight against the tools. For an unavailable effect, keep the wide shot and report the missing operation. Never substitute repeated zooms.
+4. To hide browser controls, check a static crop first. Request a source with that crop if necessary. A zoom can expose controls at both ends. Never promise redaction with a zoom.
 
 ## Check the time budget before narration
 
-Distinguish required intervals from search landmarks. Compare the available action time with the requested duration at normal speed. If the brief permits it, inspect adjacent footage for the approach and response. Respect exact source limits.
+Respect exact source limits. Distinguish them from search landmarks. Compare normal-speed footage with the requested duration. Use adjacent footage only if the brief permits it.
 
-Check `inspect --rhythm` after assembly. Use `holdSeconds` for deliberate freezes. The source can also contain stationary scenes. Check the pictures before counting other time as movement.
-
-Read the emphasis total across titles and focus effects. Overlapping intervals count once. An outline on every action can distract as much as repeated camera movements. Keep the same composition while attention stays on one target. Try a short pan or a cut for a change of target. Check the return to the wide view.
+After assembly, use `inspect --rhythm`. The CLI prints the fields directly. For MCP, request `rhythm: true` in `project.inspect`. The `holdSeconds` total counts deliberate freezes. Inspect other footage for stationary scenes.
 
 ### Plan speech and music together
 
-Write short spoken phrases around visible actions. Read them aloud at a natural pace. Leave time for the viewer to inspect the result. If the recording is silent, check the result mix after you add sound.
+Read short phrases aloud at a natural pace around visible actions. Allow reading time. Measure the first take before further generation. Set musical accents around the measured speech.
 
-Measure the first take before you commit to the remaining text. Place musical accents around the measured speech. Check the first word, the densest passage and the last phrase with both tracks active. If playback is unavailable, inspect the mix levels and report that limitation.
+Check the first word, densest passage and last phrase with both tracks active. Check the mix even for a silent source. If playback is unavailable, inspect the levels and report that limitation.
 
 ### Fit the recorded voice to the action
 
-Use the actual take from `project.inspect`. A 5.25 second take over five seconds of action needs another 0.25 seconds at normal speed. Use `tools budget` or `editor.guide` with `action: "budget"`. Set `seconds` from the measured take and the planned pauses. Use source ranges for the picture. The budget counts overlapping ranges once per scene. It excludes playback speed changes and holds.
+Use the take from `project.inspect`. Use `tools budget` or `editor.guide` with `{"action":"budget"}`. A 5.25-second take needs 0.25 seconds beyond five seconds of action. Set `seconds` to the measured speech plus pauses. The budget counts overlapping `source` ranges once per scene and excludes speed changes and holds.
 
-1. Check the first and last words against the visible response. Check `resultSlices` for missing speech. Do not mistake a truncated line for a perfect fit.
-2. First use adjacent footage or shorten an optional pause. Keep enough time to read the response.
-3. Compare separate dry runs. Playing 0.75 seconds of action at 0.75× adds 0.25 seconds. A 0.25 second freeze after the response adds the same time. Avoid a freeze during a click, cursor move or animation.
-4. Only with approval, compare the voice at `tempo: 1.05`. The uncut 5.25 seconds then play in five seconds. Keep the file duration. Do not regenerate the speech.
-5. Read `issues`, `rhythm.holdSeconds` and `rhythm.narrationSeconds`. The latter covers the whole project. After the write, inspect the take again. Listen across the join with `preview.range`.
+1. Check both ends of the speech against the response. Check `resultSlices` for missing speech before you judge the fit.
+2. Adjust the cue or interval first. Try permitted adjacent footage or a shorter optional pause. Keep the response readable.
+3. Preview alternatives separately. Playing 0.75 seconds at 0.75× adds 0.25 seconds. A 0.25-second freeze after the response adds as much. Avoid freezes during clicks, cursor movement or animation.
+4. Only with approval, compare `tempo: 1.05`. The uncut take then plays in five seconds. Keep the file duration. Do not regenerate speech to change timing.
+5. Check `issues`, `rhythm.holdSeconds` and `rhythm.narrationSeconds`. The last field covers unmuted narration across the project. After the write, inspect the take again. Listen across the join with `preview.range`.
+
+## Cut between sources
+
+Insert detail where viewers need it. Connect to the main shot through the same action or object. Keep labels clear of the insert. Check the return, including the frame before the join, the boundary and the first settled frame. Mute duplicate audio when only one recording should play. Check music under speech after every timing change.
+
+Move a group frame and its members together. Check the first and last visible positions of animated objects. Preserve text and timing during a style transfer unless the brief requires a change.
 
 ## Keep the demonstration moving
 
-Plan the visible actions first. Preserve the approach, click, response, and enough time to read the result. A script time is a target for meaning. It does not require a separate still picture for each line.
-
-- Use the overview sheets to find changes. Inspect the moving action between two similar frames before cutting that interval.
-- Prefer useful movement at normal speed. Trim waiting time and repeated navigation. Use a modest speed change before a long freeze.
-- A freeze can help the viewer read a result. For a live demonstration, reconsider any hold over two seconds. Rework the timing if holds occupy more than a fifth of the video. Keep deliberate stills when the brief requires them.
-- Give each moment one visual emphasis. Let the pointer or a visible state change guide the eye first. Add a short outline only if viewers can miss the target. Remove it when the action finishes.
-- Measure time with any emphasis, including zoom, border, dimming, magnification, and large labels. Count overlapping intervals once. Keep most of the demonstration clear. If the same device repeats at each step, remove it from routine actions.
-- Check the overview again after editing. Compare adjacent shots. Watch for repeated entries, static runs, and boxes that dominate the interface. Check the first and last frame of each emphasis at full size.
-- Read titles and captions together. Remove repeated words. Keep them clear of the active control and each other. Let narration continue across a cut when the idea continues.
+- Inspect motion between similar overview frames before cutting. Preserve the approach, click, response and reading time. Give actions more time than navigation. A script cue does not require a separate still.
+- Prefer useful motion at normal speed. Trim waiting and repeated navigation. Try a modest speed change before a long freeze.
+- For live demonstrations, reconsider holds over two seconds. Rework timing if holds exceed one fifth of the video. Keep deliberate stills when required.
+- Use one emphasis at a time. Let the pointer or a visible change guide the eye. Outline easily missed targets only during the action.
+- Check `emphasisSeconds` for titles and focus effects, including zoom, border, dimming and magnification. Overlaps count once. Keep most of the video clear. Remove routine repetitions.
+- Keep the composition steady for one target. Try a short pan or cut for a new target. Check the return to the wide view.
+- Compare adjacent shots on the final sheet for repetitions, static runs and large boxes. Inspect the first and last frames of each emphasis at full size.
+- Read titles and captions together. Remove repeated words. Keep both clear of each other and the control. Let narration cross a cut when the idea continues.
 
 ## Check the whole camera plan
 
-Measure the union of the proposed zoom intervals in result seconds. Divide by `resultDuration`. Count adjacent zooms, including pairs that meet exactly at a cut. Include existing camera moves. Check the plan before a write and the actual `resultSlices` after the write.
+Before writing, divide combined zoom time in result seconds by `resultDuration`. Count overlaps once. Include existing moves and zooms that meet at a cut. Check the actual `resultSlices` after writing.
 
-For a new screen demonstration, use these defaults unless the user specifies another style.
+Unless the user specifies another style, use these defaults for new screen demonstrations.
 
-- Keep at least two thirds of the running time free of zooms. Allow at least two seconds between independent zooms.
-- If the plan exceeds either limit, remove the least useful zooms. Preserve existing user edits.
-- Keep comparison shots wide enough to show both columns. Keep the closing shot still when the script requests a wide view.
+- Keep at least two thirds of the time free of zooms. Allow at least two seconds between independent zooms.
+- If the plan exceeds either limit, remove the least useful new zooms. Preserve existing user edits.
+- Show both columns in comparisons. Keep a requested wide closing shot still.
 - Use one focus with keyframes for related details. For distant targets, cut to a stable view.
-- Do not use focus to fill a pause. Hold a finished state only for the time the viewer needs.
-- Avoid a repeated camera move at each scene boundary. A change of subject alone needs no zoom.
+- Do not use focus to fill a pause. Hold results only long enough to read. Avoid camera moves or resets at every cut.
 
-For example, a spreadsheet tutorial lasts 30 seconds. Only one formula is hard to read. Show it closer from 8 to 11 seconds. This covers 10% of the video. A new focus for each cell would repeat the entry and exit. A successful `dryRun` only shows that the editor accepts the operations.
+A closer view of one formula from 8 to 11 seconds covers 10% of a 30-second spreadsheet tutorial.
 
 ## Choose the look before styling individual scenes
 
-For a new edit, choose and apply a direction even when the script says nothing about design. Use the audience and the action to decide. Make this choice independently. For a small correction, preserve the surrounding design.
+For new edits, choose and apply a direction independently, even without design instructions. Consider the audience and the action.
 
-| Direction | When to use it | What to apply |
+| Direction | When | Treatment |
 | --- | --- | --- |
-| Product Demo | A prospective customer needs to understand a feature quickly. | Give the product a distinct silhouette. Try a quiet background, inset window, consistent corners, a soft shadow, and one short benefit title. |
-| Minimal | Dense data, tables, or code must stay readable. | Keep broad content areas. Test a narrow solid surround or a full frame. Choose restrained typography and a single accent for the decisive action. |
-| Cinematic | A product reveal or brand story has a strong visual subject and little small text. | Use a tonal palette, deliberate negative space, short titles, and measured motion. Let a clean reveal carry the opening. |
-| Tutorial | A learner must find controls and repeat a task. | Keep navigation stable and legible. Use one consistent cue for the next action. Give captions a predictable clear area. |
+| Product Demo | A customer needs a quick explanation. | Give the product a distinct outline. Try a quiet background, inset window, consistent corners, soft shadow and short benefit title. |
+| Minimal | Dense data, tables or code | Keep broad content areas. Try a narrow solid surround or full frame, simple type and one accent. |
+| Cinematic | Product reveal or brand story with little small text | Use related tones, open space, short titles and measured motion. Start with a clear reveal. |
+| Tutorial | A learner must find controls and repeat a task. | Keep navigation stable and legible. Use one consistent cue and reserve space for captions. |
 
 ### Give text a purpose
 
-Compare the opening, an action and the result on one sheet. Make their roles clear through scale, placement and timing. For example, use the open space beside a window for a headline. Put a short value beside its control. Clear the text when the viewer must compare rows.
+Distinguish opening, action and result by scale, position and timing. Put a headline beside the window or a value beside its control. Remove text during row comparisons.
 
-Check the frame without sound. Can the viewer find the change and read its value? If a label covers the evidence, move or remove the label. If the evidence is small, compare a tighter crop with a live detail. Preserve enough context to identify the control.
+Without sound, can viewers find the change and read its value? Move or remove labels that hide evidence. Compare a tighter crop with a live copy for small details. Keep enough context to identify the control.
 
-Use the color format for the specific operation. For example, use `#ffffff` for a six-digit field. Check the schema before you add alpha.
+Use `#ffffff` for a six-digit field. Check the color schema before adding alpha.
 
 ### Compose and test the frame
 
-Choose a neutral base and one accent from the footage. Coordinate typography, title position, captions, and emphasis across scenes. Avoid a label that repeats visible navigation. Keep an existing brand palette when supplied.
+Keep the supplied brand palette. Otherwise, choose a neutral base and one accent from the footage. Coordinate typography, title position, captions and emphasis. Avoid labels that repeat visible navigation.
 
-For a product demo, compare the untreated frame with an actual framed version. Try padding of 4 to 7 percent of the short side in pixels. Reduce it for dense screens. Match the corner radius and shadow to the window size. A gradient is useful when it separates the product from the canvas. A solid surface can provide enough contrast.
+For a product demo, compare framed and untreated versions. Try padding of 4 to 7 percent of the short side in pixels. Reduce it for dense screens. Match radius and shadow to window size. Try a gradient if solid color gives insufficient contrast.
 
-This example shows the operations for one possible treatment. Choose the colors and dimensions for the project. Inspect `tracks background` before changing the layout.
+Inspect `tracks background` before adapting this layout.
 
 ```json
 [
@@ -112,97 +122,106 @@ This example shows the operations for one possible treatment. Choose the colors 
 ]
 ```
 
-Open a reduced result sheet after applying the treatment. Include the opening, a dense scene, the most precise highlight, and the closing frame. Compare them at the same size. Can the viewer still read the action? Do titles and accents lead to the intended control? If the surround hurts legibility, reduce it or keep the full frame. Retain the chosen typography and accent system. Adjust a misplaced highlight against the original source coordinates. Recheck the affected frames before export.
+Compare the opening, a dense scene, the most precise highlight and the final frame on one reduced sheet. Check readability and the target of each title and accent. Reduce the surround or use the full frame if necessary. Keep typography and accents consistent. Correct misplaced highlights in original source coordinates. Recheck affected frames before export.
 
 ### Make an editable title card
 
-Use Graphics for a border, a pulse or a spotlight. Use View for a magnifier. Use screen shapes for a different purpose. A filled ellipse can balance a title card. A line can separate two labels. An arrow can connect a label to a detail during a camera hold. End the arrow before the camera moves away.
+Use Graphics for a border, pulse or spotlight and View for a magnifier. Screen shapes stay in place during camera moves. Balance a title with an ellipse or separate labels with a line. End a pointer arrow before the camera leaves its target.
 
 ```json
 {"type":"shape.create","kind":"arrow","strokeWidth":5,"timeDomain":"result","start":1,"end":3,"values":{"x":0.2,"y":0.36,"width":0.24,"height":0.08,"rotation":0,"fill":"#7dd4ffff"}}
 ```
 
-The line runs through the vertical center of the box. At zero rotation the tip is at the right edge. Rotation turns the shape clockwise about its center. Use 180 degrees for a left arrow. Set the thickness with `strokeWidth`. To change a shape, set its `kind` with `object.edit`. The shape keeps its position and keys. Only rectangles show corner rounding.
+Lines and arrows cross the box center horizontally. The tip points right at 0° and left at 180°. Rotation is clockwise about the center. Set `strokeWidth` in canvas pixels and color in `values.fill`. Change `kind` with `object.edit` to retain position and keys.
 
-### Control the speed between two keys
-
-Use `speed` on the first key of a shape interval. Set `start` and `end` as fractions of the average speed. Each value can be 0 to 2. The sum cannot exceed 2. Omit `transition` when you set `speed`.
-
-```json
-{"type":"object.edit","id":"$plate","action":"update","keys":[{"property":"x","at":0,"value":0.1,"speed":{"start":2,"end":0}},{"property":"x","at":1,"value":0.6}]}
-```
-
-This move starts quickly and stops gently. It covers three quarters of the distance in the first half of the interval. Use 0 and 2 for acceleration. Use 0 and 0 for a soft start and stop. Use the same times and speeds on X and Y to keep a straight path. Different speeds can bend the path. Check the midpoint in `project.inspect`.
-
-The speed graph shows a percentage. A value of 1 in the command is 100% in the graph. The key times stay fixed. Use `transition: "linear"` to restore constant speed.
-
-Use a rectangle to separate a title from a busy picture. Add the title after the rectangle. Keep the text editable. For a chapter break, `fullFrame` fits the rectangle to the output. For a small label, omit that flag. Set `x` and `y` from the top left. Use fractions of the frame for position and size. Use pixels for the corner radius and degrees for rotation.
+Only rectangles support rounded corners, `source` or `fullFrame`. For a chapter break, fit a rectangle to the output with `fullFrame`. Add editable text after it. Omit the flag for small labels. Use frame fractions from the top left for position and size, pixels for radius and degrees for rotation.
 
 ```json
 {"type":"shape.create","ref":"plate","timeDomain":"result","start":1,"end":3,"fullFrame":true,"values":{"fill":"#182137ff"},"keys":[{"property":"opacity","at":0,"value":0,"transition":"ease-in-out"},{"property":"opacity","at":0.3,"value":1},{"property":"opacity","at":1.7,"value":1},{"property":"opacity","at":2,"value":0}]}
 ```
 
+### Control the speed between two keys
+
+Shape keys use seconds from the shape start. The first and last values extend to the clip edges. A transition applies to the next interval. Use `hold` for abrupt changes. To adjust one key, repeat its property and time in `object.edit` with `action: "update"` and `keys`.
+
+Set `speed` on the first key of an interval. Omit `transition` on that key. Each speed ranges from 0 to 2. Their sum cannot exceed 2. Average speed is 1, or 100% on the graph.
+
+For this move, place the next operation after the rectangle with `ref: "plate"` in the same batch.
+
+```json
+{"type":"object.edit","id":"$plate","action":"update","keys":[{"property":"x","at":0,"value":0.1,"speed":{"start":2,"end":0}},{"property":"x","at":1,"value":0.6}]}
+```
+
+The shape covers three quarters of the distance in the first half, then stops gently. The times of both keys stay the same. Check the midpoint in `project.inspect`.
+
+- For acceleration, set `start` to 0 and `end` to 2. For a soft start and stop, set both to 0.
+- Match X and Y times and speeds for a straight path. Different speeds can bend it.
+- Replace `speed` with `transition: "linear"` for constant speed.
+
 ### Lay out independent rows
 
-Use `tools rows` or `editor.guide` with `{"action":"rows"}`. Choose `edit.batch` with either `recipe` or `operations`. The `titleRows` recipe creates ordinary editable objects. Give each row and detail a unique `ref`. Repeat a group with new names and content. Use `tools group` instead for a label that must follow a moving shape.
+Use `tools rows` or `editor.guide` with `{"action":"rows"}`. Use `tools group` for a label that follows a moving shape. In `edit.batch`, supply either `recipe` or `operations`. The `titleRows` recipe creates editable objects.
 
-Use result seconds for `at` and `duration`. A row delay changes only the start. All rows end together. The area and vertical gap use canvas fractions. Each row has an equal box. Text outside the box is invisible. Check long text on a frame. A row can override the group color, font size or template.
+- Give each row and detail a unique `ref`. Use new names and content for repeated groups.
+- Set `at` and `duration` in result seconds. Delay changes only a row's start. All rows end together.
+- Use canvas fractions for the area and vertical gap. Equal boxes clip text. Check long text on a frame. Rows can override color, font size or template.
+- Omit `detail` for text alone. For a live copy, measure `source` on the original video and `box` on the canvas. Keep labels clear of the source and preserve masks.
 
-Omit `detail` for text alone. For a live copy, measure `source` on the original video and `box` on the canvas. Leave the source clear of all labels. Keep protective masks in place. The copy uses the same recording and clock.
-
-Use `check` or `dryRun` with `inspectAt`. Check warnings and issues. For the write, omit both preview fields. Use the same version and a new request ID. Keep the final `objectId` for each `ref`. After a manual change, read that address again. Use `object.edit` only for the requested fields. Never replay a layout to fix a title.
+Use `check` or `dryRun` with `inspectAt` before writing. Keep the final `objectId` for each `ref`. After a manual change, read that address again. Use `object.edit` only for requested fields. Never replay a layout to correct a title.
 
 ### Follow a shape
 
-Keep a heading on the screen. Attach a short label to a moving shape when the label identifies that shape. Use a frame where both objects are visible. Set `parent.at` in result seconds. Position the label in screen coordinates at that time. The label follows the shape as it moves, turns and changes size. Its box clips the text. Leave room for accents and animation.
+Keep a heading independent. Attach an identifying label when both objects are visible. Set `parent.at` in result seconds. Place the label in screen coordinates at that time. It follows position, rotation and size. Allow room for accents and animation inside its clipping box.
 
-Use `tools group` or `editor.guide` with `action: "group"` for a complete example. Use the returned `example` with the current version. The first badge moves briefly and then holds. The copy starts at six seconds and changes STATUS to READY. Keep a static heading independent. Check the label during motion and at rest on both badges.
+Use the `example` from `tools group` or `editor.guide` with `{"action":"group"}` and the current version. The first badge moves briefly, then holds. The copy starts at six seconds and changes STATUS to READY. Check both labels during motion and at rest.
 
-Use `titles.style` with `ids` and `parent` to change the link. To release the label in place, set `parent` to `{"id":null,"at":3}`. The link does not change the paint order. The label disappears outside the active interval of its parent.
-
-The copy keeps the motion and all attached labels. Each copy has independent keys. Omit `group.titles` to keep all text. For an existing shape, read its `titles` addresses with `tracks.read`. Use these addresses instead of batch references. Apply further changes to `$second` in a separate operation.
-
-For a live group, choose an interval without another live region. Check the source area again at the new time. If the content moved, update the source keys on the copy.
-
-For a live detail, keep the label clear of the original source area. Check the first, middle and last frames. If the editor cannot check separation, it hides the copy. Keep masks in place.
+- Change the link with `titles.style`, `ids` and `parent`. Detach in place with `{"id":null,"at":3}` as `parent`. The link preserves paint order. The label disappears outside its parent's interval.
+- Copies retain motion and labels with independent keys. Omit `group.titles` to keep all text. For existing shapes, use `titles` addresses from `tracks.read` in place of batch references. Edit `$second` in a separate operation.
+- Copy a live group into an interval without another live region. Check the source at the new time. Update the copy's source keys if the content moved.
 
 ### Lift a detail that changes
 
-Use a live sample for a counter, a row or a progress bar. Keep the surrounding page still. Place the copy in empty space. The sample follows the recording clock, including pauses. It adds no audio. The original stays visible.
+Copy a counter, row or progress bar into empty space on a steady page. The original stays visible. The sample follows the source clock through pauses without extra audio.
 
 ```json
 {"type":"shape.create","ref":"detail","timeDomain":"result","start":1,"end":5,"source":{"x":0.1,"y":0.4,"width":0.5,"height":0.1},"values":{"x":0.1,"y":0.08,"width":0.8,"height":0.16,"radius":8},"shadow":0.25,"keys":[{"at":0,"property":"sourceY","value":0.4},{"at":2,"property":"sourceY","value":0.3}]}
 ```
 
-The example follows a row that moves up during a scroll. Sample the start, middle and end to check the digits against the original. Adjust `sourceX`, `sourceY`, `sourceWidth` and `sourceHeight` to follow the content. Use `x` and `y` to move the copy. Match the two aspect ratios to avoid distortion. A crop or a protective overlay can hide the copy. Check `checks[].warnings` in the batch preview. Use `project.inspect` at the same result time after the edit.
+This row moves up during a scroll. Follow it with `sourceX`, `sourceY`, `sourceWidth` and `sourceHeight`. Move the copy with `x` and `y`. Match aspect ratios to prevent distortion. If the editor cannot check separation from a label, it hides the copy.
+
+Compare the digits with the original at the start, middle and end. Check `checks[].warnings` before writing. Afterward use `project.inspect` at the same result time.
 
 | Warning | Action |
 | --- | --- |
-| `uncovered-edge` | The 3D window leaves a corner open without a background. Move the target inward or reduce the tilt. Check the corners and the label again. |
-| `hidden` | Check the object and track switches. Graphics (`annotationEffects`) controls live copies, titles and shapes. |
-| `protected` | Select a different interval. Never remove a privacy mask to make the copy visible. |
+| `uncovered-edge` | A 3D window leaves a corner open without a background. Move the target inward or reduce tilt. Recheck corners and labels. |
+| `hidden` | Check object and track switches. Graphics (`annotationEffects`) controls live copies, titles and shapes. |
+| `protected` | Choose another interval. Never remove a privacy mask to expose a copy. |
 | `outside-crop` | Move the source box inside the crop. Leave a small margin at each cut edge. |
-| `transparent` | Check the opacity keys and the fill color. A fade can start or end at zero opacity. |
+| `transparent` | Check opacity keys and fill. A fade can reach zero opacity at either end. |
 
-For a distinct moving feature, try this batch with the current version. Use result seconds for `follow.at` and the optional `follow.end`.
+For a distinct moving feature, set `follow.at` and optional `follow.end` in result seconds.
 
 ```json
 {"operations":[{"type":"shape.create","ref":"row","timeDomain":"result","start":1,"end":8,"source":{"x":0.055,"y":0.396,"width":0.585,"height":0.115},"values":{"x":0.08,"y":0.70,"width":0.84,"height":0.165,"radius":14}}],"follow":{"id":"$row","at":1}}
 ```
 
-You can track a detail inside a crop. Use coordinates from the original recording. Keep the selection inside the visible area with space for movement. If you change the crop in the same batch, keep the detail inside both crops. Check the rendered result. A crop blocks access to full source frames.
+1. Measure the source on the original recording. Allow room for movement inside the crop. A crop blocks access to full source frames. If the batch changes the crop, stay inside both crops.
+2. Start on a moving frame outside a freeze. Restart after a speed change. If a mask, filter or overlay blocks tracking, choose another time or place keys manually. Preserve all privacy protections.
+3. Check `follow.keys`. Tracking adds editable position keys for up to ten seconds. It stops before the next source key or cut. Zero keys leave the entire batch unapplied. For a stationary detail, resend creation without `follow`.
+4. Check the rendered result and last match at `follow.through`. For an uncertain match between similar rows, place a manual key at `follow.manualAt`.
+5. To continue, send `operations: []` with the saved object address and new start time in `follow`. Send timeline changes separately.
 
-Start again after a speed change. Select a moving frame outside a freeze. If a mask, filter or overlay blocks tracking, choose a different time or place keys manually. Keep all privacy protections.
-
-The tracker adds editable position keys for up to ten seconds. It stops before the next source key or cut. If `follow.keys` is zero, the entire batch stays unapplied. For a stationary detail, send the creation batch again without `follow`. Check the last match at `follow.through`. If similar rows make the match uncertain, place a manual key at `follow.manualAt`. To continue, send `operations: []` with the saved object address and the new start time in `follow`. Send timeline changes separately.
-
-Each key uses seconds from the start of the shape. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.
+Check the first readable title frame and the return to the product. Keep the action visible.
 
 ### Custom motion cues
 
-Use a custom Lottie annotation when a native border or pointer cannot convey the action. Match its color to the selected accent. Keep it away from labels. Attach it to the content for camera moves. A viewport annotation stays in the same position while the camera moves. Remove repeated cues if they distract from the task.
+Use Lottie when a native border or pointer cannot convey the action. Match the accent color. Keep labels clear. Attach to `content` for camera moves or to `viewport` for a constant position. Remove distracting repetitions.
 
-This self-contained marker grows once. Save it as `marker.json` for the CLI or send the JSON text with the MCP edit. Adapt the scale and placement after insertion.
+This marker grows once. Use `timeline.edit` with `edit.kind` set to `lottie`, an interval and an attachment. Lottie import does not support `dryRun`.
+
+- For the CLI, save the marker as `marker.json`. Run `call --file PLAN.json --lottie marker.json`.
+- For MCP, send the marker as JSON text in `edit.json`.
+- After insertion, check the frame and adjust scale and placement.
 
 ```json
 {
@@ -219,32 +238,36 @@ This self-contained marker grows once. Save it as `marker.json` for the CLI or s
 
 ## Choose a timeline operation
 
-| Operation | Visible result | Check |
-| --- | --- | --- |
-| `cut` | Removes source time. A `dissolve` blends the two pictures. | Avoid blended text across unrelated screens. |
-| `speed` | At 2×, four seconds of scrolling take about two seconds. | Keep the final selection readable. |
-| `freeze` | Adds time on a still image. Result tracks continue. | Choose a complete frame before the cut starts. Avoid loading indicators. |
-| `chapter.create`, `title.create` | Adds an editable label. | Keep labels clear of controls. Remove them before the next task. |
-| `text.create` | Creates a narration cue. | Use `captions.style` for subtitles. Use `voice.generate` or `voice.attach` for speech tied to a cue. |
+In `edit.batch`, use `timeline` for source edits and `operations` for labels and cues. For timeline edits alone, send `operations: []`. Result times refer to the new timeline.
 
-Check `resultDuration` and `resultSlices` after each timeline change. Use `result` seconds inside a hold. A source interval across a cut can produce one focus from the first surviving part to the last.
+| Field | Effect and check |
+| --- | --- |
+| `kind: "cut"` | Removes source time. A `dissolve` blends pictures. Avoid blended text across unrelated screens. |
+| `kind: "speed"` | At 2×, four seconds of scrolling take about two seconds. Keep the selection readable. |
+| `kind: "freeze"` | Adds a still while result tracks continue. Choose a complete frame before the cut starts. Avoid loading indicators. |
+| `chapter.create`, `title.create` | Adds an editable label. Keep controls clear. Remove the label before the next task. |
+| `text.create` | Creates a narration cue. Use `captions.style` for subtitles. Attach a take with `voice.attach` or generate approved speech with `voice.generate`. |
+
+Before `voice.generate`, save the project. Get explicit permission for text transfer and cost.
+
+Check `resultDuration` and `resultSlices` after each timeline change. Use `result` seconds inside a hold. Across a cut, one source interval can create a focus from the first surviving part to the last.
 
 ## Combine effects
 
-| Combination | Behavior |
+| Zoom with | Behavior |
 | --- | --- |
-| Two regular zooms | Overlap causes `focus-overlap`. Touching intervals can produce a visible rebound. |
-| Two linked focuses | The UI transition occupies the gap. Keep other zooms outside it. |
-| Zoom with a border, spotlight, or magnifier | These UI effects do not reserve a regular zoom interval. Avoid double magnification. |
-| Zoom with a spatial effect | Spatial effects have separate overlap limits. Keep scale steady during perspective changes. Check playback. |
-| Zoom with text or a watermark | Overlays can hide the target. Check both the widest and closest views. |
-| Zoom during a hold | A slow move can direct attention. Leave time to read the final state. |
+| Another regular zoom | Overlap causes `focus-overlap`. Touching intervals can produce a visible rebound. |
+| A linked focus | The transition occupies the gap. Keep other zooms clear. |
+| Border, spotlight or magnifier | These effects do not reserve a regular zoom interval. Avoid double magnification. |
+| A spatial effect | Spatial effects have separate overlap limits. Keep scale steady during perspective changes. Check playback. |
+| Text or a watermark | Overlays can hide the target. Check the widest and closest views. |
+| A hold | A slow move can direct attention. Allow time to read the final state. |
 
-Use `highlight.create` for a border or spotlight. Use `track.patch` on `canvas.crop` for fixed framing. Use `focus.create` and `focus.update` for regular zooms. New programmatic zooms do not follow the cursor. For `zoom-required`, check the effect type in the inspector. Preserve unfamiliar effects.
+Use `highlight.create` for a border or spotlight and `track.patch` on `canvas.crop` for static framing. Use `focus.create` and `focus.update` for regular zooms. New programmatic zooms do not follow the cursor. For `zoom-required`, check the effect type in the inspector. Preserve unfamiliar effects.
 
 ## Move once between related targets
 
-Start near 1.15× to 1.35×. At 1.25×, about 80% of each dimension remains visible. Measure `centerX` from the left and `centerY` from the top. Leave room for surrounding labels. The example holds on the first target, moves once, then holds on the second target.
+Try 1.15× to 1.35×. At 1.25×, about 80% of each dimension stays visible. Measure `centerX` from the left and `centerY` from the top. Leave room for labels.
 
 ```json
 {
@@ -259,9 +282,11 @@ Start near 1.15× to 1.35×. At 1.25×, about 80% of each dimension remains visi
 }
 ```
 
-Increase `at` strictly from 0 to 1. It measures a fraction of the interval. Equal positions give viewers time to read. Larger distances between positions and shorter time intervals increase camera speed. Replace the full keyframe array on update. Use `keyframes: null` for a static target. Entry and exit each take about 0.3 seconds. Short intervals compress these transitions. A half-second zoom leaves little reading time.
+- Increase `at` strictly within 0 to 1 as a fraction of the interval. Equal positions give reading time. Longer distances or shorter intervals increase speed.
+- On update, replace the full keyframe array. Use `keyframes: null` for a static target.
+- Entry and exit each take about 0.3 seconds. Short intervals compress them. A half-second zoom leaves little reading time.
 
-For separate targets on the timeline, use two linked zooms in one batch. If the zoom track is off, use `tracks.switch` with `{"enabled":{"zoom":true}}` before the batch. Use the returned version.
+For separate targets, link two zooms in one batch. If the zoom track is off, first use `tracks.switch` with `{"enabled":{"zoom":true}}`. Supply the returned version.
 
 ```json
 {"operations":[
@@ -270,11 +295,13 @@ For separate targets on the timeline, use two linked zooms in one batch. If the 
 ]}
 ```
 
-Choose centers from the footage. Keep each label inside the visible area for its entire reading time. The gap from 3 to 4 seconds sets the travel time. The camera stays at 1.5×. The default motion starts and ends slowly. Use `"easing":"linear"` in `connect` for steady travel. For an existing target, use its object address in `from`. Choose the preceding zoom with no outgoing link. Check the center and scale at 3, 3.5 and 4 seconds with `project.inspect`.
+Choose centers from the footage. Keep labels visible for the full reading time. The one-second gap from 3 to 4 seconds sets travel time at 1.5×. The default motion starts and ends slowly. For steady travel, set `"easing":"linear"` in `connect`.
+
+For an existing target, put the preceding zoom's address in `from`. Choose a zoom without an outgoing link. Check center and scale at 3, 3.5 and 4 seconds with `project.inspect`.
 
 ## Tilt the video window
 
-Use a small tilt to show a product from two angles. Keep dense text flat. Use `tracks.switch` with `{"enabled":{"zoom":true}}` if necessary. Supply the returned version to `edit.batch`.
+Use slight tilts for two views of a product. Keep dense text flat. If necessary, enable zoom with `tracks.switch` as above and use the returned version.
 
 ```json
 {"operations":[
@@ -286,29 +313,35 @@ Use a small tilt to show a product from two angles. Keep dense text flat. Use `t
 ]}
 ```
 
-The zoom holds while the tilt and focus move together from 3 to 4 seconds. Keep other 3D effects clear of this interval and both targets. Link a tilt only to another tilt. The default angles in degrees are X −12, Y 18 and Z 0. For a flat view with selective focus, set X and Y to zero. Area coordinates are fractions of the video window. Strength ranges from 0 to 1. Check both ends and the midpoint with `frames.render`. Reduce the tilt if it clips an edge. Omit `depthOfField` if blur hides important details.
+The zoom stays steady while tilt and focus change from 3 to 4 seconds. Link a tilt only to another tilt. Keep other 3D effects clear of both intervals and the gap.
+
+- The default angles are X −12°, Y 18° and Z 0°. For a front view with selective focus, set X and Y to zero.
+- Use window fractions for area coordinates. Strength ranges from 0 to 1.
+- Check both ends and the midpoint with `frames.render`. Reduce tilt at clipped edges. Omit `depthOfField` if blur hides important details.
 
 ## Create a camera move with two keys
 
-Use one `spatial.create` operation for a short move inside a shot. The operation adds editable keys at 20% and 80% of the interval. Use `tracks.read` to get their IDs. Use `object.edit` to adjust the keys. The preset keeps the tilt and roll at both keys.
+A `spatial.create` preset adds editable keys at 20% and 80% of the interval. Both retain tilt and roll. Get key IDs with `tracks.read`. Adjust keys with `object.edit`.
 
 ```json
 {"type":"spatial.create","timeDomain":"result","start":1,"end":5,"preset":"detail","perspective":{"rotateY":8},"camera":{"targetX":0.44}}
 ```
 
-- `detail` moves from the full view to the specified target. The close view uses the smaller of 39 degrees and the supplied field of view.
-- `shift` starts at the target. It moves the target 12% of the window width to the right from the left half, including the center. From the right half it moves to the left.
-- `return` reverses the detail move. Use `tools return` or `editor.guide` with `action: "return"` for a complete opening shot.
+| Preset | Motion |
+| --- | --- |
+| `detail` | Moves from the full view to the target. The close view uses the smaller of 39° and the supplied field of view. |
+| `shift` | Starts at the target. Moves right by 12% of the window width from the left half, including center. Moves left from the right half. |
+| `return` | Reverses the detail move. See `tools return` or `editor.guide` with `{"action":"return"}`. |
 
-For an opening reveal, start on the detail. Set the target from an actual frame. The example uses `targetX: 0.37`, `targetY: 0.45` and a 38° field of view. The default entrance moves in from the wide view. The example disables that entrance on the new region. For a four-second move, the first key falls at 0.8 seconds and the second at 3.2 seconds. Check the first frame, both keys, the midpoint and the wide frame. Inside a continuous action, link the previous pose instead of jumping to a close view.
+For an opening reveal, select a detail on a real frame. The return example uses `targetX: 0.37`, `targetY: 0.45` and 38°. It disables the default wide entrance. For this four-second move, check 0, 0.8, 2, 3.2 and 4 seconds. During continuous action, link the previous pose to prevent a jump.
 
-For a focus change, keep the field of view steady. Move attention from one readable area to the next with linked `depthOfField` targets. The two-angle example above shows this change. Keep `camera.blur` at zero with those targets. For lens focus on a tilted surface, start with `focusDistance` equal to `distance`. Adjust `focusRange` before increasing `blur`. Check the smallest text during the move. Zoom motion blur does not establish 3D motion blur support.
+For a focus change, keep the field of view steady. Link two `depthOfField` targets as in the two-angle example. Keep `camera.blur` at zero. For lens focus on a tilt, start with `focusDistance` equal to `distance`. Adjust `focusRange` before increasing `blur`. Zoom motion blur does not establish support for 3D motion blur.
 
-Check the frame edges and labels at both keys. Use linked targets for longer holds or a precise destination. Avoid a series of separate detail moves on the same subject.
+Check edges and labels at both keys and the smallest text during motion. For longer holds or a precise destination, use linked targets. Avoid repeated detail moves on one subject.
 
 ## Move between two targets
 
-Use one camera move to connect related details. Keep a screen title in a fixed position. Use a short hold at each end. Keep the lens angle constant to avoid an extra zoom.
+Keep the title in place, hold briefly at each end and keep the lens angle constant to avoid another zoom.
 
 ```json
 {"operations":[
@@ -319,39 +352,49 @@ Use one camera move to connect related details. Keep a screen title in a fixed p
 ]}
 ```
 
-The camera centers the target. Measure `targetX` and `targetY` from the top left corner as fractions of the window dimensions. A smaller diagonal angle `fov` in degrees gives a closer view.
+The camera centers the target. Measure `targetX` and `targetY` in window fractions from the top left. A smaller diagonal `fov` in degrees gives a closer view.
 
-- For an orbit, set `perspective.rotateX` and `perspective.rotateY` in degrees. Use `camera.distance` for the distance to the target.
-- For a straight move, set `camera.x`, `camera.y` and `camera.z` relative to the target. Positive X points right. Positive Y points down. Positive Z points toward the viewer. The camera follows the nearest permitted orbit at the travel limits.
-- Use only one position method per operation. Both methods accept `perspective.rotateZ` for roll and `perspective.strength` for perspective. The inspector shows 70% for a strength of 1. Use 0 for parallel projection.
-- Use the window diagonal as the unit for offsets, distance, `focusDistance` and `focusRange`. Start with zero `blur`. Check the corners and the smallest text before you add blur. For selective focus with `depthOfField`, keep lens blur at zero.
-- Use `tracks.read` with the object ID and result time to check the pose. Use `object.edit` on a key or a static shot. Set the target with `["perspective","camera","targetX"]`. Set the eye offset with `["perspective","position","x"]`.
+| Setting | How to use it |
+| --- | --- |
+| Orbit | Use `perspective.rotateX` and `perspective.rotateY` in degrees with `camera.distance`. |
+| Straight move | Set `camera.x`, `camera.y` and `camera.z` relative to the target. Positive X points right, Y down and Z toward the viewer. At travel limits, the camera follows the nearest permitted orbit. |
+| Either position method | Use only one method per operation. Both allow roll with `perspective.rotateZ` and projection with `perspective.strength`. The inspector shows 70% for a strength of 1. Use 0 for parallel projection. |
+| Distance and focus | Measure offsets, distance, `focusDistance` and `focusRange` in window diagonals. Start with zero `blur`. Check corners and small text before adding blur. Keep it zero with `depthOfField`. |
+| Pose | Use `tracks.read` with the object ID and result time. For a key or static shot, use `object.edit`. Set the target at `["perspective","camera","targetX"]` and eye offset at `["perspective","position","x"]`. |
 
 ## Show an interaction
 
-Show the control, the action and the result. A cursor can explain the route to a small control. A single ripple can identify a tap. Leave the screen still while the result appears. Reserve shapes for independent graphics such as a persistent legend.
+Show the control, action and result. Use a cursor for a route or one ripple for a tap. Keep the screen steady for the response. Reserve shapes for independent graphics such as a persistent legend.
 
-1. Use `tools click` or `editor.guide` with `{"action":"click"}`. Check the recording with `tracks captured`. Follow each page in the source window. Use the recorded action ID for a visual style only if `visual` is true. Use the full reference for sound. Do not reconstruct private text.
-2. On an import without events, add a press to `interactionTimeline.presses`. Keep `overrides` for changes to existing events. Give each new press a unique ID. Use that ID in `clickAnimations` or `keyAnimations`. A press alone can lack a visible effect. Use `actionAudio` for a quiet click if the source has none.
-3. For an existing list, use `insert` on its path with one row as the value. For an existing style, change one field at `@ID`. Use `#action:ID` or `#signal:ID` for sound. Initialize a missing parent before you add children. Keep other events intact.
-4. Check `actionsEnabled` and the `mouse` and `keyboard` switches. Check `cursorMotionEnabled` and the `cursorMotion` switch separately. Use `cursorAppearance` for pointer styling. For touch, omit the pointer. To hide an existing pointer, check the effect on the entire track and camera first.
-5. Measure the press on the original frame. Divide x by the source width and y by the source height. Keep the style offsets at zero. Gallery applies the crop, padding and zoom. For a manual pointer path, use `cursorMotions.points`. In a move from 1 to 3 seconds, `at: 0.5` reaches the target at 2 seconds. Align the press and motion clocks.
-6. Check a frame during the ripple and a frame after the response. Check again after cuts or speed changes. Use `tools follow` for camera movement. Check the path before you enable tracking. With no reliable path, use fixed framing.
+| Task | Instructions |
+| --- | --- |
+| Recorded events | Read `tools click` or `editor.guide` with `{"action":"click"}`. Inspect every page of `tracks captured` in the source window. Use the ID for styling only when `visual` is true. Use the full reference for sound. Do not reconstruct private text. |
+| Import without events | Give each press in `interactionTimeline.presses` a unique ID. Use it in `clickAnimations` or `keyAnimations` for a visible effect. Reserve `overrides` for existing events. Use `actionAudio` for a quiet click if none exists. |
+| Existing lists | Initialize missing parents. Use `insert` with one row at the list path. Edit one style field at `@ID`. For sound use `#action:ID` or `#signal:ID`. Preserve other events. |
+| Visibility | Check `actionsEnabled` and the `mouse` and `keyboard` switches. Check `cursorMotionEnabled` and `cursorMotion` separately. Use `cursorAppearance` for styling. Omit the pointer for touch. Before hiding a pointer, check the entire track and camera. |
+| Position | Divide the press coordinates by source width and height respectively. Keep style offsets at zero. Gallery applies crop, padding and zoom. |
+| Timing | Align `cursorMotions.points` with the press. In a move from 1 to 3 seconds, `at: 0.5` reaches the target at 2 seconds. Check frames during the ripple and after the response. Repeat after cuts or speed changes. |
+| Camera | Use `tools follow`. Check the path before enabling tracking. Without a reliable path, use static framing. |
 
 ## Choose a treatment
 
-- Use `tools filter` to change the source picture. A local `sourceStyles` interval can inherit the background and header. Use its entry and exit transitions for gradual changes. Keep intervals separate. Use the example anchor only on an uncut source at normal speed.
-- Use `tools webcam` to place an existing speaker beside the demo. Check the crop, mirror direction, positions and hidden ranges. Check lip sync after a change to `offsetSeconds`.
-- Use `tools comment` for a note. Set `renderToVideo` for a viewer hint. A viewport bubble stays on the screen. A content bubble follows the picture. Use a title template for a headline. Use captions for speech.
-- Use `tools mute` for a local drop in source volume. Listen for speech and click sounds at both edges. Preserve the links between takes and source mutes.
-- Use `tools design` for background motion and intro transitions. Use `tools quality` to compare the same result frame with and without detail enhancement. Check the export on the target host.
+| CLI guide | Use and checks |
+| --- | --- |
+| `tools filter` | Change the source picture. Separate `sourceStyles` intervals can inherit background and header. Use entry and exit transitions for gradual changes. Use the example anchor only on an uncut source at normal speed. |
+| `tools webcam` | Position an existing speaker beside the demo. Check crop, mirror direction, positions and hidden ranges. Check lip sync after changes to `offsetSeconds`. |
+| `tools comment` | Add a note. Set `renderToVideo: true` for a viewer hint. A viewport bubble stays in place. A content bubble follows the picture. Use a title template for headlines and captions for speech. |
+| `tools mute` | Lower local source volume. Listen for speech and clicks at both edges. Preserve links between takes and source mutes. |
+| `tools design` | Set background motion and intro transitions. |
+| `tools quality` | Compare the same result frame with and without detail enhancement. Check the export on the target host. |
+| `tools render` | Select a codec. Inspect the exported streams, speech and sync at a cut. |
+
+For delivery, save the project. To check a short job in one call, use `export.start` with `verify: true` and `waitMs: 30000`. If the job still runs, use `export.status` with its `jobId`. Check the file. Preserve narration, fades and timing after a codec refusal.
 
 ## Style tracks
 
-- Use `background.style` for the main video. Padding reduces the area for video. Measure padding and corner radius in pixels. Use similar brightness at both ends of a gradient. For `solid`, specify one color.
-- Use `watermark.style` for the output canvas. Choose a corner clear of subtitles. Check contrast on light and dark scenes. The `tiled` layout repeats the mark. The `image` mode requires a watermark image in the project. Use `none` to remove the mark.
-- Set `box` on a title, chapter, or title style. Specify the upper left corner and size as fractions of the frame. Try `{"x":0.1,"y":0.65,"width":0.8,"height":0.18}`. Shorten long titles before you reduce the font size.
-- Keep margins consistent. Avoid repeating a subtitle in a second label. Use specific `ids` to preserve other titles.
+- Use `background.style` for the main video. Padding reduces video space. Use pixels for padding and corner radius. Match brightness at both gradient ends. For `solid`, specify one color.
+- Use `watermark.style` on the canvas. Choose a corner clear of subtitles. Check contrast on light and dark scenes. The `tiled` layout repeats the mark. The `image` mode requires an existing project asset. Use `none` to remove the mark.
+- Set `box` on a title, chapter or title style in frame fractions from the top left. Try `{"x":0.1,"y":0.65,"width":0.8,"height":0.18}`. Shorten text before reducing font size. Keep margins consistent. Avoid repeating subtitles. Supply specific `ids` to preserve other titles.
 
 ```json
 [
@@ -362,18 +405,15 @@ Show the control, the action and the result. A cursor can explain the route to a
 
 ## Check sound and movement
 
-Check the first actual take before further generation. If the take exceeds the available time, revise the cue or its interval first. A volume of 1 preserves the level. With `muteSource`, the original track becomes silent during the take. Check that the original sound returns between takes.
+A volume of 1 preserves the level. With `muteSource`, check for silence on the original track during takes and its return between takes.
 
-Use `sfx` for short accents and `ambience` for continuous background sound. Adjust the clip for one loud cue. Adjust the role gain if all cues compete with speech. To diagnose a loud cue, listen to the voice and effects together in solo. Restore the previous modes and check the full mix.
+| Check | Action |
+| --- | --- |
+| Competing sounds | Use `sfx` for short accents and `ambience` for continuous sound. Adjust one loud clip or the role gain for all competing clips. Listen to voice and effects together in solo. Restore previous modes and check the full mix. |
+| Music under speech | Use `gainPoints` with `underVoice` on the music clip. Lower music before speech and restore it after the phrase. Keep it steady through breaths. Listen between lines. A long voice clip can include silence. Adjust individual points for an accent during a pause. |
+| Processing | Clip effects precede role effects and the final mix. Treat one problem on the clip. Use role processing when new clips must inherit it. A role limiter cannot prevent overload from overlapping clips. Noise reduction runs once on the source. Compare the same range with processing on and off. |
+| Tempo | Run `tracks beats MUSIC_ADDRESS` on a steady section. Confidence measures regularity. It cannot identify a phrase. Listen for half-time or double-time pulses. Check later sections when the arrangement changes. |
+| Accents | Mark a few downbeats or phrase changes with `beatMarkers` on the music clip. Time one reveal to an accent. Leave smaller beats alone. Allow time for speech, action and reading. Recheck alignment after trims or speed changes. |
+| Levels | Use `preview.range` with `levels: true`. Compare adjacent 250 ms windows across each cue. A high peak with low RMS can indicate an accent. A sudden RMS drop can indicate a gap. Listen before editing. A mono preview cannot exclude clipping in one stereo channel. |
 
-If music competes with speech, lower it just before the first word. Bring it back after the phrase. Use `gainPoints` with `underVoice` on the music clip. Listen across the gap between two lines. Keep the bed steady through breaths. Check the first and last words in the full mix. A single long voice clip can contain silence. Adjust individual points for a pause that needs a musical accent.
-
-Use clip processing for a single problem. Use role processing for a change that must also apply to new clips. Each clip passes through its own effects and then the role effects. This happens before the final mix. A role limiter cannot prevent overload from overlapping clips. Noise reduction runs once on the source. Compare the same short range with processing on and off.
-
-Use `tracks beats` on a steady section of the music. The confidence score measures regularity. It cannot identify a musical phrase. Listen for a half-time or double-time pulse before you accept the tempo. Check a later section if the arrangement changes. A beat grid is a timing reference. Leave room for the narration and the action on screen.
-
-Mark a few strong accents with `beatMarkers` on the music clip. Listen for a change of phrase or a clear downbeat. Let one reveal land on that beat. Keep enough time to read the result. Leave smaller beats alone. Recheck the alignment after a trim or a change of speed.
-
-Compare adjacent 250 ms windows across each sound cue. A high peak with a low RMS can indicate a brief accent. A sudden RMS drop can indicate a gap. Listen at that time before changing the edit. The mono preview cannot rule out clipping in an individual stereo channel.
-
-Inspect frames before, at, and after each join. Include the exact boundary and samples 0.15 seconds on each side. Check the middle of each move. Play the entire sequence to detect camera rebounds and speech gaps. If only still images are available, report that limitation. Still images cannot show motion or audio synchronization.
+Check the first and last words in the full mix. Inspect each join at the exact boundary and 0.15 seconds on each side. Check each move at its midpoint. Play the entire sequence for camera rebounds and speech gaps. If only stills are available, report that limitation. Still images cannot show motion or audio synchronization.

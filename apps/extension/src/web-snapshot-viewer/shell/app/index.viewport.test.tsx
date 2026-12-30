@@ -331,12 +331,29 @@ it('pans an enlarged snapshot with primary-button grab navigation', async () => 
 
   act(() => {
     surface?.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 500, clientY: 400 })
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'mouse',
+        buttons: 1,
+        button: 0,
+        clientX: 500,
+        clientY: 400,
+      })
     );
     surface?.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 350, clientY: 250 })
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'mouse',
+        buttons: 1,
+        clientX: 350,
+        clientY: 250,
+      })
     );
-    surface?.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    surface?.dispatchEvent(
+      new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'mouse' })
+    );
   });
 
   expect(surface?.scrollLeft).toBe(150);

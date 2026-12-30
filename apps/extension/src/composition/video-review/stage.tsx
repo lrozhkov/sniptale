@@ -1,8 +1,10 @@
+import { Hand, MousePointer2 } from 'lucide-react';
+import { translate } from '../../platform/i18n';
+import { PreviewGraphics } from './preview-graphics';
 import { evaluateCursorMotion } from '../../features/video/project/cursor-motion';
 import { visibleCursorPoint } from './cursor-visibility';
 import { SequenceWindowPlane } from './sequence-window';
 import {
-  ReviewSequenceOverlay,
   selectedSequenceGeometry,
   sequenceCursorPlane,
   sequenceClickPlanes,
@@ -437,6 +439,11 @@ export function ReviewStage(inputProps: ReviewStageProps) {
   const publication = useRef<HTMLDivElement>(null);
   const panEnabled = displayScale === 'original' && !props.drawing;
   const pan = useViewportPanGesture(host);
+  const [hand, setHand] = useState(false);
+  const handActive = hand && panEnabled && !!props.annotationEditing;
+  const panLabel = translate(
+    handActive ? 'gallery.videoReview.graphicSelect' : 'gallery.videoReview.graphicPan'
+  );
   const finishPan = pan.finish;
   useEffect(() => {
     if (!panEnabled) finishPan();
@@ -673,8 +680,23 @@ export function ReviewStage(inputProps: ReviewStageProps) {
       getFrame={getFrame}
     />
   );
+  const middlePan = useRef<{ id: number; x: number; y: number } | null>(null);
+  const endPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (middlePan.current?.id === event.pointerId) middlePan.current = null;
+    pan.end(event);
+  };
   const handleHostPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!panEnabled) return;
+    if (event.button === 1) {
+      event.preventDefault();
+      middlePan.current = {
+        id: event.pointerId,
+        x: event.clientX + event.currentTarget.scrollLeft,
+        y: event.clientY + event.currentTarget.scrollTop,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     if (event.target instanceof Element && event.target.closest(STAGE_PAN_INTERACTIVE_SELECTOR))
       return;
     pan.start(event);
@@ -691,20 +713,42 @@ export function ReviewStage(inputProps: ReviewStageProps) {
       }}
       onPointerDownCapture={beginInteraction}
       onPointerDown={handleHostPointerDown}
-      onPointerMove={panEnabled ? pan.move : undefined}
-      onPointerUp={panEnabled ? pan.end : undefined}
-      onPointerCancel={panEnabled ? pan.end : undefined}
-      onLostPointerCapture={panEnabled ? pan.end : undefined}
+      onPointerMove={
+        panEnabled
+          ? (event) => {
+              const current = middlePan.current;
+              if (current?.id === event.pointerId) {
+                event.currentTarget.scrollLeft = current.x - event.clientX;
+                event.currentTarget.scrollTop = current.y - event.clientY;
+              } else pan.move(event);
+            }
+          : undefined
+      }
+      onPointerUp={panEnabled ? endPan : undefined}
+      onPointerCancel={panEnabled ? endPan : undefined}
+      onLostPointerCapture={panEnabled ? endPan : undefined}
       className={[
         'relative min-h-36 flex-1 rounded-[var(--sniptale-radius-sm)]',
         displayScale === 'original' ? 'overflow-auto' : 'overflow-hidden',
         'bg-[var(--sniptale-color-surface-canvas)]',
       ].join(' ')}
     >
+      {panEnabled && props.annotationEditing && (
+        <button
+          type="button"
+          className="sticky top-2 left-2 z-40 rounded bg-[var(--sniptale-color-media-label)]
+            p-2 text-[var(--sniptale-color-media-ink)]"
+          aria-label={panLabel}
+          title={panLabel}
+          onClick={() => setHand(!hand)}
+        >
+          {handActive ? <MousePointer2 size={16} /> : <Hand size={16} />}
+        </button>
+      )}
       <ReviewHeaderFailure failed={!manual && header.failed} retry={header.retry} />
       <div
         data-ui="gallery.videoReview.stage"
-        className="absolute overflow-hidden bg-black"
+        className="absolute overflow-hidden bg-[var(--sniptale-color-media-base)]"
         style={{
           left: size.x,
           top: size.y,
@@ -712,7 +756,7 @@ export function ReviewStage(inputProps: ReviewStageProps) {
           height: size.height,
           cursor: props.drawing
             ? 'crosshair'
-            : panEnabled
+            : panEnabled && (!props.annotationEditing || pan.dragging)
               ? pan.dragging
                 ? 'grabbing'
                 : 'grab'
@@ -725,6 +769,7 @@ export function ReviewStage(inputProps: ReviewStageProps) {
         onPointerCancel={() => drawingHandlers.current?.onPointerCancel()}
       >
         <ReviewStageGeometryLayers
+          hand={handActive}
           props={props}
           source={geometrySource}
           viewport={viewport}
@@ -793,6 +838,7 @@ export function ReviewStage(inputProps: ReviewStageProps) {
 
 /** Only accepted geometry, hit targets and reporting subscribe at the publication cadence. */
 function ReviewStageGeometryLayers({
+  hand,
   props,
   source,
   viewport,
@@ -811,6 +857,7 @@ function ReviewStageGeometryLayers({
   beforeAnnotation,
   afterAnnotation,
 }: {
+  hand: boolean;
   props: ReviewStageProps;
   source: StageGeometrySource;
   viewport: { width: number; height: number };
@@ -1000,7 +1047,8 @@ function ReviewStageGeometryLayers({
       ) : null}
       {beforeAnnotation}
       {props.annotationEditing && annotationGeometry && (
-        <ReviewSequenceOverlay
+        <PreviewGraphics
+          activeHand={hand}
           binding={props.annotationEditing}
           geometry={annotationGeometry}
           size={size}

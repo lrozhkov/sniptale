@@ -1,9 +1,25 @@
 import { expect, it } from 'vitest';
 import {
   createReviewAnnotationTextClip,
+  reviewTextMotionCenter,
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
 } from './text-animation';
+
+it('rotates a title trajectory after the local entrance, loop and exit in physical pixels', () => {
+  const clip = createReviewAnnotationTextClip('title', 'Caption', 0, 4, 0);
+  clip.entrance = { ...clip.entrance, preset: 'slide', direction: 'left' };
+  clip.loop = { ...clip.loop, preset: 'float' };
+  clip.exit = { ...clip.exit, preset: 'bounce' };
+  const plane = { width: 1200, height: 500 };
+  for (const time of [0.1, 1, 3.9]) {
+    const { motion } = sampleReviewAnnotationText(clip, time)!;
+    const initial = reviewTextMotionCenter(clip, motion, plane);
+    const moved = reviewTextMotionCenter({ ...clip, motionRotation: Math.PI / 2 }, motion, plane);
+    expect(moved.x - 600).toBeCloseTo(250 - initial.y, 9);
+    expect(moved.y - 250).toBeCloseTo(initial.x - 600, 9);
+  }
+});
 
 it('keeps static text on the half-open result interval with the loop off', () => {
   const clip = createReviewAnnotationTextClip('title', 'Заголовок', 5, 8, 0);

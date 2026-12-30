@@ -1,3 +1,11 @@
+import {
+  DEFAULT_INTERACTION_PREFERENCES,
+  INTERACTION_EDITORS,
+  parseInteractionPatch,
+  parseInteractionPreferences,
+  type InteractionPatch,
+  type InteractionPreferences,
+} from '../../../contracts/settings/interaction';
 import { normalizePageLaunchPreferences, type PageCorner } from '../../../contracts/page-launch';
 import { normalizeConfigurableCaptureAction } from '../../../features/quick-actions-presets/policy';
 import {
@@ -25,6 +33,7 @@ import {
   parseFullPageQualityPolicy,
 } from '../../../contracts/full-page-capture';
 import { browserStorage } from '../infrastructure/browser-storage';
+import { isPlainRecord } from '../infrastructure/guards/primitives';
 import { assertVoiceModelSelections } from '../ai-settings/selection-authority';
 import {
   runWithPersistenceMutationPermit,
@@ -100,6 +109,7 @@ const DEFAULT_VOICE_INPUT_SETTINGS: VoiceInputPreferences = {
 };
 
 export const DEFAULT_SETTINGS: NormalizedSettings = {
+  interaction: DEFAULT_INTERACTION_PREFERENCES,
   captureAction: 'download_default',
   contentToolbar: DEFAULT_CONTENT_TOOLBAR_SETTINGS,
   contextMenu: DEFAULT_CONTEXT_MENU_SETTINGS,
@@ -177,6 +187,7 @@ function cloneExportResourceLimits(settings: ExportResourceLimits): ExportResour
 export function createDefaultSettings(): NormalizedSettings {
   return {
     ...DEFAULT_SETTINGS,
+    interaction: { ...DEFAULT_INTERACTION_PREFERENCES },
     fullPageImage: { imageFormat: 'png', imageQuality: 100 },
     contentToolbar: cloneContentToolbarSettings(DEFAULT_CONTENT_TOOLBAR_SETTINGS),
     contextMenu: cloneContextMenuSettings(DEFAULT_CONTEXT_MENU_SETTINGS),
@@ -206,6 +217,9 @@ function resolveCaptureAction(value: unknown): CaptureActionType {
  * against the latest persisted payload.
  */
 async function writeSettings(settings: Settings, permit: PersistenceMutationPermit): Promise<void> {
+  if (settings.interaction !== undefined && !parseInteractionPreferences(settings.interaction)) {
+    throw new Error('Interaction preferences are invalid');
+  }
   if (
     settings.contextMenu.layout !== undefined &&
     !parseContextMenuLayout(settings.contextMenu.layout)
@@ -298,6 +312,8 @@ function normalizeLoadedSettings(parsedValue: Partial<Settings>): NormalizedSett
   return {
     ...defaultSettings,
     ...parsedValue,
+    interaction:
+      parseInteractionPreferences(parsedValue.interaction) ?? defaultSettings.interaction,
     captureAction,
     fullPageImage: parsedValue.fullPageImage ?? {
       imageFormat: parsedValue.imageFormat ?? defaultSettings.imageFormat,
@@ -456,6 +472,28 @@ export function subscribeToSettingsChanges(
   });
 }
 
+/** Connected windows publish the current settings without the previous value. */
+export function subscribeToInteractionPreferencesChanges(
+  listener: (preferences: InteractionPreferences) => void
+): () => void {
+  if (!browserStorage.canObserveChanges()) return () => undefined;
+  let last: string | undefined;
+  const read = (value: unknown) => {
+    const field = isPlainRecord(value) ? value['interaction'] : undefined;
+    return parseInteractionPreferences(field) ?? { ...DEFAULT_INTERACTION_PREFERENCES };
+  };
+  return browserStorage.subscribeToChanges((changes, area) => {
+    const change = changes[STORAGE_KEY];
+    if (area !== 'sync' || !change) return;
+    const previous = Object.hasOwn(change, 'oldValue')
+      ? JSON.stringify(read(change.oldValue))
+      : last;
+    const next = read(change.newValue);
+    last = JSON.stringify(next);
+    if (previous !== last) listener(next);
+  });
+}
+
 /** Observe canonical voice preferences, including reset and removal of the settings key. */
 export function subscribeToVoiceInputPreferencesChanges(
   listener: (preferences: VoiceInputPreferences) => void
@@ -506,11 +544,32 @@ function mergePageControlOverrides(
   return merged;
 }
 
+function mergeInteractionPreferences(
+  current: InteractionPreferences,
+  change: InteractionPatch | undefined
+): InteractionPreferences {
+  if (change === undefined) return current;
+  const patch = parseInteractionPatch(change);
+  if (!patch) throw new Error('Interaction preferences patch is invalid');
+  const next = {
+    ...current,
+    hand: patch.hand ?? current.hand,
+    details: patch.details ?? current.details,
+    keys: patch.keys ?? current.keys,
+  };
+  for (const editor of INTERACTION_EDITORS) {
+    const hints = patch[editor];
+    if (hints === null) delete next[editor];
+    else if (hints) next[editor] = { ...current[editor], ...hints };
+  }
+  return next;
+}
+
 function applySettingsPatch(
   currentSettings: NormalizedSettings,
   settingsPatch: SettingsPatch
 ): NormalizedSettings {
-  const { pageLaunch: pageLaunchPatch, ...otherPatch } = settingsPatch;
+  const { interaction, pageLaunch: pageLaunchPatch, ...otherPatch } = settingsPatch;
   const pageControlOverrides = mergePageControlOverrides(
     currentSettings.contentToolbar?.pageControlOverrides,
     settingsPatch.contentToolbar?.pageControlOverrides
@@ -518,6 +577,7 @@ function applySettingsPatch(
   return normalizeLoadedSettings({
     ...currentSettings,
     ...otherPatch,
+    interaction: mergeInteractionPreferences(currentSettings.interaction, interaction),
     ...(currentSettings.pageLaunch || pageLaunchPatch
       ? {
           pageLaunch: normalizePageLaunchPreferences({

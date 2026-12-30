@@ -1,5 +1,6 @@
 import { Check, Copy } from 'lucide-react';
 import { normalizeColor } from '@sniptale/foundation/color';
+import { isOpaqueHexInput } from '@sniptale/ui/color-selector/types';
 import { writeBrowserClipboardText } from '@sniptale/platform/browser/clipboard';
 import {
   createContext,
@@ -35,6 +36,9 @@ export function HexValue({
   disabled,
   errorTarget,
   nativePointerEditing,
+  localOnly,
+  initialLocalInput,
+  onLocalInputChange,
   onCommit,
 }: {
   value: string;
@@ -44,10 +48,19 @@ export function HexValue({
   disabled: boolean;
   errorTarget: RefObject<HTMLDivElement | null>;
   nativePointerEditing?: boolean | undefined;
+  localOnly?: boolean;
+  initialLocalInput?: string | undefined;
+  onLocalInputChange?: ((text: string | null) => void) | undefined;
   onCommit: (value: NonNullable<ReturnType<typeof parseColorValue>>) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState(false);
+  const initialText = localOnly && !disabled ? initialLocalInput : undefined;
+  const [draft, setDraft] = useState<string | null>(initialText ?? null);
+  const [error, setError] = useState(initialText !== undefined && !isOpaqueHexInput(initialText));
+  const edit = (text: string) => {
+    setDraft(text);
+    setError(localOnly === true && !isOpaqueHexInput(text));
+    if (localOnly) onLocalInputChange?.(text);
+  };
   const errorId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -79,11 +92,13 @@ export function HexValue({
     restore.current = restoreFocus;
     setDraft(null);
     setError(false);
+    if (localOnly) onLocalInputChange?.(null);
   };
 
   const accept = (restoreFocus: boolean) => {
     if (draft === null || finished.current) return;
-    const parsed = parseColorValue(draft, transparentLabel);
+    const parsed =
+      localOnly && !isOpaqueHexInput(draft) ? null : parseColorValue(draft, transparentLabel);
     if (!parsed) {
       setError(true);
       return;
@@ -139,20 +154,20 @@ export function HexValue({
           spellCheck={false}
           style={{ fontFamily: 'inherit' }}
           autoComplete="off"
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setError(false);
-          }}
+          onChange={(event) => edit(event.target.value)}
           onBlur={(event) => {
             event.currentTarget.setSelectionRange(0, 0);
             accept(false);
           }}
           onPaste={(event) => {
             if (!editing) return;
-            const parsed = parseColorValue(
-              event.clipboardData.getData('text/plain'),
-              transparentLabel
-            );
+            const text = event.clipboardData.getData('text/plain');
+            if (localOnly && !isOpaqueHexInput(text)) {
+              event.preventDefault();
+              edit(text);
+              return;
+            }
+            const parsed = parseColorValue(text, transparentLabel);
             if (!parsed) return;
             event.preventDefault();
             close(true);

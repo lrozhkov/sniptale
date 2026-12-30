@@ -4,6 +4,7 @@ import {
   NATIVE_MESSAGE_TARGET_MAX_JSON_UTF8_BYTES,
 } from '@sniptale/runtime-contracts/native-app/constants';
 import { isNativeTrayActionKind } from './parser-control';
+import { isHelloEnvelope } from './parser-platform';
 import {
   fail,
   isAsciiId,
@@ -44,6 +45,8 @@ export function parseNativeAppInboundMessage(
     typeof input['protocolVersion'] === 'number' &&
     input['protocolVersion'] !== NATIVE_APP_PROTOCOL_VERSION
   ) {
+    if (input['type'] === 'app.hello' && !isHelloEnvelope(input))
+      return fail('malformed-message', 'Invalid native app hello');
     return fail('unsupported-version', 'Unsupported native app protocol version');
   }
   return validateMessageByType(input);

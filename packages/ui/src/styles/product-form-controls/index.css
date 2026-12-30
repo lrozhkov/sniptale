@@ -136,7 +136,7 @@
   background: transparent;
   box-shadow: none;
   transform: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 :is(.sniptale-product-toggle, .sniptale-glass-switch):not([data-state-label])::before {

@@ -55,17 +55,25 @@ function installQuickPreviewPerformanceProbe({
     if (fullscreenToggle) return fullscreenToggle.getAttribute('aria-label') === labels.pause;
     return toggle ? toggle.dataset['playing'] === 'true' : !video.paused;
   };
+  // The playing toolbar rolls strips of ten glyphs. Its timer label is the actual timecode.
+  const timer = fullscreenTransport ? null : toolbar?.querySelector('[role="timer"]');
   const readout = fullscreenTransport
     ? fullscreenTransport.querySelector('[data-ui="gallery.preview.player.time"]')
-    : toolbar?.querySelector('.review-playback-clock-value');
+    : (timer ?? toolbar?.querySelector('.review-playback-clock-value'));
   const displayTime = () => {
-    const text = readout?.textContent;
+    if (!readout?.isConnected) return null;
+    const text = timer ? timer.getAttribute('aria-label') : readout.textContent;
     const timecode = text?.match(/^(\d+):(\d{2}\.\d+)\s*\//);
     if (timecode) return Number(timecode[1]) * 60 + Number(timecode[2]);
     const seconds = text?.match(/^(\d{1,2}\.\d)\s*\//);
     return seconds ? Number(seconds[1]) : null;
   };
-  const playbackTime = () => displayTime() ?? video.currentTime;
+  const playbackTime = () => {
+    if (!readout) return video.currentTime;
+    const value = displayTime();
+    if (value === null) throw new Error('Unreadable preview playback clock');
+    return value;
+  };
   if (!playing()) throw new Error('Performance sample requires a playing editor transport');
   const limit = 10_000;
   const frames: Array<{ now: number; mediaTime: number; presented: number; processing: number }> =
@@ -165,9 +173,6 @@ function installQuickPreviewPerformanceProbe({
       });
     else overflow = true;
   };
-  const stopPublications = publicationHost
-    ? window.sniptaleTestWatchGalleryPublications!(publicationHost, recordPublication)
-    : undefined;
 
   const surfaces = () =>
     [...document.querySelectorAll('canvas')].map((canvas) => ({
@@ -184,6 +189,9 @@ function installQuickPreviewPerformanceProbe({
     quality: video.getVideoPlaybackQuality(),
     surfaces: surfaces(),
   };
+  const stopPublications = publicationHost
+    ? window.sniptaleTestWatchGalleryPublications!(publicationHost, recordPublication)
+    : undefined;
   const displayClock: { elapsedMs: number; time: number }[] = [];
   const sampleClock = () => {
     const time = displayTime();
@@ -193,7 +201,8 @@ function installQuickPreviewPerformanceProbe({
     else overflow = true;
   };
   const clockObserver = new MutationObserver(sampleClock);
-  if (readout)
+  if (timer) clockObserver.observe(timer, { attributeFilter: ['aria-label'] });
+  else if (readout)
     clockObserver.observe(readout, { characterData: true, childList: true, subtree: true });
   let overflow = false;
   sampleClock();

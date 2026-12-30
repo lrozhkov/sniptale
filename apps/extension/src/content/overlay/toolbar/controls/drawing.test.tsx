@@ -633,7 +633,7 @@ it('switches the persistent quick panel to marker colors, sizes, and opacity ico
   const surface = panel?.closest<HTMLElement>('.sniptale-popover-menu');
   expect(surface?.style.left).toBe('calc(100% + 10px)');
   expect(surface?.style.top).toBe('8px');
-  expect(surface?.style.maxHeight).toBe('calc(100vh - 16px)');
+  expect(surface?.style.maxHeight).toBe('calc(-16px + 100vh)');
   expect(surface?.style.overflowY).toBe('auto');
   expect(surface?.style.zIndex).toBe('2147483646');
   expect(panel?.classList).toContain('flex-col');
@@ -753,7 +753,7 @@ it('keeps Drawing options inside right and bottom viewport edges under page zoom
     ?.closest<HTMLElement>('.sniptale-popover-menu');
   expect(verticalSurface?.style.right).toBe('calc(100% + 10px)');
   expect(verticalSurface?.style.left).toBe('auto');
-  expect(verticalSurface?.style.maxWidth).toBe('calc(100vw - 16px)');
+  expect(verticalSurface?.style.maxWidth).toBe('calc(-16px + 100vw)');
   expect(verticalSurface?.style.overflowX).toBe('auto');
 
   act(() =>

@@ -23,6 +23,7 @@ import type { QuickEditCameraTransform } from '../../features/video/review/advan
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
+import { prepareReviewTitleFonts } from '../../workflows/video-review/render-fonts';
 import type {
   PreviewCadenceExperimentSkipReason,
   PreviewGpuAdmissionMode,
@@ -46,10 +47,14 @@ import {
   isRecordedCameraPathRefresh,
   sameReviewPreviewSceneKey,
 } from '../../workflows/video-review/preview-scene';
-import { resolveReviewPreviewSceneAtTime } from '../../workflows/video-review/preview-source-style';
+import {
+  hasReviewPreviewSourceFilters,
+  resolveReviewPreviewSceneAtTime,
+} from '../../workflows/video-review/preview-source-style';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
   canPrepareReviewFrameJoin,
+  canPresentReviewPlaybackGroup,
   canPrepareReviewPreviewConfigurationTransition,
   planReviewPreviewConfiguration,
   planReviewFixedRangeUse,
@@ -87,6 +92,7 @@ import {
 } from '../../workflows/video/preview-html-source';
 import {
   buildReviewTimeMap,
+  hasVisibleSpeedRamp,
   reviewSegmentAtResult,
   reviewSegmentSourceTime,
 } from '../../features/video/review/timeline';
@@ -190,6 +196,8 @@ function previewVideoMediaTime(
   segment: ReturnType<typeof buildReviewTimeMap>[number],
   sourceTime: number
 ) {
+  // Ramp samples are snapped by the provider to the same container grid as export.
+  if (segment.ramp) return sourceTime;
   return sourceTime + SOURCE_TIMESTAMP_TOLERANCE < segment.sourceEnd
     ? sourceTime + SOURCE_TIMESTAMP_TOLERANCE
     : sourceTime;
@@ -198,6 +206,7 @@ type CameraSource = ReturnType<typeof createReviewWebcamPreviewSource>;
 type PreparedRangeOwner = {
   file: ReviewOriginal;
   revision: number;
+  mapRevision: number | undefined;
   description: Description;
   controller: AbortController;
   start: number;
@@ -256,7 +265,7 @@ type RequestCaptureReceipt = {
 /** Observe a physical source read without adding to the unobserved promise chain. */
 function observeSourceRead<T>(
   observer: PreviewPerformanceObserver | undefined,
-  phase: 'sourceReadWait' | 'sourceAcquire',
+  phase: 'sourceReadWait' | 'sourceAcquire' | 'sequenceDecode' | 'sequenceDraw' | 'sequenceFilter',
   signal: AbortSignal,
   read: () => Promise<T>
 ): Promise<T> {
@@ -493,7 +502,13 @@ class ManualPresentationSession {
       this.rollout.readyImages && !this.directWebGpuPresentation ? 'image' : 'surface'
     );
     const readAsset = latest().input.readAsset;
-    this.drawing = latest().input.montage ? createSequenceDrawing({ readAsset }) : undefined;
+    this.drawing = latest().input.montage
+      ? createSequenceDrawing({
+          readAsset,
+          preview: 'player',
+          useGpu: () => this.rendererPreference === 'gpu' && !this.contextLost,
+        })
+      : undefined;
     this.rendererPreference = this.latest().input.preferences.renderer ?? 'gpu';
     this.renderer = this.createRenderer();
     this.scheduler = createReviewPreviewPresentation({
@@ -738,6 +753,8 @@ class ManualPresentationSession {
       mapRevision,
     });
   }
+
+  private preparedLayerFonts?: Description['montage'];
 
   private cameraAllowsDecodedSurface(scene = this.current?.scene) {
     if (!scene?.webcam?.enabled && !this.latest().input.scene?.webcam?.enabled) return true;
@@ -2151,12 +2168,15 @@ class ManualPresentationSession {
       this.rendererPreference = rendererPreference;
       this.installRenderer();
     }
-    if (this.cameraDescription !== request.scene) {
+    const cameraOwner = request.scene.graphicsBase ?? request.scene;
+    const firstGestureSample =
+      !!request.scene.graphicsBase && this.cameraDescription !== cameraOwner;
+    if (this.cameraDescription !== cameraOwner) {
       prepareReviewCameraPlans(request.scene.scene.zoomRegions, {
         ...request.scene.scene,
         output: request.scene.dimensions.backing,
       });
-      this.cameraDescription = request.scene;
+      this.cameraDescription = cameraOwner;
     }
     this.current = request.scene;
     // This session emits decimal generation values; capture keeps the admitted job's sequence.
@@ -2182,6 +2202,11 @@ class ManualPresentationSession {
       visualStart && !visualStart.signal.aborted ? visualStart.reportPlayStartStage : undefined;
     if (request.scene.montage && !this.canDecodeSource())
       throw new Error('Sequence decoder unavailable.');
+    if (
+      typeof VideoFrame === 'undefined' &&
+      hasVisibleSpeedRamp(this.latest().input.cut?.edits ?? [])
+    )
+      throw new Error('Preview source frame is unavailable.');
     if (this.canDecodeSource() && !this.sourceReady) {
       const sourceStartedAt = reportPlayStart ? performance.now() : 0;
       reportPlayStart?.('visual-source-start');
@@ -2213,6 +2238,13 @@ class ManualPresentationSession {
         throw new PendingPresentation();
     }
     const current = request.scene;
+    const fontSource = current.graphicsBase?.montage ?? current.montage;
+    if (fontSource !== this.preparedLayerFonts) {
+      const titles = current.montage?.layerContext?.content?.annotationEffects?.textClips;
+      if (titles?.length) await prepareReviewTitleFonts(titles, signal);
+      signal.throwIfAborted();
+      this.preparedLayerFonts = fontSource;
+    }
     const moved = request.scene.annotationMove;
     let retained =
       moved &&
@@ -2222,7 +2254,12 @@ class ManualPresentationSession {
         current.dimensions,
         signal
       );
-    if (moved && !retained && this.rendererPreference === 'gpu') {
+    if (
+      moved &&
+      !retained &&
+      this.rendererPreference === 'gpu' &&
+      (!current.graphicsBase || firstGestureSample)
+    ) {
       const baseline = await this.renderer.prepare(moved.baseline, current.dimensions, signal);
       baseline.release();
       retained = this.renderer.prepareAnnotationMove(
@@ -2231,6 +2268,24 @@ class ManualPresentationSession {
         current.dimensions,
         signal
       );
+    }
+    if (
+      !moved &&
+      current.graphicsBase &&
+      current.montage === current.graphicsBase.montage &&
+      current.scene.annotationEffects &&
+      this.renderer.prepareGraphicsMove
+    ) {
+      const base = this.rendererScene(current.graphicsBase.scene);
+      const scene = this.rendererScene(current.scene);
+      retained = this.renderer.prepareGraphicsMove(base, scene, current.dimensions, signal);
+      // A refused pose (mask, blend, changed layer) must not prepare two complete scenes per sample.
+      if (!retained && firstGestureSample) {
+        const original = await this.renderer.prepare(base, current.dimensions, signal);
+        original.release();
+        signal.throwIfAborted();
+        retained = this.renderer.prepareGraphicsMove(base, scene, current.dimensions, signal);
+      }
     }
     const rendererStartedAt = reportPlayStart ? performance.now() : 0;
     const prepared =
@@ -3328,7 +3383,10 @@ class ManualPresentationSession {
   }
 
   private canDecodeSource() {
-    return typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+    if (typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined') return true;
+    // A separate HTML source can seek a single file to the requested media time.
+    const input = this.latest().input;
+    return !input.montage && hasVisibleSpeedRamp(input.cut?.edits ?? []);
   }
 
   private resetSource() {
@@ -3391,7 +3449,11 @@ class ManualPresentationSession {
           lease = await provider.acquire(demands, signal, { discontinuity: true });
           if (!lease) throw new Error('Missing sequence frame.');
         }
-      } else if (!this.sourceUnsupported)
+      } else if (
+        !this.sourceUnsupported &&
+        typeof VideoDecoder !== 'undefined' &&
+        typeof VideoFrame !== 'undefined'
+      )
         lease = await provider.acquire([demand], signal, { discontinuity: true });
       signal.throwIfAborted();
       if (this.disposed || this.sourceProvider !== provider) throw new PendingPresentation();
@@ -3409,13 +3471,15 @@ class ManualPresentationSession {
     }
   }
 
-  private pausedSourceGrid(
+  private sourceGrid(
     resultTime: number,
-    sourceTime: number
+    sourceTime: number,
+    sampled: Position | undefined
   ): PreviewSourceDemand['sourceTimeGrid'] {
     const input = this.latest().input;
-    if (input.playing || !input.cut || !this.rollout.preparedScene) return;
-    const position = input.readPosition?.();
+    if (!input.cut || input.montage) return;
+    const paused = !input.playing && !this.priming;
+    const position = paused ? input.readPosition?.() : sampled;
     if (
       position?.resultTime !== resultTime ||
       position.source?.kind !== 'video' ||
@@ -3424,9 +3488,17 @@ class ManualPresentationSession {
       return;
     const map = input.cut.readTimeMap?.();
     if (map && map.mapRevision !== position.mapRevision) return;
+    const preparedPause = paused && this.rollout.preparedScene;
+    if (!preparedPause && !map && !hasVisibleSpeedRamp(input.cut.edits)) return;
     const segments = map?.segments ?? buildReviewTimeMap(input.cut.duration, input.cut.edits);
     const segment = reviewSegmentAtResult(segments, resultTime);
-    if (!segment || sourceTime < segment.sourceStart || sourceTime >= segment.sourceEnd) return;
+    if (
+      !segment ||
+      (!preparedPause && !segment.ramp) ||
+      sourceTime < segment.sourceStart ||
+      sourceTime >= segment.sourceEnd
+    )
+      return;
     return { start: segment.sourceStart, end: segment.sourceEnd };
   }
 
@@ -3485,6 +3557,12 @@ class ManualPresentationSession {
         await observeSourceRead(observer, 'sourceReadWait', signal, () => predecessor);
       signal.throwIfAborted();
       const usingCompatibilitySource = this.sourceUnsupported;
+      const pausedMove =
+        !!args.description.graphicsBase &&
+        !args.transition &&
+        !this.playing &&
+        !this.priming &&
+        !usingCompatibilitySource;
       const freezeCandidate =
         !usingCompatibilitySource &&
         !args.transition &&
@@ -3504,25 +3582,40 @@ class ManualPresentationSession {
               provider,
               args.time,
               signal,
-              { discontinuity },
+              pausedMove ? { discontinuity, sampleIdentity: true } : { discontinuity },
               this.effectivePreparationFps(),
               this.playing && this.latest().input.playing
                 ? args.description.dimensions.backing
-                : undefined
+                : undefined,
+              observer
+                ? {
+                    measure: (phase, read) => observeSourceRead(observer, phase, signal, read),
+                    filter(route, raster) {
+                      try {
+                        observer.recordSequenceFilter?.(route, raster.width, raster.height);
+                      } catch {
+                        // Diagnostics cannot affect ownership of an acquired picture.
+                      }
+                    },
+                  }
+                : undefined,
+              !canPresentReviewPlaybackGroup(args.description.scene, !!args.transition) ||
+                hasReviewPreviewSourceFilters(args.description.scene)
             );
+          const sourceTimeGrid = this.sourceGrid(args.time, sourceTime, sampled);
+          const demand = sourceTimeGrid
+            ? { ...this.sourceDemand(sourceTime), sourceTimeGrid }
+            : this.sourceDemand(sourceTime);
           if (usingCompatibilitySource) {
             if (!html) throw new PendingPresentation();
-            return html.acquire([this.sourceDemand(sourceTime)], signal);
+            return html.acquire([demand], signal);
           }
-          const sourceTimeGrid = this.pausedSourceGrid(args.time, sourceTime);
           return provider.acquire(
-            [
-              sourceTimeGrid
-                ? { ...this.sourceDemand(sourceTime), sourceTimeGrid }
-                : this.sourceDemand(sourceTime),
-            ],
+            [demand],
             signal,
-            freezeCandidate ? { discontinuity, sampleIdentity: true } : { discontinuity }
+            freezeCandidate || pausedMove
+              ? { discontinuity, sampleIdentity: true }
+              : { discontinuity }
           );
         }
       );
@@ -3551,6 +3644,12 @@ class ManualPresentationSession {
         ...args,
         binding,
         ...(freezeSampleIdentity ? { freezeSampleIdentity } : {}),
+        ...(pausedMove &&
+        'sampleIdentity' in binding &&
+        typeof binding.sampleIdentity === 'object' &&
+        binding.sampleIdentity
+          ? { pausedSampleIdentity: binding.sampleIdentity }
+          : {}),
         releaseSource: () => ownedSource.release(),
         captureCamera: () => undefined,
       });
@@ -3627,6 +3726,7 @@ class ManualPresentationSession {
       previous.seekRevision === input.seekRevision &&
       previous.mapRevision === mapRevision &&
       previous.plans === cut.plans &&
+      before.montage?.sequence === description.montage?.sequence &&
       before.dimensions.canonical.width === description.dimensions.canonical.width &&
       before.dimensions.canonical.height === description.dimensions.canonical.height
     )
@@ -3639,7 +3739,11 @@ class ManualPresentationSession {
       mapRevision,
       plans: cut.plans,
       modelSamples: planReviewCutAnnotationSamples(cut.plans),
-      resources: planReviewSceneResourceUses(description.scene, cut.plans),
+      resources: planReviewSceneResourceUses(
+        description.scene,
+        cut.plans,
+        description.montage?.sequence
+      ),
       controller: new AbortController(),
     };
     this.scenePreparation = scope;
@@ -3872,6 +3976,8 @@ class ManualPresentationSession {
       input.preferences.rasterPreset === 'current' ||
       binding?.file !== owner.file ||
       binding.renderedRange?.revision !== owner.revision ||
+      // Local edits can change the curve without changing the saved revision.
+      binding.readTimeMap?.()?.mapRevision !== owner.mapRevision ||
       (description.fps ?? 30) !== (previous.fps ?? 30) ||
       canonical.width !== previous.dimensions.canonical.width ||
       canonical.height !== previous.dimensions.canonical.height ||
@@ -4036,6 +4142,7 @@ class ManualPresentationSession {
     const owner: PreparedRangeOwner = {
       file: binding.file,
       revision: source.revision,
+      mapRevision: binding.readTimeMap?.()?.mapRevision,
       description,
       controller: new AbortController(),
       start,
@@ -4892,8 +4999,11 @@ class ManualPresentationSession {
       playing: input.playing || this.priming,
       priming: this.priming,
       interacting,
+      // A paused graphic follows the display clock, independent of the playback FPS cap.
       frameRate:
-        input.preferences.frameRate === 'current' ? null : Number(input.preferences.frameRate),
+        description.graphicsBase || input.preferences.frameRate === 'current'
+          ? null
+          : Number(input.preferences.frameRate),
       detailedPaused: input.preferences.pausedQuality === 'detailed',
       pausedTime: input.pausedResultTime,
     });
@@ -5020,8 +5130,19 @@ class ManualPresentationSession {
     } else if (!this.cameraSource) {
       this.connectCamera();
     }
+    // The first draft may start on the exact paused picture already on screen.
+    // Keep it ready until the first new pose is published, even if another sample is queued.
+    const pausedGraphicBaseline =
+      active &&
+      interacting &&
+      !deferFrames &&
+      !previousPlaying &&
+      !previousPriming &&
+      !this.playing &&
+      !!description.graphicsBase &&
+      this.frontDescription?.scene === description.graphicsBase.scene;
     const compatibleCoalescedFront =
-      coalescing &&
+      (pausedGraphicBaseline || coalescing) &&
       !!this.front &&
       !!this.frontDescription &&
       !this.waiting &&
@@ -5030,7 +5151,8 @@ class ManualPresentationSession {
       !input.assetsPending &&
       this.frontDescription.dimensions.backing.width === description.dimensions.backing.width &&
       this.frontDescription.dimensions.backing.height === description.dimensions.backing.height &&
-      canCoalescePresentationInteraction(this.frontDescription, description);
+      (pausedGraphicBaseline ||
+        canCoalescePresentationInteraction(this.frontDescription, description));
     const recordingDiagnostics =
       !this.disposed && this.performanceDiagnostics?.readStatus() === 'recording';
     if (

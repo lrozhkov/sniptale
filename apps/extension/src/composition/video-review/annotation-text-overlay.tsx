@@ -6,7 +6,9 @@ import {
   type BoxGrip,
 } from './preview-selection';
 import { rotateTitle, textPose } from './preview-transform';
+import { graphicContours } from './graphic-transform';
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -18,12 +20,10 @@ import {
 import { translate } from '../../platform/i18n';
 import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
-import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
+import { sampleReviewAnnotationText } from '../../features/video/review/annotation-effects/text-animation';
 import type { ReviewAnnotationEffectTransform } from '../../features/video/review/annotation-effects/types';
-import {
-  prepareReviewAnnotationTextFonts,
-  reviewAnnotationTextFont,
-} from '../../features/video/composition/draw/annotation-text-fonts';
+import { reviewAnnotationTextFont } from '../../features/video/composition/draw/annotation-text-fonts';
+import { prepareReviewTitleFonts } from '../../workflows/video-review/render-fonts';
 import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
@@ -38,18 +38,19 @@ import {
   reviewAnnotationSplitScreenTransform,
   reviewAnnotationTextAttachment,
   reviewTitlePlacement,
-  reviewAnnotationTextSelectionCorners,
+  reviewTextBodyBounds,
   unprojectReviewAnnotationSplitPoint,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
-import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
+import type { ReviewAnnotationControls } from './annotation-effects-editor';
 import { deferReviewGesture } from './note-transitions';
+import { listenForOverlayDragKeys } from './timeline-drag';
 
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 type Drag = {
   node: SVGGeometryElement;
-  grip?: { kind: BoxGrip; corners: Point[]; fontSize: number };
+  grip?: { kind: BoxGrip; corners: Point[]; fontSize: number; offset: Point };
   modifiers?: { ctrlKey: boolean; shiftKey: boolean };
   pointerId: number;
   start: Point;
@@ -84,8 +85,12 @@ export function ReviewAnnotationTextOverlay({
   geometry,
   size,
   splitScreen,
+  bodyId,
+  controlsOnly,
 }: {
-  binding: ReviewAnnotationEditing;
+  bodyId?: string;
+  controlsOnly?: boolean;
+  binding: ReviewAnnotationControls;
   geometry: ReviewAnnotationGeometry;
   size: Size;
   splitScreen?: CameraScreenPanel | null | undefined;
@@ -97,7 +102,7 @@ export function ReviewAnnotationTextOverlay({
   const editorRef = useRef(binding.editor);
   editorRef.current = binding.editor;
   const authored = binding.editor.previewLane?.textClips?.find(
-    (item) => item.id === binding.selectedId
+    (item) => item.id === (bodyId ?? binding.selectedId)
   );
   const clip =
     authored &&
@@ -116,7 +121,7 @@ export function ReviewAnnotationTextOverlay({
   useEffect(() => {
     if (!enabled || !text.trim() || appearance.family === 'legacy') return;
     const controller = new AbortController();
-    void prepareReviewAnnotationTextFonts([{ enabled, text, appearance }], controller.signal).then(
+    void prepareReviewTitleFonts([{ enabled, text, appearance }], controller.signal).then(
       () => {
         if (!controller.signal.aborted && reviewAnnotationTextFont(appearance, 1) !== measuredFont)
           setFontVersion((version) => version + 1);
@@ -126,38 +131,31 @@ export function ReviewAnnotationTextOverlay({
     return () => controller.abort();
   }, [appearance, enabled, measuredFont, text]);
   const clipId = clip?.id;
+  const previewLatest = useRef<(current: Drag) => void>(() => undefined);
+  const cancel = useCallback(() => {
+    const current = drag.current;
+    if (!current) return;
+    drag.current = null;
+    setActive(null);
+    current.admission?.cancel();
+    if (current.ready) editorRef.current.cancelGesture();
+    if (current.node.hasPointerCapture(current.pointerId))
+      current.node.releasePointerCapture(current.pointerId);
+  }, []);
   useEffect(() => {
     if (!clipId) return;
-    const cancel = () => {
-      const current = drag.current;
-      if (!current) return;
-      drag.current = null;
-      setActive(null);
-      current.admission?.cancel();
-      if (current.ready) editorRef.current.cancelGesture();
-      if (current.node.hasPointerCapture(current.pointerId))
-        current.node.releasePointerCapture(current.pointerId);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !drag.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-    };
-    window.addEventListener('keydown', escape, true);
-    window.addEventListener('blur', cancel);
-    return () => {
-      window.removeEventListener('keydown', escape, true);
-      window.removeEventListener('blur', cancel);
-      cancel();
-    };
-  }, [clipId]);
+    return listenForOverlayDragKeys(drag, cancel, (current, event) => {
+      if (current.grip?.kind !== 'rotate') return;
+      current.modifiers = { ctrlKey: event.ctrlKey || event.metaKey, shiftKey: event.shiftKey };
+      previewLatest.current(current);
+    });
+  }, [clipId, cancel]);
   const { window: windowClip, crop: cropClip } = useMemo(
     () => reviewAnnotationClipPolygons(geometry),
     [geometry]
   );
-  if (!clip?.enabled || !resolveReviewAnnotationTextTime(clip, binding.time, binding.segments))
-    return null;
+  const sample = clip && sampleReviewAnnotationText(clip, binding.time, binding.segments);
+  if (!clip || !sample) return null;
   const locked = clip.graphicTrack === null && !!binding.editor.lane?.canvasGraphics?.locked;
   const placement = clip.parent ? { parent: clip.parent, fontSize: clip.fontSize } : {};
   const attachment = reviewAnnotationTextAttachment(clip);
@@ -165,26 +163,35 @@ export function ReviewAnnotationTextOverlay({
   const splitTransform = reviewAnnotationSplitScreenTransform(viewport, splitScreen);
   const textPlane = geometry[attachment];
   const { transform } = clip;
-  const centerX = (transform.x + transform.width / 2) * textPlane.width;
-  const centerY = (transform.y + transform.height / 2) * textPlane.height;
-  const fontSize = clip.fontSize * textPlane.height;
   if (text.trim() && measurement.current === undefined)
     measurement.current = document.createElement('canvas').getContext('2d');
   const context = measurement.current;
-  const bounds = (context &&
-    reviewAnnotationTextSelectionBounds(
-      prepareReviewAnnotationTextLayout(
-        context,
-        clip,
-        transform.width * textPlane.width,
-        fontSize,
-        appearance
-      ),
-      appearance,
-      fontSize
-    )) ?? { x: -fontSize / 2, y: -fontSize / 2, width: fontSize, height: fontSize };
-  const corners = reviewAnnotationTextSelectionCorners(transform, bounds, attachment, geometry);
-  if (!corners) return null;
+  const measure = (title: NonNullable<typeof clip>) => {
+    const fontSize = title.fontSize * textPlane.height;
+    const measured = (context &&
+      reviewAnnotationTextSelectionBounds(
+        prepareReviewAnnotationTextLayout(
+          context,
+          title,
+          title.transform.width * textPlane.width,
+          fontSize,
+          appearance
+        ),
+        appearance,
+        fontSize
+      )) ?? { x: -fontSize / 2, y: -fontSize / 2, width: fontSize, height: fontSize };
+    return reviewTextBodyBounds(title, measured, sample.motion, geometry);
+  };
+  const visual = measure(clip);
+  if (!visual) return null;
+  const {
+    center: { x: centerX, y: centerY },
+    area: bounds,
+    rotation,
+    offset,
+    corners,
+    ink,
+  } = visual;
   const localCorners = corners
     .map((corner) => reviewAnnotationPlanePoint(geometry, attachment, corner))
     .filter((point): point is Point => !!point);
@@ -192,16 +199,36 @@ export function ReviewAnnotationTextOverlay({
     width: size.width * (splitTransform?.sx ?? 1),
     height: size.height * (splitTransform?.sy ?? 1),
   });
+  const gripPose = (...args: Parameters<typeof textPose>) => {
+    const pose = textPose(...args);
+    const [, , , originalCorners, grip] = args;
+    if (grip === 'rotate' || pose.fontSize === undefined || !context) return pose;
+    // Glyph bounds round independently at each font size. Keep the actual opposite
+    // corner fixed even when the new ink is not an exact scale of the original.
+    const opposite = (grip + 2) % 4;
+    const anchor = originalCorners[opposite]!;
+    const projected = measure({ ...clip, ...pose })?.corners[opposite];
+    const actual = projected && reviewAnnotationPlanePoint(geometry, attachment, projected);
+    if (!actual) return pose;
+    return {
+      ...pose,
+      transform: move(
+        pose.transform,
+        (anchor.x - actual.x) / textPlane.width,
+        (anchor.y - actual.y) / textPlane.height
+      ),
+    };
+  };
   const preview = (current: Drag) => {
     if (!current.ready || !current.moved) return;
     if (current.content) {
       if (!current.content.valid) return;
       if (current.grip) {
         const { startPlane, point, geometry, plane } = current.content;
-        const { corners, fontSize, kind } = current.grip;
+        const { corners, fontSize, kind, offset } = current.grip;
         editorRef.current.previewGesture({
           ...placement,
-          ...textPose(
+          ...gripPose(
             current.transform,
             fontSize,
             geometry[plane],
@@ -209,7 +236,8 @@ export function ReviewAnnotationTextOverlay({
             kind,
             startPlane,
             point,
-            current.modifiers
+            current.modifiers,
+            offset
           ),
         });
         return;
@@ -235,6 +263,7 @@ export function ReviewAnnotationTextOverlay({
       ),
     });
   };
+  previewLatest.current = preview;
   const update = (event: PointerEvent<SVGGeometryElement>, current: Drag) => {
     const x = event.clientX - current.start.x;
     const y = event.clientY - current.start.y;
@@ -285,8 +314,12 @@ export function ReviewAnnotationTextOverlay({
       current.node.releasePointerCapture(current.pointerId);
   };
   const interactiveProps = {
+    ref: (node: SVGGeometryElement | null) => {
+      if (node) graphicContours.set(node, ink);
+    },
     fill: 'transparent',
-    stroke: selectionColor,
+    'data-graphic-text': clip.id,
+    stroke: clip.id === binding.selectedId ? selectionColor : 'transparent',
     strokeWidth: selectionBorder,
     vectorEffect: 'non-scaling-stroke' as const,
     className: binding.busy ? undefined : 'pointer-events-auto touch-none',
@@ -294,7 +327,7 @@ export function ReviewAnnotationTextOverlay({
     role: 'button' as const,
     tabIndex: binding.busy ? -1 : 0,
     'aria-label': translate('gallery.videoReview.annotationTextMove'),
-    'aria-disabled': binding.busy,
+    'aria-disabled': binding.busy || locked,
     onPointerDown: (event: PointerEvent<SVGGeometryElement>, grip?: BoxGrip) => {
       if (binding.busy || locked || event.button !== 0) return;
       const pending = drag.current;
@@ -332,7 +365,7 @@ export function ReviewAnnotationTextOverlay({
         ...(content ? { content } : {}),
         ...(grip === undefined
           ? {}
-          : { grip: { kind: grip, corners: localCorners, fontSize: clip.fontSize } }),
+          : { grip: { kind: grip, corners: localCorners, fontSize: clip.fontSize, offset } }),
         ready: false,
         ended: false,
         moved: false,
@@ -342,7 +375,10 @@ export function ReviewAnnotationTextOverlay({
       node.setPointerCapture(event.pointerId);
       current.admission = deferReviewGesture(binding.beforeAction, () => {
         if (drag.current !== current) return;
-        current.ready = editorRef.current.beginGesture(clip.id);
+        const interrupt = () => {
+          if (drag.current === current && !current.ended) cancel();
+        };
+        current.ready = editorRef.current.beginGesture(clip.id, 'placement', interrupt);
         preview(current);
       });
     },
@@ -422,79 +458,84 @@ export function ReviewAnnotationTextOverlay({
         y={centerY + bounds.y}
         width={bounds.width}
         height={bounds.height}
-        transform={`rotate(${(transform.rotation * 180) / Math.PI} ${centerX} ${centerY})`}
+        transform={`rotate(${(rotation * 180) / Math.PI} ${centerX} ${centerY})`}
         {...interactiveProps}
       />
     );
   const textBody = (
     <>
-      {body}
-      {!locked && !binding.busy && !binding.editor.pending && localCorners.length === 4 && (
-        <g
-          clipPath={
-            attachment === 'content' && windowClip
-              ? `url(#${clipPathId}${cropClip ? '-crop' : ''})`
-              : undefined
-          }
-        >
-          {plane.box(corners, 'uniform').map(({ point, grip, style, cursor, angle, hit }) => (
-            <PreviewGrip
-              key={grip}
-              plane={plane}
-              point={point}
-              kind={style}
-              hit={hit}
-              cursor={cursor}
-              angle={angle}
-              data-handle={grip === 'rotate' ? grip : 'resize-' + grip}
-              active={active === grip}
-              tabIndex={0}
-              name={translate(
-                grip === 'rotate'
-                  ? 'gallery.videoReview.annotationRotate'
-                  : 'gallery.videoReview.annotationResize'
-              )}
-              onPointerDown={(event) => interactiveProps.onPointerDown(event, grip)}
-              onPointerMove={interactiveProps.onPointerMove}
-              onPointerUp={interactiveProps.onPointerUp}
-              onPointerCancel={interactiveProps.onPointerCancel}
-              onLostPointerCapture={interactiveProps.onLostPointerCapture}
-              onKeyDown={(event) => {
-                if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key))
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                const step =
-                  (event.shiftKey ? 10 : 1) *
-                  (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1);
-                const start = localCorners[grip === 'rotate' ? 0 : grip]!;
-                const opposite = localCorners[grip === 'rotate' ? 2 : (grip + 2) % 4]!;
-                const patch =
+      {!controlsOnly && body}
+      {!bodyId &&
+        !locked &&
+        !binding.busy &&
+        !binding.editor.pending &&
+        localCorners.length === 4 && (
+          <g
+            clipPath={
+              attachment === 'content' && windowClip
+                ? `url(#${clipPathId}${cropClip ? '-crop' : ''})`
+                : undefined
+            }
+          >
+            {plane.box(corners, 'uniform').map(({ point, grip, style, cursor, angle, hit }) => (
+              <PreviewGrip
+                key={grip}
+                plane={plane}
+                point={point}
+                kind={style}
+                hit={hit}
+                cursor={cursor}
+                angle={angle}
+                data-handle={grip === 'rotate' ? grip : 'resize-' + grip}
+                active={active === grip}
+                tabIndex={0}
+                name={translate(
                   grip === 'rotate'
-                    ? {
-                        transform: rotateTitle(
-                          transform,
-                          textPlane,
-                          localCorners,
-                          (transform.rotation + (step * Math.PI) / 180) % (2 * Math.PI)
-                        ),
-                      }
-                    : textPose(transform, clip.fontSize, textPlane, localCorners, grip, start, {
-                        x: start.x + ((start.x - opposite.x) * step) / 100,
-                        y: start.y + ((start.y - opposite.y) * step) / 100,
-                      });
-                const apply = () => {
-                  if (!editorRef.current.beginGesture(clip.id)) return;
-                  editorRef.current.previewGesture({ ...placement, ...patch });
-                  void editorRef.current.commitGesture();
-                };
-                if (binding.beforeAction) binding.beforeAction(apply);
-                else apply();
-              }}
-            />
-          ))}
-        </g>
-      )}
+                    ? 'gallery.videoReview.annotationRotate'
+                    : 'gallery.videoReview.annotationResize'
+                )}
+                onPointerDown={(event) => interactiveProps.onPointerDown(event, grip)}
+                onPointerMove={interactiveProps.onPointerMove}
+                onPointerUp={interactiveProps.onPointerUp}
+                onPointerCancel={interactiveProps.onPointerCancel}
+                onLostPointerCapture={interactiveProps.onLostPointerCapture}
+                onKeyDown={(event) => {
+                  if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key))
+                    return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const step =
+                    (event.shiftKey ? 10 : 1) *
+                    (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1);
+                  const start = localCorners[grip === 'rotate' ? 0 : grip]!;
+                  const opposite = localCorners[grip === 'rotate' ? 2 : (grip + 2) % 4]!;
+                  const patch =
+                    grip === 'rotate'
+                      ? {
+                          transform: rotateTitle(
+                            transform,
+                            textPlane,
+                            localCorners,
+                            (transform.rotation + (step * Math.PI) / 180) % (2 * Math.PI),
+                            offset
+                          ),
+                        }
+                      : gripPose(transform, clip.fontSize, textPlane, localCorners, grip, start, {
+                          x: start.x + ((start.x - opposite.x) * step) / 100,
+                          y: start.y + ((start.y - opposite.y) * step) / 100,
+                        });
+                  const apply = () => {
+                    if (!editorRef.current.beginGesture(clip.id)) return;
+                    editorRef.current.previewGesture({ ...placement, ...patch });
+                    void editorRef.current.commitGesture();
+                  };
+                  if (binding.beforeAction) binding.beforeAction(apply);
+                  else apply();
+                }}
+              />
+            ))}
+          </g>
+        )}
     </>
   );
   return (
@@ -502,7 +543,13 @@ export function ReviewAnnotationTextOverlay({
       className="pointer-events-none absolute inset-0 h-full w-full"
       viewBox={`0 0 ${viewport.width} ${viewport.height}`}
       preserveAspectRatio="none"
-      data-ui="gallery.videoReview.annotationTextOverlay"
+      data-ui={
+        controlsOnly
+          ? undefined
+          : clip.id === binding.selectedId
+            ? 'gallery.videoReview.annotationTextOverlay'
+            : undefined
+      }
     >
       {(attachment === 'content' && windowClip) || splitTransform ? (
         <defs>

@@ -1,5 +1,5 @@
 import { createVideoProjectCursorTrack } from '../../../../apps/extension/src/features/video/project/defaults';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { translate } from '../support/catalog-fixture';
 import { syntheticSpeechWav, speechModelResponse } from '../support/voiceover-speech-fixture';
@@ -58,10 +58,30 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         exact: true,
       });
       await expect(shape.locator('button > svg')).toHaveCount(2);
-      const framing = dialog.locator('.review-lens-shape');
-      await expect(framing.locator('[data-ui="gallery.videoReview.zoomPreview"]')).toBeVisible();
-      await expect(framing).toHaveCSS('border-bottom-width', '1px');
-      await expect(framing).toHaveCSS('margin-bottom', '9px');
+      const framing = dialog
+        .locator('.review-focus-framing')
+        .filter({ has: page.locator('.review-lens-shape') });
+      const preview = framing.locator('[data-ui="gallery.videoReview.zoomPreview"]');
+      await expect(preview).toBeVisible();
+      const bounds = (await preview.boundingBox())!;
+      const choice = (await shape.boundingBox())!;
+      // The preview and fields can stack or occupy independent columns.
+      expect(bounds.y + bounds.height <= choice.y || bounds.x + bounds.width <= choice.x).toBe(
+        true
+      );
+      await expect(framing.locator('.review-lens-shape')).toBeVisible();
+      const position = framing
+        .locator('details > summary')
+        .filter({ hasText: label('gallery.videoReview.precisePosition') });
+      const field = framing.locator('.sniptale-parameter-name:visible').first();
+      const origin = async (node: Locator) => (await node.boundingBox())!.x;
+      await expect(position).toBeVisible();
+      await expect.poll(() => origin(position.locator('h4'))).toBeCloseTo(await origin(field), 0);
+      await position.press('Enter');
+      const detail = position.locator('..').locator('.sniptale-parameter-name:visible').first();
+      await expect(detail).toBeVisible();
+      expect(await origin(detail)).toBeCloseTo(await origin(field), 0);
+      await position.press('Enter');
       await shape
         .getByRole('button', {
           name: label('gallery.videoReview.focusLensRounded'),
@@ -100,30 +120,41 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           )
         )
         .toBe(2);
-      const placement = allSections.locator('.sniptale-parameter-row').filter({
-        has: page.getByRole('group', {
-          name: label('editor.scene.cameraFollowTarget'),
-          exact: true,
-        }),
-      });
+      const placement = allSections.locator(
+        '[data-ui="camera.followTarget"] .sniptale-parameter-row'
+      );
       await expect(placement).toHaveAttribute('data-layout', 'inline');
-      await expect(placement.getByRole('button')).toHaveText([
+      const target = placement.getByRole('button', {
+        name: label('editor.scene.cameraFollowTarget'),
+        exact: true,
+      });
+      const names = [
         label('editor.scene.cameraFollowManual'),
         label('editor.scene.cameraFollowCursor'),
-      ]);
-      const animationFields = allSections.locator(
-        '.review-inspector-phase [data-ui="shared.ui.compact-inspector.segmented-field"]'
-      );
-      await expect(animationFields).toHaveCount(4);
-      for (const key of [
-        'gallery.videoReview.focusCurveType',
-        'gallery.videoReview.spotlightRevealLabel',
-      ] as const) {
-        const group = allSections.getByRole('group', { name: label(key), exact: true });
-        await expect(group).toHaveCount(2);
+      ];
+      if (await target.isVisible()) {
+        await expect(target).toHaveText(names[0]!);
+        await target.click();
+        await expect(page.getByRole('option')).toHaveText(names);
+        await page.keyboard.press('Escape');
+      } else {
+        await expect(placement.getByRole('button')).toHaveText(names);
       }
-      for (const field of await animationFields.all()) {
-        await expect(field).toHaveAttribute('data-layout', 'inline');
+      const phases = allSections.locator('.review-inspector-phase');
+      await expect(phases).toHaveCount(2);
+      for (const phase of await phases.all()) {
+        for (const key of [
+          'gallery.videoReview.focusCurveType',
+          'gallery.videoReview.spotlightRevealLabel',
+        ] as const) {
+          const field = phase.locator('.sniptale-parameter-row').filter({
+            has: page
+              .getByRole('group', { name: label(key), exact: true })
+              .or(page.getByRole('button', { name: label(key), exact: true })),
+          });
+          await expect(field).toHaveCount(1);
+          await expect(field).toHaveAttribute('data-layout', 'inline');
+        }
       }
       await page.screenshot({
         path: info.outputPath('gallery-lens-two-columns.png'),
@@ -163,7 +194,7 @@ for (const variant of [
       await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       await button('gallery.videoReview.advancedEditing').click();
-      await addReviewFocus(page);
+      await addReviewFocus(page, variant.locale);
       const type = dialog.locator('[data-ui="gallery.videoReview.focusType"]');
       await expect(type.getByRole('button')).toHaveCount(4);
       await type
@@ -334,7 +365,7 @@ for (const variant of [
   { locale: 'ru' as const, theme: 'light' as const },
   { locale: 'en' as const, theme: 'dark' as const },
 ]) {
-  test(`selected element Actions section (${variant.locale}/${variant.theme})`, async ({
+  test(`selected element Actions menu (${variant.locale}/${variant.theme})`, async ({
     page,
   }, info) => {
     const host = await startHostServer();
@@ -356,51 +387,45 @@ for (const variant of [
       await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       await button('gallery.videoReview.advancedEditing').click();
-      await addReviewFocus(page);
-      const actions = dialog.locator('[data-section="actions"]');
-      const heading = actions.locator('summary');
-      await heading.scrollIntoViewIfNeeded();
-      await expect(heading).toContainText(label('gallery.videoReview.actionActions'));
-      await expect(heading.locator('svg.lucide-ellipsis')).toHaveCount(1);
-      const duplicate = button('gallery.videoReview.focusDuplicate');
-      await expect(duplicate).toBeDisabled();
-      await expect(duplicate).toHaveAttribute(
-        'title',
-        label('gallery.videoReview.focusDuplicateZoom')
-      );
-      await heading.click();
-      await expect(button('gallery.videoReview.zoomDelete')).not.toBeVisible();
-      await heading.click();
-      const remove = button('gallery.videoReview.zoomDelete');
-      await remove.scrollIntoViewIfNeeded();
-      await page.mouse.move(5, 5);
-      const normal = await remove.evaluate((node) => getComputedStyle(node).color);
-      await remove.hover();
-      expect(await remove.evaluate((node) => getComputedStyle(node).color)).not.toBe(normal);
-      await expect(remove).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await addReviewFocus(page, variant.locale);
+      const trigger = dialog.locator('[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]');
+      const actions = dialog.locator('[data-ui="gallery.videoReview.inspectorActionMenu"]');
+      const item = (key: Parameters<typeof translate>[0]) =>
+        actions.getByRole('menuitem', { name: label(key), exact: true });
+      await expect(trigger).toHaveAccessibleName(label('gallery.videoReview.actionActions'));
+      await trigger.press('ArrowDown');
+      const duplicate = item('gallery.videoReview.focusDuplicate');
+      await expect(duplicate).toBeEnabled();
+      await expect(duplicate).toHaveAttribute('aria-keyshortcuts', /\+D/);
+      const remove = item('gallery.videoReview.zoomDelete');
+      await expect(remove).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(actions).toBeHidden();
+      await expect(trigger).toBeFocused();
       for (const target of [523, 524, 525]) {
         await resizeReviewInspector(page, target);
-        await remove.scrollIntoViewIfNeeded();
+        await trigger.click();
+        await expect(remove).toBeVisible();
         const bounds = (await actions.boundingBox())!;
-        expect(bounds.width).toBeCloseTo(target < 524 ? target : (target - 12) / 2, 0);
-        for (const command of await actions.getByRole('button').all()) {
+        const menu = actions.locator('xpath=ancestor::*[@role="menu"][1]');
+        await expect(menu).toHaveCSS('width', '248px');
+        expect(bounds.width).toBe((await menu.boundingBox())!.width - 10);
+        for (const command of await actions.getByRole('menuitem').all()) {
           const box = (await command.boundingBox())!;
-          expect(box.height).toBe(32);
+          expect(box.height).toBe(28);
           expect(box.width).toBeCloseTo(bounds.width, 0);
           expect(box.x).toBeGreaterThanOrEqual(bounds.x);
           expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width + 0.5);
-          await expect(command.locator('svg')).toHaveAttribute('width', '15');
+          await expect(command.locator('svg').first()).toHaveCSS('width', '16px');
         }
         await page.screenshot({ path: info.outputPath(`actions-${target}.png`), fullPage: false });
+        await page.keyboard.press('Escape');
       }
-      await button('scenario.editor.inspectorShowSections').click();
-      const category = dialog
-        .locator('[data-ui="gallery.videoReview.inspectorCategories"]')
-        .getByRole('button', { name: label('gallery.videoReview.actionActions'), exact: true });
-      await category.click();
-      await expect(remove).toBeVisible();
-      await button('gallery.videoReview.zoomResetPosition').click();
+      await button('scenario.editor.inspectorShowAll').click();
+      await trigger.click();
+      await item('gallery.videoReview.zoomResetPosition').click();
       await expect.poll(async () => (await persistedFocus(page))?.transform.scale).toBe(1.5);
+      await trigger.click();
       await page.screenshot({ path: info.outputPath('actions-category.png'), fullPage: false });
       await remove.click();
       await expect.poll(async () => await persistedFocus(page)).toBeUndefined();
@@ -408,14 +433,18 @@ for (const variant of [
       await expect.poll(async () => await persistedFocus(page)).not.toBeUndefined();
       await page.setViewportSize({ width: 1100, height: 560 });
       await page.screenshot({ path: info.outputPath('actions-narrow.png'), fullPage: false });
-      await button('common.actions.close').click();
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page
+        .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+        .click();
+      await expect(dialog).toBeHidden();
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
   });
 }
 
-test('embedded speech Actions retain their section width', async ({ page }, info) => {
+test('voiceover actions retain their menu width', async ({ page }, info) => {
   const host = await startHostServer();
   const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
   const dialog = page.locator('dialog');
@@ -437,9 +466,11 @@ test('embedded speech Actions retain their section width', async ({ page }, info
       .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
       .click();
     const chooser = page.waitForEvent('filechooser');
+    const voice = dialog.locator(
+      '[data-review-header-track="voiceover"] [data-review-track-select]'
+    );
+    await voice.click();
     await dialog
-      .locator('[data-ui="gallery.videoReview.trackHeader"]')
-      .filter({ hasText: label('gallery.videoReview.audioVoiceover') })
       .getByRole('button', { name: label('gallery.videoReview.audioImport'), exact: true })
       .click();
     await page
@@ -448,48 +479,41 @@ test('embedded speech Actions retain their section width', async ({ page }, info
     await (
       await chooser
     ).setFiles({ name: 'nested-voice.wav', mimeType: 'audio/wav', buffer: syntheticSpeechWav(6) });
-    const panel = dialog.locator('[data-ui="gallery.videoReview.speechPanel"]');
-    const editor = panel.locator('[data-ui="gallery.videoReview.audioInspector"]');
-    const actions = editor.locator('[data-section="actions"]');
-    const remove = actions.getByRole('button', {
+    const clip = dialog.locator('[data-audio-lane="voiceover"] [data-audio-id]').first();
+    await expect(clip).toBeVisible();
+    await clip.click();
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+    const trigger = inspector.locator('[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]');
+    const actions = inspector.locator('[data-ui="gallery.videoReview.inspectorActionMenu"]');
+    const remove = actions.getByRole('menuitem', {
       name: label('gallery.videoReview.audioClipDelete'),
       exact: true,
     });
-    const scroll = dialog.locator('.review-inspector-scroll');
-    const width = () =>
-      scroll.evaluate((node) => {
-        const style = getComputedStyle(node);
-        return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      });
-    const handle = dialog.locator('[data-ui="gallery.videoReview.resizeInspector"]');
     for (const target of [523, 524, 525]) {
-      for (let attempt = 0; attempt < 3 && Math.abs((await width()) - target) > 0.5; attempt++) {
-        const current = await width();
-        const box = (await handle.boundingBox())!;
-        await page.mouse.move(box.x + box.width / 2, box.y + 20);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 2 + current - target, box.y + 20, { steps: 4 });
-        await page.mouse.up();
-      }
-      await expect.poll(width).toBe(target);
-      await remove.scrollIntoViewIfNeeded();
-      expect((await actions.boundingBox())!.width).toBeCloseTo(
-        (await editor.boundingBox())!.width,
+      await resizeReviewInspector(page, target);
+      await trigger.click();
+      await expect(remove).toBeVisible();
+      const menu = actions.locator('xpath=ancestor::*[@role="menu"][1]');
+      await expect(menu).toHaveCSS('width', '248px');
+      expect((await actions.boundingBox())!.width).toBe((await menu.boundingBox())!.width - 10);
+      expect((await remove.boundingBox())!.width).toBeCloseTo(
+        (await actions.boundingBox())!.width,
         0
       );
-      expect((await remove.boundingBox())!.height).toBe(32);
+      expect((await remove.boundingBox())!.height).toBe(28);
       await page.screenshot({
         path: info.outputPath(`embedded-actions-${target}.png`),
         fullPage: false,
       });
+      if (target !== 525) await page.keyboard.press('Escape');
     }
     await remove.click();
-    await expect(editor).toHaveCount(0);
+    await expect(clip).toHaveCount(0);
     await dialog
       .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
       .click();
     await expect(dialog.locator('[data-audio-id]')).toBeVisible();
-    await dialog.getByRole('button', { name: label('common.actions.close'), exact: true }).click();
+    await expect(clip).toBeVisible();
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
@@ -497,13 +521,13 @@ test('embedded speech Actions retain their section width', async ({ page }, info
 
 /** Exercise the real inspector divider at its container breakpoint. */
 async function resizeReviewInspector(page: Page, target: number) {
-  const scroll = page.locator('dialog').locator('.review-inspector-scroll');
+  const scroll = page.locator('dialog').locator('.review-inspector-scroll:visible');
   const width = () =>
     scroll.evaluate((node) => {
       const style = getComputedStyle(node);
       return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     });
-  const handle = page.locator('dialog').locator('[data-ui="gallery.videoReview.resizeInspector"]');
+  const handle = page.locator('dialog').getByRole('separator', { name: /inspector|инспектор/i });
   for (let attempt = 0; attempt < 3 && Math.abs((await width()) - target) > 0.5; attempt++) {
     const current = await width();
     const box = (await handle.boundingBox())!;
@@ -607,7 +631,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       });
       const preview = inspector.locator('[data-ui="gallery.videoReview.zoomPreview"]');
       const scale = inspector.getByRole('slider', {
-        name: label('gallery.videoReview.zoomScale'),
+        name: label('shared.ui.numericSliderLabel').replace(
+          '{field}',
+          label('gallery.videoReview.zoomScale')
+        ),
         exact: true,
       });
       await expect(preview).toBeVisible();
@@ -629,7 +656,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(scale).toBeEnabled();
       await inspector
         .locator('summary')
-        .filter({ hasText: label('videoEditor.sidebar.inspectorMoreDetails') })
+        .filter({ hasText: label('videoEditor.sidebar.cameraInherited') })
         .click();
       const policy = inspector.locator('[data-ui="cameraFollow.settings"]');
       await expect(policy).toBeVisible();

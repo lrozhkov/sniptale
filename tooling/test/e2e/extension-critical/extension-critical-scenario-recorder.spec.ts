@@ -1,5 +1,6 @@
 import { expect, test, terminateExtensionServiceWorker } from '../support/extension-fixture';
 import {
+  createRecorderProject,
   openDesignReview,
   restoreScenarioRecorderFixture,
 } from './extension-critical-page-toolbar.helpers';
@@ -212,10 +213,7 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath('grouped-narrow.png'), fullPage: false });
         if (theme === 'light' && viewport.size.width === 1280) {
           await restoreScenario.click();
-          await page.locator('[data-ui="content.scenario.sidebar.project-button"]').click();
-          const picker = page.locator('[data-ui="content.scenario.sidebar.project-picker"]');
-          await picker.getByRole('textbox').fill('Collapsed dock capture proof');
-          await picker.getByRole('button', { name: 'Create project', exact: true }).click();
+          await createRecorderProject(page, 'Collapsed dock capture proof', 'Create project');
           await expect(sidebar).toContainText('Collapsed dock capture proof');
           await triggerExtensionAction(context, extensionId, page);
           await page.bringToFront();
@@ -336,10 +334,7 @@ test('pinned scenario survives navigation with its project and collapsed capture
   await expect(pin).toBeEnabled();
   await pin.click();
   await expect(pin).toHaveAttribute('aria-pressed', 'true');
-  await page.locator('[data-ui="content.scenario.sidebar.project-button"]').click();
-  const picker = page.locator('[data-ui="content.scenario.sidebar.project-picker"]');
-  await picker.getByRole('textbox').fill('Pinned recorder proof');
-  await picker.getByRole('button', { name: /Create project|Создать проект/u }).click();
+  await createRecorderProject(page, 'Pinned recorder proof');
   await expect(sidebar).toContainText('Pinned recorder proof');
   await page.locator('[data-ui="content.toolbar.navigation.collapse"]').click();
   await expect(page.locator('#sniptale-show-toolbar-btn')).toBeVisible();
@@ -401,10 +396,7 @@ for (const [locale, theme] of [
     await page.locator('[data-ui="content.toolbar.mode-option.cursor"]').click();
     await restoreScenarioRecorderFixture(page, popup);
     const sidebar = page.locator('[data-ui="content.scenario.sidebar"]');
-    await page.locator('[data-ui="content.scenario.sidebar.project-button"]').click();
-    const picker = page.locator('[data-ui="content.scenario.sidebar.project-picker"]');
-    await picker.getByRole('textbox').fill(`Final capture proof ${locale}`);
-    await picker.getByRole('button', { name: /Create project|Создать проект/u }).click();
+    await createRecorderProject(page, `Final capture proof ${locale}`);
     await expect(sidebar).toContainText(`Final capture proof ${locale}`);
     const finish = page.locator('[data-ui="content.scenario.sidebar.finish"]');
     await expect(finish).toHaveText(

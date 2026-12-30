@@ -68,7 +68,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('renders a remote card with download admission and no local batch checkbox', () => {
+it('selects a remote receipt without opening or editing the local library', () => {
   const item = createRemoteRootGalleryItem({
     source: 'remote',
     tags: [],
@@ -89,6 +89,7 @@ it('renders a remote card with download admission and no local batch checkbox', 
     },
   });
   const onPreviewOpen = vi.fn();
+  const onToggleSelection = vi.fn();
   const onProjectOpen = vi.fn();
   act(() =>
     root?.render(
@@ -99,13 +100,20 @@ it('renders a remote card with download admission and no local batch checkbox', 
         gridWidth={800}
         onPreviewOpen={onPreviewOpen}
         onProjectOpen={onProjectOpen}
-        onToggleSelection={vi.fn()}
+        onToggleSelection={onToggleSelection}
         selectedIds={new Set()}
         viewMode="large-grid"
       />
     )
   );
-  expect(container?.querySelector('[role="checkbox"]')).toBeNull();
+  const toggle = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.selection.caption"]'
+  );
+  expect(toggle).not.toBeNull();
+  act(() => toggle?.click());
+  expect(onToggleSelection).toHaveBeenCalledWith(item.id, { shiftKey: false });
+  expect(onProjectOpen).not.toHaveBeenCalled();
+  expect(onPreviewOpen).not.toHaveBeenCalled();
   expect(container?.textContent).toContain(translate('gallery.app.remoteOnly'));
   const open = container?.querySelector<HTMLButtonElement>(
     `button[aria-label="${translate('gallery.app.remoteDownloadOpen')}"]`

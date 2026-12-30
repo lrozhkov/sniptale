@@ -12,6 +12,7 @@ import {
   type ReviewActionAudioSetting,
   type ReviewActionAudioPatch,
   type ReviewActionAudioFamily,
+  type ReviewActionAudioPreset,
 } from '../../features/video/review/advanced/action-audio';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
@@ -28,6 +29,12 @@ const PRESETS = {
   keyboard: ['keyboard-v1', 'keyboard-recorded-v2'],
   typing: ['typing-natural-v1', 'typing-recorded-v2'],
 } as const;
+const RECORDED_PRESETS: readonly ReviewActionAudioPreset[] = [
+  'mouse-classic-paired-v2',
+  'mouse-soft-paired-v2',
+  'keyboard-recorded-v2',
+  'typing-recorded-v2',
+];
 const FAMILY_LABELS = {
   mouse: 'gallery.videoReview.actionAudioMouse',
   keyboard: 'gallery.videoReview.actionAudioKeyboard',
@@ -70,7 +77,18 @@ export function ActionAudioFields(props: {
   const style = (target: ReviewActionAudioTarget): ReviewActionAudioStyle =>
     settings.get(reviewActionAudioRefKey(target.ref)) ?? REVIEW_ACTION_AUDIO_DEFAULT;
   const values = props.targets.map(style);
-  const repeatTargets = props.targets.filter((target) => target.family !== 'mouse');
+  const recorded = props.targets.filter((target) => {
+    const { enabled, presetId } = style(target);
+    return (
+      target.recorded &&
+      enabled &&
+      presetId &&
+      RECORDED_PRESETS.includes(presetId) &&
+      reviewActionAudioPresetFamily(presetId) === target.family
+    );
+  });
+  const pairedTargets = recorded.filter((target) => target.family === 'mouse');
+  const repeatTargets = recorded.filter((target) => target.family !== 'mouse');
   const common = <T,>(values: readonly T[]) =>
     values.every((value) => value === values[0]) ? values[0] : undefined;
   return (
@@ -82,51 +100,6 @@ export function ActionAudioFields(props: {
       {(['mouse', 'keyboard', 'typing'] as const).map((family) => (
         <ActionAudioFamily key={family} family={family} props={props} style={style} />
       ))}
-      {props.targets.some(
-        (target) =>
-          target.family === 'mouse' &&
-          (style(target).presetId === 'mouse-classic-paired-v2' ||
-            style(target).presetId === 'mouse-soft-paired-v2')
-      )
-        ? (['down', 'up'] as const).map((phase) => {
-            const targets = props.targets.filter((target) => target.family === 'mouse');
-            const enabledKey = phase === 'down' ? 'downEnabled' : 'upEnabled';
-            const gainKey = phase === 'down' ? 'downGain' : 'upGain';
-            const phaseEnabled = common(targets.map((target) => style(target)[enabledKey] ?? true));
-            return (
-              <div key={phase} className="space-y-1">
-                <ActionAudioBoolean
-                  count={targets.length}
-                  label={translate(
-                    phase === 'down'
-                      ? 'gallery.videoReview.actionAudioDown'
-                      : 'gallery.videoReview.actionAudioUp'
-                  )}
-                  value={phaseEnabled}
-                  onChange={(enabled) => props.onChange(targets, { [enabledKey]: enabled })}
-                />
-                <ActionAudioNumber
-                  disabled={props.busy}
-                  field={gainKey}
-                  value={common(targets.map((target) => style(target)[gainKey] ?? 1))}
-                  onChange={(gain) => props.onChange(targets, { [gainKey]: gain })}
-                />
-              </div>
-            );
-          })
-        : null}
-      {props.targets.some(
-        (target) =>
-          style(target).presetId === 'keyboard-recorded-v2' ||
-          style(target).presetId === 'typing-recorded-v2'
-      ) ? (
-        <ActionAudioBoolean
-          count={repeatTargets.length}
-          label={translate('gallery.videoReview.actionAudioRepeats')}
-          value={common(repeatTargets.map((target) => style(target).includeRepeats === true))}
-          onChange={(includeRepeats) => props.onChange(repeatTargets, { includeRepeats })}
-        />
-      ) : null}
       <ActionAudioNumber
         disabled={props.busy}
         field="volume"
@@ -139,6 +112,45 @@ export function ActionAudioFields(props: {
         value={common(values.map((value) => value.offset))}
         onChange={(offset) => props.onChange(props.targets, { offset })}
       />
+      {pairedTargets.length
+        ? (['down', 'up'] as const).map((phase) => {
+            const enabledKey = phase === 'down' ? 'downEnabled' : 'upEnabled';
+            const gainKey = phase === 'down' ? 'downGain' : 'upGain';
+            const phaseEnabled = common(
+              pairedTargets.map((target) => style(target)[enabledKey] ?? true)
+            );
+            return (
+              <div key={phase} className="sniptale-parameter-stack">
+                <ActionAudioBoolean
+                  count={pairedTargets.length}
+                  label={translate(
+                    phase === 'down'
+                      ? 'gallery.videoReview.actionAudioDown'
+                      : 'gallery.videoReview.actionAudioUp'
+                  )}
+                  value={phaseEnabled}
+                  onChange={(enabled) => props.onChange(pairedTargets, { [enabledKey]: enabled })}
+                />
+                {phaseEnabled !== false ? (
+                  <ActionAudioNumber
+                    disabled={props.busy}
+                    field={gainKey}
+                    value={common(pairedTargets.map((target) => style(target)[gainKey] ?? 1))}
+                    onChange={(gain) => props.onChange(pairedTargets, { [gainKey]: gain })}
+                  />
+                ) : null}
+              </div>
+            );
+          })
+        : null}
+      {repeatTargets.length ? (
+        <ActionAudioBoolean
+          count={repeatTargets.length}
+          label={translate('gallery.videoReview.actionAudioRepeats')}
+          value={common(repeatTargets.map((target) => style(target).includeRepeats === true))}
+          onChange={(includeRepeats) => props.onChange(repeatTargets, { includeRepeats })}
+        />
+      ) : null}
       <ContentToolbarButton
         type="button"
         tone="outline"
@@ -243,7 +255,21 @@ function ActionAudioFamily({
       return preset && reviewActionAudioPresetFamily(preset) === family ? preset : null;
     })
   );
-  const first = targets[0]!;
+  const recorded = targets.every((target) => target.recorded);
+  const supported = (value: ReviewActionAudioPreset) =>
+    recorded || !RECORDED_PRESETS.includes(value);
+  const sample =
+    presetId && supported(presetId)
+      ? targets.find((target) => {
+          const sound = style(target);
+          if (sound.volume <= 0) return false;
+          if (family !== 'mouse' || !RECORDED_PRESETS.includes(presetId)) return true;
+          return (
+            (sound.downEnabled !== false && (sound.downGain ?? 1) > 0) ||
+            (sound.upEnabled !== false && (sound.upGain ?? 1) > 0)
+          );
+        })
+      : undefined;
   return (
     <div key={family} className="space-y-1" data-family={family}>
       <InspectorParameterRow
@@ -260,17 +286,20 @@ function ActionAudioFamily({
                 value: 'none',
                 label: translate('gallery.videoReview.actionAudioNone'),
               },
-              ...PRESETS[family].map((value) => ({
-                value,
-                disabled: props.busy,
-                label: translate(PRESET_LABELS[value]),
-              })),
+              ...PRESETS[family]
+                .filter((value) => supported(value) || value === presetId)
+                .map((value) => ({
+                  value,
+                  disabled: props.busy || !supported(value),
+                  label: translate(PRESET_LABELS[value]),
+                })),
             ]}
             onChange={(value: string) => {
               if (value === 'none') props.onChange(targets, { presetId: null });
               else if (
                 isReviewActionAudioPreset(value) &&
-                reviewActionAudioPresetFamily(value) === family
+                reviewActionAudioPresetFamily(value) === family &&
+                supported(value)
               )
                 props.onChange(targets, { presetId: value });
             }}
@@ -282,9 +311,10 @@ function ActionAudioFamily({
             className="!h-8 !w-8 !min-w-8 shrink-0 !px-0"
             aria-label={translate('gallery.videoReview.actionAudioListen')}
             title={translate('gallery.videoReview.actionAudioListen')}
-            disabled={props.busy || !props.onAudition || !presetId || style(first).volume <= 0}
+            disabled={props.busy || !props.onAudition || !sample}
             onClick={() => {
-              if (presetId) props.onAudition?.(first, { ...style(first), enabled: true, presetId });
+              if (sample && presetId)
+                props.onAudition?.(sample, { ...style(sample), enabled: true, presetId });
             }}
           >
             <Play size={14} aria-hidden="true" />

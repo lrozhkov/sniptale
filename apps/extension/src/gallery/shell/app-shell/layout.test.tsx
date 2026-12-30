@@ -46,6 +46,23 @@ vi.mock('../../library/sidebar', () => ({
 }));
 
 import { GalleryAppLayout } from './layout';
+import { useGalleryFolders, type GalleryFolders } from '../../state/useGalleryFolders';
+import { emptyFolderSnapshot } from '../../../features/media-hub/folders/model';
+
+vi.mock('../../library/folders/connection', () => ({
+  readGalleryFolders: async () => ({
+    snapshot: {
+      ...emptyFolderSnapshot(),
+      folders: [
+        { id: 'a', name: 'Files A', tree: 'files', revision: '1', parentId: null },
+        { id: 'b', name: 'Files B', tree: 'files', revision: '2', parentId: null },
+      ],
+    },
+    enabled: true,
+  }),
+  saveGalleryFolderMode: vi.fn(),
+  writeGalleryFolders: vi.fn(),
+}));
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -606,4 +623,39 @@ it('scrolls the virtual window without rendering the sidebar, header or overlays
   expect(headerPropsMock).not.toHaveBeenCalled();
   expect(sidebarPropsMock).not.toHaveBeenCalled();
   expect(overlaysPropsMock).not.toHaveBeenCalled();
+});
+
+it('restores an open window’s independent scroll positions by tree and folder identity', async () => {
+  const grid = document.createElement('div');
+  const gridViewportRef = { current: grid };
+  const props = createLayoutProps();
+  let folders: GalleryFolders;
+  function Probe() {
+    folders = useGalleryFolders();
+    return (
+      <GalleryAppLayout
+        {...props}
+        gridViewportRef={gridViewportRef}
+        state={{ ...props.state, folders }}
+      />
+    );
+  }
+  await act(async () => root?.render(<Probe />));
+  function scroll(top: number) {
+    grid.scrollTop = top;
+    grid.dispatchEvent(new Event('scroll'));
+  }
+  scroll(72);
+  act(() => folders.open('files', 'a'));
+  expect(grid.scrollTop).toBe(0);
+  scroll(128);
+  act(() => folders.open('files', 'b'));
+  expect(grid.scrollTop).toBe(0);
+  scroll(243);
+  act(() => folders.open('projects', null));
+  expect(grid.scrollTop).toBe(0);
+  act(() => folders.open('files', 'a'));
+  expect(grid.scrollTop).toBe(128);
+  act(() => folders.open('files', null));
+  expect(grid.scrollTop).toBe(72);
 });

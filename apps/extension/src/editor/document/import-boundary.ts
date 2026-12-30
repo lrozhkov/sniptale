@@ -1,5 +1,10 @@
 import { inspectEditorRasterCanvas } from '../../features/editor/document/raster-state';
+import {
+  acceptsCanvasVersion,
+  inspectCanvasContent,
+} from '../../features/editor/document/canvas-content';
 import { isImageDataUrl } from '@sniptale/runtime-contracts/validation/data-url';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
 import { isValidScenarioBlurCanvasObject } from './scenario-blur-metadata';
 // policyStateIds: [] - parser sets and resource ceilings are immutable document import policy,
 // not mutable authority or capability state.
@@ -9,6 +14,7 @@ import {
   parseDrawingDocument,
   parseDrawingSimplifySnapshot,
   type DrawingObject,
+  type DrawingTextObject,
 } from '../../features/drawing/public';
 
 const DRAWING_TYPES = new Set(['pencil', 'marker', 'shape', 'arrow', 'blur', 'text', 'simplify']);
@@ -168,6 +174,7 @@ function isDrawingObject(value: unknown): value is DrawingObject {
       isColor(value['color']) &&
       (value['backgroundColor'] === null || isColor(value['backgroundColor'])) &&
       (value['fontFamily'] === undefined ||
+        isLibraryFont(value['fontFamily']) ||
         value['fontFamily'] === 'sans' ||
         value['fontFamily'] === 'serif' ||
         value['fontFamily'] === 'mono' ||
@@ -215,7 +222,10 @@ export function parseEditorDrawingMetadata(value: unknown): DrawingObject | null
   return metadata['object'];
 }
 
-function assertDrawingFabricObject(value: UnknownRecord): void {
+function assertDrawingFabricObject(
+  value: UnknownRecord,
+  onText?: (text: DrawingTextObject) => void
+): void {
   if (
     value['sniptaleContentLocked'] !== undefined &&
     typeof value['sniptaleContentLocked'] !== 'boolean'
@@ -290,9 +300,13 @@ function assertDrawingFabricObject(value: UnknownRecord): void {
   ) {
     throw new Error('Mismatched editor drawing metadata');
   }
+  if (drawing.kind === 'text') onText?.(drawing);
 }
 
-function assertDrawingFabricObjectTree(roots: readonly unknown[]): void {
+function assertDrawingFabricObjectTree(
+  roots: readonly unknown[],
+  onText?: (text: DrawingTextObject) => void
+): void {
   const pending: Array<{ depth: number; value: unknown }> = roots.map((value) => ({
     depth: 0,
     value,
@@ -305,7 +319,7 @@ function assertDrawingFabricObjectTree(roots: readonly unknown[]): void {
       throw new Error('Invalid editor canvas object tree');
     }
     if (!isRecord(entry.value)) throw new Error('Invalid editor canvas object');
-    assertDrawingFabricObject(entry.value);
+    assertDrawingFabricObject(entry.value, onText);
 
     const children = entry.value['objects'];
     if (children !== undefined) {
@@ -318,7 +332,11 @@ function assertDrawingFabricObjectTree(roots: readonly unknown[]): void {
   }
 }
 
-export function assertValidEditorDrawingCanvasJson(canvasJson: string): void {
+export function assertValidEditorDrawingCanvasJson(
+  canvasJson: string,
+  onText?: (text: DrawingTextObject) => void,
+  version?: number
+): void {
   let parsed: unknown;
   try {
     parsed = JSON.parse(canvasJson);
@@ -328,7 +346,11 @@ export function assertValidEditorDrawingCanvasJson(canvasJson: string): void {
   if (!isRecord(parsed) || !Array.isArray(parsed['objects'])) {
     throw new Error('Invalid editor canvas objects');
   }
-  assertDrawingFabricObjectTree(parsed['objects']);
+  assertDrawingFabricObjectTree(parsed['objects'], onText);
+  if (
+    version === undefined ? !inspectCanvasContent(parsed) : !acceptsCanvasVersion(parsed, version)
+  )
+    throw new Error('Invalid editor compound shape or layer mask');
   const raster = inspectEditorRasterCanvas(
     parsed,
     (value, kind): value is string =>

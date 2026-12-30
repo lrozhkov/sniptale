@@ -6,10 +6,14 @@ import type { MediaThumbnailEntry } from '../media-library/contracts';
 import { parseMediaThumbnailEntry } from '../media-library/read-guards';
 import type { StoredProjectAssetEntry } from '../projects/contracts';
 import { parseProjectAssetEntry } from '../projects/read-guards';
-import type { VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
-import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
+import {
+  isRampWorkspace,
+  isSequenceWorkspace,
+  type VideoWorkspaceSnapshot,
+} from '../review-workspaces/contracts';
+import { parseCapturedReview, parseLinkedReviewSnapshot } from './review-snapshot';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
-import { sequenceCarrier } from '../review-workspaces/sequence-sources';
+import { retainedSequenceSources, sequenceCarrier } from '../review-workspaces/sequence-sources';
 import { isBoundedImageMetadata } from './image-snapshot';
 import { MAX_CAPTURE_ROWS } from './contracts';
 
@@ -33,16 +37,10 @@ function invalid(): never {
 function keys(value: Record<string, unknown>, allowed: readonly string[]): void {
   if (Object.keys(value).some((key) => !allowed.includes(key))) invalid();
 }
-function review(value: unknown): VideoWorkspaceSnapshot {
+function review(value: unknown, linked = false): VideoWorkspaceSnapshot {
   if (!isRecord(value)) return invalid();
   keys(value, ['workspace', 'draft']);
-  const workspace = parseVideoWorkspace(value['workspace']);
-  if (!workspace) return invalid();
-  const draft =
-    value['draft'] === null ? null : parseRetainedVideoWorkspaceDraft(value['draft'], workspace);
-  if (value['draft'] !== null && (!draft || draft.aggregateId !== workspace.aggregateId))
-    return invalid();
-  return { workspace, draft };
+  return (linked ? parseLinkedReviewSnapshot(value) : parseCapturedReview(value)) ?? invalid();
 }
 function assets(value: unknown): PreparedVideoReviewReplicaRoot['assets'] {
   if (!Array.isArray(value) || value.length > MAX_CAPTURE_ROWS) return invalid();
@@ -145,13 +143,20 @@ export function parsePreparedVideoReviewReplicaRoot(
 ): PreparedVideoReviewReplicaRoot {
   if (!isRecord(value) || !isBoundedImageMetadata(value, false)) return invalid();
   keys(value, ['review', 'sourceMediaId', 'assets', 'thumbnail']);
-  const parsed = review(value['review']);
+  const parsed = review(value['review'], true);
   if (
     !parsed.workspace.project ||
     typeof value['sourceMediaId'] !== 'string' ||
     !value['sourceMediaId'] ||
     value['sourceMediaId'].length > 256 ||
-    (parsed.workspace.formatVersion === 5
+    (isRampWorkspace(parsed.workspace) &&
+      (value['thumbnail'] !== undefined ||
+        parsed.workspace.sourceMediaId !== value['sourceMediaId'] ||
+        parsed.workspace.aggregateId === value['sourceMediaId'] ||
+        retainedSequenceSources(parsed.workspace).some(
+          (item) => item.mediaId === parsed.workspace.aggregateId
+        ))) ||
+    (isSequenceWorkspace(parsed.workspace)
       ? sequenceCarrier(parsed.workspace)?.mediaId
       : (parsed.workspace.sourceMediaId ?? parsed.workspace.aggregateId)) !== value['sourceMediaId']
   )

@@ -3,6 +3,11 @@ import {
   DEFAULT_EDITOR_FRAME_SETTINGS,
   DEFAULT_BROWSER_FRAME_STATE,
 } from '../../../../features/editor/document/constants';
+import {
+  createMaskedImageFixture,
+  createFilterMaskedImageFixture,
+  createPixelMaskedImageFixture,
+} from '../../../../composition/persistence/document-assets/test-support';
 import type { EditorDocument } from '../../../../features/editor/document/types';
 import {
   encodeEditorImageHistorySnapshot,
@@ -26,7 +31,12 @@ import {
   projectImageHistoryMetadata,
 } from './image-history';
 
-function fixture(sharedFavicon = false, faviconSource?: 'site' | 'file', svgSource?: string) {
+function fixture(
+  sharedFavicon = false,
+  faviconSource?: 'site' | 'file',
+  svgSource?: string,
+  masked: boolean | 'pixel' | 'filter' = false
+) {
   const source = 'data:image/png;base64,' + 'QUJD'.repeat(2100);
   const png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WlH0H8AAAAASUVORK5CYII=';
@@ -36,7 +46,7 @@ function fixture(sharedFavicon = false, faviconSource?: 'site' | 'file', svgSour
   const content = new Map<string, string>();
   const snapshots = [0, 1, 2].map((index) => {
     const document: EditorDocument = {
-      version: 2,
+      version: masked && index === 2 ? (masked === 'filter' ? 8 : masked === 'pixel' ? 7 : 6) : 2,
       sourceImageData: source,
       sourceName: null,
       displayName: `Caption ${index}`,
@@ -62,18 +72,27 @@ function fixture(sharedFavicon = false, faviconSource?: 'site' | 'file', svgSour
         ...(faviconSource ? { faviconSource } : {}),
       },
       canvasJson: JSON.stringify({
-        objects: svgSource
-          ? [{ type: 'image', sniptaleType: 'browser-frame', src: svgSource }]
-          : sharedFavicon
+        objects:
+          masked && index === 2
             ? [
-                {
-                  type: 'image',
-                  sniptaleId: 'user-image',
-                  sniptaleLabel: 'User picture',
-                  src: favicon,
-                },
+                masked === 'filter'
+                  ? createFilterMaskedImageFixture(source)
+                  : masked === 'pixel'
+                    ? createPixelMaskedImageFixture(source)
+                    : createMaskedImageFixture(source),
               ]
-            : [],
+            : svgSource
+              ? [{ type: 'image', sniptaleType: 'browser-frame', src: svgSource }]
+              : sharedFavicon
+                ? [
+                    {
+                      type: 'image',
+                      sniptaleId: 'user-image',
+                      sniptaleLabel: 'User picture',
+                      src: favicon,
+                    },
+                  ]
+                : [],
       }),
     };
     const snapshot = encodeEditorImageHistorySnapshot(
@@ -114,6 +133,12 @@ function fixture(sharedFavicon = false, faviconSource?: 'site' | 'file', svgSour
   const history: PersistedImageHistory = {
     version: 1,
     epoch: 'epoch',
+    ...(masked
+      ? {
+          requiresDocumentVersion:
+            masked === 'filter' ? (8 as const) : masked === 'pixel' ? (7 as const) : (6 as const),
+        }
+      : {}),
     cursor: 1,
     snapshots,
     values,
@@ -124,6 +149,34 @@ function fixture(sharedFavicon = false, faviconSource?: 'site' | 'file', svgSour
   );
   return { history, objects, content, units, favicon };
 }
+
+it('retains the minimum reader through portable remapping and refuses inconsistent projections', async () => {
+  for (const masked of [false, true, 'pixel', 'filter'] as const) {
+    const f = fixture(false, undefined, undefined, masked);
+    const portable = encodePortableImageHistory({
+      history: f.history,
+      objectsByAssetId: f.objects,
+    });
+    expect(parsePortableImageHistory(portable)).toStrictEqual(portable);
+    expect(parsePortableImageHistory({ ...portable, requiresDocumentVersion: 9 })).toBeNull();
+    const restored = decodePortableImageHistory({
+      history: portable,
+      assetsByObjectId: new Map([...f.objects].map(([key, id]) => [id, key])),
+    });
+    expect(restored).toStrictEqual(f.history);
+    const project = (history: PersistedImageHistory) =>
+      projectImageHistoryMetadata({
+        history,
+        readJson: async (id) => f.content.get(id)!,
+        projectSnapshot: (snapshot) => snapshot,
+      });
+    await expect(project(restored)).resolves.toMatchObject({ snapshots: expect.any(Array) });
+    const { requiresDocumentVersion: _required, ...base } = restored;
+    await expect(project(masked ? base : { ...base, requiresDocumentVersion: 6 })).rejects.toThrow(
+      'version mismatch'
+    );
+  }
+});
 
 it('roundtrips cursor and both directions using portable object IDs and fresh native asset IDs', () => {
   const f = fixture();

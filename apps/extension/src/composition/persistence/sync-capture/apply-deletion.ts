@@ -19,8 +19,9 @@ import {
   digestCapturedScenarioRows,
 } from './scenario-snapshot';
 import { parsePreparedScenarioReplicaRoot } from './prepared-scenario';
-import { readWorkspaceStorage, createVideoWorkspaceStore } from '../review-workspaces/storage';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { createVideoWorkspaceStore } from '../review-workspaces/storage';
+import { readArchiveSnapshot, isRampSnapshot } from '../review-workspaces/backup-restore';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import { enqueuePrivateSourceRetirement } from '../assets/private-source-retention';
 import { freezeVideoReviewInTransaction, digestCapturedVideoReviewRows } from './review-snapshot';
@@ -283,13 +284,9 @@ async function deleteReviewRoot(
   state: SyncCaptureRootState | null,
   operation: ReturnType<typeof buildPhysicalDeleteOperation>
 ): Promise<number> {
-  const stored = await readWorkspaceStorage(tx, input.rootId);
-  const workspace = stored.logical === undefined ? null : parseVideoWorkspace(stored.logical);
-  if (
-    (stored.logical !== undefined && !workspace) ||
-    (workspace?.revision ?? null) !== input.expectedWorkspaceRevision
-  )
-    refuse();
+  const current = await readArchiveSnapshot(tx, input.rootId, readSpeedRamps);
+  const workspace = current?.workspace;
+  if ((workspace?.revision ?? null) !== input.expectedWorkspaceRevision) refuse();
   if (!workspace) {
     if (
       state?.nativeDigest ||
@@ -301,7 +298,13 @@ async function deleteReviewRoot(
   }
   if (!state || state.deleted === true) refuse();
   const frozen = await freezeVideoReviewInTransaction(tx, input.rootId);
-  if (state.nativeDigest !== digestCapturedVideoReviewRows(frozen)) refuse();
+  // The sync payload has no copy of a linked project's local cover. Even a generator
+  // version may have arrived in an import and cannot establish a safe deletion.
+  if (
+    (isRampSnapshot(frozen.review) && frozen.thumbnail) ||
+    state.nativeDigest !== digestCapturedVideoReviewRows(frozen)
+  )
+    refuse();
   const nativeRevision = Math.max(state.nativeRevision ?? 0, workspace.revision);
   await createVideoWorkspaceStore(tx).delete(input.rootId);
   await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).delete(input.rootId);

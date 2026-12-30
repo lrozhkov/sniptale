@@ -733,3 +733,28 @@ it(
     expect(f.table('sync_capture').has('completed:committed')).toBe(true);
   }
 );
+
+it('retains the initial refusal if its retry still cannot create the selected operation', async () => {
+  const f = setup();
+  const row = pending(f, 'initial-failure');
+  const failure = {
+    ...row,
+    flushRequested: true,
+    enrollmentFailure: { reason: 'capture-failed', label: 'Selected project' },
+  };
+  f.table('sync_capture').set(row.key, failure);
+  f.table('video_projects').set(
+    row.rootId,
+    createVideoProjectEntry(
+      { id: row.rootId },
+      { lifecycle: createLibraryLifecycle('temporary', 1) }
+    )
+  );
+  const native = await vi.importActual<typeof import('./capture')>('./capture');
+  io.capture.mockImplementation(native.captureRootCheckpointInTransaction);
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({
+    captured: 0,
+    refused: 1,
+  });
+  expect(f.table('sync_capture').get(row.key)).toEqual(failure);
+});

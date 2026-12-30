@@ -55,10 +55,7 @@ const RISK_DEFINITIONS = Object.freeze({
     level: 'high',
     controls: ['Persistence ownership', 'Unit tests', 'Test coverage'],
     reviews: ['architecture'],
-    docs: [
-      'docs/architecture/persistence-contracts.md',
-      'docs/architecture/storage-state-authority.md',
-    ],
+    docs: ['docs/architecture/storage-state-authority.md'],
     requirements: ['Architecture review', 'Migration and backward compatibility test'],
   },
   'persistence.mutation': {

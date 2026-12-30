@@ -17,9 +17,9 @@ function createDesignReviewSummary(): HTMLDivElement {
     padding: 3px 7px;
     overflow: hidden;
     border-radius: 3px;
-    background: #111827;
+    background: var(--sniptale-color-guide-ink, #111827);
     box-sizing: border-box;
-    color: #ffffff;
+    color: var(--sniptale-color-marker-ink, #fff);
     font: 500 11px/16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     letter-spacing: 0;
     text-align: left;

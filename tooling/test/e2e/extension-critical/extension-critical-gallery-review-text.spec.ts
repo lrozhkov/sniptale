@@ -1562,8 +1562,8 @@ for (const variant of [
       await expect(cards).toHaveCount(2);
       await cards.nth(1).locator('[data-text-open]').click();
       await expect(textbox).toHaveValue('Вторая фраза');
-      const visibility = detail.getByRole('switch', {
-        name: label('gallery.videoReview.textFragmentShown'),
+      const visibility = detail.getByRole('button', {
+        name: label('gallery.videoReview.hideFromVideo'),
         exact: true,
       });
       await visibility.scrollIntoViewIfNeeded();

@@ -99,13 +99,15 @@ it('classifies a successful mutation runner without its report through the colle
 });
 
 it('keeps advisory execution outside canonical wrappers and artifact sealing', () => {
-  const workflow = fs.readFileSync('.github/workflows/_canonical-proof.yml', 'utf8');
+  const workflow = fs.readFileSync('.github/workflows/_additional-reports.yml', 'utf8');
+  expect(fs.readFileSync('.github/workflows/_canonical-proof.yml', 'utf8')).not.toContain(
+    'advisory-artifacts'
+  );
   for (const file of ['tooling/ci/proof-wrapper.mjs', 'tooling/ci/release-wrapper.mjs']) {
     expect(fs.readFileSync(file, 'utf8')).not.toContain('collectCiAdvisoryArtifacts');
   }
   expect(workflow).toContain('  advisory-artifacts:');
-  expect(workflow).toContain('needs: canonical-qa');
-  expect(workflow).toContain("needs.canonical-qa.result == 'success'");
+  expect(workflow).toContain('workflow_call:');
   expect(workflow).toContain('continue-on-error: true');
   expect(workflow).toContain('node tooling/ci/advisory-artifacts.mjs "$PROOF_LANE"');
   const installIndex = workflow.indexOf('npm ci --ignore-scripts --prefix tooling/test/mutation');

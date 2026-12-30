@@ -93,6 +93,37 @@ async function archive(
 }
 
 describe('media backup v6 inspection', () => {
+  it('rejects a valid folder tree with an unowned placement before restore can start', async () => {
+    const { manifest } = fixture();
+    const output = createArchiveMemorySink();
+    const writer = createArchiveWriter(output.sink);
+    await writer.addText(
+      '_sniptale/manifest.json',
+      JSON.stringify({
+        ...manifest,
+        layout: 'library-folders-v8',
+        catalogs: [],
+        sharedObjects: [],
+        totals: {
+          bytes: 0,
+          objects: 0,
+          roots: 0,
+          rootsByProfile: { ...manifest.totals.rootsByProfile, libraryItems: 0 },
+        },
+        libraryFolders: {
+          version: 1,
+          scope: 'all',
+          folders: [{ id: 'empty', tree: 'files', name: 'Empty', parentId: null }],
+          placements: [{ item: { kind: 'media', id: 'missing' }, folderId: 'empty' }],
+        },
+      })
+    );
+    await writer.close();
+    await expect(inspectMediaHubBackupV6(output.blob())).rejects.toThrow(
+      'does not match an archived item'
+    );
+  });
+
   it('validates the closed archive and returns a stable central-directory fingerprint', async () => {
     const file = await archive();
     const first = await inspectMediaHubBackupV6(file);

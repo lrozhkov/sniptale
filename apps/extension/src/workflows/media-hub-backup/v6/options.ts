@@ -2,6 +2,7 @@ import type { MediaHubBackupExportOptions, MediaHubBackupSelectedScope } from '.
 
 export const FULL_MEDIA_HUB_BACKUP_EXPORT_OPTIONS: MediaHubBackupExportOptions = {
   includeDrafts: false,
+  includeFolders: true,
   includeSourceMetadata: true,
   includeTelemetry: true,
   includeWebSnapshots: true,
@@ -10,6 +11,7 @@ export const FULL_MEDIA_HUB_BACKUP_EXPORT_OPTIONS: MediaHubBackupExportOptions =
 
 export const SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS: MediaHubBackupExportOptions = {
   includeDrafts: false,
+  includeFolders: false,
   includeSourceMetadata: false,
   includeTelemetry: false,
   includeWebSnapshots: false,
@@ -31,6 +33,10 @@ export function createMediaHubBackupExportOptions(
 ): MediaHubBackupExportOptions {
   return {
     includeDrafts: options.includeDrafts ?? FULL_MEDIA_HUB_BACKUP_EXPORT_OPTIONS.includeDrafts,
+    includeFolders: options.includeFolders ?? true,
+    ...(options.folderItems ? { folderItems: structuredClone(options.folderItems) } : {}),
+    ...(options.folderIds ? { folderIds: [...new Set(options.folderIds)] } : {}),
+    ...(options.folderRevision !== undefined ? { folderRevision: options.folderRevision } : {}),
     includeSourceMetadata:
       options.includeSourceMetadata ?? FULL_MEDIA_HUB_BACKUP_EXPORT_OPTIONS.includeSourceMetadata,
     includeTelemetry:

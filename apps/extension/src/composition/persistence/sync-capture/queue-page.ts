@@ -1,7 +1,11 @@
 import type { IDBPTransaction } from 'idb';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { SYNC_QUEUE_SCOPE_STATUS_INDEX } from '../infrastructure/indexed-db/sync-queue-index-migration';
-import { SYNC_OUTBOX_STORE } from '../infrastructure/indexed-db/core.stores';
+import {
+  SYNC_PENDING_SCOPE_DUE_INDEX,
+  SYNC_QUEUE_SCOPE_STATUS_INDEX,
+} from '../infrastructure/indexed-db/sync-queue-index-migration';
+import { SYNC_CAPTURE_STORE, SYNC_OUTBOX_STORE } from '../infrastructure/indexed-db/core.stores';
+import { parseSyncCaptureRecord } from './guards';
 import {
   parseSyncConnectionIdentity,
   sameSyncConnectionIdentity,
@@ -51,6 +55,15 @@ interface SyncQueueCursor {
   status?: 'failed' | 'interrupted';
   authorization?: SyncConnectionIdentity | null;
 }
+const checkpointKeyPrefix = '["pending-checkpoint",';
+interface PendingCursor {
+  scope: SyncQueueScope;
+  authorization: SyncConnectionIdentity | null;
+  filter: SyncQueueFilter;
+  pendingAfter: string;
+  dueAt: number;
+}
+
 /** Detach and validate page limits, filter selection, and enrollment-bound cursor evidence. */
 export function parseSyncQueuePageInput(
   scope: SyncQueueScope,
@@ -58,6 +71,7 @@ export function parseSyncQueuePageInput(
 ): {
   limit: number;
   cursor: SyncQueueCursor | null;
+  pendingCursor?: PendingCursor;
   filter: SyncQueueFilter;
   explicitFilter: boolean;
   order: NonNullable<SyncQueueCursor['order']>;
@@ -77,13 +91,38 @@ export function parseSyncQueuePageInput(
   let acceptedCursor: SyncQueueCursor | null = null;
   if (cursor !== undefined && cursor !== null) {
     const cursorScope = isRecord(cursor) ? parseSyncQueueScope(cursor['scope']) : null;
-    if (
-      !isRecord(cursor) ||
-      !cursorScope ||
-      !sameQueueScope(scope, cursorScope) ||
-      !queueIdentity(cursor['afterOperationId'])
-    )
+    if (!isRecord(cursor) || !cursorScope || !sameQueueScope(scope, cursorScope))
       throw new Error('Invalid sync queue cursor.');
+    if ('pendingAfter' in cursor) {
+      const after = cursor['pendingAfter'];
+      const authorization = parseSyncConnectionIdentity(cursor['authorization']);
+      if (
+        !explicitFilter ||
+        cursor['filter'] !== filter ||
+        'afterOperationId' in cursor ||
+        (authorization === null && cursor['authorization'] !== null) ||
+        !queueOrdinal(cursor['dueAt']) ||
+        typeof after !== 'string' ||
+        after.length > 2048 ||
+        !after.startsWith(checkpointKeyPrefix)
+      )
+        throw new Error('Invalid sync queue cursor.');
+      return {
+        limit,
+        cursor: null,
+        pendingCursor: {
+          scope: cursorScope,
+          authorization,
+          filter,
+          pendingAfter: after,
+          dueAt: cursor['dueAt'],
+        },
+        filter,
+        explicitFilter,
+        order,
+      };
+    }
+    if (!queueIdentity(cursor['afterOperationId'])) throw new Error('Invalid sync queue cursor.');
     acceptedCursor = { scope: cursorScope, afterOperationId: cursor['afterOperationId'] };
     if (explicitFilter || cursor['filter'] !== undefined) {
       const authorization =
@@ -262,6 +301,65 @@ function queueSource(
     ...controls,
   };
 }
+/** Only the explicit queue view reads a bounded page of compact pending rows. */
+async function pendingPage(
+  tx: QueueTransaction,
+  scope: SyncQueueScope,
+  input: ReturnType<typeof parseSyncQueuePageInput>,
+  authorization: SyncConnectionIdentity | null
+) {
+  const { pendingRoots: count, minimumPendingDueAt: minimumDueAt } =
+    await readSyncPendingCheckpointSummaryInTransaction(tx, scope);
+  const after = input.pendingCursor;
+  const index = tx.objectStore(SYNC_CAPTURE_STORE).index(SYNC_PENDING_SCOPE_DUE_INDEX);
+  const scopeKey = [
+    'pending-checkpoint',
+    scope.spaceId,
+    scope.connectionGeneration,
+    scope.profileCreatedAt,
+  ];
+  const lower = [...scopeKey, after?.dueAt ?? 0];
+  const range = IDBKeyRange.bound(lower, [...scopeKey, Number.MAX_SAFE_INTEGER]);
+  let cursor = count ? await index.openCursor(range) : null;
+  if (cursor && after && Array.isArray(cursor.key) && cursor.key[4] === after.dueAt) {
+    if (typeof cursor.primaryKey !== 'string') throw new Error('Invalid pending checkpoint key.');
+    if (cursor.primaryKey < after.pendingAfter)
+      cursor = await cursor.continuePrimaryKey(lower, after.pendingAfter);
+    if (cursor?.primaryKey === after.pendingAfter) cursor = await cursor.continue();
+  }
+  const failures = [];
+  let last: PendingCursor | undefined;
+  for (let scanned = 0; cursor && scanned < input.limit; scanned++) {
+    const pending = parseSyncCaptureRecord(cursor.value);
+    if (
+      pending?.kind !== 'pending-checkpoint' ||
+      pending.key !== cursor.primaryKey ||
+      !sameQueueScope(scope, pending)
+    )
+      throw new Error('Invalid pending checkpoint.');
+    last = {
+      scope,
+      authorization,
+      filter: input.filter,
+      pendingAfter: pending.key,
+      dueAt: pending.dueAt,
+    };
+    if (pending.enrollmentFailure)
+      failures.push({
+        rootKind: pending.rootKind,
+        rootId: pending.rootId,
+        ...pending.enrollmentFailure,
+      });
+    cursor = await cursor.continue();
+  }
+  return {
+    count,
+    minimumDueAt,
+    ...(failures.length ? { failures } : {}),
+    ...(cursor && last ? { nextCursor: last } : {}),
+  };
+}
+
 /** Read bounded projections using the queue owner's admitted transaction and capture joins. */
 export async function readSyncQueuePageInTransaction(
   tx: QueueTransaction,
@@ -272,8 +370,9 @@ export async function readSyncQueuePageInTransaction(
   const { limit } = input;
   const afterOperationId = input.cursor?.afterOperationId ?? null;
   const authorization = input.explicitFilter ? await admission.readAuthorization(tx, scope) : null;
-  if (input.cursor?.filter !== undefined) {
-    const expected = input.cursor.authorization;
+  const selectedCursor = input.pendingCursor ?? input.cursor;
+  if (selectedCursor?.filter !== undefined) {
+    const expected = selectedCursor.authorization;
     if (
       expected === undefined ||
       (expected === null
@@ -283,16 +382,7 @@ export async function readSyncQueuePageInTransaction(
       throw new Error('Sync queue page connection changed.');
   }
   const problemCount = input.explicitFilter ? await countProblems(tx, scope) : null;
-  const pendingSummary = input.explicitFilter
-    ? await readSyncPendingCheckpointSummaryInTransaction(tx, scope)
-    : null;
-  const pending =
-    pendingSummary === null
-      ? null
-      : {
-          count: pendingSummary.pendingRoots,
-          minimumDueAt: pendingSummary.minimumPendingDueAt,
-        };
+  const pending = input.explicitFilter ? await pendingPage(tx, scope, input, authorization) : null;
   if (input.filter !== 'all') {
     const page = await filteredPage(tx, scope, input, authorization, admission);
     return { ...page, problemCount, pending };

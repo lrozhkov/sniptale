@@ -26,18 +26,23 @@ export type BorderAppearancePatch = Omit<Partial<QuickEditBorder>, 'area'> & {
 /** Source geometry and stroke appearance share the selected effect's draft owner. */
 export function BorderAppearanceFields(props: {
   value: QuickEditBorder;
+  enterEnabled?: boolean;
+  exitEnabled?: boolean;
   onChange(patch: BorderAppearancePatch): void;
   Details: ComponentType<InspectorDisclosureProps>;
   preferenceId: string;
+  bindingControl?: ReactNode;
   renderStroke?: (choice: ReactNode) => ReactNode;
   onPreview?: ((patch: BorderAppearancePatch | null) => void) | undefined;
 }) {
   const { value, onChange, Details } = props;
+  const showOrigin =
+    (props.enterEnabled !== false && value.reveal !== 'fade') ||
+    (props.exitEnabled !== false && value.exitReveal !== 'fade') ||
+    (borderHoldMode(value) === 'rotate' && value.segmentPercent < 100);
   const strokeChoice = (
     <SegmentedRow
       columns={3}
-      layout={props.renderStroke ? 'stacked' : 'inline'}
-      showOptionLabels={!!props.renderStroke}
       ariaLabel={translate('gallery.videoReview.borderStyle')}
       label={translate('gallery.videoReview.borderStyle')}
       value={value.style}
@@ -87,12 +92,7 @@ export function BorderAppearanceFields(props: {
         onChange={(width) => onChange({ width })}
       />
       {props.renderStroke ? null : strokeChoice}
-      {value.reveal !== 'fade' ||
-      value.exitReveal !== 'fade' ||
-      (value.loop &&
-        value.style !== 'solid' &&
-        value.segmentPercent < 100 &&
-        (value.motion === 'clockwise' || value.motion === 'counterclockwise')) ? (
+      {showOrigin ? (
         <SegmentedRow
           columns={5}
           ariaLabel={translate('gallery.videoReview.borderOrigin')}
@@ -113,6 +113,7 @@ export function BorderAppearanceFields(props: {
         onPreview={(roundness) => props.onPreview?.(roundness === null ? null : { roundness })}
         onChange={(roundness) => onChange({ roundness })}
       />
+      {props.bindingControl}
       <Details
         preferenceId={props.preferenceId}
         label={translate('gallery.videoReview.preciseArea')}
@@ -140,6 +141,7 @@ export function BorderHoldFields(props: {
   return (
     <>
       <SegmentedRow<'still' | 'rotate' | 'pulse' | 'ripple'>
+        showOptionLabels="auto"
         columns={border.style === 'solid' ? 3 : 4}
         ariaLabel={translate('gallery.videoReview.focusReveal')}
         label={translate('gallery.videoReview.focusReveal')}
@@ -289,6 +291,7 @@ export function BorderRevealFields(props: {
   return (
     <>
       <SegmentedRow<'none' | 'fade' | 'draw' | 'both'>
+        showOptionLabels="auto"
         columns={4}
         label={translate('gallery.videoReview.focusReveal')}
         ariaLabel={translate('gallery.videoReview.focusReveal')}

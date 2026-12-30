@@ -135,6 +135,7 @@ function diagnosticReason(error: unknown): DiagnosticReason {
         case 'selection-changed':
         case 'executor-unavailable':
         case 'binding-changed':
+        case 'catalog-changed':
         case 'receipt-invalid':
           return code;
         default:
@@ -254,8 +255,8 @@ export function createSyncQueueRetryWakeup(deps: SyncQueueRetryWakeupDependencie
         if (initial && initial.refused > 0) warnDeferred('initial-discovery', 'unsupported-roots');
         if (
           initial?.remaining &&
-          initial.refused === 0 &&
-          (initial.captured + initial.existing > 0 || initial.advanced === true)
+          (initial.advanced === true ||
+            (initial.refused === 0 && initial.captured + initial.existing > 0))
         )
           followupPending = true;
       } catch (error) {

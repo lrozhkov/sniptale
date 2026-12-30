@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { prepareDecodedVideoFrame } from '../../features/video/composition/draw/decoded-sample';
 import {
@@ -183,7 +184,11 @@ export function ReviewCutTransitionPreview(props: {
               bg-black p-2 text-center text-xs text-white`}
           >
             <span>{translate('gallery.videoReview.cutTransitionFramesUnavailable')}</span>
-            <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+            <ReviewButton
+              leadingIcon={RefreshCw}
+              label={translate('gallery.videoReview.retry')}
+              onClick={retry}
+            />
           </div>
         ) : (
           <div

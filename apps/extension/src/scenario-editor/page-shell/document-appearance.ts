@@ -1,6 +1,20 @@
 import type { CSSProperties } from 'react';
-import { resolveGuideTextStyle } from '../../features/scenario/project/public';
-import type { GuideStyle, GuideBlock } from '@sniptale/runtime-contracts/scenario/types/guide';
+import {
+  isPortableLibraryFont,
+  libraryFontFamily,
+  type LibraryFont,
+} from '@sniptale/runtime-contracts/validation/text';
+import {
+  guideParagraphText,
+  resolveGuideNumbering,
+  resolveGuideTextStyle,
+} from '../../features/scenario/project/public';
+import type {
+  GuideStyle,
+  GuideBlock,
+  GuideProject,
+  GuideParagraph,
+} from '@sniptale/runtime-contracts/scenario/types/guide';
 
 const palettes = {
   paper: {
@@ -28,6 +42,105 @@ const palettes = {
 
 type GuideDocumentStyle = CSSProperties & Record<`--guide-${string}`, string>;
 
+const sans = 'var(--sniptale-font-document-sans, var(--sniptale-font-sans))';
+
+export type GuideFontSample = { text: string; weight?: number; italic?: boolean };
+
+function firstPhrase(paragraphs: GuideParagraph[]): GuideFontSample | undefined {
+  for (const paragraph of paragraphs) {
+    const first = paragraph.runs.find((run) => run.text.trim());
+    if (first) return { text: first.text, weight: first.bold ? 700 : 400, italic: first.italic };
+  }
+  return undefined;
+}
+
+export function guideFontSample(items: GuideProject['items']): GuideFontSample {
+  for (const item of items) {
+    if (item.title.trim()) return { text: item.title, weight: 700 };
+    if (item.kind === 'section') {
+      const sample = firstPhrase(item.paragraphs);
+      if (sample) return sample;
+      continue;
+    }
+    for (const block of item.blocks) {
+      if (block.kind === 'heading' && block.text.trim()) return { text: block.text, weight: 650 };
+      if (block.kind === 'image' && block.caption.trim()) return { text: block.caption };
+      if (block.kind === 'text' || block.kind === 'note') {
+        const sample = firstPhrase(block.paragraphs);
+        if (sample) return sample;
+      }
+    }
+  }
+  return { text: '' };
+}
+
+function documentFamily(font: GuideStyle['font']) {
+  if (font === 'serif') return 'Georgia, "Times New Roman", serif';
+  return isPortableLibraryFont(font) && font !== 'face-golos'
+    ? `${libraryFontFamily(font)}, ${sans}`
+    : sans;
+}
+
+export class GuideFontUnavailableError extends Error {
+  constructor(
+    readonly legacy = false,
+    readonly character?: string
+  ) {
+    super('Guide font unavailable.');
+  }
+}
+
+/** Both the font projection and the streamed HTML must fit the standalone viewer's budget. */
+export class GuideHtmlBudgetError extends Error {
+  constructor() {
+    super('Guide preview budget exceeded');
+  }
+}
+
+/** Only document text and effective step overrides can require additional embedded bytes. */
+export function guideDocumentFonts(project: GuideProject, standalone = false) {
+  const fonts = new Set<LibraryFont>();
+  const add = (font: GuideStyle['font']) => {
+    if (font === 'sans' || font === 'face-golos') return;
+    if (isPortableLibraryFont(font)) fonts.add(font);
+    else if (standalone) throw new GuideFontUnavailableError(font === 'serif');
+  };
+  add(project.style.font);
+  for (const item of project.items) {
+    if (item.kind === 'step' && item.styleOverrides.font !== undefined)
+      add(item.styleOverrides.font);
+  }
+  return [...fonts];
+}
+
+/** Match the reader's visible content, excluding image metadata, links and navigation controls. */
+export function guideFontUsage(project: GuideProject) {
+  const usage = new Map<LibraryFont, string>();
+  const numbers = resolveGuideNumbering(project.items);
+  const add = (font: GuideStyle['font'], text: string) => {
+    const id = font === 'sans' ? 'face-golos' : font;
+    if (text && isPortableLibraryFont(id)) usage.set(id, (usage.get(id) ?? '') + text);
+  };
+  add(project.style.font, project.name);
+  for (const item of project.items) {
+    if (item.kind === 'section') {
+      add(project.style.font, item.title);
+      add(project.style.font, guideParagraphText(item.paragraphs));
+      continue;
+    }
+    const font = item.styleOverrides.font ?? project.style.font;
+    add(font, numbers.get(item.id)?.label ?? '');
+    add(font, item.title);
+    for (const block of item.blocks) {
+      if (block.kind === 'heading') add(font, block.text);
+      if (block.kind === 'image') add(font, block.caption);
+      if (block.kind === 'text' || block.kind === 'note')
+        add(font, guideParagraphText(block.paragraphs));
+    }
+  }
+  return usage;
+}
+
 /** Projects canonical appearance into local document variables, independent of app chrome. */
 export function guideDocumentStyle(style: GuideStyle): GuideDocumentStyle {
   const palette = palettes[style.theme];
@@ -37,10 +150,7 @@ export function guideDocumentStyle(style: GuideStyle): GuideDocumentStyle {
     '--guide-muted': palette.muted,
     '--guide-border': palette.border,
     '--guide-accent': style.accentColor ?? palette.accent,
-    '--guide-font':
-      style.font === 'serif'
-        ? 'Georgia, "Times New Roman", serif'
-        : 'var(--sniptale-font-document-sans, var(--sniptale-font-sans))',
+    '--guide-font': documentFamily(style.font),
     '--guide-padding': { compact: '1.25rem', comfortable: '2rem', spacious: '3rem' }[style.density],
     '--guide-gap': { compact: '0.75rem', comfortable: '1.25rem', spacious: '2rem' }[style.density],
     '--guide-width': { narrow: '640px', standard: '900px', wide: '1200px' }[style.contentWidth],

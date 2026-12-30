@@ -12,16 +12,56 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: 8px 12px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-  background: var(--sniptale-color-surface-panel);
-  color: var(--sniptale-color-text-primary);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
-  font: 400 12px / 1.5 var(--sniptale-font-sans);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--sniptale-control-radius, 6px);
+  color: var(--sniptale-color-surface-panel, Canvas);
+  background: var(--sniptale-color-text-primary, CanvasText);
+  box-shadow: var(--sniptale-shadow-floating);
+  font: 500 13px / 18px var(--sniptale-font-interface, system-ui, sans-serif);
+  cursor: default;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-align: start;
+}
+
+.review-timeline-hint[data-command] {
+  margin: 6px;
+  max-width: min(280px, calc(100vw - 16px));
+}
+
+.review-hint-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.review-hint-heading > span {
+  min-width: 0;
+}
+
+.review-hint-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.review-hint-keys .sniptale-shortcut-key {
+  color: inherit;
+  font: 500 12px / 16px var(--sniptale-font-interface, system-ui, sans-serif);
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.review-hint-description {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  opacity: 0.9;
 }
 
 @position-try --review-timeline-hint-fit {

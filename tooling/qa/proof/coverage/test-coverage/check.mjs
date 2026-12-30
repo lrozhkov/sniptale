@@ -18,7 +18,7 @@ import {
 } from '../../../runtime/process/shared-cli.mjs';
 import { collectCoverageRolloutFiles } from './registry.mjs';
 import { resolveCoverageThreshold } from './thresholds.mjs';
-import { formatCoverageAdvice } from './feedback.mjs';
+import { formatCoverageAdvice, changedBranchNote } from './feedback.mjs';
 import { runLineLengthCheck as lineCheck } from '../../../guards/quality/readability/line-length/check.mjs';
 import { runUnitTests as unit } from '../../unit/verify-unit-tests.mjs';
 import { collectChangedTargets } from '../../../runtime/scope/changed-targets.helpers.mjs';
@@ -240,9 +240,21 @@ export function runTestCoverageCheck({
     coverageDetails.set(relativePath, fileCoverage);
   }
 
+  const notes = [];
+  for (const file of targetFiles) {
+    const coverage = coverageDetails.get(file);
+    const changed = changedTargets.changedLineMap.get(file);
+    const untracked = changedTargets.untrackedFiles.has(file);
+    if (!coverage || (!changed?.size && !untracked)) continue;
+    const count = readText(file).split(/\r?\n/u).length;
+    const lines = untracked ? new Set(Array.from({ length: count }, (_, i) => i + 1)) : changed;
+    const note = changedBranchNote(file, coverage, lines, count);
+    if (note) notes.push(note);
+  }
   return {
     files: targetFiles,
     skipped: false,
+    ...(notes.length ? { consoleOutput: notes.join('\n') + '\n' } : {}),
     violations: allow(
       collectCoverageViolations(targetFiles, summaries, { changedTargets, coverageDetails }),
       baseline
@@ -281,6 +293,7 @@ if (script(import.meta.url)) {
     process.exit(1);
   }
 
+  if (result.consoleOutput) process.stdout.write(result.consoleOutput);
   if (result.violations.length > 0) {
     print('Coverage:', result.violations);
     process.exit(1);

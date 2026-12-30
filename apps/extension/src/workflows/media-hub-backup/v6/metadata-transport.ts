@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { decodePortableImageHistory } from './root-codecs/image-history';
 import type { ArchiveReader, ArchiveRootDescriptor } from '../../../composition/archive-transfer';
 import { isWindowHeaderFavicon } from '@sniptale/runtime-contracts/window-header';
@@ -14,7 +15,8 @@ import { decodePortableEditorDocument } from './root-codecs/editor-document';
 
 function validateDocumentAssets(
   envelope: MediaHubBackupRootEnvelope,
-  phase: 'encode' | 'read'
+  phase: 'encode' | 'read',
+  reader?: RampFormat
 ): void {
   try {
     const assetsByObjectId = new Map(
@@ -26,6 +28,7 @@ function validateDocumentAssets(
     ) {
       const metadata = parsePortableMediaMetadata(envelope.metadata, {
         allowLibraryRelationships: true,
+        reader,
       });
       if (metadata.workspace) {
         decodePortableEditorDocument({ document: metadata.workspace.document, assetsByObjectId });
@@ -51,19 +54,21 @@ function jsonBytes(value: unknown): number {
 export async function encodeBackupMetadata(
   item: MediaHubBackupRootInventoryItem,
   ordinal: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  reviewReader?: RampFormat
 ) {
   try {
     const payload = await item.load(signal);
     assertMetadataJson(payload.metadata);
-    assertArchiveRootMetadataIdentity(item.descriptor, payload.metadata);
+    assertArchiveRootMetadataIdentity(item.descriptor, payload.metadata, reviewReader);
     validateDocumentAssets(
       {
         descriptor: item.descriptor,
         metadata: payload.metadata,
         objects: payload.objects.map((object) => object.ref),
       },
-      'encode'
+      'encode',
+      reviewReader
     );
     const expandedBytes =
       jsonBytes(payload.metadata) +
@@ -125,7 +130,8 @@ export async function encodeBackupMetadata(
 export async function decodeBackupMetadata(
   reader: ArchiveReader,
   envelope: MediaHubBackupRootEnvelope,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  reviewReader?: RampFormat
 ): Promise<{ envelope: MediaHubBackupRootEnvelope; expandedBytes: number }> {
   try {
     const transport = envelope.metadata;
@@ -202,7 +208,7 @@ export async function decodeBackupMetadata(
     );
     if (usedImages.size !== images.size) throw new MediaBackupFailure('resource-invalid', 'read');
     assertMetadataJson(decoded);
-    assertArchiveRootMetadataIdentity(envelope.descriptor, decoded);
+    assertArchiveRootMetadataIdentity(envelope.descriptor, decoded, reviewReader);
     const transportIds = new Set(ids);
     const objects = envelope.objects.filter((object) => !transportIds.has(object.objectId));
     const rejectTransportResources = (value: unknown): void => {
@@ -235,7 +241,7 @@ export async function decodeBackupMetadata(
       totalBytes: objects.reduce((sum, object) => sum + object.size, 0),
     };
     const result = { descriptor, metadata: decoded, objects };
-    validateDocumentAssets(result, 'read');
+    validateDocumentAssets(result, 'read', reviewReader);
     return { envelope: result, expandedBytes };
   } catch (error) {
     throw backupFailure(error, 'read');

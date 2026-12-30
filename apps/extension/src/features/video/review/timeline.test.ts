@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { SpeedRamp, speedRamp } from './speed-ramp';
 import {
   buildReviewAudioTimeMap,
   buildReviewCameraTimeMap,
@@ -8,6 +9,7 @@ import {
   createReviewDisplayMap,
   createReviewTimeMap,
   mapReviewAnchor,
+  reviewSegmentSourceTime,
   sourceToReviewResult,
 } from './timeline';
 
@@ -448,4 +450,123 @@ it('keeps display bounds when a camera and narration continue through an earlier
       cut,
     ])
   ).toBeUndefined();
+});
+
+const rampShape = {
+  sourceStart: 2,
+  sourceEnd: 10,
+  inSeconds: 0.4,
+  outSeconds: 0.8,
+  curve: 'smooth',
+} as const;
+const ramp = SpeedRamp.create(rampShape, { mode: 'speed', rate: 4 });
+const rampEdit = {
+  id: 'speed',
+  kind: 'speed',
+  start: 2,
+  end: 10,
+  requestedStart: 2,
+  requestedEnd: 10,
+  rate: 4,
+  audio: 'speed',
+  [speedRamp]: ramp,
+} as const;
+
+it('maps speed ramps on the source, result and display clocks while cuts hide only their slice', () => {
+  const map = createReviewTimeMap(12, [rampEdit]);
+  const display = createReviewDisplayMap(12, [rampEdit]);
+  expect(display.duration).toBe(12);
+  expect(map.getDuration()).toBeCloseTo(6.45, 12);
+  for (const [result, source] of [
+    [2, 2],
+    [2.2, 2.3125],
+    [2.4, 3],
+    [3.15, 6],
+    [3.65, 8],
+    [4.45, 10],
+    [4.65, 10.2],
+    [6.45, 12],
+  ] as const) {
+    expect(map.timelineToSource(result)).toBeCloseTo(source, 12);
+    expect(map.sourceToTimeline(source)).toBeCloseTo(result, 12);
+    expect(display.resultToDisplay(result)).toBeCloseTo(source, 12);
+    expect(display.displayToResult(source)).toBeCloseTo(result, 12);
+  }
+  const cut = {
+    kind: 'cut',
+    id: 'c',
+    start: 3,
+    end: 6,
+    requestedStart: 3,
+    requestedEnd: 6,
+  } as const;
+  const hidden = createReviewTimeMap(12, [rampEdit, cut]);
+  expect(hidden.sourceToTimeline(4)).toBeNull();
+  expect(hidden.sourceToTimeline(8)).toBeCloseTo(2.9, 12);
+  const anchor = mapReviewAnchor({ kind: 'range', start: 2.3125, end: 8 }, hidden.getSegments());
+  expect(anchor.partiallyExcluded).toBe(true);
+  expect(anchor.ranges[0]?.start).toBeCloseTo(2.2, 12);
+  expect(anchor.ranges[1]?.end).toBeCloseTo(2.9, 12);
+});
+
+it('continues a ramp across one skipped hold and pauses independent lanes at the next', () => {
+  const freeze = {
+    kind: 'freeze',
+    id: 'skipped',
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 0.2,
+    frameTime: 1.98,
+    frameDuration: 0.04,
+    shiftCamera: false,
+    shiftAudio: false,
+  } as const;
+  const second = {
+    ...freeze,
+    id: 'pause',
+    start: 8,
+    end: 8,
+    requestedStart: 8,
+    requestedEnd: 8,
+    duration: 1,
+    frameTime: 7.98,
+    shiftCamera: true,
+    shiftAudio: true,
+  };
+  const edits = [rampEdit, freeze, second];
+  const scene = createReviewTimeMap(12, edits);
+  expect(scene.timelineToSource(2.1)).toBe(1.98);
+  expect(scene.timelineToSource(3.9)).toBe(7.98);
+  expect(scene.sourceToTimeline(10.2)).toBeCloseTo(5.85, 12);
+  for (const lane of [buildReviewCameraTimeMap(12, edits), buildReviewAudioTimeMap(12, edits)!]) {
+    const pause = lane.find((part) => part.kind === 'freeze')!;
+    expect(pause.resultStart).toBeCloseTo(3.85, 12);
+    // 0.2 s into the 0.8 s smooth exit, after the lane has skipped the earlier pause.
+    expect(pause.frameTime).toBeCloseTo(8.7671875, 12);
+    const resume = lane.find((part) => part.resultStart === pause.resultEnd)!;
+    expect(resume.sourceStart).toBe(pause.frameTime);
+    expect(reviewSegmentSourceTime(resume, 5.05)).toBeCloseTo(9.375, 12);
+    expect(sourceToReviewResult(9.375, lane)).toBeCloseTo(5.05, 12);
+    expect(lane.at(-1)?.resultEnd).toBeCloseTo(7.45, 12);
+  }
+});
+
+it('preserves both locks for slow Review footage and ignores a profile name from plain data', () => {
+  for (const [goal, click] of [
+    [{ mode: 'duration', duration: 16 }, 18.2],
+    [{ mode: 'speed', rate: 0.5 }, 17.6],
+  ] as const) {
+    const slow = { ...rampEdit, rate: 0.5, [speedRamp]: SpeedRamp.create(rampShape, goal) };
+    const map = createReviewTimeMap(12, [slow]);
+    const display = createReviewDisplayMap(12, [slow]);
+    expect(map.sourceToTimeline(10.2)).toBeCloseTo(click, 12);
+    expect(display.resultToDisplay(click)).toBeCloseTo(10.2, 12);
+    expect(display.displayToResult(10.2)).toBeCloseTo(click, 12);
+    expect(map.getDuration()).toBeCloseTo(click + 1.8, 12);
+  }
+  const plain = { ...structuredClone(rampEdit), speedRamp: ramp.profile };
+  expect(createReviewTimeMap(12, [plain]).getDuration()).toBe(6);
+  expect(buildReviewTimeMap(12, [plain])[1]).not.toHaveProperty('ramp');
 });

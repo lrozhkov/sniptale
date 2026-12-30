@@ -3,6 +3,7 @@ import { createReviewWorkspaceStoreFixture } from './store.test-support';
 
 const cases: Array<{ name: string; row: Record<string, unknown>; key: IDBValidKey }> = [
   { name: 'editor_vector_library', row: { key: 'settings', id: 'wrong' }, key: 'settings' },
+  { name: 'font_library', row: { key: 'mode:guide', id: 'wrong' }, key: 'mode:guide' },
   { name: 'sync_capture', row: { key: 'profile', id: 'wrong' }, key: 'profile' },
   { name: 'sync_outbox', row: { key: 'outgoing', id: 'wrong' }, key: 'outgoing' },
   { name: 'sync_connection', row: { key: 'connection', id: 'wrong' }, key: 'connection' },

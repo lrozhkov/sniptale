@@ -91,4 +91,4 @@ export async function runFocusedLane({
   throw new Error(`Unknown focused QA lane: ${lane}`);
 }
 
-await postQaLaneWorkerResult((input) => runFocusedLane(parseFocusedWorkerInput(input)));
+await postQaLaneWorkerResult(runFocusedLane, parseFocusedWorkerInput);

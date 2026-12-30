@@ -1,0 +1,74 @@
+.review-framing-plane {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  touch-action: none;
+  outline: none;
+}
+
+.review-framing-frame {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.review-framing-plane:focus-visible .review-framing-frame {
+  outline: 1px solid var(--sniptale-color-field-focus);
+  outline-offset: 2px;
+}
+
+.review-framing-frame > .review-focus-grip {
+  --grip-x: -50%;
+  --grip-y: -50%;
+}
+
+.review-framing-frame > :is([data-resize='n'], [data-resize='s']) {
+  left: 50%;
+  width: min(32px, 30%);
+  cursor: ns-resize;
+}
+
+.review-framing-frame > :is([data-resize='e'], [data-resize='w']) {
+  top: 50%;
+  height: min(32px, 30%);
+  cursor: ew-resize;
+}
+
+.review-framing-frame > [data-resize='n'] {
+  top: 0;
+}
+
+.review-framing-frame > [data-resize='s'] {
+  top: 100%;
+}
+
+.review-framing-frame > [data-resize='w'] {
+  left: 0;
+}
+
+.review-framing-frame > [data-resize='e'] {
+  left: 100%;
+}
+
+/* Keep the visible centre and the pointer target inside a flush canvas edge. */
+.review-framing-frame .review-focus-grip {
+  transform: translate(var(--framing-x, 0), var(--framing-y, 0));
+}
+
+.review-framing-frame[data-flush~='n'] [data-resize^='n'] {
+  --framing-y: min(6px, 50%);
+}
+
+.review-framing-frame[data-flush~='s'] [data-resize^='s'] {
+  --framing-y: max(-6px, -50%);
+}
+
+.review-framing-frame[data-flush~='w'] [data-resize$='w'] {
+  --framing-x: min(6px, 50%);
+}
+
+.review-framing-frame[data-flush~='e'] [data-resize$='e'] {
+  --framing-x: max(-6px, -50%);
+}

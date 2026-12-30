@@ -12,6 +12,8 @@ import {
   floatingChromeClassNames,
 } from '@sniptale/ui/floating-chrome';
 import { translate } from '../../../platform/i18n';
+import { FontField } from '../../../ui/font-field';
+import { CalloutFontFieldContext } from '../../../ui/highlighter-preset-editor/callout/inspector-typography';
 import { useEditorEmbedContext } from '../../application/embed-context/context';
 import { useEditorStore } from '../../state/useEditorStore';
 import { TOOL_ICONS, getToolLabel } from '../../chrome/tool-icons';
@@ -34,7 +36,7 @@ import {
   SETTINGS_POPOVER_WIDTH,
 } from '../../../composition/frame-annotation-controls/popover/surface';
 import { loadHighlighterSettings } from '../../../composition/persistence/highlighter';
-import { getDocumentRequiredTitle } from '../toolbar/section-helpers';
+import { getEditorToolHint } from '../toolbar/section-helpers';
 import type { EditorToolbarContentProps } from '../toolbar/types';
 import { EditorFloatingToolHistoryControls } from './history-controls';
 import { DocumentAutosaveStatus } from './document-autosave-status';
@@ -225,43 +227,45 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
             <CanvasToolButtons actions={drawingActions} dataUi="editor.floating.tool-rail" />
             <ContentToolbarDivider dataUi="editor.floating.tool-rail.divider.before-frame" />
             <div className="contents">
-              <FrameAnnotationCreationControls
-                allowInactiveFrameMenu
-                calloutTemplateSourceControl={{
-                  onChange: (source) => setFrameAnnotationTemplateSource('callout', source),
-                  value: annotationTemplateSources.callout,
-                }}
-                context="content"
-                disabled={!props.hasImage}
-                enableCallout={() =>
-                  createEditorDefaultCalloutSettings(
-                    frameAnnotationActive ? annotationDefaults.borderSettings : undefined
-                  )
-                }
-                enableStepBadge={() =>
-                  createEditorDefaultStepBadgeSettings(
-                    frameAnnotationActive ? annotationDefaults.borderSettings : undefined
-                  )
-                }
-                frameActive={frameAnnotationActive}
-                allowElementPlacement={false}
-                standaloneTool={annotationModeActive ? creationKind : null}
-                onStandaloneCreationChange={(options) => {
-                  props.onActivateTool(options ? 'frame-annotation' : 'select');
-                  setCreationKind(options?.annotationKind ?? null);
-                }}
-                onFrameActiveChange={(active) => {
-                  setCreationKind(null);
-                  props.onActivateTool(active ? 'frame-annotation' : 'select');
-                }}
-                onChange={setFrameAnnotationCreationDefaults}
-                resolveMenuDirection={resolveCreationMenuDirection}
-                settings={annotationDefaults}
-                stepBadgeTemplateSourceControl={{
-                  onChange: (source) => setFrameAnnotationTemplateSource('stepBadge', source),
-                  value: annotationTemplateSources.stepBadge,
-                }}
-              />
+              <CalloutFontFieldContext.Provider value={FontField}>
+                <FrameAnnotationCreationControls
+                  allowInactiveFrameMenu
+                  calloutTemplateSourceControl={{
+                    onChange: (source) => setFrameAnnotationTemplateSource('callout', source),
+                    value: annotationTemplateSources.callout,
+                  }}
+                  context="content"
+                  disabled={!props.hasImage}
+                  enableCallout={() =>
+                    createEditorDefaultCalloutSettings(
+                      frameAnnotationActive ? annotationDefaults.borderSettings : undefined
+                    )
+                  }
+                  enableStepBadge={() =>
+                    createEditorDefaultStepBadgeSettings(
+                      frameAnnotationActive ? annotationDefaults.borderSettings : undefined
+                    )
+                  }
+                  frameActive={frameAnnotationActive}
+                  allowElementPlacement={false}
+                  standaloneTool={annotationModeActive ? creationKind : null}
+                  onStandaloneCreationChange={(options) => {
+                    props.onActivateTool(options ? 'frame-annotation' : 'select');
+                    setCreationKind(options?.annotationKind ?? null);
+                  }}
+                  onFrameActiveChange={(active) => {
+                    setCreationKind(null);
+                    props.onActivateTool(active ? 'frame-annotation' : 'select');
+                  }}
+                  onChange={setFrameAnnotationCreationDefaults}
+                  resolveMenuDirection={resolveCreationMenuDirection}
+                  settings={annotationDefaults}
+                  stepBadgeTemplateSourceControl={{
+                    onChange: (source) => setFrameAnnotationTemplateSource('stepBadge', source),
+                    value: annotationTemplateSources.stepBadge,
+                  }}
+                />
+              </CalloutFontFieldContext.Provider>
             </div>
           </>
         )}
@@ -304,7 +308,8 @@ function buildEditorToolActions(props: {
       id: tool,
       kind: EDITOR_TOOL_DESCRIPTOR_KIND_BY_TOOL[tool],
       ...(tool === 'simplify' ? { icon: TOOL_ICONS.simplify } : {}),
-      label: getDocumentRequiredTitle(getEditorToolTitle(tool), props.hasImage),
+      label: getToolLabel(tool),
+      ...getEditorToolHint(tool, props.hasImage),
       onSelect: () => {
         if (props.isToolButtonActive(tool) && isDrawingOptionsTool(tool)) {
           props.onToggleActiveToolOptions?.(tool);
@@ -326,21 +331,4 @@ function isDrawingOptionsTool(tool: EditorTool): boolean {
     tool === 'blur' ||
     tool === 'text'
   );
-}
-
-function getEditorToolTitle(tool: EditorTool): string {
-  const label = getToolLabel(tool);
-  const modifierKey =
-    tool === 'pencil' || tool === 'marker'
-      ? 'content.toolbar.drawingStrokeModifierHint'
-      : tool === 'shape'
-        ? 'content.toolbar.drawingShapeModifierHint'
-        : tool === 'arrow'
-          ? 'content.toolbar.drawingArrowModifierHint'
-          : tool === 'text'
-            ? 'content.toolbar.drawingTextModifierHint'
-            : tool === 'select'
-              ? 'content.toolbar.drawingSelectModifierHint'
-              : null;
-  return modifierKey ? `${label}\n${translate(modifierKey)}` : label;
 }

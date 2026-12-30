@@ -15,7 +15,15 @@ import type { SyncRemoteSelection } from '../../contracts/messaging/contracts/ru
 import { parseSyncRemoteSelection } from '../../contracts/messaging/contracts/runtime/sync-product';
 import { connectionUuid } from '../../composition/persistence/remote-connection/model';
 import type { scanSyncCatalog } from './catalog';
-import { syncCatalogRootKey } from './catalog-graph';
+import { syncCatalogRootKey, type CatalogOperation } from './catalog-graph';
+import type { SyncDownloadAllowance } from './native-residency';
+import {
+  assignPhysicalCopy,
+  checkedPhysicalCopies,
+  createPhysicalCopyVerifier,
+  type PhysicalFileCopies,
+} from './physical-copies';
+import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
 import { createSyncAttempt, hashSyncText, parseSyncOperationText } from './wire-record';
 import { parsePortableSyncRoot } from './prepared-root';
 
@@ -42,20 +50,49 @@ function isAncestor(catalog: Catalog, candidate: string, heads: readonly string[
   return false;
 }
 
-/** Enqueue a chosen immutable version over exact heads, without downloading its file bodies. */
-export async function resolveCatalogConflict(args: {
-  catalog: Catalog;
-  scope: SyncConnectionScope;
-  authorization: SyncConnectionIdentity;
-  selection: SyncRemoteSelection;
-  expectedHeads: readonly string[];
-  operationId: string;
-}) {
+interface ResolutionReads {
+  remote: SyncRemoteStore;
+  signal: AbortSignal;
+  downloadAllowance: SyncDownloadAllowance;
+}
+
+async function retainedBindings(
+  selected: CatalogOperation,
+  { remote, signal, downloadAllowance }: ResolutionReads
+) {
+  const choices = await checkedPhysicalCopies(selected, signal);
+  const owners = new Map<string, PhysicalFileCopies>();
+  const check = createPhysicalCopyVerifier(remote, signal, downloadAllowance);
+  // Dispatch checks a sole mapping with stat. Only alternative paths require streamed checks.
+  const available = async (file: PhysicalFileCopies, key: string) =>
+    file.keys.size === 1 || check(file, key);
+  for (const file of choices.values()) {
+    if (!(await assignPhysicalCopy(file, owners, available, signal)))
+      throw new SyncRemoteError('missing');
+  }
+  return [...owners].map(([remoteKey, file]) => ({ objectId: file.objectId, remoteKey }));
+}
+
+/** Freeze the selected logical version over exact heads after checking alternative file keys. */
+export async function resolveCatalogConflict(
+  args: ResolutionReads & {
+    catalog: Catalog;
+    scope: SyncConnectionScope;
+    authorization: SyncConnectionIdentity;
+    selection: SyncRemoteSelection;
+    expectedHeads: readonly string[];
+    operationId: string;
+  }
+) {
+  const { remote, signal, downloadAllowance, operationId } = args;
+  signal.throwIfAborted();
+  const scope = structuredClone(args.scope);
+  const authorization = structuredClone(args.authorization);
   const selection = parseSyncRemoteSelection(structuredClone(args.selection));
   const heads = [...args.expectedHeads].sort();
   if (
     !selection ||
-    !connectionUuid(args.operationId) ||
+    !connectionUuid(operationId) ||
     heads.length < 2 ||
     heads.length > 32 ||
     heads.some((id) => typeof id !== 'string' || !id || id.length > 256) ||
@@ -67,6 +104,10 @@ export async function resolveCatalogConflict(args: {
   const selected = catalog.operations.get(selection.operationId);
   if (
     !selected ||
+    !selected.attempts.length ||
+    selected.operation.spaceId !== scope.spaceId ||
+    selected.operation.operationId !== selection.operationId ||
+    JSON.stringify(selected.operation) !== selected.operationText ||
     selected.operation.rootKind !== selection.rootKind ||
     selected.operation.rootId !== selection.rootId ||
     hashSyncText(selected.operationText) !== selection.sourceDigest
@@ -75,26 +116,19 @@ export async function resolveCatalogConflict(args: {
   const logical = await parseSyncOperationText(
     JSON.stringify({
       ...selected.operation,
-      operationId: args.operationId,
+      operationId,
       kind: selected.operation.kind === 'delete' ? 'delete' : 'restore',
       parents: heads,
     })
   );
   const recordText = JSON.stringify(logical);
-  const attempt = selected.attempts.find(
-    (candidate) =>
-      candidate.operationText === selected.operationText &&
-      !catalog.invalid.some((invalid) => invalid.key === candidate.recordKey)
-  );
-  if (!attempt) changed();
-  const retained = await createSyncAttempt(recordText, crypto.randomUUID(), attempt.objects);
   const sourceSha256 = hashSyncText(recordText);
   const identity = {
-    scope: args.scope,
-    authorization: args.authorization,
+    scope,
+    authorization,
     rootKind: selection.rootKind,
     rootId: selection.rootId,
-    operationId: args.operationId,
+    operationId,
   };
   const context = await loadConflictResolutionContext(identity);
   if (context.existing) {
@@ -104,6 +138,9 @@ export async function resolveCatalogConflict(args: {
   const root = catalog.roots.get(syncCatalogRootKey(selection.rootKind, selection.rootId));
   if (
     catalog.invalid.length ||
+    catalog.pending.includes(selection.operationId) ||
+    catalog.quarantined.includes(selection.operationId) ||
+    catalog.invalidOperations.includes(selection.operationId) ||
     !root ||
     !root.conflict ||
     root.blocked ||
@@ -123,18 +160,21 @@ export async function resolveCatalogConflict(args: {
           ? portable.name
           : portable.metadata.entry.filename;
   }
+  const bindings = await retainedBindings(selected, { remote, signal, downloadAllowance });
+  const retained = await createSyncAttempt(recordText, crypto.randomUUID(), bindings);
+  signal.throwIfAborted();
   const operation: PreparedCaptureOperation = {
     version: 1,
     kind: 'sync-operation',
     phase: 'prepared',
-    key: JSON.stringify(['resolution', args.scope.spaceId, args.operationId]),
+    key: JSON.stringify(['resolution', scope.spaceId, operationId]),
     createdAt: Date.now(),
-    ...args.scope,
+    ...scope,
     rootKind: selection.rootKind,
     rootId: selection.rootId,
-    rootKey: captureRootKey(args.scope.spaceId, selection.rootKind, selection.rootId),
+    rootKey: captureRootKey(scope.spaceId, selection.rootKind, selection.rootId),
     generation: context.generation + 1,
-    operationId: args.operationId,
+    operationId,
     basis: heads,
     origin: 'local-restore',
     publicationId: null,
@@ -142,7 +182,7 @@ export async function resolveCatalogConflict(args: {
     source: { changeKind, label: label.trim() || selection.rootId },
     prepared: {
       recordText,
-      recordSha256: hashSyncText(recordText),
+      recordSha256: sourceSha256,
       objects: [],
       retainedObjects: retained.objects,
     },

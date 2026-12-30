@@ -17,6 +17,7 @@ import {
 } from '../../../../apps/extension/src/features/video/review/document';
 import {
   readNativeReviewWorkspace,
+  seedNativeReviewWorkspace,
   replaceNativeReviewWorkspace,
 } from '../support/native-review-workspace';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
@@ -231,6 +232,11 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           before: legacyContent,
           after: {
             ...legacyContent,
+            canvas: {
+              width: legacyWorkspace.source.width,
+              height: legacyWorkspace.source.height,
+              crop: { x: 0, y: 0, width: 1, height: 1 },
+            },
             zoom: {
               ...legacyContent.zoom,
               regions: [
@@ -416,7 +422,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await chooseInspectorValue(
         page,
         inspector,
-        label('gallery.videoReview.sourceCropMode'),
+        label('gallery.videoReview.framingCanvasCrop'),
         label('gallery.videoReview.sourceCropEnable')
       );
       await sceneGroup('gallery.videoReview.windowHeader');
@@ -704,6 +710,39 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       });
       await advanced.click();
       await expect(advanced).toHaveAttribute('aria-pressed', 'true');
+      {
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get('mediaId'))
+          .toMatch(/^recording:quick-project:/);
+        // Open a project that already has an outer crop. New projects use clip placement.
+        const legacyUrl = page.url();
+        const legacyId = new URL(legacyUrl).searchParams.get('mediaId')!;
+        await page.goto(host.origin + GALLERY_HARNESS_PATH);
+        const project = (await readNativeReviewWorkspace(page, legacyId))!;
+        const { width, height } = project.source;
+        const before = replayReviewHistory(
+          project.history,
+          project.cursor,
+          project.source,
+          reviewDocumentBaseline(project)
+        ).advancedContent;
+        const after = {
+          ...before,
+          canvas: { width, height, crop: { x: 0, y: 0, width: 1, height: 1 } },
+        };
+        const history = [
+          ...project.history.slice(0, project.cursor),
+          { id: 'legacy-crop', target: 'advancedContent' as const, at: Date.now(), before, after },
+        ];
+        await seedNativeReviewWorkspace(page, {
+          ...project,
+          revision: project.revision + 1,
+          history,
+          cursor: history.length,
+        });
+        await page.goto(legacyUrl);
+        await expect(dialog).toBeVisible();
+      }
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
         .click();
@@ -724,7 +763,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await chooseInspectorValue(
         page,
         inspector,
-        label('gallery.videoReview.sourceCropMode'),
+        label('gallery.videoReview.framingCanvasCrop'),
         label('gallery.videoReview.sourceCropEnable')
       );
       await galleryGroup('gallery.videoReview.windowHeader');

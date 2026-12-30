@@ -1,5 +1,13 @@
 import { expect, it } from 'vitest';
-import { layoutIssuePaths, editingToolSchemas, editorTools, parseEditingRequest } from './editing';
+import {
+  layoutIssuePaths,
+  editingToolSchemas,
+  editorTools,
+  parseEditingRequest,
+  exportCapabilitiesTool,
+  localRenderProfile,
+  localRenderRate,
+} from './editing';
 
 it('publishes unique strict object tools and versioned writes', () => {
   const catalog = editingToolSchemas();
@@ -29,6 +37,175 @@ it('publishes unique strict object tools and versioned writes', () => {
       expect(tool.inputSchema.required).toEqual(expect.arrayContaining(['version']));
   }
 });
+it('admits optional caption margins in frame-height units and rejects unbounded values', () => {
+  const request = (fields: object) => ({
+    type: 'edit.batch',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    operations: [
+      {
+        type: 'captions.style',
+        enabled: true,
+        style: {
+          position: 'bottom',
+          fontSize: 0.04,
+          color: '#ffffff',
+          background: '#000000',
+          ...fields,
+        },
+      },
+    ],
+  });
+  for (const fields of [
+    {},
+    { margin: 0 },
+    { margin: 0.125 },
+    { margin: 0.5 },
+    { margin: 0.125, font: 'face-literata' },
+    { margin: 0, font: 'face-file-' + 'b'.repeat(64) },
+  ]) {
+    const command = request(fields);
+    expect(parseEditingRequest(command)).toEqual(command);
+  }
+  for (const margin of [-0.01, 0.501, Infinity, NaN, null, '0.1'])
+    expect(() => parseEditingRequest(request({ margin }))).toThrow('invalid-request');
+  expect(() => parseEditingRequest(request({ marginTop: 0.1 }))).toThrow('invalid-request');
+  for (const font of ['face-missing', 'file:///local.ttf', 'face-system-4142-' + 'a'.repeat(64)]) {
+    expect(() => parseEditingRequest(request({ font }))).toThrow('invalid-request');
+  }
+  for (const mcp of [false, true]) {
+    const tools = editingToolSchemas(false, mcp);
+    const input = tools.find(({ name }) => name === 'edit.batch')!.inputSchema;
+    const output = tools.find(({ name }) => name === 'project.inspect')!.outputSchema;
+    for (const schema of [input, output]) {
+      expect(JSON.stringify(schema)).toContain('"margin"');
+      expect(JSON.stringify(schema)).toContain('literata');
+    }
+  }
+});
+
+it('reserves style and composition for track locks', () => {
+  const write = {
+    type: 'tracks.switch',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+  };
+  const locked = { style: true, composition: false };
+  expect(parseEditingRequest({ ...write, locked })).toEqual({ ...write, locked });
+  for (const key of ['enabled', 'outputVisible'])
+    expect(() => parseEditingRequest({ ...write, [key]: locked })).toThrow('invalid-request');
+});
+
+it('separates montage commands, material grants and original selection from project storage', () => {
+  const write = { requestId: crypto.randomUUID(), version: crypto.randomUUID() };
+  const split = { kind: 'split', trackId: 'other', clipId: 'second', time: 1 };
+  const montage = { ...write, type: 'montage.edit', edit: split };
+  const source = { version: write.version, type: 'montage.source', mediaId: 'recording:two' };
+  const video = { ...write, type: 'media.import', target: 'clip', file: 'second.webm' };
+  const capture = { type: 'tracks.read', catalog: { kind: 'captured', sourceId: 'B' } };
+  const frame = {
+    type: 'frames.render',
+    version: write.version,
+    times: [1],
+    sourceId: 'B',
+    timeDomain: 'source',
+  };
+  const audio = {
+    type: 'preview.range',
+    ...write,
+    start: 0,
+    end: 1,
+    mode: 'audio',
+    timeDomain: 'source',
+    sourceId: 'B',
+  };
+  const transfer = {
+    ...write,
+    type: 'templates.apply',
+    tool: 'text',
+    target: 'left',
+    source: { target: 'right' },
+    groups: ['color'],
+  };
+  const settings = { muted: false, volume: 0.6 };
+  const track = { kind: 'track-audio', trackId: 'screen', audio: settings };
+  const sound = { kind: 'sound', soundId: 'effect', edit: { kind: 'settings', audio: settings } };
+  for (const edit of [track, sound])
+    expect(parseEditingRequest({ ...montage, edit })).toEqual({ ...montage, edit });
+  for (const command of [montage, source, video, capture, frame, audio, transfer])
+    expect(parseEditingRequest(command)).toEqual(command);
+  for (const command of [
+    { ...montage, edit: { ...split, source: {} } },
+    { ...montage, edit: { ...split, time: -1 } },
+    { ...montage, edit: { kind: 'binding', before: null, after: {} } },
+    { ...montage, edit: { kind: 'structure' } },
+    { ...montage, edit: { ...track, audio: { ...settings, ranges: [] } } },
+    {
+      ...montage,
+      edit: { ...sound, edit: { kind: 'settings', audio: { ...settings, mutes: [] } } },
+    },
+    { ...montage, review: { connectionId: crypto.randomUUID(), noteId: 'task', revision: 1 } },
+    { ...video, file: '../foreign.webm' },
+    { ...video, muted: true },
+    { ...source, path: 'media.webm' },
+    { ...frame, timeDomain: 'result' },
+    { ...audio, mode: 'video' },
+    { ...transfer, source: { snapshot: {} } },
+    { ...transfer, groups: ['color', 'color'] },
+  ])
+    expect(() => parseEditingRequest(command)).toThrow('invalid-request');
+});
+
+it('requires one speed goal and rejects internal ramp fields at every editing entry', () => {
+  const write = { version: crypto.randomUUID(), requestId: crypto.randomUUID() };
+  const edges = { curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 };
+  const source = { kind: 'speed', start: 2, end: 10, audio: 'speed', clipId: 'placed' };
+  const commands = (goal: object) => [
+    { ...write, type: 'timeline.edit', edit: { ...source, ...goal } },
+    { ...write, type: 'edit.batch', timeline: [{ ...source, ...goal }], operations: [] },
+    {
+      ...write,
+      type: 'montage.edit',
+      edit: {
+        kind: 'speed',
+        range: { start: 2, end: 10 },
+        trackIds: ['screen'],
+        microphoneSoundIds: ['mic'],
+        spacing: 'ripple',
+        ...goal,
+      },
+    },
+  ];
+  const byTime = { ramp: { mode: 'duration', duration: 2, ...edges } };
+  const bySpeed = { rate: 1.3, ramp: { mode: 'speed', ...edges } };
+  for (const goal of [
+    bySpeed,
+    byTime,
+    { rate: 0.5, ramp: { ...edges, mode: 'speed', curve: 'linear', inSeconds: 0 } },
+  ])
+    for (const request of commands(goal)) expect(parseEditingRequest(request)).toEqual(request);
+  for (const goal of [
+    {},
+    { ramp: bySpeed.ramp },
+    { ...byTime, rate: 4 },
+    { ...bySpeed, rate: 17 },
+    ...[
+      { duration: 2 },
+      { version: 1 },
+      { windowStart: 0 },
+      { curve: 'bezier' },
+      { outSeconds: -1 },
+      { inSeconds: Infinity },
+    ].map((extra) => ({ ...bySpeed, ramp: { ...bySpeed.ramp, ...extra } })),
+  ])
+    for (const request of commands(goal))
+      expect(() => parseEditingRequest(request)).toThrow('invalid-request');
+  for (const request of commands(bySpeed))
+    expect(() =>
+      parseEditingRequest({ ...request, dryRun: true, confirmSpeed: crypto.randomUUID() })
+    ).toThrow('invalid-request');
+});
+
 it('accepts a bounded video clip id on timeline edits and rejects foreign selectors', () => {
   const write = { version: crypto.randomUUID(), requestId: crypto.randomUUID() };
   const edit = { kind: 'cut', start: 1, end: 2, clipId: 'part-a' };
@@ -98,6 +275,76 @@ it('requires a bound speech selection and refuses provider secrets or endpoint o
   }
 });
 
+it('publishes exclusive saved and direct speech inputs and keeps paid approval in both clients', () => {
+  const request = {
+    type: 'voice.generate',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    selection: {
+      modelId: crypto.randomUUID(),
+      approvedProviderId: crypto.randomUUID(),
+      approvedModelCode: 'speech',
+      approvedDestination: 'sha256:' + 'a'.repeat(64),
+    },
+  };
+  const draft = { text: 'Open settings.\r\n\nChoose a language.', at: 0 };
+  const options = {
+    ...draft,
+    end: 9,
+    subtitles: true,
+    voiceId: 'narrator',
+    speed: 0.75,
+    responseFormat: 'wav',
+    instructions: 'Speak slowly.',
+    reuseRequestId: crypto.randomUUID(),
+  };
+  for (const input of [{ draft }, { draft: options, volume: 0, muteSource: true }]) {
+    const command = { ...request, ...input };
+    expect(parseEditingRequest(command)).toEqual(command);
+  }
+  for (const change of [
+    {},
+    { draft, textId: 'cue' },
+    { draft, requestId: undefined },
+    { draft, version: undefined },
+    { draft, selection: undefined },
+    { draft, selection: { ...request.selection, apiKey: 'key' } },
+    { draft, volume: 2.1 },
+    ...[
+      { text: ' \r\n\t' },
+      { text: 'x'.repeat(2 ** 20 + 1) },
+      { at: -1 },
+      { at: 1, end: 1 },
+      { subtitles: 1 },
+      { speed: 0 },
+      { voiceId: '  ' },
+      { instructions: 'x'.repeat(10_001) },
+      { responseFormat: 'ogg' },
+      { endpoint: 'https://example.invalid' },
+      { generateRemaining: 1 },
+      { reuseRequestId: options.reuseRequestId, generateRemaining: 0 },
+      { reuseRequestId: options.reuseRequestId, generateRemaining: 128 },
+      { reuseRequestId: request.requestId },
+      { reuseRequestId: 'missing' },
+    ].map((values) => ({ draft: { ...draft, ...values } })),
+  ])
+    expect(() => parseEditingRequest({ ...request, ...change })).toThrow('invalid-request');
+  for (const mcp of [false, true]) {
+    const tool = editingToolSchemas(false, mcp).find((item) => item.name === request.type);
+    expect(tool?.inputSchema).toMatchObject({
+      required: expect.arrayContaining(['version', 'requestId', 'selection']),
+      oneOf: [{ required: ['textId'] }, { required: ['draft'] }],
+      properties: {
+        draft: {
+          required: ['text', 'at'],
+          additionalProperties: false,
+          properties: { subtitles: { type: 'boolean' }, speed: { minimum: 0.25, maximum: 4 } },
+        },
+      },
+    });
+  }
+});
+
 it('limits Desktop sessions to the explicit MCP catalog and rejects thread arguments', () => {
   const ordinary = editingToolSchemas(false, true);
   expect(ordinary.some((item) => item.name === 'session.open')).toBe(false);
@@ -148,6 +395,57 @@ it('publishes the same result clock for CLI and MCP point inspection', () => {
   for (const mcp of [true, false]) {
     const tool = editingToolSchemas(false, mcp).find((item) => item.name === request.type);
     expect(tool?.inputSchema).toMatchObject({ properties: { at: { type: 'number', minimum: 0 } } });
+  }
+});
+
+it('publishes the same privacy rectangle constraints for CLI and MCP', () => {
+  const shape = { type: 'shape.create', start: 0, end: 2, timeDomain: 'result' };
+  const batch = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+  };
+  for (const privacy of [{ mode: 'cover' }, { mode: 'blur', blurRadius: 40 }]) {
+    const input = { ...batch, operations: [{ ...shape, privacy, graphicTrack: 'screen' }] };
+    expect(parseEditingRequest(input)).toEqual(input);
+  }
+  for (const privacy of [
+    {},
+    { mode: 'pixelate' },
+    { mode: 'blur', text: 'extra' },
+    ...[0, 1.5, 41].map((blurRadius) => ({ mode: 'blur', blurRadius })),
+  ]) {
+    expect(() => parseEditingRequest({ ...batch, operations: [{ ...shape, privacy }] })).toThrow(
+      'invalid-request'
+    );
+  }
+  for (const mcp of [true, false]) {
+    const tool = editingToolSchemas(false, mcp).find((item) => item.name === batch.type);
+    expect(tool?.inputSchema).toMatchObject({
+      properties: {
+        operations: {
+          items: {
+            oneOf: expect.arrayContaining([
+              expect.objectContaining({
+                properties: expect.objectContaining({
+                  type: { const: 'shape.create', type: 'string' },
+                  privacy: expect.objectContaining({
+                    required: ['mode'],
+                    properties: expect.objectContaining({
+                      blurRadius: expect.objectContaining({
+                        type: 'integer',
+                        minimum: 1,
+                        maximum: 40,
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            ]),
+          },
+        },
+      },
+    });
   }
 });
 
@@ -362,6 +660,88 @@ it('accepts a group copy with replacement text and rejects invalid placement or 
       parseEditingRequest({ ...command, operations: [{ ...operation, group }] })
     ).toThrow('invalid-request');
   }
+});
+
+it('validates export options, visible channels and client waits without accepting transport', () => {
+  const request = {
+    type: 'export.start',
+    requestId: '01234567-89ab-1def-8123-456789012345',
+    version: crypto.randomUUID(),
+    format: 'video',
+  };
+  const range = { start: 1.25, end: 2.5 };
+  const material = { kind: 'audio', scope: 'selection', selection: range };
+  const cut = { ...request, selection: range, waitMs: 30000 };
+  expect(parseEditingRequest(request)).toEqual(request);
+  expect(parseEditingRequest(cut)).toEqual(cut);
+  for (const extra of [
+    { container: 'webm', verify: true, settings: { frameRateMode: 'constant', frameRate: 30 } },
+    { format: 'archive', waitMs: 0 },
+    { format: 'archive', verify: false },
+    { destination: 'gallery' },
+    { destination: 'preview', selection: range },
+    ...[
+      material,
+      { kind: 'frame', time: 0 },
+      { kind: 'animation', format: 'gif', fps: 15, resolution: '480P', selection: range },
+      { kind: 'subtitles', format: 'vtt', onlyShown: true },
+      { kind: 'chapters', format: 'csv', source: 'markers' },
+      { kind: 'markers', format: 'txt' },
+      { kind: 'report' },
+    ].map((item) => ({ format: 'material', material: item })),
+  ])
+    expect(parseEditingRequest({ ...request, ...extra })).toEqual({ ...request, ...extra });
+  for (const extra of [
+    { waitMs: 30001 },
+    { waitMs: -1 },
+    { url: 'https://example.test' },
+    { render: { token: 'abc' } },
+    { settings: { codec: 'avc' } },
+    { selection: { start: 3, end: 2 } },
+    { format: 'archive', container: 'mp4' },
+    { format: 'archive', verify: true },
+    { destination: 'gallery', selection: range },
+    { destination: 'preview' },
+    { format: 'archive', selection: range },
+    { material },
+    { format: 'material' },
+    { format: 'material', material, destination: 'gallery' },
+    { format: 'material', material: { kind: 'audio', scope: 'selection' } },
+    { format: 'material', material: { ...material, scope: 'full' } },
+    {
+      format: 'material',
+      material: {
+        kind: 'animation',
+        fps: 24,
+        resolution: '480P',
+        format: 'webp',
+        selection: range,
+      },
+    },
+  ])
+    expect(() => parseEditingRequest({ ...request, ...extra })).toThrow('invalid-request');
+  for (const mcp of [true, false]) {
+    const tool = editingToolSchemas(true, mcp).find((item) => item.name === 'export.start');
+    expect(tool?.inputSchema.properties).toHaveProperty('material');
+    expect(tool?.inputSchema.properties).not.toHaveProperty('out');
+  }
+});
+
+it.each([
+  { type: 'frames.render', times: [1] },
+  { type: 'export.start', requestId: crypto.randomUUID(), format: 'video' },
+])('admits supported rates and rejects retired sampling for $type', (input) => {
+  const request = { ...input, version: crypto.randomUUID() };
+  for (const frameRate of [0, 24, 30, 60]) {
+    for (const settings of [{ frameRate }, { frameRate, frameRateMode: 'constant' }]) {
+      const current = { ...request, settings };
+      expect(parseEditingRequest(current)).toEqual(current);
+    }
+    expect(() =>
+      parseEditingRequest({ ...request, settings: { frameRate, frameRateMode: 'adaptive' } })
+    ).toThrow('unsupported-frame-rate-mode');
+  }
+  expect(() => parseEditingRequest({ ...request, settings: { frameRate: 31 } })).toThrow();
 });
 
 it('shares export settings with result frames and refuses them on the original', () => {
@@ -634,4 +1014,304 @@ it('accepts source and result times for review task intervals while rejecting un
   expect(validate('source')).toBe(true);
   expect(validate('result')).toBe(true);
   expect(validate('unknown')).toBe(false);
+});
+
+it('accepts a listed material or a copy of the active project and refuses navigation overrides', () => {
+  const version = crypto.randomUUID();
+  const requestId = crypto.randomUUID();
+  for (const input of [
+    { type: 'project.copy', version, requestId },
+    { type: 'project.fromLibrary', version, requestId, mediaId: 'one' },
+    { type: 'project.list', materials: true },
+  ]) {
+    expect(parseEditingRequest(input)).toEqual(input);
+    expect(() => parseEditingRequest({ ...input, projectId: 'foreign' })).toThrow(
+      'invalid-request'
+    );
+  }
+});
+
+it('accepts a local font only through its own grant and rejects paths and image targets', () => {
+  const input = {
+    type: 'media.import',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    target: 'font',
+    file: 'title.woff2',
+  };
+  expect(parseEditingRequest(input)).toEqual(input);
+  for (const patch of [
+    { file: '../title.ttf' },
+    { file: 'poster.png' },
+    { target: 'background' },
+    { target: 'clip' },
+    { muted: true },
+  ]) {
+    expect(() => parseEditingRequest({ ...input, ...patch })).toThrow('invalid-request');
+  }
+});
+
+it('admits bounded per-clip placement requests and rejects empty batches and out-of-source masks', () => {
+  const write = {
+    type: 'montage.edit',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+  };
+  const change = { clipId: 'header', value: { crop: { x: 0, y: 0, width: 1, height: 0.2 } } };
+  for (const edit of [
+    { kind: 'framing-default', fit: 'auto' },
+    { kind: 'canvas-layout', enabled: true },
+    { kind: 'clip-framing', changes: [change, { clipId: 'other', value: null }] },
+  ])
+    expect(parseEditingRequest({ ...write, edit })).toEqual({ ...write, edit });
+  for (const changes of [
+    [],
+    [{ ...change, value: { scale: -1 } }],
+    [{ ...change, value: { crop: { ...change.value.crop, x: 0.5 } } }],
+  ]) {
+    expect(() =>
+      parseEditingRequest({ ...write, edit: { kind: 'clip-framing', changes } })
+    ).toThrow('invalid-request');
+  }
+});
+
+it('exposes one typed render intent for saved video in CLI and MCP', () => {
+  const base = {
+    type: 'export.start',
+    version: crypto.randomUUID(),
+    requestId: '01902bd1-cde4-7154-8895-7dfd27a669a4',
+    format: 'video',
+  };
+  const render = { preset: 'size', targetBytes: 1_000_000, codec: 'av1', provider: 'browser' };
+  const requested = {
+    ...base,
+    container: 'webm',
+    settings: { frameRate: 30 },
+    render,
+    verify: true,
+    waitMs: 400,
+  };
+  for (const input of [base, requested, { ...base, render: {} }, { ...base, format: 'archive' }])
+    expect(parseEditingRequest(input)).toEqual(input);
+  for (const invalid of [
+    { ...base, format: 'archive', render: {} },
+    { ...base, format: 'material', material: { kind: 'report' }, render },
+    { ...base, render: { preset: 'size' } },
+    { ...base, render: { targetBytes: 100 } },
+    { ...base, render: { ...render, targetBytes: 0 } },
+    { ...base, render: { ...render, codec: 'vp10' } },
+    { ...base, settings: { codec: 'av1' } },
+    { ...base, render: { ...render, endpoint: 'https://example.invalid' } },
+    { type: 'frames.render', version: base.version, times: [0], render },
+  ])
+    expect(() => parseEditingRequest(invalid)).toThrow('invalid-request');
+  for (const mcp of [false, true]) {
+    const tools = editingToolSchemas(false, mcp);
+    const guide = tools.find((t) => t.name === 'editor.guide');
+    for (const recipe of ['narration', 'render', 'privacy'])
+      expect(guide?.description).toContain(recipe);
+    const schema = tools.find((t) => t.name === 'export.start')?.inputSchema;
+    expect(schema).toMatchObject({
+      properties: {
+        render: {
+          additionalProperties: false,
+          properties: {
+            provider: { enum: ['auto', 'browser', 'desktop', 'server'] },
+            codec: { enum: expect.arrayContaining(['av1', 'avc']) },
+            preset: { enum: ['balanced', 'fast', 'compact', 'quality', 'compatible', 'size'] },
+            targetBytes: { exclusiveMinimum: 0, maximum: 8 * 1024 ** 3 },
+          },
+        },
+      },
+    });
+    expect(
+      tools.find((t) => t.name === 'frames.render')?.inputSchema.properties
+    ).not.toHaveProperty('render');
+  }
+});
+
+it('keeps a version-only export capability read with a bounded public result in both catalogs', () => {
+  const request = { type: 'export.capabilities', version: crypto.randomUUID() };
+  expect(parseEditingRequest(request)).toEqual(request);
+  for (const extra of [
+    { version: 'latest' },
+    { requestId: crypto.randomUUID() },
+    { waitMs: 1 },
+    { settings: {} },
+    { file: 'sample.mp4' },
+    { destination: 'gallery' },
+    { review: {} },
+  ])
+    expect(() => parseEditingRequest({ ...request, ...extra })).toThrow('invalid-request');
+  for (const mcp of [false, true]) {
+    const tool = editingToolSchemas(false, mcp).find(({ name }) => name === request.type);
+    expect(tool?.inputSchema).toMatchObject({ required: ['version'], additionalProperties: false });
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual([
+      'version',
+      'container',
+      'render',
+    ]);
+  }
+  const output = editorTools.find(({ name }) => name === request.type)!.output;
+  const profile = { container: 'webm', codec: 'vp9', audio: 'opus' };
+  const available = { provider: 'browser', status: 'available', profiles: [profile] };
+  const absent = { provider: 'server', status: 'unavailable', reason: 'not-configured' };
+  const accepts = (providers: unknown[]) =>
+    output.safeParse({ version: request.version, providers }).success;
+  expect(accepts([available, absent])).toBe(true);
+  for (const providers of [
+    [],
+    [available, available],
+    [{ ...available, provider: 'auto' }],
+    [{ ...available, provider: 'desktop' }],
+    [{ ...absent, provider: 'desktop' }],
+    [{ ...available, profiles: [] }],
+    [{ ...available, profiles: [profile, profile] }],
+    [{ ...available, profiles: [{ ...profile, address: 'private' }] }],
+    [{ ...available, profiles: [{ ...profile, audio: 'unknown' }] }],
+    [{ ...available, profiles: Array(33).fill(profile) }],
+    [{ ...absent, reason: 'unknown' }],
+    [{ ...absent, token: 'private' }],
+    [{ ...absent, profiles: [profile] }],
+  ])
+    expect(accepts(providers)).toBe(false);
+});
+
+it('accepts only the two local timings and keeps the private ticket outside export.start', () => {
+  const command = {
+    type: 'export.start',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    format: 'video',
+    render: { provider: 'server' },
+  };
+  const rate = (extra: object) => {
+    const value = parseEditingRequest({ ...command, ...extra });
+    if (value.type !== 'export.start') throw Error();
+    return localRenderRate(value);
+  };
+  expect(rate({})).toBe(10);
+  expect(
+    rate({
+      settings: { frameRate: 30, resolution: 'SOURCE', detailEnhancement: 'off' },
+      container: 'webm',
+    })
+  ).toBe(30);
+  for (const extra of [
+    { settings: { frameRate: 60 } },
+    { settings: { quality: 'LOW' } },
+    { render: { provider: 'browser' } },
+    { render: { provider: 'server', codec: 'av1' } },
+    { render: { provider: 'server', preset: 'compact' } },
+    { container: 'mp4' },
+    { destination: 'gallery' },
+  ])
+    expect(rate(extra)).toBeNull();
+  expect(() => rate({ renderTicket: crypto.randomUUID() })).toThrow();
+});
+
+it('requires explicit MP4 and AVC for local AAC copy, with only the source clock', () => {
+  const render = { provider: 'server', codec: 'avc' };
+  const select = (extra: object) => {
+    const request = parseEditingRequest({
+      type: 'export.start',
+      requestId: crypto.randomUUID(),
+      version: crypto.randomUUID(),
+      format: 'video',
+      container: 'mp4',
+      render,
+      ...extra,
+    });
+    if (request.type !== 'export.start') throw Error();
+    return localRenderProfile(request);
+  };
+  const expected = { fps: 10, profile: { container: 'mp4', video: 'avc', audio: 'aac' } };
+  expect(select({})).toMatchObject(expected);
+  expect(
+    select({
+      destination: 'download',
+      render: { ...render, preset: 'balanced' },
+      settings: { frameRate: 0 },
+    })
+  ).toMatchObject(expected);
+  for (const extra of [
+    { container: undefined },
+    { render: { provider: 'server' } },
+    { render: { ...render, codec: 'vp9' } },
+    { container: 'webm' },
+    { settings: { frameRate: 30 } },
+    { settings: { quality: 'HIGH' } },
+    { destination: 'gallery' },
+  ])
+    expect(select(extra)).toBeNull();
+});
+
+it('requires a complete size filter in both capability schemas without changing the saved version read', () => {
+  const version = crypto.randomUUID();
+  const render = { provider: 'server', codec: 'avc', preset: 'size', targetBytes: 8874171 };
+  const command = (fields: object) => ({ type: 'export.capabilities', version, ...fields });
+  for (const fields of [
+    {},
+    ...[1, 8874171, 16777216, 16777217, 8 * 1024 ** 3].map((targetBytes) => ({
+      container: 'mp4',
+      render: { ...render, targetBytes },
+    })),
+  ]) {
+    expect(exportCapabilitiesTool.input.parse({ version, ...fields })).toEqual({
+      version,
+      ...fields,
+    });
+    expect(parseEditingRequest(command(fields))).toEqual(command(fields));
+  }
+  for (const fields of [
+    { container: 'mp4' },
+    { render },
+    { container: 'webm', render },
+    ...[
+      { provider: 'auto' },
+      { provider: 'browser' },
+      { codec: 'vp9' },
+      { preset: 'balanced' },
+      { preset: undefined },
+      { targetBytes: 0 },
+      { targetBytes: 0.5 },
+      { targetBytes: 8 * 1024 ** 3 + 1 },
+      { targetBytes: undefined },
+      { quality: 'HIGH' },
+    ].map((change) => ({ container: 'mp4', render: { ...render, ...change } })),
+  ]) {
+    expect(exportCapabilitiesTool.input.safeParse({ version, ...fields }).success).toBe(false);
+    expect(exportCapabilitiesTool.request.safeParse(command(fields)).success).toBe(false);
+    expect(() => parseEditingRequest(command(fields))).toThrow('invalid-request');
+  }
+});
+
+it('reserves the local size request for one full AVC download without a quality override', () => {
+  const render = { provider: 'server', preset: 'size', codec: 'avc', targetBytes: 16777216 };
+  const select = (extras: object) => {
+    const command = parseEditingRequest({
+      type: 'export.start',
+      requestId: crypto.randomUUID(),
+      version: crypto.randomUUID(),
+      format: 'video',
+      container: 'mp4',
+      render,
+      ...extras,
+    });
+    if (command.type !== 'export.start') throw Error();
+    return localRenderProfile(command);
+  };
+  for (const settings of [undefined, { frameRate: 0 }, { frameRate: 30 }])
+    expect(select({ settings })).toMatchObject({ fps: 30, profile: { id: 'webcodecs-avc-aac' } });
+  for (const extras of [
+    { container: undefined },
+    { container: 'webm' },
+    { render: { ...render, targetBytes: 16777217 } },
+    { render: { ...render, codec: undefined } },
+    { settings: { frameRate: 24 } },
+    { settings: { quality: 'LOW' } },
+    { destination: 'gallery' },
+    { selection: { start: 0, end: 1 } },
+  ])
+    expect(select(extras)).toBeNull();
 });

@@ -2,6 +2,8 @@
 /// <reference types="./platform/i18n/catalog-projections" />
 
 declare const __ENABLE_DESIGN_SYSTEM__: boolean;
+declare const __SNIPTALE_BUILD_LABEL__: string;
+declare const __SNIPTALE_NATIVE_CHANNEL__: 'stable' | 'beta' | 'dev';
 declare const __SNIPTALE_SECURITY_E2E__: boolean;
 declare const __SNIPTALE_CONTENT_RUNTIME_BUILD_ID__: string | undefined;
 declare const __SNIPTALE_TRACE_WS_URL__: unknown;

@@ -1,3 +1,4 @@
+import { openPreviewDiagnostics } from './support/inspector-utilities';
 import { resolveBrowserViewport } from './support/browser-viewport';
 import {
   buildReviewTimeMap,
@@ -7,6 +8,11 @@ import {
 } from '../../../apps/extension/src/features/video/review/timeline';
 import { createReviewCut } from '../../../apps/extension/src/features/video/review/cuts';
 import type { ReviewEdit } from '../../../apps/extension/src/features/video/review/types';
+import {
+  planSequenceSteps,
+  sequenceEdits,
+} from '../../../apps/extension/src/gallery/video-review/agent-sequence-edit';
+import { sequenceDuration } from '../../../apps/extension/src/features/video/review/montage/clock';
 import { computeQuickEditSceneSize } from '../../../apps/extension/src/features/video/review/advanced/scene';
 import {
   previewPerformanceTest as test,
@@ -15,7 +21,10 @@ import {
   performancePreferences,
   measurePerformanceDrag,
 } from './support/preview-performance-editors';
-import { replaceNativeReviewWorkspace } from './support/native-review-workspace';
+import {
+  replaceNativeReviewWorkspace,
+  seedNativeReviewWorkspace,
+} from './support/native-review-workspace';
 import { expect, type Page, type ConsoleMessage } from '@playwright/test';
 import { previewPerformanceSummary } from './support/preview-performance-report';
 import {
@@ -54,6 +63,7 @@ import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header
 import { inspectVideoWorkspace } from '../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import {
   replayReviewHistory,
+  reviewDocumentBaseline,
   reviewAdvancedContentBaseline,
 } from '../../../apps/extension/src/features/video/review/document';
 import { startHostServer } from './support/host-server';
@@ -85,6 +95,8 @@ import {
   performanceWebcam,
   performanceCaptions,
   performanceEdits,
+  performanceRampOperations,
+  performanceRampEvidence,
   performanceEffectWindows,
   performanceTextClips,
   staticTextControls,
@@ -154,6 +166,10 @@ function percentiles(values: number[]) {
 
 const previewViewport = resolveBrowserViewport();
 const stageVideo = '[data-ui="gallery.videoReview.stage"] video';
+const fullscreenPlayer = (page: Page) =>
+  page.locator(
+    '[data-ui="gallery.videoReview.previewFrame"]:fullscreen [data-ui="gallery.preview.player.controls"]'
+  );
 const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
 const needsCamera = (recipe: Recipe) => !!performanceScenario(recipe).camera;
 const usesSeparateCamera = (recipe: Recipe) =>
@@ -295,28 +311,104 @@ function makeFocusedTail(duration: number, edits: readonly ReviewEdit[]) {
   return tail;
 }
 
+/** Keep recipe names for measurement windows. The sequence owns IDs and the replayed times. */
+function savedGlCuts(document: ReturnType<typeof replayReviewHistory>, cuts: ReviewEdit[]) {
+  if (!document.sequence) throw new Error('Missing replayed GL sequence.');
+  const retained = sequenceEdits(document);
+  expect(retained).toHaveLength(cuts.length);
+  const sourceCuts = retained.map((edit, index) => {
+    const cut = cuts[index]!;
+    // Source to result and back can turn 19.900000000000002 into 19.9. Compare only clock fields this way.
+    expect(edit).toEqual({
+      ...cut,
+      id: expect.any(String),
+      start: expect.closeTo(cut.start, 12),
+      end: expect.closeTo(cut.end, 12),
+      requestedStart: expect.closeTo(cut.requestedStart, 12),
+      requestedEnd: expect.closeTo(cut.requestedEnd, 12),
+    });
+    return { ...edit, id: cut.id };
+  });
+  const resultDuration = sequenceDuration(document.sequence, document.advancedContent.audio);
+  const segments = buildReviewTimeMap(fixture.duration, cuts);
+  expect(resultDuration).toBeCloseTo(segments.at(-1)!.resultEnd, 6);
+  return { sourceCuts, resultDuration };
+}
+
 /** Validate and persist a normal authored history operation after normal source/camera acquisition. */
 async function installRecipe(page: Page, recipe: Recipe) {
   const stored = await readFixtureReviewWorkspace(page);
   if (!stored) throw new Error('Expected saved review before installing performance recipe');
+  if (recipe === 'speed-ramp') {
+    const current = replayReviewHistory(
+      stored.history,
+      stored.cursor,
+      stored.source,
+      reviewDocumentBaseline(stored)
+    );
+    const history = [
+      ...stored.history.slice(0, stored.cursor),
+      ...performanceRampOperations(current, focusedResultEnd),
+    ];
+    await seedNativeReviewWorkspace(page, {
+      ...stored,
+      formatVersion: 7,
+      revision: stored.revision + 1,
+      updatedAt: Date.now(),
+      history,
+      cursor: history.length,
+    });
+    const row = await readFixtureReviewWorkspace(page);
+    if (!row || row.formatVersion !== 7 || row.cursor !== history.length)
+      throw new Error('The saved Gallery speed sequence is missing.');
+    const saved = replayReviewHistory(
+      row.history,
+      row.cursor,
+      row.source,
+      reviewDocumentBaseline(row)
+    );
+    const evidence = performanceRampEvidence(saved);
+    if (focusedResultEnd !== undefined)
+      expect(evidence.resultDuration).toBeCloseTo(focusedResultEnd, 6);
+    return {
+      recipe,
+      ...evidence,
+      advancedContent: saved.advancedContent,
+      edits: saved.edits,
+      camera: null,
+      sceneSize: computeQuickEditSceneSize({ source: row.source, ...saved.advancedContent }),
+    };
+  }
   const edits = performanceEdits(recipe, fixture.fps, fixture.duration);
+  const gl = performanceScenario(recipe).glTransitions !== undefined;
+  const glTail = gl ? makeFocusedTail(fixture.duration, edits) : undefined;
+  const cuts = glTail ? [...edits, glTail] : edits;
   const commentOperations = performanceCommentOperations(recipe);
-  const historyAfterEdits = [
-    ...stored.history.slice(0, stored.cursor),
-    ...edits.map((edit) => ({
-      id: `performance-${edit.id}`,
-      at: Date.now(),
-      target: 'edit' as const,
-      before: null,
-      after: edit,
-    })),
-    ...commentOperations,
-  ];
+  const historyAfterEdits = stored.history.slice(0, stored.cursor);
+  const baseline = gl
+    ? reviewDocumentBaseline(stored)
+    : reviewAdvancedContentBaseline(stored.advanced);
+  if (gl) {
+    const current = replayReviewHistory(stored.history, stored.cursor, stored.source, baseline);
+    if (!current.sequence) throw new Error('GL measurement requires a Gallery sequence.');
+    // Apply source-clock cuts and joins through the same planner as the installed editor.
+    historyAfterEdits.push(planSequenceSteps(current.sequence, cuts).operation);
+  } else {
+    for (const edit of edits)
+      historyAfterEdits.push({
+        id: `performance-${edit.id}`,
+        at: Date.now(),
+        target: 'edit' as const,
+        before: null,
+        after: edit,
+      });
+  }
+  historyAfterEdits.push(...commentOperations);
   const document = replayReviewHistory(
     historyAfterEdits,
     historyAfterEdits.length,
     stored.source,
-    reviewAdvancedContentBaseline(stored.advanced)
+    baseline
   );
   const before = document.advancedContent;
   if (needsCamera(recipe) && !before.webcam) throw new Error('Camera acquisition did not persist');
@@ -417,7 +509,7 @@ async function installRecipe(page: Page, recipe: Recipe) {
     zoom: { enabled: true, regions: sceneRegions(recipe) },
     ...(watermark ? { watermark } : {}),
   };
-  const focusTail = makeFocusedTail(fixture.duration, document.edits);
+  const focusTail = gl ? glTail : makeFocusedTail(fixture.duration, document.edits);
   const history = [
     ...historyAfterEdits,
     {
@@ -427,7 +519,7 @@ async function installRecipe(page: Page, recipe: Recipe) {
       before,
       after,
     },
-    ...(focusTail
+    ...(focusTail && !gl
       ? [
           {
             id: `performance-${focusTail.id}`,
@@ -449,17 +541,21 @@ async function installRecipe(page: Page, recipe: Recipe) {
     history,
     cursor: history.length,
   });
-  const row = inspected.workspace;
+  let row = inspected.workspace;
   if (!row)
     throw new Error(
       `Invalid authored performance recipe: ${recipe}: ${JSON.stringify(inspected.failure)}`
     );
-  await replaceNativeReviewWorkspace(page, row.aggregateId, row);
+  if (gl) {
+    await seedNativeReviewWorkspace(page, row);
+    row = await readFixtureReviewWorkspace(page);
+    if (!row || row.cursor !== history.length) throw new Error('Missing saved GL sequence.');
+  } else await replaceNativeReviewWorkspace(page, row.aggregateId, row);
   const admitted = replayReviewHistory(
     row.history,
     row.cursor,
     row.source,
-    reviewAdvancedContentBaseline(row.advanced)
+    gl ? reviewDocumentBaseline(row) : reviewAdvancedContentBaseline(row.advanced)
   );
   if (sourceStyles.length) expect(admitted.advancedContent.sourceStyles).toEqual(sourceStyles);
   if (sourceFilters) expect(admitted.advancedContent.sourceFilters).toEqual(sourceFilters);
@@ -495,9 +591,9 @@ async function installRecipe(page: Page, recipe: Recipe) {
     if (op.target === 'canvasComment') expect(admitted.canvasComments).toContainEqual(op.after);
     if (op.target === 'annotation') expect(admitted.annotations).toContainEqual(op.after);
   }
-  const authoredEdits = focusTail
-    ? admitted.edits.filter((edit) => edit.id !== focusTail.id)
-    : admitted.edits;
+  const sequence = gl ? savedGlCuts(admitted, cuts) : undefined;
+  const retained = sequence?.sourceCuts ?? admitted.edits;
+  const authoredEdits = focusTail ? retained.filter((edit) => edit.id !== focusTail.id) : retained;
   const windows = performanceEffectWindows(
     recipe,
     admitted.advancedContent,
@@ -506,11 +602,11 @@ async function installRecipe(page: Page, recipe: Recipe) {
     admitted.canvasComments
   );
   if (focusTail) {
-    expect(admitted.edits).toContainEqual(focusTail);
-    expect(buildReviewTimeMap(fixture.duration, admitted.edits).at(-1)?.resultEnd).toBeCloseTo(
-      focusedResultEnd!,
-      6
-    );
+    if (!sequence) expect(admitted.edits).toContainEqual(focusTail);
+    expect(
+      sequence?.resultDuration ??
+        buildReviewTimeMap(fixture.duration, admitted.edits).at(-1)?.resultEnd
+    ).toBeCloseTo(focusedResultEnd!, 6);
     expect(
       windows.every((window) => window.end <= focusSeconds!),
       'The focused sample must include each effect window'
@@ -519,6 +615,7 @@ async function installRecipe(page: Page, recipe: Recipe) {
   return {
     recipe,
     advancedContent: admitted.advancedContent,
+    ...sequence,
     edits: admitted.edits,
     ...(commentOperations.length
       ? { comments: admitted.canvasComments, notes: admitted.annotations }
@@ -544,6 +641,7 @@ async function selectPreviewMode(page: Page, mode: (typeof modeNames)[number]) {
   const gear = review.locator('[data-ui="gallery.videoReview.previewSettings"]');
   const panel = review.locator('[data-ui="gallery.videoReview.previewInspector"]');
   await gear.click();
+  await openPreviewDiagnostics(panel);
   await panel
     .getByRole('button', { name: label('gallery.videoReview.previewReset'), exact: true })
     .click();
@@ -795,7 +893,11 @@ for (const recipe of selected)
           recipeEvidence = installed;
           effectWindows = installed.windows;
           admittedEdits = installed.edits;
-          displayMap = createReviewDisplayMap(fixture.duration, admittedEdits);
+          // Sequence already displays result time. Applying the speed recipe again would move both windows.
+          displayMap =
+            'resultDuration' in installed && typeof installed.resultDuration === 'number'
+              ? createReviewDisplayMap(installed.resultDuration, [])
+              : createReviewDisplayMap(fixture.duration, admittedEdits);
           sceneSize = installed.sceneSize;
           await page.goto(projectUrl);
           if (cameraDiagnostic) mediaDiagnostic = await installQuickPreviewMediaDiagnostic(page);
@@ -839,11 +941,13 @@ for (const recipe of selected)
               pageErrorNames: [...pageErrorNames],
               pageErrorOverflow,
             }),
-            target: performanceScenario(recipe).annotations
-              ? 'annotation'
-              : recipe === 'border-drag'
-                ? 'border'
-                : 'lens',
+            target:
+              performanceScenario(recipe).graphicsDrag ??
+              (performanceScenario(recipe).annotations
+                ? 'annotation'
+                : recipe === 'border-drag'
+                  ? 'border'
+                  : 'lens'),
           });
           return;
         }
@@ -1037,17 +1141,17 @@ for (const recipe of selected)
           }
           if (sound) await startPreviewAudioProbe(page);
           if (fullscreenMeasurement)
-            await page
-              .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
+            await fullscreenPlayer(page)
               .getByRole('button', { name: label('gallery.videoReview.play'), exact: true })
               .click();
           else await control('gallery.videoReview.play').click();
           if (playbackWarmupMs) await page.waitForTimeout(playbackWarmupMs);
           if (fullscreenMeasurement)
             await expect(
-              page
-                .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
-                .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
+              fullscreenPlayer(page).getByRole('button', {
+                name: label('gallery.videoReview.pause'),
+                exact: true,
+              })
             ).toBeVisible();
           else
             await expect(dialog.locator('[data-play-toggle]')).toHaveAttribute(
@@ -1088,9 +1192,10 @@ for (const recipe of selected)
             paused: !metrics.playing,
           };
           const pause = fullscreenMeasurement
-            ? page
-                .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
-                .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
+            ? fullscreenPlayer(page).getByRole('button', {
+                name: label('gallery.videoReview.pause'),
+                exact: true,
+              })
             : control('gallery.videoReview.pause');
           // The result can reach its natural end while the probe returns the captured samples.
           // Preserve those samples; the recorded transport state below checks premature stops.
@@ -1105,7 +1210,8 @@ for (const recipe of selected)
           const pixels = await visibleCapture?.finish(metrics.clockWindow, stopPlayback);
           const resultClock = metrics.displayClock.map((sample) => ({
             elapsedMs: sample.elapsedMs,
-            time: displayMap.displayToResult(sample.time),
+            // The fullscreen controls already read the result clock.
+            time: fullscreenMeasurement ? sample.time : displayMap.displayToResult(sample.time),
           }));
           const measuredWindows =
             pixels && visibleEffectWindows(pixels, resultClock, effectWindows);
@@ -1442,7 +1548,10 @@ for (const recipe of selected)
             map: displayMap,
             windows: effectWindows,
             fps: sourceProfile.fps,
-            sourceDuration: fixture.duration,
+            sourceDuration:
+              recipe === 'speed-ramp' || performanceScenario(recipe).glTransitions
+                ? displayMap.duration
+                : fixture.duration,
             edits: admittedEdits,
             ...(focusedResultEnd === undefined ? {} : { expectedResultDuration: focusedResultEnd }),
             ...(recipe === 'captions-only' ? { captionToggleTime: 20 } : {}),
@@ -1574,14 +1683,90 @@ test('ruler seeks observe exact bitmap updates on one Gallery front', async ({ p
   }
 });
 
+test('publication probe observes the editor timer while the media clock is paused', async ({
+  page,
+}) => {
+  await page.setContent(
+    '<div data-ui="gallery.videoReview.stage"><video></video>' +
+      '<div data-ui="gallery.videoReview.manualPreview"><canvas data-preview-front="true"></canvas></div></div>' +
+      '<div data-ui="gallery.videoReview.toolbar"><button data-play-toggle data-playing="true"></button>' +
+      '<span role="timer" aria-label="0:02.30 / 1:05.00">' +
+      '<span class="review-playback-clock-value" aria-hidden="true">' +
+      '<span class="review-playback-clock-digits">0123456789:01234567890123456789.01234567890123456789</span>' +
+      ' / 1:05.00</span></span></div>'
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(document.querySelector('video')!, 'readyState', { value: 2 });
+  });
+  const labels = { loading: 'loading', failed: 'failed', retry: 'retry', pause: 'Pause' };
+  const probe = await startQuickPreviewPerformanceProbe(page, { sampleId: 'timer', labels });
+  const timer = page.getByRole('timer');
+  // Playing shifts the glyphs with CSS. Only the accessible value carries the elapsed time.
+  await timer.evaluate((node) => node.setAttribute('aria-label', '0:03.45 / 1:05.00'));
+  await timer.evaluate((node) => node.setAttribute('aria-label', '1:02.30 / 1:05.00'));
+  const metrics = await probe.end();
+  expect(metrics).toMatchObject({
+    playing: true,
+    paused: true,
+    mediaStart: 0,
+    mediaEnd: 0,
+    playbackStart: 2.3,
+    playbackEnd: 62.3,
+  });
+  expect(metrics.displayClock.map(({ time }) => time)).toEqual([2.3, 3.45, 62.3]);
+});
+
+test('publication probe never substitutes media progress for a stalled or invalid editor timer', async ({
+  page,
+}) => {
+  await page.setContent(
+    '<div data-ui="gallery.videoReview.stage"><video></video></div>' +
+      '<div data-ui="gallery.videoReview.toolbar"><button data-play-toggle data-playing="true"></button>' +
+      '<span role="timer" aria-label="0:02.30 / 0:05.00"></span></div>'
+  );
+  const video = page.locator('video');
+  await video.evaluate((node) => {
+    Object.defineProperties(node, {
+      readyState: { value: 2 },
+      paused: { value: false },
+      currentTime: { value: 0, writable: true },
+    });
+  });
+  const start = () =>
+    startQuickPreviewPerformanceProbe(page, {
+      sampleId: 'clock-source',
+      labels: { loading: 'loading', failed: 'failed', retry: 'retry', pause: 'Pause' },
+    });
+  const stalled = await start();
+  await video.evaluate((node: HTMLVideoElement) => {
+    node.currentTime = 3;
+  });
+  expect(await stalled.end()).toMatchObject({
+    mediaEnd: 3,
+    playbackStart: 2.3,
+    playbackEnd: 2.3,
+  });
+  const invalid = await start();
+  const timer = page.getByRole('timer');
+  await timer.evaluate((node) => node.removeAttribute('aria-label'));
+  await expect(invalid.end()).rejects.toThrow('Unreadable preview playback clock');
+  await timer.evaluate((node) => node.remove());
+  const native = await start();
+  await video.evaluate((node: HTMLVideoElement) => {
+    node.currentTime = 4;
+  });
+  expect(await native.end()).toMatchObject({ playbackStart: 3, playbackEnd: 4, displayClock: [] });
+});
+
 test('publication probe reads the active fullscreen transport and clock', async ({ page }) => {
   await page.setContent(
     '<div data-ui="gallery.videoReview.previewFrame"><div data-ui="gallery.videoReview.stage">' +
       '<video></video><div data-ui="gallery.videoReview.manualPreview"></div></div>' +
-      '<div data-ui="gallery.videoReview.fullscreenTransport"><button aria-label="Pause"></button>' +
-      '<span>0.0 / 5.0</span></div></div>' +
+      '<div data-ui="gallery.preview.player.controls">' +
+      '<button data-ui="gallery.preview.player.playToggle" aria-label="Pause"></button>' +
+      '<span data-ui="gallery.preview.player.time" aria-label="Total duration">0.0 / 5.0</span></div></div>' +
       '<div data-ui="gallery.videoReview.toolbar"><button data-play-toggle data-playing="false"></button>' +
-      '<span class="review-playback-clock-value">0:00.00 / 0:05.00</span></div>'
+      '<span role="timer" aria-label="0:02.30 / 0:05.00"></span></div>'
   );
   await page.evaluate(() => {
     const video = document.querySelector('video')!;
@@ -1593,10 +1778,7 @@ test('publication probe reads the active fullscreen transport and clock', async 
   await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
   const labels = { loading: 'loading', failed: 'failed', retry: 'retry', pause: 'Pause' };
   const probe = await startQuickPreviewPerformanceProbe(page, { sampleId: 'fullscreen', labels });
-  await page.evaluate(() => {
-    const transport = document.querySelector(
-      '[data-ui="gallery.videoReview.fullscreenTransport"]'
-    )!;
+  await fullscreenPlayer(page).evaluate((transport) => {
     transport.querySelector('span')!.textContent = '1:02.3 / 1:05.0';
     transport.querySelector('button')!.setAttribute('aria-label', 'Play');
   });

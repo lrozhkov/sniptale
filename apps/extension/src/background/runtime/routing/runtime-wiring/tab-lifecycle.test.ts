@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 const pinSessionMocks = vi.hoisted(() => ({
   retireSimplifySessionsForTab: vi.fn(),
@@ -53,16 +53,19 @@ const logger = {
   warn: vi.fn(),
 };
 
-it('restores screenshot ownership before clearing mode state on tab removal', async () => {
-  const state = createModeState();
+beforeEach(() => {
   pinSessionMocks.clearPinToTabSessionStorageState.mockResolvedValue(undefined);
   pinSessionMocks.clearAnnotationForkSessionForTab.mockResolvedValue(undefined);
+});
+
+it('restores screenshot ownership before clearing mode state on tab removal', async () => {
+  const state = createModeState();
 
   registerTabLifecycleListeners(state, logger);
   removedListenerRef.current?.(7);
   expect(pinSessionMocks.retireSimplifySessionsForTab).toHaveBeenCalledWith(7);
   expect(handleRegionSelectionNavigationStart).toHaveBeenCalledWith(7);
-  await flushMicrotasks();
+  await vi.waitFor(() => expect(logger.log).toHaveBeenCalledWith('Tab closed, state cleared', 7));
 
   expect(cleanupScreenshotModeAfterTabClose).toHaveBeenCalledWith(
     7,
@@ -80,7 +83,65 @@ it('restores screenshot ownership before clearing mode state on tab removal', as
   expect(pinSessionMocks.clearPinnedToolbarOperationState).toHaveBeenCalledWith(7);
   expect(pinSessionMocks.clearPinToTabSessionStorageState).toHaveBeenCalledWith(7);
   expect(pinSessionMocks.clearAnnotationForkSessionForTab).toHaveBeenCalledWith(7);
-  expect(logger.log).toHaveBeenCalledWith('Tab closed, state cleared', 7);
+});
+
+it('clears editing and Scenario once after failed screenshot recovery and reports each failure', async () => {
+  const state = createModeState();
+  state.highlighterModeState.set(9, true);
+  state.quickEditModeState.set(9, true);
+  const videoError = new Error('recording failed');
+  const screenshotError = new Error('window unavailable');
+  const scenarioError = new Error('session write failed');
+  handleTabClose.mockRejectedValueOnce(videoError);
+  cleanupScreenshotModeAfterTabClose.mockRejectedValueOnce(screenshotError);
+  vi.mocked(state.scenarioSessionService.clearTab).mockRejectedValueOnce(scenarioError);
+
+  registerTabLifecycleListeners(state, logger);
+  removedListenerRef.current?.(7);
+  await flushMicrotasks();
+
+  await vi.waitFor(() =>
+    expect(state.scenarioSessionService.clearTab).toHaveBeenCalledExactlyOnceWith(7)
+  );
+  expect(state.highlighterModeState).toEqual(new Map([[9, true]]));
+  expect(state.quickEditModeState).toEqual(new Map([[9, true]]));
+  expect(state.screenshotModeState.get(7)).toBe(true);
+  expect(state.viewportOwnerState.get(7)).toBe('capture-surface');
+  expect(state.viewportState.has(7)).toBe(true);
+  await vi.waitFor(() =>
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Failed to clear Scenario state after tab close',
+      scenarioError
+    )
+  );
+  expect(logger.warn).toHaveBeenCalledWith('Failed to stop recording after tab close', videoError);
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Failed to restore screenshot state after tab close',
+    screenshotError
+  );
+  expect(logger.log).not.toHaveBeenCalled();
+});
+
+it('reports successful tab cleanup only after all independent steps finish', async () => {
+  const state = createModeState();
+  const screenshot = Promise.withResolvers<void>();
+  const pin = Promise.withResolvers<void>();
+  cleanupScreenshotModeAfterTabClose.mockReturnValueOnce(screenshot.promise);
+  pinSessionMocks.clearPinToTabSessionStorageState.mockReturnValueOnce(pin.promise);
+
+  registerTabLifecycleListeners(state, logger);
+  removedListenerRef.current?.(7);
+  await flushMicrotasks();
+  expect(logger.log).not.toHaveBeenCalled();
+  expect(state.scenarioSessionService.clearTab).not.toHaveBeenCalled();
+
+  screenshot.resolve();
+  await vi.waitFor(() => expect(state.scenarioSessionService.clearTab).toHaveBeenCalledOnce());
+  expect(logger.log).not.toHaveBeenCalled();
+  pin.resolve();
+  await vi.waitFor(() =>
+    expect(logger.log).toHaveBeenCalledExactlyOnceWith('Tab closed, state cleared', 7)
+  );
 });
 
 it('logs pin-to-tab session cleanup failures without blocking tab close handling', async () => {

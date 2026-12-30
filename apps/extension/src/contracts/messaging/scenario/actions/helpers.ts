@@ -25,3 +25,14 @@ const scenarioRuntimeResponseGuard = createRuntimeResponseGuard<ScenarioSessionR
 export function createScenarioRuntimeResponseParser(messageType: string) {
   return createGuardParser(`runtime ${messageType} response`, scenarioRuntimeResponseGuard);
 }
+
+/** Other session responses cannot carry a picker or folder names. */
+const scenarioPickerResponse = createRuntimeResponseGuard<ScenarioSessionResponse>({
+  optional: { projectPicker: (value) => isScenarioSessionPayload({ projectPicker: value }) },
+});
+
+export const parseScenarioProjectPickerResponse = createGuardParser(
+  'runtime SCENARIO_LIST_PROJECTS response',
+  (value): value is ScenarioSessionResponse =>
+    scenarioPickerResponse(value) && (value.success === true) === !!value.projectPicker
+);

@@ -115,12 +115,13 @@ export function SearchField(props: {
     | 'aria-autocomplete'
     | 'aria-controls'
     | 'aria-expanded'
+    | 'aria-haspopup'
     | 'autoFocus'
     | 'onClick'
     | 'onCompositionEnd'
     | 'onCompositionStart'
     | 'role'
-  >;
+  > & { 'data-ui'?: string };
   placeholder: string;
   value: string;
   disabled?: boolean;

@@ -87,6 +87,26 @@ async function verifyViewerViewportCleanupAfterPortDisappears() {
 describe('tab-mode-router-screenshot viewer navigation cleanup', () => {
   beforeEach(resetViewerNavigationCleanupMocks);
 
+  it('clears a detached Library viewer without disabling its replacement or injecting content', async () => {
+    const screenshotModeState = new Map([[5, true]]);
+    const viewportState = new Map([[5, null]]);
+    const replacement = createAckingViewerPortRegistration('next');
+    const ports = new Map([[5, replacement]]);
+    await cleanupScreenshotModeAfterNavigation(
+      5,
+      screenshotModeState,
+      viewportState,
+      new Map(),
+      ports,
+      'viewer-disconnect'
+    );
+    expect(screenshotModeState.has(5)).toBe(false);
+    expect(viewportState.has(5)).toBe(false);
+    expect(ports.get(5)).toBe(replacement);
+    expect(replacement.port.postMessage).not.toHaveBeenCalled();
+    expect(sendTabMessageMock).not.toHaveBeenCalled();
+  });
+
   it('cleans viewer-owned viewport state', verifyViewerViewportCleanup);
   it(
     'cleans viewer-owned viewport after its port disappears',

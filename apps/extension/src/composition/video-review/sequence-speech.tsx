@@ -1,3 +1,4 @@
+import { reviewSegmentSourceTime } from '../../features/video/review/time-segment';
 import { useEffect, useMemo, useState } from 'react';
 import { sequenceSpeechClocks } from '../../features/video/review/montage/audio';
 import { originalSpeechRanges } from '../../features/video/review/montage/material-time';
@@ -78,7 +79,9 @@ export function originalAudition(
       const time = at();
       const part = segments.find((item) => time >= item.resultStart && time < item.resultEnd);
       return part
-        ? part.sourceStart + (time - part.resultStart) * part.rate
+        ? part.kind === 'freeze'
+          ? part.sourceStart
+          : reviewSegmentSourceTime(part, time)
         : segments[0]!.sourceStart;
     },
   };

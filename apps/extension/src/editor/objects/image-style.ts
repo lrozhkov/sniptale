@@ -1,10 +1,10 @@
-import type { FabricObject } from 'fabric';
+import { Group, type FabricObject } from 'fabric';
 import { DEFAULT_EDITOR_IMAGE_SETTINGS } from '../../features/editor/document/constants';
 import {
   resolveEditorSourceImageGlowBlur,
   type EditorImageSettings,
 } from '../../features/editor/document/image-types';
-import { attachImageStyleRenderer } from './image-frame';
+import { attachImageStyleRenderer, copyBrowserHeader } from './image-frame';
 import { createFabricShadow } from './shadow';
 
 export function isImageLayerStyleObject(object: FabricObject): boolean {
@@ -66,6 +66,35 @@ export function readImageSettingsFromObject(
         ? object.sniptaleImageStrokeWidth
         : fallback.strokeWidth,
   };
+}
+
+/** Fabric serializes frame settings but cannot serialize the image's drawing function. */
+export function restoreImagePresentation(object: FabricObject): void {
+  if (object instanceof Group && object.sniptaleType === 'group') {
+    object.getObjects().forEach(restoreImagePresentation);
+  } else if (
+    (object.sniptaleType === 'image' || object.sniptaleType === 'source-image') &&
+    object.sniptaleRole !== 'background' &&
+    (object.sniptaleLayerMask ||
+      object.sniptaleImageStrokeWidth ||
+      object.sniptaleImageRadius ||
+      object.sniptaleImageShadow)
+  ) {
+    attachImageStyleRenderer(object, readImageSettingsFromObject);
+  }
+}
+
+/** Detached crop, brush and correction images must retain the accepted layer's appearance. */
+export function copyImagePresentation(source: FabricObject, target: FabricObject) {
+  target.globalCompositeOperation = source.globalCompositeOperation;
+  target.opacity = source.opacity;
+  if (source.sniptaleType !== 'image' && source.sniptaleType !== 'source-image') return;
+  target.sniptaleType = source.sniptaleType;
+  if (source.sniptaleLayerMask) target.sniptaleLayerMask = source.sniptaleLayerMask;
+  else delete target.sniptaleLayerMask;
+  const settings = readImageSettingsFromObject(source);
+  applyImageSettings(target, { ...settings, opacity: source.opacity });
+  copyBrowserHeader(source, target);
 }
 
 export function applyImageSettings(object: FabricObject, settings: EditorImageSettings): void {

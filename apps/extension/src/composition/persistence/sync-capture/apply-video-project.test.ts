@@ -17,8 +17,10 @@ import {
 } from '../projects/index.test-support';
 import type { AssetRef } from '../assets';
 import { captureRootKey } from './contracts';
+import { createProjectExportParts } from './project-export-parts';
 import {
   applyPreparedVideoProjectRevision,
+  loadProjectReplicaExport,
   type ApplyPreparedVideoProjectRevisionInput,
 } from './apply-video-project';
 
@@ -889,6 +891,42 @@ it.each(['export', 'ref', 'owner'] as const)(
   }
 );
 
+it('reuses an implicit WebM only for the same export lifetime and preserves the stored row', async () => {
+  const f = retainedExportFixture();
+  expect(f.item.ref.mimeType).toBe('video/webm');
+  await applyPreparedVideoProjectRevision(f.input);
+  const { mimeType: _implicit, ...legacy } = f.item.entry;
+  const exports = f.table('project_exports');
+  exports.set(legacy.id, legacy);
+  const saved = await loadProjectReplicaExport({
+    ...f.binding,
+    projectId,
+    exportId: legacy.id,
+    authorization: f.input.authorization!,
+  });
+  if (!saved) throw new Error('Missing retained export.');
+  expect(saved.entry.mimeType).toBe('video/webm');
+  const next = {
+    ...f.input,
+    operationId: 'legacy-successor',
+    expectedLocalGeneration: 1,
+    expectedWorkspaceRevision: 1,
+    expectedBasis: [f.input.operationId],
+    root: { ...f.input.root, exports: [{ ...f.item, entry: saved.entry, reuseExisting: true }] },
+  };
+  exports.set(legacy.id, { ...legacy, createdAt: legacy.createdAt + 1 });
+  const before = structuredClone(f.rows);
+  await expect(applyPreparedVideoProjectRevision(next)).rejects.toMatchObject({
+    code: 'project-changed',
+  });
+  expect(f.rows).toEqual(before);
+  exports.set(legacy.id, legacy);
+  await expect(applyPreparedVideoProjectRevision(next)).resolves.toMatchObject({
+    status: 'applied',
+  });
+  expect(f.table('project_exports').get(legacy.id)).toStrictEqual(legacy);
+});
+
 it('retains an existing export through a successor and refuses a changed owner after preparation', async () => {
   const f = retainedExportFixture();
   await applyPreparedVideoProjectRevision(f.input);
@@ -982,4 +1020,55 @@ it('refuses a dependency marked pending after project preparation without causal
     code: 'dependency-changed',
   });
   expect(f.rows).toEqual(before);
+});
+
+it('restores all 33 exports under one project receipt and rolls back a conflict on the last file', async () => {
+  const f = retainedExportFixture();
+  const items = Array.from({ length: 33 }, (_, index) => {
+    const id = `result-${index}`;
+    const assetId = `bytes-${index}`;
+    const sha256 = hashCaptureText(`contents-${index}`);
+    const ref: AssetRef = {
+      ...f.item.ref,
+      assetId,
+      sha256,
+      location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+    };
+    return {
+      ref,
+      entry: { ...f.item.entry, id, assetId },
+      remote: { key: `Files/project/${id}.webm`, sha256 },
+    };
+  });
+  delete f.input.root.exports;
+  f.input.root.exportParts = createProjectExportParts(projectId, items);
+  const last = items[32]!;
+  f.table('project_exports').set(last.entry.id, { ...last.entry, projectId: 'other' });
+  const before = structuredClone(f.rows);
+  await expect(applyPreparedVideoProjectRevision(f.input)).rejects.toMatchObject({
+    code: 'project-changed',
+  });
+  expect(f.rows).toEqual(before);
+  f.table('project_exports').delete(last.entry.id);
+  await expect(applyPreparedVideoProjectRevision(f.input)).resolves.toMatchObject({
+    status: 'applied',
+  });
+  expect(f.table('project_exports').size).toBe(items.length);
+  for (const { entry, ref, remote } of items) {
+    const saved = await loadProjectReplicaExport({
+      ...f.binding,
+      projectId,
+      exportId: entry.id,
+      authorization: f.input.authorization!,
+    });
+    expect(saved).toMatchObject({
+      entry,
+      ref,
+      copy: { phase: 'unloaded', remote: { ...remote, binding: f.binding } },
+    });
+  }
+  await expect(applyPreparedVideoProjectRevision(f.input)).resolves.toMatchObject({
+    status: 'duplicate',
+  });
+  expect(f.table('asset_residency').size).toBe(items.length);
 });

@@ -8,7 +8,12 @@ vi.mock('../../../../platform/i18n/popup', async (importOriginal) => ({
   translate: (key: string) => `t:${key}`,
 }));
 
-import { DynamicIcon, formatHotkeyShort, getQuickActionColor, getQuickActionMeta } from './meta';
+import {
+  DynamicIcon,
+  getQuickActionAriaShortcut,
+  getQuickActionColor,
+  getQuickActionMeta,
+} from './meta';
 import type { QuickAction, ViewportPreset } from '../../../../contracts/settings';
 
 function createQuickAction(overrides: Partial<QuickAction> = {}): QuickAction {
@@ -24,9 +29,9 @@ function createQuickAction(overrides: Partial<QuickAction> = {}): QuickAction {
 }
 
 function verifiesHotkeyFormatting() {
-  expect(formatHotkeyShort(null)).toBe('');
+  expect(getQuickActionAriaShortcut(null)).toBeUndefined();
   expect(
-    formatHotkeyShort({
+    getQuickActionAriaShortcut({
       ctrlKey: false,
       altKey: false,
       metaKey: false,
@@ -35,14 +40,23 @@ function verifiesHotkeyFormatting() {
     })
   ).toBe('Shift+X');
   expect(
-    formatHotkeyShort({
+    getQuickActionAriaShortcut({
       ctrlKey: true,
       altKey: false,
       metaKey: false,
       shiftKey: false,
       key: 'ы',
     })
-  ).toBe('Ctrl+S');
+  ).toBe('Control+S');
+  expect(
+    getQuickActionAriaShortcut({
+      ctrlKey: false,
+      altKey: true,
+      metaKey: true,
+      shiftKey: true,
+      key: 'ArrowDown',
+    })
+  ).toBe('Meta+Alt+Shift+ArrowDown');
 }
 
 function verifiesQuickActionMeta() {

@@ -1,3 +1,5 @@
+import type { LibraryFont } from '@sniptale/runtime-contracts/validation/text';
+
 export const watermarkAnchors = [
   'top-left',
   'top',
@@ -16,7 +18,7 @@ export interface QuickEditWatermarkSettings {
   layout: 'single' | 'tiled';
   text: {
     value: string;
-    font: 'sans' | 'serif' | 'mono';
+    font: 'sans' | 'serif' | 'mono' | LibraryFont;
     weight: 'normal' | 'bold';
     /** Absent in earlier projects means no strikethrough. */
     strike?: boolean;

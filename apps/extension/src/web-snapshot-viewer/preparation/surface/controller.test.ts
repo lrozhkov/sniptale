@@ -66,3 +66,54 @@ it('confirms the captured layout viewport even when display zoom transforms its 
     })
   ).resolves.toBeUndefined();
 });
+
+it('confirms the live responsive viewer after reset without accepting it as a requested preset', async () => {
+  const container = document.createElement('div');
+  container.dataset['viewerLayout'] = 'responsive';
+  const iframe = document.createElement('iframe');
+  container.style.height = '507px';
+  container.style.width = '1280px';
+  container.appendChild(iframe);
+  document.body.appendChild(container);
+  setLayoutSize(container, 1280, 507);
+  setLayoutSize(iframe, 1280, 507);
+  let resized = () => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(check: () => void) {
+        resized = check;
+      }
+      disconnect() {}
+      observe() {}
+    }
+  );
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 1;
+  });
+  const manifest = createManifest();
+  setLayoutSize(iframe, 1280, 500);
+  const completed = vi.fn();
+  const next = waitForViewerSurfaceCommit({
+    command: { type: PREPARATION_SURFACE_RESIZE, viewport: null },
+    iframe,
+    manifest,
+  }).then(completed);
+  await Promise.resolve();
+  expect(completed).not.toHaveBeenCalled();
+  setLayoutSize(iframe, 1280, 507);
+  resized();
+  await next;
+  expect(completed).toHaveBeenCalledOnce();
+  await expect(
+    waitForViewerSurfaceCommit({
+      command: {
+        type: PREPARATION_SURFACE_RESIZE,
+        viewport: { target: 'window', presetId: 'screen', width: 1280, height: 507 },
+      },
+      iframe,
+      manifest,
+    })
+  ).rejects.toThrow('Browser-window presets are unavailable');
+});

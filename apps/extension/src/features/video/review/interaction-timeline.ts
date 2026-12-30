@@ -9,6 +9,7 @@ import {
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { ReviewTelemetryMarker } from './telemetry-types';
 import type { ReviewTimeSegment } from './time-segment';
+import { readSpeedRamps, type RampFormat } from './speed-ramp-storage';
 import {
   anchorReviewVisualBounded,
   isCanonicalReviewVisualAnchor,
@@ -16,8 +17,12 @@ import {
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   MIN_COMPOSED_VISUAL_ANCHOR_RATE,
   parseReviewVisualAnchor,
+  phaseAt,
+  phaseEnd,
+  visualPhaseAt,
   projectReviewVisualAnchor,
   reviewVisualAnchorDuration,
+  type ParseReviewVisualAnchorOptions,
   type ReviewVisualPlacement,
 } from './visual-anchor';
 
@@ -81,17 +86,20 @@ export function parseReviewInteractionTimeline(
   raw: unknown,
   options?: {
     allowVisualAnchors?: boolean;
+    format?: RampFormat | undefined;
     minAnchorRate?: number;
     maxAnchorRate?: number;
     allowFreezeRefs?: boolean;
   }
 ): ReviewInteractionTimeline | undefined | null {
   const allowVisualAnchors = options?.allowVisualAnchors === true;
-  const anchorOptions =
+  const anchorOptions: ParseReviewVisualAnchorOptions | undefined =
+    options?.format !== undefined ||
     options?.minAnchorRate !== undefined ||
     options?.maxAnchorRate !== undefined ||
     options?.allowFreezeRefs !== undefined
       ? {
+          format: options.format,
           ...(options.minAnchorRate !== undefined ? { minRate: options.minAnchorRate } : {}),
           ...(options.maxAnchorRate !== undefined ? { maxRate: options.maxAnchorRate } : {}),
           ...(options.allowFreezeRefs !== undefined
@@ -226,7 +234,7 @@ export function parseReviewInteractionTimeline(
   return { presses, overrides };
 }
 
-/** Captures bounded visual anchors for unanchored result-clock interactions before a Cut changes result time. */
+/** Anchor result-clock interactions before a cut or speed change moves the material. */
 export function anchorReviewInteractionTimelineBounded(
   timeline: ReviewInteractionTimeline,
   segments: readonly ReviewTimeSegment[],
@@ -271,9 +279,12 @@ export function anchorReviewInteractionTimelineBounded(
       const generated = anchored.item.visualAnchor;
       if (
         generated &&
-        (!parseReviewVisualAnchor(generated, item.end - item.start) ||
+        (!parseReviewVisualAnchor(generated, item.end - item.start, { format: readSpeedRamps }) ||
           !isCanonicalReviewVisualAnchor(generated) ||
-          generated.some((span) => span.freezeId === undefined && span.end > sourceDuration))
+          generated.some(
+            (span) =>
+              span.freezeId === undefined && (span.ramp?.sourceEnd ?? span.end) > sourceDuration
+          ))
       ) {
         return null;
       }
@@ -471,14 +482,13 @@ function projectAnchoredPlacement(
   if (!slices.length) return { kind: 'empty' };
   const first = anchor[0]!;
   const last = anchor.at(-1)!;
-  if (anchor.every((span) => span.freezeId === undefined)) {
+  if (anchor.every((span) => span.freezeId === undefined && !span.ramp)) {
     let contiguousSource = first.offset <= 1e-7;
     for (let i = 1; i < anchor.length && contiguousSource; i += 1) {
       const prev = anchor[i - 1]!;
       const cur = anchor[i]!;
       if (Math.abs(cur.start - prev.end) > 1e-7) contiguousSource = false;
-      if (Math.abs(cur.offset - (prev.offset + (prev.end - prev.start) / prev.rate)) > 1e-7)
-        contiguousSource = false;
+      if (Math.abs(cur.offset - phaseEnd(prev)) > 1e-7) contiguousSource = false;
       if (!isAuthoredPress && Math.abs(cur.rate - first.rate) > 1e-7) contiguousSource = false;
     }
     if (
@@ -488,16 +498,17 @@ function projectAnchoredPlacement(
       return { kind: 'source', start: first.start, end: last.end };
     }
   }
+  // A legacy result anchor cannot describe a composition of two different curves.
+  if (slices.some((slice) => slice.motion)) return { kind: 'unmapped' };
   let contiguousResult = slices[0]!.offset <= 1e-7;
   for (let i = 1; i < slices.length && contiguousResult; i += 1) {
     const prev = slices[i - 1]!;
     const cur = slices[i]!;
     if (Math.abs(cur.start - prev.end) > 1e-7) contiguousResult = false;
-    if (Math.abs(cur.offset - (prev.offset + (prev.end - prev.start) * prev.rate)) > 1e-7)
-      contiguousResult = false;
+    if (Math.abs(cur.offset - visualPhaseAt(prev, prev.end)) > 1e-7) contiguousResult = false;
   }
   const lastSlice = slices.at(-1)!;
-  const retainedDuration = lastSlice.offset + (lastSlice.end - lastSlice.start) * lastSlice.rate;
+  const retainedDuration = visualPhaseAt(lastSlice, lastSlice.end);
   const preservesObservedPhase =
     isAuthoredPress ||
     (Math.abs(retainedDuration - authoredDuration) <= 1e-6 &&
@@ -517,7 +528,7 @@ function projectAnchoredPlacement(
     if (
       prev &&
       Math.abs(slice.start - prev.end) <= 1e-7 &&
-      Math.abs(slice.offset - (prev.offset + (prev.end - prev.start) / prev.rate)) <= 1e-7 &&
+      Math.abs(slice.offset - phaseEnd(prev)) <= 1e-7 &&
       Math.abs(spanRate - prev.rate) <= 1e-7
     ) {
       prev.end = slice.end;
@@ -804,7 +815,7 @@ export function reviewInteractionSourceQueries(
           )
             return [];
           const startPhase = span.offset;
-          const endPhase = span.offset + (span.end - span.start) / span.rate;
+          const endPhase = phaseEnd(span);
           return [
             {
               ref: override.ref,
@@ -815,8 +826,8 @@ export function reviewInteractionSourceQueries(
         const from = Math.max(span.start, destination.start);
         const to = Math.min(span.end, destination.end);
         if (to < from) return [];
-        const startPhase = span.offset + (from - span.start) / span.rate;
-        const endPhase = span.offset + (to - span.start) / span.rate;
+        const startPhase = phaseAt(span, from);
+        const endPhase = phaseAt(span, to);
         return [
           {
             ref: override.ref,

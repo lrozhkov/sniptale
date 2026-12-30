@@ -68,7 +68,7 @@ const MAX_CONFIRMED_WORKLOADS = 32;
 type SourceSamplingScene = Pick<PreviewScene, 'zoomRegions' | 'clicks'>;
 
 /** Stable source density retains reconstruction headroom and authored magnification. */
-function sourceSamplingDensity(scene: SourceSamplingScene) {
+export function sourceSamplingDensity(scene: SourceSamplingScene) {
   let density = 1.5;
   for (const region of scene.zoomRegions) {
     if (region.dormant) continue;

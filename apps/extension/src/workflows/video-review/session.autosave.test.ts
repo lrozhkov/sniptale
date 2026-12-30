@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { groupGraphics } from '../../features/video/review/annotation-effects/graphic-groups';
 import { createVideoReviewSession } from './session';
 import { projectReviewWorkspace } from './session-durable-access';
 import { readFileSync } from 'node:fs';
@@ -546,6 +548,78 @@ it('retains a crop after save refusal and retries one durable content change', a
   await session.reload();
   expect(session.getSnapshot().document.advancedContent.canvas).toEqual(canvas);
   await session.dispose();
+});
+
+it('retries a refused graphic group command and a failed save once across Undo, Redo and reopen', async () => {
+  const { session, deps } = setup();
+  session.setAutosaveEnabled(false);
+  const lane = {
+    enabled: true,
+    instances: [],
+    textClips: [
+      createReviewAnnotationTextClip('one', 'First', 0, 3, 0),
+      createReviewAnnotationTextClip('two', 'Second', 1, 4, 1),
+    ],
+  };
+  const group = {
+    id: 'group',
+    name: 'Group',
+    members: ['one', 'two'],
+    x: 0.5,
+    y: 0.5,
+    width: 0.5,
+    height: 0.25,
+    rotation: 0,
+    scale: 1,
+  };
+  try {
+    const initial = session.getSnapshot().document.advancedContent;
+    await session.commit({
+      id: 'add-titles',
+      at: 1,
+      target: 'advancedContent',
+      before: initial,
+      after: { ...initial, annotationEffects: lane },
+    });
+    const basis = session.getSnapshot().document;
+    const before = basis.advancedContent;
+    const grouped = groupGraphics(before.annotationEffects!, group)!;
+    const command = {
+      kind: 'commit' as const,
+      consumeDraft: false as const,
+      operation: {
+        target: 'advancedContent' as const,
+        id: 'group-titles',
+        at: 2,
+        before,
+        after: { ...before, annotationEffects: grouped },
+      },
+    };
+    let active = true;
+    const pending = session.applyCommand(basis, () => active, command);
+    active = false;
+    await expect(pending).rejects.toThrow('busy');
+    expect(session.getSnapshot().document.advancedContent.annotationEffects).toEqual(lane);
+    active = true;
+    await session.applyCommand(basis, () => active, command);
+    await session.history('undo');
+    expect(session.getSnapshot().document.advancedContent.annotationEffects).toEqual(lane);
+    await session.history('redo');
+    deps.saveVideoWorkspaceSnapshot.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await expect(session.saveBuffered()).rejects.toThrow('Storage unavailable');
+    expect(session.getSnapshot().document.advancedContent.annotationEffects).toEqual(grouped);
+    await session.saveBuffered();
+    const stored = await deps.readVideoWorkspace();
+    expect(stored.workspace.history.map((item) => item.id)).toEqual(['add-titles', 'group-titles']);
+    const reopened = createVideoReviewSession(structuredClone(stored), deps);
+    try {
+      expect(reopened.getSnapshot().document.advancedContent.annotationEffects).toEqual(grouped);
+    } finally {
+      await reopened.dispose();
+    }
+  } finally {
+    await session.dispose();
+  }
 });
 
 it('keeps annotation admission usable while its lane master is off', async () => {

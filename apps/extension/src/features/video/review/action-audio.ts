@@ -14,9 +14,14 @@ import {
 } from './advanced/action-audio';
 import { areKeptRunsMonotonic, findKeptRunIndex } from './cue-window';
 import { reviewMarkerVisualAnchor } from './interaction-timeline';
-import { projectReviewVisualAnchor } from './visual-anchor';
+import {
+  projectReviewVisualAnchor,
+  resultAtVisualPhase,
+  visualPhaseAt,
+  type ProjectedVisualClock,
+} from './visual-anchor';
 import type { ReviewTelemetryMarker } from './telemetry';
-import type { ReviewTimeSegment } from './timeline';
+import { reviewSegmentResultTime, type ReviewTimeSegment } from './time-segment';
 
 const KEY_SAMPLES = ['key-01-v1', 'key-02-v1', 'key-03-v1', 'key-04-v1'] as const;
 const MAX_VOICES = 64;
@@ -104,6 +109,7 @@ export function reviewActionAudioTarget(
 }
 
 type KeptRun = {
+  clock?: ProjectedVisualClock;
   parts: readonly ReviewTimeSegment[];
   sourceStart: number;
   sourceEnd: number;
@@ -130,11 +136,13 @@ function keptRuns(segments: readonly ReviewTimeSegment[]): KeptRun[] {
   return runs;
 }
 function resultTime(run: KeptRun, source: number) {
+  if (run.clock)
+    return resultAtVisualPhase(run.clock, run.clock.offset + (source - run.sourceStart));
   const part =
     run.parts.find((part) => source >= part.sourceStart && source < part.sourceEnd) ??
     (source === run.sourceEnd ? run.parts.at(-1) : undefined);
   if (!part) throw new Error('Action audio source time is invalid.');
-  return part.resultStart + (source - part.sourceStart) / part.rate;
+  return part.kind === 'freeze' ? part.resultEnd : reviewSegmentResultTime(part, source);
 }
 
 function samplePhases(setting: ReviewActionAudioSetting, marker: ReviewTelemetryMarker) {
@@ -166,8 +174,8 @@ function areSlicePhasesMonotonic(slices: ReturnType<typeof projectReviewVisualAn
   for (let i = 1; i < slices.length; i += 1) {
     const prev = slices[i - 1]!;
     const curr = slices[i]!;
-    const prevEnd = prev.offset + (prev.end - prev.start) * prev.rate;
-    const currEnd = curr.offset + (curr.end - curr.start) * curr.rate;
+    const prevEnd = visualPhaseAt(prev, prev.end);
+    const currEnd = visualPhaseAt(curr, curr.end);
     if (curr.offset < prev.offset || currEnd < prevEnd) return false;
   }
   return true;
@@ -181,7 +189,7 @@ function findSliceForPhaseOffset(
   if (!monotonic) {
     for (let i = 0; i < slices.length; i += 1) {
       const part = slices[i]!;
-      const end = part.offset + (part.end - part.start) * part.rate;
+      const end = visualPhaseAt(part, part.end);
       if (targetOffset >= part.offset - 1e-7 && targetOffset <= end + 1e-7) return part;
     }
     return null;
@@ -191,13 +199,13 @@ function findSliceForPhaseOffset(
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     const part = slices[mid]!;
-    const end = part.offset + (part.end - part.start) * part.rate;
+    const end = visualPhaseAt(part, part.end);
     if (end < targetOffset - 1e-7) lo = mid + 1;
     else hi = mid;
   }
   const candidate = slices[lo];
   if (!candidate) return null;
-  const end = candidate.offset + (candidate.end - candidate.start) * candidate.rate;
+  const end = visualPhaseAt(candidate, candidate.end);
   return targetOffset >= candidate.offset - 1e-7 && targetOffset <= end + 1e-7 ? candidate : null;
 }
 
@@ -386,7 +394,7 @@ function* anchoredRecordedDescriptors(
     if (runIndex < 0) continue;
     runCursor = runIndex;
     const authoredStart = marker.start + slice.offset;
-    const authoredEnd = authoredStart + (slice.end - slice.start) * slice.rate;
+    const authoredEnd = marker.start + visualPhaseAt(slice, slice.end);
     resolvedSlices.push({ slice, run: runs[runIndex]!, authoredStart, authoredEnd });
   }
   if (!resolvedSlices.length) return;
@@ -417,6 +425,7 @@ function* anchoredRecordedDescriptors(
       if (monotonicAuthored && authoredStart > blockEnd) break;
       if (startTime >= authoredEnd || blockEnd < authoredStart) continue;
       const sliceRun: KeptRun = {
+        ...(slice.motion && { clock: slice }),
         parts: [
           {
             kind: 'keep',
@@ -469,7 +478,7 @@ function* anchoredTypingDescriptors(
     runCursor = runIndex;
     const run = runs[runIndex]!;
     const span = JSON.stringify([slice.sourceStart, slice.sourceEnd]);
-    const phaseStart = slice.start - slice.offset / slice.rate + setting.offset;
+    const phaseStart = resultAtVisualPhase(slice, 0) + setting.offset;
     const start = Math.max(run.start, slice.start + setting.offset);
     const end = Math.min(run.end, slice.end + setting.offset);
     if (end <= start) continue;
@@ -527,7 +536,7 @@ function* anchoredSampleDescriptors(
         kind: 'sample',
         ref: { ...ref },
         id: JSON.stringify([ref.kind, ref.id, setting.presetId, phase.id]),
-        phaseStart: slice.start + (offset - slice.offset) / slice.rate + setting.offset,
+        phaseStart: resultAtVisualPhase(slice, offset) + setting.offset,
         bounds: { start: run.start, end: run.end },
         sampleId: phase.sampleId,
         volume: setting.volume * phase.gain,
@@ -542,7 +551,7 @@ function* anchoredSampleDescriptors(
     if (runIndex < 0) continue;
     runCursor = runIndex;
     const run = runs[runIndex]!;
-    const phaseStart = slice.start + (phase.at - slice.offset) / slice.rate + setting.offset;
+    const phaseStart = resultAtVisualPhase(slice, phase.at) + setting.offset;
     const descriptor = illustrativeSampleDescriptor(
       setting,
       ref,

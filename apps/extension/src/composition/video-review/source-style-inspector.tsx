@@ -1,6 +1,6 @@
 import type { BackgroundImageSource } from '../background-resources/picker';
 import { useId, useState, type ReactNode } from 'react';
-import { Blend, Clock3, PanelTop, SlidersHorizontal, Wallpaper } from 'lucide-react';
+import { Blend, PanelTop, SlidersHorizontal, Wallpaper } from 'lucide-react';
 import type {
   QuickEditAdvancedState,
   QuickEditBackgroundSettings,
@@ -13,15 +13,13 @@ import type { QuickEditSourceStyleTransitionEdge } from '../../features/video/re
 import { translate } from '../../platform/i18n';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
-import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import {
   MAX_SOURCE_IMAGE_FILTERS,
   SourceImageFilterFields,
 } from '../../ui/source-image-filter-fields';
-import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
+import { ReviewWindowHeaderSettings } from './scene-inspector';
 import { ReviewBackgroundInspector } from './background-inspector';
-import { formatPreciseTime } from '../library-preview/time-format';
-import { ReviewDetails } from './controls';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import {
   ReviewInspectorSectionNavigation,
   ReviewInspectorSectionNavigationVariantContext,
@@ -48,7 +46,7 @@ const sourceFilterGroups = {
   bloom: 'Light',
 } as const;
 
-export type ReviewSourceStyleTab = 'background' | 'header' | 'filter' | 'transitions' | 'time';
+export type ReviewSourceStyleTab = 'background' | 'header' | 'filter' | 'transitions';
 
 type ReviewSourceStyleInspectorProps = {
   videoOnly?: boolean;
@@ -79,13 +77,7 @@ type ReviewSourceStyleInspectorProps = {
         ): void;
       }
     | undefined;
-  timing?:
-    | {
-        start: number;
-        end: number;
-        binding?: ReactNode | undefined;
-      }
-    | undefined;
+  binding?: ReactNode;
   /** When supplied (selected Style interval), routes sections and terminal commands through ReviewInspectorSections. */
   actions?: ReactNode | undefined;
   onBackgroundChange?(patch: QuickEditBackgroundPatch): void;
@@ -102,11 +94,7 @@ type ReviewSourceStyleInspectorProps = {
 
 function isSourceStyleTab(value: string): value is ReviewSourceStyleTab {
   return (
-    value === 'background' ||
-    value === 'header' ||
-    value === 'filter' ||
-    value === 'transitions' ||
-    value === 'time'
+    value === 'background' || value === 'header' || value === 'filter' || value === 'transitions'
   );
 }
 
@@ -120,6 +108,7 @@ function SourceStyleFamilyModeControl(props: {
     <div className="min-w-0" data-style-family-mode={props.family}>
       <SegmentedRow<'inherit' | 'custom'>
         columns={2}
+        label={translate('gallery.videoReview.styleFamilyMode')}
         ariaLabel={translate('gallery.videoReview.styleFamilyMode')}
         value={props.inherited ? 'inherit' : 'custom'}
         options={[
@@ -148,23 +137,41 @@ function SourceStyleFamilyModeControl(props: {
   );
 }
 
-/** Shared controlled Style inspector for both base Original video settings and a selected Style override. */
-export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProps) {
-  const id = useId();
-  const [localTab, setLocalTab] = useState<ReviewSourceStyleTab>(props.defaultTab ?? 'background');
-  const [headerGroupOpen, setHeaderGroupOpen] = useState(true);
-  const [filterGroupOpen, setFilterGroupOpen] = useState(true);
+type SourceAppearanceProps = Pick<
+  ReviewSourceStyleInspectorProps,
+  | 'windowHeader'
+  | 'sourceFilters'
+  | 'headerIdentity'
+  | 'disabled'
+  | 'inheritance'
+  | 'onWindowHeaderChange'
+  | 'onSourceFiltersChange'
+>;
+
+/** Track settings and selected Style intervals share labels, icons and field groups. */
+export function reviewSourceAppearanceSections() {
+  return [
+    { id: 'header', label: translate('gallery.videoReview.styleHeader'), icon: PanelTop },
+    {
+      id: 'filter',
+      label: translate('videoEditor.sidebar.sourceFiltersEnabled'),
+      icon: SlidersHorizontal,
+    },
+  ] as const;
+}
+
+function useAppearanceGroups(props: SourceAppearanceProps) {
+  const [headerGroupOpen, setHeaderGroupOpen] = useInspectorDisclosure('style:window-header', true);
+  const [filterGroupOpen, setFilterGroupOpen] = useInspectorDisclosure('style:filters', true);
   const [revealedFilter, setRevealedFilter] = useState<{
     scope: string | undefined;
     id: string;
   } | null>(null);
   const disabled = Boolean(props.disabled);
   const filterCount = props.sourceFilters?.filters.length ?? 0;
-  const inheritBackground = Boolean(props.inheritance?.background);
   const inheritHeader = Boolean(props.inheritance?.windowHeader);
   const inheritFilters = Boolean(props.inheritance?.sourceFilters);
 
-  const backgroundDisabled = disabled || inheritBackground;
   const headerDisabled = disabled || inheritHeader || !props.onWindowHeaderChange;
   const filtersDisabled = disabled || inheritFilters || !props.onSourceFiltersChange;
   const headerKey = props.headerIdentity
@@ -180,130 +187,72 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
   const revealedFilterId =
     revealedFilter && revealedFilter.scope === filterScope ? revealedFilter.id : undefined;
 
-  const backgroundContent = (
-    <div data-style-tab="background" className="sniptale-parameter-stack">
-      {props.inheritance ? (
-        <SourceStyleFamilyModeControl
-          family="background"
-          inherited={inheritBackground}
-          disabled={disabled}
-          onChange={(inherit) => props.inheritance?.onChange('background', inherit)}
-        />
-      ) : null}
-      <fieldset
-        disabled={backgroundDisabled}
-        aria-disabled={backgroundDisabled || undefined}
-        className={
-          inheritBackground ? 'm-0 min-w-0 border-0 p-0 opacity-75' : 'm-0 min-w-0 border-0 p-0'
-        }
-      >
-        <ReviewBackgroundInspector
-          time={props.time}
-          background={props.background}
-          pending={Boolean(props.pending)}
-          onImportImage={(file, originMediaId) => {
-            if (!disabled && !inheritBackground)
-              props.onImportBackgroundImage?.(file, originMediaId);
-          }}
-          {...(props.onBackgroundPreview
-            ? {
-                onPreview: (patch) => {
-                  if (patch === null || (!disabled && !inheritBackground))
-                    props.onBackgroundPreview?.(patch);
-                },
-              }
-            : {})}
-          onChange={(patch) => {
-            if (!disabled && !inheritBackground) props.onBackgroundChange?.(patch);
-          }}
-        />
-      </fieldset>
-    </div>
-  );
-
+  const modeSummary = (inherited: boolean, open: boolean, detail: string) =>
+    inherited && !open
+      ? `${translate('gallery.videoReview.styleModeTrackDefault')} · ${detail}`
+      : detail;
   const headerContent = (
     <div data-style-tab="header" className="sniptale-parameter-stack">
-      {props.inheritance ? (
-        <SourceStyleFamilyModeControl
-          family="windowHeader"
-          inherited={inheritHeader}
-          disabled={disabled}
-          onChange={(inherit) => props.inheritance?.onChange('windowHeader', inherit)}
-        />
-      ) : null}
-      <div
-        aria-disabled={headerDisabled || undefined}
-        className={inheritHeader ? 'min-w-0 opacity-75' : 'min-w-0'}
+      <InspectorDisclosureView
+        dataUi="gallery.videoReview.styleGroup"
+        level="section"
+        variant="structural"
+        label={translate('windowHeader.enabled')}
+        summary={modeSummary(
+          inheritHeader,
+          headerGroupOpen,
+          translate(`windowHeader.${props.windowHeader?.kind ?? 'none'}`)
+        )}
+        summaryLayout="inline"
+        open={headerGroupOpen}
+        onOpenChange={setHeaderGroupOpen}
+        bodyClassName="review-inspector-section-body"
       >
-        <InspectorDisclosureView
-          dataUi="gallery.videoReview.styleGroup"
-          variant="structural"
-          label={translate('windowHeader.enabled')}
-          open={headerGroupOpen}
-          onOpenChange={setHeaderGroupOpen}
-          bodyClassName="review-inspector-section-body"
-        >
-          <section className="sniptale-parameter-stack" data-ui="gallery.videoReview.windowHeader">
-            <WindowHeaderSettings
-              key={headerKey}
-              header={props.windowHeader}
-              disabled={headerDisabled}
-              onChange={(header) => {
-                if (!disabled && !inheritHeader) props.onWindowHeaderChange?.(header);
-              }}
-              renderGroup={(group, fields) => {
-                const header = props.windowHeader;
-                if (group !== 'appearance' || !header) return fields;
-                return (
-                  <>
-                    {fields}
-                    <SegmentedRow<'auto' | 'original'>
-                      columns={2}
-                      label={translate('windowHeader.scale')}
-                      ariaLabel={translate('windowHeader.scale')}
-                      value={header.scaleMode ?? 'auto'}
-                      options={[
-                        { value: 'auto', label: translate('windowHeader.scaleAuto') },
-                        { value: 'original', label: translate('windowHeader.scaleOriginal') },
-                      ]}
-                      onChange={(scaleMode) => {
-                        if (!headerDisabled) props.onWindowHeaderChange?.({ ...header, scaleMode });
-                      }}
-                    />
-                  </>
-                );
-              }}
-            />
-          </section>
-        </InspectorDisclosureView>
-      </div>
+        {props.inheritance ? (
+          <SourceStyleFamilyModeControl
+            family="windowHeader"
+            inherited={inheritHeader}
+            disabled={disabled}
+            onChange={(inherit) => props.inheritance?.onChange('windowHeader', inherit)}
+          />
+        ) : null}
+        <div className={inheritHeader ? 'min-w-0 opacity-75' : 'min-w-0'}>
+          <ReviewWindowHeaderSettings
+            identity={headerKey}
+            header={props.windowHeader}
+            onChange={headerDisabled ? undefined : props.onWindowHeaderChange}
+          />
+        </div>
+      </InspectorDisclosureView>
     </div>
   );
 
   const filterContent = (
     <div data-style-tab="filter" className="sniptale-parameter-stack">
-      {props.inheritance ? (
-        <SourceStyleFamilyModeControl
-          family="sourceFilters"
-          inherited={inheritFilters}
-          disabled={disabled}
-          onChange={(inherit) => props.inheritance?.onChange('sourceFilters', inherit)}
-        />
-      ) : null}
-      <div
-        aria-disabled={filtersDisabled || undefined}
-        className={inheritFilters ? 'min-w-0 opacity-75' : 'min-w-0'}
+      <InspectorDisclosureView
+        dataUi="gallery.videoReview.styleGroup"
+        level="section"
+        variant="structural"
+        label={translate('videoEditor.sidebar.inspectorGroupCorrection')}
+        summary={modeSummary(
+          inheritFilters,
+          filterGroupOpen,
+          `${filterCount} / ${MAX_SOURCE_IMAGE_FILTERS}`
+        )}
+        summaryLayout="inline"
+        open={filterGroupOpen}
+        onOpenChange={setFilterGroupOpen}
+        bodyClassName="review-inspector-section-body"
       >
-        <InspectorDisclosureView
-          dataUi="gallery.videoReview.styleGroup"
-          variant="structural"
-          label={translate('videoEditor.sidebar.inspectorGroupCorrection')}
-          summary={`${filterCount} / ${MAX_SOURCE_IMAGE_FILTERS}`}
-          summaryLayout="inline"
-          open={filterGroupOpen}
-          onOpenChange={setFilterGroupOpen}
-          bodyClassName="review-inspector-section-body"
-        >
+        {props.inheritance ? (
+          <SourceStyleFamilyModeControl
+            family="sourceFilters"
+            inherited={inheritFilters}
+            disabled={disabled}
+            onChange={(inherit) => props.inheritance?.onChange('sourceFilters', inherit)}
+          />
+        ) : null}
+        <div className={inheritFilters ? 'min-w-0 opacity-75' : 'min-w-0'}>
           <SourceImageFilterFields
             value={props.sourceFilters}
             revealId={revealedFilterId}
@@ -347,47 +296,68 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
               />
             )}
           />
-        </InspectorDisclosureView>
-      </div>
+        </div>
+      </InspectorDisclosureView>
     </div>
   );
 
-  const timingContent = props.timing ? (
-    <div data-style-tab="time" className="sniptale-parameter-stack min-w-0">
-      <ReviewDetails
-        level="group"
-        preferenceId="gallery.videoReview.sourceStyleTiming"
-        label={translate('gallery.videoReview.interval')}
-        initiallyOpen
-      >
-        <div className="sniptale-parameter-stack">
-          <InspectorParameterRow label={translate('gallery.videoReview.rangeStart')}>
-            <output
-              aria-label={translate('gallery.videoReview.rangeStart')}
-              className={[
-                'block w-full whitespace-nowrap text-right text-[13px] font-normal tabular-nums',
-                'text-[var(--sniptale-color-text-primary)]',
-              ].join(' ')}
-            >
-              {formatPreciseTime(props.timing.start)}
-            </output>
-          </InspectorParameterRow>
-          <InspectorParameterRow label={translate('gallery.videoReview.rangeEnd')}>
-            <output
-              aria-label={translate('gallery.videoReview.rangeEnd')}
-              className={[
-                'block w-full whitespace-nowrap text-right text-[13px] font-normal tabular-nums',
-                'text-[var(--sniptale-color-text-primary)]',
-              ].join(' ')}
-            >
-              {formatPreciseTime(props.timing.end)}
-            </output>
-          </InspectorParameterRow>
-          {props.timing.binding}
-        </div>
-      </ReviewDetails>
+  return { header: headerContent, filter: filterContent };
+}
+
+/** The track workspace owns navigation and the scroll container for this group. */
+export function ReviewSourceAppearance(
+  props: SourceAppearanceProps & { section: 'header' | 'filter' }
+) {
+  const groups = useAppearanceGroups(props);
+  return (
+    <div data-ui="gallery.videoReview.sourceStyleInspector" className="min-w-0">
+      {groups[props.section]}
     </div>
-  ) : null;
+  );
+}
+
+/** Style intervals keep their own navigation, inheritance, transitions and commands. */
+export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProps) {
+  const id = useId();
+  const [localTab, setLocalTab] = useState<ReviewSourceStyleTab>(props.defaultTab ?? 'background');
+  const groups = useAppearanceGroups(props);
+  const disabled = Boolean(props.disabled);
+  const inheritBackground = Boolean(props.inheritance?.background);
+  const backgroundDisabled = disabled || inheritBackground;
+  const backgroundContent = (
+    <div data-style-tab="background" className="sniptale-parameter-stack">
+      <ReviewBackgroundInspector
+        disabled={backgroundDisabled}
+        modeControl={
+          props.inheritance ? (
+            <SourceStyleFamilyModeControl
+              family="background"
+              inherited={inheritBackground}
+              disabled={disabled}
+              onChange={(inherit) => props.inheritance?.onChange('background', inherit)}
+            />
+          ) : null
+        }
+        time={props.time}
+        background={props.background}
+        pending={Boolean(props.pending)}
+        onImportImage={(file, originMediaId) => {
+          if (!disabled && !inheritBackground) props.onImportBackgroundImage?.(file, originMediaId);
+        }}
+        {...(props.onBackgroundPreview
+          ? {
+              onPreview: (patch) => {
+                if (patch === null || (!disabled && !inheritBackground))
+                  props.onBackgroundPreview?.(patch);
+              },
+            }
+          : {})}
+        onChange={(patch) => {
+          if (!disabled && !inheritBackground) props.onBackgroundChange?.(patch);
+        }}
+      />
+    </div>
+  );
 
   const sections: ReviewInspectorSection[] = [
     {
@@ -396,18 +366,11 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
       icon: Wallpaper,
       content: backgroundContent,
     },
-    {
-      id: 'header',
-      label: translate('gallery.videoReview.styleHeader'),
-      icon: PanelTop,
-      content: headerContent,
-    },
-    {
-      id: 'filter',
-      label: translate('videoEditor.sidebar.sourceFiltersEnabled'),
-      icon: SlidersHorizontal,
-      content: filterContent,
-    },
+    ...reviewSourceAppearanceSections().map((section) => ({
+      ...section,
+      content: groups[section.id],
+      allContent: <div data-section={section.id}>{groups[section.id]}</div>,
+    })),
     ...(props.transitions
       ? [
           {
@@ -415,7 +378,8 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
             label: translate('gallery.videoReview.styleTransitions'),
             icon: Blend,
             content: (
-              <div data-style-tab="transitions" className="min-w-0">
+              <div data-style-tab="transitions" className="min-w-0 sniptale-parameter-stack">
+                {props.binding}
                 <ReviewInspectorColumns>
                   <ReviewSourceStyleTransitionEdge
                     edge="enter"
@@ -439,17 +403,6 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
           },
         ]
       : []),
-    ...(timingContent
-      ? [
-          {
-            id: 'time',
-            label: translate('videoEditor.sidebar.inspectorGroupTiming'),
-            icon: Clock3,
-            content: timingContent,
-            allContent: <div data-section="time">{timingContent}</div>,
-          },
-        ]
-      : []),
   ];
 
   const visible = props.videoOnly
@@ -468,7 +421,10 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
           </p>
         ) : null}
         <ReviewInspectorSectionNavigationVariantContext value="track">
-          <ReviewInspectorSections sections={[...visible, reviewInspectorActions(props.actions)]} />
+          <ReviewInspectorSections
+            sections={[...visible, reviewInspectorActions(props.actions)]}
+            beforeContent={props.transitions ? undefined : props.binding}
+          />
         </ReviewInspectorSectionNavigationVariantContext>
       </div>
     );
@@ -508,6 +464,7 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
         aria-labelledby={`${id}-${activeTab}-tab`}
         className="review-inspector-section-body"
       >
+        {!props.transitions && props.binding}
         {currentSection.content}
       </div>
     </div>

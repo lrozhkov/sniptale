@@ -51,7 +51,13 @@ export function FocusAreaFields(props: {
         key={field}
         label={translate(`gallery.videoReview.${label}`)}
         min={field === 'x' || field === 'y' ? 0 : 1}
-        max={100}
+        max={
+          field === 'x'
+            ? 100 - props.area.width * 100
+            : field === 'y'
+              ? 100 - props.area.height * 100
+              : 100
+        }
         step={1}
         precision={1}
         unit="%"

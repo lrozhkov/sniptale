@@ -1,8 +1,4 @@
 import { VideoSample } from 'mediabunny';
-import {
-  createAdaptiveComparisonBudget,
-  createAdaptiveFrameWriter,
-} from '../../features/video/project/export/adaptive-frames';
 import type { PresentationPreviewWindow } from '../../features/video/review/presentation-preview';
 import type { VideoExportSampleWindow } from '../../features/video/project/export/size-estimate';
 import {
@@ -18,7 +14,6 @@ export async function renderPresentationVideo(args: {
   renderer: Pick<Awaited<ReturnType<typeof createReviewPresentationRenderer>>, 'render'>;
   output: { add(sample: VideoSample): Promise<void> };
   signal: AbortSignal;
-  adaptive?: boolean;
   overlap?: boolean;
   maximumInFlightCompose?: 1 | 2;
   windows?: readonly VideoExportSampleWindow[];
@@ -26,76 +21,38 @@ export async function renderPresentationVideo(args: {
   window?: PresentationPreviewWindow;
   onProgress?(fraction: number): void;
 }): Promise<number> {
-  const budget = createAdaptiveComparisonBudget();
-  const adaptiveState: {
-    writer: ReturnType<typeof createAdaptiveFrameWriter> | null;
-    context: CanvasRenderingContext2D | null;
-  } = { writer: null, context: null };
   let count = 0;
-  const emit = async (
-    source: HTMLCanvasElement | VideoFrame,
-    timeUs: number,
-    durationUs: number
-  ) => {
-    let sample: VideoSample | null = null;
-    try {
+  const overlap = !!args.overlap && !args.windows && !args.window;
+  const maximumInFlightCompose: 1 | 2 = overlap && args.maximumInFlightCompose === 2 ? 2 : 1;
+  await drainOrderedExportFrames({
+    items: iteratePresentationVideoFrames(args.plan, args),
+    signal: args.signal,
+    overlap,
+    maximumInFlightCompose,
+    render: ({ candidate }, renderSignal) =>
+      overlap ? args.renderer.render(candidate, renderSignal) : args.renderer.render(candidate),
+    consume: async ({ timestampUs, durationUs }, frame) => {
       args.signal.throwIfAborted();
-      sample = new VideoSample(source, {
-        timestamp: timeUs / 1_000_000,
+      const sample = new VideoSample(frame.canvas, {
+        timestamp: timestampUs / 1_000_000,
         duration: durationUs / 1_000_000,
       });
-      await args.output.add(sample);
-      args.signal.throwIfAborted();
-      count++;
-    } finally {
-      if (sample) sample.close();
-      else if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame) source.close();
-    }
-  };
-  const overlap = !!args.overlap && !args.adaptive && !args.windows && !args.window;
-  const maximumInFlightCompose: 1 | 2 = overlap && args.maximumInFlightCompose === 2 ? 2 : 1;
-  try {
-    await drainOrderedExportFrames({
-      items: iteratePresentationVideoFrames(args.plan, args),
-      signal: args.signal,
-      overlap,
-      maximumInFlightCompose,
-      render: ({ candidate }, renderSignal) =>
-        overlap ? args.renderer.render(candidate, renderSignal) : args.renderer.render(candidate),
-      consume: async ({ candidate, timestampUs, durationUs }, frame) => {
-        if (args.adaptive) {
-          if (!frame.context)
-            throw new Error('Adaptive presentation export requires a 2D canvas context.');
-          if (!adaptiveState.writer || adaptiveState.context !== frame.context) {
-            await adaptiveState.writer?.flush();
-            adaptiveState.writer?.dispose();
-            adaptiveState.context = frame.context;
-            adaptiveState.writer = createAdaptiveFrameWriter(
-              frame.context,
-              (native, start, duration) => emit(native.clone(), start, duration),
-              args.signal,
-              budget
-            );
-          }
-          const writer = adaptiveState.writer;
-          // Endpoint candidates remain individual frames, even on a completely static canvas.
-          if (candidate.retainEndpoint) await writer.flush();
-          await writer.add(timestampUs, durationUs);
-          if (candidate.retainEndpoint) await writer.flush();
-        } else await emit(frame.canvas, timestampUs, durationUs);
-      },
-      onConsumed: ({ timestampUs, durationUs }) => {
-        args.onProgress?.(
-          (timestampUs + durationUs) /
-            (args.window ? args.window.endUs - args.window.startUs : args.plan.totalDurationUs)
-        );
-      },
-    });
-    await adaptiveState.writer?.flush();
-    return count;
-  } finally {
-    adaptiveState.writer?.dispose();
-  }
+      try {
+        await args.output.add(sample);
+        args.signal.throwIfAborted();
+        count++;
+      } finally {
+        sample.close();
+      }
+    },
+    onConsumed: ({ timestampUs, durationUs }) => {
+      args.onProgress?.(
+        (timestampUs + durationUs) /
+          (args.window ? args.window.endUs - args.window.startUs : args.plan.totalDurationUs)
+      );
+    },
+  });
+  return count;
 }
 
 /** One lazy lattice selection feeds rendering and decoder admission, including sparse probes. */

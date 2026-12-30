@@ -7,8 +7,8 @@
       "kind": "eq",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "6d844db0106176aefaaac99d7a8f8a456c660bbdbebe9d9ea7915e10c921d330"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "0633359bc4e36b3a3ceeb3a24cb7d4c73c06482d71420290fb36ee7894dcebf3"
       },
       "latencyFrames": 0,
       "metadata": {
@@ -74,7 +74,7 @@
             "basics.lib/name": "Faust Basic Element Library"
           },
           {
-            "basics.lib/version": "1.23.6"
+            "basics.lib/version": "1.23.10"
           },
           {
             "compile_options": "-lang wasm-i -fpga-mem-th 4 -ct 1 -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 2"
@@ -119,7 +119,7 @@
             "filters.lib/tf2s:license": "LicenseRef-STK-4.3"
           },
           {
-            "filters.lib/version": "1.13.4"
+            "filters.lib/version": "1.13.7"
           },
           {
             "maths.lib/author": "GRAME"
@@ -134,7 +134,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "name": "sniptale_eq"
@@ -143,7 +143,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           }
         ]
       }
@@ -152,8 +152,8 @@
       "kind": "highpass",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "9448e20e70a67c054b210c697d5a44bd383f16ae42e94700be41ab7c79d38543"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "a9e371d3a9c6a57f01d81529dfb760ca75aea603e44a708ce88d9f452ab928aa"
       },
       "latencyFrames": 0,
       "metadata": {
@@ -223,7 +223,7 @@
             "filters.lib/svf:license": "LicenseRef-STK-4.3"
           },
           {
-            "filters.lib/version": "1.13.4"
+            "filters.lib/version": "1.13.7"
           },
           {
             "maths.lib/author": "GRAME"
@@ -238,7 +238,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "name": "sniptale_highpass"
@@ -247,7 +247,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           },
           {
             "routes.lib/name": "Faust Signal Routing Library"
@@ -259,7 +259,7 @@
             "signals.lib/name": "Faust Routing Library"
           },
           {
-            "signals.lib/version": "1.8.0"
+            "signals.lib/version": "1.8.3"
           }
         ]
       }
@@ -268,8 +268,8 @@
       "kind": "lowpass",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "af3b6ebb0ad9cb8e0ebcecb1abbc12737e2e22386eca2de05f592dd213774789"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "f3f6821f7188bbf2d93616e198f0d2c3e43e2a13127df662c7b99b62922d8d22"
       },
       "latencyFrames": 0,
       "metadata": {
@@ -339,7 +339,7 @@
             "filters.lib/svf:license": "LicenseRef-STK-4.3"
           },
           {
-            "filters.lib/version": "1.13.4"
+            "filters.lib/version": "1.13.7"
           },
           {
             "maths.lib/author": "GRAME"
@@ -354,7 +354,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "name": "sniptale_lowpass"
@@ -363,7 +363,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           },
           {
             "routes.lib/name": "Faust Signal Routing Library"
@@ -375,7 +375,7 @@
             "signals.lib/name": "Faust Routing Library"
           },
           {
-            "signals.lib/version": "1.8.0"
+            "signals.lib/version": "1.8.3"
           }
         ]
       }
@@ -384,14 +384,14 @@
       "kind": "compressor",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "f83bafd4b7fa478b6209d84fa26d82682dcd2e8a1747586b50bd46aeddef83dd"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "00cf89bca7587fe6de98185bc3b543c19f11c10d43ceee2dae101ccffd837c9b"
       },
       "latencyFrames": 0,
       "metadata": {
         "inputs": 2,
         "outputs": 2,
-        "size": 40,
+        "size": 48,
         "ui": [
           {
             "type": "vgroup",
@@ -400,10 +400,10 @@
               {
                 "type": "hslider",
                 "label": "attack",
-                "varname": "fHslider0",
+                "varname": "fHslider2",
                 "shortname": "attack",
                 "address": "/sniptale_compressor/attack",
-                "index": 8,
+                "index": 16,
                 "meta": [
                   {
                     "unit": "s"
@@ -417,10 +417,10 @@
               {
                 "type": "hslider",
                 "label": "ratio",
-                "varname": "fHslider1",
+                "varname": "fHslider0",
                 "shortname": "ratio",
                 "address": "/sniptale_compressor/ratio",
-                "index": 12,
+                "index": 0,
                 "init": 4,
                 "min": 1,
                 "max": 20,
@@ -429,10 +429,10 @@
               {
                 "type": "hslider",
                 "label": "release",
-                "varname": "fHslider2",
+                "varname": "fHslider1",
                 "shortname": "release",
                 "address": "/sniptale_compressor/release",
-                "index": 16,
+                "index": 12,
                 "meta": [
                   {
                     "unit": "s"
@@ -471,13 +471,13 @@
             "analyzers.lib/name": "Faust Analyzer Library"
           },
           {
-            "analyzers.lib/version": "1.6.0"
+            "analyzers.lib/version": "1.6.5"
           },
           {
             "basics.lib/name": "Faust Basic Element Library"
           },
           {
-            "basics.lib/version": "1.23.6"
+            "basics.lib/version": "1.23.10"
           },
           {
             "compile_options": "-lang wasm-i -fpga-mem-th 4 -ct 1 -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 2"
@@ -504,7 +504,7 @@
             "compressors.lib/name": "Faust Compressor Effect Library"
           },
           {
-            "compressors.lib/version": "1.7.1"
+            "compressors.lib/version": "1.7.3"
           },
           {
             "filename": "sniptale_compressor"
@@ -522,7 +522,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "name": "sniptale_compressor"
@@ -531,7 +531,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           },
           {
             "signals.lib/name": "Faust Routing Library"
@@ -543,7 +543,7 @@
             "signals.lib/onePoleSwitching:licence": "LicenseRef-STK-4.3"
           },
           {
-            "signals.lib/version": "1.8.0"
+            "signals.lib/version": "1.8.3"
           }
         ]
       }
@@ -552,14 +552,14 @@
       "kind": "limiter",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "0c096c95222aa63ffd4d8d054ab03f585668b4e4786129ac2bd406b21f9bdc5e"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "3f4787f8834c1265a31c4a560c5f047d6099eb66a11277b75055e5499e170080"
       },
       "latencyFrames": 480,
       "metadata": {
         "inputs": 2,
         "outputs": 2,
-        "size": 16456,
+        "size": 16452,
         "ui": [
           {
             "type": "vgroup",
@@ -588,7 +588,7 @@
                 "varname": "fHslider1",
                 "shortname": "release",
                 "address": "/sniptale_limiter/release",
-                "index": 16444,
+                "index": 16440,
                 "meta": [
                   {
                     "unit": "s"
@@ -607,7 +607,7 @@
             "analyzers.lib/name": "Faust Analyzer Library"
           },
           {
-            "analyzers.lib/version": "1.6.0"
+            "analyzers.lib/version": "1.6.5"
           },
           {
             "basics.lib/name": "Faust Basic Element Library"
@@ -622,7 +622,7 @@
             "basics.lib/peakholder:license": "LicenseRef-STK-4.3"
           },
           {
-            "basics.lib/version": "1.23.6"
+            "basics.lib/version": "1.23.10"
           },
           {
             "compile_options": "-lang wasm-i -fpga-mem-th 4 -ct 1 -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 2"
@@ -640,7 +640,7 @@
             "compressors.lib/name": "Faust Compressor Effect Library"
           },
           {
-            "compressors.lib/version": "1.7.1"
+            "compressors.lib/version": "1.7.3"
           },
           {
             "filename": "sniptale_limiter"
@@ -658,7 +658,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "name": "sniptale_limiter"
@@ -667,7 +667,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           },
           {
             "routes.lib/name": "Faust Signal Routing Library"
@@ -679,7 +679,7 @@
             "signals.lib/name": "Faust Routing Library"
           },
           {
-            "signals.lib/version": "1.8.0"
+            "signals.lib/version": "1.8.3"
           }
         ]
       }
@@ -688,8 +688,8 @@
       "kind": "delay",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "40adbb69ab0fc228b33d2d83cc490c651471170446a19b532ade7af9ead14f78"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "b80e5cf69c401a631edade79c3e3a0fb77abd0813c368c9380d201cc965b4707"
       },
       "latencyFrames": 0,
       "metadata": {
@@ -741,7 +741,7 @@
             "delays.lib/name": "Faust Delay Library"
           },
           {
-            "delays.lib/version": "1.3.3"
+            "delays.lib/version": "1.3.4"
           },
           {
             "filename": "sniptale_delay"
@@ -759,7 +759,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "misceffects.lib/echo:author": "Romain Michon"
@@ -768,7 +768,7 @@
             "misceffects.lib/name": "Misc Effects Library"
           },
           {
-            "misceffects.lib/version": "2.7.2"
+            "misceffects.lib/version": "2.7.5"
           },
           {
             "name": "sniptale_delay"
@@ -777,7 +777,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           }
         ]
       }
@@ -786,8 +786,8 @@
       "kind": "reverb",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "3ac2ca385a5f0cc0e5025c39aa62fb4745c92716ecad5138bcd6365f8bc656c4"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "5a69254f291f5c37a9117daf18df1214ac3bdba634168a5b1d08e85a4713356e"
       },
       "latencyFrames": 0,
       "metadata": {
@@ -834,7 +834,7 @@
             "delays.lib/name": "Faust Delay Library"
           },
           {
-            "delays.lib/version": "1.3.3"
+            "delays.lib/version": "1.3.4"
           },
           {
             "filename": "sniptale_reverb"
@@ -852,7 +852,7 @@
             "filters.lib/name": "Faust Filters Library"
           },
           {
-            "filters.lib/version": "1.13.4"
+            "filters.lib/version": "1.13.7"
           },
           {
             "maths.lib/author": "GRAME"
@@ -867,7 +867,7 @@
             "maths.lib/name": "Faust Math Library"
           },
           {
-            "maths.lib/version": "2.9.3"
+            "maths.lib/version": "2.9.6"
           },
           {
             "name": "sniptale_reverb"
@@ -876,7 +876,7 @@
             "platform.lib/name": "Generic Platform Library"
           },
           {
-            "platform.lib/version": "1.3.1"
+            "platform.lib/version": "1.3.2"
           },
           {
             "reverbs.lib/mono_freeverb:author": "Romain Michon"
@@ -888,7 +888,7 @@
             "reverbs.lib/stereo_freeverb:author": "Romain Michon"
           },
           {
-            "reverbs.lib/version": "1.6.0"
+            "reverbs.lib/version": "1.6.2"
           }
         ]
       }
@@ -897,8 +897,8 @@
       "kind": "saturation",
       "processor": {
         "engine": "faust",
-        "version": "faustwasm-0.20.2.faust-2.90.19",
-        "sha256": "b221e3ac3da5b045433370db5fbaafe1290beaeb8019fb804f5de445df412e72"
+        "version": "faustwasm-0.25.1.faust-2.95.5",
+        "sha256": "d6ab91ff198a5b17822221d992457edcfb832ed7f5e4c82fa689bd79df0c5492"
       },
       "latencyFrames": 0,
       "metadata": {
@@ -942,7 +942,7 @@
             "misceffects.lib/name": "Misc Effects Library"
           },
           {
-            "misceffects.lib/version": "2.7.2"
+            "misceffects.lib/version": "2.7.5"
           },
           {
             "name": "sniptale_saturation"
@@ -993,13 +993,13 @@
     },
     {
       "path": "audio-effects/faust-runtime.mjs",
-      "byteLength": 29703,
-      "sha256": "114badf195e706f4215896af4b1af00ed1cf292e2081eeccd4def7c17a8ca82b"
+      "byteLength": 30090,
+      "sha256": "84fadf526d275fb06d4168231ba2318325910926e0bafdf14e073fbe927f545d"
     },
     {
       "path": "audio-effects/SOURCES/faust-runtime.json",
-      "byteLength": 159360,
-      "sha256": "df82edc9fbfe2915eeedb43156b71a229b53b8302a8f9eb4c014aaca8f03c71b"
+      "byteLength": 164468,
+      "sha256": "5ec9a52e88dcaeb25db83f29390a951e5baae0065f55ae228b0fd5eca99e8017"
     },
     {
       "path": "audio-effects/SOURCES/compressor.dsp",
@@ -1074,87 +1074,87 @@
     {
       "path": "audio-effects/faust/eq.wasm",
       "byteLength": 4287,
-      "sha256": "6d844db0106176aefaaac99d7a8f8a456c660bbdbebe9d9ea7915e10c921d330"
+      "sha256": "0633359bc4e36b3a3ceeb3a24cb7d4c73c06482d71420290fb36ee7894dcebf3"
     },
     {
       "path": "audio-effects/faust/eq.json",
       "byteLength": 2523,
-      "sha256": "37b83d3a1362910bcf0380bf15892e17b0d644dce195757b26293302e065df6e"
+      "sha256": "4a4ee18e071541f030d13b345bc93e192359563a8c7837f50df5379364c85232"
     },
     {
       "path": "audio-effects/faust/highpass.wasm",
-      "byteLength": 3639,
-      "sha256": "9448e20e70a67c054b210c697d5a44bd383f16ae42e94700be41ab7c79d38543"
+      "byteLength": 3638,
+      "sha256": "a9e371d3a9c6a57f01d81529dfb760ca75aea603e44a708ce88d9f452ab928aa"
     },
     {
       "path": "audio-effects/faust/highpass.json",
-      "byteLength": 2220,
-      "sha256": "ee3c90143bb7c1980b55f562d782a452cf27204617453604bc679e6e42882080"
+      "byteLength": 2219,
+      "sha256": "f4e6e60a75ed5d789afca4a74171e80ee47052c847fc4939a86bfbbacdf7e315"
     },
     {
       "path": "audio-effects/faust/lowpass.wasm",
-      "byteLength": 3587,
-      "sha256": "af3b6ebb0ad9cb8e0ebcecb1abbc12737e2e22386eca2de05f592dd213774789"
+      "byteLength": 3586,
+      "sha256": "f3f6821f7188bbf2d93616e198f0d2c3e43e2a13127df662c7b99b62922d8d22"
     },
     {
       "path": "audio-effects/faust/lowpass.json",
-      "byteLength": 2214,
-      "sha256": "746ccaeceb80690c451104e1bfaf995bec7a711506715c5027168050ad4cfa9b"
+      "byteLength": 2213,
+      "sha256": "60d71a8a3a3cc06ef9faab8c3c3e73a4cc6b818b3fca4a34a35641859eed2953"
     },
     {
       "path": "audio-effects/faust/compressor.wasm",
-      "byteLength": 4449,
-      "sha256": "f83bafd4b7fa478b6209d84fa26d82682dcd2e8a1747586b50bd46aeddef83dd"
+      "byteLength": 4532,
+      "sha256": "00cf89bca7587fe6de98185bc3b543c19f11c10d43ceee2dae101ccffd837c9b"
     },
     {
       "path": "audio-effects/faust/compressor.json",
       "byteLength": 3095,
-      "sha256": "2c1ff42058abd6b3e9e86d37379215c7a5f02f2a7bebdc41dd596e2901f2a622"
+      "sha256": "6f9fbf2c0b5ef67f284ce70fe0c96ad9fb79601fc7e1e74b1df8e832aa8caa55"
     },
     {
       "path": "audio-effects/faust/limiter.wasm",
-      "byteLength": 4219,
-      "sha256": "0c096c95222aa63ffd4d8d054ab03f585668b4e4786129ac2bd406b21f9bdc5e"
+      "byteLength": 4218,
+      "sha256": "3f4787f8834c1265a31c4a560c5f047d6099eb66a11277b75055e5499e170080"
     },
     {
       "path": "audio-effects/faust/limiter.json",
       "byteLength": 2480,
-      "sha256": "d73e7cea4f0c0230f553581fc0cf10bc183b061e8de67db97fd42c4e1944d5ab"
+      "sha256": "dbea5a1a518e3660b422b1facfceeaaca91a204d4f4f38582ea67f895ae9925a"
     },
     {
       "path": "audio-effects/faust/delay.wasm",
-      "byteLength": 2746,
-      "sha256": "40adbb69ab0fc228b33d2d83cc490c651471170446a19b532ade7af9ead14f78"
+      "byteLength": 2745,
+      "sha256": "b80e5cf69c401a631edade79c3e3a0fb77abd0813c368c9380d201cc965b4707"
     },
     {
       "path": "audio-effects/faust/delay.json",
-      "byteLength": 1662,
-      "sha256": "03036da230973dd5c328f08efbbf207fcc89a0da3df5818465933361451300a6"
+      "byteLength": 1661,
+      "sha256": "67db337dcf12e04c7c6b0cbb54b8cdc6a0f666ae7ad63180e00355f249bc0649"
     },
     {
       "path": "audio-effects/faust/reverb.wasm",
-      "byteLength": 11537,
-      "sha256": "3ac2ca385a5f0cc0e5025c39aa62fb4745c92716ecad5138bcd6365f8bc656c4"
+      "byteLength": 11536,
+      "sha256": "5a69254f291f5c37a9117daf18df1214ac3bdba634168a5b1d08e85a4713356e"
     },
     {
       "path": "audio-effects/faust/reverb.json",
-      "byteLength": 2038,
-      "sha256": "04a42349924b4dc2e52391c306e1f9e20de2e3c3b5fa539a96bed1edca3b3af6"
+      "byteLength": 2037,
+      "sha256": "e06b5bde66a69fce98c080b0ba84931f2c377018bcf6a3d1007bd230f8463576"
     },
     {
       "path": "audio-effects/faust/saturation.wasm",
-      "byteLength": 1862,
-      "sha256": "b221e3ac3da5b045433370db5fbaafe1290beaeb8019fb804f5de445df412e72"
+      "byteLength": 1861,
+      "sha256": "d6ab91ff198a5b17822221d992457edcfb832ed7f5e4c82fa689bd79df0c5492"
     },
     {
       "path": "audio-effects/faust/saturation.json",
-      "byteLength": 1054,
-      "sha256": "0ff1461d6af633232b473264fd792550e3115377bf2d0ab44cde40266717acb1"
+      "byteLength": 1053,
+      "sha256": "18658807585af0b5884d51e695de7c5b73c724d880605ed3983d6c8a60c020d0"
     },
     {
       "path": "audio-effects/LICENSES/Faust-library-notices.txt",
-      "byteLength": 14198,
-      "sha256": "371280762189383438278ada6427c8945ba8948ed14afb591fb0d22bc80eb749"
+      "byteLength": 14201,
+      "sha256": "7a662a3af6ce5c0ac63f148c09c4d36ad0d74bf0e2411d227ea54e407c95bec8"
     }
   ]
 }

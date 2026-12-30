@@ -1,4 +1,5 @@
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
+import type { ReviewMaster } from '../../workflows/video-review/audio-master';
 import type { ReviewSequenceAudio } from '../../workflows/video-review/audio-render';
 import { createSequenceAudioPlan } from '../../features/video/review/montage/audio';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
@@ -48,6 +49,7 @@ import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-byte
 import {
   buildQuickEditAudioPlan,
   buildQuickEditOriginalAudioPlan,
+  reviewVoiceoverKey,
   quickEditAudioSourceKey,
   hasQuickEditActionAudio,
   iterateQuickEditActionAudioPlan,
@@ -87,7 +89,11 @@ function originalLaneTimeline(source: OriginalAudioSource) {
 }
 
 function originalNeedsIndependentClock(source: OriginalAudioSource | undefined) {
-  return !!source && originalLaneTimeline(source) !== source.segments;
+  return (
+    !!source &&
+    (originalLaneTimeline(source) !== source.segments ||
+      source.segments.some((part) => part.ramp && part.rate !== 1))
+  );
 }
 
 interface ReviewAudioTransportControl {
@@ -99,6 +105,8 @@ interface ReviewAudioTransportControl {
   ) => boolean | ReviewTransportNativeAlignmentResult;
 }
 interface ReviewAudioRuntimeProps {
+  master?: ReviewMaster | undefined;
+  masterAudition?: boolean | undefined;
   sequenceAudio?: ReviewSequenceAudio;
   sequenceMix?: import('../../features/video/review/montage/audio').SequenceAudioMix | undefined;
   /** Gallery commands own playback; React updates only supply the accepted audio plan. */
@@ -136,7 +144,7 @@ function originalSourceTime(current: ReviewAudioRuntimeProps) {
 
 function reviewAudioPlanKey(props: ReviewAudioRuntimeProps): string {
   return JSON.stringify([
-    props.voiceover,
+    reviewVoiceoverKey(props.voiceover),
     props.music,
     props.actionPlan,
     props.original,
@@ -179,7 +187,9 @@ function useElementAudioEngine(latest: { current: ReviewAudioRuntimeProps }) {
       }
       const element = latest.current.video.current;
       if (!element) return null;
-      const created = (latest.current.createEngine ?? createReviewAudioEngine)(element);
+      const created = latest.current.createEngine
+        ? latest.current.createEngine(element)
+        : createReviewAudioEngine(element, { master: latest.current.master });
       if (!created) return null;
       elementEngines.set(element, created);
       if (preload) preloadingEngines.add(created);
@@ -221,6 +231,8 @@ type ReviewEditorAudioRuntimeProps = Omit<
  */
 export function useReviewEditorAudioRuntime(args: ReviewEditorAudioRuntimeProps) {
   return useReviewAudioRuntime({
+    master: args.master,
+    masterAudition: args.masterAudition,
     ...(args.sequenceAudio ? { sequenceAudio: args.sequenceAudio } : {}),
     sequenceMix: args.sequenceMix,
     ...(args.transportControl ? { transportControl: args.transportControl } : {}),
@@ -345,7 +357,11 @@ class ReviewAudioPlaybackSession {
     this.processed.clear();
     this.clearActionResources();
     this.anchor = null;
-    if (stopEngine) this.engines.peek()?.stopAll();
+    if (stopEngine) {
+      const engine = this.engines.peek();
+      engine?.master?.stop();
+      engine?.stopAll();
+    }
   }
   pausePlayback() {
     if (!this.auditionActive) this.stop();
@@ -430,7 +446,8 @@ class ReviewAudioPlaybackSession {
     }
     if (
       current.silent ||
-      (!plan?.descriptors.length &&
+      (!current.master &&
+        !plan?.descriptors.length &&
         !current.recordingActionSource &&
         !processedEntries.length &&
         !plainEntries.length &&
@@ -526,6 +543,14 @@ class ReviewAudioPlaybackSession {
         this.stagedProcessingTime = current.outputTime;
         this.stagedSourceFile = current.originalSource?.file;
         this.stagedSequence = current.sequenceAudio;
+      }
+      if (current.master) {
+        const engine = this.engines.get();
+        if (!engine) throw new Error('Audio preview is unavailable.');
+        // The native element can emit its first samples before play() resolves.
+        await Promise.all([engine.resume(), engine.master?.prepare()]);
+        if (!valid()) return false;
+        engine.master?.start(current.outputTime, !!current.masterAudition);
       }
       return valid();
     } catch (error) {
@@ -695,6 +720,7 @@ class ReviewAudioPlaybackSession {
     this.requestedProcessingKey = this.processingKey(current);
     this.anchor = { outputTime: current.outputTime, audioNow: engine.now() };
     if (!staged && !preserveMusic) engine.stopAll();
+    engine.master?.start(current.outputTime, !!current.masterAudition);
     try {
       this.configureOriginal(engine, current);
     } catch {
@@ -802,8 +828,8 @@ class ReviewAudioPlaybackSession {
             ? schedule
             : {
                 ...schedule,
-                offset: (schedule.offset - entry.sourceOffset) / rate,
-                duration: schedule.duration / rate,
+                offset: schedule.result?.offset ?? (schedule.offset - entry.sourceOffset) / rate,
+                duration: schedule.result?.duration ?? schedule.duration / rate,
                 playbackRate: 1,
               },
           prepared
@@ -826,6 +852,7 @@ class ReviewAudioPlaybackSession {
       entry.sourceOffset,
       entry.duration,
       entry.playbackRate ?? 1,
+      entry.ramp,
     ]);
   }
   private async preparePlainClip(
@@ -1071,7 +1098,7 @@ class ReviewAudioPlaybackSession {
       current.sessionKey,
       current.seekRevision,
       current.silent,
-      current.voiceover,
+      reviewVoiceoverKey(current.voiceover),
       current.music,
       current.original,
       current.sequenceMix,
@@ -1193,13 +1220,11 @@ class ReviewAudioPlaybackSession {
           }
         } catch (error) {
           if (!this.active(job)) return;
-          if (
-            !(
-              mapped &&
-              entry.lane === 'original' &&
-              this.recoverNativeOriginal(job.current, job.engine)
-            )
-          )
+          if (!(
+            mapped &&
+            entry.lane === 'original' &&
+            this.recoverNativeOriginal(job.current, job.engine)
+          ))
             throw error;
         }
       }
@@ -1290,8 +1315,12 @@ class ReviewAudioPlaybackSession {
     if (!admission || !this.active(job)) return;
     job.current.onActionAudioRecovered?.();
     if (!admission.sampleIds.length) return;
-    if (job.audition)
+    if (job.audition) {
+      if (job.engine.master) await job.engine.master.prepare();
+      if (!this.active(job)) return;
       this.anchor = { outputTime: job.current.outputTime, audioNow: job.engine.now() };
+      job.engine.master?.start(job.current.outputTime, true);
+    }
     const visited = new Map<string, number>();
     const pump = async () => {
       if (!this.active(job) || !this.anchor) return;
@@ -1371,7 +1400,7 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
   const planKey = useMemo(
     () =>
       JSON.stringify([
-        props.voiceover,
+        reviewVoiceoverKey(props.voiceover),
         props.music,
         props.actionPlan,
         props.original,

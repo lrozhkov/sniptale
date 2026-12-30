@@ -3,7 +3,20 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { NativeHints, resolveNativeHint } from './index';
+import { resolveHintContent } from '@sniptale/ui/floating-interactions/hints';
+import { DEFAULT_INTERACTION_PREFERENCES } from '../../contracts/settings/interaction';
+import { actionHint } from './content';
+import { NativeHints } from './index';
+
+vi.mock('../../composition/persistence/settings', () => ({
+  loadSettings: () => new Promise(() => undefined),
+  subscribeToInteractionPreferencesChanges: () => () => undefined,
+}));
+
+function resolveNativeHint(element: HTMLElement) {
+  const hint = actionHint(element, element.getAttribute('title'), DEFAULT_INTERACTION_PREFERENCES);
+  return hint ? (resolveHintContent(element, hint)?.label ?? null) : null;
+}
 
 let root: Root | null = null;
 const resizeCallbacks = new Set<() => void>();
@@ -32,19 +45,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mountHints(excludeSelector?: string, buttonLabelsWithin?: string) {
+function mountHints() {
+  vi.useFakeTimers();
   const container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  act(() =>
-    root?.render(
-      <NativeHints excludeSelector={excludeSelector} buttonLabelsWithin={buttonLabelsWithin} />
-    )
-  );
+  act(() => root?.render(<NativeHints />));
 }
 
 function hover(element: Element) {
-  act(() => element.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+  act(() => {
+    element.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    vi.advanceTimersByTime(600);
+  });
 }
 
 function tooltip() {
@@ -94,25 +107,29 @@ it('suppresses duplicate native titles through nested pointer transitions and re
   await act(async () => {
     element.title = 'Includes all files';
   });
-  expect(element.title).toBe('Includes all files');
+  expect(element.title).toBe('');
+  expect(tooltip()?.textContent).toBe('Includes all files');
   act(() =>
     element.dispatchEvent(
       new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })
     )
   );
+  act(() => {
+    vi.advanceTimersByTime(140);
+  });
   expect(element.title).toBe('Includes all files');
 });
 
-it('keeps native clipped labels on focus without changing content or adding UI', () => {
+it('reveals clipped labels on focus and restores the original title on blur', () => {
   mountHints();
   const element = button('A long name');
   delete element.dataset['popupHint'];
   element.title = 'A long name';
   Object.defineProperties(element, { scrollWidth: { value: 240 }, clientWidth: { value: 100 } });
   act(() => element.focus());
-  expect(element.title).toBe('A long name');
+  expect(element.title).toBe('');
   expect(element.textContent).toBe('A long name');
-  expect(tooltip()).toBeNull();
+  expect(tooltip()?.textContent).toBe('A long name');
   act(() => element.blur());
   expect(element.title).toBe('A long name');
 });
@@ -124,8 +141,8 @@ it('does not repeat a fully visible label', () => {
   expect(element.hasAttribute('title')).toBe(false);
 });
 
-it('uses button labels in the configured surface and suppresses visible labels', async () => {
-  mountHints(undefined, '[data-raster]');
+it('uses accessible names across surfaces and suppresses visible labels', async () => {
+  mountHints();
   const raster = document.createElement('div');
   raster.dataset['raster'] = '';
   document.body.append(raster);
@@ -134,21 +151,23 @@ it('uses button labels in the configured surface and suppresses visible labels',
   document.body.append(vectorStepper);
   hover(vectorStepper);
   expect(vectorStepper.hasAttribute('title')).toBe(false);
+  expect(tooltip()?.textContent).toBe('Непрозрачность decrease');
   const icon = document.createElement('button');
   icon.setAttribute('aria-label', 'Размер кисти увеличить');
   raster.append(icon);
   hover(icon);
-  expect(icon.title).toBe('Размер кисти увеличить');
+  expect(tooltip()?.textContent).toBe('Размер кисти увеличить');
   await act(async () => icon.setAttribute('aria-label', 'Размер кисти уменьшить'));
-  expect(icon.title).toBe('Размер кисти уменьшить');
+  expect(tooltip()?.textContent).toBe('Размер кисти уменьшить');
   await act(async () => {
     icon.textContent = 'Размер кисти уменьшить';
   });
   expect(icon.hasAttribute('title')).toBe(false);
+  expect(tooltip()).toBeNull();
 });
 
 it('leaves a surface with its own hint owner alone', () => {
-  mountHints('[data-own-hints]');
+  mountHints();
   const field = button('Resolution');
   const timelineControl = button('Start');
   timelineControl.setAttribute('data-own-hints', '');
@@ -233,34 +252,39 @@ it('does not repeat a visible description or composed quick-action hint', () => 
   expect(resolveNativeHint(element)).toBeNull();
 });
 
-it('uses browser titles for explanations without rendering a tooltip', () => {
+it('preserves the accessible description without adding a browser title', () => {
   mountHints();
   const element = button('Export', 'Includes page images');
   element.setAttribute('aria-description', 'Existing description');
   act(() => element.focus());
-  expect(element.title).toBe('Includes page images');
+  expect(element.title).toBe('');
   expect(element.getAttribute('aria-description')).toBe('Existing description');
-  expect(tooltip()).toBeNull();
+  expect(tooltip()?.textContent).toBe('Includes page images');
   act(() => element.blur());
   expect(element.hasAttribute('title')).toBe(false);
 });
 
-it('uses browser titles for icon buttons and clears them after pointer exit', () => {
+it('shows a single styled hint for an icon and clears it after pointer exit', () => {
   mountHints();
   const element = button('', 'Settings');
   element.setAttribute('aria-label', 'Settings');
   hover(element);
-  expect(element.title).toBe('Settings');
+  expect(element.title).toBe('');
+  expect(tooltip()?.textContent).toBe('Settings');
   expect(element.getAttribute('aria-label')).toBe('Settings');
   act(() =>
     element.dispatchEvent(
       new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })
     )
   );
+  act(() => {
+    vi.advanceTimersByTime(140);
+  });
+  expect(tooltip()).toBeNull();
   expect(element.hasAttribute('title')).toBe(false);
 });
 
-it('preserves clipped text and accessible naming on focus without additional UI', () => {
+it('preserves clipped text and accessible naming on focus without an extra title', () => {
   mountHints();
   const element = button('A long microphone name');
   Object.defineProperties(element, {
@@ -268,8 +292,8 @@ it('preserves clipped text and accessible naming on focus without additional UI'
     clientWidth: { value: 100, configurable: true },
   });
   act(() => element.focus());
-  expect(element.title).toBe('A long microphone name');
-  expect(tooltip()).toBeNull();
+  expect(element.title).toBe('');
+  expect(tooltip()?.textContent).toBe('A long microphone name');
   expect(element.textContent).toBe('A long microphone name');
   act(() => element.blur());
   expect(element.hasAttribute('title')).toBe(false);
@@ -283,15 +307,17 @@ it('rechecks clipping and restores attributes after resize, removal and disposal
     clientWidth: { value: 100, configurable: true },
   });
   hover(element);
-  expect(element.title).toBe('A long microphone name');
+  expect(tooltip()?.textContent).toBe('A long microphone name');
   Object.defineProperty(element, 'clientWidth', { value: 240 });
   act(() => {
     for (const callback of resizeCallbacks) callback();
   });
   expect(element.hasAttribute('title')).toBe(false);
-  element.dataset['popupHint'] = 'Additional information';
-  hover(element);
-  expect(element.title).toBe('Additional information');
+  expect(tooltip()).toBeNull();
+  await act(async () => {
+    element.dataset['popupHint'] = 'Additional information';
+  });
+  expect(tooltip()?.textContent).toBe('Additional information');
   await act(async () => element.remove());
   expect(element.hasAttribute('title')).toBe(false);
   const icon = button('', 'Settings');
@@ -299,4 +325,5 @@ it('rechecks clipping and restores attributes after resize, removal and disposal
   act(() => root?.unmount());
   root = null;
   expect(icon.hasAttribute('title')).toBe(false);
+  expect(tooltip()).toBeNull();
 });

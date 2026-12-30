@@ -1,4 +1,4 @@
-import { EDITOR_RASTER_BINARY_FIELDS, type EditorDocument } from '../editor/document/public';
+import { EDITOR_CANVAS_RASTER_RESOURCES, type EditorDocument } from '../editor/document/public';
 
 /** Immutable pooled values are owned by the runtime or persistence adapter, never by the codec. */
 export type EditorImageHistoryValueKind = 'image' | 'json';
@@ -13,7 +13,7 @@ type EditorImageHistoryObjectVisitor = (token: string, object: Record<string, un
 export const IMAGE_HISTORY_VALUE_INLINE_LIMIT = 4_096;
 export const IMAGE_HISTORY_VALUE_TOKEN_PREFIX = 'sniptale-history-asset:';
 const CANVAS_POOLED_FIELDS: readonly string[] = [
-  ...EDITOR_RASTER_BINARY_FIELDS,
+  ...EDITOR_CANVAS_RASTER_RESOURCES,
   'src',
   'sniptaleBackgroundImageData',
   'sniptaleSimplifySourceData',

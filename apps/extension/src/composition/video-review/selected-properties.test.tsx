@@ -30,6 +30,7 @@ import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  ReviewJoinFields,
   ReviewSelectedProperties,
   reviewSelectionIcon,
   reviewSelectionLabel,
@@ -43,7 +44,7 @@ import {
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
-import { Palette } from 'lucide-react';
+import { Keyboard, Mouse, Palette } from 'lucide-react';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
 import type { ReviewEdit } from '../../features/video/review/types';
 import {
@@ -57,7 +58,10 @@ import {
   evaluateQuickEditSpotlightKeyAtPhase,
 } from '../../features/video/review/advanced/focus-keyframes';
 import { resolveEditableFocusTarget, ReviewFocusPointsSection } from './focus-keyframe-panel';
-import { ReviewInspectorPresentation } from './inspector-sections';
+import {
+  ReviewInspectorActionTrayContext,
+  ReviewInspectorPresentation,
+} from './inspector-sections';
 import { ReviewZoomInspector } from './zoom-inspector';
 import * as panels from './advanced-panels';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
@@ -191,12 +195,14 @@ vi.mock('../../ui/compact-inspector-controls', async (original) => ({
   NumericRow: (props: {
     label: string;
     value: number;
+    disabled?: boolean;
     onPreviewValue(value: number): void;
     onCommitValue(value: number): void;
   }) => (
     <input
       aria-label={props.label}
       value={props.value}
+      disabled={props.disabled}
       onChange={(event) => props.onPreviewValue(Number(event.target.value))}
       onBlur={(event) => props.onCommitValue(Number(event.target.value))}
     />
@@ -221,7 +227,10 @@ afterEach(async () => {
     await deleteDB(database.name);
   }
 });
-function mount(transition?: CompositionJoinSettings) {
+function mount(
+  transition?: CompositionJoinSettings,
+  options: { phase?: 'exporting' | 'publishing'; tray?: HTMLElement; standalone?: boolean } = {}
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const edit: Extract<ReviewEdit, { kind: 'cut' }> = {
     id: 'cut',
@@ -247,7 +256,7 @@ function mount(transition?: CompositionJoinSettings) {
     },
     editing: {
       selected: edit,
-      exporter: { phase: 'idle', index: null },
+      exporter: { phase: options.phase ?? 'idle', index: null },
       commands: {
         changeTransition: (_id: string, value: CompositionJoinSettings | null) => change(value),
       },
@@ -262,7 +271,22 @@ function mount(transition?: CompositionJoinSettings) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<ReviewSelectedProperties {...props} />));
+  act(() =>
+    root.render(
+      <ReviewInspectorActionTrayContext value={options.tray ?? null}>
+        {options.standalone ? (
+          <ReviewJoinFields
+            standalone
+            value={transition ?? null}
+            disabled={false}
+            onChange={change}
+          />
+        ) : (
+          <ReviewSelectedProperties {...props} />
+        )}
+      </ReviewInspectorActionTrayContext>
+    )
+  );
   cleanup = () => {
     act(() => root.unmount());
     host.remove();
@@ -302,6 +326,39 @@ it('scales both sides with total duration and commits asymmetric side changes in
   expect(view.change).toHaveBeenLastCalledWith(null);
 });
 
+it('puts the standalone split before GL controls and keeps the total duration fixed', async () => {
+  const initial = {
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('Revolve')!,
+    easing: 'LINEAR' as const,
+    before: 0.5,
+    after: 0.5,
+  };
+  const view = mount(initial, { standalone: true });
+  const shader = view.host.querySelector('[data-ui="shared.ui.gl-transition-fields"]')!;
+  expect(view.input('Duration')).toBeNull();
+  expect(view.input('After').compareDocumentPosition(shader)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING
+  );
+  await view.draft('Before', 0.75);
+  expect(view.input('After').value).toBe('0.25');
+  await view.commit('Before');
+  expect(view.change).toHaveBeenCalledExactlyOnceWith({ ...initial, before: 0.75, after: 0.25 });
+});
+
+it.each(['exporting', 'publishing'] as const)(
+  'locks cut timing and menu deletion while %s',
+  (phase) => {
+    const tray = document.createElement('div');
+    const view = mount({ type: 'dissolve', before: 0.25, after: 0.75 }, { phase, tray });
+    const remove = tray.querySelector<HTMLButtonElement>('[data-selection-action="delete"]');
+    expect(remove?.disabled).toBe(true);
+    expect(view.input('Duration').disabled).toBe(true);
+    expect(view.input('Before').disabled).toBe(true);
+    expect(view.input('After').disabled).toBe(true);
+  }
+);
+
 it('disables the inspector during a pending save and restores authored values when it fails', async () => {
   const view = mount({ type: 'fade-black', before: 0.5, after: 0.5 });
   let finish!: (result: boolean) => void;
@@ -312,11 +369,15 @@ it('disables the inspector during a pending save and restores authored values wh
   );
   await view.draft('Duration', 2);
   await view.commit('Duration');
-  expect(
-    view.host.querySelector<HTMLFieldSetElement>('[data-ui="gallery.videoReview.cutTransition"]')!
-      .disabled
-  ).toBe(true);
+  const fields = view.host.querySelector<HTMLFieldSetElement>(
+    '[data-ui="gallery.videoReview.cutTransition"]'
+  )!;
+  expect(fields.disabled).toBe(true);
+  expect(fields.getAttribute('aria-busy')).toBe('true');
+  expect(view.input('Duration').disabled).toBe(true);
   await act(async () => finish(false));
+  expect(fields.getAttribute('aria-busy')).toBe('false');
+  expect(view.input('Duration').disabled).toBe(false);
   expect(view.input('Duration').value).toBe('1');
   expect(view.edit.transition).toEqual({ type: 'fade-black', before: 0.5, after: 0.5 });
 });
@@ -402,17 +463,25 @@ it('keeps inspector titles specific to the selected lane and focus type', () => 
   ).toBe('gallery.videoReview.speedMode');
 });
 
-it('resolves an action title by its full reference and tolerates a missing selection', () => {
+it('resolves an action title and icon by full reference and tolerates a missing selection', () => {
   type State = Parameters<typeof reviewSelectionLabel>[0];
   const state = {
     markers: [
       { ref: { kind: 'cursor', id: 'one' }, eventType: 'cursor' },
       { ref: { kind: 'action', id: 'other' }, eventType: 'KEY' },
       { ref: { kind: 'action', id: 'one' }, eventType: 'CLICK' },
+      { ref: { kind: 'signal', id: 'one' }, eventType: 'typing', start: 2, end: 5 },
     ],
     selection: { kind: 'telemetry', ref: { kind: 'action', id: 'one' } },
   } as unknown as State;
   expect(reviewSelectionLabel(state)).toBe('gallery.videoReview.eventClick');
+  expect(reviewSelectionIcon(state)).toBe(Mouse);
+  expect(
+    reviewSelectionIcon({
+      ...state,
+      selection: { kind: 'telemetry', ref: { kind: 'signal', id: 'one' } },
+    })
+  ).toBe(Keyboard);
   expect(reviewSelectionLabel({ ...state, markers: [] })).toBe('gallery.videoReview.telemetry');
   expect(
     reviewSelectionLabel({
@@ -932,9 +1001,8 @@ it('excludes a late selected-interval result and aborts the detached request on 
   expect(view.cursor().disabled).toBe(true);
   await act(async () => finishes[1]!(false));
   expect(view.cursor().disabled).toBe(true);
-  expect(view.host.querySelector('[data-ui="camera.cursorStatus"]')?.textContent).toContain(
-    'videoEditor.sidebar.cursorFocusUnavailable'
-  );
+  expect(view.host.querySelector('[data-ui="camera.cursorStatus"]')).toBeNull();
+  expect(view.cursor().title).toBe('videoEditor.sidebar.cursorFocusUnavailable');
   view.selectRange(2.5, 6.5);
   await view.render();
   const signal = archive.calls.at(-1)![2]!;
@@ -2429,6 +2497,26 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
   const onSelectKey = vi.fn();
   const onAddKeyAtPhase = vi.fn();
   const onDeleteKey = vi.fn();
+  const onAddKey = vi.fn();
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={createQuickEditZoomRegion({ id: 'empty', at: 0, duration: 4 })}
+        selectedKeyId={null}
+        canAddKey
+        onSelectKey={onSelectKey}
+        onAddKey={onAddKey}
+        onDeleteKey={onDeleteKey}
+        onRecoverKey={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusInspectorDeleteKey"]')).toBeNull();
+  const addButton = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorAddKey"]'
+  )!;
+  act(() => addButton.click());
+  expect(onAddKey).toHaveBeenCalledOnce();
 
   const interiorOnly = {
     ...createQuickEditZoomRegion({ id: 'z-bound', at: 0, duration: 4 }),
@@ -2458,6 +2546,11 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
   );
   const startBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="start"]')!;
   const endBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="end"]')!;
+  expect(host.querySelector('button')?.getAttribute('data-ui')).toBe(
+    'gallery.videoReview.focusInspectorAddKey'
+  );
+  const middle = host.querySelector('[data-focus-key-row="mid"]')!;
+  expect(middle.getAttribute('aria-description')).toContain('2×');
   expect(startBtn.dataset['focusBoundaryState']).toBe('held');
   expect(endBtn.dataset['focusBoundaryState']).toBe('held');
   expect(startBtn.disabled).toBe(false);
@@ -2467,7 +2560,14 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
   expect(onAddKeyAtPhase).toHaveBeenNthCalledWith(1, 0);
   expect(onAddKeyAtPhase).toHaveBeenNthCalledWith(2, 1);
 
-  // Authored boundaries show Start and End names and delete normally.
+  const remove = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+  )!;
+  act(() => remove.click());
+  expect(onDeleteKey).toHaveBeenCalledExactlyOnceWith('mid');
+  onDeleteKey.mockClear();
+
+  // Authored boundaries show Start and End names and cannot be deleted.
   const authoredBounds = {
     ...interiorOnly,
     keys: [
@@ -2664,7 +2764,7 @@ it('uses default Lens appearance instead of custom baseline when optional key fi
   expect(edgeWidthInput?.value).toBe('8');
 });
 
-it('hides advanced edit controls in Simple mode', async () => {
+it('hides advanced controls in Simple mode and isolates each freeze duration draft', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const cut: ReviewEdit = {
     id: 'cut-1',
@@ -2690,6 +2790,7 @@ it('hides advanced edit controls in Simple mode', async () => {
   document.body.append(host);
   const root = createRoot(host);
   const changeFreezeShift = vi.fn();
+  const changeFreezeDuration = vi.fn();
   const renderSelected = (mode: 'basic' | 'advanced', selected: ReviewEdit) => {
     const advanced = {
       ...createQuickEditAdvancedState(),
@@ -2707,7 +2808,7 @@ it('hides advanced edit controls in Simple mode', async () => {
           remove: vi.fn(),
           changeRate: vi.fn(),
           changeAudio: vi.fn(),
-          changeFreezeDuration: vi.fn(),
+          changeFreezeDuration,
           changeFreezeShift,
           changeTransition: vi.fn(),
         },
@@ -2752,6 +2853,20 @@ it('hides advanced edit controls in Simple mode', async () => {
     expect(audioOn?.getAttribute('aria-checked')).toBe('true');
     await act(async () => audioOff?.click());
     expect(changeFreezeShift).toHaveBeenCalledWith(freeze.id, 'audio', false);
+
+    const duration = () =>
+      host.querySelector<HTMLInputElement>('[aria-label="gallery.videoReview.freezeDuration"]')!;
+    await act(async () => {
+      const input = duration();
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '3');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await renderSelected('advanced', { ...freeze, shiftAudio: false });
+    expect(duration().value).toBe('3');
+    await renderSelected('advanced', { ...freeze, id: 'freeze-2' });
+    expect(duration().value).toBe('2');
+    expect(changeFreezeDuration).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();

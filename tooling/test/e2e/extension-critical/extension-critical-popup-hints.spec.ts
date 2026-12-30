@@ -50,12 +50,15 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           const languageHint = variant.locale === 'ru' ? 'Русский → English' : 'English → Russian';
           const switchedHint = variant.locale === 'ru' ? 'English → Russian' : 'Русский → English';
           await languageToggle.hover();
-          await expect(languageToggle).toHaveAttribute('title', languageHint);
+          await expect(popup.getByRole('tooltip')).toHaveText(languageHint);
+          await expect(languageToggle).not.toHaveAttribute('title');
           await expect(languageToggle).toHaveAccessibleName(/\S/);
           await languageToggle.click();
           await expect(languageToggle).toHaveAttribute('data-popup-hint', switchedHint);
+          await popup.mouse.move(0, 0);
           await languageToggle.hover();
-          await expect(languageToggle).toHaveAttribute('title', switchedHint);
+          await expect(popup.getByRole('tooltip')).toHaveText(switchedHint);
+          await expect(languageToggle).not.toHaveAttribute('title');
           await languageToggle.click();
           await expect(languageToggle).toHaveAttribute('data-popup-hint', languageHint);
           for (const page of ['menu', 'screenshots', 'video', 'tools', 'export']) {
@@ -121,8 +124,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
             exact: true,
           });
           await clipped.hover();
-          await expect(clipped).toHaveAttribute('title', 'A long selected microphone device name');
-          await expect(tooltip).toHaveCount(0);
+          await expect(tooltip).toHaveText('A long selected microphone device name');
+          await expect(clipped).not.toHaveAttribute('title');
           await popup.mouse.move(0, 0);
           await visible.focus();
           const bounds = await clipped.boundingBox();
@@ -130,17 +133,16 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await expect(clipped).toBeFocused();
           await expect(clipped).toHaveAccessibleName('A long selected microphone device name');
           expect(await clipped.boundingBox()).toEqual(bounds);
-          await expect(clipped).toHaveAttribute('title', 'A long selected microphone device name');
-          await expect(tooltip).toHaveCount(0);
+          await expect(tooltip).toHaveText('A long selected microphone device name');
+          await expect(clipped).not.toHaveAttribute('title');
           await popup.keyboard.press('Tab');
-          await expect(
-            fixture.getByRole('button', { name: 'Export', exact: true })
-          ).toHaveAttribute('title', 'Includes images and page content');
+          await expect(fixture.getByRole('button', { name: 'Export', exact: true })).toBeFocused();
+          await expect(tooltip).toHaveCount(0);
           await popup.keyboard.press('Tab');
           await expect(
             fixture.getByRole('button', { name: 'Settings', exact: true })
-          ).toHaveAttribute('title', 'Settings');
-          await expect(tooltip).toHaveCount(0);
+          ).toBeFocused();
+          await expect(tooltip).toHaveText('Settings');
           await popup.goto(
             `chrome-extension://${extensionId}/apps/extension/src/design-system/index.html`
           );
@@ -155,9 +157,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
             await compact.hover();
             const hint = (await compact.getAttribute('data-popup-hint')) ?? '';
             expect(hint).toBeTruthy();
-            await expect(compact).toHaveAttribute('title', hint);
+            await expect(compact).not.toHaveAttribute('title');
             await expect(compact).toHaveAccessibleName(hint);
-            await expect(popup.getByRole('tooltip')).toHaveCount(0);
+            await expect(popup.getByRole('tooltip')).toHaveText(hint);
           }
         } finally {
           await closeExtensionBrowser(launched);

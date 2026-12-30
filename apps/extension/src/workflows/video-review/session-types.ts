@@ -1,3 +1,4 @@
+import type { ClipSelection, ClipDestination } from '../../features/video/review/montage/clipboard';
 import type {
   QuickEditAdvancedContent,
   QuickEditAdvancedState,
@@ -54,6 +55,21 @@ export type ReviewLibraryInsert = Omit<
   'source'
 > & { mediaId: string; expected: { id: string; duration: number }; mute: boolean };
 
+export type ReviewLibraryBatch = {
+  kind: 'insert-batch';
+  items: ReviewLibraryInsert[];
+  audio: { mediaId: string; lane: 'music' | 'voiceover'; time: number; duration: number }[];
+};
+export type ReviewClipboardCommand =
+  | ({
+      kind: 'copy-clips';
+      token: string;
+    } & ClipSelection)
+  | ({
+      kind: 'paste-clips';
+      token: string;
+    } & ClipDestination);
+
 export type ReviewLibraryReplacement = Pick<ReviewLibraryInsert, 'mediaId' | 'expected'> & {
   kind: 'replace-source';
   sourceId: string;
@@ -72,9 +88,11 @@ export type ReviewSequencePreview = {
 
 /** Admission checks remain with the originating session, including after asynchronous media reads. */
 export type ReviewSequenceAdmission = {
+  dryRun?: boolean;
   available?: () => boolean;
   signal?: AbortSignal;
   version?: string | undefined;
+  bind?: import('./sequence-media').ReviewSequenceMedia['bind'];
   prepareInsert?: import('./sequence-media').ReviewSequenceMedia['prepareInsert'];
 };
 

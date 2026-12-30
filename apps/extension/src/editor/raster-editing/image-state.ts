@@ -181,6 +181,40 @@ export function createEditorRasterMetadata(
   });
 }
 
+/** Visibility and layer masks share the same lossless grayscale representation. */
+export async function decodeRasterCoverage(
+  source: string,
+  size: { width: number; height: number },
+  signal?: AbortSignal
+) {
+  const count = assertRasterSize(size);
+  const rgba = await maskPixels(source, size, signal);
+  const coverage = new Uint8Array(count);
+  for (let index = 0; index < count; index++) {
+    const offset = index * 4;
+    const value = rgba[offset]!;
+    if (value !== rgba[offset + 1] || value !== rgba[offset + 2] || rgba[offset + 3] !== 255)
+      throw new Error('Raster visibility must be an opaque grayscale PNG');
+    coverage[index] = value;
+  }
+  return coverage;
+}
+
+export async function encodeRasterCoverage(
+  size: { width: number; height: number },
+  coverage: Uint8Array,
+  signal?: AbortSignal
+) {
+  const count = assertRasterSize(size);
+  if (coverage.length !== count) throw new RangeError('Invalid mask dimensions');
+  const rgba = new Uint8ClampedArray(count * 4);
+  for (let index = 0; index < count; index++) {
+    rgba.fill(coverage[index]!, index * 4, index * 4 + 3);
+    rgba[index * 4 + 3] = 255;
+  }
+  return encodeBytes({ width: size.width, height: size.height }, rgba, signal);
+}
+
 /** Decode accepted planes. Key bytes bypass Canvas alpha premultiplication. */
 export async function decodeEditorRasterPixels(
   metadata: unknown,
@@ -188,7 +222,7 @@ export async function decodeEditorRasterPixels(
 ): Promise<RasterPixelData> {
   const state = checkedMetadata(metadata);
   const size = state.sniptaleRasterState;
-  const count = assertRasterSize(size);
+  assertRasterSize(size);
   signal?.throwIfAborted();
   if (
     state.sniptaleRasterColorData &&
@@ -202,18 +236,9 @@ export async function decodeEditorRasterPixels(
     size,
     signal
   );
-  let visibility: Uint8Array | null = null;
-  if (state.sniptaleRasterVisibilityData) {
-    const rgba = await maskPixels(state.sniptaleRasterVisibilityData, size, signal);
-    visibility = new Uint8Array(count);
-    for (let index = 0; index < count; index++) {
-      const offset = index * 4;
-      const value = rgba[offset]!;
-      if (value !== rgba[offset + 1] || value !== rgba[offset + 2] || rgba[offset + 3] !== 255)
-        throw new Error('Raster visibility must be an opaque grayscale PNG');
-      visibility[index] = value;
-    }
-  }
+  const visibility = state.sniptaleRasterVisibilityData
+    ? await decodeRasterCoverage(state.sniptaleRasterVisibilityData, size, signal)
+    : null;
   const key = state.sniptaleRasterKeyData
     ? await maskPixels(state.sniptaleRasterKeyData, size, signal)
     : null;
@@ -264,12 +289,7 @@ export async function encodeEditorRasterPixels(
   if (state.sniptaleRasterTiles || after.visibility !== before.visibility) {
     visibility = undefined;
     if (after.visibility && !after.visibility.every((value) => value === 255)) {
-      const rgba = new Uint8ClampedArray(after.width * after.height * 4);
-      for (let index = 0; index < after.visibility.length; index++) {
-        rgba.fill(after.visibility[index]!, index * 4, index * 4 + 3);
-        rgba[index * 4 + 3] = 255;
-      }
-      visibility = await encodeBytes(after, rgba, signal);
+      visibility = await encodeRasterCoverage(after, after.visibility, signal);
     }
   }
   let key = state.sniptaleRasterKeyData;
@@ -292,12 +312,40 @@ export async function encodeEditorRasterPixels(
   return { metadata: checkedMetadata(next), visibleFullDataUrl };
 }
 
+/** Selection is binary and full-grid. Layer coverage has one alpha byte per copied pixel. */
+export function applyFragmentCoverage(
+  rgba: Uint8ClampedArray,
+  stride: number,
+  crop: PixelBounds,
+  selection: SelectionMask,
+  coverage?: Uint8Array,
+  signal?: AbortSignal
+) {
+  if (coverage && coverage.length !== crop.width * crop.height)
+    throw new RangeError('Invalid fragment coverage');
+  if (!selection && !coverage) return;
+  for (let y = 0; y < crop.height; y++) {
+    signal?.throwIfAborted();
+    for (let x = 0; x < crop.width; x++) {
+      const index = y * crop.width + x;
+      const offset = 4 * index;
+      const selected = !selection || !!selection[(crop.y + y) * stride + crop.x + x];
+      const alpha = selected
+        ? Math.round((rgba[offset + 3]! * (coverage?.[index] ?? 255)) / 255)
+        : 0;
+      if (alpha) rgba[offset + 3] = alpha;
+      else rgba.fill(0, offset, offset + 4);
+    }
+  }
+}
+
 /** Encode a source-coordinate fragment; unselected and hidden pixels contain no source RGB. */
 export async function encodeRasterFragment(
   pixels: RasterPixelData,
   crop: PixelBounds,
   selection: SelectionMask = null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  coverage?: Uint8Array
 ): Promise<string> {
   assertRasterPixelData(pixels);
   assertSelectionMask(selection, pixels.width * pixels.height);
@@ -313,15 +361,6 @@ export async function encodeRasterFragment(
     throw new RangeError('Raster fragment must be inside the source');
   signal?.throwIfAborted();
   const rgba = composeRasterRegion(pixels, crop);
-  for (let y = 0; y < crop.height; y++) {
-    signal?.throwIfAborted();
-    for (let x = 0; x < crop.width; x++) {
-      const source = (crop.y + y) * pixels.width + crop.x + x;
-      if (selection && !selection[source]) {
-        const offset = (y * crop.width + x) * 4;
-        rgba.fill(0, offset, offset + 4);
-      }
-    }
-  }
+  applyFragmentCoverage(rgba, pixels.width, crop, selection, coverage, signal);
   return encodeBytes(crop, rgba, signal);
 }

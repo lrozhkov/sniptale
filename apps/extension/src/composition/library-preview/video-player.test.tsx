@@ -567,6 +567,24 @@ function pointer(target: EventTarget, type: string) {
   act(() => target.dispatchEvent(new MouseEvent(type, { bubbles: true })));
 }
 
+function dragViewport(
+  target: HTMLElement,
+  [x, y]: [number, number],
+  [clientX, clientY]: [number, number],
+  end: 'pointerup' | 'pointercancel' = 'pointerup'
+) {
+  const mouse = { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0 };
+  act(() => {
+    target.dispatchEvent(
+      new PointerEvent('pointerdown', { ...mouse, buttons: 1, clientX: x, clientY: y })
+    );
+    target.dispatchEvent(
+      new PointerEvent('pointermove', { ...mouse, buttons: 1, clientX, clientY })
+    );
+    target.dispatchEvent(new PointerEvent(end, { ...mouse, clientX, clientY }));
+  });
+}
+
 it('hides only idle playing fullscreen controls and reveals them on activity or pause', () => {
   vi.useFakeTimers();
   const video = mount();
@@ -878,15 +896,7 @@ it('keeps the central play hidden after intrinsic navigation until a new source 
   )!;
   act(() => original.click());
   const viewport = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.viewport"]')!;
-  act(() => {
-    viewport.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 })
-    );
-    viewport.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 60, clientY: 70 })
-    );
-    viewport.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-  });
+  dragViewport(viewport, [100, 100], [60, 70]);
   expect(viewport.scrollLeft).toBe(40);
   expect(viewport.scrollTop).toBe(30);
   await act(async () => video.click());
@@ -907,11 +917,7 @@ it('keeps the central play hidden after intrinsic navigation until a new source 
 it('does not play for fitted drag/cancel, prepared video or a blocked transition', async () => {
   const video = mount();
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-  act(() => {
-    video.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10 }));
-    video.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 30 }));
-    video.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
-  });
+  dragViewport(video, [10, 0], [30, 0], 'pointercancel');
   await act(async () => video.click());
   expect(play).not.toHaveBeenCalled();
   act(() => root.render(<PreviewVideo src="blob:clip" spacePlayback="blocked" />));
@@ -998,7 +1004,13 @@ it('auto-hides after pointer fullscreen entry and stays pinned after keyboard fu
     act(() => video.dispatchEvent(new Event('play')));
 
     const enter = button('fullscreen');
-    // jsdom always treats programmatic focus as keyboard focus; emulate Chrome pointer focus.
+    // jsdom has no hit testing and treats programmatic focus as keyboard focus.
+    // The pointer is over the controls when the fullscreen session starts.
+    const controls = enter.closest('[data-ui="gallery.preview.player.controls"]')!;
+    const matchesControls = controls.matches.bind(controls);
+    const hoverSpy = vi
+      .spyOn(controls, 'matches')
+      .mockImplementation((selector) => selector === ':hover' || matchesControls(selector));
     const nativeMatches = enter.matches.bind(enter);
     const focusVisibleSpy = vi
       .spyOn(enter, 'matches')
@@ -1016,6 +1028,7 @@ it('auto-hides after pointer fullscreen entry and stays pinned after keyboard fu
     advance(2100);
     expect(controlsVisible()).toBe('true');
     // Moving the pointer onto the media outside the controls starts the 2000ms auto-hide timer.
+    hoverSpy.mockRestore();
     pointer(video, 'pointermove');
     advance(1999);
     expect(controlsVisible()).toBe('true');
@@ -1093,15 +1106,7 @@ it('supports Fit / Original (1:1) and drag-pan in modal windowed and fullscreen 
   expect([video.style.width, video.style.height]).toEqual(['', '']);
   expect(video.className).toContain('max-w-none');
 
-  act(() => {
-    viewport.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 120, clientY: 90 })
-    );
-    viewport.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 70, clientY: 50 })
-    );
-    viewport.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-  });
+  dragViewport(viewport, [120, 90], [70, 50]);
   expect(viewport.scrollLeft).toBe(50);
   expect(viewport.scrollTop).toBe(40);
 
@@ -1360,4 +1365,36 @@ it('keeps Space native in inputs and summaries and controls playback on player b
     expect(press(button('scale')).defaultPrevented).toBe(true);
   });
   expect(play).toHaveBeenCalledOnce();
+});
+
+it('opens an explicit comparison at original size and keeps Fit as the ordinary default', () => {
+  const change = vi.fn();
+  act(() =>
+    root.render(
+      <PreviewVideo
+        surface="modal"
+        src="blob:a"
+        initialFit={false}
+        onFitChange={change}
+        videoSize={{ width: 320, height: 180 }}
+      />
+    )
+  );
+  const viewport = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.viewport"]')!;
+  expect(viewport.dataset['scale']).toBe('original');
+  expect(viewport.style.height).toBe('180px');
+  const video = host.querySelector('video')!;
+  Object.defineProperty(video, 'duration', { configurable: true, value: 4 });
+  act(() => video.dispatchEvent(new Event('loadedmetadata')));
+  act(() => button('scale').click());
+  const fit = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+  ].find((item) => item.textContent?.includes('gallery.preview.player.fit'))!;
+  act(() => fit.click());
+  expect(change).toHaveBeenCalledWith(true);
+  expect(viewport.dataset['scale']).toBe('fit');
+  act(() => root.render(<PreviewVideo surface="modal" src="blob:b" />));
+  expect(
+    host.querySelector('[data-ui="gallery.preview.player.viewport"]')?.getAttribute('data-scale')
+  ).toBe('fit');
 });

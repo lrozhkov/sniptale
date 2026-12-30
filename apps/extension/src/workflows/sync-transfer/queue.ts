@@ -24,13 +24,18 @@ import {
 import type { SyncQueueFailureCode } from '../../composition/persistence/sync-capture/queue-model';
 import { loadVerifiedOutgoingResult } from '../../composition/persistence/sync-capture/outgoing-results';
 import type { SyncConnectionIdentity } from '../../composition/persistence/remote-connection/model';
-import type { scanSyncCatalog } from './catalog';
+import { SyncCatalogError, type scanSyncCatalog } from './catalog';
 import {
   dispatchPreparedOutgoing,
   findObservedOutgoingPublication,
   prepareCapturedOutgoing,
 } from './outgoing';
-import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
+import {
+  SyncRemoteError,
+  SyncUploadCancelled,
+  type SyncRemoteStore,
+  type SyncWriteRecheck,
+} from './remote-store';
 import { SyncWorkspaceError } from './workspace';
 import { hashSyncText } from './wire-record';
 
@@ -49,6 +54,10 @@ function lockName(scope: SyncQueueScope, operationId: string): string {
 function failureCode(error: unknown): SyncQueueFailureCode {
   if (error instanceof Error && 'code' in error && error.code === 'selection-changed')
     return 'selection-changed';
+  if (error instanceof SyncCatalogError) {
+    if (error.code === 'metadata-limit') return 'metadata-limit';
+    if (error.code === 'unsupported-format') return 'invalid-workspace';
+  }
   if (error instanceof SyncWorkspaceError) {
     if (error.code === 'unavailable') return 'temporary';
     if (error.code === 'cancelled') return 'interrupted';
@@ -62,8 +71,9 @@ function failureCode(error: unknown): SyncQueueFailureCode {
         return 'authentication';
       case 'access-denied':
         return 'access-denied';
+      case 'metadata-limit':
       case 'storage-full':
-        return 'storage-full';
+        return error.code;
       case 'transport':
       case 'temporary':
         return 'temporary';
@@ -73,7 +83,6 @@ function failureCode(error: unknown): SyncQueueFailureCode {
       case 'invalid-configuration':
       case 'invalid-key':
       case 'invalid-response':
-      case 'metadata-limit':
       case 'missing':
       case 'unsupported-cursor':
         return 'internal';
@@ -117,7 +126,7 @@ export async function runSyncQueueOperation(input: {
   authorization?: SyncConnectionIdentity;
   remote: SyncRemoteStore;
   signal: AbortSignal;
-  authorize: () => Promise<void>;
+  authorize: (admitted: SyncRemoteStore) => Promise<void>;
   catalog?: Catalog;
   loadCatalog?: (remote: SyncRemoteStore) => Promise<Catalog>;
 }): Promise<QueueResult> {
@@ -126,7 +135,7 @@ export async function runSyncQueueOperation(input: {
   const expectedRevision = input.expectedRevision;
   const authorization = input.authorization ? structuredClone(input.authorization) : undefined;
   let catalog = input.catalog ? structuredClone(input.catalog) : undefined;
-  const { signal, remote, authorize } = input;
+  const { signal, remote: store, authorize: authorizeStore } = input;
   signal.throwIfAborted();
   return navigator.locks.request(
     lockName(scope, operationId),
@@ -154,6 +163,18 @@ export async function runSyncQueueOperation(input: {
         throw new Error('Invalid sync queue source.');
       const run = await beginSyncQueueRun(scope, operationId, expectedRevision, authorization);
       try {
+        const remote =
+          store.withRequestCheck?.(async () => {
+            signal.throwIfAborted();
+            const row = await loadSyncQueueOperation(scope, operationId, { requireUnpaused: true });
+            if (
+              row.status !== 'running' ||
+              row.revision !== run.revision ||
+              row.runId !== run.runId
+            )
+              throw new SyncRemoteError('cancelled');
+          }) ?? store;
+        const authorize = () => authorizeStore(remote);
         const accepted = await loadVerifiedOutgoingResult(
           scope.spaceId,
           scope.connectionGeneration,
@@ -260,9 +281,28 @@ function admitRemote(
       await admit(readStage ?? (key.startsWith('.sniptale/') ? 'verifying' : 'writing'));
       return remote.read(key, abort);
     },
-    write: async (key, body, abort) => {
-      await admit(key.startsWith('.sniptale/') ? 'publishing' : 'writing');
-      return remote.write(key, body, abort);
+    ...(remote.resumeUploadKey ? { resumeUploadKey: remote.resumeUploadKey } : {}),
+    write: async (key, body, abort, source, _check, verify) => {
+      const stage = key.startsWith('.sniptale/') ? 'publishing' : 'writing';
+      await admit(stage);
+      if (!remote.resumeUploadKey) return remote.write(key, body, abort);
+      const recheck: SyncWriteRecheck = async (purpose) => {
+        try {
+          // Only local state here. The admission owner can hold both locks at this point.
+          signal.throwIfAborted();
+          await advanceSyncQueueRun(run, stage);
+          signal.throwIfAborted();
+        } catch (error) {
+          if (!source || signal.aborted) throw error;
+          const row = await loadSyncQueueOperation(run.scope, run.operationId, {
+            requireUnpaused: true,
+          });
+          if (row.status !== 'cancelled') throw error;
+          // The connection owner still checks credential, grant, protection and cancellation.
+          if (purpose !== 'abort') throw new SyncUploadCancelled();
+        }
+      };
+      return remote.write(key, body, abort, source, recheck, verify);
     },
   };
 }

@@ -5,11 +5,8 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  Film,
   Folder,
   GripVertical,
-  Image,
-  Library,
   Link2,
   Monitor,
   Pencil,
@@ -18,6 +15,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { AppLocale } from '../../../../../platform/i18n';
+import { IrisImageEditor, IrisLibrary, IrisVideoEditor } from '../../../../../ui/application-icons';
 import { translate } from '../../../../../platform/i18n';
 import type { ContextMenuTreeNode } from '../../../../../contracts/settings/context-menu-layout';
 import { settingsNeutralBadgeClassName } from '../../../../section-surface';
@@ -60,12 +58,12 @@ export function CommandIcon({ command }: { command: string }) {
   const props = { size: 16, 'aria-hidden': true as const };
   if (command.includes('quick-action.') || command.includes('screenshots.'))
     return <Camera {...props} />;
-  if (command.includes('video-editor')) return <Film {...props} />;
+  if (command.includes('video-editor')) return <IrisVideoEditor {...props} />;
   if (command.includes('.video.')) return <Video {...props} />;
   if (command.includes('.export.')) return <Download {...props} />;
   if (command.includes('.page-link.')) return <Link2 {...props} />;
-  if (command.includes('.image-editor')) return <Image {...props} />;
-  if (command.includes('.gallery')) return <Library {...props} />;
+  if (command.includes('.image-editor')) return <IrisImageEditor {...props} />;
+  if (command.includes('.gallery')) return <IrisLibrary {...props} />;
   if (command.includes('.window-resize.')) return <Monitor {...props} />;
   return <Settings2 {...props} />;
 }

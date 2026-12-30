@@ -28,6 +28,20 @@ it('starts off without adding authored content to old projects', () => {
   });
 });
 
+it('keeps a library face on an inactive text watermark and rejects raw CSS', () => {
+  const watermark = createQuickEditWatermark('Знак');
+  watermark.text.font = 'face-marck';
+  const state = { ...createQuickEditAdvancedState(), watermark };
+  expect(loadQuickEditAdvancedState(state)).toEqual(state);
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 63 })).toBeNull();
+  expect(
+    parseQuickEditWatermark({
+      ...watermark,
+      text: { ...watermark.text, font: 'face-marck", serif' },
+    })
+  ).toBeNull();
+});
+
 it('seeds text once and retains the same logo and typography across mode switches', () => {
   const first = setQuickEditWatermarkMode(undefined, 'text', 'Сделано в Sniptale');
   const authored = {

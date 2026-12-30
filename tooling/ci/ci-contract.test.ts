@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 import ts from 'typescript';
 import { expect, it } from 'vitest';
@@ -198,9 +198,10 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
   expect(npmPackage.dependencies.glob).toBe('14.0.9');
   expect(npmPackage.dependencies.minimatch).toBe('11.0.13');
   expect(npmPackage.dependencies.semver).toBe('7.8.6');
-  expect(npmPackage.dependencies.undici).toBe('6.29.1');
+  expect(npmPackage.dependencies.undici).toBe('6.29.2');
   expect(npmPackage.dependencies['http-cache-semantics']).toBe('4.3.0');
-  expect(npmPackage.overrides).toEqual({ glob: '$glob', minimatch: '$minimatch' });
+  expect(npmPackage.dependencies.tar).toBe('8.1.12');
+  expect(npmPackage.overrides).toEqual({ glob: '$glob', minimatch: '$minimatch', tar: '$tar' });
   const canonicalNpmLock = JSON.parse(npmLock.toString());
   const canonicalLockPackages = canonicalNpmLock.packages as Record<
     string,
@@ -215,6 +216,7 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
     const marker = packagePath.lastIndexOf('node_modules/');
     if (marker <= 0) continue;
     const nestedName = packagePath.slice(marker + 'node_modules/'.length);
+    expect(nestedName, packagePath).not.toBe('promzard');
     expect(patchedNames.has(nestedName), packagePath).toBe(false);
   }
   const expectedConsumerKey = (consumer: string | readonly string[]) =>
@@ -251,19 +253,51 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
     ].sort();
     expect(verifiedConsumers, dependency.name).toEqual(actualConsumers);
   }
+  expect(lockConsumersByDep.get('tar')).toEqual(['libnpmdiff', 'node-gyp', 'npm', 'pacote']);
   expect(lockConsumersByDep.get('glob')).toHaveLength(5);
   expect(lockConsumersByDep.get('minimatch')).toHaveLength(7);
   expect(lockConsumersByDep.get('minimatch')).toContain('npm-packlist>ignore-walk');
   expect(lockConsumersByDep.get('semver')).toHaveLength(15);
-  expect(dockerfile.indexOf('node /opt/sniptale-ci/npm-runtime.mjs')).toBeGreaterThan(
+  const npmSetup =
+    'node /opt/sniptale-ci/npm-runtime.mjs /opt/sniptale-npm /opt/sniptale-ci/toolchain.lock.json';
+  const commands = dockerfile.split('\n').map((line) => line.trim());
+  const before = commands.findIndex((line) => line.includes(npmSetup + ' --check-inputs'));
+  const install = commands.findIndex((line) =>
+    line.includes('npm ci --ignore-scripts --prefix /opt/sniptale-npm')
+  );
+  const checked = commands.findIndex((line) => line.includes(npmSetup + ' --check-environment'));
+  expect(before).toBeGreaterThan(-1);
+  expect(before).toBeLessThan(install);
+  expect(checked).toBeGreaterThan(commands.findIndex((line) => line.includes('&& ln -sf')));
+  expect(dockerfile.indexOf(npmSetup + ' \\')).toBeGreaterThan(
     dockerfile.indexOf('npm ci --ignore-scripts --prefix /opt/sniptale-npm')
   );
-  expect(dockerfile.indexOf('node /opt/sniptale-ci/npm-runtime.mjs')).toBeLessThan(
-    dockerfile.indexOf('&& ln -sf')
-  );
+  expect(dockerfile.indexOf(npmSetup + ' \\')).toBeLessThan(dockerfile.indexOf('&& ln -sf'));
 
   expect(playwrightPackage.dependencies['@playwright/test']).toBe(lock.playwright.version);
-  expect(projectLock.packages['node_modules/playwright'].version).toBe(lock.playwright.version);
+  const cliPackages = JSON.parse(playwrightLock.toString('utf8')).packages;
+  for (const name of ['@playwright/test', 'playwright', 'playwright-core']) {
+    const key = `node_modules/${name}`;
+    expect(cliPackages[key].version).toBe(lock.playwright.version);
+    expect(projectLock.packages[key]).toMatchObject({
+      version: lock.playwright.version,
+      integrity: cliPackages[key].integrity,
+    });
+  }
+  const registry = JSON.parse(
+    fs.readFileSync('node_modules/playwright-core/browsers.json', 'utf8')
+  );
+  for (const name of ['chromium', 'chromium-headless-shell']) {
+    const browser = registry.browsers.find((entry: { name: string }) => entry.name === name);
+    expect(browser).toMatchObject({
+      revision: lock.playwright.browserRevision,
+      browserVersion: lock.playwright.browserVersion,
+    });
+    const asset = name.replaceAll('-', '_');
+    expect(lock.playwright.assets).toContainEqual(
+      expect.objectContaining({ id: `${asset}-${browser.revision}` })
+    );
+  }
   const nodeMajor = Number.parseInt(lock.node.version, 10);
   const expectedNodeEngine = `>=${lock.node.version} <${nodeMajor + 1}`;
   expect(projectPackage.engines.node).toBe(expectedNodeEngine);
@@ -284,13 +318,13 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
     'viteReact',
   ]);
   const expectedToolchainPackages = {
-    oxfmt: ['node_modules/oxfmt', '0.73.0'],
-    oxlint: ['node_modules/oxlint', '1.88.0'],
-    oxlintTsgolint: ['node_modules/oxlint-tsgolint', '7.0.2004'],
+    oxfmt: ['node_modules/oxfmt', '0.84.0'],
+    oxlint: ['node_modules/oxlint', '1.99.0'],
+    oxlintTsgolint: ['node_modules/oxlint-tsgolint', '7.1.2000'],
     typescriptCompilerApi: ['node_modules/@typescript/old', '6.0.3'],
     typescriptCompilerApiShim: ['node_modules/typescript', '6.0.2'],
-    typescriptNative: ['node_modules/@typescript/native', '7.0.2'],
-    viteReact: ['node_modules/@vitejs/plugin-react', '6.1.2'],
+    typescriptNative: ['node_modules/@typescript/native', '7.1.2'],
+    viteReact: ['node_modules/@vitejs/plugin-react', '6.4.0'],
   };
   for (const [toolId, tool] of Object.entries(lock.projectToolchain) as Array<
     [
@@ -306,12 +340,12 @@ it('binds the Dockerfile base and tool versions to the machine lock', () => {
   }
   expect(lock.dependencyGraph).toEqual({
     packagePath: 'node_modules/dependency-cruiser',
-    version: '18.6.0',
+    version: '18.9.1',
   });
   expect(projectLock.packages[lock.dependencyGraph.packagePath].version).toBe(
     lock.dependencyGraph.version
   );
-  expect(projectPackage.devDependencies['@typescript/native']).toBe('npm:typescript@^7.0.2');
+  expect(projectPackage.devDependencies['@typescript/native']).toBe('npm:typescript@^7.1.2');
   expect(projectPackage.devDependencies.typescript).toBe('npm:@typescript/typescript6@^6.0.2');
   expect(projectLock.packages['node_modules/@typescript/native'].name).toBe('typescript');
   expect(projectLock.packages['node_modules/typescript'].name).toBe('@typescript/typescript6');
@@ -471,8 +505,21 @@ it('verifies the exact published asset set including SHA256SUMS itself', () => {
 
 it('binds a reusable main proof to commit, tree, candidate controls, and semantic inputs', () => {
   const root = createTempRoot('main-proof-');
-  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-  const tree = spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).stdout.trim();
+  const repositoryRoot = createTempRoot('proof-source-');
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: repositoryRoot,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim();
+  const control = 'tooling/ci/verify-main-proof.mjs';
+  const original = fs.readFileSync(control, 'utf8');
+  writeFile(repositoryRoot, control, original);
+  git('init', '-q', '-b', 'main');
+  git('add', control);
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+  const commit = git('rev-parse', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
   writeFile(root, 'build/sniptale_0.3.3.zip', 'zip\n');
   const files = ['build/sniptale_0.3.3.zip'].map((file) => ({
     file,
@@ -482,7 +529,7 @@ it('binds a reusable main proof to commit, tree, candidate controls, and semanti
       .digest('hex'),
   }));
   const executionEnvironment = { kind: 'locked-container', digest: `sha256:${'a'.repeat(64)}` };
-  const controlDigest = createCandidateControlDigest();
+  const controlDigest = createCandidateControlDigest({ cwd: repositoryRoot });
   const trustedControlDigest = controlDigest;
   const gateInputDigest = `sha256:${'c'.repeat(64)}`;
   const manifest = {
@@ -531,9 +578,13 @@ it('binds a reusable main proof to commit, tree, candidate controls, and semanti
         .digest('hex')}  proof-manifest.json`,
     ].join('\n')}\n`
   );
-  expect(verifyMainProof(root, commit).zipFile).toBe('build/sniptale_0.3.3.zip');
+  const verify = () => verifyMainProof(root, commit, { repositoryRoot });
+  expect(verify().zipFile).toBe('build/sniptale_0.3.3.zip');
+  writeFile(repositoryRoot, control, original + '\n// changed control\n');
+  expect(verify).toThrow('proof identity does not match the release commit');
+  writeFile(repositoryRoot, control, original);
   fs.appendFileSync(path.join(root, 'build/sniptale_0.3.3.zip'), 'drift\n');
-  expect(() => verifyMainProof(root, commit)).toThrow('Main proof digest mismatch');
+  expect(verify).toThrow('Main proof digest mismatch');
 });
 
 it('rejects equal but stale main-proof control digests', () => {
@@ -779,8 +830,24 @@ it('keeps host phase dispatch dependency-free and seals through trusted code in 
   const containerSource = fs.readFileSync('tooling/ci/container.mjs', 'utf8');
   const sealerSource = fs.readFileSync('tooling/ci/seal-lane-in-container.mjs', 'utf8');
   const receiptSource = fs.readFileSync('tooling/ci/trusted-phase-receipt.mjs', 'utf8');
+  expect(collectExternalHostImports('tooling/ci/npm-runtime.mjs')).toEqual([]);
+  expect(collectExternalHostImports('tooling/ci/npm-adapter/verify.mjs')).toEqual([]);
   expect(collectExternalHostImports('tooling/ci/run-lane.mjs')).toEqual([]);
   expect(collectExternalHostImports('tooling/ci/seal-lane-in-container.mjs')).toEqual([]);
+  for (const control of [
+    'release-policy',
+    'release-attempt',
+    'verify-finalizer-admission',
+    'finalize-image-receipts',
+    'resolve-run-artifact',
+    'classify-release-state',
+    'upload-release-assets',
+    'verify-draft-release',
+    'verify-published-release',
+  ]) {
+    expect(collectExternalHostImports('tooling/ci/' + control + '.mjs'), control).toEqual([]);
+  }
+  expect(collectExternalHostImports('tooling/ci/post-proof-classifier.mjs')).toEqual(['yaml']);
   for (const entry of collectWorkflowNodeEntrypoints()) {
     const allowed =
       entry === 'tooling/ci/prepare-release-assets.mjs' ||

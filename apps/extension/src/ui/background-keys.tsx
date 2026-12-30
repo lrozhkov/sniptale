@@ -18,11 +18,13 @@ type Props = {
   layout?: WindowLayout | undefined;
   motion: VideoSceneBackgroundMotion | undefined;
   time: number;
+  disclosure?: readonly [boolean, (open: boolean) => void];
   onChange: (motion: VideoSceneBackgroundMotion) => void;
 };
 
 export function BackgroundKeys(props: Props) {
-  const [open, setOpen] = useState(false);
+  const local = useState(false);
+  const [open, setOpen] = props.disclosure ?? local;
   const channels = backgroundChannels({
     ...props.paint,
     ...(props.layout ? { layout: props.layout } : {}),

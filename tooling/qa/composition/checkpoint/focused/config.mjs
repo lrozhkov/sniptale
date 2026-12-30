@@ -74,8 +74,7 @@ export const UI_I18N_FULL_TRIGGER_PATTERNS = [
 
 export const DESIGN_SYSTEM_TRIGGER_PATTERNS = [
   ...UI_I18N_FULL_TRIGGER_PATTERNS,
-  /^apps\/extension\/src\/.*\.(?:ts|tsx|css)$/u,
-  /^packages\/ui\/src\/.*\.(?:ts|tsx|css)$/u,
+  /^(?:apps\/extension\/(?:src|public)|apps\/editor|packages\/ui\/src)\/.*\.(?:[cm]?[jt]sx?|css|svg|html?)$/u,
   /^packages\/ui\/package\.json$/u,
   /^tooling\/qa\/guards\/product-contracts\/verify-design-system\.mjs$/u,
   /^tooling\/qa\/guards\/product-contracts\/design-system\//u,
@@ -100,6 +99,15 @@ export const DEPENDENCY_GRAPH_TRIGGER_FILES = new Set([
   'tooling/qa/proof/typecheck/execution/check.mjs',
 ]);
 
+const WORKSPACE_RESOLUTION_INPUT = {
+  test(file) {
+    return (
+      /^(?:apps\/extension|packages\/[^/]+)\//u.test(file) &&
+      /\/(?:package|tsconfig|tsconfig\.[^/]+)\.json$/u.test(file)
+    );
+  },
+};
+
 export const DEPENDENCY_GRAPH_TRIGGER_PATTERNS = [
   /^apps\/extension\/(?:manifest\.json|build\/|public\/)/u,
   /^src\/(?:background|content|popup)\/(?:index|App|[\w-]+Page)\.(?:ts|tsx|html)$/u,
@@ -107,6 +115,9 @@ export const DEPENDENCY_GRAPH_TRIGGER_PATTERNS = [
   /^src\/(?:design-system|editor|video-editor)\/(?:index|App|[\w-]+Page)\.(?:ts|tsx|html)$/u,
   /^src\/(?:offscreen|scenario-editor)\/(?:index|App|[\w-]+Page)\.(?:ts|tsx|html)$/u,
   /^src\/web-snapshot-viewer\/(?:index|App|[\w-]+Page)\.(?:ts|tsx|html)$/u,
-  /^apps\/extension\/src\/[^/]+\/(?:index|App|[\w-]+Page)\.(?:ts|tsx|html)$/u,
+  /^apps\/extension\/src\/[^/]+\/(?:index|App|[\w-]+Page)\.html$/u,
+  /^apps\/extension\/src\/.*\.[cm]?[jt]sx?$/u,
+  /^tsconfig\.[^/]+\.json$/u,
+  WORKSPACE_RESOLUTION_INPUT,
   /^packages\/[^/]+\/src\//u,
 ];

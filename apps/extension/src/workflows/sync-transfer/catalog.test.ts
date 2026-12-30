@@ -1,3 +1,6 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { mixedReviewCatalog, unsupportedImageRecord } from './review-format.test-support';
+import { syncCatalogRootKey } from './catalog-graph';
 import { expect, it } from 'vitest';
 import { scanSyncCatalog, SyncCatalogError } from './catalog';
 import { createSyncAttempt, hashSyncText } from './wire-record';
@@ -218,4 +221,83 @@ it('detaches caller cache bytes before awaiting the fresh listing', async () => 
   expect(result.operations.get('operation')?.attempts[0]?.recordKey).toBe(first.recordKey);
   expect(result.invalid).toEqual([]);
   expect(io.reads).toEqual([]);
+});
+
+it('admits complete v5 projects and refuses a downgrade that could hide a part from older readers', async () => {
+  const { attempt, mediaEnvelope, projectWithExportsAttempt } =
+    await import('./incoming.test-support');
+  const media = await attempt(mediaEnvelope().envelope, 'media-op');
+  const project = await projectWithExportsAttempt();
+  const legacy = await projectWithExportsAttempt(32, 'legacy', 3);
+  expect(legacy.operation.version).toBeLessThan(5);
+  expect(project.operation.version).toBe(5);
+  const records = await Promise.all(
+    [media, project].map((row) => createSyncAttempt(row.operationText, row.attemptId, row.objects))
+  );
+  const data = new Map(records.map((row) => [row.recordKey, new Blob([row.recordText])]));
+  const io = memory([[...data].map(([key, blob]) => ({ key, size: blob.size }))], data);
+  const result = await scanSyncCatalog(io.remote, 'space', new AbortController().signal);
+  expect(result.invalid).toEqual([]);
+  expect(result.operations.get('project-op')?.operation.objects).toHaveLength(34);
+  expect(result.roots.size).toBe(2);
+  await expect(
+    createSyncAttempt(JSON.stringify({ ...project.operation, version: 1 }), id(4))
+  ).rejects.toThrow();
+});
+
+function catalogMemory(rows: readonly { recordKey: string; recordText: string }[]) {
+  const data = new Map(rows.map((row) => [row.recordKey, new Blob([row.recordText])]));
+  return memory([[...data].map(([key, body]) => ({ key, size: body.size }))], data);
+}
+
+it('keeps checked unsupported roots out of the invalid manifest path in a mixed catalog', async () => {
+  const { operation, review, records } = await mixedReviewCatalog();
+  const signal = new AbortController().signal;
+  const { remote } = catalogMemory(records);
+  const catalog = await scanSyncCatalog(remote, 'space', signal);
+  expect(catalog.invalid).toEqual([]);
+  expect(catalog.operations.size).toBe(records.length);
+  expect(catalog.operations.get(operation.operationId)?.operationText).toBe(review.operationText);
+  expect(catalog.roots.get(syncCatalogRootKey('video-review', operation.rootId))).toMatchObject({
+    heads: [operation.operationId],
+    blocked: false,
+    unavailableDependencies: [],
+  });
+  const image = unsupportedImageRecord();
+  const unsupported = catalogMemory([...records, image]);
+  await expect(scanSyncCatalog(unsupported.remote, 'space', signal)).rejects.toMatchObject({
+    code: 'unsupported-format',
+  });
+  const mismatched = catalogMemory([...records, { ...image, recordText: image.recordText + ' ' }]);
+  const damaged = await scanSyncCatalog(mismatched.remote, 'space', signal, {
+    reader: readSpeedRamps,
+  });
+  expect(damaged.invalid).toEqual([{ code: 'invalid-manifest', key: image.recordKey }]);
+  expect(damaged.operations.size).toBe(records.length);
+});
+
+it('rechecks the stored key before accepting a ramp catalog entry from cache', async () => {
+  const { operation, review, records } = await mixedReviewCatalog();
+  const signal = new AbortController().signal;
+  const { remote, reads } = catalogMemory(records);
+  const cached = {
+    manifestKey: review.recordKey,
+    text: review.recordText,
+    size: new Blob([review.recordText]).size,
+  };
+  const options = { reader: readSpeedRamps, cachedManifests: [cached] } as const;
+  const hit = await scanSyncCatalog(remote, 'space', signal, options);
+  expect(hit.operations.get(operation.operationId)?.operationText).toBe(review.operationText);
+  expect(reads).not.toContain(review.recordKey);
+  const text = cached.text.replace('review-7', 'review-6');
+  expect(text).not.toBe(cached.text);
+  const miss = await scanSyncCatalog(remote, 'space', signal, {
+    ...options,
+    cachedManifests: [{ ...cached, text }],
+  });
+  expect(miss.operations.get(operation.operationId)?.operationText).toBe(review.operationText);
+  expect(reads.filter((key) => key === review.recordKey)).toHaveLength(1);
+  const current = await scanSyncCatalog(remote, 'space', signal, { cachedManifests: [cached] });
+  expect(current.operations.get(operation.operationId)?.operationText).toBe(review.operationText);
+  expect(reads.filter((key) => key === review.recordKey)).toHaveLength(1);
 });

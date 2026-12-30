@@ -333,9 +333,10 @@ export function useSequenceResource(
     [paint, canvas, bound, content, ui, snapshots]
   );
   const duration = montage?.projection.duration;
+  const { width, height } = montage?.canvas ?? canvas;
   const resource = useMemo(
-    () => (duration ? { ...loaded, source: { ...canvas, duration } } : loaded),
-    [loaded, duration, canvas]
+    () => (duration ? { ...loaded, source: { ...canvas, width, height, duration } } : loaded),
+    [loaded, duration, canvas, width, height]
   );
   return { resource, montage };
 }

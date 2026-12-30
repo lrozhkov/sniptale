@@ -4,8 +4,11 @@ import type { ResponseSender } from '@sniptale/runtime-contracts/messaging/messa
 import type { AiSettingsMutationMessage } from '../../../contracts/messaging/ai-settings-runtime';
 import type { createVoiceInputCoordinator } from '../../voice-input/coordinator';
 import { ScenarioSessionService } from '../../scenario/session-service';
-import type { WebSnapshotViewerPorts } from '../../capture/page-preparation/viewer-ports';
-import type { ViewportOwnerState, ViewportState } from '../../routing-contracts/tab-mode-state';
+import type {
+  ViewportOwnerState,
+  ViewportState,
+  WebSnapshotViewerPorts,
+} from '../../routing-contracts/tab-mode-state';
 
 type ReconstructibleBackgroundRuntimeState = {
   /**
@@ -126,8 +129,10 @@ export function clearBackgroundRuntimeTabEditingState(
 
 export async function clearBackgroundRuntimeTabState(
   state: BackgroundRuntimeState,
-  tabId: number
+  tabId: number,
+  screenshotReleased: boolean
 ): Promise<void> {
-  clearBackgroundRuntimeTabModeState(state, tabId);
+  if (screenshotReleased) clearBackgroundRuntimeTabModeState(state, tabId);
+  else clearBackgroundRuntimeTabEditingState(state, tabId);
   await state.scenarioSessionService.clearTab(tabId);
 }

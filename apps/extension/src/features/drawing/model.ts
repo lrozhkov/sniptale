@@ -1,3 +1,8 @@
+import {
+  isLibraryFont,
+  libraryFontFamily,
+  type LibraryFont,
+} from '@sniptale/runtime-contracts/validation/text';
 import { createDefaultSimplifySettings, type SimplifySettings } from '../simplify/settings';
 
 export type DrawingTool =
@@ -214,7 +219,7 @@ export type DrawingShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'parallelo
 export type DrawingCreatableShapeKind = Exclude<DrawingShapeKind, 'parallelogram'>;
 export type DrawingArrowDesign = 'standard' | 'freehand';
 export const MAX_DRAWING_ARROW_BENDS = 128;
-export type DrawingFontFamily = 'sans' | 'serif' | 'mono' | 'handwritten';
+export type DrawingFontFamily = (typeof DRAWING_TEXT_FONT_FAMILIES)[number] | LibraryFont;
 
 export const DRAWING_PENCIL_WIDTHS = [2, 4, 8] as const;
 export const DRAWING_MARKER_WIDTHS = [16, 28, 44] as const;
@@ -223,14 +228,10 @@ export const DRAWING_ARROW_WIDTHS = [8, 18, 24] as const;
 export const DRAWING_MARKER_OPACITIES = [0.3, 0.6, 1] as const;
 export const DRAWING_TEXT_SIZES = [16, 24, 36] as const;
 export const DRAWING_BLUR_STRENGTHS = [2, 6, 20] as const;
-export const DRAWING_TEXT_FONT_FAMILIES: readonly DrawingFontFamily[] = [
-  'sans',
-  'serif',
-  'mono',
-  'handwritten',
-];
+export const DRAWING_TEXT_FONT_FAMILIES = ['sans', 'serif', 'mono', 'handwritten'] as const;
 
 export function resolveDrawingTextFontFamily(fontFamily: DrawingFontFamily = 'sans'): string {
+  if (isLibraryFont(fontFamily)) return `${libraryFontFamily(fontFamily)}, "Sniptale Text"`;
   switch (fontFamily) {
     case 'sans':
       return '"Sniptale Text", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';

@@ -4,6 +4,43 @@ import { planSettingsTransfer } from './planner';
 import { parseSettingsTransferDomains } from './domain-parser';
 
 describe('settings transfer planner', () => {
+  it.each(['safe-merge', 'overwrite-matching'] as const)(
+    'uses one decision for both interface modes in %s',
+    (strategy) => {
+      const profile = { selected: 'sniptale', overrides: {} };
+      const local = {
+        schemaVersion: 1,
+        light: profile,
+        dark: { selected: 'neutral', overrides: { nature: { accent: '#8DEEC2' } } },
+      };
+      const replacement = {
+        schemaVersion: 1,
+        light: { ...profile, selected: 'warm' },
+        dark: profile,
+      };
+      const current = { 'interface.preferences': { schemaVersion: 1, data: { palettes: local } } };
+      const imported = {
+        'interface.preferences': { schemaVersion: 1, data: { palettes: replacement } },
+      };
+      const id = 'interface.preferences.palettes';
+      const plan = planSettingsTransfer({ current, imported, strategy });
+      expect(plan.conflicts).toEqual([
+        {
+          id,
+          nodeId: id,
+          kind: 'scalar',
+          defaultDecision: 'use-imported',
+          allowedDecisions: ['keep-local', 'use-imported'],
+        },
+      ]);
+      expect(plan.domains).toEqual(imported);
+      expect(
+        planSettingsTransfer({ current, imported, strategy, decisions: { [id]: 'keep-local' } })
+          .domains
+      ).toEqual(current);
+      expect(planSettingsTransfer({ current, imported: current, strategy }).conflicts).toEqual([]);
+    }
+  );
   it('safe-merge copies a conflicting identity and remaps references', () => {
     const plan = planSettingsTransfer({
       current: {

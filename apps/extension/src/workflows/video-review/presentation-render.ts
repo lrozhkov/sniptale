@@ -4,7 +4,6 @@ import { resolveMediaFitFrame } from '../../features/video/project/window-geomet
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { drawCompositionColorOverlay } from '../../features/video/composition/canvas/scene-edges';
 import { createCompositionJoinEndpoints } from '../../features/video/composition/canvas/join-endpoints';
-import { evaluateCompositionJoin } from '../../features/video/project/scene/composition-join';
 import { reviewWatermarkAssets } from './asset-bytes';
 import type { InputAudioTrack } from 'mediabunny';
 import type { QuickEditPresentationSettings } from '../../features/video/review/advanced/presentation';
@@ -13,6 +12,7 @@ import {
   planReviewPresentationSequence,
   presentationColorOpacity,
   presentationColor,
+  presentationJoinAt,
   presentationMainHoldTime,
   type PresentationCandidate,
   type PresentationJoin,
@@ -26,6 +26,7 @@ import {
 } from './presentation-main';
 import { createReviewPresentationMedia } from './presentation-media';
 import { createWatermarkRenderer } from '../../features/video/composition/canvas/watermark';
+import { prepareReviewWatermarkFont } from './render-fonts';
 import { createPreviewRenderResources } from './preview-render-resources';
 
 type Main = Awaited<ReturnType<typeof createReviewPresentationMain>>;
@@ -287,7 +288,7 @@ class PresentationRenderer {
         ...(this.maxFronts === 2 ? { maximumLeasedFrames: 2 } : {}),
         ...(this.maxInFlight === 2 ? { maximumInFlight: 2 } : {}),
         skipCameraSchedule: ({ timestampUs }) => {
-          const type = this.joinAt(timestampUs)?.join.type;
+          const type = presentationJoinAt(this.plan, timestampUs)?.join.type;
           return type === 'dissolve' || type === 'gl';
         },
         renderer: this.args.renderer ?? 'gpu',
@@ -310,7 +311,8 @@ class PresentationRenderer {
       this.media[name] = media;
       this.audioTracks[name] = media.audioTrack;
     }
-    if (Object.keys(this.media).length)
+    if (Object.keys(this.media).length) {
+      await prepareReviewWatermarkFont(this.args.main.effective.watermark, signal);
       this.watermark = this.adopt(
         await createWatermarkRenderer(
           this.args.main.effective.watermark,
@@ -319,6 +321,7 @@ class PresentationRenderer {
           signal
         )
       );
+    }
     this.assertLive();
   }
 
@@ -332,7 +335,7 @@ class PresentationRenderer {
         throw new Error('Presentation frame is already leased');
     }
     assertCandidate(this.plan, candidate);
-    const selected = this.joinAt(candidate.timestampUs);
+    const selected = presentationJoinAt(this.plan, candidate.timestampUs);
     const join = selected?.join;
     const colors = [
       ...(selected && selected.join.type === 'fade-black'
@@ -441,20 +444,6 @@ class PresentationRenderer {
       }
       if (this.disposed && this.canRetire()) this.retire();
     }
-  }
-
-  private joinAt(timeUs: number) {
-    for (const join of this.plan.joins ?? []) {
-      const blend = evaluateCompositionJoin(
-        timeUs,
-        join.seamUs,
-        join.beforeUs,
-        join.afterUs,
-        join.type === 'gl' ? join.easing : 'LINEAR'
-      );
-      if (blend) return { join, blend };
-    }
-    return null;
   }
 
   private renderContent(

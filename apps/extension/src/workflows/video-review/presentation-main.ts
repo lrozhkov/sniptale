@@ -12,6 +12,7 @@ import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
 import {
   createPreviewSourceProvider,
+  isolatedSourceOpener,
   readPreviewSourceLeadingSampleTime,
   reviewSourceTimeOnGrid,
   type PreviewSourceBinding,
@@ -31,6 +32,7 @@ import { createReviewDecodedSampleSink } from './decoded-video-sample';
 import { createReviewTransitionFrames } from './cut-transition-frames';
 import { createReviewWebcamRenderer } from './render-webcam';
 import { createReviewPreviewRenderer } from './render-preview';
+import { prepareReviewExportFonts, prepareReviewTitleFonts } from './render-fonts';
 import { resolveReviewPreviewStyleTransitionAtTime } from './preview-source-style';
 import { planReviewPreviewFrameInputs } from './preview-frame-inputs';
 import { createPreviewRenderResources } from './preview-render-resources';
@@ -79,6 +81,8 @@ import type { ExportEnhancer } from '../../features/video/composition/export-enh
 
 export interface ReviewPresentationMainInput {
   montage?: ReviewSequenceExecution;
+  /** Strict outputs require the selected interval or sampled picture. Live preview may recover. */
+  requiredFonts?: 'range' | 'bookend' | { time: number };
   /** Advisory preview shares the existing global presentation envelope. */
   outerFadePlan?: Scene['outerFadePlan'] | undefined;
   /** Frame consumers release endpoints after completion; sequential export can retain one pair. */
@@ -86,12 +90,15 @@ export interface ReviewPresentationMainInput {
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
   /** The presentation consumer can select prepared GPU execution for its own render. */
   preparedScene?: boolean | undefined;
+  cacheExportShadow?: boolean;
   /** Bounded export pipelines can hold one frame in encode while rendering the next. */
   maximumLeasedFrames?: 1 | 2;
   /** Strict CFR GPU exports can overlap up to two same-scene compositions in flight. */
   maximumInFlight?: 1 | 2;
   /** An advisory consumer owns an independent position in the common preview decoder. */
   advisorySourceUrl?: string;
+  /** Only a speculative open may prepare the paused layer's spatial renderer. */
+  idlePreparation?: boolean;
   prepareTransitions?: boolean;
   /** Strict exports admit all endpoints used by their output schedule before rendering. */
   validateTransitionEndpoints?: boolean;
@@ -143,6 +150,9 @@ export async function createReviewPresentationMain(args: ReviewPresentationMainI
         options?: { output?: 'canvas2d' | 'gpu-surface' }
       ) => owner.renderAtTime(localTime, signal, options)) as PresentationMain['renderAtTime'],
       renderAdvisoryAtTime: owner.renderAdvisoryAtTime.bind(owner),
+      get readingAdvisorySource() {
+        return owner.readingAdvisorySource;
+      },
       /** Borrowed from the same Input; expires on disposal or cancellation. */
       audioTrack: owner.audioTrack,
       dispose: owner.dispose,
@@ -218,15 +228,30 @@ class PresentationMain {
       args.transitionFragment
     );
     this.input = new Input({ source: originalSource(args.file), formats: ALL_FORMATS });
-    this.drawing = args.montage ? createSequenceDrawing({ readAsset: args.readAsset }) : undefined;
+    this.drawing = args.montage
+      ? createSequenceDrawing({
+          readAsset: args.readAsset,
+          ...(args.advisorySourceUrl ? { preview: 'advisory' as const } : {}),
+          // The mounted hover reader has its own decoder position. Keep the full
+          // logical raster for handoff and leave the export pixel path unchanged.
+          useGpu: () => !!args.advisorySourceUrl && args.renderer === 'gpu' && !args.exportEnhancer,
+        })
+      : undefined;
     this.advisoryProvider =
       args.advisorySourceUrl || args.montage
-        ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
+        ? createPreviewSourceProvider({
+            preparedPlayback: true,
+            bidirectional: true,
+            ...(args.montage?.isolatedSource
+              ? { open: isolatedSourceOpener(args.montage.isolatedSource) }
+              : {}),
+          })
         : undefined;
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,
       renderer: args.renderer ?? 'legacy',
       preparedScene: args.preparedScene,
+      cacheExportShadow: args.cacheExportShadow === true,
       ...(this.maxInFlight === 2 ? { maximumInFlight: 2 } : {}),
       ...(args.prepareTransitions ? { prepareTransitions: true } : {}),
       ...(args.exportEnhancer ? { exportEnhancer: args.exportEnhancer } : {}),
@@ -314,6 +339,17 @@ class PresentationMain {
 
   async open() {
     const signal = this.controller.signal;
+    // Both devices belong to this hover session. Start them with metadata reads,
+    // before the queue commits to the source position of the first frame.
+    const warmGpu =
+      this.args.advisorySourceUrl && this.args.renderer === 'gpu' && !this.args.exportEnhancer;
+    const device = warmGpu ? this.renderer.prepareDevice() : undefined;
+    // A later style can be the only filter consumer. Only its acquire waits for this device.
+    if (warmGpu && this.args.montage) {
+      void this.drawing?.prepareFilters(this.args.montage.sequence, this.args.idlePreparation);
+      if (this.args.idlePreparation && this.args.montage.layerContext)
+        this.drawing?.prepareSpatial(this.args.montage.layerContext);
+    }
     const video = await this.input.getPrimaryVideoTrack();
     signal.throwIfAborted();
     if (!video || video.codec !== this.args.index.videoCodec || !(await video.canDecode()))
@@ -397,6 +433,23 @@ class PresentationMain {
         : {}),
     };
     this.scene = excludeLayerVisuals(this.scene, this.args.montage?.sequence);
+    const { montage, requiredFonts, fragmentOffset: start } = this.args;
+    if (requiredFonts) {
+      const range =
+        requiredFonts === 'range'
+          ? { start, end: start + this.segments.at(-1)!.resultEnd }
+          : requiredFonts;
+      await prepareReviewExportFonts(
+        { ...effective, annotationEffects: this.scene.annotationEffects?.lane },
+        documentSegments,
+        range,
+        signal,
+        montage && { montage, positions: this.plannedPositions() }
+      );
+    } else {
+      const layerTitles = montage?.layerContext?.content?.annotationEffects?.textClips;
+      if (layerTitles?.length) await prepareReviewTitleFonts(layerTitles, signal);
+    }
     this.sink = createReviewDecodedSampleSink(
       new VideoSampleSink(video),
       signal,
@@ -450,6 +503,10 @@ class PresentationMain {
       } finally {
         prepared.release();
       }
+    }
+    if (device) {
+      await device;
+      signal.throwIfAborted();
     }
   }
 
@@ -603,7 +660,7 @@ class PresentationMain {
         localTime,
       };
     }
-    const requested = segment.sourceStart + (localTime - segment.resultStart) * segment.rate;
+    const requested = reviewSegmentSourceTime(segment, localTime);
     const sourceTime = reviewSourceTimeOnGrid(
       requested,
       segment.sourceStart,
@@ -749,6 +806,10 @@ class PresentationMain {
       this.resources.presentationCanvas(size, backend)
     );
 
+  get readingAdvisorySource() {
+    return this.advisoryProvider?.readingInteractiveSample === true;
+  }
+
   /** The mounted advisory consumer owns the completed live surface until replacement or handoff. */
   async renderAdvisoryAtTime(
     localTime: number,
@@ -811,6 +872,8 @@ class PresentationMain {
       ],
       signal,
       {
+        sampleIdentity: true,
+        interactiveSeek: true,
         discontinuity:
           this.advisorySourceTime === undefined || mapped.sampleTime < this.advisorySourceTime,
       }
@@ -1070,7 +1133,9 @@ class PresentationMain {
               this.advisoryProvider!,
               resultTime,
               signal,
-              { discontinuity: !!this.args.advisorySourceUrl },
+              this.args.advisorySourceUrl
+                ? { interactiveSeek: true, sampleIdentity: true }
+                : { discontinuity: false },
               fps
             )
           : this.args.advisorySourceUrl
@@ -1229,6 +1294,9 @@ class PresentationMain {
         resultTime,
         source: {
           timestamp: primaryBinding?.timestamp ?? primarySample!.timestamp,
+          ...(this.args.advisorySourceUrl && primaryBinding?.sampleIdentity
+            ? { pausedSampleIdentity: primaryBinding.sampleIdentity }
+            : {}),
           backing: jobScene.source,
           draw: primaryBinding
             ? primaryBinding.source.draw.bind(primaryBinding.source)

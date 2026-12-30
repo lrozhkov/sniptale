@@ -22,9 +22,12 @@ import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { ReviewTimelineMagnets } from './timeline-magnets';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { translate } from '../../platform/i18n';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
+import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewIntervalMap } from './interval-timing';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 
 afterEach(() => {
@@ -59,10 +62,18 @@ vi.mock('./timeline-resize-guide', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../platform/i18n', async (original) => ({
-  ...(await original<typeof import('../../platform/i18n')>()),
-  translate: vi.fn((key: string) => key),
-}));
+vi.mock('../../platform/i18n', async (original) => {
+  const actual = await original<typeof import('../../platform/i18n')>();
+  const { translateCatalogFixture } =
+    await import('../../platform/i18n/catalog-fixture.test-support');
+  return {
+    ...actual,
+    translate: vi.fn((key: string) => {
+      if (key === 'editor.compact.unitPx') return translateCatalogFixture(key, 'en');
+      return key === 'gallery.videoReview.focusKeyTransitionTo' ? `${key}:{target}` : key;
+    }),
+  };
+});
 vi.mock('../../features/video/project/cursor-motion/paint', () => ({
   appleCursorDataUrl: () => 'data:image/png;base64,cursor',
 }));
@@ -187,6 +198,14 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     expect(editor.selected?.points).toHaveLength(3);
     const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
     expect(drawer()).not.toBeNull();
+    const transition = () =>
+      drawer()?.querySelector('[data-ui="gallery.videoReview.cursorMotionPointEasing"]');
+    const connectors = () =>
+      drawer()?.querySelectorAll('[data-ui="gallery.videoReview.cursorMotionPointSchematic"] line');
+    expect(connectors()).toHaveLength(2);
+    expect(transition()?.closest('details')?.querySelector('summary')?.textContent).toContain(
+      'gallery.videoReview.focusKeyTransitionTo:gallery.videoReview.focusKeyEnd'
+    );
     const key = editor.pointId!;
     act(() => setTime(2));
     act(() => editor.overlay!.onSelect!(key, 1));
@@ -241,11 +260,17 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     ]);
     act(() => pointRows()[0]!.click());
     expect(editor.time).toBe(0);
+    expect(connectors()).toHaveLength(1);
+    expect(transition()?.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.focusKeyTransitionTo:gallery.videoReview.cursorMotionPoint'
+    );
     expect(
       drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
     ).toBeNull();
     act(() => pointRows()[2]!.click());
     expect(editor.time).toBeCloseTo(3 - 1e-6, 8);
+    expect(connectors()).toHaveLength(1);
+    expect(transition()).toBeNull();
     expect(
       drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
     ).toBeNull();
@@ -621,10 +646,12 @@ it('skips the cursor lane body for fresh controller callbacks and unrelated live
         '[aria-label="gallery.videoReview.cursorMotionEnabled"]'
       )!.disabled
     ).toBe(true);
+    const probe = document.createElement('div');
+    probe.style.left = `${(2 / 12) * 100}%`;
     expect(
       host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:motion"]')!.style
         .left
-    ).toBe(`${(2 / 12) * 100}%`);
+    ).toBe(probe.style.left);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
@@ -776,13 +803,13 @@ it('retains the last visible Cursor point phase instead of clamping into a Cut-h
     ],
   };
   const onChange = vi.fn();
-  function Harness() {
+  function Harness({ pointId = 'p1' }: { pointId?: string }) {
     const editor = useReviewCursorMotions({
       commands: createReviewCommandFixture(() => ({ duration: 10, time: 0 })),
       advanced: { ...createQuickEditAdvancedState(), cursorMotions: [motion] },
       time: 0,
       duration: 8,
-      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      selection: { kind: 'cursor-motion', id: 'm1', pointId },
       onChange,
       onEnabledChange: vi.fn(),
       select: vi.fn(),
@@ -792,7 +819,12 @@ it('retains the last visible Cursor point phase instead of clamping into a Cut-h
       projection,
       segments,
     });
-    return <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />;
+    return (
+      <ReviewIntervalMap value={segments}>
+        <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />
+        <ReviewCursorMotionInspector editor={editor} busy={false} />
+      </ReviewIntervalMap>
+    );
   }
   try {
     act(() => root.render(<Harness />));
@@ -832,6 +864,18 @@ it('retains the last visible Cursor point phase instead of clamping into a Cut-h
     dispatchPointer(pill, 'pointerup', 350, 2);
     expect(onChange).toHaveBeenCalledTimes(2);
     expect(onChange.mock.calls[1]![0][0].points[3].at).toBeCloseTo(0.7, 6);
+
+    act(() => root.render(<Harness pointId="pHidden" />));
+    const notice = host.querySelector(
+      '[data-ui="gallery.videoReview.cursorMotionPointHiddenNotice"]'
+    )!;
+    expect(notice.closest('details')).toBeNull();
+    const recover = notice.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cursorMotionPointRecover"]'
+    )!;
+    act(() => recover.click());
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange.mock.calls[2]![0][0].points[2].at).toBeCloseTo(0.6, 6);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -839,7 +883,7 @@ it('retains the last visible Cursor point phase instead of clamping into a Cut-h
   }
 });
 
-it('toggles appearance and path inherit independently, keeping dormant values and clearing point selection', () => {
+it('preserves local values and disclosure choices across cursor inheritance changes', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -886,7 +930,7 @@ it('toggles appearance and path inherit independently, keeping dormant values an
     ],
   };
 
-  function Harness() {
+  function Harness({ view = 'sections' }: { view?: 'sections' | 'all' }) {
     const [advanced, setAdvanced] = useState(initialAdvanced);
     const latestAdvanced = useRef(advanced);
     latestAdvanced.current = advanced;
@@ -921,7 +965,13 @@ it('toggles appearance and path inherit independently, keeping dormant values an
         <ReviewCursorMotionAddPoint editor={editor} busy={false} />
         <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />
         <InspectorLayout>
-          <ReviewCursorMotionInspector editor={editor} busy={false} />
+          <ReviewInspectorPresentation
+            value={view}
+            section="selected"
+            selectionScope="cursor-motion"
+          >
+            <ReviewCursorMotionInspector editor={editor} busy={false} />
+          </ReviewInspectorPresentation>
         </InspectorLayout>
       </>
     );
@@ -935,6 +985,11 @@ it('toggles appearance and path inherit independently, keeping dormant values an
     expect(editor.overlay).toBeDefined();
     expect(host.querySelectorAll('[data-motion-point]')).toHaveLength(3);
 
+    const modeLabel = (owner: string) =>
+      host.querySelector(`[data-cursor-inheritance="${owner}"] .sniptale-parameter-name`)
+        ?.textContent;
+    expect(modeLabel('appearance')).toBe('gallery.videoReview.styleFamilyMode');
+
     // Switch Appearance to Track default: dormant local style stays intact.
     act(() =>
       host
@@ -947,11 +1002,34 @@ it('toggles appearance and path inherit independently, keeping dormant values an
     expect(editor.selected?.shape).toBe('pointer');
     expect(editor.selected?.color).toBe('#cc0000');
     expect(editor.selected?.size).toBe(36);
+    const preview = () =>
+      host.querySelector('[data-ui="gallery.videoReview.cursorMotionAppearancePreview"]')!;
+    expect(preview().textContent).toContain('gallery.videoReview.cursorShapeGrab');
+    expect(preview().textContent).toContain('64 px');
+    expect(preview().closest('details')).toBeNull();
+    const styleFields = () =>
+      host.querySelector('[data-ui="gallery.videoReview.cursorStyleFields"]')!;
+    expect(styleFields().closest('fieldset')?.hidden).toBe(true);
+    await act(async () => root.render(<Harness view="all" />));
+    const group = preview().closest('details')!;
+    expect(group.open).toBe(true);
+    expect(group.parentElement?.closest('details')).toBeNull();
+    await act(async () => {
+      group.open = false;
+      group.dispatchEvent(new Event('toggle'));
+    });
+    await act(async () => root.render(<Harness />));
+    expect(preview().closest('details')).toBeNull();
+    await act(async () => root.render(<Harness view="all" />));
+    expect(preview().closest('details')?.open).toBe(false);
+    await act(async () => root.render(<Harness />));
+    expect(editor.selected?.inherit).toEqual({ appearance: true });
 
     // Switch to Path tab and switch Trajectory to Recorded: clears selected pointId, hides markers/overlay, disables Add Point.
     act(() =>
       host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-path"]')!.click()
     );
+    expect(modeLabel('path')).toBe('gallery.videoReview.layerSource');
     act(() =>
       host
         .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.cursorPathRecorded"]')!
@@ -982,6 +1060,29 @@ it('toggles appearance and path inherit independently, keeping dormant values an
     expect(editor.selected?.start).toBe(2);
     expect(editor.selected?.end).toBe(7);
 
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-time"]')!.click()
+    );
+    const timing = (key: string) =>
+      host.querySelector<HTMLInputElement>(`input[aria-label="gallery.videoReview.${key}"]`)!;
+    expect(timing('rangeStart').value).toBe('2');
+    expect(timing('zoomTransitionDuration').value).toBe('5');
+    expect(timing('rangeStart').closest('details')).toBeNull();
+    await act(async () => root.render(<Harness view="all" />));
+    const interval = timing('rangeStart').closest('details')!;
+    expect(interval.open).toBe(true);
+    expect(timing('zoomTransitionDuration').closest('details')).toBe(interval);
+    await act(async () => {
+      interval.open = false;
+      interval.dispatchEvent(new Event('toggle'));
+    });
+    await act(async () => root.render(<Harness />));
+    expect(timing('rangeStart').closest('details')).toBeNull();
+    expect(timing('zoomTransitionDuration').value).toBe('5');
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-path"]')!.click()
+    );
+
     // Switch back to Custom path and Custom appearance: dormant points, easing, and local style return intact.
     act(() =>
       host
@@ -1005,6 +1106,9 @@ it('toggles appearance and path inherit independently, keeping dormant values an
     expect(editor.selected?.inherit).toBeUndefined();
     expect(editor.selected?.shape).toBe('pointer');
     expect(editor.selected?.color).toBe('#cc0000');
+    expect(styleFields().closest('fieldset')?.hidden).toBe(false);
+    expect(preview().textContent).toContain('gallery.videoReview.cursorShapePointer');
+    expect(preview().textContent).toContain('36 px');
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -1040,6 +1144,7 @@ it('hides the recorded path toggle on imported video without recorded cursor his
       },
     ],
   };
+  const change = vi.fn();
   function Harness() {
     const editor = useReviewCursorMotions({
       commands: createReviewCommandFixture(() => ({ duration: 10, time: 1, advanced })),
@@ -1047,7 +1152,7 @@ it('hides the recorded path toggle on imported video without recorded cursor his
       time: 1,
       duration: 10,
       selection: { kind: 'cursor-motion', id: 'clip' },
-      onChange: vi.fn(),
+      onChange: change,
       onEnabledChange: vi.fn(),
       select: vi.fn(),
       seek: vi.fn(),
@@ -1069,6 +1174,21 @@ it('hides the recorded path toggle on imported video without recorded cursor his
     expect(
       host.querySelector('[data-ui="gallery.videoReview.cursorMotionEndpoints"]')
     ).not.toBeNull();
+    const handles = host.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cursorMotionPathSchematic"] button'
+    );
+    expect(handles).toHaveLength(2);
+    act(() =>
+      handles[0]!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
+    );
+    expect(change).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({
+        points: [
+          { id: 'p0', at: 0, x: 0.21, y: 0.2 },
+          { id: 'p1', at: 1, x: 0.8, y: 0.8 },
+        ],
+      }),
+    ]);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -2043,3 +2163,91 @@ it(
     }
   }
 );
+
+it('adds a cursor point at the visible ramp sample and seeks back to that frame', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, curve: 'linear', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 2 }
+  );
+  const edits = [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 0,
+      end: 3,
+      requestedStart: 0,
+      requestedEnd: 3,
+      rate: 2,
+      audio: 'speed',
+      ramp: ramp.store(),
+    } as const,
+  ];
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.cursorMotions = [
+    {
+      id: 'manual',
+      start: 0,
+      end: 1,
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 1 }),
+      timeDomain: 'result',
+      enabled: true,
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'linear',
+      points: [
+        { id: 'a', at: 0, x: 0, y: 0.5 },
+        { id: 'b', at: 1, x: 1, y: 0.5 },
+      ],
+    },
+  ];
+  const selection = { kind: 'cursor-motion', id: 'manual' } as const;
+  const commands = createReviewCommandFixture(() => ({
+    duration: 3,
+    time: 0.625,
+    resultTime: 0.5,
+    selection,
+    advanced,
+    document: { annotations: [], canvasComments: [], edits, advancedContent: advanced },
+  }));
+  const seek = vi.fn();
+  const onChange = vi.fn();
+  let editor!: ReturnType<typeof useReviewCursorMotions>;
+  function Probe() {
+    editor = useReviewCursorMotions({
+      commands,
+      advanced,
+      time: 0.5,
+      duration: ramp.profile.seconds,
+      selection,
+      onChange,
+      seek,
+      segments: buildReviewTimeMap(3, edits),
+      projection: createTrackProjection(3, edits),
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+    });
+    return <ReviewCursorMotionAddPoint editor={editor} busy={false} />;
+  }
+  try {
+    act(() => root.render(<Probe />));
+    expect(editor.overlay?.time).toBe(0.625);
+    act(() => host.querySelector<HTMLButtonElement>('button')!.click());
+    const changed = onChange.mock.calls[0]![0][0];
+    expect(changed.points[1]).toMatchObject({ at: 0.625, x: 0.625, y: 0.5 });
+    expect(changed).not.toHaveProperty('projection');
+    act(() => editor.overlay!.onSeek!(0.625));
+    expect(seek).toHaveBeenLastCalledWith(0.5, false);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

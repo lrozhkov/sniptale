@@ -6,6 +6,7 @@ import {
   VIDEO_WORKSPACE_DRAFTS_STORE,
   THUMBNAILS_STORE,
   AGGREGATE_PRESENTATIONS_STORE,
+  VIDEO_REVIEW_IDENTITIES_STORE,
 } from '../infrastructure/indexed-db/core.stores';
 import { createStrictRecordingTransaction } from './recovery/transaction';
 import {
@@ -26,6 +27,7 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
   PROJECT_ASSETS_STORE,
   RECORDING_RECOVERY_SESSIONS_STORE,
+  type IndexedDbWriteTransaction,
 } from '../infrastructure/indexed-db/core';
 import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
@@ -127,6 +129,50 @@ function ownerKey(recordingId: string): [string, string, string] {
   return [RECORDING_ASSET_OWNER_KIND, recordingId, RECORDING_ASSET_ROLE];
 }
 
+/** Non-serializable authority used only while a verified background delivery is live. */
+export interface DesktopRecordingPublication {
+  provider: 'desktop' | 'server';
+  mp4?: true;
+  publicationId: string;
+  markPublished(
+    tx: IndexedDbWriteTransaction,
+    entry: StoredRecordingEntry,
+    ref: AssetRef
+  ): Promise<void>;
+}
+
+/** The background owner holds staging and lifecycle protection through the strict commit. */
+export async function publishDesktopRecording(
+  entry: StoredRecordingEntry,
+  ref: AssetRef,
+  authority: DesktopRecordingPublication
+): Promise<void> {
+  const recording = parseRecordingEntry(entry);
+  const asset = parseAssetRef(ref);
+  if (
+    !recording ||
+    !asset ||
+    recording.assetId !== asset.assetId ||
+    !(
+      (authority.provider === 'desktop' && !authority.mp4 && recording.mimeType === 'video/mp4') ||
+      (authority.provider === 'server' &&
+        recording.mimeType === (authority.mp4 ? 'video/mp4' : 'video/webm'))
+    ) ||
+    recording.size !== asset.size ||
+    recording.mimeType !== asset.mimeType ||
+    recording.lifecycle?.storageClass !== 'library' ||
+    recording.lifecycle.trashedAt !== undefined
+  )
+    throw new Error('Invalid Desktop recording.');
+  await publishRecordingAssets(
+    { entries: [recording], expectedAssetIds: { [recording.id]: null }, completion: null },
+    new Map([[asset.assetId, asset]]),
+    authority.publicationId,
+    undefined,
+    authority
+  );
+}
+
 export async function publishRecordingAssetJournal(
   journal: AssetReadyJournal,
   lifecyclePermit?: DurableAssetLifecyclePermit
@@ -143,49 +189,113 @@ export async function publishRecordingAssetJournal(
   if (payload.entries.some((entry) => !refsById.has(entry.assetId))) {
     throw new Error('Recording publication assets do not match entries.');
   }
+  await publishRecordingAssets(payload, refsById, journal.journalId, lifecyclePermit);
+}
+
+async function writeRecordingAsset(
+  tx: IndexedDbWriteTransaction,
+  entry: StoredRecordingEntry,
+  ref: AssetRef,
+  publicationId: string,
+  write: 'add' | 'put',
+  recoverySource?: RecordingRecoverySource
+) {
+  await tx.objectStore(ASSET_REFS_STORE)[write](ref);
+  await tx.objectStore(ASSET_OWNERS_STORE)[write]({
+    assetId: entry.assetId,
+    ownerId: entry.id,
+    ownerKind: RECORDING_ASSET_OWNER_KIND,
+    role: RECORDING_ASSET_ROLE,
+  });
+  await tx.objectStore(STORE_NAME)[write](entry);
+  if (recoverySource) await markRecordingRecoveryPublished(tx, recoverySource, entry.id);
+  const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
+  const media = buildRecordingMediaEntry(entry);
+  const currentMedia = parseMediaLibraryEntry(await mediaStore.get(media.id));
+  await mediaStore[write]({
+    ...media,
+    ...(currentMedia?.lifecycle ? { lifecycle: currentMedia.lifecycle } : {}),
+  });
+  await captureMediaInTransaction(tx, media.id, { publicationId });
+}
+
+/** Add a new original only. The set owner commits its project and receipt in this transaction. */
+export async function addRecordingSetOriginal(
+  tx: IndexedDbWriteTransaction,
+  entry: StoredRecordingEntry,
+  ref: AssetRef,
+  publicationId: string
+) {
+  const recording = parseRecordingEntry(entry);
+  const asset = parseAssetRef(ref);
+  if (
+    !recording?.recordingGroup ||
+    !recording.mediaMetadata ||
+    !asset?.sha256 ||
+    recording.assetId !== asset.assetId ||
+    recording.size !== asset.size ||
+    recording.mimeType !== 'video/mp4' ||
+    asset.mimeType !== recording.mimeType ||
+    recording.lifecycle?.storageClass !== 'library' ||
+    recording.lifecycle.trashedAt !== undefined
+  )
+    throw new Error('Invalid recording set original.');
+  await writeRecordingAsset(tx, recording, asset, publicationId, 'add');
+}
+
+async function publishRecordingAssets(
+  payload: RecordingPublicationPayload,
+  refsById: ReadonlyMap<string, AssetRef>,
+  publicationId: string,
+  lifecyclePermit?: DurableAssetLifecyclePermit,
+  desktop?: DesktopRecordingPublication
+): Promise<void> {
   const physicalDelete = buildPhysicalDeleteOperation([]);
   await runWithIndexedDbMutation(async (db) => {
-    const storeNames = payload.completion
-      ? ([
-          STORE_NAME,
-          SYNC_CAPTURE_STORE,
-          RECORDING_TELEMETRY_STORE,
-          IMAGE_WORKSPACES_STORE,
-          VIDEO_WORKSPACE_DRAFTS_STORE,
-          THUMBNAILS_STORE,
-          AGGREGATE_PRESENTATIONS_STORE,
-          MEDIA_LIBRARY_STORE,
-          STATE_MANAGER_STORE,
-          ASSET_REFS_STORE,
-          ASSET_OWNERS_STORE,
-          ASSET_OPERATIONS_STORE,
-          VIDEO_PROJECTS_STORE,
-          SCENARIO_ASSETS_STORE,
-          VIDEO_WORKSPACES_STORE,
-          VIDEO_WORKSPACE_HISTORY_STORE,
-          PROJECT_ASSETS_STORE,
-        ] as const)
-      : ([
-          STORE_NAME,
-          SYNC_CAPTURE_STORE,
-          RECORDING_TELEMETRY_STORE,
-          IMAGE_WORKSPACES_STORE,
-          VIDEO_WORKSPACE_DRAFTS_STORE,
-          THUMBNAILS_STORE,
-          AGGREGATE_PRESENTATIONS_STORE,
-          MEDIA_LIBRARY_STORE,
-          ASSET_REFS_STORE,
-          ASSET_OWNERS_STORE,
-          ASSET_OPERATIONS_STORE,
-          VIDEO_PROJECTS_STORE,
-          SCENARIO_ASSETS_STORE,
-          VIDEO_WORKSPACES_STORE,
-          VIDEO_WORKSPACE_HISTORY_STORE,
-          PROJECT_ASSETS_STORE,
-        ] as const);
-    const tx = payload.recoverySources
-      ? createStrictRecordingTransaction(db, [...storeNames, RECORDING_RECOVERY_SESSIONS_STORE])
-      : db.transaction(storeNames, 'readwrite');
+    const storeNames =
+      payload.completion || desktop
+        ? ([
+            STORE_NAME,
+            SYNC_CAPTURE_STORE,
+            RECORDING_TELEMETRY_STORE,
+            IMAGE_WORKSPACES_STORE,
+            VIDEO_WORKSPACE_DRAFTS_STORE,
+            THUMBNAILS_STORE,
+            AGGREGATE_PRESENTATIONS_STORE,
+            MEDIA_LIBRARY_STORE,
+            STATE_MANAGER_STORE,
+            ASSET_REFS_STORE,
+            ASSET_OWNERS_STORE,
+            ASSET_OPERATIONS_STORE,
+            VIDEO_PROJECTS_STORE,
+            SCENARIO_ASSETS_STORE,
+            VIDEO_WORKSPACES_STORE,
+            VIDEO_WORKSPACE_HISTORY_STORE,
+            PROJECT_ASSETS_STORE,
+          ] as const)
+        : ([
+            STORE_NAME,
+            SYNC_CAPTURE_STORE,
+            RECORDING_TELEMETRY_STORE,
+            IMAGE_WORKSPACES_STORE,
+            VIDEO_WORKSPACE_DRAFTS_STORE,
+            THUMBNAILS_STORE,
+            AGGREGATE_PRESENTATIONS_STORE,
+            MEDIA_LIBRARY_STORE,
+            ASSET_REFS_STORE,
+            ASSET_OWNERS_STORE,
+            ASSET_OPERATIONS_STORE,
+            VIDEO_PROJECTS_STORE,
+            SCENARIO_ASSETS_STORE,
+            VIDEO_WORKSPACES_STORE,
+            VIDEO_WORKSPACE_HISTORY_STORE,
+            PROJECT_ASSETS_STORE,
+          ] as const);
+    const tx = desktop
+      ? createStrictRecordingTransaction(db, [...storeNames, VIDEO_REVIEW_IDENTITIES_STORE])
+      : payload.recoverySources
+        ? createStrictRecordingTransaction(db, [...storeNames, RECORDING_RECOVERY_SESSIONS_STORE])
+        : db.transaction(storeNames, 'readwrite');
     try {
       const recordingStore = tx.objectStore(STORE_NAME);
       const ownerStore = tx.objectStore(ASSET_OWNERS_STORE);
@@ -194,6 +304,8 @@ export async function publishRecordingAssetJournal(
         const recoverySource = payload.recoverySources?.[entry.id];
         if (recoverySource) await assertRecordingRecoveryPublication(tx, recoverySource, entry.id);
         const rawPrevious: unknown = await recordingStore.get(entry.id);
+        if (desktop && rawPrevious !== undefined)
+          throw new Error('Desktop result identity is already in use.');
         const previous = parseRecordingEntry(rawPrevious);
         if (rawPrevious !== undefined && (!previous || previous.id !== entry.id))
           throw new MediaAssetDeletionBlockedError('source-unavailable');
@@ -214,23 +326,15 @@ export async function publishRecordingAssetJournal(
           }
         }
         const ref = refsById.get(entry.assetId)!;
-        await tx.objectStore(ASSET_REFS_STORE).put(ref);
-        await ownerStore.put({
-          assetId: entry.assetId,
-          ownerId: entry.id,
-          ownerKind: RECORDING_ASSET_OWNER_KIND,
-          role: RECORDING_ASSET_ROLE,
-        });
-        await recordingStore.put(entry);
-        if (recoverySource) await markRecordingRecoveryPublished(tx, recoverySource, entry.id);
-        const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
-        const media = buildRecordingMediaEntry(entry);
-        const currentMedia = parseMediaLibraryEntry(await mediaStore.get(media.id));
-        await mediaStore.put({
-          ...media,
-          ...(currentMedia?.lifecycle ? { lifecycle: currentMedia.lifecycle } : {}),
-        });
-        await captureMediaInTransaction(tx, media.id, { publicationId: journal.journalId });
+        if (desktop) await desktop.markPublished(tx, entry, ref);
+        await writeRecordingAsset(
+          tx,
+          entry,
+          ref,
+          publicationId,
+          desktop ? 'add' : 'put',
+          recoverySource
+        );
       }
       if (payload.completion && !replayOnly) {
         const outboxStore = tx.objectStore(STATE_MANAGER_STORE);

@@ -7,6 +7,7 @@ import {
   decodeEditorRasterPixels,
   encodeEditorRasterPixels,
   encodeRasterFragment,
+  applyFragmentCoverage,
   RasterImageResourceLimitError,
 } from './image-state';
 import {
@@ -16,6 +17,16 @@ import {
   paintRasterVisibility,
   type RasterPixelData,
 } from './pixels';
+
+it('combines full-grid selection and local layer alpha once and clears hidden RGB', () => {
+  const rgba = new Uint8ClampedArray([80, 90, 100, 128, 60, 70, 80, 255, 30, 40, 50, 100]);
+  const bounds = { x: 2, y: 1, width: 3, height: 1 };
+  const selection = new Uint8Array(10).fill(255);
+  selection[9] = 0;
+  expect(() => applyFragmentCoverage(rgba, 5, bounds, selection, new Uint8Array(2))).toThrow();
+  applyFragmentCoverage(rgba, 5, bounds, selection, new Uint8Array([128, 0, 255]));
+  expect([...rgba]).toEqual([80, 90, 100, 64, 0, 0, 0, 0, 0, 0, 0, 0]);
+});
 
 async function png(rgba: readonly number[], width = rgba.length / 4): Promise<string> {
   const blob = await encodePngRgba({

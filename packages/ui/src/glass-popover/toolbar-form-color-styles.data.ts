@@ -11,7 +11,7 @@ export const glassPopoverToolbarFormColorStyles = `
   min-width: 52px;
   padding: 6px 8px;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -36,7 +36,7 @@ export const glassPopoverToolbarFormColorStyles = `
 }
 
 .sniptale-glass-color-value { font-size: 12px; color: var(--sniptale-color-text-secondary); text-transform: uppercase; }
-.sniptale-glass-color-native { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.sniptale-glass-color-native { position: absolute; inset: 0; opacity: 0; cursor: var(--sniptale-action-cursor, pointer); }
 .sniptale-glass-color-palette { display: flex; flex-wrap: nowrap; gap: 6px; }
 
 .sniptale-glass-color-option {
@@ -48,7 +48,7 @@ export const glassPopoverToolbarFormColorStyles = `
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--sniptale-color-text-inverse) 16%, transparent),
     0 1px 2px color-mix(in srgb, var(--sniptale-color-shadow-strong) 20%, transparent);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-glass-color-option:hover { transform: translateY(-1px); }

@@ -1,23 +1,665 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  rm,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rmdir,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
+import { editorBuildId } from './editor-render.mjs';
+import { assertPaletteProjection, assertRecoveredPalette } from './editor-smoke-palette.mjs';
 
 // Run after build:editor. Use a disposable home so this proof cannot open a user profile.
 const cwd = await mkdtemp(join(tmpdir(), 'sniptale-editor-'));
+const clientDir = await mkdtemp(join(tmpdir(), 'sniptale-mcp-client-'));
 const env = {
   ...process.env,
   HOME: join(cwd, 'home'.repeat(22)),
   CODEX_HOME: join(cwd, 'codex'),
+  XDG_CONFIG_HOME: join(cwd, 'config'),
+  SNIPTALE_EDITOR_ENTRY: '',
   PLAYWRIGHT_BROWSERS_PATH: resolve(process.env.PLAYWRIGHT_BROWSERS_PATH ?? '.playwright-browsers'),
 };
 const video = join(cwd, 'sample.webm');
 const bin = join(cwd, 'node_modules/.bin/sniptale-editor');
-const run = (file, args) => execFileSync(file, args, { cwd, encoding: 'utf8' });
+const run = (file, args, input) =>
+  execFileSync(file, args, input ? { cwd, input } : { cwd, encoding: 'utf8' });
+const options = { cwd, env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 8 * 1024 * 1024 };
+const offline = (...args) => execFileSync(bin, args, options);
+
+async function verifyPaletteRecovery(page, observer) {
+  const iframe = 'iframe[data-editor-settings]';
+  const trigger = '[data-ui="gallery.videoReview.editorSettings"]';
+  const light = '[data-ui="settings.palette.open"][data-mode="light"]';
+  const family = (name) => '[data-ui="settings.palette.family"][data-family="' + name + '"]';
+  const apply = '[data-ui="settings.palette.apply"]';
+  const editor = page.frameLocator(iframe);
+  const review = editor.locator('[data-ui="settings.palette.review"]');
+  const observeAccent = (expected) =>
+    observer.waitForFunction(
+      (accent) =>
+        globalThis.document.documentElement.style.getPropertyValue(
+          '--sniptale-palette-light-accent'
+        ) === accent,
+      expected
+    );
+  const reload = () =>
+    page.waitForEvent(
+      'framenavigated',
+      (frame) =>
+        frame.parentFrame() === page.mainFrame() &&
+        frame.url().includes('/apps/extension/src/settings/index.html')
+    );
+  await page.locator(trigger).click();
+  // Save the legacy edit while selected, then make it inactive with a separate selection.
+  const seeded = await editor.locator(light).evaluate(async () => {
+    const connection = globalThis.sniptaleConnectedGallery;
+    const { version } = await connection.configure({ action: 'palette-prepare', schemaVersion: 2 });
+    const first = await connection.configure({
+      action: 'palette-change',
+      schemaVersion: 2,
+      expected: version,
+      change: {
+        action: 'apply',
+        mode: 'light',
+        family: 'nature',
+        overrides: { accent: '#17654C', legacy: true },
+      },
+    });
+    if (first.status !== 'ready') return first.status;
+    const result = await connection.configure({
+      action: 'palette-change',
+      schemaVersion: 2,
+      expected: first.version,
+      change: { action: 'apply', mode: 'light', family: 'sniptale', overrides: {} },
+    });
+    return result.status;
+  });
+  assert.equal(seeded, 'ready');
+  const attempts = () => page.evaluate(() => globalThis.paletteAttempts - 2);
+  assert.equal(await attempts(), 0);
+  await editor.locator(light).click();
+  assert.equal(
+    await page.evaluate(async () => {
+      const connection = globalThis.sniptaleConnectedGallery;
+      const foreign = globalThis.document.createElement('iframe');
+      foreign.hidden = true;
+      globalThis.document.body.append(foreign);
+      try {
+        if (connection.paletteDraft) return false;
+        await connection.enterSettings(foreign.contentWindow, globalThis.crypto.randomUUID());
+        return false;
+      } catch (error) {
+        return error.message === 'denied';
+      } finally {
+        foreign.remove();
+      }
+    }),
+    true
+  );
+  await editor.locator(family('nature')).click();
+  const field = editor.locator('[data-ui="settings.palette.field"][data-field="accent"]');
+  await field.locator('[data-ui="shared.ui.color-selector.value-trigger"]').click();
+  const input = field.locator('input');
+  await input.fill('#12');
+  const denied = reload();
+  assert.equal(
+    await page.evaluate(async () => {
+      const connection = globalThis.sniptaleConnectedGallery;
+      const frame = globalThis.document.querySelector('iframe[data-editor-settings]').contentWindow;
+      await connection.read({ kind: 'settings-close' });
+      try {
+        await frame.sniptaleConnectedGallery.configure({
+          action: 'palette-read',
+          schemaVersion: 2,
+        });
+        return false;
+      } catch (error) {
+        return error.message === 'denied';
+      }
+    }),
+    true
+  );
+  await denied;
+  await review.click();
+  const recoveredInput = await input.inputValue();
+  const panel = await editor
+    .locator('[data-ui="settings.palette.preview"]')
+    .evaluate((root) => root.style.getPropertyValue('--sniptale-palette-light-panel'));
+  await input.press('Escape');
+  assertRecoveredPalette({
+    input: recoveredInput,
+    panel,
+    selected: await editor.locator(family('nature')).getAttribute('aria-checked'),
+    attempts: await attempts(),
+  });
+
+  // Cut the request before dispatch. The new document must wait for another explicit Apply.
+  await page.evaluate(() => {
+    globalThis.dropPalette = 'before';
+  });
+  const first = reload();
+  await editor.locator(apply).click();
+  await first;
+  await review.click();
+  assert.equal(await attempts(), 1);
+  assert.equal(await editor.locator(family('nature')).getAttribute('aria-checked'), 'true');
+
+  // Hold a real reconnect read across the next accepted update in the other window.
+  await observer.evaluate(() => {
+    globalThis.holdAppearance = true;
+    globalThis.viewerSocket.close();
+  });
+  await observer.waitForFunction(() => !!globalThis.releaseAppearance);
+  await page.evaluate(() => {
+    globalThis.dropPalette = 'after';
+  });
+  const second = reload();
+  await editor.locator(apply).click();
+  await second;
+  await editor.locator('[data-ui="settings.palette.saved"]').waitFor();
+  assert.equal(await attempts(), 2);
+  await observeAccent('#17654C');
+  const projection = await observer.evaluate(async () => {
+    globalThis.releaseAppearance();
+    const connection = globalThis.sniptaleConnectedGallery;
+    const appearance = await connection.configure({ action: 'appearance' });
+    return appearance['sniptale-interface-palettes'];
+  });
+  assertPaletteProjection(projection);
+
+  // A concurrent save must leave this window's newer draft for explicit review.
+  await editor.locator(light).click();
+  await editor.locator(family('warm')).click();
+  const other = observer.frameLocator(iframe);
+  await observer.locator(trigger).click();
+  await other.locator(light).click();
+  assert.equal(await other.locator(family('nature')).getAttribute('aria-checked'), 'true');
+  await other.locator(family('neutral')).click();
+  await other.locator(apply).click();
+  await other.locator('[data-ui="settings.palette.saved"]').waitFor();
+  const third = reload();
+  await page.evaluate(() => globalThis.viewerSocket.close());
+  await third;
+  await editor.locator('[data-ui="settings.palette.conflict"]').waitFor();
+  await review.click();
+  assert.equal(await editor.locator(family('warm')).getAttribute('aria-checked'), 'true');
+  assert.equal(await attempts(), 2);
+
+  // A refused re-entry drops the draft. A later manual opening shows the last accepted family.
+  await page.evaluate(() => {
+    const connection = globalThis.sniptaleConnectedGallery;
+    const enter = connection.enterSettings;
+    connection.enterSettings = async (frame) => {
+      connection.enterSettings = enter;
+      try {
+        return await enter(frame, globalThis.crypto.randomUUID());
+      } catch (error) {
+        globalThis.recoveryDenied = true;
+        throw error;
+      }
+    };
+    globalThis.viewerSocket.close();
+  });
+  await page.waitForFunction(() => !!globalThis.recoveryDenied);
+  await page.locator('dialog:has(iframe[data-editor-settings]) > div > header button').click();
+  await page.locator(iframe).waitFor({ state: 'detached' });
+  await page.locator(trigger).click();
+  await editor.locator(light).click();
+  assert.equal(await editor.locator(family('neutral')).getAttribute('aria-checked'), 'true');
+  assert.equal(await attempts(), 2);
+
+  // The host refuses the same legacy warning that Settings can accept explicitly.
+  const read = () =>
+    editor
+      .locator(light)
+      .evaluate(() =>
+        globalThis.sniptaleConnectedGallery.configure({ action: 'palette-read', schemaVersion: 2 })
+      );
+  const before = await read();
+  assert.equal(before.status, 'ready');
+  const refused = await editor.locator(light).evaluate(
+    (_, expected) =>
+      globalThis.sniptaleConnectedGallery.configure({
+        action: 'palette-change',
+        schemaVersion: 2,
+        expected,
+        change: {
+          action: 'apply',
+          mode: 'light',
+          family: 'nature',
+          overrides: { accent: '#2A765A', legacy: true },
+        },
+      }),
+    before.version
+  );
+  assert.deepEqual(refused, { status: 'invalid' });
+  assert.deepEqual(await read(), before);
+  await editor.locator(family('nature')).click();
+  await field.locator('[data-ui="shared.ui.color-selector.value-trigger"]').click();
+  await input.fill('#2A765A');
+  await input.press('Enter');
+  await editor.locator('[data-ui="settings.palette.contrast"]').waitFor();
+  assert.equal(await attempts(), 3);
+  await editor.locator(apply).click();
+  const undo = editor.locator('[data-ui="settings.palette.undo"]');
+  await undo.waitFor();
+  const saved = await read();
+  const versionAt = (delta) => ({ ...before.version, revision: before.version.revision + delta });
+  assert.equal(saved.status, 'ready');
+  assert.deepEqual(saved.version, versionAt(1));
+  assertPaletteProjection(saved.palettes, '#2A765A');
+  await observeAccent('#2A765A');
+
+  // Restore a warning only after a fresh decision in the same Settings frame.
+  await editor.locator(light).click();
+  await editor.locator(family('neutral')).click();
+  await editor.locator(apply).click();
+  await editor.locator('[data-ui="settings.palette.saved"]').waitFor();
+  await editor.locator(light + '[data-family="neutral"]').waitFor();
+  await observeAccent('#30343B');
+  const switched = await read();
+  assert.deepEqual(switched, {
+    ...saved,
+    version: versionAt(2),
+    palettes: { ...saved.palettes, light: { ...saved.palettes.light, selected: 'neutral' } },
+  });
+  await undo.click();
+  const confirm = editor.locator('[data-ui="settings.palette.confirm-undo"]');
+  await confirm.waitFor();
+  assert.deepEqual(await read(), switched);
+  assert.equal(await attempts(), 5);
+  await confirm.click();
+  await editor.locator(light + '[data-family="nature"]').waitFor();
+  assert.deepEqual(await read(), { ...saved, version: versionAt(3) });
+  assert.equal(await attempts(), 6);
+  await observeAccent('#2A765A');
+  const restored = await observer.evaluate(async () => {
+    const appearance = await globalThis.sniptaleConnectedGallery.configure({
+      action: 'appearance',
+    });
+    return appearance['sniptale-interface-palettes'];
+  });
+  assertPaletteProjection(restored, '#2A765A');
+}
+
+async function verifySkillUpdates(editorPackage, catalog) {
+  const version = JSON.parse(offline('version'));
+  assert.match(version.buildId, /^[a-f0-9]{64}$/);
+  assert.deepEqual(version, {
+    version: editorPackage.version,
+    protocol: catalog.version,
+    buildId: editorPackage.sniptaleBuildId,
+  });
+  const status = (agent) => JSON.parse(offline('skill', 'status', '--agent', agent));
+  assert.throws(() => status('unknown'), /invalid-agent/);
+  assert.equal(status('codex').state, 'missing');
+  const skill = join(env.CODEX_HOME, 'skills', 'sniptale-editor');
+  const install = () => offline('skill', 'install').trim();
+  const update = () => JSON.parse(offline('skill', 'update'));
+  assert.throws(update, /skill-missing/);
+  await assert.rejects(readdir(env.CODEX_HOME), { code: 'ENOENT' });
+  assert.equal(install(), skill);
+  assert.deepEqual(status('codex'), {
+    ...version,
+    agent: 'codex',
+    state: 'current',
+    installedBuildId: version.buildId,
+  });
+  assert.deepEqual(update(), { destination: skill, backup: null });
+  for (const [file, command] of [
+    ['SKILL.md', ['guide']],
+    ['references/editing-style.md', ['guide', 'style']],
+  ]) {
+    const installed = await readFile(join(skill, file), 'utf8');
+    assert.equal(installed.trimEnd(), offline(...command).trimEnd());
+  }
+  const helper = join(skill, 'scripts', 'editor.mjs');
+  assert.deepEqual(
+    JSON.parse(execFileSync(process.execPath, [helper, 'tools'], options)).result,
+    catalog.tools.map((tool) => tool.name)
+  );
+  const videoExport = catalog.tools.find((tool) => tool.name === 'export.start');
+  assert.ok(videoExport.inputSchema.properties.render.properties.codec.enum.includes('av1'));
+  assert.deepEqual(
+    JSON.parse(execFileSync(process.execPath, [helper, 'tools', 'export.start'], options)).result,
+    videoExport
+  );
+  for (const file of ['SKILL.md', 'scripts/entry.json', 'references/editing-style.md']) {
+    const path = join(skill, file);
+    const original = await readFile(path);
+    await writeFile(path, 'user content');
+    assert.throws(install, /already exists/);
+    assert.equal(status('codex').state, 'modified');
+    assert.throws(update, /skill-modified/);
+    assert.equal(await readFile(path, 'utf8'), 'user content');
+    await writeFile(path, original);
+  }
+  const extra = join(skill, 'scripts', 'custom');
+  await symlink(join(skill, 'SKILL.md'), extra);
+  assert.throws(update, /skill-modified/);
+  await rm(extra);
+  await writeFile(extra, 'private notes');
+  assert.throws(update, /skill-modified/);
+  assert.equal(await readFile(extra, 'utf8'), 'private notes');
+  await rm(extra);
+
+  const home = join(env.XDG_CONFIG_HOME, 'opencode');
+  const destination = join(home, 'skills', 'sniptale-editor');
+  const agent = ['--agent', 'opencode'];
+  const upgrade = () => JSON.parse(offline('skill', 'update', ...agent));
+  await mkdir(destination, { recursive: true });
+  await writeFile(join(destination, 'SKILL.md'), 'legacy');
+  assert.equal(status('opencode').state, 'unmanaged');
+  assert.throws(upgrade, /skill-unmanaged/);
+  assert.equal(await readFile(join(destination, 'SKILL.md'), 'utf8'), 'legacy');
+  await rename(destination, join(cwd, 'legacy'));
+  await symlink(skill, destination);
+  assert.throws(upgrade, /skill-unmanaged/);
+  await rm(destination);
+
+  // Model an earlier build with the same npm version and a different helper entry.
+  const installed = join(cwd, 'node_modules/@sniptale/editor');
+  const previous = join(cwd, 'previous');
+  await mkdir(previous);
+  for (const name of ['editor.mjs', 'skills'])
+    await cp(join(installed, name), join(previous, name), { recursive: true });
+  const priorId = '0'.repeat(64);
+  await writeFile(
+    join(previous, 'package.json'),
+    JSON.stringify({ ...editorPackage, sniptaleBuildId: priorId })
+  );
+  await writeFile(join(previous, 'skills/sniptale-editor/SKILL.md'), 'prior instructions');
+  const priorEntry = join(previous, 'editor.mjs');
+  const priorInstall = [priorEntry, 'skill', 'install', ...agent];
+  assert.equal(execFileSync(process.execPath, priorInstall, options).trim(), destination);
+  assert.equal(status('opencode').state, 'outdated');
+  assert.equal(status('opencode').installedBuildId, priorId);
+  const lock = join(home, '.sniptale-editor-update');
+  await mkdir(lock);
+  assert.throws(upgrade, /skill-busy/);
+  await rmdir(lock);
+
+  // Force a user write at the handoff. The updater must restore the changed directory.
+  const intercept = join(cwd, 'edit-during-update.mjs');
+  await writeFile(
+    intercept,
+    `
+    import fs from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { join } from 'node:path';
+    const move = fs.rename;
+    fs.rename = async (from, to) => {
+      if (from === process.env.SKILL_UNDER_TEST)
+        await fs.writeFile(join(from, 'SKILL.md'), 'concurrent edit');
+      return move(from, to);
+    };
+    syncBuiltinESMExports();
+  `
+  );
+  const interrupted = ['--import', intercept, bin, 'skill', 'update', ...agent];
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, interrupted, {
+        ...options,
+        env: { ...env, SKILL_UNDER_TEST: destination },
+      }),
+    /skill-modified/
+  );
+  assert.equal(await readFile(join(destination, 'SKILL.md'), 'utf8'), 'concurrent edit');
+  await writeFile(join(destination, 'SKILL.md'), 'prior instructions');
+  const result = upgrade();
+  assert.equal(result.destination, destination);
+  assert.equal(await readFile(join(result.backup, 'SKILL.md'), 'utf8'), 'prior instructions');
+  assert.deepEqual(
+    await readFile(join(destination, 'SKILL.md')),
+    await readFile(join(skill, 'SKILL.md'))
+  );
+  const entry = async (dir) => JSON.parse(await readFile(join(dir, 'scripts/entry.json'), 'utf8'));
+  assert.equal(await entry(result.backup), priorEntry);
+  assert.equal(await entry(destination), join(installed, 'editor.mjs'));
+  assert.deepEqual(await readdir(join(home, 'skills')), ['sniptale-editor']);
+  assert.equal(status('opencode').state, 'current');
+  assert.equal(status('codex').state, 'current');
+  assert.equal(upgrade().backup, null);
+  return skill;
+}
+
+async function verifyPrivacy(cli, client, call, skill) {
+  const guide = cli('tools', 'privacy');
+  assert.deepEqual(JSON.parse((await call('editor.guide', { action: 'privacy' })).guide), guide);
+  assert.match(await readFile(join(skill, 'SKILL.md'), 'utf8'), /tools privacy/);
+  const fields = cli('fields', 'annotationEffects.shapeClips.privacy')[0].fields;
+  assert.ok(fields.mode && fields.blurRadius);
+  const { operations } = guide.example;
+  const write = (version) => ({ version, requestId: crypto.randomUUID() });
+  const plan = (version) => ({ ...guide.example, version });
+  const preview = (version) => JSON.parse(offline('check', JSON.stringify(plan(version))));
+  const inspect = () => cli('inspect', '--at', '2');
+  const lock = (version, value) =>
+    call('tracks.switch', { ...write(version), locked: { annotationEffects: value } });
+  const refused = async (name, args, expected) => {
+    const reply = await client.callTool({ name, arguments: args });
+    assert.equal(reply.isError, true);
+    assert.match(reply.content[0].text, expected);
+  };
+  const initial = await call('project.inspect');
+  const locked = await lock(initial.version, true);
+  assert.throws(() => preview(locked.version), /track-locked:annotation-effects/);
+  await refused(
+    'edit.batch',
+    { ...write(locked.version), operations },
+    /track-locked:annotation-effects/
+  );
+  const { version } = await lock(locked.version, false);
+  assert.equal(preview(version).issues, undefined);
+  const invalid = [{ ...operations[0], privacy: { mode: 'blur', blurRadius: 41 } }];
+  assert.throws(
+    () => offline('check', JSON.stringify({ ...plan(version), operations: invalid })),
+    /invalid-request/
+  );
+  await refused(
+    'edit.batch',
+    { ...write(version), dryRun: true, operations: invalid },
+    /invalid-request/
+  );
+  assert.equal(cli('inspect').version, version);
+  const created = cli(
+    'call',
+    JSON.stringify({ type: 'edit.batch', ...write(version), operations })
+  );
+  const id = created.results[0].objectId;
+  const read = () => call('tracks.read', { catalog: { kind: 'objects', id } });
+  const cover = { mode: 'cover', blurRadius: 12 };
+  const blur = { mode: 'blur', blurRadius: 18 };
+  const original = (await read()).value.value;
+  assert.deepEqual(original.privacy, cover);
+  assert.equal(original.fill, '#17191fff');
+  const layer = inspect().scene.layers.find((item) => item.id === original.id);
+  assert.equal(layer.space, 'content');
+  assert.deepEqual(layer.privacy, cover);
+  const frame = { version: created.version, times: [2] };
+  const source = { ...frame, timeDomain: 'source' };
+  await refused('frames.render', source, /protected-source/);
+  assert.throws(
+    () => offline('call', JSON.stringify({ type: 'frames.render', ...source })),
+    /protected-source/
+  );
+  const result = await client.callTool({ name: 'frames.render', arguments: frame });
+  const image = result.content.find((item) => item.type === 'image');
+  assert.ok(image, result.content[0].text);
+  const { x, y, width, height } = layer.viewportBox;
+  // A lossless PNG must contain the selected opaque color at the center of the cover.
+  const pixel = run(
+    'ffmpeg',
+    [
+      '-loglevel',
+      'error',
+      '-i',
+      'pipe:0',
+      '-vf',
+      'format=rgb24,crop=1:1:iw*' + (x + width / 2) + ':ih*' + (y + height / 2),
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ],
+    Buffer.from(image.data, 'base64')
+  );
+  assert.deepEqual([...pixel], [23, 25, 31]);
+  const update = [{ ...guide.update, id }];
+  await refused('edit.batch', { ...write(version), operations: update, dryRun: true }, /stale/);
+  const changed = await call('edit.batch', { ...write(created.version), operations: update });
+  assert.deepEqual(cli('tracks', 'objects', id).value.value, { ...original, privacy: blur });
+  assert.deepEqual(inspect().scene.layers[0].privacy, blur);
+  const undone = await call('history.undo', write(changed.version));
+  assert.deepEqual((await read()).value.value.privacy, cover);
+  const redone = await call('history.redo', write(undone.version));
+  const saved = await call('project.save', write(redone.version));
+  assert.equal(saved.dirty, false);
+  return id;
+}
+
+async function collectInstalledPackages(dir, found = [], optional = false) {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if (optional && error?.code === 'ENOENT') return found;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const full = join(dir, entry.name);
+    if (entry.name.startsWith('@')) {
+      await collectInstalledPackages(full, found);
+      continue;
+    }
+    const { name, version } = JSON.parse(await readFile(join(full, 'package.json'), 'utf8'));
+    found.push({ name, version });
+    await collectInstalledPackages(join(full, 'node_modules'), found, true);
+  }
+  return found;
+}
+
+async function installEditorAndClient(rootPackage, editorPackage) {
+  const mcpServerVersion =
+    rootPackage.dependencies?.['@modelcontextprotocol/server'] ??
+    rootPackage.devDependencies?.['@modelcontextprotocol/server'];
+  assert.match(mcpServerVersion ?? '', /^\d+\.\d+\.\d+$/);
+  assert.equal(editorPackage.dependencies['@modelcontextprotocol/server'], mcpServerVersion);
+  assert.equal(editorPackage.dependencies['@modelcontextprotocol/sdk'], undefined);
+  assert.equal(editorPackage.dependencies['@modelcontextprotocol/client'], undefined);
+
+  const npmHome = join(cwd, 'npm-home');
+  const npmCache = process.env.npm_config_cache
+    ? resolve(process.env.npm_config_cache)
+    : join(cwd, 'npm-cache');
+  await mkdir(npmHome, { recursive: true });
+  await mkdir(npmCache, { recursive: true });
+  const npmEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'npm_config_prefix')
+    ),
+    HOME: npmHome,
+    npm_config_cache: npmCache,
+    npm_config_registry: 'https://registry.npmjs.org',
+  };
+  const npmInstallFlags = [
+    'install',
+    '--ignore-scripts',
+    '--min-release-age=7',
+    '--no-audit',
+    '--no-fund',
+    '--registry=https://registry.npmjs.org',
+  ];
+  await writeFile(join(cwd, 'package.json'), '{"private":true}\n');
+  const tarball = execFileSync('npm', ['pack', resolve('.tmp/editor-package'), '--silent'], {
+    cwd,
+    env: npmEnv,
+    encoding: 'utf8',
+  }).trim();
+  execFileSync('npm', [...npmInstallFlags, '--prefix', cwd, join(cwd, tarball)], {
+    cwd,
+    env: npmEnv,
+    encoding: 'utf8',
+  });
+  const installedRoot = join(cwd, 'node_modules/@sniptale/editor');
+  const installedPackage = JSON.parse(await readFile(join(installedRoot, 'package.json'), 'utf8'));
+  assert.deepEqual(installedPackage, editorPackage);
+  const { sniptaleBuildId, ...metadata } = installedPackage;
+  assert.equal(await editorBuildId(installedRoot, metadata), sniptaleBuildId);
+
+  const installedTree = await collectInstalledPackages(join(cwd, 'node_modules'));
+  for (const pkg of installedTree) {
+    assert.notEqual(pkg.name, '@modelcontextprotocol/sdk');
+    assert.notEqual(pkg.name, '@modelcontextprotocol/client');
+    assert.match(pkg.version, /^\d+\.\d+\.\d+$/, `${pkg.name}@${pkg.version}`);
+  }
+  assert.ok(
+    installedTree.some(
+      (pkg) => pkg.name === '@modelcontextprotocol/server' && pkg.version === mcpServerVersion
+    )
+  );
+  assert.ok(
+    installedTree.some(
+      (pkg) => pkg.name === '@modelcontextprotocol/core' && pkg.version === mcpServerVersion
+    )
+  );
+  assert.ok(
+    installedTree.some(
+      (pkg) => pkg.name === '@opentelemetry/api' && /^1\.9\.\d+$/.test(pkg.version)
+    )
+  );
+  assert.ok(installedTree.some((pkg) => pkg.name === 'zod' && /^4\.\d+\.\d+$/.test(pkg.version)));
+
+  const clientSpec = `@modelcontextprotocol/client@${mcpServerVersion}`;
+  await writeFile(join(clientDir, 'package.json'), '{"private":true}\n');
+  execFileSync('npm', [...npmInstallFlags, '--prefix', clientDir, clientSpec], {
+    cwd: clientDir,
+    env: npmEnv,
+    encoding: 'utf8',
+  });
+  const clientTree = await collectInstalledPackages(join(clientDir, 'node_modules'));
+  assert.ok(
+    clientTree.some(
+      (pkg) => pkg.name === '@modelcontextprotocol/client' && pkg.version === mcpServerVersion
+    )
+  );
+  assert.ok(
+    clientTree.some(
+      (pkg) => pkg.name === '@modelcontextprotocol/core' && pkg.version === mcpServerVersion
+    )
+  );
+  for (const pkg of clientTree) {
+    assert.notEqual(pkg.name, '@modelcontextprotocol/sdk');
+    assert.notEqual(pkg.name, '@modelcontextprotocol/server');
+    assert.match(pkg.version, /^\d+\.\d+\.\d+$/, `${pkg.name}@${pkg.version}`);
+  }
+  const clientRoot = await realpath(clientDir);
+  const clientRequire = createRequire(join(clientDir, 'package.json'));
+  const loadClient = async (specifier) => {
+    const resolved = await realpath(clientRequire.resolve(specifier));
+    const rel = relative(clientRoot, resolved);
+    assert.ok(rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel), resolved);
+    return clientRequire(specifier);
+  };
+  const { Client } = await loadClient('@modelcontextprotocol/client');
+  const { StdioClientTransport } = await loadClient('@modelcontextprotocol/client/stdio');
+  return { Client, StdioClientTransport };
+}
+
 let service;
 let client;
 try {
@@ -38,16 +680,8 @@ try {
   const editorPackage = JSON.parse(
     await readFile(resolve('.tmp/editor-package/package.json'), 'utf8')
   );
-  assert.equal(
-    editorPackage.dependencies['@modelcontextprotocol/sdk'],
-    rootPackage.dependencies?.['@modelcontextprotocol/sdk'] ??
-      rootPackage.devDependencies?.['@modelcontextprotocol/sdk']
-  );
-  const name = run('npm', ['pack', resolve('.tmp/editor-package'), '--silent']).trim();
-  run('npm', ['install', '--no-audit', '--no-fund', join(cwd, name)]);
+  const { Client, StdioClientTransport } = await installEditorAndClient(rootPackage, editorPackage);
   const require = createRequire(join(cwd, 'package.json'));
-  const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
-  const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
   const background = (...args) =>
     JSON.parse(
       execFileSync(bin, [...args, '--profile', 'background'], {
@@ -70,6 +704,10 @@ try {
   assert.ok(Number.isSafeInteger(started.pid) && started.pid > 1);
   try {
     assert.equal(background('doctor').server, true);
+    const doctor = background('doctor');
+    assert.equal(doctor.buildId, editorPackage.sniptaleBuildId);
+    assert.equal(doctor.packageVersion, editorPackage.version);
+    assert.equal(doctor.editorApiVersion, JSON.parse(offline('version')).protocol);
     assert.throws(launch, /profile-in-use/);
     assert.equal(background('doctor').server, true);
   } finally {
@@ -77,24 +715,23 @@ try {
     assert.ok(command.trim().endsWith([bin, ...launchArgs, '--profile', 'background'].join(' ')));
     process.kill(started.pid);
   }
-  const skill = join(env.CODEX_HOME, 'skills', 'sniptale-editor');
-  const install = () =>
-    execFileSync(bin, ['skill', 'install'], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
-  assert.equal(install(), skill);
-  const helper = join(skill, 'scripts', 'editor.mjs');
-  const catalog = JSON.parse(run(bin, ['tools'])).tools;
-  assert.deepEqual(
-    JSON.parse(run(process.execPath, [helper, 'tools'])).result,
-    catalog.map((tool) => tool.name)
-  );
-  const offline = (...args) =>
-    execFileSync(bin, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+  const bundled = JSON.parse(offline('tools'));
+  const skill = await verifySkillUpdates(editorPackage, bundled);
+  const catalog = bundled.tools;
   assert.throws(() => offline('serve', '--managed', '--port', '51847'), /omit --port/);
   for (const mode of ['--managed', '--browser-storage'])
     assert.throws(() => offline('serve', '--editor-only', mode), /invalid-input/);
   assert.throws(() => offline('doctor', '--editor-only'), /invalid-input/);
+  assert.throws(() => offline('frames', '--source-id', 'clip'), /invalid-input/);
+  assert.throws(
+    () => offline('preview', 'video', '--source', '--source-id', 'clip'),
+    /invalid-input/
+  );
   assert.throws(() => offline('fields', 'zoom.unknown'), /available: .*regions/);
-  assert.throws(() => offline('fields', 'clips'), /unknown-field:clips available: .*sequence/);
+  const clipFields = JSON.parse(offline('fields', 'clips'))[0].fields;
+  for (const field of ['id', 'sourceId', 'trackId', 'edits']) assert.ok(clipFields[field], field);
+  const switches = catalog.find((tool) => tool.name === 'tracks.switch');
+  assert.ok(switches.inputSchema.properties.outputVisible);
   assert.deepEqual(
     JSON.parse(offline('fields', 'focus')),
     JSON.parse(offline('fields', 'zoom.regions'))
@@ -114,9 +751,6 @@ try {
   const instructions = await readFile(join(skill, 'SKILL.md'), 'utf8');
   for (const tool of catalog) assert.ok(instructions.includes(tool.name));
   assert.match(await readFile(join(skill, 'agents', 'openai.yaml'), 'utf8'), /sniptale-editor/);
-  await writeFile(join(skill, 'SKILL.md'), 'user content');
-  assert.throws(install, /already exists/);
-  assert.equal(await readFile(join(skill, 'SKILL.md'), 'utf8'), 'user content');
 
   async function stop() {
     await client?.close();
@@ -150,6 +784,7 @@ try {
         env,
       })
     );
+    assert.equal(client.getServerVersion().version, editorPackage.version);
   }
   const take = join(cwd, 'take.wav');
   run('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '0.1', take]);
@@ -158,7 +793,7 @@ try {
   // Keep the normal editor port available to a running user session. Restarts reuse this origin.
   await start(video, '--port', String(54000 + (process.pid % 6000)));
   const tools = await client.listTools();
-  const expected = JSON.parse(run(bin, ['tools'])).tools;
+  const expected = structuredClone(catalog);
   const frame = expected.find((t) => t.name === 'frames.render').outputSchema.properties.frames
     .items;
   assert.ok(frame.properties.png);
@@ -178,6 +813,28 @@ try {
   assert.ok(
     catalogIndex.find((item) => item.name === 'edit.batch').actions.includes('track.patch')
   );
+  for (const action of ['audio.import', 'project.copy', 'montage.source', 'export.start']) {
+    assert.deepEqual(
+      JSON.parse((await call('editor.guide', { action })).guide),
+      tools.tools.find((tool) => tool.name === action)
+    );
+  }
+  const render = JSON.parse(offline('tools', 'render'));
+  const renderGuide = JSON.stringify({ type: 'editor.guide', action: 'render' });
+  const cliGuide = JSON.parse(offline('call', renderGuide));
+  assert.deepEqual(JSON.parse(cliGuide.guide), render);
+  assert.deepEqual(JSON.parse((await call('editor.guide', { action: 'render' })).guide), render);
+  assert.equal(render.tool, 'export.start');
+  assert.equal(render.example.container, 'webm');
+  assert.equal(render.example.render.codec, 'av1');
+  const quick = JSON.parse((await call('editor.guide', { action: 'quick' })).guide);
+  assert.deepEqual(quick, JSON.parse(offline('tools', 'quick')));
+  assert.equal(quick.example.dryRun, true);
+  assert.equal(quick.example.timeline[0].kind, 'cut');
+  assert.deepEqual(
+    quick.example.operations.map(({ type }) => type),
+    ['title.create', 'focus.create']
+  );
   const detail = JSON.parse(run(bin, ['tools', 'timeline.edit', 'animation']));
   assert.equal(detail.dryRun, false);
   assert.deepEqual(
@@ -187,6 +844,24 @@ try {
     ),
     detail
   );
+  for (const action of [
+    'split',
+    'structure',
+    'insert',
+    'clip-framing',
+    'framing-default',
+    'canvas-layout',
+  ]) {
+    const route = JSON.parse(offline('tools', 'montage.edit', action));
+    assert.equal(route.action, action);
+    assert.deepEqual(
+      JSON.parse((await call('editor.guide', { action: 'montage.edit ' + action })).guide),
+      route
+    );
+    assert.equal(route.dryRun, true);
+    const uri = 'sniptale://tools/montage.edit/' + action;
+    assert.deepEqual(JSON.parse((await client.readResource({ uri })).contents[0].text), route);
+  }
   const initial = await call('project.inspect');
   const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
   assert.equal(cli('inspect').version, initial.version);
@@ -225,7 +900,11 @@ try {
     JSON.parse((await call('editor.guide', { action: 'key' })).guide)
   );
   const speeds = cli('tools', 'speed');
-  assert.equal(speeds.length, 2);
+  assert.deepEqual(speeds.map((item) => item.tool).sort(), [
+    'edit.batch',
+    'montage.edit',
+    'timeline.edit',
+  ]);
   const tracksModel = JSON.parse(
     await readFile(join(cwd, 'node_modules/@sniptale/editor/tracks.json'), 'utf8')
   );
@@ -235,10 +914,31 @@ try {
       speedRates.length > 0 &&
       speedRates.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
   );
-  for (const item of speeds) assert.deepEqual(item.schema.properties.rate.enum, speedRates);
+  for (const item of speeds) {
+    const rate = item.schema.properties.rate;
+    if (item.tool === 'montage.edit') {
+      assert.equal(rate.enum, undefined);
+      assert.equal(rate.minimum, Math.min(...speedRates));
+      assert.equal(rate.maximum, Math.max(...speedRates));
+    } else {
+      assert.equal(rate.enum, undefined);
+      assert.deepEqual(rate.examples, speedRates);
+      const presets = item.schema.allOf.find((rule) => rule.if?.not?.required?.includes('ramp'));
+      assert.deepEqual(presets.then.properties.rate.enum, speedRates);
+    }
+    assert.deepEqual(
+      item.schema.properties.ramp.oneOf.map((branch) => branch.properties.mode.const),
+      ['speed', 'duration']
+    );
+  }
+  const rampGuide = cli('tools', 'ramp');
+  assert.deepEqual(JSON.parse((await call('editor.guide', { action: 'ramp' })).guide), rampGuide);
   const editRate = cli('fields', 'edits.rate')[0];
   assert.equal(editRate.type, 'number');
   assert.equal(editRate.values, undefined);
+  const placement = cli('fields', 'sequence.tracks.clips.framing')[0];
+  for (const key of ['fit', 'crop', 'basis', 'scale', 'anchor', 'offsetX', 'offsetY'])
+    assert.ok(placement.fields[key], key);
   const clipRate = cli('fields', 'sequence.tracks.clips.rate')[0];
   assert.equal(clipRate.type, 'number');
   assert.equal(clipRate.values, undefined);
@@ -438,6 +1138,7 @@ try {
   await start(video);
   const second = await call('project.inspect');
   assert.notEqual(second.projectId, initial.projectId);
+  const privacyId = await verifyPrivacy(cli, client, call, skill);
   const navigate = async (projectId) => {
     const { version } = await call('project.list');
     return call(projectId ? 'project.open' : 'project.close', {
@@ -464,6 +1165,10 @@ try {
   assert.equal(library.projects.length, 2);
   await navigate(second.projectId);
   assert.equal((await call('project.inspect')).text.length, 0);
+  assert.deepEqual(cli('tracks', 'objects', privacyId).value.value.privacy, {
+    mode: 'blur',
+    blurRadius: 18,
+  });
   await navigate(initial.projectId);
   assert.equal((await call('project.inspect')).titles[0].color, '#abcdef');
   const voice = await call('voice.attach', {
@@ -535,6 +1240,24 @@ try {
           if (typeof raw === 'string' && raw.includes('qa-private-marker')) {
             globalThis.privateAttempts = (globalThis.privateAttempts ?? 0) + 1;
             return;
+          }
+          const packet = JSON.parse(raw);
+          if (packet.change?.input?.action === 'palette-change') {
+            globalThis.paletteAttempts = (globalThis.paletteAttempts ?? 0) + 1;
+            const drop = globalThis.dropPalette;
+            globalThis.dropPalette = undefined;
+            if (drop === 'before') {
+              this.close();
+              return;
+            }
+            if (drop === 'after') {
+              const { requestId } = packet;
+              const receive = this.onmessage;
+              this.onmessage = (event) => {
+                if (JSON.parse(event.data).reply?.requestId === requestId) this.close();
+                else receive.call(this, event);
+              };
+            }
           }
           super.send(raw);
         }
@@ -625,8 +1348,25 @@ try {
     await a.keyboard.up('Backspace');
     await a.reload();
     await view(a);
+    await b.addInitScript(() => {
+      globalThis.WebSocket = class extends globalThis.WebSocket {
+        constructor(...args) {
+          super(...args);
+          globalThis.viewerSocket = this;
+          this.addEventListener('message', (event) => {
+            if (!globalThis.holdAppearance) return;
+            const response = JSON.parse(event.data).reply?.accepted;
+            if (!response?.['sniptale-interface-palettes']) return;
+            globalThis.holdAppearance = false;
+            event.stopImmediatePropagation();
+            globalThis.releaseAppearance = () => this.onmessage(event);
+          });
+        }
+      };
+    });
     await b.goto(address);
     await view(b);
+    await verifyPaletteRecovery(a, b);
     await a.close();
     await b.close();
     const connectionId = agent.connectionId;
@@ -796,6 +1536,7 @@ try {
     requestId: crypto.randomUUID(),
     format: 'video',
     verify: true,
+    waitMs: 30000,
   });
   for (let poll = 0; exported.state === 'running' && poll < 300; poll++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -805,6 +1546,19 @@ try {
   assert.equal(exported.verification.samples.length, 3);
   assert.ok(exported.verification.duration > 0);
   assert.equal(typeof exported.verification.audio, 'boolean');
+  const copy = join(cwd, 'video-copy.' + exported.file.split('.').at(-1));
+  const statusRequest = JSON.stringify({ type: 'export.status', jobId: exported.jobId });
+  assert.equal(cli('call', statusRequest, '--out', copy).file, copy);
+  assert.deepEqual(await readFile(copy), await readFile(exported.file));
+  assert.throws(() => offline('call', statusRequest, '--out', copy), /EEXIST/);
+  const still = await call('export.start', {
+    version: savedBatch.version,
+    format: 'material',
+    material: { kind: 'frame', time: 0 },
+    waitMs: 30000,
+  });
+  assert.equal(still.state, 'ready', JSON.stringify(still));
+  assert.equal((await readFile(still.file)).subarray(1, 4).toString(), 'PNG');
   const another = cli('new', video);
   assert.notEqual(fresh.projectId, another.projectId);
   await client.close();
@@ -1062,7 +1816,8 @@ try {
       buffer: await readFile(video),
     });
     await canvas.waitFor();
-    assert.notEqual((await call('project.inspect')).projectId, opened.projectId);
+    const importedProjectId = (await call('project.inspect')).projectId;
+    assert.notEqual(importedProjectId, opened.projectId);
     await assertEditor();
     await navigate();
     await card.waitFor();
@@ -1070,9 +1825,11 @@ try {
     await card.waitFor();
     await startPage.locator('[data-ui="editor.start.actions"] button').first().click();
     const picker = page.locator('[data-ui="video.start.picker"]');
-    await picker.locator('button[title="new-source.webm"]').click();
+    await picker.locator('button[title="new-source"]').click();
+    await picker.getByRole('heading', { name: 'new-source.webm', exact: true }).waitFor();
     await picker.locator('button').filter({ hasText: 'new-source.webm' }).first().click();
     await canvas.waitFor();
+    assert.equal((await call('project.inspect')).projectId, importedProjectId);
     await navigate();
     await card.waitFor();
     await navigate(demo.projectId);
@@ -1093,4 +1850,5 @@ try {
     await exited;
   }
   await rm(cwd, { recursive: true, force: true });
+  await rm(clientDir, { recursive: true, force: true });
 }

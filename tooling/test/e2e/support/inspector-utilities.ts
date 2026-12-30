@@ -1,5 +1,65 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+/** The Style lane has its own workspace when tracks belong to a sequence. */
+export async function openGalleryStyleTrack(dialog: Locator) {
+  const style = dialog
+    .locator('[data-review-header-track="style"] [data-review-track-select]')
+    .first();
+  const source = dialog
+    .locator('[data-review-header-track="source"] [data-review-track-select]')
+    .first();
+  await ((await style.isVisible()) ? style : source).click();
+  const workspace = dialog.locator('[data-ui="gallery.videoReview.trackWorkspace"]:visible');
+  await expect(workspace.locator('[role="tab"][aria-controls$="-header"]')).toBeVisible();
+  return workspace;
+}
+
+export async function openGalleryProjectTab(
+  dialog: Locator,
+  id: 'canvas' | 'watermark' | 'presentation'
+) {
+  await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').first().click();
+  await dialog.locator(`[role="tab"][aria-controls$="-project-${id}"]:visible`).click();
+}
+
+/** Background belongs to Composition for sequences, or to Canvas for standalone sources. */
+export async function openGalleryPreviewBackgroundInspector(dialog: Locator) {
+  const composition = dialog
+    .locator('[data-review-header-track="composition"] [data-review-track-select]')
+    .first();
+  if (await composition.isVisible()) {
+    await composition.click();
+    await dialog.locator('[role="tab"][aria-controls$="-sequence-background"]:visible').click();
+  } else {
+    await openGalleryProjectTab(dialog, 'canvas');
+  }
+  const background = dialog.locator('[data-ui="gallery.videoReview.backgroundInspector"]:visible');
+  await expect(background).toBeVisible();
+  return background;
+}
+
+/** Use the timeline menu unless the export inspector is already visible. */
+export async function openReviewExport(page: Page) {
+  const section = page.locator('[data-ui="gallery.videoReview.exportSection"]');
+  if (await section.isVisible()) return;
+  await page.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+  await page.locator('[data-ui="gallery.videoReview.openExport"]').click();
+  await expect(section).toBeVisible();
+}
+
+/** Enter the preview diagnostics group without closing a previously restored choice. */
+export async function openPreviewDiagnostics(panel: Locator) {
+  const details = panel
+    .locator('details')
+    .filter({ has: panel.page().locator('[data-ui="gallery.videoReview.previewHelp"]') })
+    .last();
+  await expect(details).toBeAttached();
+  if (!(await details.evaluate((node: HTMLDetailsElement) => node.open))) {
+    await details.locator(':scope > summary').click();
+  }
+  await expect(details).toHaveAttribute('open', '');
+}
+
 /** Operates the accepted property through its measured segments or dropdown presentation. */
 export async function chooseInspectorValue(
   page: Page,
@@ -8,6 +68,11 @@ export async function chooseInspectorValue(
   value: string
 ) {
   await page.evaluate(() => document.fonts.ready);
+  const radios = owner.getByRole('radiogroup', { name: label, exact: true });
+  if (await radios.count()) {
+    await radios.getByRole('radio', { name: value, exact: true }).click();
+    return;
+  }
   const group = owner.getByRole('group', { name: label, exact: true });
   if (await group.count()) {
     await group.getByRole('button', { name: value, exact: true }).click();
@@ -15,6 +80,15 @@ export async function chooseInspectorValue(
   }
   await owner.getByRole('button', { name: label, exact: true }).click();
   await page.getByRole('option', { name: value, exact: true }).click();
+}
+
+/** Read the selected value even when a narrow inspector switches from segments to a menu. */
+export async function expectInspectorValue(owner: Locator, label: string, value: string) {
+  const group = owner.getByRole('group', { name: label, exact: true });
+  const selected = group.getByRole('button', { name: value, pressed: true, exact: true });
+  const menu = owner.getByRole('button', { name: label, exact: true }).filter({ hasText: value });
+  await expect(selected.or(menu)).toBeVisible();
+  await expect(selected.or(menu)).toHaveText(value);
 }
 
 /** Shared rendered contract for the inspector's non-editing icon actions. */

@@ -8,7 +8,10 @@ import {
 } from '../../features/video/review/advanced/scene';
 import { resolveQuickEditWatermarkTile } from '../../features/video/project/scene/watermark';
 import type { ReviewCaptionReservation } from '../../features/video/review/caption-plan';
-import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import {
+  reviewSegmentResultTime,
+  type ReviewTimeSegment,
+} from '../../features/video/review/time-segment';
 import type { PreviewScene } from './preview-scene';
 import { measureReviewComment } from './render-comments';
 
@@ -21,8 +24,8 @@ function projectSourceInterval(start: number, end: number, segments: readonly Re
     return segment.kind !== 'cut' && to > from
       ? [
           {
-            start: segment.resultStart + (from - segment.sourceStart) / segment.rate,
-            end: segment.resultStart + (to - segment.sourceStart) / segment.rate,
+            start: reviewSegmentResultTime(segment, from),
+            end: reviewSegmentResultTime(segment, to),
           },
         ]
       : [];

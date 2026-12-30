@@ -1,3 +1,8 @@
+import {
+  DEFAULT_COLOR_CANVAS_SELECTION,
+  DEFAULT_COLOR_CANVAS_MAGNET,
+  DEFAULT_COLOR_CANVAS_HANDLE,
+} from '@sniptale/ui/default-colors/constants';
 import { FabricObject, Group, IText, type Canvas, type CanvasEvents, type Control } from 'fabric';
 import { resolveDrawingAlignmentFeedback } from '../../../../../features/drawing/public';
 import { readCanvasChromeColors } from '../../../../../ui/drawing-tools/selection-chrome';
@@ -19,6 +24,8 @@ import { mountProjectedSelection } from './projected-selection';
 import type { EditorLayerPresentationBounds } from '../../../../document/canvas-surface/render-region';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const selectionInk = `var(--sniptale-color-canvas-selection, ${DEFAULT_COLOR_CANVAS_SELECTION})`;
+const mutedInk = 'var(--sniptale-color-text-muted, #64748b)';
 const CORNERS = ['tl', 'tr', 'br', 'bl'];
 const CHROME_REDRAW_EVENTS = [
   'after:render',
@@ -107,12 +114,12 @@ function appendSelectionBorder(
         .join(' '),
       fill: 'none',
       stroke: parentContext
-        ? 'var(--sniptale-color-text-muted, #64748b)'
+        ? mutedInk
         : preview || bounds
-          ? 'var(--sniptale-color-canvas-selection, #2563eb)'
+          ? selectionInk
           : object.sniptaleLocked
-            ? 'var(--sniptale-color-text-muted, #64748b)'
-            : 'var(--sniptale-color-canvas-selection, #2563eb)',
+            ? mutedInk
+            : selectionInk,
       'stroke-width': resolveSelectionChromeMetrics(zoom).borderWidth,
       'stroke-dasharray':
         (parentContext ? [4, 3] : preview || bounds ? [] : object.borderDashArray)
@@ -231,7 +238,7 @@ function appendSelectionControl(
   const color =
     object.sniptaleRole === 'crop-guide'
       ? object.cornerStrokeColor || object.borderColor
-      : 'var(--sniptale-color-canvas-selection, #2563eb)';
+      : selectionInk;
   const readyPoint =
     key !== 'bend-insert' &&
     (readEditorDrawingObject(object)?.kind === 'arrow' ||
@@ -279,7 +286,7 @@ function appendSelectionControl(
       'data-ui': 'editor.canvas.selection-handle',
       'data-control': key,
       opacity: 'var(--editor-selection-controls-opacity, 1)',
-      fill: active ? color : '#fff',
+      fill: active ? color : DEFAULT_COLOR_CANVAS_HANDLE,
       stroke: color,
       'stroke-width': 1.25,
       'vector-effect': 'non-scaling-stroke',
@@ -321,7 +328,7 @@ function appendGuides(
   zoom: number
 ): void {
   const feedback = resolveDrawingAlignmentFeedback(accepted.guides, zoom, accepted.relations);
-  const color = 'var(--sniptale-color-canvas-magnet, #9854d8)';
+  const color = `var(--sniptale-color-canvas-magnet, ${DEFAULT_COLOR_CANVAS_MAGNET})`;
   for (const line of feedback.lines)
     svg.appendChild(
       svgElement('line', {

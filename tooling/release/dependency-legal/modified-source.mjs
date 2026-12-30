@@ -1,3 +1,4 @@
+import { axeSourceFiles } from './axe-source.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { normalizeMediabunny } from '../../ci/mediabunny/normalize.mjs';
@@ -32,8 +33,12 @@ function instructions(record, manifest, archive) {
     `distributes the corresponding modifications in [${archive.file}](${archive.url}). `,
     'The payload and reconstruction files below are inside that separate source archive. ',
     'Sniptale adds an optional validated 48 kHz processed-audio window for AAC fragmented MP4 ',
-    'and Opus WebM; Opus pre-skip is derived from decoder configuration. The changed ',
-    'TypeScript files are listed in patch-manifest.json and included in full in ',
+    'and Opus WebM. For Opus WebM, Sniptale derives Opus pre-skip from decoder configuration. ',
+    'For live MediaStreamAudioTrackSource capture, Sniptale bounds retained PCM buffering. ',
+    'During pause, capture stays active and discards incoming frames. ',
+    'MediaStreamTrackProcessor restarts only on resume after pause. ',
+    'On close, the source drains or closes admitted samples. The ',
+    'changed TypeScript files are listed in patch-manifest.json and included in full in ',
     'patch-payload.json.gz. source.patch is the reviewable source delta.\n\nUnmodified ',
     'upstream source: ',
     String(record.resolved),
@@ -65,20 +70,7 @@ function instructions(record, manifest, archive) {
   ].join('');
 }
 
-/** Adds exact, locally distributed modifications to the upstream corresponding-source identity. */
-export async function selectModifiedDependencySource(record, policies = []) {
-  const policy = policies.find(
-    (entry) => entry.packageName === record.packageName && entry.version === record.version
-  );
-  if (!policy) return null;
-  if (
-    record.packageName !== 'mediabunny' ||
-    record.version !== '1.61.6' ||
-    policy.owner !== OWNER ||
-    Object.keys(policy).sort().join(',') !== 'owner,packageName,version'
-  ) {
-    throw new Error('Unsupported modified dependency source policy.');
-  }
+async function mediabunnySourceFiles(record, archive) {
   normalizeMediabunny({ root: record.repoRoot, check: true });
   const sourceContents = await Promise.all(
     FILES.map((file) => readOwnedFile(record.repoRoot, `${OWNER}/${file}`))
@@ -95,16 +87,51 @@ export async function selectModifiedDependencySource(record, policies = []) {
   ) {
     throw new Error('Modified dependency source identity drift.');
   }
-  const archiveRoot = `LICENSES/dependencies/mediabunny-${record.version}-modified`;
+  return {
+    ...Object.fromEntries(FILES.map((file, index) => [file, sourceContents[index]])),
+    'README.md': Buffer.from(instructions(record, manifest, archive)),
+  };
+}
+
+function selectPolicy(record, policies) {
+  const matches = policies.filter((entry) => entry.packageName === record.packageName);
+  if (!matches.length && record.packageName !== 'axe-core') return null;
+  const [policy] = matches;
+  if (
+    matches.length !== 1 ||
+    policy.version !== record.version ||
+    Object.keys(policy).sort().join(',') !== 'owner,packageName,version'
+  ) {
+    throw new Error('Unsupported modified dependency source policy.');
+  }
+  return policy;
+}
+
+/** Adds exact, locally distributed modifications to the upstream corresponding-source identity. */
+export async function selectModifiedDependencySource(record, policies = []) {
+  const policy = selectPolicy(record, policies);
+  if (!policy) return null;
   const archive = dependencySourceArchiveIdentity(record.repoRoot);
-  const sourceFiles = FILES.map((file, index) => ({
+  let contents;
+  if (
+    record.packageName === 'axe-core' &&
+    policy.owner === 'tooling/release/package/axe-static.mjs'
+  ) {
+    contents = axeSourceFiles(record, archive);
+  } else if (
+    record.packageName === 'mediabunny' &&
+    record.version === '1.66.8' &&
+    policy.owner === OWNER
+  ) {
+    contents = await mediabunnySourceFiles(record, archive);
+  } else {
+    throw new Error('Unsupported modified dependency source policy.');
+  }
+  const archiveRoot = `LICENSES/dependencies/${record.packageName}-${record.version}-modified`;
+  const sourceFiles = [...FILES, 'README.md'].map((file) => ({
     archivePath: `${archiveRoot}/${file}`,
-    contents: sourceContents[index],
+    contents: contents[file],
   }));
-  sourceFiles.push({
-    archivePath: `${archiveRoot}/README.md`,
-    contents: Buffer.from(instructions(record, manifest, archive)),
-  });
   return {
     metadata: {
       archive,

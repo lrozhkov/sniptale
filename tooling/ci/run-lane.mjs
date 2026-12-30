@@ -8,6 +8,7 @@ import {
   appendCandidatePhaseInvocation,
   createTrustedPhaseCommands,
 } from './container-command.mjs';
+import { reportWorkflowDiagnostics } from './workflow-diagnostics.mjs';
 import { createCandidateControlDigest } from './control-digest.mjs';
 
 const lane = process.argv[2];
@@ -58,8 +59,13 @@ for (const [id, executable, args] of commands) {
   const startedAt = new Date().toISOString();
   process.stdout.write(`[ci:phase] start ${id}\n`);
   const invocation = appendCandidatePhaseInvocation(dockerArgs, { args, executable, image });
-  const result = spawnSync('docker', invocation, { stdio: 'inherit' });
-  status = result.status ?? 1;
+  const validation = id === 'validate-workflows';
+  const result = spawnSync('docker', invocation, {
+    encoding: 'utf8',
+    stdio: validation ? ['ignore', 'pipe', 'inherit'] : 'inherit',
+  });
+  status = result.error || result.signal ? 1 : (result.status ?? 1);
+  if (validation) reportWorkflowDiagnostics({ result, phases, dockerArgs, image });
   phases.push({
     id,
     command: [executable, ...args].join(' '),

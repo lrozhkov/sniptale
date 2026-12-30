@@ -5,6 +5,8 @@ import type { Canvas, Rect } from 'fabric';
 import type { DrawSession } from '../../core/types';
 import { cancelEditorDrawingArrowBend } from '../../../drawing/object/controls/arrow';
 import { clearEditorDrawingSelectionContinuity } from '../../draw-workflow/selection-actions-continuity';
+import { leaveMaskEdit } from '../../layer-actions/layer-mask-edit';
+import { leaveCompoundEdit } from '../../layer-actions/compound-edit';
 
 interface CancelEditorTransientInteractionOptions {
   canvas: Canvas | null;
@@ -56,6 +58,10 @@ export function cancelEditorTransientInteraction(
     return { changed: true, drawSession };
   }
 
+  if (!options.preserveSelection && (leaveMaskEdit(canvas) || leaveCompoundEdit(canvas))) {
+    syncRuntimeState();
+    return { changed: true, drawSession };
+  }
   if (drawSession?.object || cropGuide) {
     if (drawSession?.object) {
       canvas.remove(drawSession.object);

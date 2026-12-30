@@ -26,17 +26,25 @@ export function verifyFinalizerAdmission(file, expected) {
   if (
     value.schemaVersion !== 1 ||
     value.artifactKind !== 'sniptale-release-finalizer-admission' ||
-    value.classification !== 'post-proof-only' ||
+    value.classification !==
+      (expected.releaseCommit === expected.controlCommit ? 'same-commit' : 'post-proof-only') ||
     value.repository !== expected.repository ||
     value.releaseCommit !== expected.releaseCommit ||
     value.controlCommit !== expected.controlCommit ||
     value.finalizerRunId !== expected.finalizerRunId ||
-    !/^[1-9][0-9]*$/u.test(value.sourceProofRunId ?? '') ||
-    !/^[1-9][0-9]*$/u.test(value.sourceProofRunAttempt ?? '') ||
-    !COMMIT.test(value.releaseCommit ?? '') ||
-    !COMMIT.test(value.controlCommit ?? '') ||
-    !DIGEST.test(value.images?.qa ?? '') ||
-    !DIGEST.test(value.images?.controller ?? '')
+    value.finalizerRunAttempt !== expected.finalizerRunAttempt ||
+    ![
+      value.finalizerRunId,
+      value.finalizerRunAttempt,
+      value.sourceProofRunId,
+      value.sourceProofRunAttempt,
+    ].every((id) => typeof id === 'string' && /^[1-9][0-9]*$/u.test(id)) ||
+    ![value.releaseCommit, value.controlCommit].every(
+      (sha) => typeof sha === 'string' && COMMIT.test(sha)
+    ) ||
+    ![value.images?.qa, value.images?.controller].every(
+      (digest) => typeof digest === 'string' && DIGEST.test(digest)
+    )
   ) {
     throw new Error('Finalizer admission identity is invalid.');
   }
@@ -44,12 +52,14 @@ export function verifyFinalizerAdmission(file, expected) {
 }
 
 if (isExecutedAsScript(import.meta.url)) {
-  const [file, releaseCommit, controlCommit, finalizerRunId] = process.argv.slice(2);
+  const [file, releaseCommit, controlCommit, finalizerRunId, finalizerRunAttempt] =
+    process.argv.slice(2);
   const value = verifyFinalizerAdmission(path.resolve(file), {
     repository: process.env.GITHUB_REPOSITORY ?? 'lrozhkov/sniptale',
     releaseCommit,
     controlCommit,
     finalizerRunId,
+    finalizerRunAttempt,
   });
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }

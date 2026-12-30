@@ -13,7 +13,12 @@ import {
   remapTourImageGeometry,
   type TourCommand,
 } from '../../../features/scenario/project/public';
-import { GUIDE_LIBRARY_IMAGE_DRAG_TYPE, readGuideLibraryImageDrag } from '../image-drop';
+import {
+  GUIDE_LIBRARY_IMAGE_DRAG_TYPE,
+  importGuideImageDrop,
+  readGuideLibraryImageDrag,
+  type GuideImageDropInput,
+} from '../image-drop';
 import type { Translate } from '../../../platform/i18n';
 
 export const TOUR_RESOURCE_DRAG_TYPE = 'application/x-sniptale-tour-resource';
@@ -46,15 +51,17 @@ export function TourImageDropZone({
   const [failed, setFailed] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
   const importImages = async (
-    sources: GuideImageImportSource[],
+    sources: GuideImageDropInput,
     placement: TourImageImportPlacement
   ) => {
-    if (!sources.length || disabled || pending.current) return;
+    if ((Array.isArray(sources) && !sources.length) || disabled || pending.current) return;
     const operation = new AbortController();
     pending.current = operation;
     setFailed(false);
     try {
-      const accepted = await onImport(sources, placement, operation.signal);
+      const accepted = await importGuideImageDrop(sources, operation.signal, (rows) =>
+        onImport(rows, placement, operation.signal)
+      );
       if (!operation.signal.aborted) setFailed(!accepted);
     } catch {
       if (!operation.signal.aborted) setFailed(true);

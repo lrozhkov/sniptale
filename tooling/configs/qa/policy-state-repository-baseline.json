@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.policy-state-descriptor",
-  "findingCount": 335,
-  "findingDigest": "sha256:4d62b71623f74761e33889c7736d7bfad889f0bdd6002b3336b30b81a1b875f2",
+  "findingCount": 338,
+  "findingDigest": "sha256:2190ccad97029d5eff4256ec71e55d08a0749ba0eb7424f7044057a2c91b9b89",
   "rationales": [
     {
       "id": "noise.policy-state-descriptor.non-authority-signals",
@@ -499,6 +499,27 @@
       "owner": "apps/extension/src/gallery/video-review/agent-media.ts",
       "reason": "timelineIssues is a private immutable Set of ten timeline validation error codes queried only with has() in timelineFailure to classify batch issues. It is never mutated and holds no runtime sessions, permissions, or capability authority.",
       "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.video-review.batch-import",
+      "owner": "apps/extension/src/composition/video-review/batch-import.ts",
+      "reason": "The editor holds the remaining local files for its next insert and the two sets of drag and drop listeners for the current page. The sequence controls consume the files once. Each import still calls its own admission checks. No value grants access to a file, store, or remote session.",
+      "removalCondition": "Remove if the page no longer holds the selection and listeners, the signal changes, or an import uses this state for authorization.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.workflows.media-hub.import-file",
+      "owner": "apps/extension/src/workflows/media-hub/import-file.ts",
+      "reason": "The page retains at most 200 completed attempt IDs and their local media IDs. Only a successful save adds an entry. A retry can recover the ID after cancellation and currency checks. An ID cannot read an asset or authorize a write. The asset and recording stores still control access.",
+      "removalCondition": "Remove if the local retry index goes away, persists across sessions, or starts to authorize media access.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.runtime-contracts.video.render-jobs.version",
+      "owner": "packages/runtime-contracts/src/video/render-jobs/index.ts",
+      "reason": "The detector matches JOBS in RENDER_JOBS_ENVELOPE_VERSION. This exported number is the wire version that the Zod literal checks. It holds no job, queue, request, or state that can approve work.",
+      "removalCondition": "Remove when the detector recognizes immutable scalar versions or when this module owns job state.",
       "classification": "tool-noise"
     }
   ],
@@ -1240,6 +1261,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.composition.video-review.annotation-effects-track"
+    },
+    {
+      "file": "apps/extension/src/composition/video-review/batch-import.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name, top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.video-review.batch-import"
     },
     {
       "file": "apps/extension/src/composition/video-review/keyboard-context.ts",
@@ -2340,6 +2367,12 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/workflows/media-hub/import-file.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.workflows.media-hub.import-file"
+    },
+    {
       "file": "apps/extension/src/workflows/settings-transfer/planner.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -2482,6 +2515,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "packages/runtime-contracts/src/video/render-jobs/index.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.runtime-contracts.video.render-jobs.version"
     },
     {
       "file": "packages/runtime-contracts/src/video/types/quality-profiles.ts",

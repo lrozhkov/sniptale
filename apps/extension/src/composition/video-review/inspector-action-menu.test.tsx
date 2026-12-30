@@ -92,6 +92,16 @@ it('navigates portaled commands with arrows and boundaries, skips disabled items
   expect(document.activeElement).toBe(trigger());
 });
 
+it('allows the last command to scroll into view when opening with ArrowUp', () => {
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  try {
+    key('ArrowUp');
+    expect(document.activeElement).toBe(item('Last'));
+    expect(focus.mock.lastCall?.[0]?.preventScroll).not.toBe(true);
+  } finally {
+    focus.mockRestore();
+  }
+});
 it('ignores inside pointer actions and dismisses outside without taking outside focus', () => {
   act(() => trigger().click());
   act(() => item('First').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));

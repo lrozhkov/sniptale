@@ -62,7 +62,7 @@ function button(name: string) {
 it('updates defaults immediately and resets all steps only on the explicit action', async () => {
   await render();
   await act(async () => button('Serif').click());
-  expect(apply).toHaveBeenCalledExactlyOnceWith({ ...style, font: 'serif' }, false);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ ...style, font: 'face-literata' }, false);
   await act(async () => button('Apply to all steps').click());
   expect(apply).toHaveBeenLastCalledWith(style, true);
   expect(document.querySelector('[role="dialog"]')).toBeNull();

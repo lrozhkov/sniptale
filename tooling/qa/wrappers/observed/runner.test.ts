@@ -253,6 +253,35 @@ it('classifies denied read-only git access as an environment failure', async () 
 });
 
 describe('observed wrapper skip lifecycle', () => {
+  it('keeps a blocked obligation visible even when the caller requests a skipped result', async () => {
+    const root = createTempRoot('observed-wrapper-blocked-');
+    initGitRepo(root);
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      await withCwd(root, async () => {
+        const outcome = await runObservedWrapper({
+          wrapperId: 'qa:release-harness',
+          label: 'QA release harness',
+          argv: [],
+          environment: { ...process.env, SNIPTALE_QA_OBSERVABILITY_ROOT: root },
+          execute: async () => ({
+            skipped: true,
+            steps: [
+              { label: 'QA release harness', status: 'blocked', detail: 'input unavailable' },
+            ],
+          }),
+        });
+        expect(outcome.exitCode).toBe(1);
+        expect(outcome.record.status).toBe('problems-found');
+        expect(outcome.record.summary.problemCount).toBe(1);
+        const persisted = parseRunRecord(JSON.parse(fs.readFileSync(outcome.runPath, 'utf8')));
+        expect(persisted.steps.map((step) => step.outcome)).toEqual(['blocked', 'skipped']);
+      });
+    } finally {
+      output.mockRestore();
+    }
+  });
+
   it('preserves wrapper-level skip semantics for help and no-target results', async () => {
     const root = createTempRoot('observed-wrapper-skipped-');
     initGitRepo(root);

@@ -20,7 +20,9 @@ import {
 import { collectReviewAssetReferences } from './asset-refs';
 import type { ReviewDocument, ReviewOperation } from '../../../features/video/review/types';
 import type { ReviewOperationLifetime } from '../../../features/video/review/validation';
-import type { VideoWorkspace } from './contracts';
+import { isRampStorageVersion, type RampWorkspace, type VideoWorkspace } from './contracts';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { reviewWorkspaceUsageKeys } from '../media-library/usage-index-keys';
 import { sameReviewWorkspaceValue } from './history-retention';
 import {
   deepFreezeReviewWorkspaceValue as deepFreeze,
@@ -345,6 +347,7 @@ function collectAdmittedWorkspaceReadRows(
   skipRawRowOrdinals?: ReadonlyMap<number, unknown>
 ): { ordinals: Set<number>; rowsByOrdinal: Map<number, Record<string, unknown>> } | null {
   if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
+  if (isRampStorageVersion(rawHead['formatVersion'])) return null;
   const isFormat6 = rawHead['formatVersion'] === 6;
   const hasSeparateSnapshots = rawHead['formatVersion'] === 7 || rawHead['formatVersion'] === 8;
   if (hasSeparateSnapshots && typeof rawHead['hasEffectSnapshotsRow'] !== 'boolean') return null;
@@ -453,7 +456,7 @@ function createAlignedAdmittedWorkspaceRead(
   });
 }
 
-function deriveWorkspaceReferenceKeys(workspace: VideoWorkspace): string[] {
+function deriveWorkspaceReferenceKeys(workspace: VideoWorkspace | RampWorkspace): string[] {
   const keys = new Set([rowReferenceKey('media', workspace.aggregateId)]);
   if (workspace.baseline?.sequence) {
     const changes = workspace.history.flatMap((op) =>
@@ -656,12 +659,18 @@ export function commitAdmittedWorkspacePointDelta(
   return admission ? admission.commitPointDelta(handle, delta) : null;
 }
 
+function hasWorkspaceSummaries(head: unknown): head is Record<string, unknown> {
+  return (
+    isRecord(head) &&
+    (head['formatVersion'] === 6 ||
+      head['formatVersion'] === 7 ||
+      head['formatVersion'] === 8 ||
+      isRampStorageVersion(head['formatVersion']))
+  );
+}
+
 function invalidateHeadSummaries(raw: unknown): unknown {
-  if (
-    !isRecord(raw) ||
-    (raw['formatVersion'] !== 6 && raw['formatVersion'] !== 7 && raw['formatVersion'] !== 8)
-  )
-    return raw;
+  if (!hasWorkspaceSummaries(raw)) return raw;
   const {
     hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
     historyBytes: _bytes,
@@ -674,19 +683,39 @@ function invalidateHeadSummaries(raw: unknown): unknown {
     lastDelta: _lastDelta,
     ...rest
   } = raw;
-  return rest;
+  return isRampStorageVersion(raw['formatVersion']) ? { ...rest, usageReferenceKeys: [] } : rest;
+}
+
+/** A ramp row has no independent authority. Derive both indexes from the complete verified set. */
+function projectWorkspaceIndexes(raw: unknown, rows: readonly unknown[]) {
+  const head = stripRowReferenceMetadata(raw);
+  const history = rows.map(stripRowReferenceMetadata);
+  if (isRecord(head) && isRampStorageVersion(head['formatVersion'])) {
+    const { inspected } = materializeAndInspectWorkspaceStorage(head, history, readSpeedRamps);
+    if (inspected?.workspace) {
+      return {
+        head: {
+          ...head,
+          usageReferenceKeys: reviewWorkspaceUsageKeys(inspected.workspace, inspected.document),
+        },
+        keys: deriveWorkspaceReferenceKeys(inspected.workspace),
+      };
+    }
+  } else {
+    const { logical, inspected } = materializeAndInspectWorkspaceStorage(
+      head,
+      history,
+      'transient'
+    );
+    const { workspace } = inspected ?? inspectVideoWorkspace(logical, 'transient');
+    if (workspace) return { head, keys: deriveWorkspaceReferenceKeys(workspace) };
+  }
+  return { head: invalidateHeadSummaries(head), keys: [UNKNOWN_HISTORY_REFERENCES] };
 }
 
 /** Scoped history admission uses the caller's native transaction, never an imported summary. */
 export function projectWorkspaceReferenceKeys(head: unknown, rows: readonly unknown[]): string[] {
-  const { logical, inspected } = materializeAndInspectWorkspaceStorage(
-    stripRowReferenceMetadata(head),
-    rows.map(stripRowReferenceMetadata),
-    'transient'
-  );
-  const { workspace } = inspected ?? inspectVideoWorkspace(logical, 'transient');
-  if (!workspace) return [UNKNOWN_HISTORY_REFERENCES];
-  return deriveWorkspaceReferenceKeys(workspace);
+  return projectWorkspaceIndexes(head, rows).keys;
 }
 
 /** Head admission clears changed history and previously unadmitted rows from earlier transactions. */
@@ -830,9 +859,12 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
               await readStrippedWorkspaceSnapshot(aggregateId);
             const { logical, inspected: materializedInspection } =
               materializeAndInspectWorkspaceStorage(head, rows, operationLifetime, alignWith);
+            // The legacy representation of physical 9/10 is opaque. Leave its complete
+            // verification to the full snapshot reader, as for an unwrapped transaction.
             const inspected =
               materializedInspection ??
-              (logical === undefined
+              (logical === undefined ||
+              (isRecord(head) && isRampStorageVersion(head['formatVersion']))
                 ? null
                 : inspectVideoWorkspace(logical, operationLifetime, alignWith));
             let fact: AdmittedWorkspaceRead | null = null;
@@ -1154,14 +1186,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
         remember(raw);
         if (typeof id === 'string' && !invalidated.has(id)) {
           const existingHead: unknown = await heads().get(id);
-          if (
-            isRecord(existingHead) &&
-            (existingHead['formatVersion'] === 6 ||
-              existingHead['formatVersion'] === 7 ||
-              existingHead['formatVersion'] === 8)
-          ) {
-            await invalidateHead(id);
-          }
+          if (hasWorkspaceSummaries(existingHead)) await invalidateHead(id);
         }
         return write(
           WORKSPACE_HISTORY_STORE,
@@ -1172,10 +1197,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
       }
       const rows: unknown[] =
         typeof id === 'string' ? await history().index('aggregateId').getAll(id) : [];
-      const keys = projectWorkspaceReferenceKeys(raw, rows);
-      const storedHead = keys.includes(UNKNOWN_HISTORY_REFERENCES)
-        ? invalidateHeadSummaries(raw)
-        : raw;
+      const { head: storedHead, keys } = projectWorkspaceIndexes(raw, rows);
       const result = await write(
         WORKSPACE_HEAD_STORE,
         withRowReferenceMetadata(storedHead, keys),

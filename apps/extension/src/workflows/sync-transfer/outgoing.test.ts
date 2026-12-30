@@ -2,6 +2,7 @@ import { fingerprintNativeCapture } from '../../composition/persistence/sync-cap
 import { createPersistedEditorDocumentFixture } from '../../composition/persistence/document-assets/test-support';
 import { createEditorDocumentFixture } from '../../editor/document/page-session/document.test-support';
 import { createNativeCapture } from '../../composition/persistence/sync-capture/test-support/frozen-snapshot-database';
+import { buildProjectExportMediaEntry } from '../../composition/persistence/media-library/entry-mapping';
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
   capture,
@@ -196,6 +197,73 @@ it.each(['image/png', 'image/png;charset=utf-8'])(
       (await parseSyncAttemptText(await dav.objects.get(next.recordKey)!.text())).operation
         .operationId
     ).toBe('operation-next');
+  }
+);
+
+it.each([32, 33])(
+  'publishes a single checked project operation with %s saved export bindings',
+  async (count) => {
+    const captured = projectCapture();
+    if (captured.change.kind !== 'video-project') throw new Error('Expected project');
+    const rows = captured.change.rows;
+    const sample = rows.exports[0]!;
+    const native = rows.refs[1]!;
+    rows.exports = Array.from({ length: count }, (_, index) => ({
+      ...sample,
+      id: `export-${index}`,
+      assetId: `saved-${index}`,
+    }));
+    rows.media = rows.exports.map(buildProjectExportMediaEntry);
+    rows.refs = [
+      rows.refs[0]!,
+      ...rows.exports.map(({ assetId }) => ({
+        ...native,
+        assetId,
+        location: { kind: 'opfs' as const, objectKey: `objects/${assetId}` },
+      })),
+    ];
+    const bytes = new Map(
+      rows.exports.map((item, index) => [item.assetId, new Uint8Array([0, index, 1])])
+    );
+    io.read.mockImplementation(
+      async (ref: AssetRef, filename: string) =>
+        new File([bytes.get(ref.assetId) ?? new Uint8Array(ref.size)], filename, {
+          type: ref.mimeType,
+        })
+    );
+    const prepared = await prepareCapturedOutgoing(createNativeCapture(captured));
+    const dav = remote();
+    const result = await dispatchPreparedOutgoing(
+      captured.spaceId,
+      captured.operationId,
+      dav.adapter,
+      new AbortController().signal
+    );
+    expect(dav.writes).toEqual([...result.objects.map((item) => item.remoteKey), result.recordKey]);
+    const { operation } = await parseSyncAttemptText(
+      await dav.objects.get(result.recordKey)!.text()
+    );
+    expect(operation.version).toBe(count === 32 ? 1 : 5);
+    expect(operation.dependencies).toEqual([]);
+    expect(operation.objects).toHaveLength(count + 1);
+    const root = await parsePortableSyncRoot(operation.envelope);
+    if (root.kind !== 'video-project') throw new Error('Expected project');
+    expect(root.metadata.projectExports).toHaveLength(count);
+    for (const { entry, objectId, libraryMediaId } of root.metadata.projectExports) {
+      const source = rows.exports.find((item) => item.id === entry.id)!;
+      const binding = prepared.objects.find((item) => item.objectId === objectId)!;
+      const target = result.objects.find((item) => item.objectId === objectId)!;
+      expect(libraryMediaId).toBe(`export:${entry.id}`);
+      expect(binding.ref.assetId).toBe(source.assetId);
+      expect(new Uint8Array(await dav.objects.get(target.remoteKey)!.arrayBuffer())).toEqual(
+        bytes.get(source.assetId)
+      );
+    }
+    if (count === 33) {
+      await expect(
+        parseSyncOperationText(JSON.stringify({ ...operation, version: 1 }))
+      ).rejects.toThrow();
+    }
   }
 );
 
@@ -756,4 +824,34 @@ it('publishes two independent image projects with one confirmed remote original'
     ).toBe(first.objects[0]?.remoteKey);
     expect(dav.writes.slice(writesBefore)).toEqual([sent.recordKey]);
   }
+});
+
+it('binds a resumed physical key to the frozen file and checks the bytes before publication', async () => {
+  const prepared = await prepareCapturedOutgoing(capture());
+  const dav = remote();
+  const resume = vi.fn(async (key: string) => {
+    const parts = key.split('/');
+    parts[2] = crypto.randomUUID();
+    return parts.join('/');
+  });
+  const write = vi.fn(dav.adapter.write);
+  const store: SyncRemoteStore = { ...dav.adapter, resumeUploadKey: resume, write };
+  const attempt = await dispatchPreparedOutgoing(
+    'space',
+    'operation',
+    store,
+    new AbortController().signal
+  );
+  expect(resume).toHaveBeenCalledOnce();
+  const key = await resume.mock.results[0]!.value;
+  expect(attempt.objects[0]?.remoteKey).toBe(key);
+  expect(dav.writes).toEqual([key, attempt.recordKey]);
+  expect(write.mock.calls[0]?.[3]).toEqual({
+    objectId: prepared.objects[0]!.objectId,
+    sha256: prepared.objects[0]!.sha256,
+    operationId: prepared.operationId,
+    preparedSha256: prepared.recordSha256,
+    size: prepared.objects[0]!.ref.size,
+  });
+  expect(write.mock.calls[1]).toHaveLength(3);
 });

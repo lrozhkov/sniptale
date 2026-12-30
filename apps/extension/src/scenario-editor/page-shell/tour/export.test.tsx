@@ -49,6 +49,7 @@ it.each(['ru', 'en'] as const)(
       filename: 'tour.html',
       projectId: 'project',
       mediaCount: 1,
+      approvals: new Map(),
     };
     io.prepare.mockResolvedValue(artifact);
     io.save.mockResolvedValue('saved');
@@ -174,6 +175,7 @@ it('invalidates preview when compression changes and supports retry, replay, can
     filename: 'tour.html',
     projectId: 'project',
     mediaCount: 1,
+    approvals: new Map(),
   };
   io.prepare.mockResolvedValue(artifact);
   io.save.mockResolvedValue('history-failed');
@@ -256,6 +258,7 @@ it.each(['ru', 'en'] as const)(
       filename: 'tour.html',
       projectId: 'project',
       mediaCount: 1,
+      approvals: new Map(),
     };
     io.prepare.mockRejectedValueOnce(
       new TourHtmlPreparationError({
@@ -265,7 +268,12 @@ it.each(['ru', 'en'] as const)(
         actionNumber: 4,
       })
     );
-    io.prepare.mockResolvedValueOnce(artifact);
+    io.prepare
+      .mockRejectedValueOnce(
+        new TourHtmlPreparationError({ code: 'fontUnavailable', character: '漢' })
+      )
+      .mockRejectedValueOnce(new TourHtmlPreparationError({ code: 'htmlBudget' }))
+      .mockResolvedValueOnce(artifact);
     io.save.mockResolvedValue('saved');
     await act(async () =>
       root.render(<TourHtmlExport project={createGuideProject('Guide')} t={t} onClose={() => {}} />)
@@ -284,9 +292,28 @@ it.each(['ru', 'en'] as const)(
     expect(host.querySelector('iframe')).toBeNull();
     await act(async () => button('tourHtmlPrepare').click());
     expect(host.textContent).not.toContain(t('scenario.editor.tourHtmlBlockerMissingAudioMedia'));
-    expect(host.querySelector('iframe')).not.toBeNull();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(
+      t('scenario.editor.fontGlyphUnavailable').replace('{character}', '漢')
+    );
+    await act(async () => button('tourHtmlPrepare').click());
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(t('scenario.editor.htmlBudget'));
+    await act(async () => button('tourHtmlPrepare').click());
+    const preview = host.querySelector('iframe');
+    expect(preview).not.toBeNull();
     await act(async () => button('htmlSave').click());
     expect(io.save.mock.calls[0]![0]).toBe(artifact);
+    io.save.mockRejectedValueOnce(
+      new TourHtmlPreparationError({ code: 'fontUnavailable', approvalChanged: true })
+    );
+    await act(async () => button('htmlSave').click());
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(
+      t('scenario.editor.tourFontApprovalChanged')
+    );
+    expect(host.querySelector('iframe')).toBe(preview);
+    expect(button('htmlSave').disabled).toBe(false);
+    await act(async () => button('htmlSave').click());
+    expect(io.save.mock.lastCall?.[0]).toBe(artifact);
+    expect(host.querySelector('[role=alert]')).toBeNull();
     await act(async () => root.unmount());
     host.remove();
   }
@@ -329,6 +356,7 @@ it('retains pending preparation and the exact preview after equivalent autosave 
     filename: 'tour.html',
     projectId: project.id,
     mediaCount: 0,
+    approvals: new Map(),
   };
   await act(async () => resolve(artifact));
   expect(host.querySelector('iframe')).not.toBeNull();

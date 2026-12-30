@@ -1,15 +1,25 @@
 # Contributing to Sniptale
 
-Sniptale welcomes bug reports and focused product or engineering proposals. Describe observed behavior, expected behavior, reproduction steps, environment details, and relevant logs without credentials or private data. A proposal should state the user problem, intended outcome, and important constraints.
+Sniptale welcomes bug reports and focused proposals.
 
-Sniptale does not currently accept external code contributions. Please do not submit implementation patches or pull requests unless the repository owner has explicitly requested them. Unsolicited patches and pull requests may be closed without review or inclusion in the project.
+- For a bug, describe your environment, the steps, the expected result and the actual result.
+- For a proposal, explain the user problem, the desired result and the constraints.
+- Remove credentials, private recordings and personal data from logs and examples.
+- Use the [private reporting procedure](.github/SECURITY.md) for a suspected vulnerability.
 
-Submitting a report or proposal does not guarantee implementation or a response. Public reports must not contain credentials, personal data, private recordings, or undisclosed security details.
+Sniptale does not currently accept external code contributions. Submit a patch or pull request only if the repository owner requested it. Unsolicited patches and pull requests may be closed without review. A report or proposal does not guarantee a response or a change.
 
 ## Maintainer workflow
 
-`main` is the only long-lived branch. Maintainer changes use a short-lived `feat/*`, `fix/*`, `refactor/*`, `chore/*`, or `codex/*` branch and a pull request with a Conventional Commit title. Required QA and review must be green before squash merge; merged branches are deleted. Releases are immutable `vX.Y.Z` tags created from `main`, without permanent develop, release, or hotfix branches.
+`main` is the only long-lived branch.
+
+1. Use a short-lived `feat/*`, `fix/*`, `refactor/*`, `chore/*` or `codex/*` branch.
+2. Open a pull request with a Conventional Commit title.
+3. Complete the required checks and reviews before a squash merge.
+4. Remove the merged branch.
+
+Create immutable `vX.Y.Z` release tags from `main`. See the [release procedure](docs/oss/release.md).
 
 ## Conduct
 
-Participation is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Lev Rozhkov is the accountable enforcement owner.
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md). Lev Rozhkov is responsible for enforcement.

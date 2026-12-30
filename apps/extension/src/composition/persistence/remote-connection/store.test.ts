@@ -13,13 +13,16 @@ import {
   checkSyncConnectionAdmission,
 } from './store';
 import {
+  parseConnectionAuthentication,
   parseConnectionMetadata,
   parseSyncStoragePolicy,
+  parseUnboundSyncAuthentication,
   type SyncConnectionBinding,
   type SyncConnectionMetadata,
 } from './model';
 import { encodeSyncWorkspaceMarker } from '../../../contracts/sync-workspace';
 import { withSyncConnectionAdmissionLock } from './coordination';
+import { syncCatalogSnapshotDigest } from '../sync-catalog/catalog-cache';
 import { createWebdavSecretProtectionParticipant } from './protection';
 
 const io = vi.hoisted(() => ({
@@ -99,6 +102,8 @@ function setup(spaceId = 'space') {
       ]),
     ],
     ['sync_connection', new Map()],
+    ['sync_catalog_cache', new Map()],
+    ['library_folder_state', new Map()],
     ['secret_protection', new Map()],
   ]);
   let failAt = 0;
@@ -178,6 +183,52 @@ it('configures separate metadata and credentials without plaintext or exportable
   await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow();
   expect(await loadSyncConnectionAuthentication(active.identity)).toEqual(basic);
   expect(f.table('sync_capture')).toEqual(profile);
+});
+it('checks the reviewed catalog again inside the pause transaction', async () => {
+  const f = setup();
+  const active = await activate();
+  const initial = {
+    key: 'active',
+    version: 1,
+    spaceId: 'space',
+    profileCreatedAt: 1,
+    connectionGeneration: 3,
+    manifests: [],
+  };
+  const snapshotDigest = syncCatalogSnapshotDigest(initial, binding);
+  if (!snapshotDigest) throw new Error('Missing fixture digest');
+  f.table('sync_catalog_cache').set('active', initial);
+  const reviewed = { binding, snapshotDigest };
+  const replacement = {
+    ...initial,
+    manifests: [{ manifestKey: 'manifests/B.json', size: 2, text: '{}' }],
+  };
+  const entered = deferred<void>();
+  const held = deferred<void>();
+  const writer = withSyncConnectionAdmissionLock(async () => {
+    entered.resolve();
+    await held.promise;
+    f.table('sync_catalog_cache').set('active', replacement);
+  });
+  await entered.promise;
+  const pending = commandSyncConnection(active.identity, 'pause', undefined, reviewed);
+  held.resolve();
+  await writer;
+  await expect(pending).rejects.toThrow('refused');
+  expect(await loadSyncConnection()).toEqual(active);
+  expect(await loadSyncConnectionAuthentication(active.identity)).toEqual(basic);
+  const latest = syncCatalogSnapshotDigest(replacement, binding);
+  if (!latest || latest === snapshotDigest) throw new Error('Missing replacement digest');
+  await expect(
+    commandSyncConnection(active.identity, 'pause', undefined, {
+      binding: { ...binding, connectionGeneration: 4 },
+      snapshotDigest: latest,
+    })
+  ).rejects.toThrow('refused');
+  expect(await loadSyncConnection()).toEqual(active);
+  await expect(
+    commandSyncConnection(active.identity, 'pause', undefined, { binding, snapshotDigest: latest })
+  ).resolves.toMatchObject({ phase: 'paused' });
 });
 it('pauses and resumes without changing capture enrollment or namespace generation', async () => {
   const f = setup();
@@ -735,4 +786,87 @@ it('commits a legacy pending auth reservation through normalized CAS without cha
     additionalData: { version: 'sync-connection-secret:v1' },
   });
   expect(await loadSyncConnectionAuthentication(active.identity)).toEqual(basic);
+});
+
+it('refuses a stale reviewed folder history', async () => {
+  const f = setup();
+  const active = await activate();
+  const initial = {
+    key: 'active',
+    version: 1,
+    spaceId: 'space',
+    profileCreatedAt: 1,
+    connectionGeneration: 3,
+    manifests: [],
+  };
+  const snapshotDigest = syncCatalogSnapshotDigest(initial, binding)!;
+  f.table('sync_catalog_cache').set('active', initial);
+  f.table('library_folder_state').set('revision', { key: 'revision', revision: 'later' });
+  await expect(
+    commandSyncConnection(active.identity, 'pause', undefined, { binding, snapshotDigest })
+  ).rejects.toThrow();
+  expect(await loadSyncConnection()).toEqual(active);
+});
+
+it('accepts only closed S3 credentials for the matching provider', () => {
+  const keys = { kind: 's3', accessKeyId: 'test-01._', secretAccessKey: 'secret+/=' };
+  const temporary = { ...keys, sessionToken: 'session+/=' };
+  for (const value of [keys, temporary]) {
+    const parsed = parseConnectionAuthentication(value, 's3', 's3');
+    expect(parsed).toEqual(value);
+    expect(parsed).not.toBe(value);
+    expect(parseUnboundSyncAuthentication(value)).toEqual(value);
+    expect(parseConnectionAuthentication(value, 's3')).toBeNull();
+    expect(parseConnectionAuthentication(value, 'other', 's3')).toBeNull();
+  }
+  for (const malformed of [
+    { ...keys, accessKeyId: '' },
+    { ...keys, accessKeyId: 'client/scope' },
+    { ...keys, accessKeyId: 'client,token' },
+    { ...keys, accessKeyId: 'a'.repeat(1025) },
+    { ...keys, secretAccessKey: '' },
+    { ...keys, secretAccessKey: 'a'.repeat(8193) },
+    { ...keys, sessionToken: '' },
+    { ...keys, sessionToken: undefined },
+    { ...keys, sessionToken: 'space here' },
+    { ...keys, sessionToken: 'line\r\nbreak' },
+    { ...keys, sessionToken: 'a'.repeat(8193) },
+    { ...keys, endpoint: 'https://other.example.test' },
+    { ...keys, password: 'extra' },
+  ]) {
+    expect(parseConnectionAuthentication(malformed, 's3', 's3')).toBeNull();
+    expect(parseUnboundSyncAuthentication(malformed)).toBeNull();
+  }
+  for (const webdav of [
+    { ...basic, username: 's3' },
+    { kind: 'bearer', accessToken: 'synthetic-token' },
+  ]) {
+    expect(parseConnectionAuthentication(webdav, 's3')).toEqual(webdav);
+    expect(parseUnboundSyncAuthentication(webdav)).toEqual(webdav);
+    expect(parseConnectionAuthentication(webdav, 's3', 's3')).toBeNull();
+  }
+});
+
+it('requires checked workspace evidence even when a legacy profile exists for S3', async () => {
+  const f = setup();
+  const address = {
+    ...binding,
+    provider: 's3',
+    s3: {
+      endpoint: 'https://store.example.test',
+      bucket: 'library',
+      region: 'us-west-2',
+      addressing: 'path',
+    },
+    accountId: 's3',
+    rootUrl: 'https://store.example.test/library/selected/',
+  };
+  await expect(beginSyncConnectionAuthUpdate(address, null)).rejects.toThrow('refused');
+  expect(f.table().size).toBe(0);
+  const existing = await activate();
+  expect(parseConnectionMetadata({ ...existing, binding: address })).toBeNull();
+  await expect(beginSyncConnectionAuthUpdate(address, existing.identity)).rejects.toThrow(
+    'refused'
+  );
+  expect(await loadSyncConnectionAuthentication(existing.identity)).toEqual(basic);
 });

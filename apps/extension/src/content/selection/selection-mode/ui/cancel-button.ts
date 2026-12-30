@@ -64,7 +64,7 @@ function createSelectionModeCancelButton(args: {
     font: inherit;
     line-height: 1;
     box-shadow: 0 12px 26px color-mix(in srgb, var(--sniptale-color-shadow-strong) 18%, transparent);
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     pointer-events: auto;
     transform-origin: center;
     z-index: ${args.zIndexBase + 1};

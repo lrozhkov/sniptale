@@ -1,4 +1,6 @@
 import type { LibraryFilterItem } from '../../features/media-hub/library-filters';
+import type { FolderItem } from '../../features/media-hub/folders/model';
+import type { SyncRemoteCatalogCard } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
 import type { RecordingGroupMember } from '../../features/media-hub/recording-groups';
 import { translate } from '../../platform/i18n';
@@ -13,7 +15,11 @@ export type StartProject = Pick<
   | 'source'
   | 'unavailableReason'
   | 'placements'
-> & { thumbnailId: string };
+> & {
+  thumbnailId: string;
+  folderItem?: FolderItem;
+  prepare?: (signal: AbortSignal) => Promise<string>;
+};
 
 export function reviewPlacementLabel(item: { clips?: number; sounds?: number }) {
   return [
@@ -26,6 +32,9 @@ export function reviewPlacementLabel(item: { clips?: number; sounds?: number }) 
 }
 
 export interface StartVideo {
+  prepareNative?: boolean;
+  folderItem?: FolderItem;
+  remote?: SyncRemoteCatalogCard;
   filters?: LibraryFilterItem;
   id: string;
   filename: string;

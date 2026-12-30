@@ -190,17 +190,20 @@ it('extends the render envelope to an enabled callout outside the document', () 
   vi.spyOn(callout, 'getBoundingClientRect').mockReturnValue(new rect(270, 110, 40, 30));
   getEnv().document.body.appendChild(callout);
   try {
-    expect(resolveFrameRasterBounds(canvas, frame)).toEqual({
-      left: -54,
-      top: -44,
-      width: 248,
-      height: 153,
-    });
+    const plainBounds = { left: -54, top: -44, width: 248, height: 153 };
     const probe = getEnv().document.createElement('div');
     probe.style.outlineWidth = '120px';
-    probe.style.outlineStyle = 'solid';
+    probe.style.outlineStyle = 'none';
     probe.style.outlineOffset = '60px';
     callout.appendChild(probe);
+    expect(resolveFrameRasterBounds(canvas, frame)).toEqual(plainBounds);
+    probe.remove();
+    expect(resolveFrameRasterBounds(canvas, frame)).toEqual(plainBounds);
+    probe.style.outlineStyle = 'solid';
+    probe.style.outlineWidth = '0px';
+    callout.appendChild(probe);
+    expect(resolveFrameRasterBounds(canvas, frame)).toEqual(plainBounds);
+    probe.style.outlineWidth = '120px';
     const outlined = resolveFrameRasterBounds(canvas, frame)!;
     expect(outlined.left + outlined.width).toBe(374);
     probe.style.outlineWidth = '300px';

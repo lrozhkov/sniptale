@@ -1,15 +1,30 @@
 import { expandAudioProcessing } from '../audio/effects/catalog';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import type { EditingOperation, EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { isPortableLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import type { ReviewCaptionStyle } from './text-types';
+import {
+  editingSpeedRamp,
+  type EditingOperation,
+  type EditingRequest,
+} from '@sniptale/runtime-contracts/video/editing';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import type { CameraSpatialSettings } from '../project/motion/spatial';
 import { heldVoiceoverDisplay, refitHeldAudioPlacement } from './held-audio-edit';
+import { moveQuickEditAudioClip } from './advanced/audio';
 import { audioClipFields, type QuickEditAdvancedContent } from './advanced/types';
 import { placeReviewGraphic, movedRectangle } from './annotation-effects/shape';
-import type { ReviewShapeClip, ReviewAnnotationTextClip } from './annotation-effects/types';
+import {
+  remainingGraphicGroups,
+  type ReviewShapeClip,
+  type ReviewAnnotationTextClip,
+} from './annotation-effects/types';
 import { equalAdvancedContentValue } from './document';
-import type { ReviewDocument } from './types';
+import type { ReviewDocument, ReviewEdit } from './types';
+import { readSpeedRamps } from './speed-ramp-storage';
+import { SpeedRamp, type StoredSpeedRamp } from './speed-ramp';
+import { isReviewSpeedRate, isSequenceRate } from './speed';
+import { createReviewSpeed } from './cuts';
 import {
   addReviewTextFragment,
   createReviewTextDocument,
@@ -46,6 +61,40 @@ function position(list: unknown[], key: string | number) {
     if (index >= 0) return index;
   }
   throw new Error('missing-item');
+}
+
+type CaptionFields = Pick<QuickEditAdvancedContent, 'captions' | 'text'>;
+
+// Selectors and patches must see the same fields, including when a whole row is replaced.
+export function publicCaptionStyle(style: ReviewCaptionStyle): ReviewCaptionStyle {
+  const result = { ...style };
+  if (result.font && !isPortableLibraryFont(result.font)) delete result.font;
+  return result;
+}
+
+export function publicCaptionTracks({ captions, text }: CaptionFields): CaptionFields {
+  const visible: CaptionFields = {};
+  if (captions) visible.captions = { ...captions, style: publicCaptionStyle(captions.style) };
+  if (text) {
+    visible.text = {
+      ...text,
+      fragments: text.fragments.map((cue) =>
+        cue.style?.font ? { ...cue, style: publicCaptionStyle(cue.style) } : cue
+      ),
+    };
+  }
+  return visible;
+}
+
+export function effectiveCueStyles({ text, captions }: CaptionFields) {
+  return new Map(text?.fragments.map((cue) => [cue.id, cue.style ?? captions?.style]));
+}
+
+function restoreCaptionFont(previous?: ReviewCaptionStyle, next?: ReviewCaptionStyle) {
+  if (!next) return;
+  if (next.font && !isPortableLibraryFont(next.font)) throw Error('protected-field');
+  if (!next.font && previous?.font && !isPortableLibraryFont(previous.font))
+    next.font = previous.font;
 }
 
 export function readTrackValue(root: unknown, path: Path): unknown {
@@ -283,6 +332,26 @@ function bindPatchedAudio(
       if (!isPlainRecord(raw) || typeof raw['id'] !== 'string') continue;
       const previous = originals.get(copies?.get(raw['id']) ?? raw['id']);
       const binding = raw['binding'];
+      // Object moves derive a new anchor only after the caller's patch has passed validation.
+      if (
+        lane === 'voiceover' &&
+        clock.audioStartExplicit &&
+        previous?.sourceAnchor &&
+        binding !== 'timeline'
+      ) {
+        const requested = raw['timelineStart'];
+        if (typeof requested === 'number' && requested !== previous.timelineStart) {
+          if (requested < 0 || requested > clock.duration) throw Error('invalid-range');
+          const moved = moveQuickEditAudioClip(
+            previous,
+            requested,
+            clock.duration,
+            content.audio.voiceoverSegments
+          );
+          raw['sourceAnchor'] = moved.sourceAnchor;
+          raw['timelineStart'] = moved.timelineStart;
+        }
+      }
       if (
         !previous ||
         binding === (previous.binding ?? 'recording') ||
@@ -587,6 +656,45 @@ function placeTrackFocus(
   }
 }
 
+/** A patch can move or copy an item. Only the placement code below can replace its
+ * captured clock. Check the original identities, including edits through a parent. */
+function protectCapturedClocks(
+  before: unknown,
+  after: unknown,
+  copies?: ReadonlyMap<string, string>
+) {
+  if (Array.isArray(after)) {
+    const old: unknown[] = Array.isArray(before) ? before : [];
+    const byId = new Map<string, unknown>();
+    for (const entry of old)
+      if (isPlainRecord(entry) && typeof entry['id'] === 'string') byId.set(entry['id'], entry);
+    for (const [index, entry] of after.entries()) {
+      const id = isPlainRecord(entry) && typeof entry['id'] === 'string' ? entry['id'] : undefined;
+      protectCapturedClocks(id ? byId.get(copies?.get(id) ?? id) : old[index], entry, copies);
+    }
+    return;
+  }
+  if (!isPlainRecord(after)) return;
+  const previous = isPlainRecord(before) ? before : {};
+  const hasMotion = (rows: unknown) =>
+    Array.isArray(rows) && rows.some((row) => isPlainRecord(row) && 'ramp' in row);
+  for (const field of [
+    'visualAnchor',
+    'transitionAnchor',
+    'sourceAnchor',
+    'voiceoverSegments',
+    'freezePlacement',
+  ]) {
+    if (
+      (hasMotion(previous[field]) || hasMotion(after[field])) &&
+      !equalAdvancedContentValue(previous[field], after[field])
+    )
+      throw Error('protected-field');
+  }
+  for (const [key, value] of Object.entries(after))
+    if (value && typeof value === 'object') protectCapturedClocks(previous[key], value, copies);
+}
+
 export function patchTrackContent(
   content: QuickEditAdvancedContent,
   changes: Patch[],
@@ -597,7 +705,12 @@ export function patchTrackContent(
   const focus = clock && changes.some((c) => c.path[0] === 'zoom');
   const audio = clock && changes.some((c) => c.path[0] === 'audio');
   const edges = new WeakMap<object, string[]>();
-  const draft = structuredClone(content);
+  const captionEdit = changes.some(
+    (change) => change.path[0] === 'captions' || change.path[0] === 'text'
+  );
+  const draft = structuredClone(
+    captionEdit ? { ...content, ...publicCaptionTracks(content) } : content
+  );
   // Only original rows can omit a boundary. A replacement keeps both edges across later patches.
   const graphics = clock && changes.some((c) => c.path[0] === 'annotationEffects');
   if (graphics)
@@ -608,6 +721,11 @@ export function patchTrackContent(
     for (const lane of [draft.audio.voiceover, draft.audio.music])
       for (const clip of lane) edges.set(clip, []);
   const candidate = applyTrackChanges(draft, changes, false, undefined, edges);
+  if (clock && isPlainRecord(candidate))
+    for (const key of new Set(changes.map((change) => change.path[0]))) {
+      if (typeof key === 'string')
+        protectCapturedClocks(Reflect.get(content, key), candidate[key], copies);
+    }
   if (clock && focus) placeTrackFocus(content, candidate, clock, edges);
   if (changes.some((c) => c.path[0] === 'text')) updatePatchedCues(content, candidate, copies);
   if (clock && audio) {
@@ -645,8 +763,27 @@ export function patchTrackContent(
     }
     if (Array.isArray(lane['shapeClips']) && !lane['shapeClips'].length) delete lane['shapeClips'];
     if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
+    const groups = content.annotationEffects?.graphicGroups;
+    if (
+      groups?.length &&
+      changes.some(
+        (change) => change.action === 'remove' && change.path[0] === 'annotationEffects'
+      ) &&
+      equalAdvancedContentValue(lane['graphicGroups'], groups)
+    ) {
+      const removed = new Set(groups.flatMap((group) => group.members));
+      for (const list of [lane['shapeClips'], lane['textClips'], lane['instances']])
+        if (Array.isArray(list))
+          for (const clip of list)
+            if (isPlainRecord(clip) && typeof clip['id'] === 'string') removed.delete(clip['id']);
+      if (removed.size) {
+        const remaining = remainingGraphicGroups(groups, removed);
+        if (remaining.length) lane['graphicGroups'] = remaining;
+        else delete lane['graphicGroups'];
+      }
+    }
   }
-  const after = loadQuickEditAdvancedContentState(candidate);
+  const after = loadQuickEditAdvancedContentState(candidate, readSpeedRamps);
   if (after) {
     for (const field of ['clickAnimations', 'keyAnimations', 'actionAudio'])
       if (changes.some((change) => change.path[0] === field))
@@ -659,6 +796,25 @@ export function patchTrackContent(
     !equalAdvancedContentValue(candidate, after)
   )
     throw new Error('invalid-track');
+  if (captionEdit) {
+    restoreCaptionFont(content.captions?.style, after.captions?.style);
+    const previous = effectiveCueStyles(content);
+    for (const cue of after.text?.fragments ?? [])
+      restoreCaptionFont(previous.get(copies?.get(cue.id) ?? cue.id), cue.style);
+  }
+  if (changes.some((change) => change.path[0] === 'annotationEffects')) {
+    // An object edit or whole-lane replacement can otherwise turn a cover into a normal shape.
+    const protectedShapes = new Map(
+      content.annotationEffects?.shapeClips
+        ?.filter((clip) => clip.privacy)
+        .map((clip) => [clip.id, clip])
+    );
+    for (const clip of after.annotationEffects?.shapeClips ?? []) {
+      const before = protectedShapes.get(copies?.get(clip.id) ?? clip.id);
+      if (before && (!clip.privacy || (before.graphicTrack && !clip.graphicTrack)))
+        throw Error('protected-field');
+    }
+  }
   if (changes.some((change) => change.path[0] === 'zoom'))
     checkFocusChanges(content.zoom, after.zoom, copies);
   if (changes.some((c) => c.path[0] === 'audio')) checkTakeSnapshots(content, after, copies);
@@ -671,6 +827,227 @@ export function patchTrackContent(
 }
 
 type Edit = Extract<EditingRequest, { type: 'timeline.edit' }>['edit'];
+
+type SourceSpeed = Extract<ReviewEdit, { kind: 'speed' }>;
+type SpeedBounds = { sourceStart: number; sourceEnd: number; holdSeconds: number };
+
+export function sourceSpeedBounds(
+  { start, end }: { start: number; end: number },
+  edits: readonly ReviewEdit[]
+): SpeedBounds {
+  let holdSeconds = 0;
+  for (const entry of edits) {
+    if (entry.kind !== 'freeze' || entry.start < start || entry.start >= end) continue;
+    if (
+      !edits.some(
+        (item) => item.kind === 'cut' && item.start <= entry.start && item.end > entry.start
+      )
+    )
+      holdSeconds += entry.duration;
+  }
+  return { sourceStart: start, sourceEnd: end, holdSeconds };
+}
+
+/** Only the goal and its transition controls can be sent back as an authored change. */
+export function speedRampFields(ramp: StoredSpeedRamp, holdSeconds: number) {
+  const { curve, inSeconds, outSeconds } = ramp;
+  const edges = { curve, inSeconds, outSeconds };
+  return ramp.mode === 'duration'
+    ? { ...edges, mode: ramp.mode, duration: ramp.windowEnd - ramp.windowStart + holdSeconds }
+    : { ...edges, mode: ramp.mode };
+}
+
+function speedSetting(motion: SpeedRamp, source: boolean) {
+  const { rate } = motion.profile;
+  const { inSeconds, outSeconds } = motion.requested;
+  const keep =
+    (rate !== 1 && (inSeconds > 0 || outSeconds > 0)) || (source && !isReviewSpeedRate(rate));
+  return { rate, ...(keep && { ramp: motion.store() }) };
+}
+
+/** The command carries one target. Only a trusted projection supplies holds and physical endpoints. */
+export function resolveSpeedSetting(
+  bounds: SpeedBounds,
+  input: { rate?: unknown; ramp?: unknown },
+  source: boolean,
+  previous?: SpeedRamp
+) {
+  const { sourceStart, sourceEnd, holdSeconds } = bounds;
+  if (input.ramp === undefined) {
+    if (!isSequenceRate(input.rate) || (source && !isReviewSpeedRate(input.rate)))
+      throw Error('unsupported-rate');
+    return { rate: input.rate };
+  }
+  const parsed = editingSpeedRamp.safeParse(input.ramp);
+  if (!parsed.success) throw Error('invalid-speed-ramp');
+  const { curve, inSeconds, outSeconds } = parsed.data;
+  const { rate } = input;
+  const mode = parsed.data.mode;
+  if (mode === 'duration' ? rate !== undefined : !isSequenceRate(rate))
+    throw Error('invalid-speed-goal');
+  const target =
+    parsed.data.mode === 'duration'
+      ? { mode: parsed.data.mode, duration: parsed.data.duration, holdSeconds }
+      : { mode: parsed.data.mode, rate: Number(rate) };
+  const edges = { sourceStart, sourceEnd, curve, inSeconds, outSeconds };
+  if (previous) {
+    const p = previous.profile;
+    const sameRange = sourceStart === p.sourceStart && sourceEnd === p.sourceEnd && !p.coverage;
+    const sameTarget =
+      target.mode === 'duration'
+        ? p.seconds + holdSeconds === target.duration
+        : p.rate === target.rate;
+    if (sameRange && sameTarget) {
+      const updated = previous.lock(mode).withCurve(curve);
+      if (inSeconds === p.inSeconds && outSeconds === p.outSeconds)
+        return speedSetting(updated, source);
+      if (inSeconds === p.inSeconds || outSeconds === p.outSeconds) {
+        const edge = inSeconds === p.inSeconds ? 'outSeconds' : 'inSeconds';
+        const motion = updated.drag(edge, edges[edge]);
+        if (motion.profile[edge] !== edges[edge]) throw Error('invalid-speed-ramp');
+        return speedSetting(motion, source);
+      }
+    }
+    if (inSeconds === p.inSeconds && outSeconds === p.outSeconds && !p.coverage)
+      return speedSetting(
+        previous.withCurve(curve).resize(target, { sourceStart, sourceEnd }),
+        source
+      );
+  }
+  return speedSetting(SpeedRamp.create(edges, target), source);
+}
+
+export type SpeedView = {
+  ramp?: ReturnType<typeof speedRampFields>;
+  window?: { start: number; end: number };
+  requested?: { inSeconds: number; outSeconds: number };
+};
+type PublicEdit = Exclude<ReviewEdit, SourceSpeed> | (Omit<SourceSpeed, 'ramp'> & SpeedView);
+export function publicSpeedEdit(edit: ReviewEdit, edits: ReviewEdit[]): PublicEdit {
+  if (edit.kind !== 'speed') return edit;
+  const { ramp, ...fields } = edit;
+  if (!ramp) return fields;
+  const { windowStart: start, windowEnd: end, requested } = ramp;
+  return {
+    ...fields,
+    ramp: speedRampFields(ramp, sourceSpeedBounds(edit, edits).holdSeconds),
+    window: { start, end },
+    ...(requested && { requested }),
+  };
+}
+
+function speedPatchInput(edit: SourceSpeed, edits: ReviewEdit[]) {
+  if (!edit.ramp) return edit;
+  const { holdSeconds } = sourceSpeedBounds(edit, edits);
+  return { ...edit, ramp: speedRampFields(edit.ramp, holdSeconds) };
+}
+
+function resolveSpeedPatch(
+  before: SourceSpeed,
+  after: Record<string, unknown>,
+  changes: Changes,
+  document: ReviewDocument,
+  duration: number
+) {
+  const start = after['start'],
+    end = after['end'];
+  if (typeof start !== 'number' || typeof end !== 'number') throw Error('invalid-range');
+  const rateChanged = changes.some((change) => change.path[0] === 'rate');
+  const rampChanged = changes.some((change) => change.path[0] === 'ramp');
+  if (!rampChanged && !rateChanged) {
+    if (!before.ramp) return;
+    if (start === before.start && end === before.end) {
+      after['ramp'] = before.ramp;
+      return;
+    }
+    const moved = createReviewSpeed({
+      id: before.id,
+      previous: before,
+      rate: before.rate,
+      audio: before.audio,
+      selection: { kind: 'range', start, end },
+      boundaries: [0, duration],
+      snapToKeyframes: false,
+      duration,
+      edits: [],
+    });
+    if (moved?.kind !== 'speed' || !moved.ramp) throw Error('invalid-speed-ramp');
+    after['ramp'] = moved.ramp;
+    after['rate'] = moved.rate;
+    return;
+  }
+  const bounds = sourceSpeedBounds({ start, end }, document.edits);
+  const old = before.ramp && SpeedRamp.restore(before.ramp, before.rate, before.start, before.end);
+  let ramp = after['ramp'];
+  if (ramp === undefined && before.ramp && !rateChanged) {
+    const goal =
+      before.ramp.mode === 'duration'
+        ? {
+            mode: 'duration',
+            duration: before.ramp.windowEnd - before.ramp.windowStart + bounds.holdSeconds,
+          }
+        : { mode: 'speed' };
+    ramp = { ...goal, curve: before.ramp.curve, inSeconds: 0, outSeconds: 0 };
+  }
+  const switchOnly =
+    changes.some((change) => change.path[0] === 'ramp' && change.path[1] === 'mode') &&
+    !changes.some(
+      (change) =>
+        change.path[0] === 'ramp' && (change.path.length === 1 || change.path[1] === 'duration')
+    );
+  if (isPlainRecord(ramp) && switchOnly && old) {
+    if (ramp['mode'] === 'duration')
+      ramp['duration'] = old.window(before.start, before.end).duration + bounds.holdSeconds;
+    else delete ramp['duration'];
+    if (
+      !rateChanged &&
+      start === before.start &&
+      end === before.end &&
+      changes.every((change) => change.path[0] !== 'ramp' || change.path[1] === 'mode')
+    ) {
+      const accepted = editingSpeedRamp.safeParse(ramp);
+      if (!accepted.success) throw Error('invalid-speed-ramp');
+      after['ramp'] = old.lock(accepted.data.mode).store(start, end);
+      return;
+    }
+  }
+  const byTime = isPlainRecord(ramp) && ramp['mode'] === 'duration';
+  if (byTime && rateChanged) throw Error('invalid-speed-goal');
+  const goal = resolveSpeedSetting(
+    bounds,
+    { ramp, rate: byTime ? undefined : after['rate'] },
+    true,
+    old
+  );
+  delete after['ramp'];
+  Object.assign(after, goal);
+}
+
+// A stretched sequence clip can have a non-preset constant rate. Use an equivalent
+// zero-edge motion for source-parser admission only, never store it on that clip.
+function checkedSequenceInput(edit: unknown) {
+  if (
+    !isPlainRecord(edit) ||
+    edit['kind'] !== 'speed' ||
+    'ramp' in edit ||
+    !isSequenceRate(edit['rate']) ||
+    isReviewSpeedRate(edit['rate'])
+  )
+    return edit;
+  const start = edit['start'],
+    end = edit['end'];
+  if (typeof start !== 'number' || typeof end !== 'number') throw Error('invalid-range');
+  const motion = SpeedRamp.create(
+    { sourceStart: start, sourceEnd: end, curve: 'smooth', inSeconds: 0, outSeconds: 0 },
+    { mode: 'speed', rate: edit['rate'] }
+  );
+  return { ...edit, ramp: motion.store() };
+}
+function constantEdit(edit: ReviewEdit | null) {
+  if (edit?.kind !== 'speed') return edit;
+  const { ramp: _ramp, ...constant } = edit;
+  return constant;
+}
 
 export function planExistingEdit(
   document: ReviewDocument,
@@ -691,7 +1068,12 @@ export function planExistingEdit(
       ? edit.value && { ...edit.value, id }
       : edit.kind === 'delete'
         ? null
-        : patchTrackValue(before, edit.changes);
+        : patchTrackValue(
+            before && 'kind' in before && before.kind === 'speed'
+              ? speedPatchInput(before, document.edits)
+              : before,
+            edit.changes
+          );
   if (
     (edit.kind === 'duplicate' || edit.kind === 'update') &&
     isPlainRecord(after) &&
@@ -700,6 +1082,7 @@ export function planExistingEdit(
   ) {
     if (after['id'] !== before.id) throw Error('invalid-item');
     after['id'] = id;
+    if (before.kind === 'speed') resolveSpeedPatch(before, after, edit.changes, document, duration);
     const touched = new Set(edit.changes.map((c) => c.path[0]));
     if (before.kind === 'freeze' && touched.has('start') && !touched.has('end'))
       after['end'] = after['start'];
@@ -711,17 +1094,26 @@ export function planExistingEdit(
     }
   }
   if (target === 'edit') normalizeEditScope(after);
+  const previousEdit = edit.kind === 'duplicate' ? null : before;
+  const checkedBefore = document.sequence ? checkedSequenceInput(previousEdit) : previousEdit;
+  const checkedAfter = document.sequence ? checkedSequenceInput(after) : after;
   const operation = parseReviewOperation(
     {
       id: crypto.randomUUID(),
       at: Date.now(),
       target,
-      before: edit.kind === 'duplicate' ? null : before,
-      after,
+      before: checkedBefore,
+      after: checkedAfter,
     },
-    duration
+    duration,
+    'retained',
+    readSpeedRamps
   );
-  if (!operation || !('after' in operation) || !equalAdvancedContentValue(operation.after, after))
+  if (
+    !operation ||
+    !('after' in operation) ||
+    !equalAdvancedContentValue(operation.after, checkedAfter)
+  )
     throw new Error('invalid-item');
   if (operation.target === 'edit' && operation.after) {
     const next = operation.after;
@@ -733,6 +1125,17 @@ export function planExistingEdit(
       (next.frameTime !== previous.frameTime || next.frameDuration !== previous.frameDuration)
     )
       throw new Error('invalid-frame');
+  }
+  if (operation.target === 'edit' && (checkedAfter !== after || checkedBefore !== previousEdit)) {
+    return {
+      id,
+      previous: before,
+      operation: {
+        ...operation,
+        before: checkedBefore === previousEdit ? operation.before : constantEdit(operation.before),
+        after: checkedAfter === after ? operation.after : constantEdit(operation.after),
+      },
+    };
   }
   return { id, operation, previous: before };
 }

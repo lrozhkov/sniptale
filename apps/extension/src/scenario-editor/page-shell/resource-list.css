@@ -33,7 +33,7 @@
   padding: 4px 0;
   color: var(--sniptale-color-text-primary);
   text-align: left;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .guide-resource-main > .sniptale-command-content {
   width: 100%;

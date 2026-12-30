@@ -74,6 +74,42 @@ it('uses an immediate switch for a single gesture and patches only its display',
   expect(host.textContent).not.toContain('gallery.videoReview.click_magnify');
 });
 
+it('shows the saved frame again when gesture feedback is enabled', () => {
+  const change = vi.fn();
+  const render = (effect: 'press' | 'off') =>
+    act(() =>
+      root.render(
+        <PointerFeedbackFields
+          gesture
+          part="animation"
+          values={[
+            {
+              ...REVIEW_CLICK_DEFAULT,
+              effect,
+              gestureAppearance: 'area',
+              gestureArea: { x: 0.25, y: 0.3, width: 0.4, height: 0.4 },
+            },
+          ]}
+          Details={Details}
+          onChange={change}
+        />
+      )
+    );
+  render('off');
+  expect(host.querySelector('[aria-label="gallery.videoReview.gestureAppearance"]')).toBeNull();
+  expect(host.querySelector('details')).toBeNull();
+  act(() => stateChoiceOption('gallery.videoReview.gestureFeedback', 'on').click());
+  expect(change).toHaveBeenCalledExactlyOnceWith({ effect: 'press' });
+  render('press');
+  expect(host.querySelector('[aria-label="gallery.videoReview.gestureAppearance"]')).not.toBeNull();
+  expect(
+    host.querySelector<HTMLInputElement>(
+      'details input[aria-label="gallery.videoReview.gestureArea_x"]'
+    )?.value
+  ).toBe('25');
+  expect(change).toHaveBeenCalledTimes(1);
+});
+
 it('represents mixed batch display with an indeterminate checkbox', () => {
   const change = vi.fn();
   act(() =>
@@ -93,6 +129,32 @@ it('represents mixed batch display with an indeterminate checkbox', () => {
   expect(display.indeterminate).toBe(true);
   act(() => display.click());
   expect(change).toHaveBeenCalledExactlyOnceWith({ effect: 'press' });
+});
+
+it('distinguishes mixed gesture appearances from the default halo', () => {
+  const change = vi.fn();
+  const style = { ...REVIEW_CLICK_DEFAULT, effect: 'press' as const };
+  act(() =>
+    root.render(
+      <PointerFeedbackFields
+        gesture
+        part="animation"
+        values={[
+          { ...style, gestureAppearance: 'path' },
+          { ...style, gestureAppearance: 'area' },
+        ]}
+        Details={Details}
+        onChange={change}
+      />
+    )
+  );
+  expect(host.textContent).toContain('gallery.videoReview.clickMixed');
+  const halo = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.gesture_halo"]'
+  )!;
+  expect(halo.getAttribute('aria-pressed')).toBe('false');
+  act(() => halo.click());
+  expect(change).toHaveBeenCalledExactlyOnceWith({ gestureAppearance: 'halo' });
 });
 
 it('keeps disabled settings read-only through the controlled callback', () => {

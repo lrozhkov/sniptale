@@ -1,5 +1,6 @@
 import { parseVoiceoverAnchors } from './voiceover-validation';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { parseReviewSpeechPhrase, parseReviewSpeechProfile } from './speech-validation';
 import type {
@@ -18,11 +19,20 @@ const revision = (value: unknown): value is number =>
 const time = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 86_400;
 
+/** Frame-height fractions shared by the style editor and the final placement plan. */
+export const reviewCaptionMargin = { default: 0.05, max: 0.5 } as const;
+
 /** Same strict style contract is used by scene defaults and individual overrides. */
 function parseReviewCaptionStyle(value: unknown): ReviewCaptionStyle | null {
   if (
     !isRecord(value) ||
     (value['position'] !== 'top' && value['position'] !== 'bottom') ||
+    (value['font'] !== undefined && !isLibraryFont(value['font'])) ||
+    (value['margin'] !== undefined &&
+      (typeof value['margin'] !== 'number' ||
+        !Number.isFinite(value['margin']) ||
+        value['margin'] < 0 ||
+        value['margin'] > reviewCaptionMargin.max)) ||
     typeof value['fontSize'] !== 'number' ||
     !Number.isFinite(value['fontSize']) ||
     value['fontSize'] < 0.015 ||
@@ -34,7 +44,14 @@ function parseReviewCaptionStyle(value: unknown): ReviewCaptionStyle | null {
   const color = normalizePaintColor(value['color']);
   const background = normalizePaintColor(value['background']);
   return color && background
-    ? { position: value['position'], fontSize: value['fontSize'], color, background }
+    ? {
+        position: value['position'],
+        ...(value['margin'] === undefined ? {} : { margin: value['margin'] }),
+        ...(value['font'] === undefined ? {} : { font: value['font'] }),
+        fontSize: value['fontSize'],
+        color,
+        background,
+      }
     : null;
 }
 

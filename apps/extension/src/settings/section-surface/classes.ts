@@ -94,7 +94,8 @@ export const settingsEditorDiscardOverlayClassName = [
 
 export const settingsEditorDiscardCardClassName = [
   'sniptale-settings-editor-discard-card',
-  'w-full max-w-[360px] rounded-[6px] border border-solid p-4 shadow-[0_8px_24px_#0003]',
+  'w-full max-w-[360px] rounded-[6px] border border-solid p-4',
+  'shadow-[var(--sniptale-shadow-floating-strong)]',
   'border-[var(--sniptale-color-border-strong)] bg-[var(--sniptale-color-surface-panel)]',
 ].join(' ');
 

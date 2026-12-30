@@ -1,3 +1,4 @@
+import { validateGpuPreviewFrame } from '../../features/video/composition/canvas/gpu-preview-plan';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { reviewGpuAnnotationLayer } from './gpu-preview-annotations';
 import { expect, it, vi } from 'vitest';
@@ -282,50 +283,63 @@ it.each([
   }
 );
 
-it('clips source-cropped content to the visible video while preserving its annotation layer', async () => {
-  const f = fixture();
-  const geometry = reviewPresentedGeometry(scene, dimensions, 2);
-  const visible = { x: 100, y: 50, width: 400, height: 240 };
-  const base = {
-    ...geometry.layout,
-    sourceCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
-    visibleVideoRect: visible,
-  };
-  const entry = {
-    instance: {
-      id: 'annotation',
-      attachment: 'content',
-      transform: { x: 0.2, y: 0.2, width: 0.3, height: 0.3, rotation: 0 },
-    },
-    source: { width: 100, height: 80 },
-    bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
-  };
-  const annotations = {
-    describe: () => [],
-    prepareGpu: async () => ({ retain: () => ({ release() {} }), entries: [entry], release() {} }),
-  } as unknown as Parameters<typeof reviewGpuContentLayers>[0]['annotations'];
-  const result = await reviewGpuContentLayers({
-    scene,
-    dimensions,
-    base,
-    geometry,
-    sourceTime: 2,
-    fps: 30,
-    original: f.main,
-    primitives: f.primitives,
-    annotations,
-    admit() {},
-    signal: new AbortController().signal,
-  });
-  expect(result.contentLayers).toHaveLength(1);
-  const allocation = vi
-    .mocked(f.resources.canvas)
-    .mock.results.find((value) => value.type === 'return');
-  const context = allocation!.value.context;
-  expect(context.rect).toHaveBeenCalledWith(visible.x, visible.y, visible.width, visible.height);
-  expect(f.drawImage).not.toHaveBeenCalled();
-  f.primitives.dispose();
-});
+it.each([false, true])(
+  'clips source-cropped content while a viewport mask is dormant (%s)',
+  async (masked) => {
+    const f = fixture();
+    const geometry = reviewPresentedGeometry(scene, dimensions, 2);
+    const visible = { x: 100, y: 50, width: 400, height: 240 };
+    const base = {
+      ...geometry.layout,
+      sourceCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      visibleVideoRect: visible,
+    };
+    const entry = {
+      instance: {
+        id: 'annotation',
+        attachment: 'content',
+        ...(masked
+          ? { layerStyle: { mask: { sourceId: 'canvas', inverted: false, feather: 4 } } }
+          : {}),
+        transform: { x: 0.2, y: 0.2, width: 0.3, height: 0.3, rotation: 0 },
+      },
+      source: { width: 100, height: 80 },
+      bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+    };
+    const annotations = {
+      describe: () => [],
+      prepareGpu: async () => ({
+        retain: () => ({ release() {} }),
+        entries: [entry],
+        release() {},
+      }),
+    } as unknown as Parameters<typeof reviewGpuContentLayers>[0]['annotations'];
+    const result = await reviewGpuContentLayers({
+      scene,
+      dimensions,
+      base,
+      geometry,
+      sourceTime: 2,
+      fps: 30,
+      original: f.main,
+      primitives: f.primitives,
+      annotations,
+      admit() {},
+      signal: new AbortController().signal,
+    });
+    expect(result.contentLayers).toHaveLength(1);
+    expect(
+      visit(result.contentLayers).some((l) => l.cache?.key.startsWith('preview-gpu-matte:'))
+    ).toBe(false);
+    const allocation = vi
+      .mocked(f.resources.canvas)
+      .mock.results.find((value) => value.type === 'return');
+    const context = allocation!.value.context;
+    expect(context.rect).toHaveBeenCalledWith(visible.x, visible.y, visible.width, visible.height);
+    expect(f.drawImage).not.toHaveBeenCalled();
+    f.primitives.dispose();
+  }
+);
 
 it('keeps a source-attached annotation inside the fixed window after inner zoom', async () => {
   const f = fixture();
@@ -1099,6 +1113,103 @@ it('bounds the prepared shape raster and keeps a rotated rectangle inside the le
   }
 });
 
+it('keeps the complete scaled arrowhead when the gesture crosses the viewport edge', () => {
+  const f = fixture();
+  const frame = {
+    ...createReviewRectangle(0, 3, 0),
+    x: -0.02,
+    width: 0.04,
+    height: 0.01,
+    rotation: 90,
+  };
+  const [arrow] = reviewGpuViewportAnnotationLayers({
+    time: 1,
+    primitives: f.primitives,
+    dimensions,
+    preparedDensity: { width: 0.5, height: 0.5 },
+    movingGraphics: true,
+    clips: [
+      {
+        kind: 'arrow',
+        strokeWidth: 1,
+        headSize: 44,
+        attachment: 'viewport',
+        id: frame.id,
+        order: 0,
+        frame,
+      },
+    ],
+  });
+  expect(arrow!.rect.x).toBeLessThan(0);
+  expect(arrow!.rect.x + arrow!.rect.width / 2).toBeCloseTo(0);
+  expect(arrow!.rect.width).toBeGreaterThanOrEqual(44);
+  expect(arrow!.rect.height).toBeGreaterThanOrEqual(88 + frame.width * size.width);
+  expect(arrow!.rect.height).toBeLessThan(size.height);
+  expect(arrow!.cache?.key).toBe('preview-gpu-figure:' + frame.id);
+  f.primitives.dispose();
+  expect(f.release).toHaveBeenCalledOnce();
+});
+
+it('packs a dense paused stack in one ordered raster', () => {
+  const f = fixture();
+  const clips = Array.from({ length: 19 }, (_, order) => ({
+    kind: 'rectangle' as const,
+    attachment: 'viewport' as const,
+    id: 'item-' + order,
+    order,
+    frame: { ...createReviewRectangle(0, 3, order), x: order / 100 },
+  }));
+  const layers = reviewGpuViewportAnnotationLayers({
+    time: 1,
+    primitives: f.primitives,
+    dimensions,
+    preparedDensity: { width: 0.5, height: 0.5 },
+    movingGraphics: true,
+    clips: [createReviewAnnotationTextClip('last', 'Title', 0, 3, 19), ...clips.reverse()],
+  });
+  expect(layers).toHaveLength(1);
+  const canvas = vi.mocked(f.resources.canvas);
+  expect(canvas.mock.calls.map(([role]) => role)).toEqual([
+    'preview-gpu-annotation-measure',
+    'preview-gpu-annotation-text',
+  ]);
+  const context: CanvasRenderingContext2D = canvas.mock.results[1]!.value.context;
+  expect(context.fill).toHaveBeenCalledTimes(19);
+  expect(context.fillText).toHaveBeenCalledOnce();
+  // The painter moves to the raster origin, then to the centre of each shape.
+  const moves = vi.mocked(context.translate).mock.calls;
+  expect(moves[1]![0]).toBeLessThan(moves[2 * clips.length - 1]![0]);
+  f.primitives.dispose();
+});
+
+it('rotates a prepared title loop in pixel space about the group pivot', () => {
+  const f = fixture();
+  const title = createReviewAnnotationTextClip('fixed', 'Title', 0, 4, 0);
+  const place = (motionRotation: number) =>
+    reviewGpuViewportAnnotationLayers({
+      time: 1,
+      primitives: f.primitives,
+      dimensions,
+      preparedDensity: { width: 0.5, height: 0.5 },
+      clips: [
+        {
+          ...title,
+          motionRotation,
+          loop: { preset: 'float', period: 2, amount: 1 },
+        },
+      ],
+    })[0]!.inverse;
+  const original = place(0);
+  const rotated = place(Math.PI / 2);
+  const centerX = (title.transform.x + title.transform.width / 2) * size.width;
+  const centerY = (title.transform.y + title.transform.height / 2) * size.height;
+  expect(-original[2]).toBeCloseTo(centerX);
+  expect(-original[5]).toBeLessThan(centerY);
+  expect(-rotated[2] - centerX).toBeCloseTo(centerY + original[5]);
+  expect(-rotated[5]).toBeCloseTo(centerY);
+  f.primitives.dispose();
+});
+
 it('reuses shadow material across independent screen and sample moves and releases each lease', () => {
   const f = fixture(),
     release = vi.fn(),
@@ -1119,12 +1230,16 @@ it('reuses shadow material across independent screen and sample moves and releas
           id: frame.id,
           order: 0,
           frame: { ...frame, x, sourceX: x },
+          ...(x === 0.2 ? { layerStyle: { blend: 'screen' as const } } : {}),
         },
       ],
       live: { ...size, picture: { source } },
     });
     expect(layers[0]?.cache?.revision).toBe(revision);
     expect(layers[1]?.source).toBe(source);
+    expect(layers.map((layer) => layer.blend)).toEqual(
+      x === 0.2 ? ['screen', 'screen'] : [undefined, undefined]
+    );
   }
   const [a, b] = material.mock.calls as unknown as unknown[][];
   expect(a?.slice(0, 3)).toEqual(b?.slice(0, 3));
@@ -1337,5 +1452,109 @@ it('warps split finalAnnotationText and styleViewportLayers while keeping backgr
     throw new Error('Expected clipped split viewport group after fade.');
   expect(postFadeViewport.layers[0]!.inverse).toEqual(shiftInverse);
   expect(postFadeViewport.layers[1]!.blend).toBe('mask');
+  f.primitives.dispose();
+});
+
+it('preserves blend order and crops an animated subtraction to the target bounds', () => {
+  const f = fixture();
+  const shape = createReviewRectangle(0, 4, 0);
+  const frame = { ...shape, x: 0.1, y: 0.1, width: 0.25, height: 0.5 };
+  const base = {
+    kind: 'rectangle' as const,
+    attachment: 'viewport' as const,
+    id: 'target',
+    order: 0,
+    frame,
+  };
+  const clips = [
+    {
+      ...base,
+      layerStyle: {
+        blend: 'difference' as const,
+        combine: { operation: 'subtract' as const, sourceId: 'hole' },
+      },
+    },
+    { ...base, id: 'hole', order: 1 },
+  ];
+  const layers = reviewGpuViewportAnnotationLayers({
+    time: 1,
+    clips,
+    primitives: f.primitives,
+    dimensions,
+  });
+  expect(layers).toHaveLength(1);
+  expect(layers[0]?.blend).toBe('difference');
+  expect(layers[0]?.rect.width).toBeLessThan(size.width / 2);
+  f.primitives.dispose();
+  expect(f.release).toHaveBeenCalledOnce();
+});
+
+it('validates simultaneous titles sharing a matte with different feather radii', () => {
+  const f = fixture();
+  const frame = createReviewRectangle(0, 4, 0);
+  const clips = [0, 12, 12].map((feather, i) => ({
+    ...createReviewAnnotationTextClip('title' + i, 'Title', 0, 4, i + 1),
+    attachment: 'viewport' as const,
+    layerStyle: { mask: { sourceId: frame.id, inverted: false, feather } },
+  }));
+  const layers = reviewGpuViewportAnnotationLayers({
+    time: 1,
+    clips: [...clips, { kind: 'rectangle', attachment: 'viewport', frame, id: frame.id, order: 0 }],
+    primitives: f.primitives,
+    dimensions,
+  });
+  expect(layers).toHaveLength(3);
+  expect(
+    vi
+      .mocked(f.resources.canvas)
+      .mock.calls.filter(([role]) => role.startsWith('preview-gpu-matte:'))
+  ).toHaveLength(2);
+  vi.stubGlobal('VideoFrame', class {});
+  try {
+    validateGpuPreviewFrame(
+      { layers, logical: size, output: dimensions.backing, signal: new AbortController().signal },
+      8192
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  f.primitives.dispose();
+});
+
+it('keeps content titles independent of canvas masks while preserving blend', async () => {
+  const f = fixture();
+  const geometry = reviewPresentedGeometry(scene, dimensions, 2);
+  const title = {
+    ...createReviewAnnotationTextClip('label', 'Title', 0, 4, 0),
+    attachment: 'content' as const,
+    layerStyle: {
+      blend: 'screen' as const,
+      mask: { sourceId: 'canvas', inverted: false, feather: 4 },
+    },
+  };
+  const result = await reviewGpuContentLayers({
+    scene: {
+      ...scene,
+      annotationEffects: {
+        segments: [],
+        snapshots: [],
+        lane: { enabled: true, instances: [], textClips: [title] },
+      },
+    },
+    dimensions,
+    base: geometry.layout,
+    geometry,
+    sourceTime: 2,
+    fps: 30,
+    original: f.main,
+    primitives: f.primitives,
+    annotations: null,
+    admit() {},
+    signal: new AbortController().signal,
+  });
+  expect(
+    visit(result.contentLayers).some((l) => l.cache?.key.startsWith('preview-gpu-matte:'))
+  ).toBe(false);
+  expect(result.contentLayers.some((l) => l.blend === 'screen')).toBe(true);
   f.primitives.dispose();
 });

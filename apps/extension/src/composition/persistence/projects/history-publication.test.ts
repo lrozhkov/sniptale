@@ -127,7 +127,9 @@ beforeEach(async () => {
                 ? 'projectId'
                 : store === 'asset_operations'
                   ? 'operationId'
-                  : store === 'sync_capture'
+                  : store === 'sync_capture' ||
+                      store === 'library_folder_state' ||
+                      store === 'library_placements'
                     ? 'key'
                     : 'id';
         const created = database.createObjectStore(store, { keyPath });

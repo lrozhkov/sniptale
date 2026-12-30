@@ -34,7 +34,9 @@ import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types
 import {
   cloneSettingsTransferJsonValue,
   stringifySettingsTransferPackage,
+  type SettingsTransferStrategy,
 } from '../../../contracts/settings-transfer';
+import { fingerprintPaletteAcceptance } from '../../../workflows/settings-transfer';
 import { createSurfaceStylePresetCatalog } from '../../../composition/persistence/surface-style-presets/catalog';
 import { createSystemViewportPresetCatalog } from '../../../features/viewport-presets/catalog';
 import { serializeSurfaceStylePresetCatalog } from '../../../composition/persistence/surface-style-presets/parser';
@@ -44,6 +46,7 @@ const mocks = vi.hoisted(() => ({
   apply: vi.fn(),
   completeBackup: vi.fn(),
   read: vi.fn(),
+  readPalette: vi.fn(),
 }));
 
 vi.mock('../../../workflows/settings-transfer', async (importOriginal) => ({
@@ -55,6 +58,7 @@ vi.mock('../../../composition/persistence/settings-transfer', async (importOrigi
   ...(await importOriginal<typeof import('../../../composition/persistence/settings-transfer')>()),
   applySettingsTransferDomains: mocks.apply,
   readSettingsTransferSnapshot: mocks.read,
+  readSettingsTransferImportSnapshot: mocks.readPalette,
 }));
 
 vi.mock(
@@ -632,6 +636,311 @@ it('safe-merges a conflicting AI model as a strict owner-valid copy', async () =
     })
   );
   expect(JSON.stringify(mocks.apply.mock.calls.at(-1))).not.toContain('customized');
+});
+
+const paletteId = 'interface.preferences.palettes';
+const pair = {
+  schemaVersion: 1,
+  light: { selected: 'sniptale', overrides: {} },
+  dark: { selected: 'sniptale', overrides: {} },
+};
+function interfaceBackup(data: Record<string, unknown>) {
+  return stringifySettingsTransferPackage({
+    format: 'sniptale-settings',
+    formatVersion: 1,
+    exportKind: 'backup',
+    exportedAt: '2026-08-16T12:00:00.000Z',
+    source: { appVersion: '1.0.0' },
+    domains: {
+      'interface.preferences': { schemaVersion: 1, data: cloneSettingsTransferJsonValue(data) },
+    },
+  });
+}
+
+async function inspectInterface(fileText: string) {
+  const inspected = await executeSettingsTransferOperation({
+    type: MessageType.SETTINGS_TRANSFER,
+    operation: 'inspect-import',
+    fileText,
+  });
+  if (!('inspection' in inspected)) throw new Error('Expected import inspection');
+  return {
+    type: MessageType.SETTINGS_TRANSFER,
+    operation: 'commit-import',
+    fileText,
+    strategy: 'exact-restore',
+    selectedNodeIds: [paletteId],
+    decisions: {},
+    fingerprint: inspected.inspection.fingerprint,
+    destructiveConfirmed: true,
+  } as const;
+}
+
+function interfaceSnapshot() {
+  return {
+    ...snapshot('png', 100),
+    domains: {
+      'interface.preferences': {
+        schemaVersion: 1,
+        data: { palettes: pair, theme: 'light', locale: 'en' },
+      },
+    },
+  };
+}
+
+const warningPair = {
+  ...pair,
+  schemaVersion: 2,
+  light: { selected: 'neutral', overrides: { warm: { secondary: '#737373' } } },
+};
+
+async function reviewWarning(
+  fileText: string,
+  strategy: SettingsTransferStrategy,
+  selectedNodeIds: string[]
+) {
+  const result = await executeSettingsTransferOperation({
+    type: MessageType.SETTINGS_TRANSFER,
+    operation: 'inspect-import',
+    fileText,
+  });
+  if (!('inspection' in result)) throw new Error('Expected inspected settings');
+  const { inspection } = result;
+  const request = {
+    type: MessageType.SETTINGS_TRANSFER,
+    operation: 'commit-import',
+    fileText,
+    strategy,
+    selectedNodeIds,
+    decisions: {},
+    fingerprint: inspection.fingerprint,
+    destructiveConfirmed: strategy === 'exact-restore',
+  } as const;
+  const contrastAcceptance = await fingerprintPaletteAcceptance({
+    ...request,
+    package: inspection.package,
+    tree: inspection.tree,
+  });
+  return { request, contrastAcceptance };
+}
+
+it('checks acceptance only for effective replacement', async () => {
+  const file = interfaceBackup({ palettes: warningPair, theme: 'dark' });
+  const current = interfaceSnapshot();
+  mocks.readPalette.mockResolvedValue({
+    snapshot: current,
+    paletteIdentity: 'original:2',
+    isCurrent: async () => true,
+  });
+  const theme = 'interface.preferences.theme';
+  const { request, contrastAcceptance } = await reviewWarning(file, 'safe-merge', []);
+  const accepted = { ...request, contrastAcceptance };
+  expect(contrastAcceptance).not.toBe(request.fingerprint);
+  const changed = { ...warningPair, light: { ...warningPair.light, selected: 'warm' } };
+  for (const invalid of [
+    request,
+    { ...request, contrastAcceptance: request.fingerprint },
+    { ...accepted, fileText: interfaceBackup({ palettes: changed, theme: 'dark' }) },
+    { ...accepted, fileText: interfaceBackup({ palettes: warningPair, theme: 'light' }) },
+    { ...accepted, selectedNodeIds: [paletteId] },
+    { ...accepted, selectedNodeIds: [theme] },
+    { ...accepted, strategy: 'overwrite-matching' as const },
+    { ...accepted, decisions: { [paletteId]: 'keep-local' as const } },
+    { ...accepted, decisions: { [theme]: 'keep-local' as const } },
+    { ...accepted, fileText: interfaceBackup({ palettes: pair, theme: 'dark' }) },
+  ]) {
+    await expect(executeSettingsTransferOperation(invalid)).rejects.toThrow('palette');
+  }
+  expect(mocks.apply).not.toHaveBeenCalled();
+  const committed = await executeSettingsTransferOperation(accepted);
+  expect(committed).toMatchObject({ report: { status: 'committed' } });
+  expect(JSON.stringify(committed)).not.toContain(contrastAcceptance);
+  expect(mocks.apply.mock.calls.at(-1)?.[0]).toMatchObject({
+    acceptedPalettes: warningPair,
+    domains: { 'interface.preferences': { data: { palettes: warningPair } } },
+  });
+  for (const skip of [
+    { ...request, selectedNodeIds: [theme] },
+    { ...request, decisions: { [paletteId]: 'keep-local' as const } },
+  ]) {
+    await executeSettingsTransferOperation(skip);
+    const applied = mocks.apply.mock.calls.at(-1)?.[0];
+    expect(applied.domains['interface.preferences'].data).not.toHaveProperty('palettes');
+    expect(applied).not.toHaveProperty('acceptedPalettes');
+  }
+
+  mocks.readPalette.mockResolvedValue({
+    snapshot: {
+      ...current,
+      domains: {
+        'interface.preferences': { schemaVersion: 1, data: { palettes: warningPair } },
+      },
+    },
+    paletteIdentity: 'same:0',
+    isCurrent: async () => true,
+  });
+  for (const strategy of ['safe-merge', 'overwrite-matching', 'exact-restore'] as const) {
+    const review = await reviewWarning(file, strategy, [paletteId]);
+    const confirmed = { ...review.request, contrastAcceptance: review.contrastAcceptance };
+    if (strategy === 'safe-merge') {
+      await expect(executeSettingsTransferOperation(confirmed)).rejects.toThrow('palette');
+      await executeSettingsTransferOperation(review.request);
+      expect(mocks.apply.mock.calls.at(-1)?.[0]).not.toHaveProperty('acceptedPalettes');
+      continue;
+    }
+    await expect(executeSettingsTransferOperation(review.request)).rejects.toThrow('palette');
+    if (strategy === 'exact-restore') {
+      await expect(
+        executeSettingsTransferOperation({ ...confirmed, destructiveConfirmed: false })
+      ).rejects.toThrow('destructive confirmation');
+    }
+    await executeSettingsTransferOperation(confirmed);
+    expect(mocks.apply.mock.calls.at(-1)?.[0].acceptedPalettes).toEqual(warningPair);
+  }
+});
+
+it('rechecks import and connected access after a concurrent palette replacement', async () => {
+  const file = interfaceBackup({ palettes: warningPair });
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let identity = 'initial:1';
+  mocks.readPalette.mockImplementation(async (permit?: unknown) => {
+    if (permit) {
+      entered.resolve();
+      await finish.promise;
+    }
+    return {
+      snapshot: interfaceSnapshot(),
+      paletteIdentity: identity,
+      isCurrent: async () => true,
+    };
+  });
+  const original = await reviewWarning(file, 'safe-merge', [paletteId]);
+  const pending = executeSettingsTransferOperation({
+    ...original.request,
+    contrastAcceptance: original.contrastAcceptance,
+  });
+  await entered.promise;
+  identity = 'replacement:1';
+  finish.resolve();
+  await expect(pending).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  const renewed = await reviewWarning(file, 'safe-merge', [paletteId]);
+  await expect(
+    executeSettingsTransferOperation({
+      ...renewed.request,
+      contrastAcceptance: original.contrastAcceptance,
+    })
+  ).rejects.toThrow('palette');
+  expect(mocks.apply).not.toHaveBeenCalled();
+  await executeSettingsTransferOperation({
+    ...renewed.request,
+    contrastAcceptance: renewed.contrastAcceptance,
+  });
+  expect(mocks.apply).toHaveBeenCalledTimes(1);
+});
+
+it('rejects inspected import after equal restore', async () => {
+  const file = interfaceBackup({ palettes: pair });
+  const generation = crypto.randomUUID();
+  let identity: string | null = generation + ':0';
+  mocks.readPalette.mockImplementation(async () => {
+    const initial = identity;
+    return initial
+      ? {
+          snapshot: interfaceSnapshot(),
+          paletteIdentity: initial,
+          isCurrent: async () => identity === initial,
+        }
+      : null;
+  });
+  const inspected = await inspectInterface(file);
+  expect(inspected.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(file).not.toContain(generation);
+  for (const other of [generation + ':2', crypto.randomUUID() + ':0', null]) {
+    identity = other;
+    await expect(
+      executeSettingsTransferOperation({ ...inspected, selectedNodeIds: [paletteId] })
+    ).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  }
+  identity = 'missing:' + crypto.randomUUID();
+  const absent = await inspectInterface(file);
+  identity = crypto.randomUUID() + ':0';
+  await expect(
+    executeSettingsTransferOperation({ ...absent, selectedNodeIds: [paletteId] })
+  ).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  identity = null;
+  await expect(
+    executeSettingsTransferOperation({ ...absent, selectedNodeIds: [paletteId] })
+  ).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  await expect(inspectInterface(file)).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  identity = 'missing:' + crypto.randomUUID();
+  await expect(
+    executeSettingsTransferOperation({ ...absent, selectedNodeIds: [paletteId] })
+  ).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<boolean>();
+  mocks.readPalette.mockResolvedValueOnce({
+    snapshot: interfaceSnapshot(),
+    paletteIdentity: identity,
+    isCurrent: () => {
+      started.resolve();
+      return finish.promise;
+    },
+  });
+  const pending = inspectInterface(file);
+  await started.promise;
+  identity = 'missing:' + crypto.randomUUID();
+  finish.resolve(false);
+  await expect(pending).rejects.toBeInstanceOf(SettingsTransferStalePlanError);
+  expect(mocks.apply).not.toHaveBeenCalled();
+  const renewed = await inspectInterface(file);
+  await executeSettingsTransferOperation({ ...renewed, selectedNodeIds: [paletteId] });
+  expect(mocks.apply).toHaveBeenCalledTimes(1);
+  expect(mocks.apply.mock.calls[0]![0].domains['interface.preferences'].data.palettes).toEqual({
+    ...pair,
+    schemaVersion: 2,
+  });
+  expect(mocks.readPalette).toHaveBeenLastCalledWith(expect.any(Object));
+});
+
+it('preserves local palette identity for legacy files, unselected fields and keep-local', async () => {
+  mocks.read.mockResolvedValue(interfaceSnapshot());
+  mocks.readPalette.mockResolvedValue({
+    snapshot: interfaceSnapshot(),
+    paletteIdentity: 'version:0',
+    isCurrent: async () => true,
+  });
+  const legacy = await inspectInterface(interfaceBackup({ theme: 'dark', locale: 'ru' }));
+  await executeSettingsTransferOperation({ ...legacy, selectedNodeIds: [] });
+  expect(mocks.readPalette).not.toHaveBeenCalled();
+  const replacement = { ...pair, dark: { ...pair.dark, selected: 'warm' } };
+  const inspected = await inspectInterface(
+    interfaceBackup({ palettes: replacement, theme: 'dark', locale: 'ru' })
+  );
+  for (const field of ['theme', 'locale']) {
+    await executeSettingsTransferOperation({
+      ...inspected,
+      selectedNodeIds: ['interface.preferences.' + field],
+    });
+  }
+  await executeSettingsTransferOperation({
+    ...inspected,
+    selectedNodeIds: [paletteId],
+    strategy: 'safe-merge',
+    decisions: { [paletteId]: 'keep-local' },
+  });
+  for (const [request] of mocks.apply.mock.calls) {
+    expect(request.domains['interface.preferences'].data).not.toHaveProperty('palettes');
+  }
+  await executeSettingsTransferOperation({
+    ...inspected,
+    selectedNodeIds: [paletteId],
+    strategy: 'overwrite-matching',
+  });
+  expect(mocks.apply.mock.calls.at(-1)![0].domains['interface.preferences'].data.palettes).toEqual({
+    ...replacement,
+    schemaVersion: 2,
+  });
 });
 
 function snapshot(format: 'jpeg' | 'png' | 'webp', quality: number) {

@@ -4,6 +4,7 @@ import { act } from 'react';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 import {
   EditorStart,
   useEditorStartItems,
@@ -91,6 +92,48 @@ it('keeps Create and Open available when the recent list fails', () => {
   expect(actions.onCreate).toHaveBeenCalledOnce();
   act(() => container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click());
   expect(actions.onRetry).toHaveBeenCalledOnce();
+});
+it('opens a project folder independently of its source media and preserves the exact choice', () => {
+  const project = { kind: 'image-project' as const, id: 'p' };
+  const onSelect = vi.fn();
+  act(() =>
+    root.render(
+      <EditorStart
+        {...labels}
+        items={[
+          { id: 'm', title: 'Original', detail: '' },
+          { id: 'p', title: 'Artwork', detail: '', folderItem: project },
+        ]}
+        status="ready"
+        folders={{
+          enabled: true,
+          failed: false,
+          change: vi.fn(),
+          retry: vi.fn(),
+          snapshot: {
+            ...emptyFolderSnapshot(),
+            folders: [{ id: 'f', tree: 'projects', name: 'Print', parentId: null, revision: '1' }],
+            placements: [{ folderId: 'f', item: project, revision: '1' }],
+          },
+        }}
+        onSelect={onSelect}
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+        onRetry={vi.fn()}
+      />
+    )
+  );
+  expect(container.textContent).toContain('Original');
+  const folder = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find(
+    (item) => item.textContent === 'Print'
+  );
+  act(() => folder?.click());
+  expect(container.textContent).not.toContain('Original');
+  expect(onSelect).not.toHaveBeenCalled();
+  act(() =>
+    container.querySelector<HTMLButtonElement>('[data-ui="editor.start.project"]')!.click()
+  );
+  expect(onSelect).toHaveBeenCalledWith('p');
 });
 
 it('sorts equal timestamps by stable id without mutating the source', () => {

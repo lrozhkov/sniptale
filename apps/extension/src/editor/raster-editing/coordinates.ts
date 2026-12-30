@@ -1,3 +1,4 @@
+import { nativeRasterMatrix } from '../document/model/raster-geometry';
 import type { FabricImage, FabricObject } from 'fabric';
 import type { EditorFrameSettings } from '../../features/editor/document/types';
 import { getBackgroundImageLayout } from '../controller/background/geometry';
@@ -24,14 +25,10 @@ export function createNativeRasterGeometry(
   source: RasterSize,
   crop: PixelBounds = { x: image.cropX, y: image.cropY, width: image.width, height: image.height }
 ): RasterSourceGeometry {
-  assertRasterSize(source);
-  const [a, b, c, d, e, f] = image.calcTransformMatrix();
-  const x = -image.cropX - image.width / 2;
-  const y = -image.cropY - image.height / 2;
   return {
     ...source,
     crop: { ...crop },
-    sourceToScene: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
+    sourceToScene: nativeRasterMatrix(image, source),
     periodic: false,
   };
 }

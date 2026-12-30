@@ -111,6 +111,9 @@ it('scopes family selectors to typed targets and patches only the edited common 
     ).toBeNull();
     const selectors = host.querySelectorAll('select');
     expect(selectors).toHaveLength(3);
+    expect(host.querySelector('option[value="keyboard-recorded-v2"]')).toBeNull();
+    expect(host.querySelector('option[value="typing-recorded-v2"]')).toBeNull();
+    expect(host.querySelector('option[value$="paired-v2"]')).toBeNull();
     act(() => {
       selectors[0]!.value = 'mouse-soft-v1';
       selectors[0]!.dispatchEvent(new Event('change', { bubbles: true }));
@@ -135,11 +138,80 @@ it('scopes family selectors to typed targets and patches only the edited common 
     vi.unstubAllGlobals();
   }
 });
+
+it('retains an unavailable saved rhythm without offering it for audition or a mixed batch', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const key: ReviewActionAudioTarget = { ref: { kind: 'action', id: 'key' }, family: 'keyboard' };
+  const captured: ReviewActionAudioTarget = {
+    ref: { kind: 'action', id: 'captured' },
+    family: 'keyboard',
+    recorded: true,
+  };
+  const onChange = vi.fn();
+  const onAudition = vi.fn();
+  const render = (targets: ReviewActionAudioTarget[]) =>
+    act(() =>
+      root.render(
+        <ActionAudioFields
+          targets={targets}
+          settings={[
+            {
+              ...REVIEW_ACTION_AUDIO_DEFAULT,
+              ref: key.ref,
+              enabled: true,
+              presetId: 'keyboard-recorded-v2',
+            },
+          ]}
+          busy={false}
+          onChange={onChange}
+          onAudition={onAudition}
+        />
+      )
+    );
+  const rhythm = () =>
+    host.querySelector<HTMLOptionElement>('option[value="keyboard-recorded-v2"]');
+  try {
+    render([key]);
+    expect(rhythm()?.selected).toBe(true);
+    expect(rhythm()?.disabled).toBe(true);
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull();
+    const listen = host.querySelector<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.videoReview.actionAudioListen')}"]`
+    )!;
+    expect(listen.disabled).toBe(true);
+    act(() => listen.click());
+    expect(onAudition).not.toHaveBeenCalled();
+    render([captured, key]);
+    expect(rhythm()).toBeNull();
+    expect(host.querySelector('option[value="keyboard-v1"]')).not.toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    render([captured]);
+    expect(rhythm()?.disabled).toBe(false);
+    const select = host.querySelector('select')!;
+    act(() => {
+      select.value = 'keyboard-recorded-v2';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([captured], {
+      presetId: 'keyboard-recorded-v2',
+    });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('paired phases and recorded repeats target their own families and stop audition on selection change', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'),
     root = createRoot(host);
-  const mouse: ReviewActionAudioTarget = { ref: { kind: 'action', id: 'mouse' }, family: 'mouse' };
+  const mouse: ReviewActionAudioTarget = {
+    ref: { kind: 'action', id: 'mouse' },
+    family: 'mouse',
+    recorded: true,
+  };
   const typing: ReviewActionAudioTarget = {
     ref: { kind: 'signal', id: 'typing' },
     family: 'typing',
@@ -252,6 +324,109 @@ it('paired phases and recorded repeats target their own families and stop auditi
   }
 });
 
+it('auditions a sounding event and disables silent paired clicks', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onAudition = vi.fn();
+  const targets: ReviewActionAudioTarget[] = ['silent', 'audible'].map((id) => ({
+    ref: { kind: 'action', id },
+    family: 'mouse',
+    recorded: true,
+  }));
+  const render = (upEnabled: boolean) =>
+    act(() =>
+      root.render(
+        <ActionAudioFields
+          targets={targets}
+          settings={targets.map(({ ref }, index) => ({
+            ...REVIEW_ACTION_AUDIO_DEFAULT,
+            ref,
+            enabled: true,
+            volume: index ? 0.3 : 0,
+            presetId: 'mouse-soft-paired-v2',
+            downEnabled: false,
+            upEnabled,
+          }))}
+          busy={false}
+          onChange={vi.fn()}
+          onAudition={onAudition}
+        />
+      )
+    );
+  const play = () =>
+    host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.actionAudioListen')}"]`
+    )!;
+  try {
+    render(true);
+    act(() => play().click());
+    expect(onAudition).toHaveBeenCalledWith(targets[1], expect.objectContaining({ volume: 0.3 }));
+    render(false);
+    expect(play().disabled).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps common levels first and restores each gain when its phase is enabled', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const targets: ReviewActionAudioTarget[] = [
+    { ref: { kind: 'action', id: 'mouse' }, family: 'mouse', recorded: true },
+    { ref: { kind: 'action', id: 'key' }, family: 'keyboard', recorded: true },
+  ];
+  const onChange = vi.fn();
+  const render = (enabled: boolean, downEnabled: boolean, upEnabled: boolean) =>
+    act(() =>
+      root.render(
+        <ActionAudioFields
+          targets={targets}
+          settings={targets.map(({ ref, family }) => ({
+            ...REVIEW_ACTION_AUDIO_DEFAULT,
+            ref,
+            enabled,
+            presetId: family === 'mouse' ? 'mouse-soft-paired-v2' : 'keyboard-recorded-v2',
+            downEnabled,
+            upEnabled,
+            downGain: 0.25,
+            upGain: 0.75,
+          }))}
+          busy={false}
+          onChange={onChange}
+        />
+      )
+    );
+  const rows = () =>
+    [...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].map((input) => [
+      input.getAttribute('aria-label'),
+      input.value,
+    ]);
+  const common = [
+    [translate('gallery.videoReview.actionAudioVolume'), '35'],
+    [translate('gallery.videoReview.actionAudioOffset'), '0'],
+  ];
+  const down = [translate('gallery.videoReview.actionAudioDownGain'), '25'];
+  const up = [translate('gallery.videoReview.actionAudioUpGain'), '75'];
+  try {
+    render(false, true, true);
+    expect(rows()).toEqual(common);
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull();
+    render(true, false, true);
+    expect(rows()).toEqual([...common, up]);
+    render(true, true, false);
+    expect(rows()).toEqual([...common, down]);
+    render(true, true, true);
+    expect(rows()).toEqual([...common, down, up]);
+    expect(onChange).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shows None for a persisted disabled preset and keeps audition beside its selector', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'),
@@ -300,10 +475,10 @@ it('shows mixed paired phases and keyboard repeats as indeterminate bulk boolean
     root = createRoot(host),
     change = vi.fn();
   const targets: ReviewActionAudioTarget[] = [
-    { ref: { kind: 'action', id: 'mouse-a' }, family: 'mouse' },
-    { ref: { kind: 'action', id: 'mouse-b' }, family: 'mouse' },
-    { ref: { kind: 'action', id: 'key-a' }, family: 'keyboard' },
-    { ref: { kind: 'action', id: 'key-b' }, family: 'keyboard' },
+    { ref: { kind: 'action', id: 'mouse-a' }, family: 'mouse', recorded: true },
+    { ref: { kind: 'action', id: 'mouse-b' }, family: 'mouse', recorded: true },
+    { ref: { kind: 'action', id: 'key-a' }, family: 'keyboard', recorded: true },
+    { ref: { kind: 'action', id: 'key-b' }, family: 'keyboard', recorded: true },
   ];
   try {
     act(() =>
@@ -331,6 +506,11 @@ it('shows mixed paired phases and keyboard repeats as indeterminate bulk boolean
       `[aria-label="${translate('gallery.videoReview.actionAudioRepeats')}"]`
     )!;
     expect(down.indeterminate).toBe(true);
+    expect(
+      host.querySelector(
+        `input[aria-label="${translate('gallery.videoReview.actionAudioDownGain')}"]`
+      )
+    ).not.toBeNull();
     expect(repeats.indeterminate).toBe(true);
     act(() => down.click());
     expect(change).toHaveBeenLastCalledWith(targets.slice(0, 2), { downEnabled: true });

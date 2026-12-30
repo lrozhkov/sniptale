@@ -68,6 +68,13 @@ it('validates checkpoint state freshness against the current diff fingerprint', 
 
     expect(() => checkpointHelpers.assertFreshCheckpointState(context, 'qa:build')).not.toThrow();
 
+    const current = checkpointHelpers.readCheckpointState();
+    checkpointHelpers.writeCheckpointState({ ...current, version: 'qa-checkpoint-v3' });
+    expect(() => checkpointHelpers.assertFreshCheckpointState(context, 'qa:closeout')).toThrow(
+      'checkpoint state version is stale'
+    );
+    checkpointHelpers.writeCheckpointState(current);
+
     writeFile(root, 'tooling/qa/unchanged-owner.mjs', 'export const authority = 1;\n');
     expect(() => checkpointHelpers.assertFreshCheckpointState(context, 'qa:build')).toThrow(
       /controlDigest changed/u

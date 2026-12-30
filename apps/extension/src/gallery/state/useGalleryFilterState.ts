@@ -67,9 +67,17 @@ function resolveStateAction<T>(action: SetStateAction<T>, current: T): T {
   return typeof action === 'function' ? (action as (value: T) => T)(current) : action;
 }
 
-export function useGalleryFilterState() {
+export function useGalleryFilterState(folderMode = false) {
   const [filterPreferences, setFilterPreferences] = useState(getInitialFilterPreferences);
   const filterPreferencesRef = useRef(filterPreferences);
+  const [folderPreferences, setFolderPreferences] = useState<GalleryFilterPreferences>({
+    activeSavedViewId: null,
+    folderFilter: 'all',
+    activeTags: [],
+    facetFilters: EMPTY_FACET_FILTERS,
+    scope: 'all',
+  });
+  const preferences = folderMode ? folderPreferences : filterPreferences;
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const searchState = useGallerySearchState();
   const { switchTrashMode: switchSearchTrashMode } = searchState.actions;
@@ -105,13 +113,14 @@ export function useGalleryFilterState() {
       folderFilter: resolveStateAction(action, current.folderFilter),
       scope: 'all',
     }));
+  const update = folderMode ? setFolderPreferences : updateFilterPreferences;
   const setScope: Dispatch<SetStateAction<GalleryScope>> = (action) =>
-    updateFilterPreferences((current) => ({
+    update((current) => ({
       ...current,
       scope: resolveStateAction(action, current.scope),
     }));
   const setActiveTags: Dispatch<SetStateAction<string[]>> = (action) =>
-    updateFilterPreferences((current) => ({
+    update((current) => ({
       ...current,
       activeTags: resolveStateAction(action, current.activeTags),
     }));
@@ -122,13 +131,13 @@ export function useGalleryFilterState() {
       setActiveTags,
       setFolderFilter,
       setFacetFilter: (id: GalleryFacetFilterId, values: string[]) =>
-        updateFilterPreferences((current) => ({
+        update((current) => ({
           ...current,
           facetFilters: { ...current.facetFilters, [id]: values },
         })),
       resetFilters: () => {
-        if (!savedViewState.resetToSavedView()) {
-          updateFilterPreferences((current) => ({
+        if (folderMode || !savedViewState.resetToSavedView()) {
+          update((current) => ({
             ...current,
             activeTags: [],
             facetFilters: EMPTY_FACET_FILTERS,
@@ -146,13 +155,14 @@ export function useGalleryFilterState() {
     },
     state: {
       ...savedViewState.state,
-      activeTags: filterPreferences.activeTags,
-      facetFilters: filterPreferences.facetFilters,
-      folderFilter: filterPreferences.folderFilter,
+      ...(folderMode ? { activeSavedView: null, isSavedViewDirty: false } : {}),
+      activeTags: preferences.activeTags,
+      facetFilters: preferences.facetFilters,
+      folderFilter: preferences.folderFilter,
       search: searchState.state.search,
       appliedSearch: searchState.state.appliedSearch,
       trashMode: searchState.state.trashMode,
-      scope: filterPreferences.scope,
+      scope: preferences.scope,
       selectedIds,
       selectionTagDraft,
       sortMode,

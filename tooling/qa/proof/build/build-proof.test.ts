@@ -128,6 +128,38 @@ it('materializes an externally verified archive without accepting a ci:build out
   );
 });
 
+it('binds reuse to the source run, attempt, commit and native channel', () => {
+  const cwd = createRoot();
+  const archivePath = path.join(cwd, 'build/sniptale_0.3.3_2026-08-23.zip');
+  fs.writeFileSync(archivePath, 'verified archive');
+  const source = {
+    SNIPTALE_CANDIDATE_SHA: 'a'.repeat(40),
+    SNIPTALE_WORKSPACE_MODE: 'committed',
+    GITHUB_RUN_ID: '500',
+    GITHUB_RUN_NUMBER: '99',
+    GITHUB_RUN_ATTEMPT: '1',
+    SNIPTALE_NATIVE_CHANNEL: 'stable',
+  };
+  for (const [key, value] of Object.entries(source)) vi.stubEnv(key, value);
+  recordSuccessfulBuildProof({ archivePath, cwd, producerId: 'qa-release-archive-owner' });
+  expect(resolveReusableBuildProof({ cwd }).matched).toBe(true);
+  for (const [key, other] of Object.entries({
+    SNIPTALE_CANDIDATE_SHA: 'b'.repeat(40),
+    GITHUB_RUN_ID: '501',
+    GITHUB_RUN_NUMBER: '100',
+    GITHUB_RUN_ATTEMPT: '2',
+    SNIPTALE_NATIVE_CHANNEL: 'beta',
+  })) {
+    const original = process.env[key];
+    vi.stubEnv(key, other);
+    expect(resolveReusableBuildProof({ cwd })).toMatchObject({
+      matched: false,
+      reason: 'build proof inputs changed',
+    });
+    vi.stubEnv(key, original);
+  }
+});
+
 it('refuses to mint provenance without the canonical release-archive owner', () => {
   const root = createRoot();
   const archive = path.join(root, 'build/sniptale_0.3.3_2026-08-23.zip');
@@ -136,4 +168,16 @@ it('refuses to mint provenance without the canonical release-archive owner', () 
     /canonical release-archive owner/u
   );
   expect(fs.existsSync(path.join(root, '.tmp/qa/build-proof.json'))).toBe(false);
+});
+
+it('binds reusable builds to changes and deletion of the axe adapter', () => {
+  const cwd = createRoot();
+  const file = path.join(cwd, 'tooling/release/package/axe-static.mjs');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'export const version = 1;\n');
+  const before = createBuildProofInputs({ cwd });
+  fs.writeFileSync(file, 'export const version = 2;\n');
+  expect(createBuildProofInputs({ cwd })).not.toEqual(before);
+  fs.unlinkSync(file);
+  expect(createBuildProofInputs({ cwd })).not.toEqual(before);
 });

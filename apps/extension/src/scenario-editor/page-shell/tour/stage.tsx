@@ -3,6 +3,8 @@ import type { TourPlayerLabels } from '../../../features/scenario/tour-player/pu
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { TourDocument, TourRect } from '@sniptale/runtime-contracts/scenario/types/tour';
+import { tourFontUsage } from '@sniptale/runtime-contracts/scenario/types/tour';
+import { useScenarioFonts } from '../fonts';
 import { createTourPlayer } from '../../../features/scenario/tour-player/controller';
 import styles from '../../../features/scenario/tour-player/player.css?raw';
 import stageStyles from './stage-shadow.css?raw';
@@ -44,6 +46,11 @@ export function TourStage({
   t: Translate;
 }) {
   const [shadow, setShadow] = useState<ShadowRoot | null>(null);
+  const fonts = useMemo(
+    () => [...tourFontUsage(tour).keys()].filter((id) => id !== 'face-golos'),
+    [tour]
+  );
+  const fontStatus = useScenarioFonts(fonts);
   const root = useRef<HTMLDivElement>(null);
   const controller = useRef<ReturnType<typeof createTourPlayer> | null>(null);
   const callbacks = useRef({
@@ -108,7 +115,7 @@ export function TourStage({
   const hasAuthoringNavigation = Boolean(onNavigateSelection);
   useLayoutEffect(() => {
     const stageRoot = root.current;
-    if (!stageRoot) return;
+    if (!stageRoot || fontStatus === 'pending') return;
     const player = createTourPlayer(stageRoot, latest.current.input, {
       preview: view === 'preview',
       ...(view === 'preview' &&
@@ -182,7 +189,7 @@ export function TourStage({
       player.dispose();
       controller.current = null;
     };
-  }, [shadow, view, previewKey, previewOrigin, hasAuthoringNavigation]);
+  }, [shadow, view, previewKey, previewOrigin, hasAuthoringNavigation, fontStatus]);
   useLayoutEffect(() => {
     if (!controller.current) return;
     if (admitted.current?.tour === framedTour && admitted.current.images === images) return;
@@ -218,6 +225,7 @@ export function TourStage({
           <>
             <style>{styles}</style>
             <style>{stageStyles}</style>
+            {fontStatus === 'failed' && <p role="alert">{t('scenario.editor.fontUnavailable')}</p>}
             <TourStageScaffold root={root} labels={labels} />
           </>,
           shadow

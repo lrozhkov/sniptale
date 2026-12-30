@@ -7,7 +7,11 @@ import type { loadGalleryLibrarySnapshot } from '../snapshot';
 import { canOpenReview, canEditVideo, remoteVideo } from '../review-target';
 import type { GalleryItem } from '../items';
 import { isGalleryMediaItem } from '../items';
-import { canOpenGalleryProject, type GalleryRemoteRootItem } from '../items/types';
+import {
+  canOpenGalleryProject,
+  canPrepareRemoteTrash,
+  type GalleryRemoteRootItem,
+} from '../items/types';
 
 /** Display state for preparation of one pinned remote selection. */
 export type RemoteProjectPhase =
@@ -77,7 +81,13 @@ class RemoteProjectController {
   }
 
   async start(tab = false): Promise<void> {
-    if (!this.active || this.starting || this.request || !canOpenGalleryProject(this.item)) return;
+    if (
+      !this.active ||
+      this.starting ||
+      this.request ||
+      !(canOpenGalleryProject(this.item) || (!tab && canPrepareRemoteTrash(this.item)))
+    )
+      return;
     this.tab = tab;
     return this.startWork(
       () => this.ports.client.prepareReplica(this.item.remote.selection),
@@ -239,11 +249,19 @@ class RemoteProjectController {
         return candidate.type === 'scenario';
       if (completion.selection.rootKind === 'image-project')
         return candidate.type === 'image-project';
-      if (completion.selection.rootKind === 'video-project') return false;
+      if (completion.selection.rootKind === 'video-project')
+        return candidate.type === 'video-project';
       if (completion.selection.rootKind === 'video-review')
         return candidate.type === 'quick-edit-project';
       return isGalleryMediaItem(candidate);
     });
+    if (canPrepareRemoteTrash(this.item)) {
+      if (!native || native.lifecycle?.trashedAt !== this.item.lifecycle?.trashedAt)
+        throw new Error('Committed Trash item unavailable.');
+      this.request = null;
+      this.ports.onPhase('idle');
+      return;
+    }
     if (
       !native ||
       native.lifecycle?.trashedAt !== undefined ||

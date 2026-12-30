@@ -30,7 +30,36 @@ it('validates machine-owned inventory without consulting a harness stamp', () =>
     status: 'ok',
     detail: 'data-only inventory owner validators passed',
   });
+  expect(step).not.toHaveProperty('summary');
   expect(harnessStateAsserter).not.toHaveBeenCalled();
+});
+
+it('reports a fresh executable harness without crediting its inventory or product files', () => {
+  const targets = ['tooling/a.mjs', 'tooling/b.mjs'];
+  const context = {
+    harnessTargetFiles: [...targets, COVERAGE_ROLLOUT_INVENTORY],
+    harnessVerificationTargetFiles: targets,
+    harnessInventoryTargetFiles: [COVERAGE_ROLLOUT_INVENTORY],
+    allTargetFiles: [...targets, COVERAGE_ROLLOUT_INVENTORY, 'src/product.ts'],
+  };
+  const requireFreshState = vi.fn(() => ({
+    producerRunId: 'earlier-run',
+    targetCount: targets.length,
+  }));
+  const validateInventory = vi.fn(() => []);
+  const step = collectHarnessFreshnessStep(
+    context,
+    requireFreshState,
+    'qa:checkpoint',
+    validateInventory
+  );
+  expect(validateInventory).toHaveBeenCalledExactlyOnceWith(context);
+  expect(requireFreshState).toHaveBeenCalledExactlyOnceWith(context, 'qa:checkpoint');
+  expect(step).toMatchObject({
+    status: 'ok',
+    summary: 'Reused qa:release-harness run earlier-run (passed, 2 harness targets)',
+    detail: expect.stringContaining('inventory owner validators passed'),
+  });
 });
 
 it('preserves structured technical-debt inventory violation details', () => {

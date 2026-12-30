@@ -1,0 +1,47 @@
+--- a/axe.js
++++ b/axe.js
+@@ -709,3 +709,3 @@
+           try {
+-            var vertx = Function('return this')().require('vertx');
++            var vertx = globalThis.require('vertx');
+             vertxNext = vertx.runOnLoop || vertx.runOnContext;
+@@ -1108,3 +1108,3 @@
+             try {
+-              local = Function('return this')();
++              local = globalThis;
+             } catch (e) {
+@@ -1782,3 +1782,3 @@
+         return this;
+-      }() || Function('return this')();
++      }() || globalThis;
+     });
+@@ -4621,3 +4621,3 @@
+               } else {
+-                new Function('def', 'def[\'' + code + '\']=' + value)(def);
++                (function () { throw new TypeError("The extension does not compile axe strings."); })('def', 'def[\'' + code + '\']=' + value)(def);
+               }
+@@ -4636,3 +4636,3 @@
+             }
+-            var v = new Function('def', 'return ' + code)(def);
++            var v = (function () { throw new TypeError("The extension does not compile axe strings."); })('def', 'return ' + code)(def);
+             return v ? resolveDefs(c4, v, def) : v;
+@@ -4671,3 +4671,3 @@
+           try {
+-            return new Function(c4.varname, str);
++            return (function () { throw new TypeError("The extension does not compile axe strings."); })(c4.varname, str);
+           } catch (e) {
+@@ -5028,3 +5028,3 @@
+             }
+-            return new Function('fn', 'return function (' + args.join(', ') + ') { return fn.apply(this, arguments); };');
++            return (function () { throw new TypeError("The extension does not compile axe strings."); })('fn', 'return function (' + args.join(', ') + ') { return fn.apply(this, arguments); };');
+           };
+@@ -33575,3 +33575,3 @@
+         if (/^\s*function[\s\w]*\(/.test(spec)) {
+-          return new Function('return ' + spec + ';')();
++          return (function () { throw new TypeError("The extension does not compile axe strings."); })('return ' + spec + ';')();
+         }
+@@ -34268,3 +34268,3 @@
+                 if (metadata.messages[prop].indexOf('function') === 0) {
+-                  metadata.messages[prop] = new Function('return ' + metadata.messages[prop] + ';')();
++                  metadata.messages[prop] = (function () { throw new TypeError("The extension does not compile axe strings."); })('return ' + metadata.messages[prop] + ';')();
+                 }

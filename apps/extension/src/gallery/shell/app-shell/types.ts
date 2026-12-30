@@ -24,6 +24,10 @@ import type { MediaFileImportConflictStrategy } from '../../library/import-types
 import type { GallerySavedViewActionHandlers } from '../../library/sidebar/types';
 
 export interface GalleryAppLayoutProps extends GallerySavedViewActionHandlers {
+  onCancelDownload?: () => void;
+  onFolderRefresh?: () => Promise<void>;
+  onFolderPlaced?: (ids: Set<string>) => void;
+  onFolderBackup?: (folder: import('../../library/actions/backup').SelectedFolderBackup) => void;
   onTrashModeChange?: (value: boolean) => void;
   onRestoreTrash?: () => void;
   onPreviewRestoreTrash?: (item: GalleryItem) => Promise<boolean>;
@@ -98,7 +102,9 @@ export interface GalleryAppLayoutProps extends GallerySavedViewActionHandlers {
   onSelectionTagDraftChange: Dispatch<SetStateAction<string>>;
   onApplySelectionTag: (tag?: string) => void;
   onSelectionBackup: () => void;
-  onSelectionZip: () => void;
+  onSelectionZip: (
+    options?: import('../../library/folders/paths').GalleryZipOptions
+  ) => void | Promise<void>;
   onDeleteMany: (items: GalleryItem[], opening?: GalleryDeletionOpening) => void;
   onClearSelection: () => void;
   onToggleSelection: (assetId: string, options?: GalleryToggleSelectionOptions) => void;

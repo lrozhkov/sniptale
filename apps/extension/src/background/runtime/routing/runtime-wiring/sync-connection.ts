@@ -1,4 +1,7 @@
-import { sameSyncConnectionIdentity } from '../../../../composition/persistence/remote-connection/model';
+import {
+  sameConnectionScope,
+  sameSyncConnectionIdentity,
+} from '../../../../composition/persistence/remote-connection/model';
 import { capturePreparedDatabase } from '../../../../composition/persistence/infrastructure/indexed-db/core';
 import { readSyncQueueSummary } from '../../../../composition/persistence/sync-capture/queue-summary';
 import { readPreparedSecretProtectionControl } from '../../../../composition/persistence/secret-protection/transition.store';
@@ -17,7 +20,12 @@ import { routeSyncConnectionOriginPermission } from '../../../sync-connection/ro
 import { hasOffscreenRuntimeCapability } from '../../../offscreen-document/sender-policy';
 import { materializeDueSyncCheckpoints } from '../../../../composition/persistence/sync-capture/checkpoint-schedule';
 import { deliverRetiringSyncQueueHistory } from '../../../../workflows/sync-transfer/queue-history';
-import { completeSyncLocalOnly } from '../../../../composition/persistence/remote-connection/local-only';
+import { readLocalOnlyCatalog } from '../../../../workflows/sync-transfer/catalog-view';
+import {
+  assertSyncLocalOnlySettled,
+  completeSyncLocalOnly,
+} from '../../../../composition/persistence/remote-connection/local-only';
+import { loadMaterializedCatalogSelections } from '../../../../composition/persistence/sync-capture/catalog-admission';
 import { subscribeToSyncQueueSettled } from '../../../../platform/runtime-messaging/sync-product-client';
 import { configureSyncProductRoute } from '../../../sync-connection/product-route';
 import {
@@ -67,8 +75,8 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   configureSyncPrivacyErasurePort,
   configureSecretProtectionPrivacyErasurePort,
-  eraseLocalExtensionDataFromBackground,
 } from '../../../application/privacy-erasure/composition';
+import { eraseLocalExtensionDataFromBackground } from './privacy-erasure';
 import { registerSecurityE2EControl } from '../../../../platform/security-e2e-control';
 import type { BackgroundModeState } from './shared';
 
@@ -286,7 +294,11 @@ export function initializeSyncConnectionRuntime(
       if (input.kind === 'allocation') {
         const prior = await loadSyncWorkspaceAllocation();
         const allocation = await createSyncWorkspaceAllocation(
-          { parentUrl: input.parentUrl, accountId: input.accountId },
+          {
+            parentUrl: input.parentUrl,
+            accountId: input.accountId,
+            ...(input.s3 ? { s3: input.s3 } : {}),
+          },
           prior?.phase === 'abandoned' ? prior.identity : null
         );
         return { kind: 'allocation', identity: allocation.identity };
@@ -295,6 +307,7 @@ export function initializeSyncConnectionRuntime(
         {
           rootUrl: input.rootUrl,
           accountId: input.accountId,
+          ...(input.s3 ? { s3: input.s3 } : {}),
           expected: input.expected,
         },
         input.previous?.identity ?? null
@@ -321,9 +334,21 @@ export function initializeSyncConnectionRuntime(
           permit
         )
       ),
-    completeLocalOnly: async (connection) => {
+    checkLocalOnly: async (connection, snapshotDigest) => {
+      await assertSyncLocalOnlySettled(connection);
+      const catalog = await readLocalOnlyCatalog();
+      if (
+        !catalog ||
+        catalog.snapshotDigest !== snapshotDigest ||
+        !sameConnectionScope(catalog.scope, connection.binding)
+      )
+        return false;
+      const local = await loadMaterializedCatalogSelections(catalog);
+      return local.length === catalog.selections.length;
+    },
+    completeLocalOnly: async (connection, snapshotDigest) => {
       await deliverRetiringSyncQueueHistory(connection.binding);
-      const history = await completeSyncLocalOnly(connection);
+      const history = await completeSyncLocalOnly(connection, snapshotDigest, readLocalOnlyCatalog);
       try {
         logger.info(`sync.connection.local-only history=${history}`);
       } catch {
@@ -349,8 +374,9 @@ export function initializeSyncConnectionRuntime(
         )
       ),
     hasOriginPermission: (origin) => browserPermissions.contains({ origins: [origin + '/*'] }),
-    revokeConnection: async (identity) => {
-      await commandSyncConnection(identity, 'pause');
+    revokeConnection: async (identity, review) => {
+      if (review) await commandSyncConnection(identity, 'pause', undefined, review);
+      else await commandSyncConnection(identity, 'pause');
     },
     createChallenge: () => crypto.randomUUID(),
   });

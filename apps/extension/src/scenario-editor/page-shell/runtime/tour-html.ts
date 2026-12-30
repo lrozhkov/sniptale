@@ -1,5 +1,14 @@
 import { buildTourPlaybackPlan } from '../../../features/scenario/project/tour-playback-plan';
 import { createOutputFilename } from '../../../workflows/file-naming/index';
+import {
+  assertPortableText,
+  embedLibraryFonts,
+  FontBudgetExceeded,
+  LibraryGlyphUnavailable,
+  verifyFontApprovals,
+} from '../../../workflows/fonts/embed';
+import type { LibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import { SCENARIO_PREVIEW_MAX_BYTES } from '../../../features/scenario/tour-player/preview-contract';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { TourDocument, TourMask } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { parseTourDocument } from '@sniptale/runtime-contracts/scenario/tour-parser';
@@ -21,6 +30,7 @@ export interface PreparedTourHtml {
   filename: string;
   projectId: string;
   mediaCount: number;
+  approvals: ReadonlyMap<LibraryFont, string>;
 }
 const MEDIA_BUDGET = 128 * 1024 * 1024;
 
@@ -36,6 +46,8 @@ type TourHtmlBlockerCode =
   | 'missingAudioMedia'
   | 'conflictingMedia'
   | 'rasterFailed'
+  | 'fontUnavailable'
+  | 'htmlBudget'
   | 'mediaBudget';
 
 /** Disposable author-facing context; never enters diagnostics or persistence. */
@@ -45,6 +57,8 @@ export interface TourHtmlBlocker {
   slideNumber?: number;
   actionNumber?: number;
   buttonLabel?: string;
+  character?: string;
+  approvalChanged?: true;
 }
 
 /** Fixed reason codes separate actionable preparation failures from raw browser errors. */
@@ -119,15 +133,37 @@ function mediaContext(tour: TourDocument, id: string): Omit<TourHtmlBlocker, 'co
   return {};
 }
 
-/** Reads immutable media sequentially; shared sources receive the union of privacy redactions. */
-export async function prepareTourHtml(args: {
+interface TourHtmlOptions {
   project: GuideProject;
   options: TourHtmlImageOptions;
   labels: TourPlayerLabels;
   signal: AbortSignal;
   onProgress?: (done: number, total: number) => void;
   readAsset?: (id: string) => Promise<Blob | undefined>;
-}): Promise<PreparedTourHtml> {
+}
+
+/** Gallery viewing keeps older documents readable without creating a saveable artifact. */
+export async function prepareTourView(args: TourHtmlOptions): Promise<Blob> {
+  return (await buildTourHtml(args, 'local-view')).blob;
+}
+
+/** Only the standalone preparation validates all glyphs and produces a saveable artifact. */
+export async function prepareTourHtml(args: TourHtmlOptions): Promise<PreparedTourHtml> {
+  const prepared = await buildTourHtml(args, 'standalone');
+  return {
+    ...prepared,
+    filename: await createOutputFilename({
+      category: 'documents',
+      type: 'tour',
+      title: args.project.name,
+      extension: 'html',
+    }),
+    projectId: args.project.id,
+  };
+}
+
+/** Reads immutable media sequentially; shared sources receive the union of privacy redactions. */
+async function buildTourHtml(args: TourHtmlOptions, mode: 'standalone' | 'local-view') {
   const parsed = parseTourDocument(args.project.tour);
   if (parsed.status !== 'ok')
     throw new TourHtmlPreparationError({
@@ -194,24 +230,50 @@ export async function prepareTourHtml(args: {
     assets.push({ id, blob, mime: blob.type.toLowerCase().split(';', 1)[0]!.trim() });
     args.onProgress?.(assets.length, roles.size);
   }
+  let approvals: ReadonlyMap<LibraryFont, string> = new Map();
   const blob = await buildTourPlayerBlob({
     tour,
+    embedFonts: async (usage, additional) => {
+      args.signal.throwIfAborted();
+      try {
+        if (mode === 'standalone') await assertPortableText(usage);
+        args.signal.throwIfAborted();
+        if (!additional.length) return { css: '', licenses: '' };
+        const fonts = await embedLibraryFonts(additional, SCENARIO_PREVIEW_MAX_BYTES);
+        approvals = fonts.approvals;
+        return fonts;
+      } catch (error) {
+        args.signal.throwIfAborted();
+        if (error instanceof FontBudgetExceeded)
+          throw new TourHtmlPreparationError({ code: 'htmlBudget' });
+        if (error instanceof LibraryGlyphUnavailable)
+          throw new TourHtmlPreparationError({
+            code: 'fontUnavailable',
+            character: error.character,
+          });
+        throw new TourHtmlPreparationError({ code: 'fontUnavailable' });
+      }
+    },
     assets,
     title: args.project.name,
     labels: args.labels,
     signal: args.signal,
   });
-  return {
-    blob,
-    filename: await createOutputFilename({
-      category: 'documents',
-      type: 'tour',
-      title: args.project.name,
-      extension: 'html',
-    }),
-    projectId: args.project.id,
-    mediaCount: assets.length,
-  };
+  if (blob.size > SCENARIO_PREVIEW_MAX_BYTES)
+    throw new TourHtmlPreparationError({ code: 'htmlBudget' });
+  return { blob, mediaCount: assets.length, approvals };
+}
+
+async function verifyPreparedFonts(artifact: PreparedTourHtml, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!artifact.approvals.size) return;
+  try {
+    await verifyFontApprovals(artifact.approvals);
+  } catch {
+    signal.throwIfAborted();
+    throw new TourHtmlPreparationError({ code: 'fontUnavailable', approvalChanged: true });
+  }
+  signal.throwIfAborted();
 }
 
 /** Saves exactly the previewed bytes; failed writes abort before advisory history. */
@@ -219,13 +281,15 @@ export async function saveTourHtml(
   artifact: PreparedTourHtml,
   signal: AbortSignal
 ): Promise<'saved' | 'history-failed'> {
-  signal.throwIfAborted();
+  await verifyPreparedFonts(artifact, signal);
   return saveScenarioHtmlExport({
     projectId: artifact.projectId,
     filename: artifact.filename,
     mode: 'tour',
     signal,
     write: async (sink, retain) => {
+      // The settings page can change embedding rights while the native picker is open.
+      await verifyPreparedFonts(artifact, signal);
       const writer = sink.writable.getWriter();
       try {
         for (let offset = 0; offset < artifact.blob.size; offset += 96 * 1024) {

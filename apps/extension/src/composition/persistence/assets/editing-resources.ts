@@ -16,12 +16,15 @@ import type { AssetRef } from './contracts';
 import { parseAssetOwner, parseAssetRef } from './guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
 import * as stores from '../infrastructure/indexed-db/core.stores';
-import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { parseMediaLibraryEntry, parseMediaThumbnailEntry } from '../media-library/read-guards';
+import { parseAggregatePresentationEntry } from '../aggregate-presentations/parser';
+import type { EditableAggregateKind } from '../aggregate-presentations/contracts';
 import type { MediaLibraryEntry } from '../media-library/contracts';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
 import {
   parseProjectAssetEntry,
   parseProjectExportEntry,
+  withProjectExportMimeType,
   parseVideoProjectEntry,
 } from '../projects/read-guards';
 import {
@@ -31,15 +34,18 @@ import {
 } from '../scenario/read-guards';
 import { parseScenarioStepEditorDocumentEntry } from '../scenario/editor-documents/index.guards';
 import { readScenarioStorage } from '../scenario/storage';
+import type { ScenarioProjectEntry } from '../scenario/contracts';
 import { collectScenarioResourceReferences } from '../scenario/resource-references';
 import { freezeMediaInTransaction } from '../sync-capture/freeze';
 import { collectCapturedProjectRecordingIds } from '../sync-capture/project-snapshot';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
-import { readWorkspaceStorage } from '../review-workspaces/storage';
+import { isSequenceWorkspace } from '../review-workspaces/contracts';
 import {
-  inspectVideoWorkspace,
-  parseRetainedVideoWorkspaceDraft,
-} from '../review-workspaces/parser';
+  readWorkspaceStorage,
+  inspectStoredWorkspace,
+  type WorkspaceStorageRead,
+} from '../review-workspaces/storage';
+import { parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
 import { VideoWorkspaceError } from '../review-workspaces/store';
 import { sameReviewVideoContainer } from '../../../features/video/review/validation';
 
@@ -72,6 +78,22 @@ type ReadTransaction = IDBPTransaction<unknown, string[], 'readonly' | 'readwrit
 interface NativeEditingResources {
   refs: AssetRef[];
   inlineMediaIds: string[];
+  repairImages?: Map<string, Blob>;
+  repairAttachments?: Map<string, AssetRef>;
+  repairScenario?: ScenarioProjectEntry;
+}
+/** Object IDs are only result keys. Every lookup follows ownership from the local root. */
+export interface NativeRepairSelection {
+  thumbnails: ReadonlyMap<string, string>;
+  presentationThumbnail?: string;
+  presentationPreview?: string;
+  scenarioPresentationRevision?: number;
+  scenarioHistory?: string;
+  scenarioHistoryEntry?: Pick<
+    ScenarioProjectEntry,
+    'id' | 'workspaceRevision' | 'lifecycle' | 'lastAcceptedActionId'
+  >;
+  recording?: { mediaId: string; cursor?: string; events?: string };
 }
 export interface NativeEditingRoot {
   rootKind: 'media' | 'image-project' | 'video-review' | 'video-project' | 'scenario-project';
@@ -82,8 +104,9 @@ function requireResource(condition: unknown): asserts condition {
   if (!condition) throw new Error('Native editing resources are unavailable.');
 }
 
-function admitVideoWorkspace(raw: unknown, id: string) {
-  const { workspace, document, failure } = inspectVideoWorkspace(raw);
+function admitVideoWorkspace(stored: WorkspaceStorageRead | null, id: string) {
+  if (!stored) throw new VideoWorkspaceError('invalid');
+  const { workspace, document, failure } = inspectStoredWorkspace(stored);
   if (!workspace || !document) throw new VideoWorkspaceError('invalid', failure ?? undefined);
   if (workspace.aggregateId !== id) {
     throw new VideoWorkspaceError('invalid', {
@@ -98,13 +121,25 @@ function admitVideoWorkspace(raw: unknown, id: string) {
 export async function collectNativeEditingResources(
   tx: ReadTransaction,
   root: NativeEditingRoot,
-  purpose: 'editing' | 'backup' | 'cache' = 'editing'
+  purpose: 'editing' | 'backup' | 'cache' | 'original' = 'editing',
+  repair?: NativeRepairSelection
 ): Promise<NativeEditingResources> {
-  const projection = new EditingResourceProjection(tx);
+  if (repair) requireResource(purpose === 'backup');
+  const projection = new EditingResourceProjection(tx, purpose === 'original', repair);
+  if (purpose === 'original') {
+    requireResource(root.rootKind === 'media');
+    await projection.media(root.rootId);
+    const original = projection.result();
+    requireResource(original.inlineMediaIds.length + original.refs.length === 1);
+    return original;
+  }
   switch (root.rootKind) {
-    case 'media':
-      await projection.media(root.rootId);
+    case 'media': {
+      const media = await projection.media(root.rootId);
+      if (repair && (media.kind === 'image' || media.kind === 'screenshot'))
+        await projection.presentation('image', media.id, media.workspaceRevision);
       break;
+    }
     case 'image-project':
       await projection.imageProject(root.rootId);
       break;
@@ -129,11 +164,24 @@ class EditingResourceProjection {
   private readonly assetIds = new Set<string>();
   private readonly reviewIds = new Set<string>();
   private readonly mediaOriginals = new Map<string, AssetRef>();
+  private readonly repairImages = new Map<string, Blob>();
+  private readonly repairAttachments = new Map<string, AssetRef>();
+  private repairScenario?: ScenarioProjectEntry;
 
-  constructor(private readonly tx: ReadTransaction) {}
+  constructor(
+    private readonly tx: ReadTransaction,
+    private readonly originalOnly: boolean,
+    private readonly repair?: NativeRepairSelection
+  ) {}
 
   result(): NativeEditingResources {
-    return { refs: [...this.refs.values()], inlineMediaIds: [...this.inline] };
+    return {
+      refs: [...this.refs.values()],
+      inlineMediaIds: [...this.inline],
+      ...(this.repairImages.size ? { repairImages: this.repairImages } : {}),
+      ...(this.repairAttachments.size ? { repairAttachments: this.repairAttachments } : {}),
+      ...(this.repairScenario ? { repairScenario: this.repairScenario } : {}),
+    };
   }
 
   private addRef(ref: AssetRef): void {
@@ -192,12 +240,22 @@ class EditingResourceProjection {
   }
 
   private async mediaOriginal(media: MediaLibraryEntry): Promise<AssetRef> {
-    if (media.source.kind !== 'recording') {
+    const attachments = this.repair?.recording;
+    if (media.source.kind !== 'recording' || attachments?.mediaId === media.id) {
       const rows = await freezeMediaInTransaction(this.tx, media.id, {
         allowIndependentReview: true,
       });
       this.addRef(rows.ref);
-      if ('screenshotRef' in rows) this.addRef(rows.screenshotRef);
+      if (!this.originalOnly && 'screenshotRef' in rows) this.addRef(rows.screenshotRef);
+      // The capture owner verifies each immutable snapshot against its recording, role and ref.
+      if (attachments && 'recording' in rows) {
+        const cursor = rows.telemetry?.cursorTrajectorySnapshot;
+        const events = rows.telemetry?.recordingEventsSnapshot;
+        if (attachments.cursor && cursor)
+          this.repairAttachments.set(attachments.cursor, cursor.ref);
+        if (attachments.events && events)
+          this.repairAttachments.set(attachments.events, events.ref);
+      }
       return rows.ref;
     }
     // Local byte availability does not depend on the sync capture telemetry budget.
@@ -243,6 +301,7 @@ class EditingResourceProjection {
       );
       this.mediaOriginals.set(media.id, await this.ref(asset.assetId, media));
     }
+    if (this.originalOnly) return;
     const raw: unknown = await this.tx.objectStore(stores.IMAGE_WORKSPACES_STORE).get(media.id);
     if (raw === undefined) return;
     const workspace = parseImageWorkspaceEntry(raw);
@@ -262,6 +321,7 @@ class EditingResourceProjection {
     const original = await this.media(workspace.sourceMediaId);
     requireResource(original.kind === 'image' || original.kind === 'screenshot');
     for (const asset of imageWorkspaceAssetBindings(workspace)) await this.ref(asset.assetId);
+    if (this.repair) await this.presentation('image', id, workspace.revision);
   }
 
   private async sourceAsset(id: string) {
@@ -275,7 +335,7 @@ class EditingResourceProjection {
 
   private async asset(id: string) {
     const { asset, ref } = await this.sourceAsset(id);
-    if (this.assetIds.has(id)) return asset;
+    if (this.originalOnly || this.assetIds.has(id)) return asset;
     this.assetIds.add(id);
     if (asset.originMediaId) await this.media(asset.originMediaId);
     const mirrorId = `project-asset:${id}`;
@@ -295,13 +355,13 @@ class EditingResourceProjection {
     sourceMediaId = id,
     admitted?: ReturnType<typeof admitVideoWorkspace>
   ) {
-    if (this.reviewIds.has(id)) return;
+    if (this.originalOnly || this.reviewIds.has(id)) return;
     const stored = admitted ? null : await readWorkspaceStorage(this.tx, id);
     const rawDraft: unknown = await this.tx
       .objectStore(stores.VIDEO_WORKSPACE_DRAFTS_STORE)
       .get(id);
     if (!admitted && stored?.logical === undefined && rawDraft === undefined) return;
-    const workspace = admitted ?? admitVideoWorkspace(stored?.logical, id);
+    const workspace = admitted ?? admitVideoWorkspace(stored, id);
     requireResource(
       (workspace.sourceMediaId ?? id) === sourceMediaId &&
         workspace.sourceAssetId === ref.assetId &&
@@ -335,8 +395,9 @@ class EditingResourceProjection {
       await this.media(id);
       return;
     }
-    const workspace = admitVideoWorkspace(stored.logical, id);
-    if (workspace.formatVersion === 5) {
+    const workspace = admitVideoWorkspace(stored, id);
+    if (this.repair) await this.thumbnail(id);
+    if (isSequenceWorkspace(workspace)) {
       for (const item of retainedSequenceSources(workspace)) {
         requireResource(item.mediaId);
         const media = parseMediaLibraryEntry(
@@ -365,7 +426,9 @@ class EditingResourceProjection {
         requireResource(entry && sourceId === `export:${entry.id}`);
         await this.owner('project-export', entry.id, 'body', entry.assetId);
         ref = await this.ref(entry.assetId);
-        requireResource(ref.size === entry.size && ref.mimeType === entry.mimeType);
+        requireResource(
+          ref.size === entry.size && ref.mimeType === withProjectExportMimeType(entry).mimeType
+        );
       } else {
         requireResource(sourceId.startsWith('project-asset:'));
         ref = (await this.sourceAsset(sourceId.slice('project-asset:'.length))).ref;
@@ -431,6 +494,41 @@ class EditingResourceProjection {
       );
     }
     if (includeHistory && entry.history) await this.projectHistory(id, entry.history);
+    if (this.repair) {
+      await this.thumbnail(`video-project:${id}`);
+      await this.presentation('video-project', id, entry.workspaceRevision);
+    }
+  }
+
+  private async thumbnail(assetId: string) {
+    const key = this.repair?.thumbnails.get(assetId);
+    if (!key) return;
+    const row = parseMediaThumbnailEntry(
+      await this.tx.objectStore(stores.THUMBNAILS_STORE).get(assetId)
+    );
+    if (row?.assetId === assetId) this.repairImages.set(key, row.blob);
+  }
+
+  async presentation(kind: EditableAggregateKind, id: string, revision: number | undefined) {
+    if (!this.repair || revision === undefined) return;
+    const { presentationThumbnail, presentationPreview, scenarioPresentationRevision } =
+      this.repair;
+    if (!presentationThumbnail && !presentationPreview) return;
+    // Scenario restore keeps the sender's presentation revision while advancing the project.
+    const expected = kind === 'scenario' ? scenarioPresentationRevision : revision;
+    if (expected === undefined || expected > revision) return;
+    const row = parseAggregatePresentationEntry(
+      await this.tx.objectStore(stores.AGGREGATE_PRESENTATIONS_STORE).get([kind, id])
+    );
+    if (
+      row?.aggregateKind !== kind ||
+      row.aggregateId !== id ||
+      row.presentationRevision !== expected
+    )
+      return;
+    if (presentationThumbnail) this.repairImages.set(presentationThumbnail, row.thumbnailBlob);
+    if (presentationPreview && row.previewBlob)
+      this.repairImages.set(presentationPreview, row.previewBlob);
   }
 
   private async projectHistory(id: string, history: PersistedVideoProjectHistory) {
@@ -478,8 +576,9 @@ class EditingResourceProjection {
         await this.owner('project-export', entry.id, 'body', entry.assetId);
         const ref = await this.ref(entry.assetId);
         requireResource(
-          ref.size === entry.size && (!entry.mimeType || entry.mimeType === ref.mimeType)
+          ref.size === entry.size && ref.mimeType === withProjectExportMimeType(entry).mimeType
         );
+        if (this.repair) await this.thumbnail(`export:${entry.id}`);
         await this.optionalReview(`export:${entry.id}`, ref);
       }
     }
@@ -506,6 +605,7 @@ class EditingResourceProjection {
         .getAll(root.rootId)) {
         const entry = parseScenarioExportEntry(raw);
         requireResource(entry && entry.projectId === root.rootId);
+        if (this.repair) await this.thumbnail(`scenario-export:${entry.id}`);
         if (!entry.html) continue;
         await this.owner('scenario-export', entry.id, 'body', entry.html.assetId);
         const ref = await this.ref(entry.html.assetId);
@@ -539,6 +639,11 @@ class EditingResourceProjection {
   async scenario(id: string) {
     const entry = parseScenarioProjectEntry((await readScenarioStorage(this.tx, id)).logical);
     requireResource(entry && entry.id === id);
+    if (this.repair) {
+      if (this.repair.scenarioHistory) this.repairScenario = entry;
+      await this.thumbnail(`scenario:${id}`);
+      await this.presentation('scenario', id, entry.workspaceRevision);
+    }
     const { assets, documents } = collectScenarioResourceReferences(entry);
     for (const asset of assets) await this.scenarioAsset(asset, id);
     for (const stepId of documents) {

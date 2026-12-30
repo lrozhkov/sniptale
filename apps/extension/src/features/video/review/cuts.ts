@@ -1,3 +1,5 @@
+import { SpeedRamp, movingTimeAt } from './speed-ramp';
+import { reviewSegmentResultTime } from './time-segment';
 import {
   evaluateCompositionJoin,
   fitCompositionJoinPortions,
@@ -77,15 +79,48 @@ export function createReviewCut(args: {
 /** A speed property uses the same safe source boundaries without removing the full-video range. */
 export function createReviewSpeed(
   args: Parameters<typeof createReviewCut>[0] &
-    Pick<Extract<ReviewEdit, { kind: 'speed' }>, 'rate' | 'audio'>
+    Pick<Extract<ReviewEdit, { kind: 'speed' }>, 'rate' | 'audio'> & {
+      previous?: Extract<ReviewEdit, { kind: 'speed' }>;
+    }
 ): ReviewEdit | null {
-  if (!isReviewSpeedRate(args.rate) || (args.audio !== 'speed' && args.audio !== 'mute'))
-    return null;
+  if (args.audio !== 'speed' && args.audio !== 'mute') return null;
   const range = reviewRange(args, 'speed');
-  return range ? { ...range, kind: 'speed', rate: args.rate, audio: args.audio } : null;
+  if (!range) return null;
+  const before = args.previous;
+  if (!before?.ramp)
+    return isReviewSpeedRate(args.rate)
+      ? { ...range, kind: 'speed', rate: args.rate, audio: args.audio }
+      : null;
+  const original = SpeedRamp.restore(before.ramp, before.rate, before.start, before.end);
+  const { start, end } = range;
+  try {
+    const delta = start - before.start;
+    const moved =
+      Math.abs(end - before.end - delta) <= 4 * Number.EPSILON * Math.max(before.end, end);
+    const bounds = { sourceStart: start, sourceEnd: end };
+    const next = moved
+      ? original.translate(delta)
+      : original.resize(
+          original.mode === 'speed'
+            ? { mode: 'speed', rate: before.rate }
+            : { mode: 'duration', duration: before.ramp.windowEnd - before.ramp.windowStart },
+          bounds
+        );
+    if (next.profile.sourceStart < 0 || next.profile.sourceEnd > args.duration) return null;
+    return {
+      ...range,
+      kind: 'speed',
+      rate: next.profile.rate,
+      audio: args.audio,
+      ramp: next.store(start, end),
+    };
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }
 
-function reviewRange(args: Parameters<typeof createReviewCut>[0], kind: ReviewEdit['kind']) {
+export function reviewRange(args: Parameters<typeof createReviewCut>[0], kind: ReviewEdit['kind']) {
   const { selection, boundaries, duration, edits } = args;
   if (selection.kind !== 'range' || !boundaries.length) return null;
   if (
@@ -106,6 +141,13 @@ function reviewRange(args: Parameters<typeof createReviewCut>[0], kind: ReviewEd
   };
 }
 
+function playbackRate(edit: Extract<ReviewEdit, { kind: 'speed' }>, time: number) {
+  if (!edit.ramp) return edit.rate;
+  const motion = SpeedRamp.restore(edit.ramp, edit.rate, edit.start, edit.end);
+  const p = motion.profile;
+  return motion.rateAt(movingTimeAt(motion.window(p.sourceStart, p.sourceEnd), time));
+}
+
 /** Preview reads speed and sound from the same source intervals used by packet export. */
 export function reviewPlaybackSettings(time: number, edits: readonly ReviewEdit[]) {
   const next = reviewPlaybackTime(time, edits);
@@ -114,7 +156,7 @@ export function reviewPlaybackSettings(time: number, edits: readonly ReviewEdit[
   );
   return {
     time: next,
-    rate: speed?.kind === 'speed' ? speed.rate : 1,
+    rate: speed?.kind === 'speed' ? playbackRate(speed, next) : 1,
     muted: speed?.kind === 'speed' && speed.audio === 'mute',
   };
 }
@@ -171,8 +213,10 @@ export function planReviewCutTransitions(
             ? segment.sourceStart >= start && segment.sourceStart <= end
               ? segment.resultEnd - segment.resultStart
               : 0
-            : Math.max(0, Math.min(end, segment.sourceEnd) - Math.max(start, segment.sourceStart)) /
-              segment.rate),
+            : segment.sourceStart >= end || segment.sourceEnd <= start
+              ? 0
+              : reviewSegmentResultTime(segment, Math.min(end, segment.sourceEnd)) -
+                reviewSegmentResultTime(segment, Math.max(start, segment.sourceStart))),
       0
     );
   const plans: ReviewCutTransitionPlan[] = [];
@@ -560,7 +604,9 @@ function planStandaloneSplice(
 function standaloneResultEnd(time: number, segments: readonly ReviewTimeSegment[]) {
   const part = segments.find((part) => part.sourceStart < time && time <= part.sourceEnd);
   return part
-    ? part.resultStart + (part.kind === 'cut' ? 0 : (time - part.sourceStart) / part.rate)
+    ? part.kind === 'cut'
+      ? part.resultStart
+      : reviewSegmentResultTime(part, time)
     : null;
 }
 

@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 
-import { parseLaneResult, parseQaWorkerEnvelope } from './lane-worker-contract.mjs';
+import {
+  LocalLaneFailure,
+  parseLaneResult,
+  parseQaWorkerEnvelope,
+  parseQaWorkerMessage,
+} from './lane-worker-contract.mjs';
 
 it('rejects malformed worker envelopes before reading lane data', () => {
   expect(() => parseQaWorkerEnvelope({ ok: true }, 'failed')).toThrow(/field population/u);
@@ -51,4 +56,23 @@ it('transfers raw structural findings separately from filtered gate violations',
       )
     ).toThrow();
   }
+});
+
+it('accepts localized failures only while a validated worker is running', () => {
+  expect(parseQaWorkerMessage('lane-running', false, 'test')).toEqual({ running: true });
+  for (const message of ['lane-timeout', 'lane-assertion']) {
+    expect(() => parseQaWorkerMessage(message, false, 'test')).toThrow(/object/u);
+    expect(() => parseQaWorkerMessage(message, true, 'test')).toThrow(LocalLaneFailure);
+  }
+  expect(() => parseQaWorkerMessage('lane-running', true, 'test')).toThrow(/object/u);
+  const completed = { ok: true, value: { steps: [] } };
+  expect(() => parseQaWorkerMessage(completed, false, 'test')).toThrow(/validating/u);
+  expect(parseQaWorkerMessage(completed, true, 'test')).toEqual({ value: completed.value });
+});
+
+it('keeps a serialized local error name fatal even after worker admission', () => {
+  const error = { name: 'LocalLaneFailure', message: 'lane-timeout', stack: 'example' };
+  const load = () => parseQaWorkerMessage({ ok: false, error }, true, 'test');
+  expect(load).toThrow('lane-timeout');
+  expect(load).not.toThrow(LocalLaneFailure);
 });

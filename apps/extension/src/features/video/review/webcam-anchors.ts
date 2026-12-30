@@ -11,6 +11,7 @@ import {
   type ReviewWebcamPointAnchor,
 } from './advanced/webcam';
 import {
+  phaseAt,
   anchorReviewVisualBounded,
   anchorReviewVisualDisplay,
   anchorReviewVisualSource,
@@ -21,7 +22,11 @@ import {
   reviewVisualAnchorDuration,
   type ReviewVisualPlacement,
 } from './visual-anchor';
-import type { ReviewTimeSegment } from './time-segment';
+import {
+  reviewSegmentSourceTime,
+  reviewSegmentResultTime,
+  type ReviewTimeSegment,
+} from './time-segment';
 import { usesIndependentReviewCameraTime, type createReviewDisplayMap } from './timeline';
 
 type SceneDisplay = ReturnType<typeof createReviewDisplayMap>;
@@ -167,7 +172,7 @@ function capturePoint(
       ? { sourceTime: segment.sourceStart, freezeId: segment.freezeId, offset }
       : null;
   }
-  return { sourceTime: segment.sourceStart + offset * segment.rate };
+  return { sourceTime: reviewSegmentSourceTime(segment, time) };
 }
 
 /** Capture the current authoring clock before changing its visible spans. */
@@ -457,9 +462,7 @@ function projectPoint(
   return {
     sourceTime,
     time:
-      segment.kind === 'cut'
-        ? segment.resultStart
-        : segment.resultStart + (sourceTime - segment.sourceStart) / segment.rate,
+      segment.kind === 'cut' ? segment.resultStart : reviewSegmentResultTime(segment, sourceTime),
   };
 }
 
@@ -494,7 +497,7 @@ function projectWebcamSlices(
       end: freeze.resultEnd,
       sourceStart: freeze.sourceStart,
       sourceEnd: freeze.sourceEnd,
-      offset: span.offset + (frame - span.start) / span.rate,
+      offset: phaseAt(span, frame),
       rate: 0,
     });
   }

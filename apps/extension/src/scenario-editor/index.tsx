@@ -1,5 +1,6 @@
 import { GuideLayoutAssistance } from './page-shell/layout-assistance';
 import { renderPageShell } from '../ui/page-bootstrap';
+import { registerLibraryPageCleanup } from '../ui/library-page-navigation';
 import '@sniptale/ui/styles';
 import '@sniptale/ui/styles/ai-modal';
 import '@sniptale/ui/styles/glass';
@@ -20,8 +21,10 @@ function ScenarioEditorApp() {
   );
 }
 
-renderPageShell({
+const root = renderPageShell({
   element: <ScenarioEditorApp />,
   namespace: 'ScenarioEditorEntrypoint',
   strictMode: true,
 });
+
+if (!viewRoute) registerLibraryPageCleanup(() => root?.unmount());

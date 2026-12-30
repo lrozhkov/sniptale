@@ -257,7 +257,8 @@ function PostRecordVerificationError({ onRetry }: { onRetry: () => void }) {
       <button
         className={[
           'inline-flex h-9 items-center justify-center rounded-[10px] px-4 text-xs font-semibold',
-          'bg-[var(--sniptale-color-accent)] text-white transition-opacity hover:opacity-90',
+          'bg-[var(--sniptale-color-accent-fill)] text-[color:var(--sniptale-color-text-on-accent)]',
+          'transition-shadow hover:shadow-[inset_0_0_0_1px_currentColor]',
         ].join(' ')}
         type="button"
         onClick={onRetry}

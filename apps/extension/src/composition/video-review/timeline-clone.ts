@@ -1,4 +1,14 @@
-import { editRectangleKeys } from '../../features/video/review/annotation-effects/shape';
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import {
+  editRectangleKeys,
+  movedRectangle,
+  prepareGraphicCopies,
+} from '../../features/video/review/annotation-effects/shape';
+import {
+  copyGraphicGroups,
+  graphicCopyMembers,
+  remapCopiedGraphic,
+} from '../../features/video/review/annotation-effects/graphic-groups';
 import { createReviewTransition } from '../../features/video/review/transition-edit';
 import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
@@ -93,6 +103,17 @@ export function cloneReviewTimelineSelection(args: {
   const zoomIds = new Map(
     selections.flatMap((item) => (item.kind === 'zoom' ? [[item.id, id()] as const] : []))
   );
+  const graphicIds = new Map(
+    selections.flatMap((item) =>
+      item.kind === 'annotation-effect' ? [[item.id, id()] as const] : []
+    )
+  );
+  if (graphicIds.size) {
+    const copied =
+      next.annotationEffects && prepareGraphicCopies(next.annotationEffects, graphicIds, id);
+    if (!copied) return null;
+    next.annotationEffects = copied;
+  }
   for (const selection of selections) {
     if (selection.kind === 'zoom-link') continue;
     if (!('id' in selection)) return null;
@@ -167,26 +188,8 @@ export function cloneReviewTimelineSelection(args: {
         next.zoom.regions.push(copyReviewFocus(source, zoomIds.get(source.id)!, id, target));
         break;
       }
-      case 'annotation-effect': {
-        const { lane, order } = prepareReviewAnnotationAppend(next.annotationEffects);
-        const text = lane.textClips?.find((item) => item.id === selection.id);
-        const source = lane.instances.find((item) => item.id === selection.id);
-        const shape = lane.shapeClips?.find((item) => item.id === selection.id);
-        if (shape)
-          lane.shapeClips = [
-            ...(lane.shapeClips ?? []),
-            editRectangleKeys({ ...shape, id: id(), order }, [], true),
-          ];
-        if (!shape && !text && !source) return null;
-        next.annotationEffects = lane;
-        if (text)
-          lane.textClips = [
-            ...(lane.textClips ?? []),
-            { ...structuredClone(text), id: id(), order },
-          ];
-        else if (source) lane.instances.push({ ...structuredClone(source), id: id(), order });
+      case 'annotation-effect':
         break;
-      }
       case 'text': {
         const source = next.text?.fragments.find((item) => item.id === selection.id);
         if (!source || !next.text) return null;
@@ -326,6 +329,265 @@ export function cloneReviewTimelineSelection(args: {
     }
   }
   next.zoom.regions.sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
-  const content = loadQuickEditAdvancedContentState(next);
+  const content = loadQuickEditAdvancedContentState(next, readSpeedRamps);
   return content ? { content, edits: copies } : null;
+}
+
+import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { projectReviewTextFragment } from '../../features/video/review/text-projection';
+import {
+  bindReviewAudioClip,
+  reviewAudioClipResultRange,
+} from '../../features/video/review/voiceover-edits';
+import {
+  anchorReviewVisual,
+  projectReviewVisualAnchor,
+  type ReviewVisualPlacement,
+} from '../../features/video/review/visual-anchor';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import type { ReviewDocument } from '../../features/video/review/types';
+
+/** Store only editable owners. Links are resolved once, before replacing the previous clipboard. */
+export function captureTimelineObjects(
+  document: ReviewDocument,
+  selections: ReviewSelection[],
+  duration: number
+) {
+  const content = projectSequenceVisuals(document.sequence, document.advancedContent);
+  const map = buildReviewTimeMap(duration, document.edits);
+  const lane = content.annotationEffects;
+  const selected = new Set(
+    selections.flatMap((item) => (item.kind === 'annotation-effect' ? [item.id] : []))
+  );
+  const graphicGroups = lane?.graphicGroups?.filter((group) =>
+    group.members.every((id) => selected.has(id))
+  );
+  if (lane && selected.size) {
+    selections = [...selections];
+    for (const id of graphicCopyMembers(lane, [...selected])) {
+      if (selected.has(id)) continue;
+      selected.add(id);
+      selections.push({ kind: 'annotation-effect', id });
+    }
+  }
+  function visualStart(item: ReviewVisualPlacement) {
+    return item.visualAnchor
+      ? projectReviewVisualAnchor(item.visualAnchor, map)[0]?.start
+      : item.start;
+  }
+  const objects = selections
+    .map((selection) => {
+      if (!canCloneReviewSelection(selection, content, selections, document.edits))
+        throw Error('unsupported-selection');
+      switch (selection.kind) {
+        case 'zoom-link':
+          return null;
+        case 'zoom': {
+          const item = content.zoom.regions.find((item) => item.id === selection.id);
+          const start = item && visualStart(item);
+          if (item && start !== undefined) return { kind: selection.kind, item, start };
+          break;
+        }
+        case 'annotation-effect': {
+          const shape = lane?.shapeClips?.find((item) => item.id === selection.id);
+          const label = lane?.textClips?.find((item) => item.id === selection.id);
+          const effect = lane?.instances.find((item) => item.id === selection.id);
+          const item = shape ?? label ?? effect;
+          const start = item && visualStart(item);
+          if (!item || start === undefined) break;
+          for (const dependency of [
+            label?.parent?.id,
+            item.layerStyle?.mask?.sourceId,
+            item.layerStyle?.combine?.sourceId,
+          ])
+            if (dependency && !selected.has(dependency)) throw Error('missing-parent');
+          if (shape) return { kind: 'shape' as const, item: shape, start };
+          if (label) return { kind: 'label' as const, item: label, start };
+          if (effect) return { kind: 'effect' as const, item: effect, start };
+          break;
+        }
+        case 'audio': {
+          const item = content.audio[selection.lane].find((item) => item.id === selection.id);
+          const range = item && reviewAudioClipResultRange(item, map, selection.lane);
+          if (item && range)
+            return {
+              kind: selection.kind,
+              item,
+              start: range.start,
+              lane: selection.lane,
+              mute: content.audio.original.mutes?.some(
+                (m) => m.kind === 'take' && m.clipId === item.id
+              ),
+            };
+          break;
+        }
+        case 'text': {
+          const item = content.text?.fragments.find((item) => item.id === selection.id);
+          if (!item) break;
+          const ranges = projectReviewTextFragment(item, map).ranges;
+          if (ranges.length === 1)
+            return { kind: selection.kind, item, start: ranges[0]!.start, end: ranges[0]!.end };
+          break;
+        }
+        case 'annotation':
+        case 'cursor-focus':
+        case 'cursor-motion':
+        case 'edit':
+        case 'none':
+        case 'original-audio':
+        case 'source-style':
+        case 'telemetry':
+        case 'webcam':
+        case 'webcam-hidden':
+        case 'webcam-position':
+          break;
+      }
+      throw Error('unsupported-selection');
+    })
+    .filter((item) => item !== null);
+  if (!objects.length) throw Error('unsupported-selection');
+  const first = Math.min(...objects.map((item) => item.start));
+  return structuredClone({ objects, first, ...(graphicGroups?.length ? { graphicGroups } : {}) });
+}
+
+export function pasteTimelineObjects(
+  snapshot: ReturnType<typeof captureTimelineObjects>,
+  document: ReviewDocument,
+  duration: number,
+  at: number
+) {
+  const next = structuredClone(document.advancedContent);
+  const map = buildReviewTimeMap(duration, document.edits);
+  const ids = new Map(snapshot.objects.map(({ item }) => [item.id, crypto.randomUUID()]));
+  const delta = at - snapshot.first;
+  const graphics = snapshot.objects
+    .flatMap(({ item }) => ('order' in item ? [item] : []))
+    .sort((a, b) => a.order - b.order);
+  const { lane, order } = prepareReviewAnnotationAppend(next.annotationEffects, graphics.length);
+  const selected: ReviewSelection[] = [];
+  const limit = map.at(-1)?.resultEnd ?? 0;
+  function place<T extends ReviewVisualPlacement & { id: string }>(item: T, start: number) {
+    const copy = structuredClone(item);
+    const length = item.end - item.start;
+    const time = start + delta;
+    if (time < 0 || time + length > limit + 1e-7) throw Error('invalid-placement');
+    delete copy.visualAnchor;
+    if ('sourceAnchor' in copy) Reflect.deleteProperty(copy, 'sourceAnchor');
+    Object.assign(copy, {
+      id: ids.get(item.id)!,
+      start: time,
+      end: time + length,
+      ...(!('fullFrame' in item) && { timeDomain: 'result' }),
+    });
+    return 'binding' in item && item.binding === 'timeline' ? copy : anchorReviewVisual(copy, map);
+  }
+  function graphic<T extends (typeof graphics)[number]>(item: T, start: number) {
+    const copy = place(item, start);
+    copy.order = order + graphics.indexOf(item);
+    return remapCopiedGraphic(copy, ids);
+  }
+  for (const object of snapshot.objects) {
+    const id = ids.get(object.item.id)!;
+    const start = object.start + delta;
+    switch (object.kind) {
+      case 'audio': {
+        const { item, lane: target } = object;
+        const end = start + item.duration / (item.tempo ?? 1);
+        if (end > limit + 1e-7) throw Error('invalid-placement');
+        if (
+          target === 'music' &&
+          next.audio.music.some((existing) => {
+            const range = reviewAudioClipResultRange(existing, map, target);
+            return range && range.start < end - 1e-7 && range.end > start + 1e-7;
+          })
+        )
+          throw Error('occupied-clip');
+        next.audio[target].push(
+          bindReviewAudioClip(
+            { ...structuredClone(item), id },
+            item.binding ?? 'timeline',
+            map,
+            target,
+            start
+          )
+        );
+        if (object.mute) {
+          next.audio.original.mutes ??= [];
+          next.audio.original.mutes.push({
+            kind: 'take',
+            id: crypto.randomUUID(),
+            clipId: id,
+          });
+        }
+        selected.push({ kind: 'audio', id, lane: target });
+        break;
+      }
+      case 'text': {
+        const {
+          materialTime: _material,
+          sourceAnchor: _anchor,
+          origin: _origin,
+          ...copy
+        } = structuredClone(object.item);
+        const end = object.end + delta;
+        if (!next.text || end > limit + 1e-7) throw Error('invalid-placement');
+        const shift = (time: number) =>
+          start + ((time - copy.start) * (end - start)) / (copy.end - copy.start);
+        next.text.fragments.push({
+          ...copy,
+          id,
+          start,
+          end,
+          timeDomain: 'result',
+          ...(copy.words && {
+            words: copy.words.map((word) => ({
+              ...word,
+              start: shift(word.start),
+              end: shift(word.end),
+            })),
+          }),
+        });
+        selected.push({ kind: 'text', id });
+        break;
+      }
+      case 'zoom': {
+        const item = object.item;
+        const copy = copyReviewFocus(
+          item,
+          id,
+          () => crypto.randomUUID(),
+          item.linkTo ? ids.get(item.linkTo) : undefined
+        );
+        next.zoom.regions.push(place({ ...copy, id: item.id }, object.start));
+        selected.push({ kind: 'zoom', id });
+        break;
+      }
+      case 'shape': {
+        const copy = graphic(object.item, object.start);
+        lane.shapeClips ??= [];
+        lane.shapeClips.push(editRectangleKeys(movedRectangle(object.item, copy), [], true));
+        selected.push({ kind: 'annotation-effect', id });
+        break;
+      }
+      case 'effect':
+        lane.instances.push(graphic(object.item, object.start));
+        selected.push({ kind: 'annotation-effect', id });
+        break;
+      case 'label': {
+        const copy = graphic(object.item, object.start);
+        lane.textClips ??= [];
+        lane.textClips.push(copy);
+        selected.push({ kind: 'annotation-effect', id });
+        break;
+      }
+    }
+  }
+  if (graphics.length)
+    next.annotationEffects = copyGraphicGroups(lane, snapshot.graphicGroups, ids, () =>
+      crypto.randomUUID()
+    );
+  next.zoom.regions.sort((a, b) => a.start - b.start);
+  const content = loadQuickEditAdvancedContentState(next, readSpeedRamps);
+  if (!content) throw Error('invalid-placement');
+  return { content, selected };
 }

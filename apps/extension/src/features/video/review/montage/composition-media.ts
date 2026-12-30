@@ -1,3 +1,4 @@
+import { reviewSegmentSourceTime } from '../timeline';
 import { sameReviewValue } from '../history-equality';
 import { previousInstant, prepareTrackClock, clipEnd } from './clock';
 import { compositionItem } from './composition';
@@ -46,19 +47,19 @@ export function captureTrackRange(
   });
   const clips = video
     .filter((clip) => members.has(clip.id))
-    .map(
-      ({ id, occurrenceId, sourceId, sourceStart, sourceEnd, start, rate, holds, syncOffset }) => ({
-        id,
-        occurrenceId,
-        sourceId,
-        sourceStart,
-        sourceEnd,
-        start,
-        rate,
-        holds,
-        ...(syncOffset === undefined ? {} : { syncOffset }),
-      })
-    );
+    .map((clip) => ({
+      id: clip.id,
+      occurrenceId: clip.occurrenceId,
+      sourceId: clip.sourceId,
+      sourceStart: clip.sourceStart,
+      sourceEnd: clip.sourceEnd,
+      start: clip.start,
+      rate: clip.rate,
+      ...(clip.ramp && { ramp: clip.ramp }),
+      holds: clip.holds,
+      ...(clip.syncOffset === undefined ? {} : { syncOffset: clip.syncOffset }),
+      ...(clip.framing ? { framing: clip.framing } : {}),
+    }));
   return { sourceId: clips[0]!.sourceId, start, end, mode: 'hold', montage: { clips, joins } };
 }
 
@@ -180,10 +181,7 @@ export function fragmentClock(
       const out =
         fragment.end >= segment.resultEnd
           ? segment.sourceEnd
-          : Math.min(
-              segment.sourceEnd,
-              segment.sourceStart + (fragment.end - segment.resultStart) * segment.rate
-            );
+          : Math.min(segment.sourceEnd, reviewSegmentSourceTime(segment, fragment.end));
       return {
         ...current,
         fragmentWindow: { end: out, retained: held && fragment.mode === 'hold' },

@@ -254,7 +254,10 @@ afterEach(async () => {
 
 it('shows the direct speech action without a disclosure block and allows leaving without egress', async () => {
   const { beforeRequest, session } = await render();
-  expect(host.textContent).toContain('gallery.videoReview.textVoiceSaveDisclosure');
+  const saveNotice = [...host.querySelectorAll('p')].find(
+    (node) => node.textContent === 'gallery.videoReview.textVoiceSaveDisclosure'
+  );
+  expect(saveNotice?.closest('details, [hidden]')).toBeNull();
   expect(mocks.generate).not.toHaveBeenCalled();
   const button = host.querySelector<HTMLButtonElement>(
     '[aria-label="gallery.videoReview.textVoiceSaveStart"]'
@@ -468,6 +471,18 @@ it('keeps successful batch results and retries only failed phrases through an ex
   await start();
   expect(mocks.generate).toHaveBeenCalledTimes(3);
   expect(mocks.generate.mock.calls[2]?.[1]).toBe('second');
+  expect(host.querySelector('.review-text-voice-takes summary')?.textContent).toBe(
+    'gallery.videoReview.speechPreview · 2'
+  );
+  for (const id of ['first', 'second']) {
+    const audio = host.querySelector(`audio[src="blob:${id}"]`)!;
+    const take = audio.closest('.review-text-voice-take')!;
+    const title = take.querySelector('.review-text-voice-take-title')!;
+    expect(title.textContent).toBe(`Script ${id}`);
+    expect(title.id).toBeTruthy();
+    expect(audio.getAttribute('aria-describedby')).toBe(title.id);
+    expect(take.querySelector('button')?.getAttribute('aria-describedby')).toBe(title.id);
+  }
   await click('gallery.videoReview.speechApplySelected');
   expect(mocks.batch).toHaveBeenCalledOnce();
   expect(

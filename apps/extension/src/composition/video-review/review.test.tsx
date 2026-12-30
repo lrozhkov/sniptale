@@ -24,6 +24,7 @@ vi.mock('./use-zoom-preview-source', async (original) => ({
 
 const integration = vi.hoisted(() => ({
   load: vi.fn(),
+  camera: vi.fn(async () => null),
   index: vi.fn(),
   draft: vi.fn(),
   commit: vi.fn(),
@@ -43,6 +44,11 @@ vi.mock('../../workflows/video-review/media-index', () => ({
   supportedReviewVideoCodecs: vi.fn(async (format: string) =>
     format === 'mp4' ? ['avc'] : ['vp9', 'vp8']
   ),
+}));
+// The fixture has one recording. Avoid an unrelated camera lookup in the absent media library.
+vi.mock('../../workflows/video-review/webcam-source', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/webcam-source')>()),
+  findReviewWebcam: integration.camera,
 }));
 vi.mock('../../workflows/video-review/source', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workflows/video-review/source')>()),
@@ -109,7 +115,7 @@ function advancedContentAt(snapshot: VideoWorkspaceSnapshot) {
   return committedEditorFixtureProjection(snapshot).document.advancedContent;
 }
 
-it('integrates recoverable notes, drawing and history in the modal', async () => {
+it('plays the recording, discards a draft and releases the modal resources', async () => {
   const fixture = createEditorFixture(integration);
   const { host, root, back, click, fill, show, close, createUrl, revokeUrl } = fixture;
   try {
@@ -120,6 +126,25 @@ it('integrates recoverable notes, drawing and history in the modal', async () =>
     expect(host.querySelector('video')!.currentTime).toBe(1 / 30);
     await click('play');
     await act(async () => host.querySelector('video')!.dispatchEvent(new Event('pause')));
+    await dragTimePlane(host, 100, 300);
+    await click('addComment');
+    await fill('Discarded point note');
+    await click('discard');
+    expect(host.querySelector('textarea')).toBeNull();
+    await click('common.actions.close');
+    expect(back).toHaveBeenCalledOnce();
+  } finally {
+    await fixture.cleanup();
+  }
+  expect(close).toHaveBeenCalled();
+  expect(revokeUrl).toHaveBeenCalledWith('blob:review');
+});
+
+it('integrates recoverable notes, drawing and history in the modal', async () => {
+  const fixture = createEditorFixture(integration);
+  const { host, root, back, click, fill } = fixture;
+  try {
+    await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={back} />));
     await click('addComment');
     await fill('First note');
     expect(
@@ -161,6 +186,13 @@ it('integrates recoverable notes, drawing and history in the modal', async () =>
     });
     await click('save');
     expect(fixture.snapshot.workspace.history).toHaveLength(1);
+    expect(fixture.snapshot.workspace.history[0]).toMatchObject({
+      target: 'annotation',
+      after: {
+        text: 'First note',
+        region: { x: 80 / 640, y: 60 / 360, width: 240 / 640, height: 180 / 360 - 60 / 360 },
+      },
+    });
     await click('editComment');
     await fill('Edited note');
     await click('save');
@@ -168,20 +200,8 @@ it('integrates recoverable notes, drawing and history in the modal', async () =>
     expect(host.textContent).toContain('First note');
     await click('redo');
     expect(host.textContent).toContain('Edited note');
-    await dragTimePlane(host, 100, 300);
-    await click('addComment');
-    await fill('Discarded point note');
-    await click('discard');
-    expect(host.querySelector('textarea')).toBeNull();
-    await click('common.actions.close');
-    expect(back).toHaveBeenCalledOnce();
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    expect(close).toHaveBeenCalled();
-    expect(revokeUrl).toHaveBeenCalledWith('blob:review');
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    await fixture.cleanup();
   }
 });
 
@@ -264,7 +284,8 @@ it('keeps unsaved text in the editor when Back cannot persist recovery, then ret
     expect(host.querySelector('textarea')?.value).toBe('Keep this text');
     expect(host.textContent).toContain('gallery.videoReview.saveFailed');
     await click('dismissFeedback');
-    expect(host.querySelector('[data-ui="gallery.videoReview.feedback"]')).toBeNull();
+    expect(host.querySelector('[data-review-issue]')).toBeNull();
+    await click('showIssues');
     expect(host.textContent).toContain('gallery.videoReview.saveFailed');
     expect(host.querySelector('textarea')?.value).toBe('Keep this text');
     blocked = false;
@@ -282,7 +303,41 @@ it('keeps unsaved text in the editor when Back cannot persist recovery, then ret
   }
 });
 
+it('preserves the independent camera retry when a playback failure is dismissed', async () => {
+  vi.spyOn(audioPlayback, 'createReviewAudioEngine').mockReturnValue(new FakeEngine());
+  const fixture = createEditorFixture(integration);
+  const { root, host, back, click } = fixture;
+  let blocked = true;
+  integration.camera.mockImplementation(async () => {
+    if (blocked) throw Error('Camera unavailable');
+    return null;
+  });
+  const issue = () => host.querySelector('[data-review-issue]');
+  try {
+    await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={back} />));
+    expect(issue()?.textContent).toContain('gallery.videoReview.webcamFailed');
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(Error('Unsupported'));
+    await click('play');
+    expect(host.querySelectorAll('[data-review-issue]')).toHaveLength(1);
+    await click('nextIssue');
+    expect(issue()?.textContent).toContain('gallery.videoReview.playbackFailed');
+    await click('dismissFeedback');
+    expect(issue()?.textContent).toContain('gallery.videoReview.webcamFailed');
+    blocked = false;
+    integration.camera.mockClear();
+    await click('retry');
+    expect(integration.camera).toHaveBeenCalledOnce();
+    expect(issue()).toBeNull();
+    expect(back).not.toHaveBeenCalled();
+  } finally {
+    integration.camera.mockImplementation(async () => null);
+    await fixture.cleanup();
+  }
+});
+
 it('offers source-load retry and surfaces playback failure without exiting', async () => {
+  // jsdom has no AudioContext. Let master preparation finish before rejecting native playback.
+  vi.spyOn(audioPlayback, 'createReviewAudioEngine').mockReturnValue(new FakeEngine());
   const fixture = createEditorFixture(integration);
   const { root, host, back, click } = fixture;
   integration.load.mockRejectedValueOnce(new VideoReviewLoadError('workspace', 'invalid'));
@@ -291,8 +346,10 @@ it('offers source-load retry and surfaces playback failure without exiting', asy
     expect(host.textContent).toContain('gallery.videoReview.workspaceLoadFailed');
     await click('retry');
     expect(host.querySelector('video')).not.toBeNull();
-    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('Unsupported'));
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    play.mockClear().mockRejectedValueOnce(new Error('Unsupported'));
     await click('play');
+    expect(play).toHaveBeenCalled();
     expect(host.textContent).toContain('gallery.videoReview.playbackFailed');
     expect(host.textContent!.split('gallery.videoReview.playbackFailed')).toHaveLength(2);
     expect(
@@ -615,12 +672,11 @@ it('rejects a removed loop interval and admits focus in kept footage (R03)', asy
     await dragTimePlane(host, 200);
     await fixture.selectRulerRange(0.2, 0.8);
     const notice = host.querySelector('[data-ui="gallery.videoReview.feedback"]')!;
-    expect(notice.getAttribute('role')).toBe('alert');
+    expect(notice.querySelector('.sniptale-toast-warning[role="status"]')).not.toBeNull();
     expect(notice.textContent).toContain('gallery.videoReview.emptyPlaybackRange');
     expect(fixture.snapshot.workspace.advanced.zoom.regions).toHaveLength(0);
     expect(host.querySelector('[aria-label="gallery.videoReview.zoomAdd"]')).toBeNull();
-    await click('dismissFeedback');
-    expect(host.querySelector('[data-ui="gallery.videoReview.feedback"]')).toBeNull();
+    expect(notice.querySelector('button')).toBeNull();
     await fixture.addFocus(2, 4);
     await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
     expect(advancedContentAt(fixture.snapshot).zoom.regions).toHaveLength(1);

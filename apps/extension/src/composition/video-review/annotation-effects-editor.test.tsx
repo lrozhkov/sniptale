@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { connectorWidth } from '@sniptale/runtime-contracts/video/rectangle';
-import { readFileSync } from 'node:fs';
+import {
+  bundledAnimationSource,
+  prepareAnimationFixture,
+} from '../../features/video/review/annotation-effects/bundled-animation.test-support';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewSelection } from '../../features/video/review/types';
@@ -17,28 +20,34 @@ import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric } from './annotation-effects-numeric';
 import { ReviewAnnotationInspector } from './annotation-effects-inspector';
+import { ReviewAnnotationIssue } from './annotation-feedback';
+import { ReviewFeedbackHost, ReviewFeedbackProvider } from './feedback';
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { translate } from '../../platform/i18n';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import {
+  readReviewAnnotationEffectDocument,
+  verifyReviewAnnotationEffectSnapshot,
+} from '../../features/video/review/annotation-effects/validation';
 import {
   ReviewAnnotationAcquisitionError,
   type applyReviewAnnotationCatalogDocument,
 } from '../../workflows/video-review/annotation-acquisition';
 
-const source = readFileSync(
-  'apps/extension/public/video-effects/animations/title.sniptale-animation.json',
-  'utf8'
-);
-const snapshot = {
-  id: `effect:${'a'.repeat(64)}`,
-  sha256: 'a'.repeat(64),
-  source,
-  schemaVersion: 'sniptale.animation.v1' as const,
-  kind: 'standalone' as const,
-  documentId: 'sniptale-title',
-  retainedByteLength: new TextEncoder().encode(source).byteLength,
-  assets: [],
-};
+const source = bundledAnimationSource('title');
+const { snapshot } = prepareAnimationFixture(source);
+let title: Awaited<ReturnType<typeof verifyReviewAnnotationEffectSnapshot>>;
+
+// Hold the real, immutable package while the editor opens fresh workspaces and histories.
+beforeAll(async () => {
+  title = await verifyReviewAnnotationEffectSnapshot(
+    snapshot,
+    async () => {
+      throw new Error('Unexpected external asset in bundled title');
+    },
+    new AbortController().signal
+  );
+  expect(title.document.id).toBe('sniptale-title');
+});
 const instance: ReviewAnnotationEffect = {
   id: 'first',
   snapshotId: snapshot.id,
@@ -60,13 +69,14 @@ let holdFlush: (() => Promise<void>) | null = null;
 function setup(
   inspect = false,
   withCommands = false,
-  retainedSnapshot = snapshot,
+  retainedSnapshot = structuredClone(title.snapshot),
   withDrainLocal = false
 ) {
   const renders = vi.fn();
   const initial = createQuickEditAdvancedState();
   initial.ui.mode = 'advanced';
-  initial.annotationEffects = { enabled: true, instances: [structuredClone(instance)] };
+  const initialInstance = { ...structuredClone(instance), snapshotId: retainedSnapshot.id };
+  initial.annotationEffects = { enabled: true, instances: [initialInstance] };
   let stored: VideoWorkspaceSnapshot = {
     workspace: {
       aggregateId: 'recording:r',
@@ -126,7 +136,13 @@ function setup(
     await args.session.applyAnnotationEffect({
       expectedSourceAssetId: 'source',
       snapshot: retainedSnapshot,
-      instance: { ...structuredClone(instance), id, start: args.start, end: args.end ?? 4 },
+      instance: {
+        ...structuredClone(instance),
+        snapshotId: retainedSnapshot.id,
+        id,
+        start: args.start,
+        end: args.end ?? 4,
+      },
       resources: [],
       signal: args.signal,
     });
@@ -166,17 +182,31 @@ function setup(
       },
       acquire
     );
-    return inspect ? (
-      <ReviewAnnotationInspector
-        editor={editor}
-        id="first"
-        source={retainedSnapshot.source}
-        duration={4}
-        busy={false}
-      />
-    ) : null;
+    return (
+      <>
+        <ReviewAnnotationIssue editor={editor} busy={blocked} admit={admit} />
+        {inspect && (
+          <ReviewAnnotationInspector
+            editor={editor}
+            id="first"
+            source={retainedSnapshot.source}
+            sourceDigest={retainedSnapshot.sha256}
+            duration={4}
+            busy={false}
+          />
+        )}
+      </>
+    );
   }
-  act(() => root.render(<Harness />));
+  const admit = vi.fn((action: () => void) => action());
+  const render = () =>
+    root.render(
+      <ReviewFeedbackProvider>
+        <Harness />
+        <ReviewFeedbackHost />
+      </ReviewFeedbackProvider>
+    );
+  act(render);
   const choice = {
     catalog: {
       assets: [],
@@ -206,9 +236,12 @@ function setup(
     choice,
     renders,
     commands,
-    render: () => root.render(<Harness />),
+    render,
+    admit,
   };
 }
+const warning = () =>
+  host.querySelector('[data-ui="gallery.videoReview.feedback"] [role="status"]');
 const settle = async (action: () => void) => {
   await act(async () => {
     action();
@@ -233,7 +266,7 @@ afterEach(async () => {
 });
 
 it('explains an unsupported catalog choice without admitting an instance or retrying it', async () => {
-  const { acquire, choice } = setup();
+  const { acquire, choice } = setup(true);
   acquire.mockRejectedValueOnce(new ReviewAnnotationAcquisitionError('unsupported-kind'));
   const before = structuredClone(session.getSnapshot().snapshot.workspace);
   let result: unknown;
@@ -243,6 +276,12 @@ it('explains an unsupported catalog choice without admitting an instance or retr
   expect(await result).toBeNull();
   expect(editor.failure).toBe('unsupported');
   expect(editor.pending).toBe(false);
+  expect(warning()?.classList.contains('sniptale-toast-warning')).toBe(true);
+  expect(warning()?.textContent).toBe(
+    translate('gallery.videoReview.annotationEffectsUnsupported')
+  );
+  expect(warning()?.querySelector('button')).toBeNull();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(session.getSnapshot().snapshot.workspace).toEqual(before);
   await settle(() => editor.retry());
   expect(acquire).toHaveBeenCalledOnce();
@@ -345,7 +384,11 @@ it('rejects invalid timing and SDK controls before they poison the content buffe
   ]) {
     await settle(() => editor.change('first', patch));
     expect(editor.failure).toBe('invalid');
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(warning()?.textContent).toBe(translate('gallery.videoReview.annotationInvalid'));
   }
+  await act(async () => vi.advanceTimersByTimeAsync(1300));
+  expect(warning()).toBeNull();
   expect(advanced.pending).toBe(false);
   expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
   await settle(() => editor.change('first', { start: 0 }));
@@ -372,6 +415,10 @@ it('rebases over flushed unrelated field edits, while refusing a stale body draf
   });
   await settle(() => editor.commitGesture());
   expect(editor.failure).toBe('stale');
+  expect(warning()).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    translate('gallery.videoReview.annotationStale')
+  );
   expect(editor.lane?.instances[0]).toMatchObject({ start: 0, end: 2 });
   expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
 });
@@ -525,7 +572,7 @@ it('keeps Save behind held publication and retains the field draft after flush f
 });
 
 it('retains a confirmed field in the buffer and retries the failed publication', async () => {
-  setup(true);
+  const { admit } = setup(true);
   holdFlush = async () => {
     throw new Error('Synthetic field publication failure');
   };
@@ -548,7 +595,10 @@ it('retains a confirmed field in the buffer and retries the failed publication',
   expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
 
   holdFlush = null;
-  await settle(() => editor.retry());
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  await settle(() => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(admit).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(editor.hasPending()).toBe(false);
   expect(editor.failure).toBeNull();
   expect(
@@ -734,6 +784,7 @@ it.each(['toggle', 'duplicate', 'delete'] as const)(
   'accepts the mounted inspector %s after a pending field write',
   async (action) => {
     setup(true);
+    if (action === 'toggle') await settle(() => editor.change('first', { enabled: false }));
     const held = Promise.withResolvers<void>();
     holdFlush = () => held.promise;
     let publication!: Promise<boolean>;
@@ -766,7 +817,7 @@ it.each(['toggle', 'duplicate', 'delete'] as const)(
             );
             return (
               group?.querySelector<HTMLButtonElement>(
-                `[role="radio"][aria-label="${translate('shared.ui.stateChoice.off')}"]`
+                `[role="radio"][aria-label="${translate('shared.ui.stateChoice.on')}"]`
               ) ?? null
             );
           })()
@@ -793,7 +844,8 @@ it.each(['toggle', 'duplicate', 'delete'] as const)(
         'Confirmed title',
       ]);
     } else {
-      expect(items).toMatchObject([{ enabled: false, controls: { title: 'Confirmed title' } }]);
+      expect(items).toMatchObject([{ enabled: true, controls: { title: 'Confirmed title' } }]);
+      expect(host.textContent).not.toContain(translate('gallery.videoReview.annotationEnabled'));
     }
   }
 );
@@ -928,11 +980,7 @@ it('derives preset presentation through canonical history, rejected edits and pe
     ],
     defaultControlPresetId: 'amber',
   });
-  const { save, render } = setup(true, false, {
-    ...snapshot,
-    source: presetSource,
-    retainedByteLength: new TextEncoder().encode(presetSource).byteLength,
-  });
+  const { save, render } = setup(true, false, prepareAnimationFixture(presetSource).snapshot);
   act(() =>
     host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-sdk:appearance"]')!.click()
   );
@@ -2097,6 +2145,8 @@ it('copies a group at the playhead with one history entry and refuses partial co
   await settle(() => editor.copyGroup(shape.id, 3));
   expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor);
   expect(editor.failure).toBe('groupRange');
+  expect(warning()?.textContent).toBe(translate('gallery.videoReview.shapeGroupRange'));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   await settle(() => editor.copyGroup(shape.id, 2));
   expect(editor.failure).toBeNull();
   expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
@@ -2122,6 +2172,56 @@ it('copies a group at the playhead with one history entry and refuses partial co
   });
   expect(editor.lane!.shapeClips).toHaveLength(1);
   expect(editor.failure).toBe('stale');
+});
+
+it('selects a privacy area within the zoomed recording and refuses an unavailable or global target', async () => {
+  const { commands, select } = setup(false, true);
+  const { createReviewAnnotationGeometry } = await import('./annotation-effects-geometry');
+  const geometry = createReviewAnnotationGeometry({
+    source: { width: 640, height: 360 },
+    output: { width: 640, height: 360 },
+    background: { enabled: false },
+    camera: { scale: 2, centerX: 0.4, centerY: 0.3 },
+  });
+  const range = { start: 0.5, end: 3 };
+  const insert = (target?: Parameters<typeof editor.addText>[5]) =>
+    editor.addText(range, null, commands!.capture()!, undefined, 'cover', target);
+  act(() => editor.setGeometry(geometry));
+  await act(async () => {
+    expect(await insert(null)).toBe(false);
+  });
+  expect(warning()?.textContent).toBe(translate('gallery.videoReview.privacyNoVideo'));
+  expect(editor.lane?.shapeClips ?? []).toHaveLength(0);
+  await act(async () => {
+    expect(await insert()).toBe(true);
+  });
+  const shape = editor.lane!.shapeClips![0]!;
+  expect(shape).toMatchObject({
+    ...range,
+    kind: 'rectangle',
+    privacy: { mode: 'cover', blurRadius: 12 },
+  });
+  expect(shape.x + shape.width / 2).toBeCloseTo(0.4, 8);
+  expect(shape.y + shape.height / 2).toBeCloseTo(0.3, 8);
+  expect(shape.width).toBeCloseTo(0.25, 8);
+  expect(shape.height).toBeCloseTo(0.05, 8);
+  expect(select).toHaveBeenLastCalledWith(
+    { kind: 'annotation-effect', id: shape.id },
+    expect.anything(),
+    {
+      kind: 'default',
+    }
+  );
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+  await act(async () => {
+    await editor.updateCanvas({ enabled: true });
+    editor.selectCanvas(true);
+  });
+  expect(editor.canvasActive).toBe(true);
+  await act(async () => {
+    expect(await insert()).toBe(false);
+  });
+  expect(editor.lane!.shapeClips).toEqual([shape]);
 });
 
 it.each(['line', 'arrow'] as const)(
@@ -2189,4 +2289,253 @@ it('moves linked labels atomically with a dragged shape and rejects a partial mo
   expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
   expect(editor.lane!.shapeClips![0]).toMatchObject({ start: 2, end: 3 });
   expect(editor.lane!.textClips![0]).toMatchObject({ start: 2.25, end: 3.5 });
+});
+
+it('submits one pose for sixty paused samples, leaves the editor idle and rejects a stale commit', async () => {
+  const { commands, renders } = setup(false, true);
+  await act(async () => {
+    await editor.addText({ start: 0, end: 3 }, null, commands!.capture()!);
+  });
+  const initial = editor.lane!;
+  const shape = initial.shapeClips![0]!;
+  const sample = (x: number) => ({ ...initial, shapeClips: [{ ...shape, x }] });
+  const receiver = vi.fn(() => true);
+  const unsubscribe = editor.movement.graphics!.subscribe(receiver);
+  const count = renders.mock.calls.length;
+  const cursor = session.getSnapshot().snapshot.workspace.cursor;
+  const done = vi.fn();
+  const refused = vi.fn();
+  const final = sample(0.36);
+  act(() => {
+    for (let i = 1; i < 60; i++) editor.previewBatch(initial, sample(0.3 + i / 1000));
+    editor.previewBatch(initial, final);
+  });
+  expect(receiver).toHaveBeenCalledTimes(60);
+  expect(renders.mock.calls).toHaveLength(count);
+  expect(editor.previewLane).toBe(initial);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor);
+  await settle(() => editor.applyBatch(initial, final, done));
+  expect(done).toHaveBeenCalledOnce();
+  expect(receiver).toHaveBeenLastCalledWith(null);
+  expect(editor.lane!.shapeClips![0]!.x).toBeCloseTo(0.36);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
+  await settle(() => editor.applyBatch(initial, sample(0.8), done, undefined, refused));
+  expect(refused).toHaveBeenCalledOnce();
+  expect(done).toHaveBeenCalledOnce();
+  expect(editor.lane!.shapeClips![0]!.x).toBeCloseTo(0.36);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
+  unsubscribe();
+});
+
+it('binds an Alt copy once, then forwards its new coordinates without a React update per input', async () => {
+  const { commands, renders } = setup(false, true);
+  await act(async () => {
+    await editor.addText({ start: 0, end: 3 }, null, commands!.capture()!);
+  });
+  const initial = editor.lane!;
+  const shape = initial.shapeClips![0]!;
+  const copy = { ...shape, id: 'copy', order: shape.order + 1 };
+  const proposal = (x: number) => ({ ...initial, shapeClips: [shape, { ...copy, x }] });
+  const unsubscribe = editor.movement.graphics!.subscribe(
+    (change) => change !== null && change.before.shapeClips?.[1]?.id === copy.id
+  );
+  const first = proposal(0.22);
+  act(() => editor.previewBatch(initial, first));
+  expect(editor.previewLane).toBe(first);
+  const count = renders.mock.calls.length;
+  act(() => {
+    editor.previewBatch(initial, proposal(0.25));
+    editor.previewBatch(initial, proposal(0.3));
+  });
+  expect(renders.mock.calls).toHaveLength(count);
+  act(() => editor.previewBatch());
+  expect(editor.previewLane).toBe(initial);
+  expect(editor.lane!.shapeClips).toHaveLength(1);
+  unsubscribe();
+});
+
+it('keeps the common plane when a single effect receives an incompatible attachment change', async () => {
+  setup(true);
+  const lane = editor.lane!;
+  const second = { ...lane.instances[0]!, id: 'second', order: 1 };
+  const group = {
+    id: 'pair',
+    name: 'Labels',
+    x: 0.4,
+    y: 0.4,
+    width: 0.4,
+    height: 0.2,
+    scale: 1,
+    rotation: 0,
+    members: ['first', second.id],
+  };
+  await settle(() =>
+    editor.applyBatch(
+      lane,
+      { ...lane, instances: [...lane.instances, second], graphicGroups: [group] },
+      vi.fn()
+    )
+  );
+  expect(editor.lane!.graphicGroups).toEqual([group]);
+  const before = session.getSnapshot().snapshot.workspace.cursor;
+  const { createReviewAnnotationGeometry } = await import('./annotation-effects-geometry');
+  act(() =>
+    editor.setGeometry(
+      createReviewAnnotationGeometry({
+        source: { width: 640, height: 360 },
+        output: { width: 1280, height: 720 },
+        camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+        background: { enabled: false },
+      })
+    )
+  );
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-placement"]')!.click()
+  );
+  const field = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('gallery.videoReview.annotationAttachment')}"]`
+  )!;
+  expect(field.disabled).toBe(true);
+  await settle(() => editor.change('first', { attachment: 'viewport' }));
+  expect(editor.failure).toBe('invalid');
+  expect(editor.lane!.instances[0]!.attachment).toBe('content');
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(before);
+  await settle(() => editor.change('first', { controls: { title: 'Edited' } }));
+  expect(editor.lane!.instances[0]!.controls['title']).toBe('Edited');
+  expect(editor.lane!.graphicGroups).toEqual([group]);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(before + 1);
+});
+
+it('publishes the whole individual draft without writing history or keeping cancelled handles', async () => {
+  const { commands } = setup(false, true);
+  await act(async () => {
+    await editor.addText({ start: 0, end: 3 }, null, commands!.capture()!);
+    await editor.addText({ start: 0, end: 3 }, 'R7', commands!.capture()!);
+  });
+  const title = editor.lane!.textClips![0]!;
+  const shape = editor.lane!.shapeClips![0]!;
+  const cursor = () => session.getSnapshot().snapshot.workspace.cursor;
+  const initial = cursor();
+  act(() => {
+    expect(editor.beginGesture(title.id)).toBe(true);
+  });
+  expect(editor.graphicGesture).toBeUndefined();
+  for (const rotation of [0.2, 0.6, -0.3]) {
+    const patch = { transform: { ...title.transform, rotation }, fontSize: title.fontSize * 2 };
+    act(() => editor.previewGesture(patch));
+    expect(editor.graphicGesture?.before).toBe(editor.lane);
+    expect(editor.graphicGesture?.after).toBe(editor.previewLane);
+    expect(editor.graphicGesture?.after.textClips?.[0]).toMatchObject(patch);
+    expect(editor.lane?.textClips?.[0]?.transform.rotation).toBe(0);
+    expect(cursor()).toBe(initial);
+  }
+  act(() => editor.cancelGesture());
+  expect(editor.graphicGesture).toBeUndefined();
+  act(() => {
+    expect(editor.beginGesture(instance.id, 'field')).toBe(true);
+    editor.previewGesture({ controls: { title: 'Preview' } });
+  });
+  expect(editor.graphicGesture?.after.instances[0]?.controls['title']).toBe('Preview');
+  act(() => editor.cancelGesture());
+  act(() => {
+    expect(editor.beginGesture(shape.id)).toBe(true);
+    editor.previewGesture({ ...shape, rotation: 45, width: 0.25 });
+  });
+  expect(editor.graphicGesture?.after.shapeClips?.[0]).toMatchObject({ rotation: 45, width: 0.25 });
+  expect(cursor()).toBe(initial);
+  await settle(() => editor.commitGesture());
+  expect(editor.graphicGesture).toBeUndefined();
+  expect(editor.lane!.shapeClips![0]).toMatchObject({ rotation: 45, width: 0.25 });
+  expect(cursor()).toBe(initial + 1);
+});
+
+it('drops an unadmitted text handle after release so the next pointer can start', async () => {
+  const { commands } = setup(false, true);
+  await act(async () => {
+    await editor.addText({ start: 0, end: 3 }, 'Held', commands!.capture()!);
+  });
+  const title = editor.lane!.textClips![0]!;
+  const cursor = session.getSnapshot().snapshot.workspace.cursor;
+  act(() => {
+    expect(editor.beginGesture(title.id)).toBe(true);
+    editor.previewGesture({ transform: { ...title.transform, rotation: 0.5 } });
+  });
+  blocked = true;
+  await act(async () => {
+    expect(await editor.commitGesture()).toBe(false);
+  });
+  expect(editor.graphicGesture).toBeUndefined();
+  expect(editor.gestureId).toBeNull();
+  expect(editor.previewLane?.textClips?.[0]).toEqual(title);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor);
+  blocked = false;
+  act(() => {
+    expect(editor.beginGesture(title.id)).toBe(true);
+    editor.cancelGesture();
+  });
+});
+
+it('interrupts a held fragment before navigation flush without committing a late release', async () => {
+  const { createReviewAnnotationGeometry } = await import('./annotation-effects-geometry');
+  const { LiveRegionArea } = await import('./live-region-area');
+  const { liveLayout } = await import('./live-region-edit');
+  const { commands } = setup(false, true);
+  const size = { width: 640, height: 360 };
+  const geometry = createReviewAnnotationGeometry({
+    source: size,
+    output: size,
+    background: { enabled: false },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  })!;
+  await act(async () => {
+    await editor.addText({ start: 0, end: 3 }, null, commands!.capture()!, liveLayout(size));
+  });
+  const clip = editor.lane!.shapeClips![0]!;
+  const cursor = () => session.getSnapshot().snapshot.workspace.cursor;
+  const before = cursor();
+  const view = document.createElement('div');
+  const stage = createRoot(view);
+  const pointer = (node: Element, type: string, x: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 90 });
+    Object.defineProperty(event, 'pointerId', { value: 7 });
+    act(() => node.dispatchEvent(event));
+  };
+  try {
+    const binding = {
+      editor,
+      time: 1,
+      selectedId: clip.id,
+      segments: [],
+      liveView: { source: false },
+      busy: false,
+    };
+    act(() => stage.render(<LiveRegionArea binding={binding} geometry={geometry} size={size} />));
+    const plane = view.querySelector('[data-ui="gallery.videoReview.focusArea"]')!;
+    const release = vi.fn();
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: release,
+      getBoundingClientRect: () => new DOMRect(0, 0, size.width, size.height),
+    });
+    pointer(view.querySelector('[data-focus-frame]')!, 'pointerdown', 100);
+    pointer(plane, 'pointermove', 132);
+    expect(editor.previewLane?.shapeClips?.[0]?.x).toBeCloseTo(clip.x + 0.05, 6);
+    // Home, End and Play go through beforeAction, which flushes pending annotations.
+    await act(async () => editor.flush());
+    expect(release).toHaveBeenCalledWith(7);
+    expect(editor.hasPending()).toBe(false);
+    pointer(plane, 'pointerup', 164);
+    expect(editor.previewLane?.shapeClips?.[0]).toEqual(clip);
+    expect(cursor()).toBe(before);
+    await act(async () => {
+      expect(editor.beginGesture(instance.id, 'field')).toBe(true);
+      editor.previewGesture({ controls: { title: 'Inspector' } });
+      await editor.flush();
+    });
+    expect(cursor()).toBe(before + 1);
+    expect(editor.lane?.instances[0]?.controls['title']).toBe('Inspector');
+  } finally {
+    act(() => stage.unmount());
+  }
 });

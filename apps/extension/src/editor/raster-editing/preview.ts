@@ -1,4 +1,6 @@
 import { FabricImage, Point, util, type Canvas, type FabricObject, type TMat2D } from 'fabric';
+import { invalidateImagePlane } from '../objects/image-frame';
+import { copyImagePresentation } from '../objects/image-style';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import type { RasterBrushPreview } from './brush';
 import type { PixelBounds } from './contracts';
@@ -115,6 +117,46 @@ function patchBitmap(
   context.putImageData(projected, x, y);
   return true;
 }
+const opacityDrafts = new WeakMap<
+  Canvas,
+  { image: FabricObject; opacity: number; current: () => boolean }
+>();
+
+/** Present a live adjustment without changing the properties read by history and export. */
+export function previewImageOpacity(
+  canvas: Canvas,
+  image: FabricObject,
+  opacity: number,
+  current: () => boolean
+) {
+  const draft = { image, opacity, current };
+  opacityDrafts.set(canvas, draft);
+  canvas.requestRenderAll();
+  return () => {
+    if (opacityDrafts.get(canvas) !== draft) return;
+    opacityDrafts.delete(canvas);
+    dirtyAncestors(image);
+    canvas.requestRenderAll();
+  };
+}
+
+function interceptOpacity(canvas: Canvas) {
+  const draft = opacityDrafts.get(canvas);
+  if (!draft?.current()) return;
+  const { image, opacity } = draft;
+  const render = image.render;
+  image.render = function (ctx) {
+    const accepted = this.opacity;
+    try {
+      if (ctx === canvas.getContext()) this.opacity = opacity;
+      render.call(this, ctx);
+    } finally {
+      this.opacity = accepted;
+    }
+  };
+  return { image, restore: () => (image.render = render) };
+}
+
 /** Own native interception, draft resources and cancellation for one Canvas. Other render contexts use accepted pixels. */
 export function createRasterPreview(canvas: Canvas, options: RasterPreviewOptions = {}) {
   let binding: {
@@ -136,9 +178,11 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
   canvas.renderCanvas = function (context, objects) {
     native = context === canvas.getContext();
     const flags: Array<readonly [FabricObject, boolean]> = [];
-    if (binding) {
-      dirtyAncestors(binding.target.identity);
-      let ancestor = native ? binding.target.identity.group : undefined;
+    const opacity = native && !binding ? interceptOpacity(canvas) : undefined;
+    const target = binding?.target.identity ?? opacity?.image;
+    if (target) {
+      dirtyAncestors(target);
+      let ancestor = native ? target.group : undefined;
       while (ancestor) {
         flags.push([ancestor, ancestor.objectCaching]);
         ancestor.objectCaching = false;
@@ -148,6 +192,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
     try {
       return originalCanvasRender.call(this, context, objects);
     } finally {
+      opacity?.restore();
       for (const [object, value] of flags) {
         object.objectCaching = value;
         object.dirty = true;
@@ -209,6 +254,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
         evented: false,
       });
       positionPreview(image, target, target.geometry.crop);
+      if (target.kind !== 'background') copyImagePresentation(identity, image);
       install(target, { object: image, dispose: () => image.dispose() });
     }
     source = { target, bitmap, accepted };
@@ -256,6 +302,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
       if (disposed || !draft.dirtyBounds || !draft.pixels) return;
       const { bitmap, accepted } = ensureBitmap(target, before);
       if (!patchBitmap(bitmap, draft, before, accepted)) return;
+      if (binding?.target === target) invalidateImagePlane(binding.value.object);
       if (target.kind === 'background' && options.adapter) {
         sequence++;
         abort?.abort();
@@ -285,6 +332,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
       if (disposed) return;
       clear();
       disposed = true;
+      opacityDrafts.delete(canvas);
       removeBefore();
       canvas.renderCanvas = originalCanvasRender;
     },

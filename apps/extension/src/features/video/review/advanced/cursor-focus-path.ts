@@ -1,3 +1,8 @@
+import {
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from '../time-segment';
 import { sampleZoomFollow } from '../../project/motion/focus-keyframes';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import { hasCursorComposition, cameraPerspectiveWithCursor } from '../../project/motion/spatial';
@@ -15,10 +20,7 @@ import {
   type RecordedCursorFacts,
 } from '../../project/cursor-focus-path/recorded';
 import type { CursorFocusPath } from '../../project/cursor-focus-path/types';
-import {
-  cursorFocusPreferenceWeight,
-  evaluateCursorFocusSegment,
-} from '../../project/cursor-focus-path/evaluator';
+import { evaluateReviewCursorSegment, reviewCursorPreferenceWeight } from '../timeline-placement';
 import {
   planWorkingZoneCamera,
   evaluateWorkingZoneCamera,
@@ -50,7 +52,7 @@ export function deriveReviewCursorFocusPath(
 
 export function evaluateReviewCursorFocus(path: CursorFocusPath, sourceTime: number) {
   for (const segment of path.segments) {
-    const point = evaluateCursorFocusSegment(segment, sourceTime, path.smoothing);
+    const point = evaluateReviewCursorSegment(segment, sourceTime, path.smoothing);
     if (point) return point;
   }
   return null;
@@ -66,23 +68,15 @@ const plans = new WeakMap<
 
 function reviewCameraObservationTimes(
   context: NonNullable<QuickEditZoomRegion['cursorFocus']>,
-  run: {
-    resultStart: number;
-    resultEnd: number;
-    sourceStart: number;
-    sourceEnd: number;
-    rate: number;
-  },
+  run: ReviewTimeSegment,
   start: number,
   end: number,
   step: number
 ) {
   const sourceAt = (time: number) =>
-    time === run.resultStart
-      ? run.sourceStart
-      : time === run.resultEnd
-        ? run.sourceEnd
-        : run.sourceStart + (time - run.resultStart) * run.rate;
+    time === run.resultEnd && run.kind !== 'freeze'
+      ? run.sourceEnd
+      : reviewSegmentSourceTime(run, time);
   const times = new Map([
     [start, sourceAt(start)],
     [end, sourceAt(end)],
@@ -96,7 +90,9 @@ function reviewCameraObservationTimes(
         segment.end,
         ...segment.keys.map((key) => key.time),
       ]) {
-        const time = run.resultStart + (sourceTime - run.sourceStart) / run.rate;
+        if (run.kind === 'freeze' || sourceTime < run.sourceStart || sourceTime > run.sourceEnd)
+          continue;
+        const time = reviewSegmentResultTime(run, sourceTime);
         // A source knot keeps its captured clock; inverse arithmetic can cross its boundary.
         if (time >= start && time <= end) times.set(time, sourceTime);
       }
@@ -159,6 +155,7 @@ function deriveCameraPlanObservations(
 ) {
   const runs = context.timeMap?.filter((run) => run.kind !== 'cut') ?? [
     {
+      kind: 'keep' as const,
       resultStart: region.start,
       resultEnd: region.end,
       sourceStart: region.start,
@@ -190,7 +187,7 @@ function deriveCameraPlanObservations(
       for (const sourceSegment of touching.length ? touching : [undefined]) {
         const observed =
           context.observed && sourceSegment
-            ? evaluateCursorFocusSegment(sourceSegment, sourceTime, context.observed.smoothing)
+            ? evaluateReviewCursorSegment(sourceSegment, sourceTime, context.observed.smoothing)
             : null;
         const preferredSegment =
           sourceSegment &&
@@ -202,7 +199,7 @@ function deriveCameraPlanObservations(
           );
         const preferred =
           (preferredSegment
-            ? evaluateCursorFocusSegment(preferredSegment, sourceTime, context.path.smoothing)
+            ? evaluateReviewCursorSegment(preferredSegment, sourceTime, context.path.smoothing)
             : evaluateReviewCursorFocus(context.path, sourceTime)) ?? observed;
         if (!preferred) continue;
         const authoredSegment = context.path.segments.find(
@@ -216,7 +213,7 @@ function deriveCameraPlanObservations(
           y: preferred.y,
           time,
           ...(authoredSegment
-            ? { preferenceWeight: cursorFocusPreferenceWeight(authoredSegment, sourceTime) }
+            ? { preferenceWeight: reviewCursorPreferenceWeight(authoredSegment, sourceTime) }
             : {}),
           segmentId,
           ...(observed ? { actual: { x: observed.x, y: observed.y } } : {}),
@@ -333,12 +330,10 @@ export function hasContinuousReviewCameraSource(
   const after = context.timeMap?.find(
     (run) => run.kind !== 'cut' && run.resultStart <= time && run.resultEnd > time
   );
-  const sourceTime = before ? before.sourceStart + (time - before.resultStart) * before.rate : time;
+  const sourceTime = before ? reviewSegmentSourceTime(before, time) : time;
   if (
     context.timeMap &&
-    (!before ||
-      !after ||
-      Math.abs(sourceTime - (after.sourceStart + (time - after.resultStart) * after.rate)) > 1e-9)
+    (!before || !after || Math.abs(sourceTime - reviewSegmentSourceTime(after, time)) > 1e-9)
   )
     return false;
   const observed = context.observed ?? context.path;
@@ -373,7 +368,14 @@ function cursorPathHasIntervalObservations(
 ): boolean {
   if (!path.segments.length) return false;
   const runs = timeMap?.filter((run) => run.kind !== 'cut' && run.rate > 0) ?? [
-    { resultStart: start, resultEnd: end, sourceStart: start, sourceEnd: end, rate: 1 },
+    {
+      kind: 'keep' as const,
+      resultStart: start,
+      resultEnd: end,
+      sourceStart: start,
+      sourceEnd: end,
+      rate: 1,
+    },
   ];
   for (const run of runs) {
     if (run.resultEnd <= start || run.resultStart >= end) continue;
@@ -382,8 +384,8 @@ function cursorPathHasIntervalObservations(
       const segSourceLow = Math.max(run.sourceStart, segment.start);
       const segSourceHigh = Math.min(run.sourceEnd, segment.end);
       if (segSourceHigh < segSourceLow) continue;
-      const segResultLow = run.resultStart + (segSourceLow - run.sourceStart) / run.rate;
-      const segResultHigh = run.resultStart + (segSourceHigh - run.sourceStart) / run.rate;
+      const segResultLow = reviewSegmentResultTime(run, segSourceLow);
+      const segResultHigh = reviewSegmentResultTime(run, segSourceHigh);
       const overlaps =
         segResultHigh > segResultLow
           ? segResultHigh > start && segResultLow < end
@@ -392,20 +394,17 @@ function cursorPathHasIntervalObservations(
       const overlapResultLow = Math.max(start, segResultLow);
       const probeSourceLow = Math.max(
         segSourceLow,
-        Math.min(segSourceHigh, run.sourceStart + (overlapResultLow - run.resultStart) * run.rate)
+        Math.min(segSourceHigh, reviewSegmentSourceTime(run, overlapResultLow))
       );
-      const probe = evaluateCursorFocusSegment(segment, probeSourceLow, 0);
+      const probe = evaluateReviewCursorSegment(segment, probeSourceLow, 0);
       if (probe && Number.isFinite(probe.x) && Number.isFinite(probe.y)) return true;
       if (segSourceHigh > probeSourceLow) {
         const overlapResultHigh = Math.min(end, segResultHigh);
         const probeSourceHigh = Math.max(
           segSourceLow,
-          Math.min(
-            segSourceHigh,
-            run.sourceStart + (overlapResultHigh - run.resultStart) * run.rate
-          )
+          Math.min(segSourceHigh, reviewSegmentSourceTime(run, overlapResultHigh))
         );
-        const probeEnd = evaluateCursorFocusSegment(segment, probeSourceHigh, 0);
+        const probeEnd = evaluateReviewCursorSegment(segment, probeSourceHigh, 0);
         if (probeEnd && Number.isFinite(probeEnd.x) && Number.isFinite(probeEnd.y)) return true;
       }
     }
@@ -475,7 +474,14 @@ function reviewOrientationObservations(
   const start = Math.min(...path.segments.map((segment) => segment.start));
   const end = Math.max(...path.segments.map((segment) => segment.end));
   const runs = timeMap?.filter((run) => run.kind !== 'cut' && run.rate > 0) ?? [
-    { resultStart: start, resultEnd: end, sourceStart: start, sourceEnd: end, rate: 1 },
+    {
+      kind: 'keep' as const,
+      resultStart: start,
+      resultEnd: end,
+      sourceStart: start,
+      sourceEnd: end,
+      rate: 1,
+    },
   ];
   const frames: { time: number; x: number; y: number; segmentId: string }[] = [];
   let continuity = 0;
@@ -497,10 +503,10 @@ function reviewOrientationObservations(
         ...segment.keys.map((key) => key.time).filter((time) => time > low && time < high),
       ]);
       for (const sourceTime of [...times].sort((a, b) => a - b)) {
-        const point = evaluateCursorFocusSegment(segment, sourceTime, 0);
+        const point = evaluateReviewCursorSegment(segment, sourceTime, 0);
         if (!point) continue;
         frames.push({
-          time: run.resultStart + (sourceTime - run.sourceStart) / run.rate,
+          time: reviewSegmentResultTime(run, sourceTime),
           x: point.x,
           y: point.y,
           segmentId: `${segment.id}:${continuity}`,

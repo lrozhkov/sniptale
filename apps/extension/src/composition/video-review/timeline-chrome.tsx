@@ -1,3 +1,5 @@
+import { ReviewIssue } from './feedback';
+import { ReviewMixMeter } from './project-sound';
 import { useStructure } from './project-structure';
 import {
   StructureTools,
@@ -740,6 +742,7 @@ export function ReviewToolbar(props: {
           zoom={props.zoom}
           onZoom={props.onZoom}
         />
+        <ReviewMixMeter />
         <div data-toolbar-utilities className="flex shrink-0 items-center gap-2">
           <StructureTools />
           {props.onOpenExport && props.inspectorControls}
@@ -958,6 +961,7 @@ export function ReviewHistoryControls(props: {
     dirty: boolean;
     saving: boolean;
     busy: boolean;
+    onRetry?(): void;
     onReload(): Promise<void>;
     onChange(enabled: boolean): void;
   };
@@ -1007,6 +1011,7 @@ function ReviewAutosaveControl(props: {
   dirty: boolean;
   saving: boolean;
   busy: boolean;
+  onRetry?(): void;
   onReload(): Promise<void>;
   onChange(enabled: boolean): void;
 }) {
@@ -1017,11 +1022,35 @@ function ReviewAutosaveControl(props: {
   if (props.error) state = props.error === 'conflict' ? 'conflict' : 'error';
   return (
     <>
+      {props.error && (
+        <ReviewIssue
+          id="save"
+          tone="error"
+          priority="save"
+          actions={
+            <>
+              {props.error === 'storage' && props.onRetry && (
+                <ReviewButton
+                  label={translate('gallery.videoReview.retry')}
+                  disabled={props.busy || props.saving}
+                  onClick={props.onRetry}
+                />
+              )}
+              <ReviewButton
+                label={translate('gallery.videoReview.reload')}
+                disabled={props.busy}
+                onClick={() => setConfirmReload(true)}
+              />
+            </>
+          }
+        >
+          {props.errorMessage ?? translate('gallery.videoReview.saveFailed')}
+        </ReviewIssue>
+      )}
       <AutosaveControl
         enabled={props.enabled}
         onChange={props.onChange}
         state={state}
-        openOnError
         actions={
           props.error ? (
             <ProductActionButton

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Canvas, FabricImage, Rect } from 'fabric';
+import { createCompoundObjectFixture } from '../../../../composition/persistence/document-assets/test-support';
 import {
   DEFAULT_EDITOR_FRAME_SETTINGS,
   DEFAULT_EDITOR_IMAGE_SETTINGS,
@@ -7,11 +8,26 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  isFontReady: vi.fn(() => true),
+  stopFontRecovery: vi.fn(),
+  subscribeFontReady: vi.fn(),
+  prepareFonts: vi.fn<() => Promise<void>>(async () => undefined),
   createRichShapeObject: vi.fn(() => ({ sniptaleId: 'rich-object' })),
   ensureEditorSourceLayer: vi.fn(async () => ({ id: 'source' })),
   prepareCanvasForDocumentLoad: vi.fn(),
   renderCanvasAfterDocumentLoad: vi.fn(),
   restoreCanonicalEditorDrawingObjects: vi.fn(),
+}));
+vi.mock('../../../../workflows/fonts/prepare', () => ({
+  prepareLibraryFonts: mocks.prepareFonts,
+  getPreparedFont: () =>
+    mocks.isFontReady() ? { minWeight: 400, maxWeight: 400, italic: false } : undefined,
+  subscribeFontReady: mocks.subscribeFontReady,
+}));
+
+vi.mock('@sniptale/ui/product-feedback/toast-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sniptale/ui/product-feedback/toast-service')>()),
+  showToast: vi.fn(),
 }));
 
 vi.mock('../../../objects/rich-shape', async (importOriginal) => ({
@@ -46,6 +62,8 @@ import {
 } from '../../../testing/fabric-canvas.test-support';
 import type { LoadPreparedDocumentOptions } from './types';
 import { createFrameAnnotationProxy } from '../../../frame-annotation/proxy';
+import { createDefaultFrameCallout } from '../../../../features/highlighter/frame-annotation/defaults';
+import { serializeEditorDrawingMetadata } from '../../../document/import-boundary';
 import { CUSTOM_JSON_PROPS } from '../../../document/model/custom-json-props';
 import { SnapshotHistory } from '@sniptale/foundation/history/snapshot-history';
 import { undoEditorControllerSnapshot } from '../../public-api/document/history';
@@ -55,6 +73,69 @@ import type { EditorDocument } from '../../../../features/editor/document/types'
 import { EditorCanvas } from '../../../document/canvas-surface/render-region';
 import { serializeCanvasObjects } from '../serialization';
 import { publishPreparedRasterEffects } from '../../layer-effects/raster-effects';
+
+it('rejects a disguised or invalid contour before replacing the current canvas', async () => {
+  const canvas = new Canvas(undefined, { renderOnAddRemove: false });
+  const prior = new Rect();
+  canvas.add(prior);
+  const load = vi.spyOn(canvas, 'loadFromJSON');
+  try {
+    const data = JSON.stringify({ objects: [createCompoundObjectFixture()] });
+    for (const version of [2, 5] as const) {
+      const prepared = prepareAppliedDocument(createMockDocument());
+      prepared.normalizedDocument.version = version;
+      prepared.normalizedDocument.canvasJson =
+        version === 2 ? data : data.replace('"union"', '"invalid"');
+      await expect(
+        loadPreparedDocumentOnCanvas({
+          canvas,
+          prepared,
+          prepareObject: vi.fn(),
+          rebuildFrameDecorations: async () => undefined,
+          preserveViewport: true,
+          zoomLevel: 1,
+        })
+      ).rejects.toThrow();
+      expect(load).not.toHaveBeenCalled();
+      expect(canvas.getObjects()[0]).toBe(prior);
+    }
+  } finally {
+    load.mockRestore();
+    await canvas.dispose();
+  }
+});
+
+it('rejects unknown image composition before replacing the current canvas or source', async () => {
+  const canvas = new Canvas(undefined, { renderOnAddRemove: false });
+  const previous = new FabricImage(document.createElement('canvas'));
+  previous.sniptaleType = 'source-image';
+  previous.sniptaleId = 'original';
+  canvas.add(previous);
+  const original = serializeCanvasObjects(canvas);
+  const load = vi.spyOn(canvas, 'loadFromJSON');
+  try {
+    const prepared = prepareAppliedDocument(createMockDocument());
+    prepared.normalizedDocument.canvasJson = JSON.stringify({
+      objects: [{ type: 'Image', sniptaleType: 'source-image', globalCompositeOperation: 'bad' }],
+    });
+    await expect(
+      loadPreparedDocumentOnCanvas({
+        canvas,
+        prepared,
+        prepareObject: vi.fn(),
+        rebuildFrameDecorations: async () => undefined,
+        preserveViewport: true,
+        zoomLevel: 1,
+      })
+    ).rejects.toThrow('Invalid editor raster metadata');
+    expect(load).not.toHaveBeenCalled();
+    expect(canvas.getObjects()[0]).toBe(previous);
+    expect(serializeCanvasObjects(canvas)).toBe(original);
+  } finally {
+    load.mockRestore();
+    await canvas.dispose();
+  }
+});
 
 it('keeps an unchanged source bitmap instead of hydrating it again during history navigation', async () => {
   const canvas = new Canvas(document.createElement('canvas'), { renderOnAddRemove: false });
@@ -189,7 +270,7 @@ function createPreparedDocument() {
     normalizedDocument: {
       canvasJson: '{"objects":[]}',
       frame: { backgroundMode: 'color' },
-      richShapes: [{ id: 'rich-1' }],
+      richShapes: [{ id: 'rich-1', text: { fontFamily: 'sans' } }],
     },
     source: { displayHeight: 20, displayWidth: 30 },
   };
@@ -199,6 +280,82 @@ describe('document apply load owner', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.createRichShapeObject.mockReturnValue({ sniptaleId: 'rich-object' });
+  });
+
+  it('prepares restored drawing, callout and shape fonts before Fabric measures any object', async () => {
+    const delay = Promise.withResolvers<void>();
+    mocks.prepareFonts.mockReturnValueOnce(delay.promise);
+    const callout = createDefaultFrameCallout();
+    callout.style.title.fontFamily = 'face-golos';
+    const proxy = createFrameAnnotationProxy({
+      frame: { id: 'fr', x: 0, y: 0, width: 10, height: 10, callout },
+      label: 'frame',
+      ordering: 0,
+    });
+    const text = serializeEditorDrawingMetadata({
+      kind: 'text',
+      id: 'text',
+      text: 'Текст',
+      color: '#333',
+      backgroundColor: null,
+      fontFamily: 'face-literata',
+      fontSize: 24,
+      bounds: { x: 0, y: 0, width: 12, height: 12 },
+    });
+    const prepared = createPreparedDocument();
+    prepared.normalizedDocument.richShapes[0]!.text.fontFamily = 'face-jetbrains';
+    prepared.normalizedDocument.canvasJson = JSON.stringify({
+      objects: [
+        proxy.toObject([...CUSTOM_JSON_PROPS]),
+        { objects: [{ sniptaleType: 'text', sniptaleId: 'text', sniptaleDrawingJson: text }] },
+      ],
+    });
+    const canvas = {
+      add: vi.fn(),
+      getObjects: vi.fn(() => []),
+      loadFromJSON: vi.fn(async () => undefined),
+    };
+    const pending = loadPreparedDocumentOnCanvas({
+      canvas: createFabricCanvasFixture(canvas),
+      prepared: createTypedTestFixture<LoadPreparedDocumentOptions['prepared']>(prepared),
+      prepareObject: vi.fn(),
+      rebuildFrameDecorations: vi.fn(async () => undefined),
+      zoomLevel: 1,
+    });
+    expect(mocks.prepareFonts).toHaveBeenCalledWith(
+      expect.arrayContaining(['face-golos', 'face-literata', 'face-jetbrains'])
+    );
+    expect(canvas.loadFromJSON).not.toHaveBeenCalled();
+    expect(mocks.createRichShapeObject).not.toHaveBeenCalled();
+    delay.resolve();
+    await pending;
+    expect(canvas.loadFromJSON).toHaveBeenCalledOnce();
+    expect(mocks.createRichShapeObject).toHaveBeenCalledOnce();
+  });
+
+  it('keeps recovery active for an opened document only while its font is unresolved', async () => {
+    mocks.isFontReady.mockReturnValueOnce(false).mockReturnValueOnce(false);
+    mocks.subscribeFontReady.mockReturnValueOnce(mocks.stopFontRecovery);
+    const prepared = createPreparedDocument();
+    prepared.normalizedDocument.richShapes[0]!.text.fontFamily = 'face-jetbrains';
+    const canvas = {
+      add: vi.fn(),
+      getObjects: vi.fn(() => []),
+      loadFromJSON: vi.fn(async () => undefined),
+      requestRenderAll: vi.fn(),
+    };
+    await loadPreparedDocumentOnCanvas({
+      canvas: createFabricCanvasFixture(canvas),
+      prepared: createTypedTestFixture<LoadPreparedDocumentOptions['prepared']>(prepared),
+      prepareObject: vi.fn(),
+      rebuildFrameDecorations: vi.fn(async () => undefined),
+      zoomLevel: 1,
+    });
+    expect(mocks.subscribeFontReady).toHaveBeenCalledOnce();
+    expect(mocks.stopFontRecovery).not.toHaveBeenCalled();
+    mocks.subscribeFontReady.mock.calls[0]![0]('face-jetbrains');
+    expect(canvas.requestRenderAll).toHaveBeenCalledOnce();
+    expect(mocks.stopFontRecovery).toHaveBeenCalledOnce();
   });
 
   it('loads prepared JSON, restores rich shapes, source, background, and render', async () => {

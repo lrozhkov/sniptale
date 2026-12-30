@@ -1,0 +1,85 @@
+.review-ramp-graph {
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-ramp-graph > svg,
+.review-ramp-band svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--sniptale-color-accent);
+}
+
+.review-ramp-graph > svg {
+  height: 32px;
+}
+
+/* Both edges lie on the speed plateau. Divide overlapping targets at their midpoint. */
+.review-ramp-graph .sniptale-inspector-curve > [role='slider'] {
+  --split: 0px;
+  --overlap: max(0px, (var(--handle-size) - var(--curve-separation)) / 2);
+  top: var(--plot-y);
+  clip-path: inset(0 var(--overlap) 0 0);
+}
+
+.review-ramp-graph .sniptale-inspector-curve > [role='slider'] + [role='slider'] {
+  clip-path: inset(0 0 0 var(--overlap));
+}
+
+.review-ramp-slot {
+  position: absolute;
+  inset: auto 0 2px;
+  height: 15px;
+  z-index: 18;
+  pointer-events: none;
+  container-type: inline-size;
+}
+
+.review-ramp-band {
+  height: 100%;
+  position: relative;
+  background: var(--sniptale-color-surface-panel);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.review-ramp-handle {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ew-resize;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-content: center;
+  height: 16px;
+  width: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.review-ramp-handle::after {
+  content: '';
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  background: var(--sniptale-color-accent);
+  border: 1.5px solid var(--sniptale-color-surface-panel);
+}
+
+.review-ramp-handle:focus-visible {
+  outline: 2px solid var(--sniptale-color-accent);
+}
+
+@container (width < 64px) {
+  .review-ramp-band {
+    display: none;
+  }
+}

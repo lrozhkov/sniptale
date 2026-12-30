@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
-import { activate, commitWorkspaceMock, createDocument } from './autosave.test-support';
+import {
+  activate,
+  commitPresentationMock,
+  commitWorkspaceMock,
+  createDocument,
+} from './autosave.test-support';
 import type { SyncCheckpointReceipt } from '../../../composition/persistence/sync-capture/contracts';
 import type { EditorSessionAutosaveService } from './';
 import { EDITOR_AUTOSAVE_POLICY } from '../../../features/autosave/policy';
@@ -13,6 +18,10 @@ async function service() {
   const autosave = createEditorSessionAutosaveService();
   activate(autosave);
   return autosave;
+}
+async function returnToLibrary(autosave: EditorSessionAutosaveService) {
+  const { flushEditorDocumentForExit } = await import('../file-actions/checkpoint-exit');
+  await flushEditorDocumentForExit(autosave, () => createDocument('latest'), 'save-and-return');
 }
 function prepare(autosave: EditorSessionAutosaveService) {
   if (!autosave.prepareCheckpointExit)
@@ -174,5 +183,89 @@ it('refuses an exit witness when its current native save fails', async () => {
   autosave.scheduleAutosave(createDocument('unsaved'));
   await expect(prepare(autosave)).rejects.toThrow('Cannot save image');
   expect(autosave.hasUnsavedChanges()).toBe(true);
+  autosave.dispose();
+});
+
+it('publishes the accepted image and thumbnail before Library exit', async () => {
+  const autosave = await service();
+  const write = deferred<void>();
+  const started = deferred<void>();
+  autosave.updateContext({
+    sourceGeneration: 'current',
+    renderPresentation: () => 'data:image/png;base64,QUJD',
+  });
+  commitPresentationMock.mockImplementationOnce(() => {
+    started.resolve();
+    return write.promise;
+  });
+  autosave.scheduleAutosave(createDocument('latest'));
+  let closed = false;
+  const closing = returnToLibrary(autosave).then(() => {
+    closed = true;
+  });
+  await Promise.race([started.promise, closing]);
+  expect(closed).toBe(false);
+  expect(commitPresentationMock).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      aggregateId: 'image-1',
+      expectedGeneration: 'current',
+      expectedWorkspaceRevision: 1,
+      thumbnailBlob: expect.any(Blob),
+    })
+  );
+  write.resolve();
+  await closing;
+  expect(closed).toBe(true);
+  expect(commitWorkspaceMock).toHaveBeenCalledOnce();
+  autosave.dispose();
+});
+
+it('refuses a delayed Library exit after the same image identity is rebound', async () => {
+  const autosave = await service();
+  const started = deferred<void>();
+  const rendered = deferred<string>();
+  autosave.updateContext({
+    renderPresentation: () => {
+      started.resolve();
+      return rendered.promise;
+    },
+  });
+  autosave.scheduleAutosave(createDocument('old'));
+  const closing = returnToLibrary(autosave);
+  await Promise.race([started.promise, closing]);
+  activate(autosave);
+  rendered.resolve('data:image/png;base64,QUJD');
+  await expect(closing).rejects.toThrow('changed');
+  expect(commitPresentationMock).not.toHaveBeenCalled();
+  autosave.dispose();
+});
+
+it('retains a failed Library edit for an explicit retry', async () => {
+  const autosave = await service();
+  autosave.scheduleAutosave(createDocument('latest'));
+  commitWorkspaceMock.mockRejectedValueOnce(new Error('Storage unavailable'));
+  await expect(returnToLibrary(autosave)).rejects.toThrow('Storage unavailable');
+  expect(autosave.hasUnsavedChanges()).toBe(true);
+  await returnToLibrary(autosave);
+  expect(commitWorkspaceMock).toHaveBeenCalledTimes(2);
+  expect(autosave.hasUnsavedChanges()).toBe(false);
+  autosave.dispose();
+});
+
+it('saves pending manual changes only after the Library exit choice', async () => {
+  const autosave = await service();
+  autosave.setEnabled(false);
+  autosave.scheduleAutosave(createDocument('earlier'));
+  autosave.setInteractionActive(true);
+  const closing = returnToLibrary(autosave);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(commitWorkspaceMock).not.toHaveBeenCalled();
+  autosave.setInteractionActive(false);
+  await closing;
+  expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ document: createDocument('latest') })
+  );
+  expect(autosave.isEnabled()).toBe(false);
+  expect(autosave.hasUnsavedChanges()).toBe(false);
   autosave.dispose();
 });

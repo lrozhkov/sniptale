@@ -239,6 +239,14 @@ it('presents language and theme once and persists direct choices including the c
   expect(f.deps.locale).toHaveBeenCalledWith('en');
   await act(async () => choice('language', 'Русский').click());
   expect(f.deps.locale).toHaveBeenCalledWith('ru');
+  for (const mode of ['light', 'dark']) {
+    const sample = host.querySelector(`[data-theme-preview="${mode}"]`);
+    expect(sample?.getAttribute('data-theme')).toBe(mode);
+    expect(sample?.closest('button')?.hasAttribute('data-theme')).toBe(false);
+  }
+  expect(host.querySelector('[data-theme-preview="system"]')?.hasAttribute('data-theme')).toBe(
+    false
+  );
   await act(async () => choice('theme', 'System').click());
   expect(f.deps.theme).toHaveBeenCalledWith('system');
   await act(async () => choice('theme', 'Dark').click());

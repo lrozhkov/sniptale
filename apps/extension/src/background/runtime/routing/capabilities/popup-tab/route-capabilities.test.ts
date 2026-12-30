@@ -7,11 +7,13 @@ const {
   browserTabsGetMock,
   hasActivePageAccessMock,
   hasPreauthorizedPopupTabRouteCapabilityRequestMessageMock,
+  resolveLibraryToolFrameMock,
 } = vi.hoisted(() => ({
   browserScriptingExecuteScriptMock: vi.fn(),
   browserTabsGetMock: vi.fn(),
   hasActivePageAccessMock: vi.fn(),
   hasPreauthorizedPopupTabRouteCapabilityRequestMessageMock: vi.fn(),
+  resolveLibraryToolFrameMock: vi.fn(),
 }));
 import {
   assertPopupTabRouteCapability,
@@ -40,6 +42,9 @@ vi.mock('@sniptale/platform/browser/tabs', () => ({
   browserTabs: {
     get: (...args: unknown[]) => browserTabsGetMock(...args),
   },
+}));
+vi.mock('../../../../../platform/navigation/extension-pages/library-frame', () => ({
+  resolveLibraryToolFrame: resolveLibraryToolFrameMock,
 }));
 
 vi.mock('@sniptale/platform/browser/scripting', () => ({
@@ -85,6 +90,7 @@ async function issueCapability(
 
 beforeEach(() => {
   resetPopupTabRouteCapabilitiesForTests();
+  resolveLibraryToolFrameMock.mockReset();
   browserTabsGetMock.mockReset();
   browserScriptingExecuteScriptMock.mockReset();
   browserScriptingExecuteScriptMock.mockResolvedValue([{ documentId: 'document-7', frameId: 0 }]);
@@ -94,6 +100,49 @@ beforeEach(() => {
   hasActivePageAccessMock.mockResolvedValue(true);
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-06-05T09:00:00.000Z'));
+});
+
+it('binds a popup export to one Library archive and refuses closed or replaced documents', async () => {
+  const frame = {
+    frameId: 3,
+    documentId: 'snapshot-7',
+    url: 'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one',
+  };
+  browserTabsGetMock.mockResolvedValue({
+    id: 7,
+    url: 'chrome-extension://test/apps/extension/src/gallery/index.html',
+  });
+  resolveLibraryToolFrameMock.mockResolvedValue(null);
+  expect((await issueCapability()).success).toBe(false);
+  const admit = async () => {
+    resolveLibraryToolFrameMock.mockResolvedValue(frame);
+    const issued = await issueCapability();
+    if (!issued.capabilityToken) throw new Error('Expected Library viewer capability');
+    assertPopupTabRouteCapability({
+      message: {
+        tabId: 7,
+        tabRouteCapabilityToken: issued.capabilityToken,
+        tabRouteRequestId: 'route-req-1',
+        type: MessageType.EXPORT_POPUP_PREVIEW,
+      },
+      senderUrl: POPUP_URL,
+    });
+    return { tabId: 7, token: issued.capabilityToken };
+  };
+  await expect(assertPopupTabRouteTargetDocument(await admit())).resolves.toEqual({
+    libraryViewerDocumentId: 'snapshot-7',
+  });
+  for (const replacement of [null, { ...frame, documentId: 'another' }]) {
+    const authority = await admit();
+    resolveLibraryToolFrameMock.mockResolvedValue(replacement);
+    await expect(assertPopupTabRouteTargetDocument(authority)).rejects.toThrow('target document');
+    await expect(assertPopupTabRouteTargetDocument(authority)).rejects.toThrow(
+      'Invalid tab route capability'
+    );
+  }
+  expect(resolveLibraryToolFrameMock).toHaveBeenCalledWith(7, 'archive');
+  expect(hasActivePageAccessMock).not.toHaveBeenCalled();
+  expect(browserScriptingExecuteScriptMock).not.toHaveBeenCalled();
 });
 
 afterEach(() => {

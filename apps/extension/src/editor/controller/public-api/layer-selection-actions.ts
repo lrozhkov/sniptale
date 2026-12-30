@@ -18,6 +18,13 @@ import {
 } from '../history/transition-queue';
 import { rasterComputeFailure } from '../../raster-editing/compute';
 import { getEditorRasterRuntime } from '../../raster-editing/runtime';
+import { nudgeLayerMask } from '../layer-actions/layer-mask-edit';
+import { editCompoundById, nudgeCompoundPart } from '../layer-actions/compound-edit';
+import { getCompoundActions } from '../layer-actions/compound';
+
+export function getEditorControllerCompoundActions(controller: EditorControllerPublicApiAdapter) {
+  return getCompoundActions(controller);
+}
 
 export function deleteEditorControllerSelection(
   controller: EditorControllerPublicApiAdapter
@@ -59,6 +66,14 @@ export function nudgeEditorControllerSelection(
   controller: EditorControllerPublicApiAdapter,
   nudge: { deltaX: number; deltaY: number }
 ): boolean {
+  if (controller.canvas) {
+    const changed =
+      nudgeLayerMask(controller.canvas, nudge) ?? nudgeCompoundPart(controller.canvas, nudge);
+    if (changed !== null) {
+      if (changed) controller.syncRuntimeState();
+      return changed;
+    }
+  }
   return nudgeEditorSelection({
     canvas: controller.canvas,
     deltaX: nudge.deltaX,
@@ -95,6 +110,11 @@ export function selectEditorControllerLayer(
   } = {}
 ): void {
   const { preserveActiveTool, ...selectionOptions } = options;
+  if (controller.canvas?.getObjects && editCompoundById(controller.canvas, id)) {
+    if (!preserveActiveTool) controller.switchToSelectTool();
+    controller.syncRuntimeState();
+    return;
+  }
   const selected = selectEditorLayerById({
     canvas: controller.canvas,
     id,

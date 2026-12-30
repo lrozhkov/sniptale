@@ -1,19 +1,37 @@
 // @vitest-environment node
 import { webcrypto } from 'node:crypto';
+import { IDBKeyRange as FakeIDBKeyRange } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import type { encryptSecret } from '@sniptale/platform/security/local-secret-crypto';
+import {
+  createAesGcmKeyMaterial,
+  type encryptSecret,
+} from '@sniptale/platform/security/local-secret-crypto';
 import { encodeSyncWorkspaceMarker } from '../../../contracts/sync-workspace';
 import {
   beginSyncConnectionAuthUpdate,
   commandSyncConnection,
   commitSyncConnectionAuthentication,
   enrollSyncWorkspaceConnection,
+  loadSyncConnection,
   loadSyncConnectionAuthentication,
 } from './store';
 import { withSyncConnectionAdmissionLock } from './coordination';
-import { revokeSyncWorkspaceJoin, type SyncWorkspaceJoin } from './workspace-join';
+import { createWebdavSecretProtectionParticipant } from './protection';
+import { loadSyncWorkspaceSelection } from './workspace-selection';
 import {
+  beginSyncWorkspaceJoin,
+  completeSyncWorkspaceJoin,
+  createSyncWorkspaceJoin,
+  revokeSyncWorkspaceJoin,
+  type SyncWorkspaceJoin,
+} from './workspace-join';
+import {
+  commandSyncWorkspaceAllocation,
+  completeSyncWorkspaceMarker,
+  createSyncWorkspaceAllocation,
+  prepareSyncWorkspaceMarker,
+  recordSyncWorkspaceAllocationRefusal,
   revokeSyncWorkspaceAllocation,
   type SyncWorkspaceAllocation,
 } from './workspace-allocation';
@@ -42,6 +60,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   observeLock = null;
   vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('IDBKeyRange', FakeIDBKeyRange);
   const actual = await vi.importActual<
     typeof import('@sniptale/platform/security/local-secret-crypto')
   >('@sniptale/platform/security/local-secret-crypto');
@@ -131,7 +150,8 @@ function setup() {
             return {
               get: async (key: string) => structuredClone(table.get(key)),
               getAll: async () => structuredClone([...table.values()]),
-              count: async () => table.size,
+              count: async (range?: IDBKeyRange) =>
+                range ? [...table.keys()].filter((key) => range.includes(key)).length : table.size,
               getAllKeys: async () => [...table.keys()],
               delete: async (key: string) => {
                 if (mode !== 'readwrite') throw new Error('Readonly deletion');
@@ -734,4 +754,321 @@ it('refuses malformed policy during receipt replay and preserves the winning pol
     active
   );
   expect(f.rows).toEqual(before);
+});
+
+const s3 = {
+  endpoint: 'https://store.example.test',
+  region: 'us-west-2',
+  bucket: 'library',
+  addressing: 'virtual',
+};
+const s3Join = {
+  s3,
+  accountId: 's3',
+  rootUrl: 'https://library.store.example.test/selected/',
+  expected: null,
+};
+const s3Keys = {
+  kind: 's3',
+  accessKeyId: 'synthetic-client',
+  secretAccessKey: 'synthetic-secret+/=',
+  sessionToken: 'synthetic-session+/=',
+};
+const replacementKeys = {
+  kind: 's3',
+  accessKeyId: 'replacement-client',
+  secretAccessKey: 'replacement-secret',
+};
+
+function expectNoKeys(value: unknown) {
+  const serialized = JSON.stringify(value);
+  expect(serialized).not.toContain(s3Keys.accessKeyId);
+  expect(serialized).not.toContain(s3Keys.secretAccessKey);
+  expect(serialized).not.toContain(s3Keys.sessionToken);
+}
+
+async function checkedS3Join() {
+  const f = setup();
+  // An abandoned WebDAV plan can remain beside the new S3 intent.
+  await commandSyncWorkspaceAllocation(f.allocation.identity, 'abandon');
+  const planned = await createSyncWorkspaceJoin(s3Join);
+  const checking = await beginSyncWorkspaceJoin(planned.identity);
+  const workspace = encodeSyncWorkspaceMarker(crypto.randomUUID(), crypto.randomUUID()).identity;
+  const intent = await completeSyncWorkspaceJoin(checking.identity, workspace);
+  return { ...f, intent, source: { kind: 'join', identity: intent.identity } };
+}
+
+it('enrolls a checked S3 allocation and preserves its scope on credential rotation', async () => {
+  const f = setup();
+  f.table().clear();
+  const location = { ...s3, addressing: 'path' };
+  const parentUrl = 'https://store.example.test/library/%D0%90%20%2B%25/';
+  const input = { parentUrl, accountId: 's3', s3: { ...location } };
+  const opening = createSyncWorkspaceAllocation(input);
+  input.s3.region = 'eu-west-1';
+  const plan = await opening;
+  const rootUrl = `${parentUrl}Sniptale-${plan.bootstrapId}/`;
+  expect(plan).toMatchObject({
+    provider: 's3',
+    s3: location,
+    parentUrl,
+    rootUrl,
+    phase: 'planned',
+  });
+  const allocated = await commandSyncWorkspaceAllocation(plan.identity, 'allocate');
+  expect(allocated.phase).toBe('allocated');
+  await expect(commandSyncWorkspaceAllocation(allocated.identity, 'confirm')).rejects.toThrow(
+    'refused'
+  );
+  await expect(recordSyncWorkspaceAllocationRefusal(allocated.identity, 423)).rejects.toThrow(
+    'refused'
+  );
+  const prepared = await prepareSyncWorkspaceMarker(allocated.identity);
+  const publishing = await commandSyncWorkspaceAllocation(prepared.identity, 'publish-marker');
+  const workspace = encodeSyncWorkspaceMarker(plan.spaceId, plan.bootstrapId).identity;
+  const ready = await completeSyncWorkspaceMarker(publishing.identity, workspace);
+  const source = { kind: 'allocation', identity: ready.identity };
+  expect(await loadSyncWorkspaceSelection()).toMatchObject({ source, rootUrl, s3: location });
+  await expect(enrollSyncWorkspaceConnection(source, authentication, policy)).rejects.toThrow(
+    'refused'
+  );
+  const incoming = { ...s3Keys };
+  const pending = enrollSyncWorkspaceConnection(source, incoming, policy);
+  incoming.sessionToken = 'changed-after-submission';
+  const active = await pending;
+  expect(active.binding).toMatchObject({ provider: 's3', s3: location, rootUrl, accountId: 's3' });
+  expect(active.workspace).toEqual(workspace);
+  expect(await loadSyncConnectionAuthentication(active.identity)).toEqual(s3Keys);
+  expectNoKeys([...f.table().values()]);
+  expect(f.table().get('credential')).toMatchObject({
+    cryptoKey: { extractable: false },
+    envelope: { additionalData: { provider: 's3', ...location, rootUrl } },
+  });
+  const queued = { key: 'existing', operation: 'pending' };
+  f.table('sync_outbox').set(queued.key, queued);
+  const profile = structuredClone(f.table('sync_capture'));
+  const paused = await commandSyncConnection(active.identity, 'pause');
+  const reserved = await beginSyncConnectionAuthUpdate(paused.binding, paused.identity);
+  await expect(commitSyncConnectionAuthentication(reserved, authentication)).rejects.toThrow(
+    'refused'
+  );
+  const rotated = await commitSyncConnectionAuthentication(reserved, replacementKeys);
+  expect(rotated).toMatchObject({ phase: 'paused', binding: active.binding, workspace });
+  const resumed = await commandSyncConnection(rotated.identity, 'resume');
+  await expect(loadSyncConnectionAuthentication(active.identity)).rejects.toThrow('refused');
+  expect(await loadSyncConnectionAuthentication(resumed.identity)).toEqual(replacementKeys);
+  expect(await enrollSyncWorkspaceConnection(source, s3Keys, policy)).toEqual(resumed);
+  expect(f.table('sync_capture')).toEqual(profile);
+  expect(f.table('sync_outbox').get(queued.key)).toEqual(queued);
+});
+
+it('preserves the winning S3 JOIN when a competing enrollment resumes', async () => {
+  const f = await checkedS3Join();
+  const held = holdEncryption();
+  const pending = enrollSyncWorkspaceConnection(f.source, replacementKeys, policy);
+  await held.entered;
+  const { key } = await createAesGcmKeyMaterial();
+  const profile = 'a'.repeat(64);
+  const winner = await enrollSyncWorkspaceConnection(f.source, s3Keys, policy, key, profile);
+  const before = structuredClone(f.rows);
+  held.release();
+  expect(await pending).toEqual(winner);
+  expect(f.rows).toEqual(before);
+  expect(f.table('secret_protection').get('control')).toMatchObject({
+    participants: {
+      webdav: { incarnation: winner.identity.incarnation, credentialId: winner.credentialId },
+    },
+  });
+  expect(f.table().get('credential')).not.toHaveProperty('cryptoKey');
+  await expect(loadSyncConnectionAuthentication(winner.identity)).rejects.toThrow('refused');
+  expect(await loadSyncConnectionAuthentication(winner.identity, key, profile)).toEqual(s3Keys);
+});
+
+it('refuses delayed S3 enrollment after replacing JOIN at the same address', async () => {
+  const f = await checkedS3Join();
+  const held = holdEncryption();
+  const pending = enrollSyncWorkspaceConnection(f.source, s3Keys, policy);
+  await held.entered;
+  const next = await createSyncWorkspaceJoin(s3Join, f.intent.identity);
+  const checking = await beginSyncWorkspaceJoin(next.identity);
+  const ready = await completeSyncWorkspaceJoin(checking.identity, f.intent.workspace);
+  expect(ready.identity.revision).toBe(f.intent.identity.revision);
+  expect(ready.identity.incarnation).not.toBe(f.intent.identity.incarnation);
+  const before = structuredClone(f.rows);
+  held.release();
+  await expect(pending).rejects.toThrow('refused');
+  expect(f.rows).toEqual(before);
+});
+
+it('refuses a changed S3 region during enrollment encryption', async () => {
+  const f = await checkedS3Join();
+  const held = holdEncryption();
+  const pending = enrollSyncWorkspaceConnection(f.source, s3Keys, policy);
+  await held.entered;
+  f.table().set(f.intent.key, { ...f.intent, s3: { ...s3, region: 'eu-west-1' } });
+  const before = structuredClone(f.rows);
+  held.release();
+  await expect(pending).rejects.toThrow('refused');
+  expect(f.rows).toEqual(before);
+});
+
+it('retries a refused S3 JOIN without replacing the installed credential', async () => {
+  const f = await checkedS3Join();
+  const part = { key: 's3-part:synthetic' };
+  f.table().set(part.key, part);
+  await expect(enrollSyncWorkspaceConnection(f.source, s3Keys, policy)).rejects.toThrow('refused');
+  f.table().delete(part.key);
+  const ready = structuredClone(f.rows);
+  f.failCommit();
+  await expect(enrollSyncWorkspaceConnection(f.source, s3Keys, policy)).rejects.toThrow('refused');
+  expect(f.rows).toEqual(ready);
+  const active = await enrollSyncWorkspaceConnection(f.source, s3Keys, policy);
+  expect(active.binding).toMatchObject({ s3, rootUrl: s3Join.rootUrl });
+  expect(await loadSyncWorkspaceSelection()).toMatchObject({ s3, source: f.source });
+  f.table().set(part.key, part);
+  const before = structuredClone(f.rows);
+  expect(await enrollSyncWorkspaceConnection(f.source, replacementKeys, policy)).toEqual(active);
+  expect(f.rows).toEqual(before);
+  expect(await loadSyncConnectionAuthentication(active.identity)).toEqual(s3Keys);
+  f.table().set('s3-part;', { key: 's3-part;' });
+  await expect(enrollSyncWorkspaceConnection(f.source, s3Keys, policy)).rejects.toThrow('refused');
+});
+
+it('rejects S3 credential and enrollment retargeting', async () => {
+  const f = await checkedS3Join();
+  const active = await enrollSyncWorkspaceConnection(f.source, s3Keys, policy);
+  const { s3: location, ...intent } = f.intent;
+  if (!location) throw new Error('Missing fixture location');
+  const scope = {
+    spaceId: active.binding.spaceId,
+    profileCreatedAt: active.binding.profileCreatedAt,
+    connectionGeneration: active.binding.connectionGeneration,
+    accountId: 's3',
+  };
+  const changedRegion = {
+    provider: 's3',
+    rootUrl: s3Join.rootUrl,
+    s3: { ...location, region: 'us-east-1' },
+  };
+  const addresses = [
+    { provider: 'webdav', rootUrl: s3Join.rootUrl },
+    changedRegion,
+    { provider: 's3', s3, rootUrl: 'https://library.store.example.test/other/' },
+    {
+      provider: 's3',
+      s3: { ...location, bucket: 'other' },
+      rootUrl: 'https://other.store.example.test/selected/',
+    },
+    {
+      provider: 's3',
+      s3: { ...location, endpoint: 'https://other.example.test' },
+      rootUrl: 'https://library.other.example.test/selected/',
+    },
+    {
+      provider: 's3',
+      s3: { ...location, addressing: 'path' },
+      rootUrl: 'https://store.example.test/library/selected/',
+    },
+  ];
+  for (const address of addresses) {
+    const binding = { ...scope, ...address };
+    await expect(beginSyncConnectionAuthUpdate(binding, active.identity)).rejects.toThrow(
+      'refused'
+    );
+    f.table().set('connection', { ...active, binding });
+    expect((await loadSyncConnection())?.binding).toEqual(binding);
+    await expect(loadSyncConnectionAuthentication(active.identity)).rejects.toThrow('refused');
+    f.table().set('connection', active);
+    f.table().set(f.intent.key, { ...intent, ...address });
+    await expect(enrollSyncWorkspaceConnection(f.source, s3Keys, policy)).rejects.toThrow(
+      'refused'
+    );
+    f.table().set(f.intent.key, f.intent);
+  }
+  expect(await loadSyncConnectionAuthentication(active.identity)).toEqual(s3Keys);
+  // Matching a modified public envelope to the changed address cannot authorize decryption.
+  const credential = f.table().get('credential');
+  if (
+    !isRecord(credential) ||
+    !isRecord(credential['envelope']) ||
+    !isRecord(credential['envelope']['additionalData'])
+  )
+    throw new Error('Missing fixture envelope');
+  f.table().set('connection', { ...active, binding: { ...scope, ...changedRegion } });
+  f.table().set('credential', {
+    ...credential,
+    envelope: {
+      ...credential['envelope'],
+      additionalData: {
+        ...credential['envelope']['additionalData'],
+        region: changedRegion.s3.region,
+      },
+    },
+  });
+  await expect(loadSyncConnectionAuthentication(active.identity)).rejects.toThrow('refused');
+});
+
+it('keeps S3 credentials bound through protection changes and reset', async () => {
+  const f = await checkedS3Join();
+  const active = await enrollSyncWorkspaceConnection(f.source, s3Keys, policy);
+  const owner = createWebdavSecretProtectionParticipant();
+  expect(owner.id).toBe('webdav');
+  const first = await createAesGcmKeyMaterial();
+  const second = await createAesGcmKeyMaterial();
+  const profile = 'a'.repeat(64);
+  const nextProfile = 'b'.repeat(64);
+  const protect = await owner.prepare({
+    action: 'protect',
+    sourceKey: null,
+    targetKey: first.key,
+    sourceProfileBinding: null,
+    targetProfileBinding: profile,
+  });
+  expectNoKeys(protect);
+  await owner.apply(protect);
+  await expect(loadSyncConnectionAuthentication(active.identity)).rejects.toThrow('refused');
+  expect(await loadSyncConnectionAuthentication(active.identity, first.key, profile)).toEqual(
+    s3Keys
+  );
+  const rekey = await owner.prepare({
+    action: 'rekey',
+    sourceKey: first.key,
+    targetKey: second.key,
+    sourceProfileBinding: profile,
+    targetProfileBinding: nextProfile,
+  });
+  expectNoKeys(rekey);
+  await owner.apply(rekey);
+  await expect(
+    loadSyncConnectionAuthentication(active.identity, first.key, nextProfile)
+  ).rejects.toThrow('refused');
+  expect(await loadSyncConnectionAuthentication(active.identity, second.key, nextProfile)).toEqual(
+    s3Keys
+  );
+  expect(f.table().get('credential')).not.toHaveProperty('cryptoKey');
+  const paused = await commandSyncConnection(active.identity, 'pause');
+  const reset = await owner.prepare({
+    action: 'reset',
+    sourceKey: null,
+    targetKey: null,
+    sourceProfileBinding: nextProfile,
+    targetProfileBinding: null,
+  });
+  await owner.apply(reset);
+  expect(f.table().has('credential')).toBe(false);
+  const closed = await loadSyncConnection();
+  expect(closed).toMatchObject({
+    phase: 'updating-auth',
+    binding: active.binding,
+    workspace: active.workspace,
+    pausedBeforeAuthUpdate: true,
+  });
+  await expect(beginSyncConnectionAuthUpdate(paused.binding, paused.identity)).rejects.toThrow(
+    'refused'
+  );
+  const reservation = await beginSyncConnectionAuthUpdate(active.binding, closed?.identity);
+  const rotated = await commitSyncConnectionAuthentication(reservation, replacementKeys);
+  expect(rotated.phase).toBe('paused');
+  const resumed = await commandSyncConnection(rotated.identity, 'resume');
+  expect(await loadSyncConnectionAuthentication(resumed.identity)).toEqual(replacementKeys);
 });

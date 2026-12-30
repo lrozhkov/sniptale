@@ -1,7 +1,11 @@
+import {
+  isNativeRenderMessage,
+  isServerMessage,
+} from '../../../../contracts/messaging/contracts/runtime/native-app';
 import { getVectorCatalogCallerKey } from '../../../vector-catalog/route';
 import { getSimplifyCallerKey } from '../../../simplify/route';
 import { parseSyncProductRequest } from '../../../../contracts/messaging/contracts/runtime/sync-product';
-import { isSyncProductSenderAllowed } from '../../../sync-connection/product-route';
+import { authorizeSyncProductSender } from '../../../sync-connection/product-route';
 import type { AISecretUnlockMessage } from '../../../../contracts/messaging/ai-secret-unlock';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { isOwnedSettingsPage } from '../../../../platform/navigation/extension-pages';
@@ -211,7 +215,29 @@ function authorizeNativeAppRoute(
   request: BackgroundOwnedAuthorizationRequest,
   routeEntry: BackgroundOwnedRouteInventoryEntry
 ): IpcAuthorizationResult {
-  if (classifySettingsPageSenderUrl(request.sender.url) !== 'ordinary-settings-page') {
+  const { sender, message } = request;
+  const render = message.type === MessageType.NATIVE_APP_RENDER;
+  const server = message.type === MessageType.RENDER_SERVER;
+  const gallery = isGallerySenderUrl(sender.url);
+  if (render || server) {
+    if (
+      (render && (!isNativeRenderMessage(message) || !gallery)) ||
+      (server &&
+        (!isServerMessage(message) ||
+          (!gallery &&
+            (message.action.op === 'render' ||
+              classifySettingsPageSenderUrl(sender.url) !== 'ordinary-settings-page')))) ||
+      !sender.id ||
+      sender.id !== globalThis.chrome?.runtime?.id ||
+      (sender.origin !== undefined && sender.origin !== 'chrome-extension://' + sender.id) ||
+      sender.frameId !== 0 ||
+      !sender.documentId ||
+      (sender.documentLifecycle !== undefined && sender.documentLifecycle !== 'active') ||
+      sender.tab?.id === undefined ||
+      sender.tab.id < 0
+    )
+      return reject('Unauthorized Desktop export sender');
+  } else if (classifySettingsPageSenderUrl(sender.url) !== 'ordinary-settings-page') {
     return reject('Unauthorized native app runtime sender');
   }
 
@@ -220,7 +246,12 @@ function authorizeNativeAppRoute(
       entry: routeEntry,
       handle: { kind: 'background-owned-route-policy' },
       message: request.message,
-      senderClassification: classifyBackgroundOwnedSender(request.sender),
+      senderClassification:
+        render || (server && gallery)
+          ? 'gallery-page'
+          : server
+            ? 'settings-page'
+            : classifyBackgroundOwnedSender(sender),
     })
   );
 }
@@ -394,9 +425,10 @@ function authorizePageLaunchPreferencesRoute(
 
 function authorizeSyncProduct(
   request: BackgroundOwnedAuthorizationRequest
-): IpcAuthorizationResult {
+): IpcAuthorizationResult | Promise<IpcAuthorizationResult> {
   const parsed = parseSyncProductRequest(request.message);
-  return parsed && isSyncProductSenderAllowed(parsed.command, request.sender)
-    ? AUTHORIZED
-    : reject('Sync product command refused');
+  const admission = parsed && authorizeSyncProductSender(parsed.command, request.sender);
+  const decide = (allowed: boolean) =>
+    allowed ? AUTHORIZED : reject('Sync product command refused');
+  return admission instanceof Promise ? admission.then(decide) : decide(Boolean(admission));
 }

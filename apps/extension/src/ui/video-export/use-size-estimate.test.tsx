@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VideoExportSizeHint } from './size-estimate';
 import { useVideoExportSizeEstimate } from './use-size-estimate';
 import type { VideoExportSizeEstimate } from '../../features/video/project/export/size-estimate';
 const value: VideoExportSizeEstimate = {
@@ -39,6 +40,26 @@ afterEach(() => {
   node.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('discloses the size range on demand and hides it while estimating the next profile', () => {
+  const range = '750 B – 1.35 KB';
+  act(() =>
+    root.render(<VideoExportSizeHint status={{ kind: 'ready', estimate: value }} range={range} />)
+  );
+  const details = node.querySelector('details')!;
+  const summary = details.querySelector('summary')!;
+  expect(details.open).toBe(false);
+  expect(summary.textContent).toContain('≈');
+  expect(summary.textContent).not.toContain(range);
+  act(() => summary.click());
+  expect(details.open).toBe(true);
+  expect(details.textContent).toContain(range);
+  act(() => root.render(<VideoExportSizeHint status={{ kind: 'pending' }} range={range} />));
+  expect(node.querySelector('[role="status"]')).not.toBeNull();
+  expect(node.textContent).not.toContain(range);
+  act(() => root.render(<VideoExportSizeHint status={null} />));
+  expect(node.childElementCount).toBe(0);
 });
 
 it('debounces rapid changes and computes only the latest profile', async () => {

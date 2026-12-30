@@ -63,7 +63,8 @@ export function resolveThemeSafePortalTarget(
     return portalTarget;
   }
 
-  return document.body;
+  // An isolated theme preview can own its portals without styling the whole document.
+  return anchorEl?.closest<HTMLElement>('[data-sniptale-portal-scope]') ?? document.body;
 }
 
 export function resolvePortalTheme(source: Node | null): AppTheme | null {

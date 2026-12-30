@@ -133,6 +133,61 @@ it('uses local appearance and ignores globally disabled, hidden, empty and exclu
       .cues
   ).toEqual([]);
 });
+it.each(['top', 'bottom'] as const)(
+  'positions inherited and local margins against the %s edge while keeping the opposite safe area',
+  (position) => {
+    const output = { width: 640, height: 360 };
+    const style = { ...settings.style, position, margin: 0.2 };
+    const fragments = [
+      phrase('track', 0, 1),
+      { ...phrase('zero', 1, 2), style: { ...style, margin: 0 } },
+      { ...phrase('legacy', 2, 3), style: { ...settings.style, position } },
+      { ...phrase('near', 3, 4), style: { ...style, margin: 0.025 } },
+      { ...phrase('middle', 4, 5), style: { ...style, margin: 0.5 } },
+    ];
+    const result = planReviewCaptions({
+      document: { version: 1, fragments },
+      settings: { ...settings, style },
+      output,
+      segments: buildReviewTimeMap(5, []),
+      measure,
+    });
+    expect(result.conflicts).toEqual([]);
+    const margins = result.cues.map((cue) =>
+      position === 'top' ? cue.y : output.height - (cue.y + cue.height)
+    );
+    expect(margins).toEqual([72, 0, 18, 9, 180]);
+    const overflow = plan([
+      {
+        ...phrase('outside', 0, 1, 'One\nTwo'),
+        style: { ...style, fontSize: 0.15, margin: 0.5 },
+      },
+    ]);
+    expect(overflow.conflicts).toContainEqual(expect.objectContaining({ reason: 'space' }));
+  }
+);
+
+it('reports collisions at the authored caption margin', () => {
+  const style = { ...settings.style, margin: 0.45 };
+  const result = planReviewCaptions({
+    document: {
+      version: 1,
+      fragments: [
+        { ...phrase('top', 0, 1), style: { ...style, position: 'top' } },
+        { ...phrase('bottom', 0, 1), style },
+      ],
+    },
+    settings,
+    output: { width: 640, height: 360 },
+    segments: buildReviewTimeMap(1, []),
+    measure,
+    reservations: [{ x: 0, y: 170, width: 640, height: 20, start: 0, end: 1 }],
+  });
+  for (const fragmentId of ['top', 'bottom'])
+    for (const reason of ['overlap', 'overlay'])
+      expect(result.conflicts).toContainEqual(expect.objectContaining({ fragmentId, reason }));
+});
+
 it('reports unsafe full-text and overlay reservations with affected phrase identities', () => {
   const oversized = plan([phrase('long', 0, 3, 'text '.repeat(500))]);
   expect(oversized.conflicts).toContainEqual(

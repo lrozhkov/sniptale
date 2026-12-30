@@ -206,8 +206,15 @@ type Entry = {
   completedReuseKey?: SourceImageFilterReuseKey | undefined;
   pendingReuseKey?: SourceImageFilterReuseKey | undefined;
 };
-const BYTES_LIMIT = 256 * 1024 * 1024;
+export const SOURCE_IMAGE_FILTER_GPU_LIMIT = 256 * 1024 * 1024;
 const UNIFORM_BYTES = 64;
+const TEXTURE_PIXEL_BYTES = 8;
+
+/** All scratch targets and uniforms for a program stay live until the frame completes. */
+export function sourceImageFilterGpuBytes(program: SourceImageFilterProgram, pixels: number) {
+  return program.scratchCount * pixels * TEXTURE_PIXEL_BYTES + program.steps.length * UNIFORM_BYTES;
+}
+
 const modes = {
   color: 0,
   kawase: 1,
@@ -310,8 +317,18 @@ export async function createSourceImageFilterGpu(
     disposed = false,
     allocatedBytes = 0;
   const admit = (bytes: number) => {
-    if (!Number.isSafeInteger(bytes) || bytes <= 0 || allocatedBytes + bytes > BYTES_LIMIT)
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > SOURCE_IMAGE_FILTER_GPU_LIMIT)
       throw new SourceImageFilterError();
+    // Paths from a previous frame may otherwise prevent an equally sized new
+    // frame from fitting. Reused textures already referenced by commands are in used.
+    if (allocatedBytes + bytes > SOURCE_IMAGE_FILTER_GPU_LIMIT) {
+      for (const [key, entry] of entries) {
+        if (!used.has(key)) drop(key, entry);
+        if (allocatedBytes + bytes <= SOURCE_IMAGE_FILTER_GPU_LIMIT) break;
+      }
+      if (allocatedBytes + bytes > SOURCE_IMAGE_FILTER_GPU_LIMIT)
+        throw new SourceImageFilterError();
+    }
     const reservation = reserve(bytes);
     allocatedBytes += bytes;
     let released = false;
@@ -329,6 +346,17 @@ export async function createSourceImageFilterGpu(
     for (const texture of entry.textures) texture.destroy();
     for (const reservation of entry.reservations) reservation.release();
     for (const uniform of entry.uniforms) {
+      uniform.buffer.destroy();
+      uniform.reservation.release();
+    }
+  };
+  const trim = (entry: Entry) => {
+    while (entry.textures.length > entry.wantedTextures) {
+      entry.textures.pop()!.destroy();
+      entry.reservations.pop()!.release();
+    }
+    while (entry.uniforms.length > entry.wantedUniforms) {
+      const uniform = entry.uniforms.pop()!;
       uniform.buffer.destroy();
       uniform.reservation.release();
     }
@@ -472,8 +500,9 @@ export async function createSourceImageFilterGpu(
       entry.completedReuseKey = undefined;
       entry.pendingReuseKey = effectiveReuseKey;
       try {
+        trim(entry);
         while (entry.textures.length < program.scratchCount) {
-          const reservation = admit(source.width * source.height * 8);
+          const reservation = admit(source.width * source.height * TEXTURE_PIXEL_BYTES);
           try {
             entry.textures.push(
               device.createTexture({
@@ -561,15 +590,7 @@ export async function createSourceImageFilterGpu(
           drop(key, entry);
           continue;
         }
-        while (entry.textures.length > entry.wantedTextures) {
-          entry.textures.pop()!.destroy();
-          entry.reservations.pop()!.release();
-        }
-        while (entry.uniforms.length > entry.wantedUniforms) {
-          const uniform = entry.uniforms.pop()!;
-          uniform.buffer.destroy();
-          uniform.reservation.release();
-        }
+        trim(entry);
         if (completed) {
           if (entry.pendingReuseKey !== undefined) {
             entry.completedReuseKey = entry.pendingReuseKey;

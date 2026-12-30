@@ -1,117 +1,38 @@
 # i18n architecture
 
-Sniptale ships Russian and English. `packages/runtime-contracts/src/i18n.ts` owns locale identifiers, Intl tags, and the fallback locale. Product catalogs own localized language names. English is the default language and the fallback language. Preserve an explicit stored language preference.
+The [locale registry](../../packages/runtime-contracts/src/i18n.ts) defines the Russian and English identifiers, native names, Intl tags and fallback. Use its exact identifiers in preferences, messages and settings transfer. English is the default and fallback. Welcome can show native names without loading other catalogs. Use catalog messages for translated language names and shared formatters for dates, numbers and lists.
 
-The registry also owns `nativeName`, which identifies each language in its own language. Welcome uses this identity metadata without loading inactive catalogs. Product catalogs retain localized language names for other contexts.
+## Language choice and recovery
 
-On first installation, the background install owner stores English only if no preference exists. It checks and writes under the existing exclusive persistence permit. A delayed install callback must preserve a user choice or restored preference. The initializer releases the permit before hydration. On update, it preserves the stored locale.
+The [locale service](../../apps/extension/src/platform/i18n/locale/state.ts) owns the preference and subscriptions across windows. Browser local storage holds `sniptale-locale-preference`. When that storage is available, page `localStorage` supplies only a hint for the first paint. Otherwise, the page can use it as a fallback. Connected Gallery skips page `localStorage`.
 
-## Owners
+On [first installation](../../apps/extension/src/background/runtime/routing/runtime-wiring/install.ts), read the key and store English only if the key is absent. Use one exclusive permit for both operations. Release it before hydration. Preserve existing values on update and during delayed initialization. [Settings transfer](../../apps/extension/src/composition/persistence/settings-transfer/apply.ts) writes the language only when the selected preferences supply it.
 
-- `apps/extension/src/platform/i18n/catalogs/` owns one authored JSON catalog per locale.
-- `catalogs/en.json` defines the message structure and key order.
-- `apps/extension/src/platform/i18n/types.ts` derives translation keys and dictionary types from the English catalog.
-- `apps/extension/src/platform/i18n/catalog-store.ts` prepares scoped data and supplies synchronous lookup with fallback.
-- `apps/extension/src/platform/i18n/catalog-reader.ts` reads nested projections without runtime state.
-- `apps/extension/src/platform/i18n/catalog-profiles.ts` declares the permitted runtime selections.
-- `apps/extension/src/platform/i18n/catalog-subsets.ts` declares compact shell message selections.
-- `apps/extension/src/platform/i18n/catalog-transport.ts` reads bounded local resources or requests content data through a checked Port.
-- `apps/extension/build/i18n-profile-selections.ts` selects owned domains and reachable message keys.
-- `apps/extension/build/i18n-catalogs.ts` creates packaged JSON resources and the English bootstrap projection.
-- `apps/extension/src/background/i18n/catalog-port.ts` registers the read-only content catalog Port.
-- `apps/extension/src/platform/i18n/locale/state.ts` owns locale preference policy, events, and subscriptions.
-- `apps/extension/src/composition/persistence/infrastructure/preference-service` owns raw browser-storage operations for these preferences.
-- `apps/extension/src/platform/i18n/locale/hook.ts` owns the React locale subscription.
-- `apps/extension/src/platform/i18n/index.ts` is the app runtime API.
-- `apps/extension/src/background/runtime/routing/runtime-wiring/install.ts` owns locale initialization on first installation.
-- `packages/runtime-contracts/src/i18n.ts` owns the canonical locale registry and strict identity validation.
-- `packages/platform/src/i18n/**` owns formatting and preserves the established locale configuration API.
+Reserve the persistence transition before preparing a language change. Keep it through the write and reconciliation of the paint hint. Erasure waits for this transition. Discard superseded results so delayed work cannot overwrite a later choice or restore a removed key. On preparation failure, keep the previous interface ready for retry. Notify subscribers only when the selected messages are ready.
 
 ## Catalog contract
 
-Keep product copy in the app catalogs. Packages must not import these catalogs. Product consumers use the existing i18n API and typed keys.
+[The English catalog](../../apps/extension/src/platform/i18n/catalogs/en.json) defines the nested keys, their order and the translation types. Add every translation with the message. Keep product catalogs in the application. Use the [typed API](../../apps/extension/src/platform/i18n/index.ts) in product code. Send stable codes and structured parameters between runtimes. Translate codes when you show a message.
 
-All catalogs contain the same nested structure and keys. Each message value is a string. The catalog guard rejects duplicate, missing, and extra keys. It also checks locale registration and value types.
-
-Each catalog uses the English key order. Use two spaces for indentation, LF line endings, and one final newline. Do not add empty lines. Each message occupies one physical line, regardless of its length. The same key occupies the same physical line in every catalog.
-
-Represent a newline inside a message with the JSON escape `\n`. Preserve the decoded text. Different translations can contain different numbers of newlines inside their values.
-
-Catalogs have no line-width limit. The existing `npm run format:write` command applies their canonical format. Other files retain the ordinary formatter rules. Check mode reports differences without writing files. Formatting must not add translations or remove unknown keys.
-
-Add all shipped translations for each new or changed message. If you add a locale, update the registry and add its complete catalog. Update dictionary, formatter, preference, and affected surface proof.
-
-Wire contracts and settings transfer use the canonical locale identity. Do not duplicate language unions or receiver allowlists. Imported multilingual asset metadata retains its separate English fallback policy.
+The [catalog guard](../../tooling/qa/guards/product-contracts/verify-i18n.catalogs.mjs) verifies registration, string values, duplicate keys, missing keys, extra keys and formatting. Keep each key on the same physical line in every catalog. Use two spaces, LF, one final newline and no blank lines. Encode line breaks within messages as `\n`. Use `npm run format:write` for catalog formatting without changing the keys or decoded values.
 
 ## Runtime boundaries
 
-Translation remains synchronous after preparation. Before a surface uses translated copy, prepare its selected language and English fallback. Load each language only once when English is selected. Read packaged JSON data during startup, without additional feature imports or deferred feature loading.
+The [build](../../apps/extension/build/i18n-catalogs.ts) emits packaged JSON for each locale and profile. Select owned domains, reachable keys and dynamic families once from shared source snapshots. Reuse the selection for all locales. Keep catalogs outside runtime JavaScript. Only the [English failure shell](../../apps/extension/src/platform/i18n/catalog-subsets.ts) embeds its title, message and Retry label.
 
-The build emits one resource for each locale and runtime profile. Each resource contains owned message domains and reachable cross-owner keys. Collect exact references and anchored dynamic families from cached source snapshots. Reuse each selection for every locale. Do not create a separate TypeScript program or scan sources once per locale.
+Extension pages and background read local resources directly. The [background Port](../../apps/extension/src/background/i18n/catalog-port.ts) verifies the extension, tab, frame, document and sender URL. It accepts one bounded request for a registered locale and the `content` or `content-shim` profile. Reject resource paths and remote URLs. A catalog request grants no write permission.
 
-Keep authored JSON catalogs outside runtime JavaScript dependency graphs. Do not embed all-language projections in startup bundles. Only three English messages enter the bootstrap failure shell: its title, body, and Retry label. These messages come from the authored English catalog.
+The [catalog store](../../apps/extension/src/platform/i18n/catalog-store.ts) prepares each selected profile in the current locale and English once. Synchronous lookup tries the selected language, English and then the key. Preserve empty strings and supplied literal fallbacks for imported labels. Keep the separate English fallback for multilingual asset metadata.
 
-Extension documents and background read their packaged resources directly. Content requests only its permitted profile through the background Port. The broker checks sender identity, locale, profile, request count, and response size. It accepts no resource path or remote URL. Catalog loading has no durable writer and grants no operation authority.
-
-The existing locale owner coordinates preferences and ready catalog data. Prepare a new language before publishing it to subscribers. A failed preparation preserves the previous ready interface and permits retry. A superseded language request must not overwrite a newer choice. Keep the preference storage key, mutation permit, and cross-window synchronization owner unchanged.
-
-Reserve the existing persistence transition gate before preparing a language choice. Release it after preference persistence and paint-hint reconciliation. Privacy erasure waits for that complete operation. Delayed catalog completion must not recreate a removed preference or overwrite its restoration under the exclusive erasure gate.
-
-Keep background and offscreen listener registration independent of catalog preparation. Lifecycle commands and readiness probes must remain available. Prepare data at the owner of translated work. Media permission UI prepares the language from its checked bootstrap before exposing controls.
-
-Imported labels can contain keys outside the prepared selection. Preserve their supplied literal fallback instead of loading unrelated message domains. Do not classify errors or progress by comparing translated strings from every language. Send stable codes and structured parameters, then translate at the displaying surface.
-
-Keep the initial popup shell independent of the full popup translator. Keep the content shim independent of React and the full app i18n runtime. Its preferences loader owns its prepared translator. Check emitted dependencies when message selections change.
-
-Use shared formatters for dates, numbers, and lists that depend on the locale. Subscribe adopted React surfaces through the locale seam.
-
-## QA
-
-The existing i18n guard checks catalog structure and canonical formatting. Catalog changes must trigger this check even when no TypeScript file changes.
-
-Build proof must add eight synthetic locales and compare emitted startup JavaScript. Additional locale messages must appear only in packaged data resources. Check owned domains, cross-owner references, dynamic families, and the exact English bootstrap exception. Reject full catalog imports and all-language virtual projections in runtime bundles.
-
-Readiness proof covers initial preparation, retries, language changes, stale results, and failure without loss of completed work. Check actual popup and content interactions at both primary viewports. Preserve listener readiness while data preparation is pending or fails.
-
-Catalog-only changes select exact product tests through `productionDataFiles` in the existing owner map. Register each new locale catalog in that mapping. Changes to `catalogs/en.json` also trigger typecheck proof for the key contract. Code coverage rules remain unchanged.
-
-Usage analysis reports candidate unused keys and unresolved dynamic lookups. Test references do not establish product use. An unresolved dynamic lookup does not prove the absence of product use. Do not remove keys automatically.
-
-Keep usage analysis lightweight. Reuse existing source snapshots and AST traversal. Do not create a separate full TypeScript program or scan sources once per locale. Measure added cost before mandatory use. Scoped results must not claim complete evidence after a consumer changes or disappears.
+Register background and offscreen listeners independently of preparation. Keep lifecycle commands and readiness probes available during failure. Prepare media permission labels from the verified startup data before showing controls. Keep the popup shell independent of the full translator and the content shim independent of React.
 
 ## Document and window titles
 
-Browser tabs and standalone windows identify the current document first. Use its trimmed display name without a Sniptale prefix or suffix. Keep the stored name unchanged when you format browser metadata. Name and locale changes update the title without reopening the page.
+[Page metadata](../../apps/extension/src/platform/i18n/page-metadata.ts) follows the active language and trimmed document name. Keep the stored value unchanged. Use the name alone in editors, `Name · Preview` for Scenario previews and `Name · Web Snapshot` for saved pages. Translate the suffix and the short role used before a name is available. Use the English role in static HTML until hydration. Keep the parent title for embedded editing and Library dialogs. Never change the host website's title.
 
-Add a localized mode after a middle dot only if it distinguishes a useful context. A web snapshot keeps `Name · Web Snapshot` to distinguish the saved copy from the original website. Scenario preview uses `Name · Preview` to distinguish it from editing. Image and video editing need no suffix. A switch between screenshot and static-document projections of one snapshot retains the same document title.
+## Change proof
 
-Before a name is available, use the localized short role. Also use that role for empty or unavailable documents. The roles are Image editor, Video editor, Scenario editor, and Web Snapshot. This role is also the deliberate fallback during loading. Keep loading and failure details in the page. Static HTML uses the English role until locale hydration.
-
-### Surface inventory
-
-| Surface | Named state | Fallback / ownership |
-| --- | --- | --- |
-| Image editor tab/window | Current image display name | Image editor. The editor page subscribes to its store. |
-| Video editor tab/window | Current project name | Video editor. The shell reads the project controller. |
-| Scenario editor tab/window | Current project name | Scenario editor. The page reads the project session. |
-| Scenario reader/tour preview | Project name · Preview | Scenario editor. The same page owns the mode. |
-| Web snapshot viewer | Source title · Web Snapshot | Web Snapshot. The loaded package owns the source title. |
-| Embedded image editing | Parent scenario title remains authoritative | Child frame metadata cannot replace parent metadata. |
-| Exported guide/tour HTML | Project name | Existing export owners retain their document title. |
-| Gallery media preview | Library tab remains unchanged | Preview is a modal within the library. |
-
-Settings, Library, popup, camera recorder, design system, offscreen, and execution sandboxes are utility contexts. They are not document editors or viewers. Their existing role and brand policies remain unchanged. Never rewrite the host website's title.
-
-### Image name editing
-
-The standalone image header displays its complete displayed name in a native tooltip and a button that supports keyboard use. Activation replaces header actions with a text input at the existing header width. Activation gives the input focus. It selects the input text.
-
-Enter or blur accepts a trimmed nonempty name. An empty value retains the current name. Escape cancels.
-
-Keyboard completion restores focus to the title. The input owns keyboard events during editing. The active image workflow commits the name through the existing autosave owner. It then publishes the name to the editor store. Pending submission rejects duplicate Enter/blur.
-
-A failed save preserves the draft with visible feedback. Enter can retry the save, and Escape can cancel. A document change or closure discards the input state. A rename does not change source image data or browser-frame annotations.
-
-The current caption supplies the proposed Download and Save As filename. Explicit Save As input can change that name. The filename owner normalizes the leaf. It replaces image extensions with the selected output format. Unnamed editor output retains the configured fallback rule.
-
-Completed caption edits enter the common document history as one step. Undo or redo publishes the restored caption in the document snapshot. The existing autosave writer consumes that snapshot. Reopening a persisted image restores its saved display name.
+- Register each new locale and its complete catalog in the [coverage map](../../tooling/qa/proof/focused-coverage/maps/local.mjs). Test catalog-only changes. Include typechecks for English keys.
+- For build changes, compare startup JavaScript with eight additional test locales. Additional messages must appear only in packaged data. Verify dynamic families, cross-domain keys and the bootstrap messages.
+- Test [delayed initialization](../../apps/extension/src/platform/i18n/locale/initialization.test.ts), [erasure and restoration](../../apps/extension/src/platform/i18n/locale/write-lifetime.test.ts), failed preparation, retry and stale responses. Exercise [popup and content interactions](../../tooling/test/e2e/extension-critical/extension-critical-i18n-catalogs.spec.ts) at both primary viewports.
+- Investigate unresolved dynamic lookups before removing keys. Test references alone cannot establish product use. Reuse source scans and measure the cost before requiring additional analysis.

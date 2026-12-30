@@ -119,21 +119,18 @@ it('keeps a 1904x1064 source inside 1080p without upscaling and honors explicit 
   ).toMatchObject({ width: 1904, height: 1064, fps: 30, codec: 'hevc' });
 });
 
-it('admits adaptive60 and rejects unsupported modes or incompatible rates', () => {
+it('admits legacy constant settings and refuses the retired mode even at 60 fps', () => {
   const advanced = createQuickEditAdvancedState();
+  const settings = { quality: 'HIGH', frameRate: 60 } as const;
   expect(
-    resolveReviewOutputProfile(index, advanced, {
-      quality: 'HIGH',
-      frameRate: 60,
-      frameRateMode: 'adaptive',
-    }).fps
+    resolveReviewOutputProfile(index, advanced, { ...settings, frameRateMode: 'constant' }).fps
   ).toBe(60);
   expect(() =>
-    resolveReviewOutputProfile(index, advanced, {
-      quality: 'HIGH',
-      frameRate: 30,
-      frameRateMode: 'adaptive',
-    })
+    Reflect.apply(resolveReviewOutputProfile, undefined, [
+      index,
+      advanced,
+      { ...settings, frameRateMode: 'adaptive' },
+    ])
   ).toThrow('Invalid');
 });
 
@@ -285,4 +282,43 @@ it('uses the supplied frame probe windows in the ordinary renderer', () => {
   expect(result.windows).toEqual(
     reviewRenderFrameSchedule(index.duration, [], result.fps, windows)
   );
+});
+
+it('retains the explicit WebM AV1 choice but refuses unverified or MP4 encoding', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const renderSettings = {
+    frameRate: 30 as const,
+    format: 'webm' as const,
+    codec: 'av1' as const,
+    quality: 'HIGH' as const,
+  };
+  const source: ReviewMediaIndex = {
+    ...index,
+    outputCodecs: { mp4: ['avc'], webm: ['vp9', 'av1'] },
+  };
+  expect(prepareReviewRender({ index: source, advanced, edits: [], renderSettings })).toMatchObject(
+    { codec: 'av1', container: 'webm', fps: 30 }
+  );
+  expect(() => prepareReviewRender({ index, advanced, edits: [], renderSettings })).toThrow();
+  expect(() =>
+    prepareReviewRender({
+      index: source,
+      advanced,
+      edits: [],
+      renderSettings: { ...renderSettings, format: 'mp4' },
+    })
+  ).toThrow();
+});
+
+it('keeps target bitrate separate from quantizer quality and validates both', () => {
+  const advanced = createQuickEditAdvancedState();
+  const base = { frameRate: 30 as const, videoBitrate: 240000 };
+  expect(resolveReviewOutputProfile(index, advanced, base)).toMatchObject({
+    bitrate: 240000,
+    variableOnly: true,
+  });
+  expect(() => resolveReviewOutputProfile(index, advanced, { ...base, quality: 'LOW' })).toThrow();
+  for (const videoBitrate of [Infinity, 0, 1.2, -1, 2 ** 32])
+    expect(() => resolveReviewOutputProfile(index, advanced, { ...base, videoBitrate })).toThrow();
 });

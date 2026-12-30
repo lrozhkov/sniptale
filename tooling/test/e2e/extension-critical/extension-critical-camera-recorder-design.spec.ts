@@ -45,7 +45,39 @@ for (const stopBeforeFloat of [false, true]) {
           command(page, c, 'popup.video.teleprompterFloat').click(),
         ]);
         await pip.setViewportSize({ width: 480, height: 640 });
-        if (!stopBeforeFloat) await command(pip, c, 'popup.video.stopButton').click();
+        if (!stopBeforeFloat) {
+          const surface = pip.locator('[data-recording-surface]');
+          const canvas = () =>
+            surface.evaluate((el) =>
+              getComputedStyle(el)
+                .getPropertyValue('--sniptale-color-surface-canvas')
+                .trim()
+                .toUpperCase()
+            );
+          await expect.poll(canvas).toBe('#151720');
+          await page.evaluate(() =>
+            chrome.storage.local.set({
+              'sniptale-interface-palettes': {
+                generation: crypto.randomUUID(),
+                revision: 1,
+                palettes: {
+                  schemaVersion: 1,
+                  dark: { selected: 'nature', overrides: {} },
+                  light: { selected: 'neutral', overrides: {} },
+                },
+              },
+            })
+          );
+          await expect.poll(canvas).toBe('#11191B');
+          await capture(pip, info, 'recording-floating-nature');
+          await page.evaluate(() =>
+            chrome.storage.local.set({ 'sniptale-theme-preference': 'light' })
+          );
+          await expect.poll(canvas).toBe('#F1F2F3');
+          await expect(pip.locator('html')).toHaveAttribute('data-theme', 'light');
+          await capture(pip, info, 'recording-floating-neutral');
+          await command(pip, c, 'popup.video.stopButton').click();
+        }
         const trigger = command(pip, c, 'popup.video.postRecordDelete');
         await expect(trigger).toBeEnabled({ timeout: 30_000 });
         await trigger.click();
@@ -63,6 +95,10 @@ for (const stopBeforeFloat of [false, true]) {
         await pip.close();
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
         const dockedTrigger = command(page, c, 'popup.video.postRecordDelete');
+        if (!stopBeforeFloat) {
+          await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+          await expect(dockedTrigger).toHaveCSS('--sniptale-color-surface-canvas', /#f1f2f3/i);
+        }
         await expect(command(page, c, 'popup.video.teleprompterFloat')).toBeFocused();
         await dockedTrigger.click();
         await expect(page.getByRole('alertdialog')).toBeVisible();

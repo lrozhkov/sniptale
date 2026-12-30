@@ -1,3 +1,8 @@
+import {
+  decodeInterfacePalette,
+  INTERFACE_PALETTE_KEY,
+  readPaletteImportIdentity,
+} from '../interface-palette';
 import { normalizePageLaunchPreferences } from '../../../contracts/page-launch';
 import { projectQuickActionAppearanceForTransfer } from '../../../contracts/quick-action-appearance';
 import { readVisualCatalogPreferences } from '../effect-bundles/preferences';
@@ -65,6 +70,24 @@ export interface SettingsTransferSnapshot {
 export async function readSettingsTransferSnapshot(
   permit?: PersistenceMutationPermit
 ): Promise<SettingsTransferSnapshot> {
+  return (await collectSettingsSnapshot(permit)).snapshot;
+}
+
+/** Keep the local identity out of the public snapshot and every portable field. */
+export async function readSettingsTransferImportSnapshot(permit?: PersistenceMutationPermit) {
+  const initial = await readPaletteImportIdentity();
+  if (!initial) return null;
+  const { snapshot, palette } = await collectSettingsSnapshot(permit);
+  const paletteIdentity = await readPaletteImportIdentity(palette);
+  if (!paletteIdentity || paletteIdentity !== initial) return null;
+  return {
+    snapshot,
+    paletteIdentity,
+    isCurrent: async () => (await readPaletteImportIdentity()) === paletteIdentity,
+  };
+}
+
+async function collectSettingsSnapshot(permit?: PersistenceMutationPermit) {
   const [
     settings,
     quickActions,
@@ -98,7 +121,12 @@ export async function readSettingsTransferSnapshot(
     loadAISettings(),
     getPromptTemplates(),
     loadTemplateOrder(),
-    browserStorage.local.get([THEME_STORAGE_KEY, LOCALE_STORAGE_KEY, AUDIO_PRESET_STORAGE_KEY]),
+    browserStorage.local.get([
+      THEME_STORAGE_KEY,
+      LOCALE_STORAGE_KEY,
+      AUDIO_PRESET_STORAGE_KEY,
+      INTERFACE_PALETTE_KEY,
+    ]),
   ]);
 
   const [effectCatalogs, glCatalogs, visualPreferences] = await Promise.all([
@@ -109,16 +137,19 @@ export async function readSettingsTransferSnapshot(
   const effects = await Promise.all(effectCatalogs.map(encodeEffectSettingsEntry));
   const audioPresets = parseAudioPresetCatalog(preferences[AUDIO_PRESET_STORAGE_KEY]);
   if (!audioPresets) throw new TypeError('Audio preset catalogue is unavailable.');
+  const interfacePalette = decodeInterfacePalette(preferences[INTERFACE_PALETTE_KEY]);
   const storedLocale: unknown = preferences[LOCALE_STORAGE_KEY];
   const locale = isAppLocale(storedLocale) ? storedLocale : DEFAULT_LOCALE;
   const domains: Record<string, SettingsTransferDomainPayload> = {
     'styles.audio-effects': payload(projectAudioPresetTransfer(audioPresets)),
     'interface.preferences': payload({
       theme: preferences[THEME_STORAGE_KEY] ?? 'system',
+      ...(interfacePalette.status === 'invalid' ? {} : { palettes: interfacePalette.palettes }),
       locale,
       popupStartup,
       contextMenu: settings.contextMenu,
       pageLaunch: normalizePageLaunchPreferences(settings.pageLaunch),
+      interaction: settings.interaction,
     }),
     'capture.quick-actions': payload({
       items: quickActions.map((action) => ({
@@ -181,12 +212,13 @@ export async function readSettingsTransferSnapshot(
     }),
   };
 
-  return {
+  const snapshot: SettingsTransferSnapshot = {
     domains,
     dynamicItems: collectSettingsTransferDynamicItems(domains, locale),
     dependencies: collectSettingsTransferDependencies(domains),
     locale,
   };
+  return { snapshot, palette: interfacePalette };
 }
 
 function collectAITransferDomains(

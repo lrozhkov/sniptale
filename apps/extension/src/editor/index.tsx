@@ -3,6 +3,7 @@ import { InspectorLayout } from '../ui/compact-inspector-controls/layout';
 import '../ui/compact-inspector-controls/inspector-surface.css';
 import './image-surface.css';
 import { renderPageShell } from '../ui/page-bootstrap';
+import { registerLibraryPageCleanup } from '../ui/library-page-navigation';
 import { EditorPage } from './shell/page';
 import { EditorFocusOwnerScope } from './shell/focus-owner';
 import { EditorResourceAdmission } from '../composition/editor-resource-admission';
@@ -22,7 +23,7 @@ import { initTracer } from '@sniptale/platform/observability/message-tracer';
 initTracer('editor');
 
 const initialAssetId = new URLSearchParams(window.location.search).get('assetId');
-renderPageShell({
+const root = renderPageShell({
   element: (
     <CommandPressScope value={true}>
       <EditorFocusOwnerScope>
@@ -40,3 +41,5 @@ renderPageShell({
   ),
   namespace: 'EditorEntrypoint',
 });
+
+registerLibraryPageCleanup(() => root?.unmount());

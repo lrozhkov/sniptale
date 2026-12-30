@@ -40,7 +40,13 @@ import {
   verifyReviewAnnotationEffectSources,
   type ReviewReadySources,
 } from './new-reference-admission';
-import { readWorkspaceEffectSnapshots } from './storage';
+import {
+  readWorkspaceEffectSnapshots,
+  readWorkspaceStorage,
+  inspectStoredWorkspace,
+} from './storage';
+import { isRampStorageVersion } from './contracts';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 
 export const REVIEW_WORKSPACE_WRITE_STORES = [
   RECORDING_TELEMETRY_STORE,
@@ -106,32 +112,55 @@ export async function prepareReviewWorkspaceReadySources(options: {
   db?: ReviewWorkspaceDatabase | undefined;
 }): Promise<ReviewReadySources> {
   const { aggregateId, effectSnapshots, missingHeadBehavior } = options;
-  let prepared = await readReviewReadySources(aggregateId);
+  const prepared = await readReviewReadySources(aggregateId);
   if (!effectSnapshots?.length) return prepared;
   const db = options.db ?? (await initDB());
   const tx = db.transaction([VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE], 'readonly');
   let registry: ReviewAnnotationEffectSnapshot[] | null;
   try {
-    if (
-      missingHeadBehavior === 'conflict' &&
-      (await tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId)) === undefined
-    ) {
+    const head: unknown = await tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId);
+    if (missingHeadBehavior === 'conflict' && head === undefined) {
       await tx.done;
       throw new VideoWorkspaceError('conflict');
     }
-    registry = await readWorkspaceEffectSnapshots(tx, aggregateId, {
-      allowMissingHead: missingHeadBehavior === 'allow-empty',
-    });
+    if (isRecord(head) && isRampStorageVersion(head['formatVersion'])) {
+      const { workspace } = inspectStoredWorkspace(await readWorkspaceStorage(tx, aggregateId));
+      if (!workspace || workspace.aggregateId !== aggregateId)
+        throw new VideoWorkspaceError('invalid');
+      registry = workspace.effectSnapshots ?? [];
+    } else
+      registry = await readWorkspaceEffectSnapshots(tx, aggregateId, {
+        allowMissingHead: missingHeadBehavior === 'allow-empty',
+      });
     await tx.done;
   } catch (error) {
     await tx.done.catch(() => undefined);
     throw error;
   }
   if (!registry) throw new VideoWorkspaceError('invalid');
+  return prepareEffectSources(registry, effectSnapshots, prepared);
+}
+
+/** Full openings have an immutable registry that the writer will compare again under the lock. */
+export async function prepareFullReviewSources(
+  previous: { aggregateId: string; effectSnapshots?: ReviewAnnotationEffectSnapshot[] },
+  snapshots: readonly ReviewAnnotationEffectSnapshot[] | undefined
+): Promise<ReviewReadySources> {
+  const prepared = await readReviewReadySources(previous.aggregateId);
+  return snapshots?.length
+    ? prepareEffectSources(previous.effectSnapshots ?? [], snapshots, prepared)
+    : prepared;
+}
+
+async function prepareEffectSources(
+  registry: ReviewAnnotationEffectSnapshot[],
+  snapshots: readonly ReviewAnnotationEffectSnapshot[],
+  prepared: ReviewReadySources
+) {
   try {
-    prepared = await verifyReviewAnnotationEffectSources(
+    return await verifyReviewAnnotationEffectSources(
       { effectSnapshots: registry },
-      effectSnapshots,
+      snapshots,
       prepared
     );
   } catch (error) {
@@ -142,7 +171,6 @@ export async function prepareReviewWorkspaceReadySources(options: {
       throw new VideoWorkspaceError('missing-media');
     throw new VideoWorkspaceError('invalid');
   }
-  return prepared;
 }
 
 export async function runReviewWorkspaceWriteTransaction<T>(

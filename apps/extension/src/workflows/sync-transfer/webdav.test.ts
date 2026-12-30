@@ -785,3 +785,200 @@ it('preserves secrets-locked through real WebDAV handling without dispatching HT
   await expect(attempt).rejects.toMatchObject({ code: 'secrets-locked' });
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it('requires a single matching collection entry in every successful listing', async () => {
+  const remote = await store();
+  const self = entry('/root/records/');
+  const child = entry('/root/records/valid.json', false, '42');
+  for (const response of [
+    xml(''),
+    xml(child),
+    xml(self + child + self),
+    xml(entry('/root/records', false, '0') + child),
+    new Response(xml(self).body, { status: 200, headers: { 'content-type': 'application/xml' } }),
+  ]) {
+    fetchMock.mockResolvedValueOnce(response);
+    await expect(remote.list('records/', { signal: signal() })).rejects.toMatchObject({
+      code: 'invalid-response',
+    });
+  }
+  fetchMock.mockResolvedValueOnce(xml(child + self));
+  await expect(remote.list('records/', { signal: signal() })).resolves.toEqual({
+    objects: [{ key: 'records/valid.json', size: 42 }],
+    prefixes: [],
+    nextCursor: null,
+  });
+});
+
+it('refuses a child 404 inside a successful multistatus without reporting a missing collection', async () => {
+  const remote = await store();
+  fetchMock.mockResolvedValueOnce(
+    xml(
+      entry('/root/records/') +
+        entry('/root/records/valid.json', false, '42') +
+        '<d:response><d:href>/root/records/lost.json</d:href>' +
+        '<d:status>HTTP/1.1 404 Not Found</d:status></d:response>'
+    )
+  );
+  await expect(remote.list('records/', { signal: signal() })).rejects.toMatchObject({
+    code: 'invalid-response',
+  });
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await expect(remote.list('records/', { signal: signal() })).rejects.toMatchObject({
+    code: 'missing',
+  });
+});
+
+const history = `.sniptale/${'a'.repeat(64)}/records/`;
+const remoteHistory = `/root/${history}`;
+it('checks the separate folder history with the streaming reader and rejects partial responses', async () => {
+  const remote = await store();
+  const prefix = history.replace('/records/', '/folders-v1/');
+  const directory = '/root/' + prefix;
+  const key = 'b'.repeat(64) + '.json';
+  const self = entry(directory);
+  const child = entry(directory + key, false, '42');
+  const complete = xml(self + child);
+  const text = vi.spyOn(complete, 'text').mockRejectedValue(new Error('Body was buffered'));
+  fetchMock.mockResolvedValueOnce(complete);
+  await expect(remote.list(prefix, { signal: signal() })).resolves.toEqual({
+    objects: [{ key: prefix + key, size: 42 }],
+    prefixes: [],
+    nextCursor: null,
+  });
+  expect(text).not.toHaveBeenCalled();
+  for (const body of [
+    child,
+    self + child + child,
+    self + entry(remoteHistory + key, false, '42'),
+  ]) {
+    fetchMock.mockResolvedValueOnce(xml(body));
+    await expect(remote.list(prefix, { signal: signal() })).rejects.toMatchObject({
+      code: 'invalid-response',
+    });
+  }
+});
+
+it('streams a history listing larger than 8 MiB through one admitted PROPFIND', async () => {
+  const remote = await store();
+  fetchMock.mockClear();
+  const padding = ' '.repeat(1024);
+  const children = Array.from(
+    { length: 6800 },
+    (_, index) => entry(`${remoteHistory}${index}.json`, false, String(index)) + padding
+  ).join('');
+  const response = xml(entry(remoteHistory) + children);
+  expect(children.length).toBeGreaterThan(8 * 1024 * 1024);
+  const text = vi.spyOn(response, 'text').mockRejectedValue(new Error('Body was buffered'));
+  fetchMock.mockResolvedValueOnce(response);
+  const requestSignal = signal();
+  const page = await remote.list(history, { signal: requestSignal });
+  expect(page.objects).toHaveLength(6800);
+  expect(page.objects[0]).toEqual({ key: `${history}0.json`, size: 0 });
+  expect(page.objects.at(-1)).toEqual({ key: `${history}6799.json`, size: 6799 });
+  expect(page.nextCursor).toBeNull();
+  expect(text).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  const [input, init] = fetchMock.mock.calls[0]!;
+  expect(urlOf(input)).toBe(`https://dav.example${remoteHistory.slice(0, -1)}`);
+  expect(init?.method).toBe('PROPFIND');
+  expect(init?.credentials).toBe('omit');
+  expect(init?.redirect).toBe('error');
+  expect(init?.signal).toBe(requestSignal);
+  expect(new Headers(init?.headers).get('depth')).toBe('1');
+  expect(new Headers(init?.headers).has('authorization')).toBe(true);
+});
+
+it.each([
+  'records/',
+  `.sniptale/${'a'.repeat(63)}/records/`,
+  `.sniptale/${'g'.repeat(64)}/records/`,
+  `${history}extra/`,
+])('keeps the original full 8 MiB budget for %s', async (prefix) => {
+  const remote = await store();
+  const response = xml(entry(`/root/${prefix}`));
+  response.headers.set('content-length', String(8 * 1024 * 1024 + 1));
+  fetchMock.mockResolvedValueOnce(response);
+  await expect(remote.list(prefix, { signal: signal() })).rejects.toMatchObject({
+    code: 'metadata-limit',
+  });
+});
+
+it('never returns a partial history after a failed child, missing self or wrong href', async () => {
+  const remote = await store();
+  const self = entry(remoteHistory);
+  const valid = entry(`${remoteHistory}ok.json`, false, '2');
+  for (const body of [
+    valid,
+    self + valid + self,
+    self + valid + entry('/root/elsewhere', false, '1'),
+    self + valid + entry(`${remoteHistory}a%252fb`, false, '1'),
+    self + valid + entry(`${remoteHistory}missing.json`, false).replace('200 OK', '404 Not Found'),
+    self +
+      valid +
+      '<d:response><d:href>/lost</d:href><d:status>HTTP/1.1 404</d:status></d:response>',
+  ]) {
+    fetchMock.mockResolvedValueOnce(xml(body));
+    await expect(remote.list(history, { signal: signal() })).rejects.toMatchObject({
+      code: 'invalid-response',
+    });
+  }
+  fetchMock.mockResolvedValueOnce(xml(self));
+  await expect(remote.list(history, { signal: signal() })).resolves.toEqual({
+    objects: [],
+    prefixes: [],
+    nextCursor: null,
+  });
+});
+
+it('keeps the original request owner and checks denied children on history reads', async () => {
+  const issueRequest = (
+    requestSignal: AbortSignal,
+    issue: (signal: AbortSignal) => Promise<Response>
+  ) => issue(requestSignal);
+  const request = vi.fn(issueRequest);
+  const options = { rootUrl: 'https://dav.example/root/', authentication: auth, request };
+  const remote = await createWebdavRemoteStore(options, signal());
+  options.request = vi.fn(issueRequest);
+  fetchMock.mockResolvedValueOnce(
+    xml(
+      entry(remoteHistory) +
+        '<d:response><d:href>/denied</d:href><d:status>HTTP/1.1 403</d:status></d:response>'
+    )
+  );
+  await expect(remote.list(history, { signal: signal() })).rejects.toMatchObject({
+    code: 'access-denied',
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(options.request).not.toHaveBeenCalled();
+});
+
+it('aborts and drains the open history body without publishing a partial page', async () => {
+  const remote = await store();
+  const abort = new AbortController();
+  const cancel = vi.fn();
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        new TextEncoder().encode(`<d:multistatus xmlns:d="DAV:">${entry(remoteHistory)}`)
+      );
+    },
+    pull() {
+      started();
+    },
+    cancel,
+  });
+  fetchMock.mockResolvedValueOnce(
+    new Response(stream, { status: 207, headers: { 'content-type': 'application/xml' } })
+  );
+  const listing = remote.list(history, { signal: abort.signal });
+  const rejected = expect(listing).rejects.toMatchObject({ code: 'cancelled' });
+  await waiting;
+  abort.abort();
+  await rejected;
+  expect(cancel).toHaveBeenCalledOnce();
+});

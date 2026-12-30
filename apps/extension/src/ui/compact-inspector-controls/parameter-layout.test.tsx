@@ -207,6 +207,33 @@ it('keeps text names and padding inert while the input retains native focus', ()
   expect(document.activeElement).toBe(input);
 });
 
+it('keeps preset actions beside the label so the value column stays aligned', () => {
+  const library = vi.fn();
+  act(() =>
+    root.render(
+      <InspectorLayout>
+        <SelectField
+          label="Preset"
+          labelAccessory={
+            <button type="button" onClick={library}>
+              Library
+            </button>
+          }
+          value="wide"
+          options={[{ value: 'wide', label: 'Wide' }]}
+          onChange={vi.fn()}
+        />
+      </InspectorLayout>
+    )
+  );
+  const action = host.querySelector<HTMLButtonElement>('.sniptale-parameter-name button')!;
+  act(() => action.click());
+  expect(library).toHaveBeenCalledOnce();
+  expect(
+    host.querySelector('.sniptale-parameter-value button')?.getAttribute('aria-expanded')
+  ).toBe('false');
+});
+
 it('keeps unavailable and read-only values without clear actions', () => {
   act(() =>
     root.render(
@@ -589,23 +616,52 @@ it('changes segments to a dropdown when enlarged label metrics no longer fit', (
           <SegmentedRow
             ariaLabel="Context"
             columns={2}
-            value="phrase"
+            value="script"
             onChange={vi.fn()}
             options={[
-              { value: 'phrase', label: 'Each phrase' },
-              { value: 'script', label: 'Whole script' },
+              { value: 'phrase', label: 'Each phrase', disabled: true },
+              { value: 'script', label: 'Whole script', description: 'Read as one take' },
             ]}
           />
         </InspectorLayout>
       )
     );
-    expect(host.querySelector('[role="group"]')).not.toBeNull();
+    const expectSegments = () => {
+      const group = host.querySelector('[role="group"]')!;
+      const first = group.querySelector<HTMLButtonElement>('[aria-label="Each phrase"]')!;
+      const second = group.querySelector('[aria-label="Whole script"]')!;
+      expect(first.disabled).toBe(true);
+      expect(second.getAttribute('aria-pressed')).toBe('true');
+      const note = document.getElementById(second.getAttribute('aria-describedby') ?? '');
+      expect(note?.hidden).toBe(true);
+      expect(note?.textContent).toBe('Read as one take');
+      expect(second.getAttribute('title')).toBe(note?.textContent);
+    };
+    expectSegments();
     size = 20;
     act(() => listeners.forEach((notify) => notify()));
     expect(host.querySelector('[role="group"]')).not.toBeNull();
     act(() => paint!(0));
     expect(host.querySelector('[role="group"]')).toBeNull();
-    expect(host.querySelector('button[aria-label="Context"]')).not.toBeNull();
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Context"]')!;
+    expect(trigger.textContent).toContain('Whole script');
+    const note = document.getElementById(trigger.getAttribute('aria-describedby') ?? '');
+    expect(note?.textContent).toBe('Read as one take');
+    act(() => trigger.click());
+    const options = document.querySelectorAll<HTMLButtonElement>('[role="option"]');
+    expect(options[0]!.textContent).toContain('Each phrase');
+    expect(options[0]!.disabled).toBe(true);
+    expect(options[1]!.getAttribute('aria-selected')).toBe('true');
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    });
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    act(() => trigger.blur());
+    size = 13;
+    act(() => listeners.forEach((notify) => notify()));
+    act(() => paint!(0));
+    expectSegments();
     expect(
       observed.some((element) => element.matches('.sniptale-property-segments > button'))
     ).toBe(true);
@@ -615,6 +671,48 @@ it('changes segments to a dropdown when enlarged label metrics no longer fit', (
     metric.mockRestore();
     request.mockRestore();
     cancel.mockRestore();
+  }
+});
+
+it('keeps both visual buttons reachable and adds their labels only if they fit', () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(108);
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    font: '',
+    measureText: (label: string) => ({ width: label.length * 7 }),
+  } as unknown as CanvasRenderingContext2D);
+  const render = (second: string) =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <CompactSegmentedSelector
+            ariaLabel="Shape"
+            columns={2}
+            value="round"
+            showOptionLabels="auto"
+            onChange={vi.fn()}
+            options={[
+              { value: 'round', label: 'Circle', icon: <svg /> },
+              { value: 'box', label: second, icon: <svg /> },
+            ]}
+          />
+        </InspectorLayout>
+      )
+    );
+  try {
+    render('Rectangle');
+    const group = host.querySelector('[role="group"]')!;
+    const circle = group.querySelector('button')!;
+    expect(group.querySelectorAll('button')).toHaveLength(2);
+    expect(group.textContent).toBe('');
+    expect(circle.title).toBe('Circle');
+    width.mockReturnValue(235);
+    render('Rounded box');
+    expect(group.textContent).toBe('CircleRounded box');
+    expect(group.querySelector('button')).toBe(circle);
+    expect(circle.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    canvas.mockRestore();
+    width.mockRestore();
   }
 });
 

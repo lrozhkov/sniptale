@@ -12,7 +12,9 @@ import { settingsErrorClassName } from '../../../../section-surface/classes';
 import { openExtensionShortcutsPage } from '../../../../../platform/navigation/extension-pages';
 
 import type { AppearanceSectionState } from './types';
+import { InteractionSettings } from './interaction';
 import { ThemeChips } from './theme-chips';
+import { PaletteEditor } from './palette-editor';
 
 export function AppearanceControlsCard({ state }: { state: AppearanceSectionState }) {
   const [saving, setSaving] = useState(false);
@@ -37,26 +39,40 @@ export function AppearanceControlsCard({ state }: { state: AppearanceSectionStat
 
   return (
     <div className="space-y-4">
-      <SettingsGroup title={translate('settings.appearance.appearanceGroupTitle', state.locale)}>
-        <SettingsControlRow
-          label={translate('settings.appearance.themePreferenceLabel', state.locale)}
-        >
-          <ThemeChips state={state} />
-        </SettingsControlRow>
+      <PaletteEditor locale={state.locale}>
+        {(paletteControls) => (
+          <SettingsGroup
+            title={translate('settings.appearance.appearanceGroupTitle', state.locale)}
+          >
+            <SettingsControlRow
+              label={translate('settings.appearance.themePreferenceLabel', state.locale)}
+            >
+              <ThemeChips state={state} />
+            </SettingsControlRow>
+            {state.preferenceFailed ? (
+              <p role="alert" className={settingsErrorClassName}>
+                {translate('settings.appearance.palette.modeFailed', state.locale)}
+              </p>
+            ) : null}
+            {paletteControls}
 
-        <SettingsControlRow
-          label={translate('settings.appearance.languagePreferenceLabel', state.locale)}
-        >
-          <ProductSelect
-            id="settings-interface-language"
-            containerClassName="settings-compact-select-shell"
-            value={state.languagePreference}
-            onChange={state.setLanguagePreference}
-            options={state.localeOptions}
-            aria-label={translate('settings.appearance.languageSelectAriaLabel', state.locale)}
-          />
-        </SettingsControlRow>
-      </SettingsGroup>
+            <SettingsControlRow
+              label={translate('settings.appearance.languagePreferenceLabel', state.locale)}
+            >
+              <ProductSelect
+                id="settings-interface-language"
+                containerClassName="settings-compact-select-shell"
+                value={state.languagePreference}
+                onChange={state.setLanguagePreference}
+                options={state.localeOptions}
+                aria-label={translate('settings.appearance.languageSelectAriaLabel', state.locale)}
+              />
+            </SettingsControlRow>
+          </SettingsGroup>
+        )}
+      </PaletteEditor>
+
+      <InteractionSettings />
 
       {import.meta.env.MODE !== 'standalone' && (
         <>

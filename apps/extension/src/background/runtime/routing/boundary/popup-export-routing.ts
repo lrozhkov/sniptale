@@ -2,6 +2,7 @@ import { browserTabs } from '@sniptale/platform/browser/tabs';
 import type * as ViewerContracts from '../../../../workflows/page-preparation/contracts';
 import { sendTabMessage } from '../../../../platform/runtime-messaging';
 import { isOwnedSnapshotViewerPage } from '../../../../features/tab-capabilities/url';
+import { isGallerySenderUrl } from '../../../../platform/navigation/extension-pages/sender-url';
 import { loadSettings } from '../../../../composition/persistence/settings';
 import {
   CaptureMessageType,
@@ -117,7 +118,18 @@ function createContentPopupExportMessage(
   throw new Error('Unsupported popup export message');
 }
 
-function sendPopupExportToViewer(args: ForwardedPopupExportRouteArgs): Promise<unknown> {
+function sendPopupExportToViewer(
+  args: ForwardedPopupExportRouteArgs,
+  libraryViewerDocumentId?: string
+): Promise<unknown> {
+  const viewer = args.deps.webSnapshotViewerPorts?.get(args.resolvedTabId)?.port.sender;
+  if (
+    libraryViewerDocumentId
+      ? !viewer?.frameId || viewer.documentId !== libraryViewerDocumentId
+      : viewer?.frameId
+  ) {
+    throw new Error('Invalid tab route capability target document');
+  }
   return sendViewerPopupExportMessage(
     args.deps.webSnapshotViewerPorts ?? createWebSnapshotViewerPorts(),
     args.resolvedTabId,
@@ -132,6 +144,7 @@ async function resolvePopupExportTarget(resolvedTabId: number): Promise<PopupExp
   if (isOwnedSnapshotViewerPage(tab.url)) {
     return { isOwnedSnapshotViewer: true, tab };
   }
+  if (isGallerySenderUrl(tab.url)) throw new Error('The Library viewer is not ready.');
 
   await ensureActivePageAccessRuntime(resolvedTabId, 'Page access is required for export.');
 
@@ -143,12 +156,15 @@ function sendPopupExportToContent(args: NonSavePopupExportRouteArgs): Promise<un
 }
 
 async function routePopupExportMessageWork(args: PopupExportRouteArgs): Promise<unknown> {
-  const targetDocumentId = await assertPopupTabRouteTargetDocument({
+  const authorized = await assertPopupTabRouteTargetDocument({
     tabId: args.resolvedTabId,
     token: args.message.tabRouteCapabilityToken,
   });
   if (args.message.type === MessageType.CONSUME_POPUP_EXPORT_LAUNCH_INTENT) {
-    const launch = consumePopupExportLaunchIntent(args.resolvedTabId, targetDocumentId);
+    const launch = consumePopupExportLaunchIntent(
+      args.resolvedTabId,
+      typeof authorized === 'string' ? authorized : null
+    );
     return {
       page: launch ? ('export' as const) : null,
       ...(launch ? { startExport: launch.startExport } : {}),
@@ -156,8 +172,11 @@ async function routePopupExportMessageWork(args: PopupExportRouteArgs): Promise<
       success: true,
     };
   }
-  const target = await resolvePopupExportTarget(args.resolvedTabId);
   const nonSaveArgs: NonSavePopupExportRouteArgs = { ...args, message: args.message };
+  if (authorized && typeof authorized === 'object') {
+    return sendPopupExportToViewer(nonSaveArgs, authorized.libraryViewerDocumentId);
+  }
+  const target = await resolvePopupExportTarget(args.resolvedTabId);
   return target.isOwnedSnapshotViewer
     ? sendPopupExportToViewer(nonSaveArgs)
     : sendPopupExportToContent(nonSaveArgs);

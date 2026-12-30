@@ -1,10 +1,12 @@
-import { useFrameStep } from './use-frame-step';
+import type { ReviewSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { useFrameStep, useReviewFrameNavigation } from './use-frame-step';
 import type { ReviewBeforeAction } from './note-transitions';
 import { useEffect, useRef } from 'react';
 import type { ReviewAnchor, ReviewAnnotation } from '../../features/video/review/types';
 import { reviewCommandSourceTime, type ReviewCommandPort } from './command-context';
 
 import {
+  clipboardActions,
   hasOpenReviewDrawer,
   isReviewActionButtonEnabled,
   isReviewDeleteShortcut,
@@ -131,7 +133,12 @@ function useReviewKeys({
         !event.ctrlKey &&
         !event.metaKey &&
         (key === 'm' || (!!structure && key === 'n' && !event.shiftKey));
-      const target = reviewKeyboardTarget(event, !!command || noteKey);
+      const clipboardKey =
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (key === 'c' || key === 'v');
+      const target = reviewKeyboardTarget(event, !!command || noteKey || clipboardKey);
       if (!target) return;
       if (
         noteKey &&
@@ -169,6 +176,22 @@ function useReviewKeys({
       if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
         if (!event.repeat) cancelDrawing();
+        return;
+      }
+      if (primaryModifier && clipboardKey) {
+        if (
+          structureBlocked ||
+          target.ownerDocument.getSelection()?.toString() ||
+          hasOpenReviewDrawer(target.closest('[data-ui="gallery.videoReview.dialog"]'))
+        )
+          return;
+        const actions = clipboardActions.get(commands);
+        if (!actions || !(key === 'c' ? actions.canCopy : actions.canPaste)) return;
+        event.preventDefault();
+        if (!event.repeat) {
+          if (key === 'c') actions.copy();
+          else actions.paste();
+        }
         return;
       }
       if (primaryModifier && !event.shiftKey && (key === 'd' || key === 'i')) {
@@ -224,6 +247,10 @@ function useReviewKeys({
 /** Gates every shortcut behind comment editing, pending key draft, and exporter phases. */
 export function useReviewEditorShortcuts(args: {
   commands: ReviewCommandPort;
+  seekResult?: ((value: number) => void) | undefined;
+  execution?: ReviewSequenceExecution | undefined;
+  frameRate?: number | undefined;
+  unavailable?: (() => void) | undefined;
   time: number;
   navigation: { start: number; end: number };
   seek(value: number, snap?: boolean): void;
@@ -250,11 +277,24 @@ export function useReviewEditorShortcuts(args: {
   const exportBlocked = args.exporterPhase !== 'idle';
   const pendingDraftBlocked = !!args.pendingKeyPress;
   const admit = args.beforeAction ?? ((action: () => void) => action());
-  const move = (direction: -1 | 1, seconds: number) => {
+  const fps = args.frameRate || 30;
+  const blocked = args.busy || exportBlocked || !!args.boundaries;
+  const navigate = useReviewFrameNavigation(
+    args.commands,
+    args.execution,
+    blocked,
+    fps,
+    args.unavailable
+  );
+  const move = (direction: -1 | 1, seconds: number, repeatDelta?: number) => {
     if (args.busy || exportBlocked) return;
     const context = args.commands.capture();
     if (!context) return;
     args.commands.admit(context, (accepted) => {
+      if (repeatDelta !== undefined && args.seekResult && accepted.position.resultTime !== null) {
+        navigate(accepted, direction, args.seekResult, repeatDelta);
+        return;
+      }
       const time = reviewCommandSourceTime(accepted);
       if (time === null) return;
       if (args.boundaries) {
@@ -269,17 +309,19 @@ export function useReviewEditorShortcuts(args: {
     });
   };
   const start = useFrameStep(
-    (direction, _elapsed, delta) => move(direction, delta),
-    args.busy || exportBlocked || !!args.boundaries
+    (direction, elapsed, delta) => move(direction, delta, elapsed > delta ? delta : 0),
+    blocked,
+    fps
   );
+  const step = (event: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>) => {
+    if (event.shiftKey || args.boundaries) move(event.key === 'ArrowLeft' ? -1 : 1, 1);
+    else start(event);
+  };
   useReviewKeys({
     commands: args.commands,
     structureBlocked: editingBlocked || pendingDraftBlocked || args.busy || exportBlocked,
     sequenceSelected: !!args.sequenceSelected,
-    step: (event) => {
-      if (event.shiftKey || args.boundaries) move(event.key === 'ArrowLeft' ? -1 : 1, 1);
-      else start(event);
-    },
+    step,
     navigation: args.navigation,
     seek: (...values) => {
       if (!args.busy && !exportBlocked) admit(() => args.seek(...values));
@@ -334,4 +376,5 @@ export function useReviewEditorShortcuts(args: {
       return true;
     },
   });
+  return step;
 }

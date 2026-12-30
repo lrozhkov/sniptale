@@ -5,11 +5,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { WebSnapshotManifest } from '@sniptale/runtime-contracts/web-snapshot';
 import { createPagePackageManifestFixture } from '../../../features/web-snapshot/manifest.test-support';
+import { CONTENT_ROOT_ID } from '@sniptale/ui/branding';
+import * as hostRoot from './root';
 import { SnapshotPreparationHost } from '.';
 
 const mocks = vi.hoisted(() => ({
-  createViewerPreparationRoot: vi.fn(),
-  disposeViewerPreparationRoot: vi.fn(),
+  initializeTheme: vi.fn(),
+  disposeTheme: vi.fn(),
   ViewerPreparationRuntime: vi.fn(
     (props: { iframe: HTMLIFrameElement | null; manifest: WebSnapshotManifest }) => (
       <div
@@ -20,10 +22,9 @@ const mocks = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock('./root', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./root')>()),
-  createViewerPreparationRoot: mocks.createViewerPreparationRoot,
-  disposeViewerPreparationRoot: mocks.disposeViewerPreparationRoot,
+vi.mock('../../../ui/theme', () => ({ initializeAppTheme: mocks.initializeTheme }));
+vi.mock('../../../content/public/preparation-surface', () => ({
+  createPreparationSurfaceStyles: () => '',
 }));
 
 vi.mock('../runtime', () => ({
@@ -31,7 +32,6 @@ vi.mock('../runtime', () => ({
 }));
 
 let container: HTMLDivElement | null = null;
-let portalContainer: HTMLDivElement | null = null;
 let iframe: HTMLIFrameElement | null = null;
 let root: Root | null = null;
 
@@ -49,25 +49,21 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.clearAllMocks();
   container = document.createElement('div');
-  portalContainer = document.createElement('div');
+  vi.spyOn(hostRoot, 'createViewerPreparationRoot');
+  vi.spyOn(hostRoot, 'disposeViewerPreparationRoot');
   iframe = document.createElement('iframe');
-  document.body.append(container, portalContainer, iframe);
+  document.body.append(container, iframe);
   root = createRoot(container);
-  mocks.createViewerPreparationRoot.mockReturnValue({
-    appContainer: portalContainer,
-    host: document.createElement('div'),
-    ownsHost: true,
-  });
+  mocks.initializeTheme.mockReturnValue(mocks.disposeTheme);
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   iframe?.remove();
-  portalContainer?.remove();
+  vi.restoreAllMocks();
   container?.remove();
   root = null;
   iframe = null;
-  portalContainer = null;
   container = null;
   vi.unstubAllGlobals();
 });
@@ -78,7 +74,8 @@ it('mounts the viewer preparation runtime inside the content-owned portal root',
     root?.render(<SnapshotPreparationHost iframe={iframe} manifest={manifest} />);
   });
 
-  expect(mocks.createViewerPreparationRoot).toHaveBeenCalledTimes(1);
+  expect(hostRoot.createViewerPreparationRoot).toHaveBeenCalledTimes(1);
+  const portalContainer = document.getElementById(CONTENT_ROOT_ID)?.shadowRoot;
   expect(mocks.ViewerPreparationRuntime).toHaveBeenCalledWith(
     expect.objectContaining({ iframe, manifest }),
     undefined
@@ -90,9 +87,33 @@ it('disposes the viewer-owned content root on unmount', () => {
   act(() => {
     root?.render(<SnapshotPreparationHost iframe={iframe} manifest={createManifest()} />);
   });
-  const createdRoot = mocks.createViewerPreparationRoot.mock.results[0]?.value;
+  const createdRoot = vi.mocked(hostRoot.createViewerPreparationRoot).mock.results[0]?.value;
 
   act(() => root?.unmount());
 
-  expect(mocks.disposeViewerPreparationRoot).toHaveBeenCalledWith(createdRoot);
+  expect(hostRoot.disposeViewerPreparationRoot).toHaveBeenCalledWith(createdRoot);
+  expect(document.getElementById(CONTENT_ROOT_ID)).toBeNull();
+  expect(mocks.disposeTheme).toHaveBeenCalledOnce();
+});
+
+it('owns the theme subscription only while its own snapshot host is mounted', () => {
+  const owner = hostRoot.createViewerPreparationRoot();
+  try {
+    expect(owner.ownsHost).toBe(true);
+    expect(mocks.initializeTheme).toHaveBeenCalledExactlyOnceWith('system', owner.host, {
+      applyColorSchemeInline: false,
+    });
+    const borrowed = hostRoot.createViewerPreparationRoot();
+    expect(borrowed.host).toBe(owner.host);
+    expect(borrowed.appContainer).toBe(owner.appContainer);
+    expect(borrowed.ownsHost).toBe(false);
+    expect(mocks.initializeTheme).toHaveBeenCalledOnce();
+    hostRoot.disposeViewerPreparationRoot(borrowed);
+    expect(owner.host.isConnected).toBe(true);
+    expect(mocks.disposeTheme).not.toHaveBeenCalled();
+  } finally {
+    hostRoot.disposeViewerPreparationRoot(owner);
+  }
+  expect(owner.host.isConnected).toBe(false);
+  expect(mocks.disposeTheme).toHaveBeenCalledOnce();
 });

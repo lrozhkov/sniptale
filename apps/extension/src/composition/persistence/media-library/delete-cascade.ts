@@ -20,7 +20,7 @@ import { parseSyncCaptureRecord } from '../sync-capture/guards';
 import { createStrictRecordingTransaction } from '../recordings/recovery/transaction';
 import { recoverMediaSourcePublications } from './delete-cascade.recovery';
 import { createScenarioProjectStore } from '../scenario/storage';
-import { createVideoWorkspaceStore } from '../review-workspaces/storage';
+import { createVideoWorkspaceStore, parseWorkspaceUsage } from '../review-workspaces/storage';
 import {
   activeReviewMedia,
   withVideoProjectUsage,
@@ -79,7 +79,8 @@ import { fenceVideoReviewIdentity } from '../review-workspaces/identity';
 import { isCollectableProjectOriginal, parseMediaLibraryEntry } from './read-guards';
 import { parseVideoProjectEntry } from '../projects/read-guards';
 import { parseScenarioAssetEntry, parseScenarioProjectEntry } from '../scenario/read-guards';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { VideoWorkspaceError, isRampWorkspace } from '../review-workspaces/contracts';
 import { stripReviewAssetReference } from '../review-workspaces/strip-asset';
 import { removeScenarioAssetReferences } from '../scenario/asset-reference-removal';
 import { applyScenarioAssetMutations } from '../scenario/aggregate-mutations';
@@ -259,10 +260,14 @@ async function loadCascadeGraph(
     throw new MediaAssetDeletionBlockedError('source-unavailable');
   const projectAssetAlias =
     admission.kind === 'automatic-trash-cleanup' ? mediaProjectAssetKeyAlias(media) : undefined;
-  const matches = await createDeletionDependencyReader(tx, { scopeReviewHistoryToPrimary: true })(
-    media,
-    projectAssetAlias
-  );
+  const matches = await createDeletionDependencyReader(tx, {
+    scopeReviewHistoryToPrimary: true,
+    reader: readSpeedRamps,
+  })(media, projectAssetAlias).catch((error: unknown) => {
+    if (error instanceof VideoWorkspaceError && error.code === 'invalid')
+      throw new MediaAssetDeletionBlockedError('invalid-graph', 'quick-edit');
+    throw error;
+  });
   const { target, videos: rawVideo, children: rawChildren, reviews: rawReview } = matches;
   const children = requireVerifiedGraphEntries(
     rawChildren,
@@ -327,7 +332,7 @@ async function loadCascadeGraph(
         typeof sourceId !== 'string' || !sourceId || sourceId.length > 256 || sourceId === media.id
       );
     }),
-    parseVideoWorkspace,
+    parseWorkspaceUsage,
     'quick-edit',
     () => false
   );
@@ -419,7 +424,9 @@ async function detachReviewWorkspaces(
     let next = workspace;
     for (const ref of reviewReferencesForMedia(graph.media))
       next = stripReviewAssetReference(next, ref, now);
-    await createVideoWorkspaceStore(tx).put(withReviewWorkspaceUsage(next));
+    await createVideoWorkspaceStore(tx).put(
+      isRampWorkspace(next) ? next : withReviewWorkspaceUsage(next)
+    );
   }
   return affected;
 }

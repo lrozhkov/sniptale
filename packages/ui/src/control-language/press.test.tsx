@@ -298,9 +298,9 @@ it('detaches active interruption listeners when the scope is disabled', () => {
   remove.mockRestore();
 });
 
-function renderShadowCommand() {
+function renderShadowCommand(mode: ShadowRootMode = 'open') {
   act(() => root.unmount());
-  const shadow = host.attachShadow({ mode: 'open' });
+  const shadow = host.attachShadow({ mode });
   root = createRoot(shadow);
   act(() =>
     root.render(
@@ -333,6 +333,22 @@ it('accepts a native pointer click from a composed release inside Shadow DOM', (
   );
   expect(command).toHaveBeenCalledTimes(1);
 });
+
+it.each(['inside', 'sibling', 'host', 'page'] as const)(
+  'checks a closed shadow command release at the %s target before accepting a pointer click',
+  (target) => {
+    const { button, child, outside } = renderShadowCommand('closed');
+    pointer('pointerdown', child, 1, true);
+    expect(button.dataset['pressing']).toBe('true');
+    const release = { inside: child, sibling: outside, host, page: document.body }[target];
+    pointer('pointerup', release, 0, true);
+    expect(button.dataset['pressing']).not.toBe('true');
+    act(() =>
+      child.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, detail: 1 }))
+    );
+    expect(command).toHaveBeenCalledTimes(target === 'inside' ? 1 : 0);
+  }
+);
 
 it.each(['outside', 'cancel'] as const)(
   'rejects a composed Shadow DOM %s release and preserves a later keyboard click',

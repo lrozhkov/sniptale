@@ -25,8 +25,38 @@ import {
 import type { EditorLayerTransformationId } from '../layer-effects/registry';
 import { ImageEditorControllerCropActions } from './controller-crop-actions';
 import { bakeEditorControllerLayerEffects } from '../public-api/layer-raster-actions/effects';
+import { createControllerLayerMutationContext } from '../public-api/layer-raster-actions/context';
+import { createEditorSceneStoreBridge } from '../public-api/scene-actions/store';
+import { beginEditorImageComposition } from '../layer-effects/image-composition';
+import {
+  getLayerMaskActions,
+  getCreateMaskAction,
+  getFilterMaskActions,
+} from '../layer-actions/layer-mask';
+import { getEditorControllerCompoundActions } from '../public-api/layer-selection-actions';
 
 export abstract class ImageEditorControllerLayerActions extends ImageEditorControllerCropActions {
+  getCreateMaskAction(target: 'layer' | 'filters' = 'layer') {
+    return getCreateMaskAction(this.getControllerInstance().getPublicApiAdapter(), target);
+  }
+
+  getFilterMaskActions(id: string) {
+    return getFilterMaskActions(this.getControllerInstance().getPublicApiAdapter(), id);
+  }
+
+  getLayerMaskActions(id?: string) {
+    const adapter = this.getControllerInstance().getPublicApiAdapter();
+    return getLayerMaskActions(
+      adapter,
+      (target, options) => bakeEditorControllerLayerEffects(adapter, target, options),
+      id
+    );
+  }
+
+  getCompoundActions() {
+    return getEditorControllerCompoundActions(this.getControllerInstance().getPublicApiAdapter());
+  }
+
   reorderLayer(draggedId: string, targetId: string) {
     flushEditorFreehandCompletion(this.canvas);
     reorderLayerForController(this.getControllerInstance(), draggedId, targetId);
@@ -89,6 +119,17 @@ export abstract class ImageEditorControllerLayerActions extends ImageEditorContr
   ungroupSelectedLayers() {
     flushEditorFreehandCompletion(this.canvas);
     return ungroupSelectedLayersForController(this.getControllerInstance());
+  }
+
+  beginImageComposition(id: string) {
+    flushEditorFreehandCompletion(this.canvas);
+    const adapter = this.getControllerInstance().getPublicApiAdapter();
+    return beginEditorImageComposition(
+      createControllerLayerMutationContext(adapter),
+      id,
+      createEditorSceneStoreBridge(),
+      (canvas) => this.canvas === canvas
+    );
   }
 
   async applyLayerEffect(id: string, effect: EditorRasterEffect) {

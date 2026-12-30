@@ -95,6 +95,7 @@
     {
       "id": "background-runtime-facades",
       "files": [
+        "apps/extension/src/background/application/action-indicator.ts",
         "apps/extension/src/background/media/video/capture-source/index.ts",
         "apps/extension/src/background/diagnostics/state.ts",
         "apps/extension/src/background/capture/download/download-router/service-singleton.ts",
@@ -102,6 +103,7 @@
         "apps/extension/src/background/media/video/manager/session.ts",
         "apps/extension/src/background/offscreen-document/service.ts",
         "apps/extension/src/background/media/video/runtime/export-capabilities.ts",
+        "apps/extension/src/background/media/video/runtime/session-state/badge-state/apply-badge-state.ts",
         "apps/extension/src/background/media/video/runtime/session-state/index.ts",
         "apps/extension/src/background/media/video/runtime/session-state/service/index.ts",
         "apps/extension/src/background/media/video/runtime/session-state/service/runtime-state-service.ts",

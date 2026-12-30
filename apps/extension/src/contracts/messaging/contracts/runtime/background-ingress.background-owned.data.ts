@@ -26,7 +26,7 @@ export const backgroundIngressBackgroundOwnedRouteGroups = [
   },
   {
     acceptedSenderClass:
-      'exact ordinary Settings or Gallery top-level document with per-verb admission',
+      'ordinary Settings, Gallery, popup or editor documents with per-verb and frame admission',
     actionKind: 'background-owned',
     alternateAuthorizationPolicyIds: [],
     alternateAuthorityFamilies: [],
@@ -39,13 +39,14 @@ export const backgroundIngressBackgroundOwnedRouteGroups = [
     keepChannelBehaviorSource: 'background-owned-route-handler',
     ownerModule: 'apps/extension/src/background/sync-connection/product-route.ts',
     policyAuthorityFamily: 'sync-product',
-    policyStateIds: ['sync-connection-erasure-exclusion'],
+    policyStateIds: ['sync-connection-erasure-exclusion', 'sync-review-selections'],
     requiredAuthority: 'exact product document and native workspace or active enrollment authority',
     responseShape: 'bounded typed product status or accepted selection',
     routeAuthorityFamily: 'background-owned-ipc',
     sideEffects:
-      'native workspace selection and existing coordinator start, enrollment, catalog refresh, replica preparation, thumbnail read or targeted cancellation',
-    transitiveStateOwner: 'native remote-connection, sync catalog and replica publication owners',
+      'native workspace selection and existing coordinator start, enrollment, catalog refresh, replica preparation, explicit Gallery file verification and repair, thumbnail read or targeted cancellation',
+    transitiveStateOwner:
+      'native remote-connection, sync catalog, replica publication and document-bound Review selections',
     messageTypes: ['SYNC_PRODUCT_COMMAND'],
   },
   {
@@ -254,7 +255,8 @@ export const backgroundIngressBackgroundOwnedRouteGroups = [
     messageTypes: ['AI_SECRET_UNLOCK'],
   },
   {
-    acceptedSenderClass: 'authorized extension page or content runtime selected by owner policy',
+    acceptedSenderClass:
+      'ordinary Settings or active top-level Gallery for connection control and only Gallery for rendering',
     actionKind: 'background-owned',
     alternateAuthorizationPolicyIds: [],
     alternateAuthorityFamilies: [],
@@ -262,18 +264,26 @@ export const backgroundIngressBackgroundOwnedRouteGroups = [
     boundary: 'background-runtime',
     errorShape: 'standard runtime error response with sanitized message',
     freshnessReplayPolicy:
-      'owner policy checks sender and route-specific freshness before dispatch',
+      'exact sender and request binding, current native lease or paired server and one-use render grants',
     handlerId: 'native-app-runtime',
     keepChannelBehaviorSource: 'background-owned-route-handler',
     ownerModule: 'apps/extension/src/background/runtime/native-app/route.ts',
     policyAuthorityFamily: 'native-app-runtime-authority',
-    policyStateIds: [],
+    policyStateIds: [
+      'native-ingestion-erasure-exclusion',
+      'native-render-capabilities',
+      'native-render-consent',
+      'native-render-job',
+      'render-server-trust',
+      'render-server-pairing',
+    ],
     requiredAuthority: 'background-owned authorization policy registry entry',
     responseShape: 'owner route response contract',
     routeAuthorityFamily: 'background-owned-ipc',
-    sideEffects: 'owner-scoped background storage, AI, privacy, page-access, or runtime effects',
+    sideEffects:
+      'Desktop or paired render server connection, explicit export, verification and Library publication',
     transitiveStateOwner: 'declared background route owner module',
-    messageTypes: ['NATIVE_APP_QUERY', 'NATIVE_APP_MUTATION'],
+    messageTypes: ['NATIVE_APP_QUERY', 'NATIVE_APP_MUTATION', 'NATIVE_APP_RENDER', 'RENDER_SERVER'],
   },
   {
     acceptedSenderClass:

@@ -1,4 +1,5 @@
 import type { TourDocument } from './tour';
+import type { LibraryFont } from '../../validation/text';
 import type { GuideImageSource } from './image-source';
 export type { GuideCaptureSource, GuideVideoAction, GuideImageSource } from './image-source';
 export { GUIDE_LIMITS } from '../limits';
@@ -19,7 +20,7 @@ export interface GuideParagraph {
 /** Document appearance is independent of the extension theme and output page size. */
 export interface GuideStyle {
   theme: 'paper' | 'warm' | 'graphite';
-  font: 'sans' | 'serif';
+  font: 'sans' | 'serif' | LibraryFont;
   density: 'compact' | 'comfortable' | 'spacious';
   contentWidth: 'narrow' | 'standard' | 'wide';
   imageBorder: 'none' | 'subtle' | 'strong';

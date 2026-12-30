@@ -101,6 +101,13 @@ it('routes Escape to the active layer and synchronizes committed color only whil
   };
   renderHarness(base);
 
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.setAttribute('data-picker-local-escape', '');
+  document.body.append(search);
+  act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  search.remove();
+  expect(onPickerOutsideDismiss).not.toHaveBeenCalled();
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })));
   expect(onPickerOutsideDismiss).not.toHaveBeenCalled();
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));

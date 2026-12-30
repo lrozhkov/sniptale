@@ -23,6 +23,7 @@ import {
 import { parseAssetRef } from '../assets/guards';
 import type { VideoProjectMetadata } from '../../../features/video/project/validation';
 import {
+  MAX_CAPTURE_PROJECT_EXPORTS,
   MAX_CAPTURE_ROWS,
   MAX_CAPTURE_METADATA_BYTES,
   type CapturedVideoProjectRows,
@@ -189,13 +190,15 @@ function parseMediaDependencies(value: unknown): CapturedMediaDependency[] | nul
   });
 }
 
-function parseCapturedProjectSidecars(value: Record<string, unknown>) {
+function parseCapturedProjectSidecars(value: Record<string, unknown>, exportCount: number) {
   const reviews =
-    value['reviews'] === undefined ? undefined : parseRows(value['reviews'], parseCapturedReview);
+    value['reviews'] === undefined
+      ? undefined
+      : parseRows(value['reviews'], parseCapturedReview, MAX_CAPTURE_ROWS + exportCount);
   const thumbnails =
     value['thumbnails'] === undefined
       ? undefined
-      : parseRows(value['thumbnails'], parseMediaThumbnailEntry);
+      : parseRows(value['thumbnails'], parseMediaThumbnailEntry, exportCount + 1);
   const presentation =
     value['presentation'] === undefined
       ? undefined
@@ -272,9 +275,10 @@ function matchesCapturedBinaryRows(rows: CapturedVideoProjectRows): boolean {
 }
 
 function matchesCapturedEditingDependencies(rows: CapturedVideoProjectRows): boolean {
+  const editing = collectCapturedProjectEditingMediaIds(rows);
+  if (editing.size > MAX_CAPTURE_ROWS) return false;
   if (rows.mediaDependencies === undefined) return true;
   const ids = new Set(rows.mediaDependencies.map((entry) => entry.mediaId));
-  const editing = collectCapturedProjectEditingMediaIds(rows);
   return (
     ids.size === rows.mediaDependencies.length &&
     ids.size === editing.size &&
@@ -287,14 +291,21 @@ export function parseCapturedVideoProjectRows(value: unknown): CapturedVideoProj
   if (!isRecord(value) || !isBoundedImageMetadata(value)) return null;
   const project = parseVideoProjectEntry(value['project']);
   const assets = parseRows(value['assets'], parseProjectAssetEntry);
-  const exports = parseRows(value['exports'], parseProjectExportEntry);
-  const media = parseRows(value['media'], parseMediaLibraryEntry);
+  const exports = parseRows(value['exports'], parseProjectExportEntry, MAX_CAPTURE_PROJECT_EXPORTS);
+  if (!exports) return null;
+  // Only saved bodies and their own mirrors may use slots outside the editing budget.
+  const exportRefs = new Set(exports.map((item) => item.assetId));
+  const media = parseRows(
+    value['media'],
+    parseMediaLibraryEntry,
+    MAX_CAPTURE_ROWS + exports.length
+  );
   const refs = parseRows(
     value['refs'],
     parseAssetRef,
-    MAX_CAPTURE_ROWS + videoProjectHistoryAssetBindings(project?.history).length
+    MAX_CAPTURE_ROWS + exportRefs.size + videoProjectHistoryAssetBindings(project?.history).length
   );
-  const sidecars = parseCapturedProjectSidecars(value);
+  const sidecars = parseCapturedProjectSidecars(value, exports.length);
   const recordings =
     value['recordings'] === undefined ? [] : parseRows(value['recordings'], parseRecordingEntry);
   const telemetry =
@@ -316,7 +327,6 @@ export function parseCapturedVideoProjectRows(value: unknown): CapturedVideoProj
   if (
     !project ||
     !assets ||
-    !exports ||
     !media ||
     !refs ||
     !sidecars ||
@@ -495,12 +505,19 @@ class CapturedProjectClosure {
   }
 
   admitExports(): boolean {
+    let mirrors = 0;
     for (const entry of this.rows.exports) {
       if (!entry.mimeType) return false;
       this.neededRefs.add(entry.assetId);
-      if (this.media.has(`export:${entry.id}`)) this.neededMedia.add(`export:${entry.id}`);
+      const mirror = this.media.get(`export:${entry.id}`);
+      if (mirror) {
+        if (mirror.source.kind !== 'project-export' || mirror.source.exportId !== entry.id)
+          return false;
+        this.neededMedia.add(mirror.id);
+        mirrors++;
+      }
     }
-    return true;
+    return this.media.size - mirrors <= MAX_CAPTURE_ROWS;
   }
 
   admitSidecars(): boolean {

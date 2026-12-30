@@ -5230,6 +5230,27 @@ it.each(['encode', 'validation', 'cancel'] as const)(
   }
 );
 
+it('prepares the video filter pass without pixels and reuses all programs on its first draw', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner();
+  const signal = new AbortController().signal;
+  g.device.createRenderPipelineAsync.mockClear();
+  g.device.createTexture.mockClear();
+  await renderer.prepareSourcePrepass!(signal);
+  expect(g.device.createRenderPipelineAsync).toHaveBeenCalledTimes(3);
+  expect(g.device.createTexture).not.toHaveBeenCalled();
+  expect(g.device.importExternalTexture).not.toHaveBeenCalled();
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  const source = new VideoFrame(raster());
+  const filtered = filterLayer([createSourceImageFilter('sharpen', 'first')]);
+  const image = await renderer.render(request([{ ...filtered, source }], signal));
+  image.close();
+  source.close();
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+  expect(g.device.createRenderPipelineAsync).toHaveBeenCalledTimes(3);
+});
+
 it('shares early source-filter compilation across requests and holds the device until it settles', async () => {
   const g = graphics();
   const renderer = await owner();

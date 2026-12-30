@@ -1,4 +1,5 @@
 import { readNativeReviewWorkspace } from './native-review-workspace';
+import { openReviewExport } from './inspector-utilities';
 import { expect, type Page, type Locator } from '@playwright/test';
 import { translate } from './catalog-fixture';
 import { readFile } from 'node:fs/promises';
@@ -281,7 +282,10 @@ export async function reopenFixtureReview(page: Page, locale: 'en' | 'ru') {
   const id = new URL(page.url()).searchParams.get('mediaId');
   expect(id).toMatch(/^recording:quick-project:/);
   const moreActions = translate('gallery.videoReview.moreActions', locale);
-  await review.getByRole('button', { name: moreActions, exact: true }).click();
+  await review
+    .getByRole('button', { name: moreActions, exact: true })
+    .and(review.locator('[data-ui="gallery.videoReview.moreActions"]'))
+    .click();
   await page
     .getByRole('menu', { name: moreActions, exact: true })
     .getByRole('menuitem', { name: translate('gallery.videoReview.back', locale), exact: true })
@@ -298,6 +302,13 @@ export async function reopenFixtureReview(page: Page, locale: 'en' | 'ru') {
   await expect(page).toHaveURL((url) => url.searchParams.get('mediaId') === id);
 }
 
+/** Playing digits use CSS strips. Only the accessible timer tracks both playback and pause. */
+export function readReviewPlaybackTime(timer: Element): number {
+  const time = timer.getAttribute('aria-label')?.match(/^(\d+):([0-5]\d\.\d{2})\s*\//);
+  if (!time) throw new Error('Unreadable preview playback clock');
+  return Number(time[1]) * 60 + Number(time[2]);
+}
+
 /** Play past the opening fade and verify the red bar on the presented frame. */
 export async function expectReviewColorBars(page: Page) {
   const dialog = '[data-ui="gallery.videoReview.dialog"]';
@@ -305,18 +316,15 @@ export async function expectReviewColorBars(page: Page) {
   await expect(front).toBeVisible();
   const play = page.locator(dialog).locator('[data-play-toggle]').first();
   await expect(play).toBeEnabled();
-  const time = await page
-    .locator(dialog)
-    .locator('video')
-    .first()
-    .evaluate((element: HTMLVideoElement) => element.currentTime);
+  // Canvas playback advances the editor clock even when the source video stays paused.
+  const timer = page.locator(dialog).getByRole('timer');
+  const elapsed = () => timer.evaluate(readReviewPlaybackTime);
+  const time = await elapsed();
   await play.click();
-  await page.waitForFunction(
-    (time) =>
-      [...document.querySelectorAll('video')].some((element) => element.currentTime > time + 1.2),
-    time
-  );
+  await expect.poll(elapsed).toBeGreaterThan(time + 1.2);
+  await expect(play).toHaveAttribute('data-playing', 'true');
   await play.click();
+  await expect(play).toHaveAttribute('data-playing', 'false');
   await expect
     .poll(() =>
       front.evaluate((canvas: HTMLCanvasElement) => {
@@ -339,12 +347,9 @@ export async function clickReviewExport(
     | 'gallery.videoReview.downloadVideo'
     | 'gallery.videoReview.exportSelection'
 ) {
-  const exportButton = button('gallery.videoReview.exportSection');
-  const opener = exportButton.and(
-    exportButton.page().locator('[data-ui="gallery.videoReview.openExport"]')
-  );
-  if ((await opener.getAttribute('aria-pressed')) !== 'true') await opener.click();
-  await button(destination).click();
+  const target = button(destination);
+  await openReviewExport(target.page());
+  await target.click();
 }
 
 /** Verifies selected timeline content retains a thin border and a visible surface. */

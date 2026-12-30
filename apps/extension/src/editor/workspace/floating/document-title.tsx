@@ -15,7 +15,11 @@ export function EditorDocumentTitleEditor(props: {
   title: string;
   hasImage: boolean;
   aggregateId: string | null;
-  children: (start: () => void, triggerRef: RefObject<HTMLButtonElement | null>) => ReactNode;
+  children: (
+    start: () => void,
+    triggerRef: RefObject<HTMLButtonElement | null>,
+    editing: boolean
+  ) => ReactNode;
 }) {
   const controller = useEditorController();
   const container = useRef<HTMLDivElement>(null);
@@ -99,11 +103,15 @@ export function EditorDocumentTitleEditor(props: {
   return (
     <div ref={container} className="min-w-0" style={editing ? { width } : undefined}>
       <div className={editing ? 'hidden' : 'flex min-w-0 items-center gap-1.5'}>
-        {props.children(() => {
-          setWidth(container.current?.getBoundingClientRect().width);
-          setFailed(false);
-          setDraft(props.title);
-        }, trigger)}
+        {props.children(
+          () => {
+            setWidth(container.current?.getBoundingClientRect().width);
+            setFailed(false);
+            setDraft(props.title);
+          },
+          trigger,
+          editing
+        )}
       </div>
       {editing ? (
         <div className="relative w-full min-w-0">

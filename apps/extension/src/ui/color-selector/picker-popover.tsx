@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { getColorAlpha, replaceColorChannels } from '@sniptale/foundation/color';
 import { translate } from '../../platform/i18n';
 import { PickerFooter } from './picker-sections';
-import type { ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
+import { isOpaqueHexInput, type ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
 import { ColorCatalogToggle } from './catalog-panel';
 import { ColorEditorPanel } from './editor-panel';
 import { ColorSelectorSwatchSection } from './swatch-section';
@@ -12,10 +12,11 @@ const PANEL_CLASS_NAME = [
   'sniptale-picker-root flex w-[304px] max-w-full max-h-[inherit] min-h-0 flex-col overflow-hidden rounded-[8px] p-3',
   'bg-[var(--sniptale-color-surface-panel)]',
   'text-[color:var(--sniptale-color-text-primary)]',
-  'shadow-[0_8px_32px_#0002]',
 ].join(' ');
 
 type ColorSelectorPickerPopoverProps = {
+  localOnly?: boolean;
+  onLocalInputChange?: ((text: string | null) => void) | undefined;
   compact?: boolean | undefined;
   catalogMode?: boolean | undefined;
   onCatalogModeChange?: ((enabled: boolean) => void) | undefined;
@@ -40,6 +41,7 @@ type ColorSelectorPickerPopoverProps = {
 
 export function ColorSelectorPickerPopover(props: ColorSelectorPickerPopoverProps) {
   const [localCatalogMode, setLocalCatalogMode] = useState(false);
+  const [invalidInput, setInvalidInput] = useState(false);
   const catalogMode = props.catalogMode ?? localCatalogMode;
   const setCatalogMode = props.onCatalogModeChange ?? setLocalCatalogMode;
   const panelRef = useRef<HTMLDivElement>(null);
@@ -91,12 +93,20 @@ export function ColorSelectorPickerPopover(props: ColorSelectorPickerPopoverProp
         ) : null}
         <ColorEditorPanel
           {...props}
+          onLocalInputChange={(value) => {
+            setInvalidInput(!isOpaqueHexInput(value));
+            props.onLocalInputChange?.(value);
+          }}
+          onCycleFormatMode={() => {
+            if (!invalidInput) props.onCycleFormatMode();
+          }}
           catalogMode={catalogMode}
           onCatalogExit={() => setCatalogMode(false)}
           originalColor={originalColor.current}
         />
       </div>
       <PickerFooter
+        applyDisabled={invalidInput}
         onApply={() => {
           const invalid = panelRef.current?.querySelector<HTMLElement>(
             '[aria-invalid="true"], :invalid'
@@ -109,7 +119,7 @@ export function ColorSelectorPickerPopover(props: ColorSelectorPickerPopoverProp
         }}
         onCancel={props.onCancel}
         compact={props.compact}
-        onToggleCompact={props.onToggleCompact}
+        onToggleCompact={invalidInput ? undefined : props.onToggleCompact}
         utilities={
           <>
             <ColorCatalogToggle

@@ -13,6 +13,10 @@ import {
   DIAGNOSTICS_META_STORE,
   EDITOR_CUSTOM_SHAPES_STORE,
   EDITOR_VECTOR_LIBRARY_STORE,
+  FONT_LIBRARY_STORE,
+  LIBRARY_FOLDERS_STORE,
+  LIBRARY_PLACEMENTS_STORE,
+  LIBRARY_FOLDER_STATE_STORE,
   FRAME_ANNOTATION_RASTER_JOBS_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
@@ -78,6 +82,20 @@ interface StoredSchemaContract {
 }
 
 export const PERSISTENCE_DOMAIN_REGISTRY = [
+  {
+    domainId: 'fontLibrary',
+    schemaVersion: 1,
+    stores: [{ storeName: FONT_LIBRARY_STORE, dataClass: 'durable-authority' }],
+  },
+  {
+    domainId: 'libraryFolders',
+    schemaVersion: 1,
+    stores: [
+      { storeName: LIBRARY_FOLDERS_STORE, dataClass: 'durable-authority' },
+      { storeName: LIBRARY_PLACEMENTS_STORE, dataClass: 'durable-authority' },
+      { storeName: LIBRARY_FOLDER_STATE_STORE, dataClass: 'durable-authority' },
+    ],
+  },
   {
     domainId: 'editorVectorLibrary',
     schemaVersion: 1,

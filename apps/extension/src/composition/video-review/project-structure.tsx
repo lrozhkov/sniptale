@@ -43,10 +43,35 @@ export function stamp(t: number, wholeSeconds = false): string {
     pad(n % 60)
   );
 }
+
+/** Serialize the displayed chapter list or precise marker times for both download paths. */
+export function structureFile(
+  rows: readonly { time: number; title: string }[],
+  times: boolean,
+  csv: boolean
+) {
+  if (!csv)
+    return rows
+      .map(({ time, title }) => stamp(time, !times) + ' ' + (title || story('marker')))
+      .join('\n');
+  return (
+    '\uFEFF' +
+    rows
+      .map(
+        ({ time, title }) =>
+          stamp(time, !times) +
+          ',"' +
+          (title || story('marker')).replace(/^([\s]*[=+@-])/, "'$1").replaceAll('"', '""') +
+          '"'
+      )
+      .join('\r\n')
+  );
+}
+
 type Props = {
   commands: ReviewCommandPort;
   readAsset?: (id: string, signal: AbortSignal) => Promise<Blob | null>;
-  setNotice: (value: { message: string; info?: boolean } | null) => void;
+  setNotice: (value: { message: string; tone?: 'info' | 'success' } | null) => void;
   tasksActive: boolean;
   addTask?: () => void;
   openTasks: () => void;
@@ -187,7 +212,8 @@ function useModel(props: Active) {
   const [music, setMusic] = useState(false);
   const [graphics, setGraphics] = useState(true);
   const [pending, setPending] = useState(false);
-  const notify = (message: string) => props.setNotice({ message, info: true });
+  const notify = (message: string, tone: 'success' | 'info' = 'info') =>
+    props.setNotice({ message, tone });
   const warn = (message: string) => props.setNotice(message ? { message } : null);
   const [focus, setFocus] = useState<SequenceRange>();
   const [drag, setDrag] = useState<{ range: SequenceRange; at: number }>();
@@ -455,7 +481,7 @@ function useModel(props: Active) {
     const request = { result: receipt.promise, saving };
     inFlight.current = request;
     void submit({ kind: 'structure', value: { ...value, markers } }, true).then((ok) => {
-      if (ok && moved) notify(story('moved') + ' ' + stamp(moved.time));
+      if (ok && moved) notify(story('moved') + ' ' + stamp(moved.time), 'success');
       if (!ok && (request.saving || retryBatch.current)) {
         // Protect edits added while the failed write was awaiting its receipt too.
         retryBatch.current = queued.current;
@@ -551,7 +577,7 @@ function useModel(props: Active) {
           ? scenes.filter((s) => s.start >= span.start && s.end <= span.end).map((s) => s.id)
           : []
       );
-      if (mode === 'move') notify(story('moved') + ' ' + stamp(target));
+      if (mode === 'move') notify(story('moved') + ' ' + stamp(target), 'success');
       edit(undefined);
       props.seek(target);
     }

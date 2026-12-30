@@ -10,8 +10,14 @@ import type {
 } from '../../composition/persistence/scenario/store/public';
 import type { Translate } from '../../platform/i18n';
 import { GuideLibraryBrowser } from './library-browser';
+import { preparePickerMedia, type PickerChoice } from '../../composition/library-preview/catalog';
 
-type Selection = { id: string; name: string; source: GuideImageImportSource };
+type Selection = {
+  id: string;
+  name: string;
+  source: GuideImageImportSource;
+  choice?: PickerChoice;
+};
 type ResourceProps = {
   toolbarTarget?: HTMLElement | null;
   disabled: boolean;
@@ -75,8 +81,18 @@ function useGuideImageResources({
     setProgress(0);
     setFailed(false);
     try {
+      const sources: GuideImageImportSource[] = [];
+      for (const item of selection) {
+        if (item.choice) {
+          const id = await preparePickerMedia(item.choice, operation.signal);
+          operation.signal.throwIfAborted();
+          if (item.source.kind !== 'library' || id !== item.source.mediaId)
+            throw Error('Selection changed');
+        }
+        sources.push(item.source);
+      }
       const accepted = await onImport({
-        sources: selection.map((item) => item.source),
+        sources,
         placement: destination,
         signal: operation.signal,
         onProgress: (completed) => {
@@ -102,7 +118,7 @@ function useGuideImageResources({
     target?.kind === 'tour-background' ||
     target?.kind === 'tour-stage-background';
   const limit = target?.kind === 'tour-slides' ? 300 : 50;
-  const chooseLibrary = (id: string, name: string) => {
+  const chooseLibrary = (id: string, name: string, choice?: PickerChoice) => {
     if (locked) return;
     const existing = selection.find(
       (item) => item.source.kind === 'library' && item.source.mediaId === id
@@ -118,6 +134,7 @@ function useGuideImageResources({
     const item: Selection = {
       id: crypto.randomUUID(),
       name,
+      ...(choice && { choice }),
       source: { kind: 'library', mediaId: id },
     };
     setFailed(false);
@@ -221,8 +238,8 @@ export function GuideImageResources(props: ResourceProps) {
         )}
         onPreview={() => setVideoId(null)}
         onClosePreview={() => setVideoId(null)}
-        onChoose={(id, name, kind) => {
-          if (kind === 'image') state.chooseLibrary(id, name);
+        onChoose={(id, name, kind, choice) => {
+          if (kind === 'image') state.chooseLibrary(id, name, choice);
           else setVideoId(id);
         }}
         previewContent={

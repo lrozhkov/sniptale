@@ -425,13 +425,21 @@ it('starts at the current caret, supports push-to-talk, and renders before the E
   const footer = document.querySelector('[data-ui="content.design-review.comment-footer"]');
   if (!textarea || !button || !footer) throw new Error('Expected comment voice controls');
   textarea.setSelectionRange(5, 5);
-  const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
-  Object.defineProperty(down, 'pointerId', { value: 9 });
+  const down = new PointerEvent('pointerdown', {
+    bubbles: true,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+  });
 
   act(() => button.dispatchEvent(down));
   act(() => vi.advanceTimersByTime(450));
-  const up = new MouseEvent('pointerup', { bubbles: true, button: 0 });
-  Object.defineProperty(up, 'pointerId', { value: 9 });
+  const up = new PointerEvent('pointerup', {
+    bubbles: true,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+  });
   act(() => button.dispatchEvent(up));
 
   expect(actions.voice.start).toHaveBeenCalledWith(5);
@@ -454,10 +462,18 @@ it('keeps listening after a short microphone click until the same control is use
   );
   if (!textarea || !button) throw new Error('Expected comment voice controls');
   textarea.setSelectionRange(3, 3);
-  const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
-  const up = new MouseEvent('pointerup', { bubbles: true, button: 0 });
-  Object.defineProperty(down, 'pointerId', { value: 11 });
-  Object.defineProperty(up, 'pointerId', { value: 11 });
+  const down = new PointerEvent('pointerdown', {
+    bubbles: true,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+  });
+  const up = new PointerEvent('pointerup', {
+    bubbles: true,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+  });
 
   act(() => button.dispatchEvent(down));
   act(() => vi.advanceTimersByTime(200));

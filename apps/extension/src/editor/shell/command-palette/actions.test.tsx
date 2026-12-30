@@ -45,6 +45,18 @@ function createArgs(): Parameters<typeof buildEditorCommandPaletteActions>[0] {
   };
 }
 
+it('explains hidden pixels only for session export and keeps image actions unchanged', () => {
+  const actions = buildEditorCommandPaletteActions(createArgs());
+  expect(actions.find((action) => action.id === 'editor-export-session')?.subtitle).toBe(
+    translate('editor.toolbar.layerMaskProject')
+  );
+  for (const id of ['editor-copy-png', 'editor-save-png']) {
+    expect(actions.find((action) => action.id === id)?.subtitle).toBe(
+      translate('shared.ui.commandPaletteRunActionHint')
+    );
+  }
+});
+
 it('builds tool actions with current tool subtitle and disabled state', () => {
   const actions = buildEditorCommandPaletteActions(createArgs());
   const selectAction = actions.find((action) => action.id === 'editor-tool-select');

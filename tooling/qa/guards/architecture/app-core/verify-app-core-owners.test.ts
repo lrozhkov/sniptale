@@ -1,15 +1,17 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import * as repository from '../../../analysis/git/git-fallback-repository.mjs';
+import * as sharedFiles from '../../../analysis/repository/shared-files.mjs';
 import {
   appCoreOwnerPolicyErrors,
   collectAppCoreOwnerProjection,
   deriveAppCoreOwnerPath,
 } from './app-core-owner-policy.mjs';
-import { appCoreOwnerErrors } from './verify-app-core-owners.mjs';
+import { appCoreOwnerErrors, runAppCoreOwnerCheck } from './verify-app-core-owners.mjs';
 
 const roots: string[] = [];
 
@@ -229,4 +231,70 @@ it('rejects app-core owner tests that import runtime implementation', () => {
         'apps/extension/src/ui/view.test.tsx -> apps/extension/src/content/runtime.ts',
     ])
   );
+});
+
+it('uses one repository walk for default owner checks while retaining global file rules', () => {
+  const policy = { ...FIXTURE_POLICY, authorityOwners: [] };
+  const barrel = 'apps/extension/src/features/index.ts';
+  const files = vi.spyOn(repository, 'collectRepositoryFiles').mockReturnValue([barrel]);
+  const code = vi.spyOn(sharedFiles, 'collectCodeFiles').mockReturnValue([]);
+  try {
+    expect(appCoreOwnerErrors({ policy })).toEqual(['broad app-core barrel remains: ' + barrel]);
+    expect(files).toHaveBeenCalledTimes(1);
+    expect(code).not.toHaveBeenCalled();
+  } finally {
+    code.mockRestore();
+    files.mockRestore();
+  }
+});
+
+it('keeps an explicit empty code selection separate from all repository paths', () => {
+  const { root, policy } = fixture();
+  const source = write(root, 'apps/extension/src/features/use.ts', "import '../ui/view';");
+  const barrel = write(root, 'apps/extension/src/features/index.ts');
+  const barrelError = 'broad app-core barrel remains: ' + barrel;
+  expect(appCoreOwnerErrors({ root, policy, codeFiles: [] })).toEqual([barrelError]);
+  expect(appCoreOwnerErrors({ root, policy, codeFiles: [source] })).toEqual([
+    barrelError,
+    'forbidden app-core owner import: ' + source + ' -> apps/extension/src/ui/view.ts',
+  ]);
+});
+
+it('observes an edited import at the same path on the next owner scan', () => {
+  const context = fixture();
+  const file = 'apps/extension/src/features/final.ts';
+  expect(appCoreOwnerErrors(context)).toEqual([]);
+  write(context.root, file, "export type { View } from '../ui/view';");
+  expect(appCoreOwnerErrors(context)).toEqual([
+    'forbidden app-core owner import: ' + file + ' -> apps/extension/src/ui/view.ts',
+  ]);
+});
+
+it('resolves cached imports against current owners, targets and inventory', () => {
+  const context = fixture();
+  const { root, policy, codeFiles } = context;
+  const file = 'apps/extension/src/features/final.ts';
+  const target = 'apps/extension/src/ui/view.ts';
+  const scan = () => {
+    const result = runAppCoreOwnerCheck({ ...context, reuseSyntax: true });
+    expect(result.violations).toEqual(appCoreOwnerErrors(context));
+    return result;
+  };
+  write(root, file, "export type { View } from '../ui/view';");
+  policy.forbiddenOwnerEdges = [['apps/extension/src/features', target]];
+  const violation = 'forbidden app-core owner import: ' + file + ' -> ' + target;
+  expect(scan().violations).toEqual([violation]);
+  expect(scan().ownerSyntax).toEqual({ parsed: 0, reused: 3 });
+  rmSync(join(root, target));
+  codeFiles.push(write(root, target + 'x'));
+  expect(scan()).toMatchObject({ violations: [], ownerSyntax: { parsed: 1, reused: 2 } });
+  write(root, target);
+  expect(scan().violations).toEqual([violation]);
+  policy.forbiddenOwnerEdges = [];
+  expect(scan()).toMatchObject({ violations: [], ownerSyntax: { parsed: 0, reused: 4 } });
+  policy.forbiddenOwnerEdges = [['apps/extension/src/features', target]];
+  write(root, file, "const lazy = import('../ui/view');");
+  expect(scan()).toMatchObject({ violations: [violation], ownerSyntax: { parsed: 1, reused: 3 } });
+  write(root, file, 'export {};');
+  expect(scan().violations).toEqual([]);
 });

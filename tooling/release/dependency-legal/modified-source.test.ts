@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
+import { transformAxeSource } from '../package/axe-static.mjs';
 import { generateDependencyLegalClosure } from './index.mjs';
 import { generateRepositoryDependencyLegal } from './generate-dependency-legal.mjs';
 import { validateDependencyLegalClosure } from './validation.mjs';
@@ -9,12 +10,13 @@ import { createLegalFixture, TEST_INTERFACE_FONT } from './test-support';
 import { seedTestOssReleasePolicy } from '../policy/oss-release-policy.test-support';
 import {
   assertReleaseLegalPayload,
+  sha256,
   collectReleaseLegalSourceFiles,
 } from '../policy/oss-release-policy.mjs';
 
 const roots: string[] = [];
 const owner = 'tooling/ci/mediabunny';
-const modifiedSources = [{ packageName: 'mediabunny', version: '1.61.6', owner }];
+const modifiedSources = [{ packageName: 'mediabunny', version: '1.66.8', owner }];
 afterEach(async () => {
   vi.restoreAllMocks();
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
@@ -23,11 +25,11 @@ afterEach(async () => {
 async function fixture() {
   const manifest = JSON.parse(await fs.readFile(`${owner}/patch-manifest.json`, 'utf8'));
   const repoRoot = await createLegalFixture({
-    rootDependencies: { mediabunny: '1.61.6', alpha: '1.0.0' },
+    rootDependencies: { mediabunny: '1.66.8', alpha: '1.0.0' },
     packages: [
       {
         name: 'mediabunny',
-        version: '1.61.6',
+        version: '1.66.8',
         license: 'MPL-2.0',
         resolved: manifest.resolved,
         integrity: manifest.integrity,
@@ -185,3 +187,65 @@ it.each(['stat', 'readFile'] as const)(
     expect(closed).toHaveBeenCalledOnce();
   }
 );
+
+const axePolicy = {
+  packageName: 'axe-core',
+  version: '4.14.1',
+  owner: 'tooling/release/package/axe-static.mjs',
+};
+
+async function axeFixture() {
+  const root = 'node_modules/axe-core';
+  const lock = JSON.parse(await fs.readFile('package-lock.json', 'utf8')).packages[root];
+  const repoRoot = await createLegalFixture({
+    rootDependencies: { 'axe-core': axePolicy.version },
+    packages: [{ name: axePolicy.packageName, ...lock }],
+  });
+  roots.push(repoRoot);
+  await fs.writeFile(path.join(repoRoot, 'package.json'), '{"version":"1.0.0"}');
+  for (const file of ['LICENSE', 'LICENSE-3RD-PARTY.txt', 'axe.js']) {
+    await fs.copyFile(path.join(root, file), path.join(repoRoot, root, file));
+  }
+  return repoRoot;
+}
+
+it('ships the exact static axe source across product versions', async () => {
+  const repoRoot = await axeFixture();
+  const options = { repoRoot, modifiedSources: [axePolicy] };
+  const generate = async () => {
+    const { sourceFiles } = await generateDependencyLegalClosure(options);
+    return Object.fromEntries(
+      sourceFiles.map((file) => [path.basename(file.archivePath), file.contents])
+    );
+  };
+  const { 'README.md': first, ...sources } = await generate();
+  const original = await fs.readFile('node_modules/axe-core/axe.js', 'utf8');
+  const payload = JSON.parse(gunzipSync(sources['patch-payload.json.gz']).toString('utf8'));
+  expect(Object.keys(payload)).toEqual(['axe.js']);
+  expect(payload['axe.js']).toBe(transformAxeSource(original));
+  const manifest = JSON.parse(sources['patch-manifest.json'].toString('utf8'));
+  expect(manifest.files).toEqual([
+    { path: 'axe.js', beforeSha256: sha256(original), afterSha256: sha256(payload['axe.js']) },
+  ]);
+  expect(sources['source.patch'].toString().match(/^@@ /gm)).toHaveLength(9);
+  expect(sources.LICENSE.toString()).toContain('doT.js');
+  await fs.writeFile(path.join(repoRoot, 'package.json'), '{"version":"1.0.1"}');
+  const { 'README.md': next, ...repeated } = await generate();
+  expect(next.toString()).toBe(first.toString().replaceAll('1.0.0', '1.0.1'));
+  expect(next.toString()).toContain('/v1.0.1/sniptale-dependency-source-1.0.1.zip');
+  expect(repeated).toEqual(sources);
+});
+
+it('refuses duplicate policies and inconsistent inputs for modified axe source', async () => {
+  const repoRoot = await axeFixture();
+  const generate = (policies = [axePolicy]) =>
+    generateDependencyLegalClosure({ repoRoot, modifiedSources: policies });
+  await expect(generate([axePolicy, axePolicy])).rejects.toThrow();
+  await expect(generate([{ ...axePolicy, owner }])).rejects.toThrow();
+  const source = path.join(repoRoot, 'node_modules/axe-core/axe.js');
+  await fs.appendFile(source, 'drift');
+  await expect(generate()).rejects.toThrow('axe-core');
+  await fs.rename(source, source + '.changed');
+  await fs.symlink(path.resolve('node_modules/axe-core/axe.js'), source);
+  await expect(generate()).rejects.toThrow();
+});

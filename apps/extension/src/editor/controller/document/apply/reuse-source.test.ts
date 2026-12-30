@@ -49,6 +49,7 @@ it.each([
   { name: 'ordinary open', preserve: false, patch: {} },
   { name: 'changed source position', preserve: true, patch: { left: 40 } },
   { name: 'changed source style', preserve: true, patch: { opacity: 0.5 } },
+  { name: 'changed blend', preserve: true, patch: { globalCompositeOperation: 'difference' } },
   { name: 'changed source bytes', preserve: true, patch: { src: 'data:image/png;base64,QkJC' } },
 ])('uses normal hydration for $name', async ({ preserve, patch }) => {
   const { canvas, source } = fixture();

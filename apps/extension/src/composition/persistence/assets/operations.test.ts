@@ -300,6 +300,39 @@ describe('durable asset operations', () => {
     ).rejects.toThrow('not pending');
   });
 
+  it('aborts a pending archive root without losing any committed identity', async () => {
+    const root = 'scenario-project:one';
+    const current = {
+      operationId: 'restore-terminal',
+      kind: 'archive-restore-session',
+      strategy: 'duplicate',
+      archiveFingerprint: 'c'.repeat(64),
+      createdAt: 1,
+      updatedAt: 2,
+      status: 'pending',
+      committedRoots: [root],
+      currentRoot: 'media:library-item:two',
+      conflictedRoots: [root],
+      rootIdMap: { [root]: 'copy' },
+      childIdMap: { 'scenario-asset:image': 'copy-image' },
+      skippedRoots: [],
+    };
+    const { put } = installMutationHarness(current);
+    const aborted = await abortArchiveRestoreSession(current.operationId);
+    expect(put).toHaveBeenCalledExactlyOnceWith(aborted);
+    mocks.initDB.mockResolvedValue({ get: vi.fn().mockResolvedValue(aborted) });
+    expect(await readArchiveRestoreSession(current.operationId)).toEqual({
+      ...current,
+      status: 'aborted',
+      currentRoot: null,
+      updatedAt: aborted.updatedAt,
+    });
+    installMutationHarness(aborted);
+    await expect(
+      beginArchiveRestoreRoot(current.operationId, current.currentRoot)
+    ).rejects.toThrow();
+  });
+
   it('persists immutable archive identity and checkpoints a root in the caller transaction', async () => {
     const harness = installMutationHarness();
     await expect(

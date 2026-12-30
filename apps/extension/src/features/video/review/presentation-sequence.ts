@@ -1,3 +1,4 @@
+import { evaluateCompositionJoin } from '../project/scene/composition-join';
 import type { GlTransitionSelection } from '../project/transition/gl-catalog';
 import {
   constrainPresentationEnvelope,
@@ -421,6 +422,46 @@ export function* iteratePresentationCandidates(
     }
   }
 }
+export function presentationJoinAt(plan: PresentationSequencePlan, timeUs: number) {
+  for (const join of plan.joins ?? []) {
+    const blend = evaluateCompositionJoin(
+      timeUs,
+      join.seamUs,
+      join.beforeUs,
+      join.afterUs,
+      join.type === 'gl' ? join.easing : 'LINEAR'
+    );
+    if (blend) return { join, blend };
+  }
+  return null;
+}
+
+/** Dissolves and GL joins sample the main endpoint even during the adjacent bookend. */
+export function presentationMainSampleTime(
+  plan: PresentationSequencePlan,
+  candidate: PresentationCandidate
+): number | undefined {
+  const join = presentationJoinAt(plan, candidate.timestampUs)?.join;
+  let sample = candidate;
+  if (join && join.type !== 'fade-black') {
+    const main = plan.segments.find((segment) => segment.name === 'main');
+    if (!main) throw new Error('Missing main presentation segment.');
+    const tick = join.seamUs === main.startUs ? join.incomingTick : join.outgoingTick;
+    const endpoint = iteratePresentationCandidates(plan, { startTick: tick, endTick: tick + 1 })
+      [Symbol.iterator]()
+      .next();
+    if (endpoint.done || endpoint.value.mapping.kind !== 'main')
+      throw new Error('Missing main transition endpoint.');
+    sample = endpoint.value;
+  }
+  const { mapping } = sample;
+  if (mapping.kind !== 'main') return undefined;
+  if (!mapping.holdLast) return mapping.globalMainTime;
+  const content = plan.segments.find((segment) => segment.name === 'main')?.content;
+  if (content?.kind !== 'main') throw new Error('Missing main presentation segment.');
+  return content.fragmentOffset + presentationMainHoldTime(plan);
+}
+
 /** Last complete main composition on the output lattice, also for sparse preview windows. */
 export function presentationMainHoldTime(plan: PresentationSequencePlan): number {
   const segment = plan.segments.find((entry) => entry.name === 'main');

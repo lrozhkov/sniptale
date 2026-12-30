@@ -14,7 +14,7 @@ import { checkInspectorUtility, checkInspectorLabels } from '../support/inspecto
 import { createHash } from 'node:crypto';
 import { SHOWCASE_GRADIENT_IDS } from '../../../../apps/extension/src/features/highlighter/showcase-resources';
 import { createVideoProjectCursorTrack } from '../../../../apps/extension/src/features/video/project/defaults';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { ALL_FORMATS, BlobSource, Input } from 'mediabunny';
 import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
@@ -23,6 +23,15 @@ import { startHostServer } from '../support/host-server';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 enableGpuPreviewProof();
+
+async function openVideoHeader(dialog: Locator, label: string) {
+  await dialog.locator('[data-review-header-track="style"] [data-review-track-select]').click();
+  const header = dialog
+    .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
+    .getByRole('tab', { name: label, exact: true });
+  await header.click();
+  await expect(header).toHaveAttribute('aria-selected', 'true');
+}
 
 async function timelineGesture(page: Page, start: number, end?: number) {
   const plane = page.locator('[data-ui="gallery.videoReview.timePlane"]');
@@ -2779,7 +2788,8 @@ for (const locale of ['ru', 'en'] as const) {
           .click();
         const sceneLabels = [
           'gallery.videoReview.canvas',
-          'videoEditor.sidebar.inspectorGroupStyle',
+          'gallery.videoReview.styleHeader',
+          'videoEditor.sidebar.sourceFiltersEnabled',
           'gallery.videoReview.presentation',
           'gallery.videoReview.watermark',
           'gallery.videoReview.captions',
@@ -2794,7 +2804,7 @@ for (const locale of ['ru', 'en'] as const) {
         await categories
           .locator('nav')
           .getByRole('button', {
-            name: label('videoEditor.sidebar.inspectorGroupStyle'),
+            name: label('gallery.videoReview.canvas'),
             exact: true,
           })
           .click();
@@ -2808,13 +2818,27 @@ for (const locale of ['ru', 'en'] as const) {
         await expect(page.locator('[data-ui="shared.ui.paint-selector.popup"]')).toHaveCount(0);
         const sceneSections = panel.locator('details[data-level="section"]');
         await expect(sceneSections).toHaveCount(sceneLabels.length);
-        for (const key of sceneLabels)
+        for (const key of sceneLabels) {
+          if (
+            key === 'gallery.videoReview.styleHeader' ||
+            key === 'videoEditor.sidebar.sourceFiltersEnabled'
+          ) {
+            const title =
+              key === 'gallery.videoReview.styleHeader'
+                ? 'windowHeader.enabled'
+                : 'videoEditor.sidebar.inspectorGroupCorrection';
+            await expect(
+              sceneSections.locator(':scope > summary').getByText(label(title), { exact: true })
+            ).toHaveCount(1);
+            continue;
+          }
           await expect(
             sceneSections.locator(':scope > summary').getByRole('heading', {
               name: label(key),
               exact: true,
             })
           ).toHaveCount(1);
+        }
         const background = sceneSections.filter({
           has: page.locator('[data-ui="gallery.videoReview.backgroundInspector"]'),
         });
@@ -3769,10 +3793,7 @@ for (const variant of [
         settings.getByText(label('gallery.videoReview.cutTransitionHint'), { exact: true })
       ).toHaveCount(0);
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.scene').click();
-      await dialog
-        .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
-        .click();
+      await openVideoHeader(dialog, label('gallery.videoReview.styleHeader'));
       await button('windowHeader.browser').click();
       await dialog
         .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
@@ -4079,12 +4100,7 @@ for (const variant of [
       const button = (key: Parameters<typeof translate>[0]) =>
         dialog.getByRole('button', { name: label(key), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
-      const openHeader = async () => {
-        await button('gallery.videoReview.scene').click();
-        await dialog
-          .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
-          .click();
-      };
+      const openHeader = () => openVideoHeader(dialog, label('gallery.videoReview.styleHeader'));
       await openHeader();
       const section = dialog.locator('[data-ui="gallery.videoReview.windowHeader"]');
       const choose = async (
@@ -4322,9 +4338,7 @@ for (const locale of ['en', 'ru'] as const) {
       await expect
         .poll(() => window.evaluate((node) => getComputedStyle(node).boxShadow))
         .not.toBe('none');
-      await dialog
-        .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
-        .click();
+      await openVideoHeader(dialog, label('gallery.videoReview.styleHeader'));
       await dialog
         .getByRole('button', { name: label('windowHeader.browser'), exact: true })
         .click();
@@ -4446,9 +4460,7 @@ for (const zoomBehavior of ['fixed', 'follow-video'] as const) {
       await corners.fill('0');
       await corners.press('Enter');
       const chooseHeader = async (on: boolean) => {
-        await dialog
-          .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
-          .click();
+        await openVideoHeader(dialog, label('gallery.videoReview.styleHeader'));
         await dialog
           .getByRole('button', {
             name: label(on ? 'windowHeader.browser' : 'windowHeader.none'),

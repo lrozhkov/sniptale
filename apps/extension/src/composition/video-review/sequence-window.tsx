@@ -11,14 +11,9 @@ import {
 } from '../../features/video/composition/motion/spatial-geometry';
 import {
   cameraSilhouette,
-  cameraWindowFrame,
   DEFAULT_CAMERA_APPEARANCE,
 } from '../../features/video/project/camera/appearance';
-import { computeCompositionLayout } from '../../features/video/review/advanced/scene';
-import type {
-  ReviewSequenceExecution,
-  SequenceFrame,
-} from '../../workflows/video-review/sequence-frames';
+import { windowGeometry } from './sequence-framing-geometry';
 import {
   createContext,
   useContext,
@@ -34,6 +29,7 @@ import { prepareTrackClock } from '../../features/video/review/montage/clock';
 import type { SequencePosition, SequenceTrack } from '../../features/video/review/montage/model';
 import {
   compositionBounds,
+  compositionPadding,
   compositionItem,
   compositionOf,
   compositionTrack,
@@ -137,11 +133,7 @@ export function SequenceWindowHandles({
     : compositionBounds(
         { x: 0, y: 0, width: 1, height: 1 },
         plane,
-        scene.edges ??
-          scene.padding ??
-          composition.initial.edges ??
-          composition.initial.padding ??
-          0,
+        compositionPadding(composition, scene),
         0
       );
   const video = {
@@ -204,55 +196,6 @@ export function SequenceWindowHandles({
     />,
     plane.host
   );
-}
-
-function windowGeometry(
-  canvas: ReviewSequenceExecution['canvas'],
-  layer: SequenceFrame['layers'][number]
-) {
-  const box = layer.placement;
-  const panel = cameraWindowFrame(
-    {
-      x: box.x * canvas.width,
-      y: box.y * canvas.height,
-      width: box.width * canvas.width,
-      height: box.height * canvas.height,
-    },
-    layer.decoration?.appearance.shape ?? 'rounded'
-  );
-  const layout = computeCompositionLayout(
-    {
-      source: layer.source,
-      canvas: panel,
-      output: panel,
-      background: layer.appearance.background,
-      windowHeader: layer.appearance.windowHeader,
-      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
-    },
-    { ...layer.crop, fit: layer.element?.fit ?? (layer.decoration ? 'cover' : 'contain') }
-  );
-  const outer = layout.windowRect;
-  const clip = box.clip;
-  const left = Math.max(panel.x + outer.x, (clip?.x ?? 0) * canvas.width);
-  const top = Math.max(panel.y + outer.y, (clip?.y ?? 0) * canvas.height);
-  const right = Math.min(
-    panel.x + outer.x + outer.width,
-    (clip ? clip.x + clip.width : 1) * canvas.width
-  );
-  const bottom = Math.min(
-    panel.y + outer.y + outer.height,
-    (clip ? clip.y + clip.height : 1) * canvas.height
-  );
-  return {
-    rect: {
-      x: left / canvas.width,
-      y: top / canvas.height,
-      width: Math.max(0, right - left) / canvas.width,
-      height: Math.max(0, bottom - top) / canvas.height,
-    },
-    panel,
-    video: layout.visibleVideoRect ?? layout.videoRect,
-  };
 }
 
 export function useCompositionVideoSize(time: number, trackId: string) {

@@ -6,6 +6,8 @@ import { prepareReviewRenderedRange } from './preview-rendered-range';
 
 const io = vi.hoisted(() => ({
   main: vi.fn(),
+  quality: vi.fn(),
+  video: vi.fn(),
   add: vi.fn(),
   close: vi.fn(),
   closeSample: vi.fn(),
@@ -26,7 +28,11 @@ vi.mock('mediabunny', () => ({
     finalize = io.finalize;
     cancel = io.cancel;
   },
-  Quality: class {},
+  Quality: class {
+    constructor(config: unknown) {
+      io.quality(config);
+    }
+  },
   VideoSample: class {
     constructor(
       readonly canvas: HTMLCanvasElement,
@@ -35,6 +41,9 @@ vi.mock('mediabunny', () => ({
     close = io.closeSample;
   },
   VideoSampleSource: class {
+    constructor(config: unknown) {
+      io.video(config);
+    }
     add = io.add;
     close = io.close;
   },
@@ -132,6 +141,14 @@ it('composes absolute times and decodes the same frames on a range-local timelin
       expect.objectContaining({ prepareTransitions: true, preparedScene: true })
     );
     expect(io.provider).toHaveBeenCalledWith({ preparedPlayback: true });
+    expect(io.quality).toHaveBeenCalledWith(expect.objectContaining({ quantizer: 24 }));
+    expect(io.video).toHaveBeenCalledWith(
+      expect.objectContaining({
+        codec: 'vp9',
+        keyFrameInterval: 1,
+        fullCodecString: expect.stringMatching(/^vp09\.00\.\d{2}\.08$/),
+      })
+    );
     expect(f.renderAtTime.mock.calls.map(([time]) => time)).toEqual([
       1.4,
       1.4 + 1 / 30,

@@ -164,7 +164,10 @@ function CameraMedia(props: {
     return (
       <div
         role="alert"
-        className="flex h-full w-full flex-col items-center justify-center gap-1 px-3 text-center text-xs text-white/80"
+        className={
+          'flex h-full w-full flex-col items-center justify-center gap-1 px-3 ' +
+          'text-center text-xs text-text-primary'
+        }
       >
         <Video size={Math.max(18, props.width * 0.18)} />
         <span>{translate('content.toolbar.videoRecordingCameraPreviewUnavailable')}</span>
@@ -173,7 +176,7 @@ function CameraMedia(props: {
   }
   if (!props.stream) {
     return (
-      <div className="flex h-full w-full items-center justify-center text-white/70">
+      <div className="flex h-full w-full items-center justify-center text-text-secondary">
         <Video size={Math.max(18, props.width * 0.2)} />
       </div>
     );
@@ -391,7 +394,7 @@ export function EmbeddedRecordingCamera(props: {
             overflow: 'hidden',
             ...webcamFrameStyle(geometry),
             filter: undefined,
-            background: 'var(--sniptale-color-surface-elevated, #18181b)',
+            background: 'var(--sniptale-color-surface-panel, #18181b)',
             border:
               geometry.shape === 'soft'
                 ? 'none'

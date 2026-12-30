@@ -8,7 +8,6 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../ui/native-hints', () => ({ NativeHints: () => null }));
 vi.mock('../../secret-protection/context', () => ({
   SettingsSecretProtectionProvider: ({ children }: { children: ReactNode }) => children,
 }));
@@ -127,7 +126,11 @@ vi.mock('../navigation/sidebar', () => ({
   SettingsSidebar: (props: { onTabChange: (tab: string) => void }) => {
     settingsPageDelayMocks.settingsSidebarMock(props);
     return (
-      <button type="button" onClick={() => props.onTabChange('ai-connections')}>
+      <button
+        type="button"
+        data-tab="ai-connections"
+        onClick={() => props.onTabChange('ai-connections')}
+      >
         ai
       </button>
     );
@@ -239,13 +242,15 @@ describe('SettingsPage delayed loading', () => {
 
     await renderPage();
     await act(async () => {
-      container?.querySelector('button')?.click();
+      container!.querySelector<HTMLButtonElement>('button[data-tab="ai-connections"]')!.click();
     });
     await flushDeferredSection();
 
     expect(container?.querySelector('[data-ui="settings.loading.skeleton"]')).toBeNull();
 
-    await advanceTimersBy(350);
+    await advanceTimersBy(349);
+    expect(container?.querySelector('[data-ui="settings.loading.skeleton"]')).toBeNull();
+    await advanceTimersBy(1);
 
     expect(container?.querySelector('[data-ui="settings.loading.skeleton"]')).not.toBeNull();
     expect(container?.textContent).not.toContain('ai-section');

@@ -36,3 +36,67 @@ export function resolveVideoCodecLevel(
   }
   return codec;
 }
+
+// Columns: level code, samples/frame, max width, max height, samples/s, main-tier Mbit/s.
+// https://aomediacodec.github.io/av1-spec/av1-spec.pdf#page=651 (Annex A, seq_level_idx).
+const av1Levels = [
+  [0, 147456, 2048, 1152, 4423680, 1.5],
+  [1, 278784, 2816, 1584, 8363520, 3],
+  [4, 665856, 4352, 2448, 19975680, 6],
+  [5, 1065024, 5504, 3096, 31950720, 10],
+  [8, 2359296, 6144, 3456, 70778880, 12],
+  [9, 2359296, 6144, 3456, 141557760, 20],
+  [12, 8912896, 8192, 4352, 267386880, 30],
+  [13, 8912896, 8192, 4352, 534773760, 40],
+  [14, 8912896, 8192, 4352, 1069547520, 60],
+  [16, 35651584, 16384, 8704, 1069547520, 60],
+  [17, 35651584, 16384, 8704, 2139095040, 100],
+  [18, 35651584, 16384, 8704, 4278190080, 160],
+] as const;
+
+// https://www.webmproject.org/vp9/levels/
+const vp9Levels = [
+  [10, 36864, 512, 512, 829440, 0.2],
+  [11, 73728, 768, 768, 2764800, 0.8],
+  [20, 122880, 960, 960, 4608000, 1.8],
+  [21, 245760, 1344, 1344, 9216000, 3.6],
+  [30, 552960, 2048, 2048, 20736000, 7.2],
+  [31, 983040, 2752, 2752, 36864000, 12],
+  [40, 2228224, 4160, 4160, 83558400, 18],
+  [41, 2228224, 4160, 4160, 160432128, 30],
+  [50, 8912896, 8384, 8384, 311951360, 60],
+  [51, 8912896, 8384, 8384, 588251136, 120],
+  [52, 8912896, 8384, 8384, 1176502272, 180],
+  [60, 35651584, 16832, 16832, 1176502272, 180],
+  [61, 35651584, 16832, 16832, 2353004544, 240],
+  [62, 35651584, 16832, 16832, 4706009088, 480],
+] as const;
+
+/** Select an 8-bit 4:2:0 configuration that also fits the fallback bitrate. */
+export function reviewWebCodecString(
+  codec: 'av1' | 'vp9',
+  { width, height, fps, bitrate }: { width: number; height: number; fps: number; bitrate: number }
+) {
+  const size = width * height;
+  const levels = codec === 'av1' ? av1Levels : vp9Levels;
+  const level = levels.find(
+    ([, maxSize, maxWidth, maxHeight, maxRate, maxMbps]) =>
+      width <= maxWidth &&
+      height <= maxHeight &&
+      size <= maxSize &&
+      size * fps <= maxRate &&
+      bitrate <= maxMbps * 1e6
+  );
+  if (
+    !level ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    !(fps > 0) ||
+    !(bitrate > 0)
+  )
+    throw new RangeError('Unsupported export codec level.');
+  const id = String(level[0]).padStart(2, '0');
+  return codec === 'av1' ? 'av01.0.' + id + 'M.08' : 'vp09.00.' + id + '.08';
+}

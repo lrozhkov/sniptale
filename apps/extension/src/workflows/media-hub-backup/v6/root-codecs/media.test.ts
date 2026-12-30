@@ -1,10 +1,51 @@
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../../features/video/review/advanced/defaults';
-import { parsePortableMediaMetadata } from './media';
+import { layerMaskMediaVersion, parsePortableMediaMetadata } from './media';
+import { readSpeedRamps } from '../../../../features/video/review/speed-ramp-storage';
+import { createReviewPrivacy } from '../../../../features/video/review/annotation-effects/shape';
+import { reviewAdvancedContentBaseline } from '../../../../features/video/review/document';
+import { sequenceBackupWorkspace } from '../../../../composition/persistence/review-workspaces/backup-restore.test-support';
+import { preparePortableRampReview } from '../../../../composition/persistence/review-workspaces/backup-restore';
+import type { SequenceOriginal } from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import { nestedMediaReviewFixture } from '../root-publication/media.review-assets.test-support';
 import { encodePortableReviewAssetRefs } from '../../../../composition/persistence/review-workspaces/asset-refs';
 import { createQuickEditWebcam } from '../../../../features/video/review/advanced/webcam';
 import { createLibraryLifecycle } from '../../../../composition/persistence/library-lifecycle/contracts';
+
+it('detects only a masked document or declared mask history in the image workspace', () => {
+  expect(layerMaskMediaVersion({ workspace: { document: { version: 7 } } })).toBe(6);
+  expect(
+    layerMaskMediaVersion({
+      workspace: { document: { version: 3 }, history: { requiresDocumentVersion: 6 } },
+    })
+  ).toBe(6);
+  expect(
+    layerMaskMediaVersion({
+      workspace: { document: { version: 7 }, history: { requiresDocumentVersion: 7 } },
+    })
+  ).toBe(7);
+  expect(
+    layerMaskMediaVersion({
+      workspace: { document: { version: NaN }, history: { requiresDocumentVersion: 7 } },
+    })
+  ).toBe(7);
+  expect(
+    layerMaskMediaVersion({
+      workspace: { document: { version: 7 }, history: { requiresDocumentVersion: NaN } },
+    })
+  ).toBe(6);
+  for (const value of [
+    null,
+    {},
+    { workspace: null },
+    { workspace: { document: { version: 7.5 } } },
+    { workspace: { history: { requiresDocumentVersion: 6.5 } } },
+    { document: { version: 7 } },
+    { workspace: { document: { version: 6 }, history: { version: 2 } } },
+    { workspace: { history: { requiresDocumentVersion: '6' } } },
+  ])
+    expect(layerMaskMediaVersion(value)).toBeUndefined();
+});
 
 function metadata() {
   return {
@@ -539,4 +580,155 @@ it('refuses local event file references and nonempty event metadata without admi
     expect(() =>
       parsePortableMediaMetadata({ ...input, recording: { ...input.recording, telemetry: facts } })
     ).toThrow('recording association');
+});
+
+it('admits only linked ramp projects and refuses malformed profiles or undeclared assets', () => {
+  const base = metadata();
+  const id = 'export:quick-project:edit';
+  const span = {
+    start: 2,
+    end: 3,
+    offset: 0,
+    rate: 4,
+    ramp: {
+      version: 1,
+      mode: 'speed',
+      curve: 'smooth',
+      sourceStart: 2,
+      sourceEnd: 10,
+      seconds: 2.45,
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+      windowStart: 0,
+      windowEnd: 0.4,
+    },
+  } as const;
+  const advanced = {
+    ...createQuickEditAdvancedState(),
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [{ ...createReviewPrivacy(2, 2.4, 0, 'cover'), visualAnchor: [span] }],
+    },
+  };
+  const project = {
+    name: 'Protected',
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+  };
+  const value = {
+    ...base,
+    linkedSourceMediaId: base.entry.id,
+    entry: { ...base.entry, id, lifecycle: project.lifecycle },
+    videoReview: {
+      draft: null,
+      workspace: {
+        ...base.videoReview.workspace,
+        formatVersion: 6,
+        aggregateId: id,
+        project,
+        source: { ...base.videoReview.workspace.source, duration: 12 },
+        advanced,
+        baseline: {
+          edits: [],
+          annotations: [],
+          canvasComments: [],
+          advancedContent: reviewAdvancedContentBaseline(advanced),
+        },
+      },
+    },
+  };
+  const parse = (input: unknown) =>
+    parsePortableMediaMetadata(input, { allowLibraryRelationships: true, reader: readSpeedRamps });
+  expect(
+    parse(value).videoReview?.workspace.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor
+  ).toEqual([span]);
+  for (const raw of [
+    { ...value, linkedSourceMediaId: undefined },
+    { ...value, reviewAssets: [{ objectId: 'extra', entry: {} }] },
+    {
+      ...value,
+      videoReview: {
+        ...value.videoReview,
+        workspace: { ...value.videoReview.workspace, formatVersion: 4 },
+      },
+    },
+    {
+      ...value,
+      videoReview: {
+        ...value.videoReview,
+        workspace: { ...value.videoReview.workspace, formatVersion: 99 },
+      },
+    },
+  ])
+    expect(() => parse(raw)).toThrow();
+  expect(() =>
+    parsePortableMediaMetadata(
+      { ...value, reader: 'readSpeedRamps' },
+      { allowLibraryRelationships: true }
+    )
+  ).toThrow();
+  const damaged = JSON.parse(JSON.stringify(value));
+  for (const content of [
+    damaged.videoReview.workspace.advanced,
+    damaged.videoReview.workspace.baseline.advancedContent,
+  ])
+    content.annotationEffects.shapeClips[0].visualAnchor[0].ramp.sourceEnd = 13;
+  expect(() => parse(damaged)).toThrow();
+});
+
+it('checks the retained recording group and exact first sample for a profiled sequence', () => {
+  const project = sequenceBackupWorkspace(0);
+  const first = project.baseline!.sequence!.sources[0]!;
+  const group = { groupId: 'capture-one', role: 'display' as const, order: 0, sourceLabel: null };
+  const source = recordingMetadata();
+  const lifecycle = createLibraryLifecycle('library', 1);
+  const media = {
+    ...source.entry,
+    id: 'recording:one',
+    kind: 'recording' as const,
+    source: { kind: 'recording' as const, recordingId: 'one' },
+    lifecycle,
+    recordingGroup: group,
+  };
+  const second = {
+    ...media,
+    id: 'project-asset:two',
+    kind: 'video' as const,
+    source: { kind: 'project-asset' as const, projectAssetId: 'two' },
+    size: 7,
+  };
+  const { recordingGroup: _group, ...entry } = second;
+  const ref = { assetId: first.assetId, size: 6, mimeType: 'video/webm' };
+  const snapshot = { workspace: { ...project, formatVersion: 7 as const }, draft: null };
+  const value = {
+    ...source,
+    entry: { ...media, id: project.aggregateId },
+    linkedSourceMediaId: media.id,
+    recording: { entry: { ...source.recording.entry, id: 'one', recordingGroup: group } },
+    videoReview: preparePortableRampReview({
+      snapshot,
+      expectedSnapshot: snapshot,
+      aggregateId: project.aggregateId,
+      sourceAssetId: first.assetId,
+      originals: new Map<string, SequenceOriginal>([
+        [media.id, { media, ref, recordingGroup: group }],
+        [entry.id, { media: entry, ref: { ...ref, assetId: 'local-second', size: 7 } }],
+      ]),
+    }),
+    reviewSources: [
+      {
+        entry,
+        libraryMediaId: entry.id,
+        originalObjectId: 'other',
+        projectAsset: { id: 'two', mimeType: 'video/webm', size: 7, createdAt: 1 },
+      },
+    ],
+  };
+  const parse = () =>
+    parsePortableMediaMetadata(value, { allowLibraryRelationships: true, reader: readSpeedRamps });
+  expect(parse().videoReview?.workspace.formatVersion).toBe(7);
+  for (const change of [{ startedAt: 0 }, { groupId: 'wrong' }, { role: 'microphone' }]) {
+    Object.assign(value.recording.entry, { recordingGroup: { ...group, ...change } });
+    expect(parse).toThrow();
+  }
 });

@@ -57,26 +57,17 @@ export class NativeHeartbeatController {
   }
 
   private tick(): void {
-    if (
-      !this.deps.getHandshakeAccepted() &&
-      Date.now() - this.startedAt >= NATIVE_HANDSHAKE_TIMEOUT_MS
-    ) {
-      this.stop();
-      this.deps.handshakeTimedOut();
+    if (!this.deps.getHandshakeAccepted()) {
+      if (Date.now() - this.startedAt >= NATIVE_HANDSHAKE_TIMEOUT_MS) {
+        this.stop();
+        this.deps.handshakeTimedOut();
+      }
       return;
     }
-    if (this.isStale()) {
+    if (this.lastPongAt !== null && Date.now() - this.lastPongAt > NATIVE_HEARTBEAT_TIMEOUT_MS) {
       this.deps.reconnect();
       return;
     }
     this.deps.post(createNativePingMessage());
-  }
-
-  private isStale(): boolean {
-    return (
-      this.deps.getHandshakeAccepted() &&
-      this.lastPongAt !== null &&
-      Date.now() - this.lastPongAt > NATIVE_HEARTBEAT_TIMEOUT_MS
-    );
   }
 }

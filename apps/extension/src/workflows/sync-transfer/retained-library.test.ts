@@ -3,12 +3,16 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import {
   prepareLibraryBackup,
   prepareLibraryBackupInRuntime,
+  planLocalOnly,
   planRetainedLibrary,
   prepareRetainedLibrary,
   readRetainedNativePresence,
 } from './retained-library';
 const io = vi.hoisted(() => ({
   connection: vi.fn(),
+  settled: vi.fn(),
+  flush: vi.fn(),
+  refresh: vi.fn(),
   library: vi.fn(),
   receive: vi.fn(),
   native: vi.fn(),
@@ -30,6 +34,14 @@ const io = vi.hoisted(() => ({
 }));
 vi.mock('../../composition/persistence/remote-connection/store', () => ({
   loadSyncConnection: io.connection,
+}));
+vi.mock('../../composition/persistence/remote-connection/local-only', () => ({
+  assertSyncLocalOnlySettled: io.settled,
+  SyncLocalOnlyError: class extends Error {
+    constructor(readonly code: string) {
+      super(code);
+    }
+  },
 }));
 vi.mock('../../composition/persistence/assets/resource-sessions', () => ({
   runWithAssetResourceRead: async (operation: () => Promise<unknown>) => {
@@ -83,6 +95,8 @@ vi.mock('../../composition/persistence/infrastructure/indexed-db/core', async (o
 }));
 vi.mock('../../platform/runtime-messaging/sync-product-client', () => ({
   createSyncProductClient: () => ({
+    flushCheckpoints: io.flush,
+    refreshCatalog: io.refresh,
     prepareReplica: io.prepare,
     prepareLibraryBackup: io.library,
     waitForOperation: io.wait,
@@ -95,10 +109,12 @@ import type { scanSyncCatalog } from './catalog';
 import type { SyncNativeEditingRoot } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { createSyncDownloadAllowance } from './native-residency';
 import { syncCatalogRootKey } from './catalog-graph';
+import { hashSyncText } from './wire-record';
 import {
   IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
   SCENARIO_PROJECTS_STORE,
+  LIBRARY_FOLDERS_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_PROJECTS_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
@@ -117,6 +133,7 @@ const connection = {
 };
 function catalog() {
   return {
+    snapshotDigest: 'a'.repeat(64),
     invalid: [],
     invalidOperations: [],
     pending: [],
@@ -139,12 +156,26 @@ function catalog() {
       ['local', 'remote'].map((rootId) => [
         rootId,
         {
-          operationText: JSON.stringify({ rootId }),
+          operationText: JSON.stringify({ id: rootId }),
           operation: { operationId: rootId, envelope: { descriptor: { totalBytes: 1024 } } },
         },
       ])
     ),
   };
+}
+function acceptReceipt(rootKey: string, operationId: string, generation: number) {
+  const key = JSON.stringify(['applied-operation', 'space', operationId]);
+  io.captures.set(key, {
+    version: 1,
+    kind: 'applied-operation',
+    key,
+    rootKey,
+    spaceId: 'space',
+    operationId,
+    createdAt: 1,
+    generation,
+    sourceDigest: hashSyncText(JSON.stringify({ id: operationId })),
+  });
 }
 function acceptNative(rootId: string) {
   const rootKey = captureRootKey('space', 'video-project', rootId);
@@ -161,6 +192,7 @@ function acceptNative(rootId: string) {
     generation: 2,
     basis: [rootId],
   });
+  acceptReceipt(rootKey, rootId, 2);
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -189,8 +221,84 @@ beforeEach(() => {
   io.stores.set(VIDEO_PROJECTS_STORE, new Set(['local']));
   io.connection.mockResolvedValue(structuredClone(connection));
   io.catalog.mockResolvedValue(catalog());
+  io.flush.mockResolvedValue({ kind: 'checkpoint-flushed', updated: 0, alreadyDue: 0 });
+  io.refresh.mockResolvedValue({ kind: 'accepted', requestId: 'refresh' });
   io.prepare.mockResolvedValue({ kind: 'accepted', requestId: 'job' });
   io.cancel.mockResolvedValue({ kind: 'cancelled', outcome: 'refused' });
+});
+function refreshed() {
+  return {
+    job: { requestId: 'refresh', kind: 'catalog-refresh', state: 'ready' },
+    completion: { kind: 'catalog', count: 2 },
+  };
+}
+it('requires a fresh complete catalog for local-only review', async () => {
+  io.wait.mockResolvedValue(refreshed());
+  io.catalog.mockResolvedValueOnce(null);
+  await expect(planLocalOnly(connection.identity)).rejects.toThrow('catalog-incomplete');
+  expect(io.flush).toHaveBeenCalledOnce();
+  expect(io.settled).toHaveBeenCalledWith(connection);
+  expect(io.refresh).toHaveBeenCalledExactlyOnceWith(true);
+  expect(io.wait).toHaveBeenCalledExactlyOnceWith('refresh');
+  expect(io.catalog).toHaveBeenCalledAfter(io.wait);
+  const plan = await planLocalOnly(connection.identity);
+  expect(plan).toMatchObject({
+    snapshotDigest: 'a'.repeat(64),
+    checkedAt: expect.any(Number),
+    remoteBytesUpperBound: 1024,
+  });
+  expect(io.prepare).not.toHaveBeenCalled();
+});
+it('never starts a local-only refresh while paused or a checkpoint is due', async () => {
+  io.connection.mockResolvedValueOnce({ ...connection, phase: 'paused' });
+  await expect(planLocalOnly(connection.identity)).rejects.toThrow();
+  expect(io.flush).not.toHaveBeenCalled();
+  io.flush.mockResolvedValueOnce({ kind: 'checkpoint-flushed', updated: 1, alreadyDue: 0 });
+  await expect(planLocalOnly(connection.identity)).rejects.toMatchObject({
+    code: 'pending-outgoing',
+  });
+  io.flush.mockResolvedValueOnce({ kind: 'checkpoint-flushed', updated: 0, alreadyDue: 1 });
+  await expect(planLocalOnly(connection.identity)).rejects.toMatchObject({
+    code: 'pending-outgoing',
+  });
+  expect(io.refresh).not.toHaveBeenCalled();
+  expect(io.catalog).not.toHaveBeenCalled();
+});
+it('never falls back to a cached plan after a failed or unrelated catalog operation', async () => {
+  for (const patch of [{ state: 'failed' }, { requestId: 'other' }, { kind: 'replica' }]) {
+    const result = refreshed();
+    io.wait.mockResolvedValueOnce({ ...result, job: { ...result.job, ...patch } });
+    await expect(planLocalOnly(connection.identity)).rejects.toThrow('catalog-incomplete');
+  }
+  expect(io.catalog).not.toHaveBeenCalled();
+});
+it('retries a failed download without importing an already completed root twice', async () => {
+  const snapshot = runtimeCatalog([{ id: 'one' }, { id: 'two' }]);
+  io.catalog.mockResolvedValue({ ...snapshot, snapshotDigest: 'a'.repeat(64) });
+  io.wait.mockResolvedValueOnce(refreshed());
+  const plan = await planLocalOnly(connection.identity);
+  io.wait.mockImplementationOnce(async () => {
+    installReceived(plan.missing[0]!);
+    return { job: { state: 'ready' }, completion: { kind: 'replica', selection: plan.missing[0] } };
+  });
+  io.wait.mockRejectedValueOnce(new DOMException('No space', 'QuotaExceededError'));
+  await expect(prepareRetainedLibrary(plan)).rejects.toMatchObject({ name: 'QuotaExceededError' });
+  io.wait.mockResolvedValueOnce(refreshed());
+  const retry = await planLocalOnly(connection.identity);
+  expect(retry.missing).toEqual([plan.missing[1]]);
+  io.wait.mockImplementationOnce(async () => {
+    installReceived(retry.missing[0]!);
+    return {
+      job: { state: 'ready' },
+      completion: { kind: 'replica', selection: retry.missing[0] },
+    };
+  });
+  await prepareRetainedLibrary(retry);
+  expect(io.prepare.mock.calls.map(([selection]) => selection.rootId)).toEqual([
+    'one',
+    'two',
+    'two',
+  ]);
 });
 it('plans from native keys rather than a remote receipt and performs no file or runtime preparation', async () => {
   io.stores.set(VIDEO_WORKSPACE_DRAFTS_STORE, new Set(['draft-review']));
@@ -213,6 +321,16 @@ it('refuses competing heads even for a native root instead of silently losing a 
   snapshot.roots.get('local')!.conflict = true;
   io.catalog.mockResolvedValue(snapshot);
   await expect(planRetainedLibrary()).rejects.toThrow('conflict');
+});
+it('refuses a stale or unverified persisted catalog even when its graph is empty', async () => {
+  for (const patch of [
+    { incomplete: true },
+    { snapshotDigest: null },
+    { snapshotDigest: undefined },
+  ]) {
+    io.catalog.mockResolvedValueOnce({ ...catalog(), roots: new Map(), ...patch });
+    await expect(planRetainedLibrary()).rejects.toThrow('catalog-incomplete');
+  }
 });
 it('prepares a pinned missing root and skips the completed import on retry', async () => {
   const plan = (await planRetainedLibrary())!;
@@ -320,13 +438,14 @@ it.each([
   [VIDEO_WORKSPACES_STORE, 'archived-review'],
   [VIDEO_WORKSPACE_DRAFTS_STORE, 'draft-review'],
   [SCENARIO_PROJECTS_STORE, 'scenario'],
+  [LIBRARY_FOLDERS_STORE, 'empty-folder'],
 ])(
   'detects retained native presence from counts in %s without enumerating keys or values',
   async (store, id) => {
     io.stores.clear();
     io.stores.set(store, new Set([id]));
     expect(await readRetainedNativePresence()).toBe(true);
-    expect(io.count).toHaveBeenCalledTimes(6);
+    expect(io.count).toHaveBeenCalledTimes(7);
     expect(io.transaction).toHaveBeenCalledExactlyOnceWith(
       [
         IMAGE_WORKSPACES_STORE,
@@ -335,6 +454,7 @@ it.each([
         VIDEO_WORKSPACES_STORE,
         VIDEO_WORKSPACE_DRAFTS_STORE,
         SCENARIO_PROJECTS_STORE,
+        LIBRARY_FOLDERS_STORE,
       ],
       'readonly'
     );
@@ -347,7 +467,7 @@ it.each([
 it('reports empty only when every retained root store count is valid and zero', async () => {
   io.stores.clear();
   expect(await readRetainedNativePresence()).toBe(false);
-  expect(io.count).toHaveBeenCalledTimes(6);
+  expect(io.count).toHaveBeenCalledTimes(7);
   expect(io.get).not.toHaveBeenCalled();
   expect(io.keys).not.toHaveBeenCalled();
 });
@@ -368,8 +488,34 @@ it('rejects count and readonly transaction failures instead of reporting an empt
   await expect(readRetainedNativePresence()).rejects.toThrow('Read transaction aborted');
 });
 
+// Paths stay with the archive writer. The executor verifies whether the folder inventory is current.
+function materialOptions(input: Partial<MediaHubBackupExportOptions> = {}) {
+  const {
+    scope,
+    selected,
+    includeDrafts,
+    includeTelemetry,
+    includeSourceMetadata,
+    includeWebSnapshots,
+  } = createMediaHubBackupExportOptions(input);
+  return {
+    ...(input.includeFolders !== false &&
+    (scope === 'all' || input.folderItems?.length || input.folderIds?.length)
+      ? { requireFolders: true as const }
+      : {}),
+    scope,
+    includeDrafts,
+    includeTelemetry,
+    includeSourceMetadata,
+    includeWebSnapshots,
+    ...(scope === 'selected' && selected ? { selected } : {}),
+  };
+}
 const selectedOptions = createMediaHubBackupExportOptions({
   scope: 'selected',
+  folderItems: [{ kind: 'video-project', id: 'remote' }],
+  folderIds: ['local-folder'],
+  folderRevision: 'local-revision',
   selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: ['remote', 'remote'] },
 });
 function libraryReady(options: MediaHubBackupExportOptions) {
@@ -384,7 +530,7 @@ it(
   'starts one options-aware backup action with deduplicated selection and verifies ' +
     'its own exact ready completion',
   async () => {
-    const normalized = createMediaHubBackupExportOptions(selectedOptions);
+    const normalized = materialOptions(selectedOptions);
     io.wait.mockResolvedValue(libraryReady(normalized));
     await expect(prepareLibraryBackup(selectedOptions)).resolves.toBe(true);
     expect(io.library).toHaveBeenCalledExactlyOnceWith({
@@ -399,12 +545,29 @@ it(
 
 it('omits stale selected fields for an all-Library action instead of changing its scope', async () => {
   const options = createMediaHubBackupExportOptions({ ...selectedOptions, scope: 'all' });
-  const { selected: _selected, ...normalized } = options;
+  const normalized = materialOptions(options);
   io.wait.mockResolvedValue(libraryReady(normalized));
   await expect(prepareLibraryBackup(options)).resolves.toBe(true);
   expect(io.library).toHaveBeenCalledExactlyOnceWith({
     expected: connection.identity,
     options: normalized,
+  });
+});
+
+it('requires a folder receipt for full backups and keeps support copies independent', async () => {
+  const full = createMediaHubBackupExportOptions();
+  const support = createMediaHubBackupExportOptions({ includeFolders: false });
+  const withoutFolders = materialOptions(support);
+  io.wait.mockResolvedValue(libraryReady(withoutFolders));
+  await expect(prepareLibraryBackup(full)).rejects.toThrow('incomplete');
+  expect(io.library).toHaveBeenCalledWith({
+    expected: connection.identity,
+    options: { ...withoutFolders, requireFolders: true },
+  });
+  await expect(prepareLibraryBackup(support)).resolves.toBe(true);
+  expect(io.library).toHaveBeenLastCalledWith({
+    expected: connection.identity,
+    options: withoutFolders,
   });
 });
 
@@ -429,7 +592,7 @@ it.each(['paused', 'checking', 'retiring', 'updating-auth', 'error'])(
 it.each(['request', 'job-kind', 'state', 'expected', 'options'])(
   'rejects mismatched Library completion %s',
   async (field) => {
-    const normalized = createMediaHubBackupExportOptions(selectedOptions);
+    const normalized = materialOptions(selectedOptions);
     const result = libraryReady(normalized);
     if (field === 'request') result.job.requestId = 'other';
     if (field === 'job-kind') result.job.kind = 'backup-prepare';
@@ -451,7 +614,7 @@ it('refuses stale expected identities before dispatch and a replacement connecti
       ...connection,
       identity: { ...connection.identity, revision: 2 },
     });
-    return libraryReady(createMediaHubBackupExportOptions(selectedOptions));
+    return libraryReady(materialOptions(selectedOptions));
   });
   await expect(prepareLibraryBackup(selectedOptions)).rejects.toThrow('connection changed');
 });
@@ -478,7 +641,7 @@ it('cancels only its own Library job and drains executor settlement before rejec
   controller.abort();
   expect(io.cancel).toHaveBeenCalledExactlyOnceWith('library-job');
   expect(settled).toBe(false);
-  finish(libraryReady(createMediaHubBackupExportOptions(selectedOptions)));
+  finish(libraryReady(materialOptions(selectedOptions)));
   await rejected;
 });
 
@@ -565,7 +728,7 @@ function runtimeArgs(snapshot = runtimeCatalog([{ id: 'remote' }])) {
     binding: { ...connection.binding, provider: 'webdav' as const },
     authorization: connection.identity,
     expected: connection.identity,
-    options: createMediaHubBackupExportOptions(),
+    options: materialOptions(),
     signal: new AbortController().signal,
     downloadAllowance: createSyncDownloadAllowance({ maxBytes: 10, maxObjects: 10 }),
     remote: { read: vi.fn(), write: vi.fn(), list: vi.fn(), stat: vi.fn() },
@@ -597,7 +760,78 @@ function installReceived(root: SyncNativeEditingRoot, operationId = root.rootId)
     generation: 1,
     basis: [operationId],
   });
+  acceptReceipt(rootKey, operationId, 1);
 }
+
+it('requires exact materialization for planning, replica retry and backup', async () => {
+  const snapshot = runtimeCatalog([{ id: 'remote' }]);
+  io.catalog.mockResolvedValue({ ...snapshot, snapshotDigest: 'a'.repeat(64) });
+  const plan = (await planRetainedLibrary())!;
+  const selection = plan.missing[0]!;
+  const rootKey = captureRootKey('space', selection.rootKind, selection.rootId);
+  const key = JSON.stringify(['root-state', rootKey]);
+  const operation = snapshot.operations.get('remote')!;
+  const original = operation.operationText;
+  for (const change of ['digest', 'generation', 'basis', 'receipt']) {
+    installReceived(selection);
+    operation.operationText = original;
+    const state = io.captures.get(key);
+    if (!state || typeof state !== 'object') throw new Error('Missing native state.');
+    if (change === 'digest')
+      operation.operationText = JSON.stringify({ id: 'remote', edited: true });
+    if (change === 'generation') io.captures.set(key, { ...state, generation: 2 });
+    if (change === 'basis') io.captures.set(key, { ...state, basis: ['remote', 'second'] });
+    if (change === 'receipt')
+      io.captures.delete(JSON.stringify(['applied-operation', 'space', 'remote']));
+    await expect(planRetainedLibrary()).rejects.toThrow('revision-changed');
+    await expect(prepareLibraryBackupInRuntime(runtimeArgs(snapshot))).rejects.toThrow(
+      'revision-changed'
+    );
+    const retry = {
+      ...plan,
+      missing: [{ ...selection, sourceDigest: hashSyncText(operation.operationText) }],
+    };
+    await expect(prepareRetainedLibrary(retry)).rejects.toThrow('revision-changed');
+  }
+  expect(io.receive).not.toHaveBeenCalled();
+  expect(io.prepare).not.toHaveBeenCalled();
+  expect(io.inventory).not.toHaveBeenCalled();
+  installReceived(selection);
+  await expect(planRetainedLibrary()).resolves.toMatchObject({ missing: [] });
+  await prepareLibraryBackupInRuntime(runtimeArgs(snapshot));
+  expect(io.inventory).toHaveBeenCalledOnce();
+});
+
+it('refuses a completion that names the selected bytes without a matching native receipt', async () => {
+  const plan = (await planRetainedLibrary())!;
+  const selection = plan.missing[0]!;
+  io.wait.mockImplementationOnce(async () => {
+    io.stores.get(VIDEO_PROJECTS_STORE)!.add('remote');
+    return { job: { state: 'ready' }, completion: { kind: 'replica', selection } };
+  });
+  await expect(prepareRetainedLibrary(plan)).rejects.toThrow('revision-changed');
+  expect(io.stores.get(VIDEO_PROJECTS_STORE)).toContain('remote');
+});
+
+it('reuses a verified dependency received with its project without a second import', async () => {
+  const snapshot = runtimeCatalog([{ id: 'parent' }, { id: 'source', kind: 'media' }]);
+  snapshot.operations
+    .get('parent')!
+    .operation.dependencies.push({ mediaId: 'source', basis: ['source'] });
+  io.catalog.mockResolvedValue({ ...snapshot, snapshotDigest: 'a'.repeat(64) });
+  const plan = (await planRetainedLibrary())!;
+  expect(plan.missing.map((entry) => entry.rootId)).toEqual(['parent', 'source']);
+  io.wait.mockImplementationOnce(async () => {
+    installReceived(plan.missing[1]!);
+    installReceived(plan.missing[0]!);
+    return { job: { state: 'ready' }, completion: { kind: 'replica', selection: plan.missing[0] } };
+  });
+  await prepareRetainedLibrary(plan);
+  expect(io.prepare).toHaveBeenCalledExactlyOnceWith(plan.missing[0], true);
+  await expect(planRetainedLibrary()).resolves.toMatchObject({ missing: [] });
+  await prepareLibraryBackupInRuntime(runtimeArgs(snapshot));
+  expect(io.receive).not.toHaveBeenCalled();
+});
 
 it(
   'prepares only eligible checked heads and passes one allowance into receive plus ' +
@@ -612,7 +846,7 @@ it(
     ]);
     const args = {
       ...runtimeArgs(snapshot),
-      options: createMediaHubBackupExportOptions({
+      options: materialOptions({
         scope: 'selected',
         includeWebSnapshots: false,
         selected: {
@@ -738,12 +972,66 @@ it(
   }
 );
 
+it('blocks a delete/edit conflict only inside the requested backup scope', async () => {
+  const snapshot = runtimeCatalog([{ id: 'remote' }, { id: 'local' }]);
+  const root = snapshot.roots.get(syncCatalogRootKey('video-project', 'remote'))!;
+  const edit = snapshot.operations.get('remote')!;
+  snapshot.operations.set('delete', {
+    ...edit,
+    operation: { ...edit.operation, operationId: 'delete', kind: 'delete', envelope: null },
+    operationText: 'delete',
+  });
+  root.conflict = true;
+  root.deleted = true;
+  const selected = materialOptions(selectedOptions);
+  const other = materialOptions({
+    scope: 'selected',
+    selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: ['local'] },
+  });
+  io.catalog.mockResolvedValue({ ...snapshot, snapshotDigest: 'a'.repeat(64) });
+  for (const heads of [
+    ['delete', 'remote'],
+    ['remote', 'delete'],
+  ]) {
+    root.heads = heads;
+    await expect(planRetainedLibrary()).rejects.toThrow('conflict');
+    for (const options of [materialOptions(), selected]) {
+      await expect(planRetainedLibrary(options)).rejects.toThrow('conflict');
+      await expect(
+        prepareLibraryBackupInRuntime({ ...runtimeArgs(snapshot), options })
+      ).rejects.toThrow('conflict');
+    }
+  }
+  expect(io.receive).not.toHaveBeenCalled();
+  expect(io.inventory).not.toHaveBeenCalled();
+  await expect(planRetainedLibrary(other)).resolves.toMatchObject({ missing: [] });
+  await prepareLibraryBackupInRuntime({ ...runtimeArgs(snapshot), options: other });
+  root.heads = ['delete'];
+  root.conflict = false;
+  await expect(planRetainedLibrary()).resolves.toMatchObject({ missing: [] });
+  await prepareLibraryBackupInRuntime(runtimeArgs(snapshot));
+  expect(io.receive).not.toHaveBeenCalled();
+  expect(io.inventory).toHaveBeenCalledTimes(2);
+});
+
+it('requires explicit restoration before treating an edit after a tombstone as resolved', async () => {
+  const snapshot = runtimeCatalog([{ id: 'remote' }]);
+  snapshot.roots.get(syncCatalogRootKey('video-project', 'remote'))!.deleted = true;
+  io.catalog.mockResolvedValue({ ...snapshot, snapshotDigest: 'a'.repeat(64) });
+  await expect(planRetainedLibrary()).rejects.toThrow('catalog-incomplete');
+  await expect(planRetainedLibrary(selectedOptions)).rejects.toThrow('catalog-incomplete');
+  await expect(prepareLibraryBackupInRuntime(runtimeArgs(snapshot))).rejects.toThrow(
+    'catalog-incomplete'
+  );
+  expect(io.inventory).not.toHaveBeenCalled();
+});
+
 it('fails closed on unknown catalog evidence but ignores a proven unselected conflict', async () => {
   const snapshot = runtimeCatalog([{ id: 'remote' }, { id: 'other' }]);
   snapshot.roots.get(syncCatalogRootKey('video-project', 'other'))!.conflict = true;
   const args = {
     ...runtimeArgs(snapshot),
-    options: createMediaHubBackupExportOptions(selectedOptions),
+    options: materialOptions(selectedOptions),
   };
   io.receive.mockImplementation(async (request) => {
     installReceived(request.selection);
@@ -798,8 +1086,13 @@ it(
       installReceived(request.selection);
     });
     const operation = prepareLibraryBackupInRuntime(args);
+    await Promise.race([
+      waiting,
+      operation.then(() => {
+        throw new Error('Backup completed before receive.');
+      }),
+    ]);
     const rejected = expect(operation).rejects.toMatchObject({ name: 'AbortError' });
-    await waiting;
     abort.abort();
     expect(io.reading).toBe(true);
     expect(io.inventory).not.toHaveBeenCalled();
@@ -811,7 +1104,7 @@ it(
 );
 
 it('canonicalizes reversed nested completion keys without accepting a different Library selection', async () => {
-  const normalized = createMediaHubBackupExportOptions(selectedOptions);
+  const normalized = materialOptions(selectedOptions);
   io.wait.mockResolvedValue({
     kind: 'operation',
     job: { requestId: 'library-job', kind: 'library-backup-prepare', state: 'ready' },
@@ -823,6 +1116,7 @@ it('canonicalizes reversed nested completion keys without accepting a different 
       },
       options: {
         selected: { videoProjectIds: ['remote'], scenarioProjectIds: [], mediaAssetIds: [] },
+        requireFolders: true,
         scope: 'selected',
         includeWebSnapshots: normalized.includeWebSnapshots,
         includeTelemetry: normalized.includeTelemetry,
@@ -840,7 +1134,7 @@ it(
   async () => {
     const snapshot = runtimeCatalog([{ id: 'local' }, { id: 'other' }]);
     snapshot.roots.get(syncCatalogRootKey('video-project', 'other'))!.conflict = true;
-    io.catalog.mockResolvedValue(snapshot);
+    io.catalog.mockResolvedValue({ ...snapshot, snapshotDigest: 'a'.repeat(64) });
     const options = createMediaHubBackupExportOptions({
       scope: 'selected',
       selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: ['local'] },

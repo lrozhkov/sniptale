@@ -85,6 +85,7 @@ function verifiesCompactInspectorControlsPreviews() {
     'shared.ui.compact-inspector-controls.toggle-row',
     'shared.ui.compact-inspector-controls.toggle-grid',
     'shared.ui.compact-inspector-controls.preset-list',
+    'shared.ui.compact-inspector-controls.curve',
     'shared.ui.compact-inspector-controls.reference-panel',
   ]);
 }

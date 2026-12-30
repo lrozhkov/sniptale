@@ -32,11 +32,11 @@ export function AnchorRecoveryNotice(props: {
       {...{ [FLOATING_INTERACTION_CAPTURE_TRANSIENT_ATTRIBUTE]: 'true' }}
       style={{
         alignItems: 'center',
-        background: 'var(--sniptale-surface-elevated, #fff)',
-        border: '1px solid var(--sniptale-border-subtle, #d8dee8)',
+        background: 'var(--sniptale-color-surface-panel, #fff)',
+        border: '1px solid var(--sniptale-color-border-subtle, #d8dee8)',
         borderRadius: 12,
-        boxShadow: '0 12px 32px rgb(15 23 42 / 18%)',
-        color: 'var(--sniptale-text-primary, #172033)',
+        boxShadow: 'var(--sniptale-shadow-floating-strong, 0 12px 32px rgb(15 23 42 / 18%))',
+        color: 'var(--sniptale-color-text-primary, #172033)',
         display: 'flex',
         flexWrap: 'wrap',
         fontFamily: 'var(--sniptale-font-family, system-ui, sans-serif)',

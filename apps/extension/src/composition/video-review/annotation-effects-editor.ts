@@ -1,12 +1,19 @@
+import { createGraphicMovement } from './graphic-movement';
+import { isPrivacyTool, type GraphicTool } from './graphic-kind';
+import { visibleContentBounds } from './graphic-frame';
+import type { GraphicLayoutSelection } from './graphic-selection';
+import { activeLayerStyle } from '../../features/video/review/annotation-effects/layer-style';
 import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
 import { projectReviewAnnotationEffect } from '../../features/video/review/annotation-effects/timing';
 import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
 import { durationOf } from '../../features/video/review/document';
 import { useReviewRemoval } from './review-removal';
-import type { SpeedInterval } from '../../ui/key-speed';
+import { useReviewToast } from './feedback';
+import { translate } from '../../platform/i18n';
 import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
 import { createLiveTool, startLiveArea, type LiveLayout } from './live-region-edit';
 import {
+  createReviewPrivacy,
   createReviewRectangle,
   movedRectangle,
   moveReviewGroup,
@@ -16,7 +23,7 @@ import {
   switchReviewShape,
 } from '../../features/video/review/annotation-effects/shape';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewTimeMap, type ReviewTimeSegment } from '../../features/video/review/timeline';
 import { transformReviewAnnotationAnchors } from '../../features/video/review/annotation-effects/layout';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EffectBundleCatalogEntry } from '../../features/video/project/effect-bundle/catalog';
@@ -54,8 +61,18 @@ import type { ReviewAnnotationGeometry } from './annotation-effects-geometry';
 import type { ReviewCommandContext, ReviewCommandPort } from './command-context';
 import type { ReviewContentCapture, ReviewContentHistoryTransition } from './use-advanced-content';
 
+export interface ReviewAnnotationControls {
+  editor: ReturnType<typeof useReviewAnnotationEffects>;
+  selectedId: string | null;
+  segments: readonly ReviewTimeSegment[];
+  time: number;
+  busy: boolean;
+  beforeAction?: ReviewBeforeAction | undefined;
+}
+
 /** A transient move updates only stage consumers; the session still owns commit and Undo. */
 export interface ReviewAnnotationMovement {
+  graphics?: ReturnType<typeof createGraphicMovement>;
   subscribe(listener: (instance: ReviewAnnotationEffect | null) => boolean | void): () => void;
 }
 
@@ -74,18 +91,23 @@ type GesturePatch = Patch &
 type Gesture = {
   session: Session;
   kind: 'field' | 'placement';
+  cancelCapture?: (() => void) | undefined;
   before: Clip;
   after: Clip;
 };
-type Failure =
-  | 'groupOverlap'
-  | 'groupRange'
-  | 'acquisition'
-  | 'unsupported'
-  | 'save'
-  | 'edit'
-  | 'stale'
-  | 'invalid';
+const refusals = {
+  groupOverlap: 'gallery.videoReview.shapeGroupOverlap',
+  groupRange: 'gallery.videoReview.shapeGroupRange',
+  unsupported: 'gallery.videoReview.annotationEffectsUnsupported',
+  stale: 'gallery.videoReview.annotationStale',
+  invalid: 'gallery.videoReview.annotationInvalid',
+} as const;
+type Failure = keyof typeof refusals | 'acquisition' | 'save' | 'edit';
+
+function releaseOnRefusal(gesture: Gesture) {
+  return 'kind' in gesture.before || (gesture.kind === 'placement' && 'text' in gesture.before);
+}
+
 type Choice = {
   catalog: EffectBundleCatalogEntry;
   documentId: string;
@@ -174,6 +196,7 @@ function sameInstance(first: ReviewAnnotationEffect, second: ReviewAnnotationEff
     first.graphicTrack === second.graphicTrack &&
     first.binding === second.binding &&
     first.snapshotId === second.snapshotId &&
+    JSON.stringify(first.layerStyle) === JSON.stringify(second.layerStyle) &&
     first.enabled === second.enabled &&
     (first.timeDomain === 'result') === (second.timeDomain === 'result') &&
     first.start === second.start &&
@@ -217,6 +240,11 @@ function sameLane(
   if (first === second) return true;
   if (!first || !second) return false;
   if (JSON.stringify(first.canvasGraphics) !== JSON.stringify(second.canvasGraphics)) return false;
+  if (
+    first.graphicGroups !== second.graphicGroups &&
+    JSON.stringify(first.graphicGroups) !== JSON.stringify(second.graphicGroups)
+  )
+    return false;
   if (first.enabled !== second.enabled) return false;
   if (first.instances.length !== second.instances.length) return false;
   for (let index = 0; index < first.instances.length; index++) {
@@ -246,6 +274,7 @@ function singleChangedInstance(
   if (
     !previous ||
     typeof next.enabled !== 'boolean' ||
+    previous.graphicGroups !== next.graphicGroups ||
     previous.shapeClips !== next.shapeClips ||
     previous.textClips !== next.textClips ||
     previous.instances.length !== next.instances.length
@@ -256,13 +285,28 @@ function singleChangedInstance(
     const before = previous.instances[index]!;
     const after = next.instances[index]!;
     if (before === after) continue;
-    if (changed !== null || before.id !== after.id || before.order !== after.order) return null;
+    if (
+      changed !== null ||
+      before.id !== after.id ||
+      before.order !== after.order ||
+      before.attachment !== after.attachment ||
+      before.graphicTrack !== after.graphicTrack
+    )
+      return null;
     changed = after;
   }
   return changed;
 }
 
-function replaceClip(lane: ReviewAnnotationEffects, clip: Clip): ReviewAnnotationEffects {
+function canonicalClip<T extends Clip>(item: T): T {
+  if (!item.layerStyle || activeLayerStyle(item.layerStyle)) return item;
+  const next = { ...item };
+  delete next.layerStyle;
+  return next;
+}
+
+function replaceClip(lane: ReviewAnnotationEffects, value: Clip): ReviewAnnotationEffects {
+  const clip = canonicalClip(value);
   if ('kind' in clip)
     return {
       ...lane,
@@ -287,7 +331,6 @@ function isTimingOnlyPatch(patch: GesturePatch) {
 }
 
 type CurveSelection = {
-  speed?: SpeedInterval | undefined;
   id: string;
   selectedId?: string | undefined;
   name: string;
@@ -390,7 +433,9 @@ export function useReviewAnnotationEffects(
   const movementListeners = useRef(
     new Set<(instance: ReviewAnnotationEffect | null) => boolean | void>()
   );
+  const [graphics] = useState(createGraphicMovement);
   const movement = useRef<ReviewAnnotationMovement>({
+    graphics,
     subscribe(listener) {
       movementListeners.current.add(listener);
       return () => {
@@ -442,10 +487,28 @@ export function useReviewAnnotationEffects(
   const { geometry, setGeometry } = geometryOwner;
   const [solo] = useState(createGraphicSelection<{ id: string }>);
   const [liveTool] = useState(createLiveTool);
+  const [layout] = useState(createGraphicSelection<GraphicLayoutSelection>);
+  const [batch, previewBatch] = useState<{
+    before: ReviewAnnotationEffects;
+    after: ReviewAnnotationEffects;
+    session: Session;
+  } | null>(null);
   const [curveSelection] = useState(createGraphicSelection<CurveSelection>);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const toast = useReviewToast();
+  const refuse = (reason: keyof typeof refusals) => {
+    setFailure(reason);
+    // Retained drafts have a persistent recovery action. Other refusals can repeat unchanged.
+    if (
+      (reason === 'invalid' || reason === 'stale') &&
+      draft.current &&
+      !releaseOnRefusal(draft.current)
+    )
+      return;
+    toast('warning', translate(refusals[reason]));
+  };
   useEffect(() => {
     mounted.current = true;
     notifyMovement(null);
@@ -595,22 +658,19 @@ export function useReviewAnnotationEffects(
         await (persistence === 'flush' ? owner.flush() : drainLocal(owner));
         if (!active(owner, controller)) return false;
         if (context && !owner.commands?.isCurrent(context, 'temporal')) {
-          setFailure('stale');
+          refuse('stale');
           return false;
         }
         const result = await action(owner, controller);
         return active(owner, controller) && result !== false;
       } catch (error) {
-        if (active(owner, controller))
-          setFailure(
-            (previous) =>
-              previous ??
-              (error instanceof Error && error.message === 'group-out-of-range'
-                ? 'groupRange'
-                : error instanceof Error && error.message === 'group-live-overlap'
-                  ? 'groupOverlap'
-                  : fallback)
-          );
+        if (active(owner, controller)) {
+          if (error instanceof Error && error.message === 'group-out-of-range')
+            refuse('groupRange');
+          else if (error instanceof Error && error.message === 'group-live-overlap')
+            refuse('groupOverlap');
+          else setFailure((previous) => previous ?? fallback);
+        }
         return false;
       } finally {
         if (operation.current === controller) operation.current = null;
@@ -642,7 +702,7 @@ export function useReviewAnnotationEffects(
     execute(async (owner, controller) => {
       const lane = update(currentLane());
       if (lane && !valid(lane)) {
-        setFailure('invalid');
+        refuse('invalid');
         return false;
       }
       owner.setLane(() => lane, true);
@@ -707,7 +767,7 @@ export function useReviewAnnotationEffects(
         return true;
       }
       if (lane && !valid(lane, current)) {
-        setFailure('invalid');
+        refuse('invalid');
         return false;
       }
       owner.pause();
@@ -773,7 +833,7 @@ export function useReviewAnnotationEffects(
             error.code === 'unsupported-kind'
           ) {
             failedChoice.current = null;
-            setFailure('unsupported');
+            refuse('unsupported');
           } else setFailure('acquisition');
           throw error;
         }
@@ -838,7 +898,9 @@ export function useReviewAnnotationEffects(
       if (!patch) return lane;
       return {
         ...lane,
-        instances: lane.instances.map((item) => (item.id === id ? applyPatch(item, patch) : item)),
+        instances: lane.instances.map((item) =>
+          item.id === id ? canonicalClip(applyPatch(item, patch)) : item
+        ),
       };
     });
   };
@@ -853,7 +915,7 @@ export function useReviewAnnotationEffects(
     const replace = (lane: ReviewAnnotationEffects | undefined) => {
       const item = findClip(lane, value.before.id);
       if (!lane || !item || !sameClip(item, value.before)) {
-        setFailure('stale');
+        refuse('stale');
         return false as const;
       }
       if (!('kind' in item && 'kind' in value.after)) return replaceClip(lane, value.after);
@@ -872,7 +934,7 @@ export function useReviewAnnotationEffects(
       try {
         return moveReviewGroup(updated, item, after, segments);
       } catch (error) {
-        setFailure(
+        refuse(
           error instanceof Error && error.message === 'group-out-of-range'
             ? 'groupRange'
             : 'invalid'
@@ -883,7 +945,7 @@ export function useReviewAnnotationEffects(
     const finish = () => {
       if (draft.current === value) cancelGesture();
     };
-    if ('kind' in value.before) {
+    if (releaseOnRefusal(value)) {
       // A refused gesture has no remaining pointer owner to cancel its draft.
       try {
         return await stageField(replace, finish);
@@ -891,7 +953,7 @@ export function useReviewAnnotationEffects(
         finish();
       }
     }
-    if (value.kind === 'field' || 'text' in value.before) return stageField(replace, finish);
+    if (value.kind === 'field') return stageField(replace, finish);
     const committed = await mutate((lane) => {
       const next = replace(lane);
       if (next === false) throw new Error('Annotation draft changed.');
@@ -934,15 +996,44 @@ export function useReviewAnnotationEffects(
     text: string | null,
     context: ReviewCommandContext,
     live?: LiveLayout,
-    kind: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind = 'rectangle'
+    kind: GraphicTool = 'rectangle',
+    target?: { track: string; geometry: ReviewAnnotationGeometry } | null
   ) => {
-    if (draft.current || (canvasActive && canvas?.locked)) return Promise.resolve(false);
+    const privacy = isPrivacyTool(kind);
+    if (
+      draft.current ||
+      (canvasActive && canvas?.locked) ||
+      (privacy && (canvasActive || live || text !== null))
+    )
+      return Promise.resolve(false);
     return execute(
       async (owner, controller) => {
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
+        const createShape = () => {
+          if (!privacy) {
+            return switchReviewShape(
+              createReviewRectangle(range.start, range.end, order, !!live),
+              kind
+            );
+          }
+          const plane = target === undefined ? geometry.read() : target?.geometry;
+          const bounds = plane && visibleContentBounds(plane);
+          if (!bounds) return null;
+          const shape = createReviewPrivacy(range.start, range.end, order, kind);
+          const width = shape.width * bounds.width;
+          const height = shape.height * bounds.height;
+          return {
+            ...shape,
+            ...(target ? { graphicTrack: target.track } : {}),
+            width,
+            height,
+            x: bounds.x + (bounds.width - width) / 2,
+            y: bounds.y + (bounds.height - height) / 2,
+          };
+        };
         const created =
           text === null
-            ? switchReviewShape(createReviewRectangle(range.start, range.end, order, !!live), kind)
+            ? createShape()
             : applyReviewTextTemplate(
                 createReviewAnnotationTextClip(
                   crypto.randomUUID(),
@@ -953,13 +1044,15 @@ export function useReviewAnnotationEffects(
                 ),
                 reviewBuiltinTextTemplates.clean
               );
-        const placed = live && 'kind' in created ? startLiveArea(created, live) : created;
+        const placed =
+          live && created && 'kind' in created ? startLiveArea(created, live) : created;
         const clip =
           canvasActive && placed
             ? { ...placed, graphicTrack: null, binding: 'timeline' as const }
             : placed;
         if (!clip) {
-          setFailure('invalid');
+          if (privacy) toast('warning', translate('gallery.videoReview.privacyNoVideo'));
+          else refuse('invalid');
           return false;
         }
         const id = clip.id;
@@ -968,7 +1061,7 @@ export function useReviewAnnotationEffects(
             ? { ...lane, shapeClips: [...(lane.shapeClips ?? []), clip] }
             : { ...lane, textClips: [...(lane.textClips ?? []), clip] };
         if (!valid(next)) {
-          setFailure('invalid');
+          refuse('invalid');
           return false;
         }
         owner.setLane(() => next, true);
@@ -976,7 +1069,9 @@ export function useReviewAnnotationEffects(
           await drainLocal(owner);
         } finally {
           if (active(owner, controller))
-            owner.select({ kind: 'annotation-effect', id }, context, { kind: 'preserve' });
+            owner.select({ kind: 'annotation-effect', id }, context, {
+              kind: privacy ? 'default' : 'preserve',
+            });
         }
       },
       'save',
@@ -1009,7 +1104,7 @@ export function useReviewAnnotationEffects(
         !sameClip(before, current) ||
         (context && !owner.commands?.isCurrent(context, 'temporal'))
       ) {
-        setFailure('stale');
+        refuse('stale');
         return false;
       }
       const segments = buildReviewTimeMap(
@@ -1023,7 +1118,7 @@ export function useReviewAnnotationEffects(
       const { lane } = result;
       const rightId = 'copyId' in result ? result.copyId : result.rightId;
       if (!valid(lane)) {
-        setFailure('invalid');
+        refuse('invalid');
         return false;
       }
       owner.setLane(() => lane, true);
@@ -1039,21 +1134,74 @@ export function useReviewAnnotationEffects(
   const activeBefore = activeGesture?.session === args.session ? activeGesture.before : undefined;
   const activeAfter = activeGesture?.session === args.session ? activeGesture.after : undefined;
   const previewLane = useMemo(() => {
-    if (!activeBefore || !activeAfter || !args.lane) return args.lane;
+    if (batch && batch.session === args.session && sameLane(batch.before, args.lane))
+      return batch.after;
+    if (!activeBefore || !activeAfter || activeBefore === activeAfter || !args.lane)
+      return args.lane;
     const previewCurrent = findClip(args.lane, activeBefore.id);
     if (!previewCurrent || !sameClip(previewCurrent, activeBefore)) return args.lane;
     return replaceClip(args.lane, activeAfter);
-  }, [args.lane, activeBefore, activeAfter]);
+  }, [args.lane, args.session, batch, activeBefore, activeAfter]);
   return {
     geometry,
     liveTool,
     solo,
     curveSelection,
+    layout,
+    selectGraphic: (id?: string) =>
+      args.select(id ? { kind: 'annotation-effect', id } : { kind: 'none' }, undefined, {
+        kind: 'preserve',
+      }),
+    previewBatch: (before?: ReviewAnnotationEffects, after?: ReviewAnnotationEffects) => {
+      // An Alt drag first publishes the copied bindings through React. Reuse that projection
+      // for subsequent samples while keeping the original document for admission and Undo.
+      const base =
+        batch && batch.before === before && batch.session === args.session ? batch.after : before;
+      if (before && base && after && before === args.lane && graphics.preview(base, after)) return;
+      graphics.clear();
+      previewBatch(before && after ? { before, after, session: args.session } : null);
+    },
+    applyBatch: (
+      before: ReviewAnnotationEffects,
+      after: ReviewAnnotationEffects,
+      done: () => void,
+      deleted?: readonly string[],
+      refused?: () => void
+    ) => {
+      const apply = (allowed: () => boolean) => {
+        // A copy changes the sequence bindings. Select it only after those bindings publish.
+        graphics.submitting(after);
+        const settle = (published: boolean) => {
+          graphics.clear(after);
+          if (!mounted.current || latest.current.session !== args.session) return;
+          previewBatch((previous) =>
+            previous === batch || previous?.after === after ? null : previous
+          );
+          if (!published) refused?.();
+          else if (latest.current.selectedGraphic === args.selectedGraphic) done();
+        };
+        void stageField((current) =>
+          !draft.current && allowed() && sameLane(current, before) ? after : false
+        ).then(settle, () => {
+          if (mounted.current && latest.current.session === args.session) setFailure('edit');
+          settle(false);
+        });
+      };
+      if (deleted)
+        requestRemoval(
+          deleted.map((id) => ({ kind: 'annotation-effect', id })),
+          apply
+        );
+      else apply(() => true);
+    },
     bodyMeasurements,
     refreshBodyGeometry: () => updateBodyGeometry((value) => value + 1),
     movement,
     previewMovement: (transform: ReviewAnnotationEffectTransform) =>
       previewPlacement({ transform }),
+    ...(activeBefore && args.lane && previewLane && previewLane !== args.lane && !batch
+      ? { graphicGesture: { before: args.lane, after: previewLane } }
+      : {}),
     gestureId: gesture?.session === args.session ? gesture.before.id : null,
     placementGestureActive: gesture?.session === args.session && gesture.kind === 'placement',
     setGeometry,
@@ -1089,7 +1237,7 @@ export function useReviewAnnotationEffects(
       if (draft.current) return;
       void stageField((lane) => {
         if (!lane?.shapeClips?.some((c) => c.id === id)) return lane;
-        const bounds = annotationOrderBounds(lane);
+        const bounds = annotationOrderBounds(lane, id);
         return moveAnnotationLayer(lane, id, front ? bounds.front : bounds.back);
       });
     },
@@ -1169,13 +1317,27 @@ export function useReviewAnnotationEffects(
     remove: (id: string) =>
       requestRemoval([{ kind: 'annotation-effect', id }], (valid) => {
         if (draft.current) cancelGesture();
-        void mutate((lane) => (lane && valid() ? removeReviewGraphics(lane, new Set([id])) : lane));
+        const current = args.commands?.capture();
+        const viewport = geometry.read()?.viewport;
+        const pose =
+          current && viewport && current.position.resultTime !== null
+            ? {
+                time: current.position.resultTime,
+                viewport,
+                segments: buildReviewTimeMap(current.scope.sourceDuration, current.document.edits),
+              }
+            : undefined;
+        void mutate((lane) =>
+          lane && valid() ? removeReviewGraphics(lane, new Set([id]), pose) : lane
+        );
       }),
     splitShape: (id: string, time: number) => editShapeAt(id, time, 'split'),
     copyGroup: (id: string, time: number, seek?: (at: number) => void) =>
       editShapeAt(id, time, 'group', seek),
     duplicate: (id: string) => {
       if (draft.current) return;
+      const selection = layout.read();
+      if (selection?.ids[0] === id) return selection.run('duplicate');
       void execute(async (owner, controller) => {
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
         const original = findClip(lane, id);
@@ -1195,7 +1357,7 @@ export function useReviewAnnotationEffects(
               ? { ...lane, textClips: [...(lane.textClips ?? []), copy] }
               : { ...lane, instances: [...lane.instances, copy] };
         if (!valid(next)) {
-          setFailure('invalid');
+          refuse('invalid');
           return;
         }
         owner.setLane(() => next, true);
@@ -1205,17 +1367,14 @@ export function useReviewAnnotationEffects(
       });
     },
     /** Call inside the existing note/gesture admission; only the final pointer transaction enters history. */
-    beginGesture: (id: string, kind: Gesture['kind'] = 'placement') => {
+    beginGesture: (id: string, kind: Gesture['kind'] = 'placement', cancelCapture?: () => void) => {
       if (!args.allowed() || draft.current || operation.current || completion.current) return false;
       const instance = findClip(args.readLane(), id);
       if (!instance || (instance.graphicTrack === null && canvas?.locked)) return false;
+      if (failure === 'invalid' || failure === 'stale') setFailure(null);
       args.pause();
-      const next = {
-        session: args.session,
-        kind,
-        before: structuredClone(instance),
-        after: structuredClone(instance),
-      };
+      const before = structuredClone(instance);
+      const next = { session: args.session, kind, before, after: before, cancelCapture };
       draft.current = next;
       setGesture(next);
       return true;
@@ -1242,6 +1401,8 @@ export function useReviewAnnotationEffects(
       draft.current !== null || completion.current !== null || hasFieldPublication(),
     flush: async () => {
       const owner = args.session;
+      // Navigation can publish fields, but only pointer release admits a held placement.
+      if (draft.current?.session === owner) draft.current.cancelCapture?.();
       if (completion.current && !(await completion.current))
         throw new Error('Annotation command failed.');
       if (!mounted.current || latest.current.session !== owner || !(await commitGesture()))

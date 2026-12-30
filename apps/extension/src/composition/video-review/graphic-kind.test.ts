@@ -18,4 +18,11 @@ it('names each screen graphic separately from the live recording region', async 
     arrow: 'Arrow',
   });
   expect(Object.values(labels)).not.toContain(translate('gallery.videoReview.liftRegion'));
+  expect(graphicName('blur')).toBe('Blur area');
+  expect(graphicName('cover')).toBe('Cover with color');
+  for (const mode of ['blur', 'cover'] as const) {
+    expect(graphicName({ kind: 'rectangle', privacy: { mode, blurRadius: 12 } })).toBe(
+      graphicName(mode)
+    );
+  }
 });

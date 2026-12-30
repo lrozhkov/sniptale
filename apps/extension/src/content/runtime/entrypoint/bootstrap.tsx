@@ -1,3 +1,4 @@
+import { bindEmbeddedHints } from '../../../ui/native-hints/embedded';
 import { createRoot } from 'react-dom/client';
 import { ColorCopyActivation } from '../../../ui/color-selector/inspector-color-value';
 import { isBridgedMouseEvent } from '../../platform/trusted-events/synthetic-mouse';
@@ -26,10 +27,13 @@ import { logTopLevelContentScriptLoad } from './diagnostics';
 import { initializeTopLevelContentRuntime } from '../bootstrap';
 import { installContentUiActivationBridge } from '../ui-activation-bridge';
 import { installContentToastHostAdapter } from '../../platform/dom-host/toast-host';
-import { CONTENT_RUNTIME_HOST_ID, CONTENT_RUNTIME_MARKER_ATTRIBUTE } from './markers';
+import {
+  CONTENT_RUNTIME_HOST_ID,
+  CONTENT_RUNTIME_MARKER_ATTRIBUTE,
+  hasRegisteredContentRuntimeCleanup,
+} from './markers';
 import {
   disposeExistingContentRuntime,
-  hasRegisteredContentRuntimeCleanup,
   registerContentRuntimeCleanup,
   runWhenContentBodyReady,
 } from './lifecycle';
@@ -117,7 +121,7 @@ export function initializeTopLevelContentEntry(): void {
 
   const host = createShadowHost(CONTENT_RUNTIME_HOST_ID);
   host.setAttribute(CONTENT_RUNTIME_MARKER_ATTRIBUTE, contentRuntimeMarkerVersion);
-  initializeAppTheme('system', host, { applyColorSchemeInline: false });
+  const disposeTheme = initializeAppTheme('system', host, { applyColorSchemeInline: false });
 
   const shadow = createShadowRootWithStyles(host, createContentEntrypointStyles());
   const { appContainer } = initializeContentUiRoots(shadow);
@@ -126,6 +130,7 @@ export function initializeTopLevelContentEntry(): void {
   void installContentInterfaceFonts(shadow).catch(() => undefined);
   const disposeContentUiScaleCompensation = installContentUiScaleCompensation(host);
 
+  const disposeHints = bindEmbeddedHints(shadow);
   const root = createRoot(appContainer);
   root.render(
     <ColorCopyActivation value={(event) => event.isTrusted || isBridgedMouseEvent(event)}>
@@ -140,6 +145,7 @@ export function initializeTopLevelContentEntry(): void {
       disposeContentRuntime();
     } finally {
       try {
+        disposeHints();
         disposeContentHostPlacement();
         disposeContentUiActivationBridge();
         disposeContentUiScaleCompensation();
@@ -147,6 +153,7 @@ export function initializeTopLevelContentEntry(): void {
         disposeToastHostAdapter();
         root.unmount();
       } finally {
+        disposeTheme();
         host.remove();
       }
     }

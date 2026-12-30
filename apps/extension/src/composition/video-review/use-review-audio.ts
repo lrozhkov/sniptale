@@ -1,4 +1,10 @@
+import { useReviewToast } from './feedback';
+import {
+  reviewOriginalAudioFeedbackMessage,
+  type OriginalAudioFeedback,
+} from './original-audio-feedback';
 import { useSequenceValue } from './use-sequence';
+import { withSpeechEnhancement } from '../../features/video/review/speech-enhancement';
 import type { SequenceAudioControls } from './use-sequence-audio';
 import { ReviewAudioContext, type ReviewAudioAsset } from './review-resources';
 import { heldVoiceoverDisplay } from '../../features/video/review/held-audio-edit';
@@ -107,6 +113,9 @@ export function useReviewAudio(args: ReviewAudioArgs) {
   });
   return {
     ...original,
+    speechTrack: args.sequenceAudio?.track,
+    setSpeechEnhancement: (value: QuickEditAudioState['speechEnhancement']) =>
+      args.setAudio((audio) => withSpeechEnhancement(audio, value), true),
     ...(args.sequenceAudio ? { sequenceAudio: args.sequenceAudio } : {}),
     assets,
     publishedAudio,
@@ -303,7 +312,12 @@ function createReviewAudioClipActions(
     },
     removeClip: (lane: ReviewAudioLane, id: string) => {
       args.setAudio((audio) => ({
-        ...audio,
+        ...(lane === 'voiceover' && audio.speechEnhancement
+          ? withSpeechEnhancement(
+              audio,
+              audio.speechEnhancement.filter((item) => item.kind !== 'voiceover' || item.id !== id)
+            )
+          : audio),
         [lane]: audio[lane].filter((clip) => clip.id !== id),
         ...(lane === 'voiceover' && audio.original.mutes
           ? {
@@ -429,9 +443,9 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
   const [originalTool, setOriginalTool] = useState(false);
   const [originalRangeSelected, setOriginalRangeSelected] = useState(false);
   const [defaultOriginalVolume, setDefaultOriginalVolume] = useState(0.5);
-  const [originalFeedback, setOriginalFeedback] = useState<
-    'too-short' | 'overlap' | 'cut' | 'limit' | null
-  >(null);
+  const toast = useReviewToast();
+  const reportRejection = (reason: OriginalAudioFeedback) =>
+    toast('warning', reviewOriginalAudioFeedbackMessage(reason));
   const originalRanges = args.audio.original.ranges ?? [];
   const includeTakes = args.voiceoverEnabled !== false;
   const originalViews = useMemo(
@@ -454,7 +468,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       segments: args.audioTimeline,
     });
     if (!next) {
-      setOriginalFeedback('limit');
+      reportRejection('limit');
       return false;
     }
     args.setAudio(
@@ -488,8 +502,6 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
     setDefaultOriginalVolume: (volume: number) => {
       if (Number.isFinite(volume) && volume >= 0 && volume <= 2) setDefaultOriginalVolume(volume);
     },
-    originalFeedback,
-    dismissOriginalFeedback: () => setOriginalFeedback(null),
     originalRangeSelected,
     setOriginalRangeSelected,
     originalTool,
@@ -509,7 +521,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
     addOriginal: (range: ReviewAnchor, context?: ReviewCommandContext): boolean => {
       const ranges = context?.advanced.audio.original.ranges ?? originalRanges;
       if (range.kind !== 'range' || range.end - range.start < 0.01) {
-        setOriginalFeedback('too-short');
+        reportRejection('too-short');
         return false;
       }
       if (
@@ -523,7 +535,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
             )
           : canAddOriginal(range))
       ) {
-        setOriginalFeedback(
+        reportRejection(
           ranges.length >= 512
             ? 'limit'
             : ranges.some((item) => item.start < range.end && item.end > range.start)
@@ -544,7 +556,6 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
         args.onOriginalSelection?.(id, context, { kind: 'preserve' });
       }
       setOriginalTool(false);
-      setOriginalFeedback(null);
       return true;
     },
     patchOriginal: (

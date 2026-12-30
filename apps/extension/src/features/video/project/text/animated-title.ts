@@ -14,6 +14,7 @@ const fields = new Set([
   'id',
   'parent',
   'clipToBox',
+  'motionRotation',
   'enabled',
   'fontSize',
   'color',

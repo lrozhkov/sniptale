@@ -12,7 +12,8 @@ import {
 import type { ReviewSelection } from '../../features/video/review/types';
 import { translate } from '../../platform/i18n';
 import './selection-actions.css';
-import { Copy, MonitorPlay, RotateCcw, Trash2 } from 'lucide-react';
+import { ProjectClipboard, ClipboardContext, type ClipboardOwner } from './project-clipboard';
+import { ClipboardCopy, ClipboardPaste, Copy, MonitorPlay, RotateCcw, Trash2 } from 'lucide-react';
 import { Icon } from '@iconify/react';
 import containerIcon from '@iconify-icons/tabler/container';
 import { ReviewButton } from './controls';
@@ -257,14 +258,12 @@ export function useReviewSelectionActions(
       return;
     }
     // Modified gestures are admitted after the lane owner updates track focus.
-    if (
-      !(
-        'ctrlKey' in event &&
-        (event.ctrlKey ||
-          ('metaKey' in event && event.metaKey) ||
-          ('shiftKey' in event && event.shiftKey))
-      )
-    ) {
+    if (!(
+      'ctrlKey' in event &&
+      (event.ctrlKey ||
+        ('metaKey' in event && event.metaKey) ||
+        ('shiftKey' in event && event.shiftKey))
+    )) {
       clear();
       previous.current = key;
     }
@@ -291,6 +290,13 @@ export function useReviewSelectionActions(
   return {
     capture,
     multiSelection,
+    selectPasted(items: readonly ReviewSelection[]) {
+      const next = items
+        .map(reviewTimelineSelectionKey)
+        .filter((key): key is string => key !== null);
+      previous.current = next[0] ?? null;
+      setKeys(next.length > 1 ? next : []);
+    },
     setHost,
     setSlot,
     target,
@@ -378,6 +384,7 @@ export function ReviewSelectionActionsToolbar({
 }) {
   const target = useContext(ReviewSelectionActionsContext);
   const host = useContext(ReviewSelectionActionsHostContext);
+  const clipboard = useContext(ClipboardContext);
   if (!host) return null;
   const contextual = !target && (videoLane || !!video);
   const interval = target ? host.selectInterval : video?.interval;
@@ -423,6 +430,26 @@ export function ReviewSelectionActionsToolbar({
           )}
         </span>
       )}
+      {clipboard?.canCopy && (
+        <ReviewButton
+          data-ui="gallery.videoReview.clipboardCopy"
+          label={translate('gallery.videoReview.clipboardCopy')}
+          aria-keyshortcuts={reviewPrimaryModifierAriaKey('C')}
+          onClick={() => clipboard.copy()}
+        >
+          <ClipboardCopy size={15} aria-hidden />
+        </ReviewButton>
+      )}
+      {clipboard?.canPaste && (
+        <ReviewButton
+          data-ui="gallery.videoReview.clipboardPaste"
+          label={translate('gallery.videoReview.clipboardPaste')}
+          aria-keyshortcuts={reviewPrimaryModifierAriaKey('V')}
+          onClick={() => clipboard.paste()}
+        >
+          <ClipboardPaste size={15} aria-hidden />
+        </ReviewButton>
+      )}
       {(['duplicate', 'reset', 'delete'] as const).map((action) =>
         contextual &&
         !(action === 'duplicate'
@@ -445,6 +472,7 @@ export function ReviewSelectionActionsToolbar({
 
 /** Keeps click anchoring and the modal command host in one transient interaction owner. */
 export function ReviewSelectionActionsSurface(props: {
+  clipboard?: ClipboardOwner | undefined;
   selection: ReviewSelection;
   visible: boolean;
   disabled: boolean;
@@ -515,138 +543,166 @@ export function ReviewSelectionActionsSurface(props: {
     markedFocus.current = next;
   }
   return (
-    <ReviewTimelineMultiSelectionContext value={actions.multiSelection}>
-      <ReviewSelectionActionsContext value={actions.target}>
-        <ReviewSelectionActionsHostContext value={hosts}>
-          <div
-            data-ui="gallery.videoReview.workspaceScroll"
-            className="h-full min-h-0 overflow-x-auto overflow-y-hidden"
-            onPointerDownCapture={(event) => {
-              pointerSelection.current = true;
-              syncPointerSelectionFocus(event.currentTarget);
-              const target = event.target instanceof Element ? event.target : null;
-              pointer.current =
-                event.button === 0 &&
-                target &&
-                !target.closest('[data-ui="gallery.videoReview.toolbar"]') &&
-                target.closest(
-                  '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
-                )
-                  ? {
-                      pointerId: event.pointerId,
-                      intent: createReviewTimelineDragIntent(
-                        event.clientX,
-                        target.closest(
-                          [
-                            '[data-edge]',
-                            '[data-zoom-edge]',
-                            '[data-audio-edge]',
-                            '[data-text-edge]',
-                            '[data-motion-edge]',
-                            '[data-press-edge]',
-                            '[data-annotation-effect-edge]',
-                            '[data-original-edge]',
-                          ].join(',')
-                        )
-                          ? 'resize'
-                          : target.closest(
-                                [
-                                  '[data-focus-key]',
-                                  '[data-motion-point]',
-                                  '[data-property-key]',
-                                  '[data-ui="gallery.videoReview.webcamPosition"]',
-                                ].join(',')
-                              )
-                            ? 'key'
-                            : 'move'
-                      ),
-                    }
-                  : null;
-            }}
-            onPointerMoveCapture={(event) => {
-              const current = pointer.current;
-              if (current && current.pointerId === event.pointerId && event.buttons)
-                advanceReviewTimelineDragIntent(current.intent, event.clientX);
-            }}
-            onPointerCancelCapture={(event) => {
-              if (pointer.current?.pointerId === event.pointerId) pointer.current = null;
-            }}
-            onFocusCapture={(event) => {
-              syncPointerSelectionFocus(event.currentTarget, event.target);
-            }}
-            onBlurCapture={(event) => {
-              syncPointerSelectionFocus(event.currentTarget, event.relatedTarget);
-            }}
-            onClickCapture={(event) => {
-              const moved = event.detail > 0 && pointer.current?.intent.active;
-              pointer.current = null;
-              if (moved) {
-                event.preventDefault();
-                event.stopPropagation();
-                return;
-              }
-              actions.capture(event);
-              if (
-                (event.ctrlKey || event.metaKey || event.shiftKey) &&
-                event.target instanceof Element &&
-                !event.target.closest('[data-focus-key],[data-motion-point]') &&
-                event.target.closest(
-                  '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
-                )
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-              }
-            }}
-            onKeyDownCapture={(event) => {
-              if (
-                ['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
-                  event.key
-                )
-              ) {
-                pointerSelection.current = false;
+    <ProjectClipboard
+      owner={props.clipboard}
+      selection={props.selection}
+      keys={actions.multiSelection.keys}
+      disabled={disabled}
+      clear={actions.multiSelection.clear}
+      selectPasted={actions.selectPasted}
+    >
+      <ReviewTimelineMultiSelectionContext value={actions.multiSelection}>
+        <ReviewSelectionActionsContext value={actions.target}>
+          <ReviewSelectionActionsHostContext value={hosts}>
+            <div
+              data-ui="gallery.videoReview.workspaceScroll"
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes('Files')) {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'none';
+                }
+              }}
+              onDrop={(event) => {
+                if (event.dataTransfer.types.includes('Files')) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
+              className="h-full min-h-0 overflow-x-auto overflow-y-hidden"
+              onPointerDownCapture={(event) => {
+                pointerSelection.current = true;
                 syncPointerSelectionFocus(event.currentTarget);
-              }
-              if (
-                actions.multiSelection.keys.length > 1 &&
-                isReviewDeleteShortcut(event.nativeEvent)
-              ) {
-                const target = reviewKeyboardTarget(event.nativeEvent);
-                if (target && !reviewOwnsKeys(target)) {
-                  const modified = event.ctrlKey || event.metaKey;
-                  const editor = target.closest('[data-ui="gallery.videoReview.dialog"]');
-                  const canDelete =
-                    !props.disabled &&
-                    !!actions.multiSelection.deleteAction.current &&
-                    (!modified || !hasOpenReviewDrawer(editor));
-                  if (canDelete || !modified) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (canDelete && !event.repeat) actions.multiSelection.deleteAction.current?.();
-                    return;
+                const target = event.target instanceof Element ? event.target : null;
+                pointer.current =
+                  event.button === 0 &&
+                  target &&
+                  !target.closest('[data-ui="gallery.videoReview.toolbar"]') &&
+                  target.closest(
+                    '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
+                  )
+                    ? {
+                        pointerId: event.pointerId,
+                        intent: createReviewTimelineDragIntent(
+                          event.clientX,
+                          target.closest(
+                            [
+                              '[data-edge]',
+                              '[data-zoom-edge]',
+                              '[data-audio-edge]',
+                              '[data-text-edge]',
+                              '[data-motion-edge]',
+                              '[data-press-edge]',
+                              '[data-annotation-effect-edge]',
+                              '[data-original-edge]',
+                            ].join(',')
+                          )
+                            ? 'resize'
+                            : target.closest(
+                                  [
+                                    '[data-focus-key]',
+                                    '[data-motion-point]',
+                                    '[data-property-key]',
+                                    '[data-ui="gallery.videoReview.webcamPosition"]',
+                                  ].join(',')
+                                )
+                              ? 'key'
+                              : 'move'
+                        ),
+                      }
+                    : null;
+              }}
+              onPointerMoveCapture={(event) => {
+                const current = pointer.current;
+                if (current && current.pointerId === event.pointerId && event.buttons)
+                  advanceReviewTimelineDragIntent(current.intent, event.clientX);
+              }}
+              onPointerCancelCapture={(event) => {
+                if (pointer.current?.pointerId === event.pointerId) pointer.current = null;
+              }}
+              onFocusCapture={(event) => {
+                syncPointerSelectionFocus(event.currentTarget, event.target);
+              }}
+              onBlurCapture={(event) => {
+                syncPointerSelectionFocus(event.currentTarget, event.relatedTarget);
+              }}
+              onClickCapture={(event) => {
+                const moved = event.detail > 0 && pointer.current?.intent.active;
+                pointer.current = null;
+                if (moved) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
+                actions.capture(event);
+                if (
+                  (event.ctrlKey || event.metaKey || event.shiftKey) &&
+                  event.target instanceof Element &&
+                  !event.target.closest('[data-focus-key],[data-motion-point]') &&
+                  event.target.closest(
+                    '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
+                  )
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
+              onKeyDownCapture={(event) => {
+                if (
+                  [
+                    'Tab',
+                    'ArrowLeft',
+                    'ArrowRight',
+                    'ArrowUp',
+                    'ArrowDown',
+                    'Home',
+                    'End',
+                  ].includes(event.key)
+                ) {
+                  pointerSelection.current = false;
+                  syncPointerSelectionFocus(event.currentTarget);
+                }
+                if (
+                  actions.multiSelection.keys.length > 1 &&
+                  isReviewDeleteShortcut(event.nativeEvent)
+                ) {
+                  const target = reviewKeyboardTarget(event.nativeEvent);
+                  if (target && !reviewOwnsKeys(target)) {
+                    const modified = event.ctrlKey || event.metaKey;
+                    const editor = target.closest('[data-ui="gallery.videoReview.dialog"]');
+                    const canDelete =
+                      !props.disabled &&
+                      !!actions.multiSelection.deleteAction.current &&
+                      (!modified || !hasOpenReviewDrawer(editor));
+                    if (canDelete || !modified) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (canDelete && !event.repeat)
+                        actions.multiSelection.deleteAction.current?.();
+                      return;
+                    }
                   }
                 }
-              }
-              if (
-                event.key === 'Escape' &&
-                !event.nativeEvent.isComposing &&
-                !event.altKey &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                actions.multiSelection.keys.length > 1
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-                actions.multiSelection.clear();
-                return;
-              }
-              if (event.key === 'Enter' || event.key === ' ') actions.capture(event);
-            }}
-          >
-            {props.children}
-          </div>
-        </ReviewSelectionActionsHostContext>
-      </ReviewSelectionActionsContext>
-    </ReviewTimelineMultiSelectionContext>
+                if (
+                  event.key === 'Escape' &&
+                  !event.nativeEvent.isComposing &&
+                  !event.altKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  actions.multiSelection.keys.length > 1
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  actions.multiSelection.clear();
+                  return;
+                }
+                if (event.key === 'Enter' || event.key === ' ') actions.capture(event);
+              }}
+            >
+              {props.children}
+            </div>
+          </ReviewSelectionActionsHostContext>
+        </ReviewSelectionActionsContext>
+      </ReviewTimelineMultiSelectionContext>
+    </ProjectClipboard>
   );
 }

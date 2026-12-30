@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLayerMaskFixture } from '../../../composition/persistence/document-assets/test-support';
 import { crc32, deflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveSelection, Canvas, Group, Rect, Shadow, type FabricObject } from 'fabric';
@@ -282,4 +283,41 @@ it('invalidates layer replacement if unselected context pixels changed while lea
   expect(isImageSnapshotCurrent(controller, snapshot)).toBe(true);
   b.set({ fill: '#0055ff' });
   expect(isImageSnapshotCurrent(controller, snapshot)).toBe(false);
+});
+
+it('keeps masked layers and their parent out of flat replacement and invalidates a changed mask', async () => {
+  const { controller, canvas, a, b } = setup();
+  a.sniptaleType = 'image';
+  a.sniptaleLayerMask = createLayerMaskFixture();
+  const selected = await captureImageEditorSnapshot(controller, { intention: 'layers' });
+  expect(selected.replacementAllowed).toBe(false);
+  expect(isImageSnapshotCurrent(controller, selected)).toBe(true);
+  a.sniptaleLayerMask.enabled = false;
+  expect(isImageSnapshotCurrent(controller, selected)).toBe(false);
+  const group = new Group([a, b]);
+  group.sniptaleRole = 'annotation';
+  group.sniptaleType = 'group';
+  group.sniptaleId = 'group';
+  canvas.getObjects().splice(1, 2, group);
+  vi.spyOn(canvas, 'getActiveObjects').mockReturnValue([group]);
+  expect(
+    (await captureImageEditorSnapshot(controller, { intention: 'layers' })).replacementAllowed
+  ).toBe(false);
+});
+
+it('refuses a mask transform handle and a failed visible capture without reading original pixels', async () => {
+  const { controller, canvas, a } = setup();
+  a.sniptaleType = 'compound-shape';
+  vi.spyOn(canvas, 'getActiveObjects').mockReturnValue([a]);
+  await expect(captureImageEditorSnapshot(controller, { intention: 'layers' })).rejects.toThrow(
+    'unsupported-selection'
+  );
+  capture.mockRejectedValueOnce(new Error('capture-unavailable'));
+  await expect(
+    captureImageEditorSnapshot(controller, {
+      intention: 'region',
+      region: { left: 0, top: 0, width: 20, height: 30 },
+    })
+  ).rejects.toThrow('capture-unavailable');
+  expect(capture).toHaveBeenCalledOnce();
 });

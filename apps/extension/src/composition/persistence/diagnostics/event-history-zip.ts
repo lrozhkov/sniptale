@@ -1,4 +1,5 @@
 import { sanitizeStructuredDiagnosticExportData } from '@sniptale/platform/observability/diagnostics/sanitizer';
+import { createZipEntry, type CheckedZipEntry } from '../../archive-transfer/entry';
 import { parseRuntimeLogEntry } from './model';
 import { parseMaintenanceLogEntry } from '../library-lifecycle/maintenance-log-model';
 
@@ -29,31 +30,26 @@ export async function compressEventSegment(text: string): Promise<Blob> {
 export async function readEventSegment(blob: Blob): Promise<string> {
   if (blob.size > EVENT_SEGMENT_BYTES + 4096) throw new Error('Invalid event archive size');
   const { BlobReader, ZipReader } = await import('@zip.js/zip.js');
-  const zip = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
+  const zip = new ZipReader(new BlobReader(blob), {
+    checkAmbiguity: true,
+    strictness: 'strict',
+    useWebWorkers: false,
+  });
   try {
-    const entries = await zip.getEntries();
-    const entry = entries[0];
-    if (
-      entries.length !== 1 ||
-      !entry ||
-      entry.directory ||
-      entry.filename !== 'events.jsonl' ||
-      entry.uncompressedSize > EVENT_SEGMENT_BYTES
-    )
-      throw new Error('Invalid event archive');
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let size = 0;
-    await entry.getData(
-      new WritableStream<Uint8Array>({
-        write(chunk) {
-          size += chunk.byteLength;
-          if (size > EVENT_SEGMENT_BYTES) throw new Error('Event inflation exceeds limit');
-          chunks.push(new Uint8Array(chunk));
-        },
-      }),
-      { checkSignature: true, useWebWorkers: false }
-    );
-    return sanitizeEventLines(await new Blob(chunks).text());
+    let segment: CheckedZipEntry | undefined;
+    for await (const entry of zip.getEntriesGenerator()) {
+      if (
+        segment ||
+        entry.directory ||
+        entry.filename !== 'events.jsonl' ||
+        entry.uncompressedSize > EVENT_SEGMENT_BYTES
+      ) {
+        throw new Error('Invalid event archive');
+      }
+      segment = createZipEntry(blob, entry);
+    }
+    if (!segment) throw new Error('Invalid event archive');
+    return sanitizeEventLines(await segment.text());
   } finally {
     await zip.close();
   }

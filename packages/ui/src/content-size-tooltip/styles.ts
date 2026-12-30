@@ -198,7 +198,7 @@ const CONTENT_SIZE_TOOLTIP_BUTTON_BASE_STYLE: StyleRecord = {
   border: '1px solid transparent',
   color: 'var(--sniptale-color-text-muted)',
   background: 'transparent',
-  cursor: 'pointer',
+  cursor: 'var(--sniptale-action-cursor, pointer)',
   lineHeight: 0,
   transition:
     'background 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease, transform 120ms ease',
@@ -256,7 +256,7 @@ const CONTENT_SIZE_TOOLTIP_ACTION_BUTTON_STYLE: StyleRecord = {
   fontWeight: 400,
   lineHeight: '18px',
   border: '1px solid transparent',
-  cursor: 'pointer',
+  cursor: 'var(--sniptale-action-cursor, pointer)',
   transition: 'background 120ms ease, color 120ms ease, border-color 120ms ease',
 };
 

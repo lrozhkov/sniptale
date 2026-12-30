@@ -252,6 +252,14 @@ export const WRAPPER_LIFECYCLE_STEPS = [
     ['qa:checkpoint'],
   ],
   [
+    'selected-browser-cases',
+    'Selected browser cases',
+    'selected-proof.mjs',
+    'conditional',
+    'tooling/test/e2e/selected-proof.mjs',
+    ['qa:checkpoint'],
+  ],
+  [
     'wrapper-help',
     'Wrapper help',
     'cli-contracts.mjs',

@@ -1,3 +1,4 @@
+import { beginImageMove } from '../../../../document/canvas-surface/layer-mask-transform';
 import { Point, type Canvas, type FabricObject } from 'fabric';
 
 import { syncSourceStateFromObject } from '../../../document/source';
@@ -27,7 +28,7 @@ export function nudgeEditorSelection(options: {
     return false;
   }
 
-  let nextSource = source;
+  const finishMove = beginImageMove(activeObjects);
   activeObjects.forEach((object) => {
     if (object.parent) {
       const position = object.getXY();
@@ -40,6 +41,13 @@ export function nudgeEditorSelection(options: {
     }
     ensureObjectReachable(object);
     object.setCoords();
+  });
+
+  // The pinned mask can reject the move for every member, including drawings and frames.
+  if (!finishMove()) return false;
+  activeObjects[0]?.parent?.triggerLayout();
+  let nextSource = source;
+  activeObjects.forEach((object) => {
     normalizeFrameAnnotationProxyGeometry(object);
     const drawing = readEditorDrawingObject(object);
     if (drawing) {
@@ -51,7 +59,6 @@ export function nudgeEditorSelection(options: {
     nextSource = syncSourceStateFromObject(nextSource, object);
   });
 
-  activeObjects[0]?.parent?.triggerLayout();
   setSource(nextSource);
   canvas.getActiveObject?.()?.setCoords?.();
   canvas.requestRenderAll();

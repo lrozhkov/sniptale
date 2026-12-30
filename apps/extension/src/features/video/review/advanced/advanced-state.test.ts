@@ -34,6 +34,64 @@ import { loadQuickEditAdvancedContentState, loadQuickEditAdvancedState } from '.
 import { buildReviewTimeMap } from '../timeline';
 import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION, type QuickEditAdvancedState } from './types';
 
+it('admits only bounded non-overlapping peak corrections from schema 67', () => {
+  const state = createQuickEditAdvancedState();
+  const dip = { start: 0, end: 2400, db: 9 };
+  const accepted = {
+    signal: 'a'.repeat(64),
+    count: 1,
+    dips: [dip, { ...dip, start: 3360, end: 3361 }],
+  };
+  const read = (peakReduction: unknown, schemaVersion = 67) =>
+    loadQuickEditAdvancedState({
+      ...state,
+      schemaVersion,
+      audio: { ...state.audio, peakReduction },
+    });
+  expect(read(accepted)?.audio.peakReduction).toEqual(accepted);
+  expect(read(accepted, 66)).toBeNull();
+  expect(read(undefined, 66)).toEqual(state);
+  for (const invalid of [
+    null,
+    [],
+    {},
+    { ...accepted, signal: 'invalid' },
+    { ...accepted, extra: true },
+    ...[0, 3, 1.5, '2'].map((count) => ({ ...accepted, count })),
+    ...[
+      [],
+      Array(513).fill(dip),
+      [null],
+      [dip, dip],
+      [{ ...dip, extra: true }],
+      ...[
+        { start: -1 },
+        { start: 0.5 },
+        { end: 0 },
+        { end: 2401 },
+        { end: 1.5 },
+        { db: 0 },
+        { db: NaN },
+        { db: 10 },
+        { start: 86400 * 48000, end: 86400 * 48000 + 1 },
+      ].map((fields) => [{ ...dip, ...fields }]),
+    ].map((dips) => ({ ...accepted, dips })),
+  ])
+    expect(read(invalid)).toBeNull();
+});
+
+it('retains the master profile only in an admitted audio schema, without writing defaults', () => {
+  const state = createQuickEditAdvancedState();
+  const audio = { ...state.audio, normalization: 'tutorial-v1' };
+  expect(loadQuickEditAdvancedState({ ...state, audio })?.audio).toEqual(audio);
+  for (const normalization of [null, true, 0, 'auto', { gain: 1.1 }])
+    expect(loadQuickEditAdvancedState({ ...state, audio: { ...audio, normalization } })).toBeNull();
+  for (const schemaVersion of [63, 64]) {
+    expect(loadQuickEditAdvancedState({ ...state, schemaVersion })?.audio).toEqual(state.audio);
+    expect(loadQuickEditAdvancedState({ ...state, schemaVersion, audio })).toBeNull();
+  }
+});
+
 const gradient: Gradient = {
   type: 'linear',
   angle: 135,

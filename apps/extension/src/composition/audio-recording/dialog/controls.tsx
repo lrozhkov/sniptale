@@ -142,7 +142,7 @@ export function AudioRecordingTransport(props: {
           )}
         </div>
         {props.error ? (
-          <p role="alert" className="text-sm text-[var(--sniptale-color-danger-text)]">
+          <p role="alert" className="text-sm text-[var(--sniptale-color-text-danger)]">
             {props.error}
           </p>
         ) : null}
@@ -169,7 +169,7 @@ function RecordedAudioSummary(props: {
         />
       </div>
       {props.error && (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-danger-text)]">
+        <p role="alert" className="text-sm text-[var(--sniptale-color-text-danger)]">
           {props.error}
         </p>
       )}

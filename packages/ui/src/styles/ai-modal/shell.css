@@ -103,7 +103,7 @@
   background: transparent;
   border: none;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   padding: 6px;
   display: flex;
   align-items: center;

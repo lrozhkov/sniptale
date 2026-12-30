@@ -9,11 +9,6 @@ vi.mock('@sniptale/platform/observability/logger', () => ({
   createLogger: () => ({ error: loggerErrorMock }),
 }));
 
-vi.mock('./composition', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./composition')>()),
-  eraseLocalExtensionDataFromBackground: eraseLocalExtensionDataFromBackgroundMock,
-}));
-
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { createBackgroundRuntimeState } from '../runtime-state';
 import { routeLocalDataErasureMessage } from './route';
@@ -38,7 +33,8 @@ it('ignores unrelated runtime messages', () => {
     routeLocalDataErasureMessage(
       { type: 'OTHER_MESSAGE' },
       sendResponse,
-      createBackgroundRuntimeState()
+      createBackgroundRuntimeState(),
+      eraseLocalExtensionDataFromBackgroundMock
     )
   ).toBe(false);
 
@@ -58,7 +54,14 @@ it('returns an error when background erasure fails', async () => {
     new Error('secret-bearing erase failure')
   );
 
-  expect(routeLocalDataErasureMessage(message, sendResponse, state)).toBe(true);
+  expect(
+    routeLocalDataErasureMessage(
+      message,
+      sendResponse,
+      state,
+      eraseLocalExtensionDataFromBackgroundMock
+    )
+  ).toBe(true);
 
   await vi.waitFor(() => expect(sendResponse).toHaveBeenCalled());
   expect(sendResponse).toHaveBeenCalledWith({
@@ -78,7 +81,14 @@ it('runs preauthorized local data erasure and returns the result', async () => {
     preservePreferences: false,
   };
 
-  expect(routeLocalDataErasureMessage(message, sendResponse, state)).toBe(true);
+  expect(
+    routeLocalDataErasureMessage(
+      message,
+      sendResponse,
+      state,
+      eraseLocalExtensionDataFromBackgroundMock
+    )
+  ).toBe(true);
 
   await vi.waitFor(() => expect(sendResponse).toHaveBeenCalled());
   expect(eraseLocalExtensionDataFromBackgroundMock).toHaveBeenCalledWith(message, state);
@@ -121,7 +131,14 @@ it('returns a partial failure when required erasure participants remain dirty', 
     syncStorageKeysRemoved: [],
   });
 
-  expect(routeLocalDataErasureMessage(message, sendResponse, state)).toBe(true);
+  expect(
+    routeLocalDataErasureMessage(
+      message,
+      sendResponse,
+      state,
+      eraseLocalExtensionDataFromBackgroundMock
+    )
+  ).toBe(true);
 
   await vi.waitFor(() => expect(sendResponse).toHaveBeenCalled());
   expect(sendResponse).toHaveBeenCalledWith({

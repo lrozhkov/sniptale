@@ -1,7 +1,6 @@
-import { browserTabs } from '@sniptale/platform/browser/tabs';
+import { openLibraryTab, type LaunchLibraryPage } from './library-page';
 import { getWebSnapshotScreenshotFile } from '../../../composition/persistence/web-snapshots';
 import { persistPendingEditorBootstrapPayload } from '../../../workflows/editor/bootstrap/index';
-import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import type { GalleryPreviewController } from './controller-types';
 import { isGalleryMediaItem } from '../items';
 import { createMissingBlobError, type GalleryBusyAction } from './shared';
@@ -18,7 +17,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 export async function openSnapshotScreenshotInEditor(
   controller: GalleryPreviewController,
-  withBusy: GalleryBusyAction
+  withBusy: GalleryBusyAction,
+  launch: LaunchLibraryPage = openLibraryTab
 ): Promise<void> {
   const previewItem = controller.state.preview.session.item;
   if (!previewItem || !isGalleryMediaItem(previewItem) || previewItem.kind !== 'web-archive') {
@@ -41,10 +41,6 @@ export async function openSnapshotScreenshotInEditor(
       url: previewItem.sourceUrl ?? '',
     });
 
-    await browserTabs.create({
-      url: buildEditorUrl({
-        bootstrapId,
-      }),
-    });
+    await launch({ kind: 'image', bootstrapId });
   });
 }

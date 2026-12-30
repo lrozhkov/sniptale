@@ -556,18 +556,23 @@ test('native locked popup unlocks the shared session and consumes one forced syn
     await browser.page.goto(
       `chrome-extension://${browser.extensionId}/${settingsPath}?section=access-data&view=secret-protection`
     );
-    await browser.page.getByRole('switch', { name: 'WebDAV credential', exact: true }).click();
+    await browser.page
+      .getByRole('button', {
+        name: 'Enable passphrase protection: WebDAV or S3 credentials',
+        exact: true,
+      })
+      .click();
     const enrollment = browser.page.getByRole('dialog');
     await expect(enrollment).toBeVisible();
     await enrollment.getByLabel('Passphrase', { exact: true }).fill(phrase);
     await enrollment.getByLabel('Confirm passphrase', { exact: true }).fill(phrase);
-    await enrollment.getByRole('button', { name: 'Save', exact: true }).click();
+    await enrollment.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(
-      browser.page.getByText('On, current session is unlocked.', { exact: true })
+      browser.page.getByText('Shared passphrase · Session Unlocked', { exact: true })
     ).toBeVisible();
     await browser.page.getByRole('button', { name: 'Lock', exact: true }).click();
     await expect(
-      browser.page.getByText('On, current session is locked.', { exact: true })
+      browser.page.getByText('Shared passphrase · Session Locked', { exact: true })
     ).toBeVisible();
     const before = await nativeState(browser.page, project.seed.projectId);
     const start = lab.proxy.counts.putBodies.length;

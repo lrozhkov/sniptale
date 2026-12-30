@@ -17,7 +17,7 @@ import { replaceDeferredOwnerGuardSteps } from '../../shared/owner-guard-step-he
 import { createSchedulerLaneTask } from '../../runtime/scheduler-lane-task.mjs';
 import { COMMON_SCHEDULER_RESULT_SHAPES } from '../../runtime/scheduler-result-shapes.mjs';
 import {
-  TYPECHECK_CHECKERS,
+  resolveFullTypecheckResources,
   TYPESCRIPT_TOOL_VERSION,
 } from '../../../analysis/source/typescript-cli.mjs';
 import { OXLINT_TOOL_VERSION } from '../../../guards/quality/verify-oxlint.mjs';
@@ -42,6 +42,7 @@ const FULL_RESULT_SHAPES = Object.freeze({
 
 export function runFullVerifyLaneWorker({
   context,
+  singleThreadedGo = false,
   lane,
   memoryMiB,
   oxlintThreadCount,
@@ -50,6 +51,7 @@ export function runFullVerifyLaneWorker({
   vitestMaxWorkers,
 }) {
   return runQaLaneWorker({
+    singleThreadedGo,
     label: `Full verification worker ${lane}`,
     memoryMiB,
     resultParser: (value) => parseLaneResult(value, { lane, shapes: FULL_RESULT_SHAPES }),
@@ -80,7 +82,11 @@ function createFullVerifyWorkerContext(context) {
 
 function createTasks({ context, includeTests, profile, workerRunner }) {
   const workerContext = createFullVerifyWorkerContext(context);
-  const typecheckCheckerCount = Math.min(TYPECHECK_CHECKERS.full, profile.cpuTokens);
+  const {
+    checkerCount: typecheckCheckerCount,
+    cpuTokens: typecheckCpuTokens,
+    exclusive: isolateFullTypecheck,
+  } = resolveFullTypecheckResources(profile);
   const oxlintThreadCount = Math.min(8, Math.max(1, profile.cpuTokens - 2));
   return projectQaSchedulerLanes({
     includeTests,
@@ -89,11 +95,12 @@ function createTasks({ context, includeTests, profile, workerRunner }) {
   }).map(({ dependencies, lane, resources: catalogResources, triggerProfiles }) => {
     const resources =
       lane === 'typecheck'
-        ? { ...catalogResources, cpuTokens: typecheckCheckerCount }
+        ? { ...catalogResources, cpuTokens: typecheckCpuTokens }
         : lane === 'lint'
           ? { ...catalogResources, cpuTokens: oxlintThreadCount }
           : catalogResources;
     const dedicatedReleaseTests = context.releaseMode && lane === 'tests';
+    const isolatedTypecheck = lane === 'typecheck' && isolateFullTypecheck;
     const cpuTokens =
       lane === 'tests'
         ? dedicatedReleaseTests
@@ -102,9 +109,10 @@ function createTasks({ context, includeTests, profile, workerRunner }) {
         : resources.cpuTokens;
     const memoryMiB = dedicatedReleaseTests ? profile.memoryMiB : resources.memoryMiB;
     return createSchedulerLaneTask({
+      mode: 'full',
       cpuTokens,
       dependencies,
-      exclusive: dedicatedReleaseTests,
+      exclusive: dedicatedReleaseTests || isolatedTypecheck,
       executionProfile:
         lane === 'typecheck'
           ? {
@@ -123,7 +131,7 @@ function createTasks({ context, includeTests, profile, workerRunner }) {
       workers: lane === 'lint' ? oxlintThreadCount : null,
       workerContext,
       workerRunner,
-      workerArguments: { oxlintThreadCount },
+      workerArguments: { oxlintThreadCount, singleThreadedGo: isolatedTypecheck },
     });
   });
 }

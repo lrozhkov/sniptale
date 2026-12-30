@@ -13,6 +13,7 @@ import {
   getTypecheckProject,
   resolveAffectedTypecheckProjects,
 } from '../typecheck-project-map.mjs';
+import { FULL_TYPECHECK_CONFIGS } from '../typecheck-project-definitions.mjs';
 import { PRODUCT_SOURCE_ROOTS } from '../../../analysis/repository/src-production-targets.mjs';
 import {
   TYPECHECK_CHECKERS,
@@ -120,7 +121,7 @@ function createProjectExclude(project) {
 }
 
 export function createTypecheckArguments({ checkerCount, projectPath } = {}) {
-  const args = ['--checkers', String(checkerCount)];
+  const args = ['--checkers', String(checkerCount), '--noEmit', '--noCheck', 'false'];
   if (projectPath) args.push('--project', projectPath);
   return args;
 }
@@ -165,35 +166,41 @@ function writeGeneratedTypecheckConfigs({ cwd }) {
   }
 }
 
-function runGeneratedProjectTypecheck({
-  checkerCount,
-  cwd,
-  projectIds,
-  toolchainRoot = TYPESCRIPT_TOOLCHAIN_ROOT,
-}) {
-  const results = projectIds.map((projectId) =>
-    runCommand(
-      process.execPath,
-      [
-        resolveCanonicalTypeScriptEntry({ cwd: toolchainRoot }),
-        ...createTypecheckArguments({
-          checkerCount,
-          projectPath: toGeneratedProjectPath(projectId),
-        }),
-      ],
-      {
-        cwd,
-        maxBuffer: 16 * 1024 * 1024,
-        stdio: 'pipe',
-      }
-    )
+function interruptedTypecheck(result) {
+  return Boolean(
+    result.signal ||
+    result.interrupted ||
+    result.resourceExhausted ||
+    result.error ||
+    ![0, 1, 2].includes(result.status)
   );
+}
 
+function combineTypecheckResults(results) {
+  const interruption = results.find(interruptedTypecheck);
+  const failed = interruption ?? results.find((result) => result.status !== 0);
   return {
-    status: results.find((result) => result.status !== 0)?.status ?? 0,
+    ...(failed?.error ? { error: failed.error } : {}),
+    ...(interruption ? { interrupted: true } : {}),
+    status: failed ? failed.status || 1 : 0,
     stdout: results.map((result) => result.stdout).join(''),
     stderr: results.map((result) => result.stderr).join(''),
   };
+}
+
+function runProjectTypechecks({ checkerCount, cwd, projectPaths, toolchainRoot }) {
+  const entry = resolveCanonicalTypeScriptEntry({ cwd: toolchainRoot });
+  const results = [];
+  for (const projectPath of projectPaths) {
+    const result = runCommand(
+      process.execPath,
+      [entry, ...createTypecheckArguments({ checkerCount, projectPath })],
+      { cwd, maxBuffer: 16 * 1024 * 1024, stdio: 'pipe' }
+    );
+    results.push(result);
+    if (interruptedTypecheck(result)) break;
+  }
+  return combineTypecheckResults(results);
 }
 
 function runGeneratedProjectCommand({
@@ -258,12 +265,7 @@ export async function runTypecheckProjectGraph({ maxConcurrency = 2, projectIds,
     }
   }
 
-  const orderedResults = projectIds.map((projectId) => results.get(projectId));
-  return {
-    status: orderedResults.find((result) => result.status !== 0)?.status ?? 0,
-    stdout: orderedResults.map((result) => result.stdout).join(''),
-    stderr: orderedResults.map((result) => result.stderr).join(''),
-  };
+  return combineTypecheckResults(projectIds.map((projectId) => results.get(projectId)));
 }
 
 async function runGeneratedProjectTypecheckAsync({
@@ -335,38 +337,20 @@ export function runTypecheck({
     return createSkippedTypecheckResult(metadata);
   }
 
+  return runResolvedTypecheck({ checkerCount: resolvedCheckerCount, cwd, metadata, toolchainRoot });
+}
+
+function runResolvedTypecheck({ checkerCount, cwd, metadata, toolchainRoot }) {
   normalizeMediabunny({ root: cwd, check: true });
+  if (metadata.mode === 'affected') writeGeneratedTypecheckConfigs({ cwd });
 
-  if (metadata.mode === 'full') {
-    const result = runCommand(
-      process.execPath,
-      [
-        resolveCanonicalTypeScriptEntry({ cwd: toolchainRoot }),
-        ...createTypecheckArguments({ checkerCount: resolvedCheckerCount }),
-      ],
-      {
-        cwd,
-        maxBuffer: 16 * 1024 * 1024,
-        stdio: 'pipe',
-      }
-    );
-    return appendTypecheckMetadata(result, { ...metadata, checkerCount: resolvedCheckerCount });
-  }
-
-  writeGeneratedTypecheckConfigs({ cwd });
-
-  const projectIds = metadata.projectIds.filter((projectId) => getTypecheckProject(projectId));
-  const result = runGeneratedProjectTypecheck({
-    checkerCount: resolvedCheckerCount,
-    cwd,
-    projectIds,
-    toolchainRoot,
-  });
-  return appendTypecheckMetadata(result, {
-    ...metadata,
-    checkerCount: resolvedCheckerCount,
-    projectIds,
-  });
+  const projectIds = metadata.projectIds;
+  const projectPaths =
+    metadata.mode === 'full'
+      ? projectIds.map((id) => FULL_TYPECHECK_CONFIGS[id])
+      : projectIds.map(toGeneratedProjectPath);
+  const result = runProjectTypechecks({ checkerCount, cwd, projectPaths, toolchainRoot });
+  return appendTypecheckMetadata(result, { ...metadata, checkerCount });
 }
 
 export async function runTypecheckAsync({
@@ -384,19 +368,18 @@ export async function runTypecheckAsync({
     targetFiles,
   });
   if (metadata.mode === 'skip') return createSkippedTypecheckResult(metadata);
-  normalizeMediabunny({ root: cwd, check: true });
   if (metadata.mode === 'full') {
-    return runTypecheck({
+    return runResolvedTypecheck({
       checkerCount: resolvedCheckerCount,
       cwd,
-      mode,
-      targetFiles,
+      metadata,
       toolchainRoot,
     });
   }
 
+  normalizeMediabunny({ root: cwd, check: true });
   writeGeneratedTypecheckConfigs({ cwd });
-  const projectIds = metadata.projectIds.filter((projectId) => getTypecheckProject(projectId));
+  const projectIds = metadata.projectIds;
   const result = await runGeneratedProjectTypecheckAsync({
     checkerCount: resolvedCheckerCount,
     cwd,

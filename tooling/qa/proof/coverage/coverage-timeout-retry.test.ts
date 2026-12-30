@@ -83,6 +83,17 @@ function harness(
       const index = execute.mock.calls.length - 1;
       const directory = path.dirname(settings.env.SNIPTALE_UNIT_ATTEMPT_REPORT);
       fs.mkdirSync(directory, { recursive: true });
+      if (settings.env.SNIPTALE_UNIT_EXECUTION_REPORT) {
+        const operand = args.find((arg) => arg.startsWith('./'));
+        fs.writeFileSync(
+          settings.env.SNIPTALE_UNIT_EXECUTION_REPORT,
+          JSON.stringify({
+            version: 1,
+            issue: null,
+            files: [{ file: operand?.slice(2), passed: 1 }],
+          })
+        );
+      }
       if (reports[index] !== undefined)
         fs.writeFileSync(
           settings.env.SNIPTALE_UNIT_ATTEMPT_REPORT,
@@ -135,6 +146,9 @@ it('retries the whole timeout file in a fresh isolated single worker and retains
     ])
   );
   expect(retry).not.toContain('--passWithNoTests');
+  expect(retry.filter((arg) => arg === '--reporter=default')).toHaveLength(1);
+  expect(retry.filter((arg) => arg.endsWith('unit-execution-reporter.mjs'))).toHaveLength(1);
+  expect(retry.filter((arg) => arg.endsWith('unit-timeout-reporter.mjs'))).toHaveLength(1);
   expect(retry.some((arg) => arg.includes('testNamePattern'))).toBe(false);
   expect(first).toContain('--coverage.reportOnFailure=true');
   expect(result.stdout).toContain('[attempt 2:');
@@ -305,7 +319,7 @@ coverage:{provider:'v8',reporter:['json'],include:['source.mjs']}}};`
       runRepoNodeEntryAsync(
         entry,
         [
-          ...args.filter((arg) => !arg.startsWith('--reporter=')),
+          ...args.filter((arg) => !arg.endsWith('unit-timeout-reporter.mjs')),
           `--config=${config}`,
           `--reporter=${reporter}`,
         ],

@@ -1,5 +1,5 @@
 // The pinned Shatter shader comes from gl-transitions, by lbl (MIT).
-const SHATTER_SOURCE = 'af053874b54ea29190df3e8adca10cfd36e55cdc177887ac7f9fe10a0adf7d98';
+const SHATTER_SOURCE = 'a97727655b457ccd58e1ecd73036f15683cc138dc8bc60a0fa6b0b1eb8060cbc';
 const maximumShardsPerUnit = 8;
 const gridRows = maximumShardsPerUnit + 2;
 const columnPadding = 4;
@@ -17,8 +17,11 @@ const tableLayout = /* wgsl */ `
 struct Shard {
   p01: vec4f,
   p2: vec2f,
+  elapsed: f32,
+  radiusSquared: f32,
   pos: vec3f,
-  axisAngle: vec4f,
+  sine: f32,
+  axisCosine: vec4f,
   normalRel: vec4f,
   cameraBounds: vec4f,
   shadowBounds: vec4f,
@@ -41,11 +44,12 @@ fn cellIndex(cell: vec2f) -> u32 {
 `;
 
 const shardBounds = /* wgsl */ `
-fn rotated(vertex: vec2f, centre: vec2f, pos: vec3f, axis: vec3f, angle: f32) -> vec3f {
+fn rotated(vertex: vec2f, centre: vec2f, pos: vec3f, axis: vec3f, cs: f32, sn: f32) -> vec3f {
   var local = vec3f(vertex - centre, 0f);
   var k = axis;
-  var theta = angle;
-  return pos + rotate(&local, &k, &theta);
+  var cosine = cs;
+  var sine = sn;
+  return pos + rotate(&local, &k, &cosine, &sine);
 }
 fn cameraPlane(vertex: vec3f, eye: vec3f) -> vec2f {
   return eye.xy + (vertex.xy - eye.xy) * (-eye.z / (vertex.z - eye.z));
@@ -78,13 +82,12 @@ fn prepareTile(index: u32) {
   let rows = ceil(1f / cellSize);
   var count = 0u;
   // Keep the original depth and shadow search order. The source tests at most 66 shards.
-  for (var ri = 0; ri < 11; ri++) {
-    let y = grid.y + f32(ri);
-    if (y > rows) { break; }
-    if (y < -1f) { continue; }
-    for (var ci = 0; ci < 3; ci++) {
-      let x = grid.x + f32(ci);
-      if (x + 2f >= f32(width)) { break; }
+  for (var ci = 0; ci < 3; ci++) {
+    let x = grid.x + f32(ci);
+    if (x + 2f >= f32(width)) { break; }
+    for (var ri = 0; ri < 11; ri++) {
+      let y = max(grid.y, -1f) + f32(ri);
+      if (y > rows) { break; }
       let cell = cellIndex(vec2f(x, y));
       for (var part = 0u; part < 2u; part++) {
         let shard = cells[cell].shards[part];
@@ -122,21 +125,24 @@ fn prepareTile(index: u32) {
 /** Prepare the original shard trajectories and tile candidates once before drawing the full raster. */
 export function shatterTileGeometry(source: string, sha256: string) {
   if (sha256 !== SHATTER_SOURCE) return null;
+  // The shader reuses the previous row's corners. Each compute invocation starts a fresh cell.
   const declarations = between(source, '    var ca: vec2<f32>;', '    var den: f32;').replace(
     '    var k_1: i32;',
     ''
   );
-  const cellShape = between(
-    source,
-    '                    let _e497 = c_4;',
-    '                    k_1 = 0i;'
-  );
-  const material = between(
-    source,
-    '                            let _e513 = k_1;',
-    '                            let _e659 = ray;'
-  ).replaceAll('continue;', 'return;');
-  const helpers = source.slice(0, source.indexOf('\nfn getToColor('));
+  const cellShape = between(source, 'let _e559 = c_4;', 'k_1 = 0i;');
+  const material = [
+    between(source, 'let _e570 = k_1;', 'let _e651 = mid_1[1u];'),
+    between(source, 'let _e670 = dn_1;', 'let _e717 = pos;'),
+    between(source, 'let _e747 = c_4;', 'let _e791 = ray;'),
+  ]
+    .join('\n')
+    .replaceAll('continue;', 'return;');
+  const sampling = source.indexOf('\nfn _sniptaleSample(');
+  if (sampling < 0) throw new Error('Missing Shatter sampling adapter.');
+  const helpers = between(source, '// Shatter', '\nfn transition(') + source.slice(sampling);
+  const shardFields =
+    'vec4f(p0_1, p1_1), p2_1, e, size2_, pos, sn, vec4f(axis, cs), vec4f(n_1, rel)';
   const compute = `${helpers}${tableLayout}
 @group(0) @binding(4) var<storage, read_write> cells: array<Cell>;
 ${shardBounds}
@@ -153,32 +159,37 @@ fn prepareShard(index: u32) {
   let g_1 = 12f * clamp(uniforms.gravity, 0.5f, 3f);
   let margin_1 = fallMargin_u0028_();
   cells[cell].shards[part].normalRel = vec4f(0f);
+  var bottomLeft = c_4;
+  var bottomRight = c_4 + vec2f(1f, 0f);
+  ca = corner(&bottomLeft);
+  cb = corner(&bottomRight);
+  var cd: vec2f;
+  var ccc: vec2f;
   ${cellShape}
   ${material}
   let eye = vec3f(.5f * uniforms.ratio, .5f, -2.5f);
   let light = vec3f(-0.29319772f, 0.46073928f, -0.8377078f);
-  let a = rotated(p0_1, mid_1, pos, axis, angle_1);
-  let b = rotated(p1_1, mid_1, pos, axis, angle_1);
-  let c = rotated(p2_1, mid_1, pos, axis, angle_1);
+  let a = rotated(p0_1, mid_1, pos, axis, cs, sn);
+  let b = rotated(p1_1, mid_1, pos, axis, cs, sn);
+  let c = rotated(p2_1, mid_1, pos, axis, cs, sn);
   // Shards crossing the camera plane have no finite projection bounds.
   var screen = vec4f(vec2f(-1e9f), vec2f(1e9f));
   if (min(min(a.z, b.z), c.z) > eye.z) {
     screen = box(cameraPlane(a, eye), cameraPlane(b, eye), cameraPlane(c, eye));
   }
   let shadow = box(lightPlane(a, light), lightPlane(b, light), lightPlane(c, light));
-  cells[cell].shards[part] = Shard(vec4f(p0_1, p1_1), p2_1, pos, vec4f(axis, angle_1), vec4f(n_1, rel), screen, shadow);
+  cells[cell].shards[part] = Shard(${shardFields}, screen, shadow);
 }
 ${prepareTiles}`;
-  const search = between(source, '    ri = 0i;', '    let _e909 = (*uv_2);');
-  const ray = between(
-    search,
-    '                            let _e659 = ray;',
-    '                            let _e829 = light;'
-  );
+  const search = between(source, '    ci = 0i;', '    let _e1045 = (*uv_2);');
+  // Keep the per-pixel height and visibility tests from the pinned source.
+  const height = between(search, 'let _e651 = mid_1[1u];', 'let _e670 = dn_1;');
+  const visibility = between(search, 'let _e717 = pos;', 'let _e747 = c_4;');
+  const ray = between(search, 'let _e791 = ray;', 'let _e963 = light;');
   const shadow = between(
     search,
-    '                            let _e829 = light;',
-    '                            continue;\n                        } else {\n                            break;'
+    'let _e963 = light;',
+    'continue;\n                        } else {\n                            break;'
   );
   const fragment =
     tableLayout +
@@ -196,7 +207,9 @@ fn inBox(point: vec2f, bounds: vec4f) -> bool {
   for (var index = 0u; index < count; index++) {
     let candidate = cells[tile].tile.candidates[index];
     let shardIndex = candidate & 0x3fffffffu;
-    let shard = cells[shardIndex / 2u].shards[shardIndex % 2u];
+    let cell = shardIndex / 2u;
+    if (f32(cell / columns()) - 1f > highest) { continue; }
+    let shard = cells[cell].shards[shardIndex % 2u];
     n_1 = shard.normalRel.xyz;
     let rayCandidate = ((candidate & RAY) != 0u) &&
       (inBox(a_2, shard.cameraBounds) || abs(dot(ray, n_1)) <= .0001f);
@@ -207,9 +220,14 @@ fn inBox(point: vec2f, bounds: vec4f) -> bool {
     p1_1 = shard.p01.zw;
     p2_1 = shard.p2;
     mid_1 = ((p0_1 + p1_1) + p2_1) / vec2f(3f);
+    e = shard.elapsed;
+    size2_ = shard.radiusSquared;
+    ${height}
     pos = shard.pos;
-    axis = shard.axisAngle.xyz;
-    angle_1 = shard.axisAngle.w;
+    ${visibility}
+    axis = shard.axisCosine.xyz;
+    cs = shard.axisCosine.w;
+    sn = shard.sine;
     rel = shard.normalRel.w;
     if (rayCandidate) {
       ${ray}

@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_HTML_IMAGES } from '../html-image-settings';
+import { GuideHtmlBudgetError } from '../document-appearance';
+import { SCENARIO_PREVIEW_MAX_BYTES } from '../../../features/scenario/tour-player/preview-contract';
 import {
   createGuideImageBlock,
   createGuideProject,
@@ -14,6 +16,11 @@ const io = vi.hoisted(() => ({
   captureAbort: vi.fn(),
   finish: vi.fn(),
   render: vi.fn(),
+}));
+// Exercise the real stream boundary with one full raster chunk and a small document budget.
+vi.mock('../../../features/scenario/tour-player/preview-contract', async (original) => ({
+  ...(await original<typeof import('../../../features/scenario/tour-player/preview-contract')>()),
+  SCENARIO_PREVIEW_MAX_BYTES: 192 * 1024,
 }));
 vi.mock('../../../composition/archive-transfer', async (original) => ({
   ...(await original<typeof import('../../../composition/archive-transfer')>()),
@@ -37,14 +44,10 @@ function setup() {
     order.push('close');
   });
   const abort = vi.fn(async () => {});
-  io.sink.mockResolvedValue({
-    writable: new WritableStream<Uint8Array>({
-      write: (chunk) => {
-        chunks.push(chunk);
-      },
-    }),
-    close,
-    abort,
+  const writable = new WritableStream<Uint8Array>({
+    write: (chunk) => {
+      chunks.push(chunk);
+    },
   });
   io.record.mockImplementation(async () => {
     order.push('record');
@@ -63,7 +66,7 @@ function setup() {
   const png = new Uint8Array(96 * 1024 + 5);
   png.set([137, 80, 78, 71, 13, 10, 26, 10]);
   io.asset.mockResolvedValue(new Blob([png], { type: 'image/png' }));
-  io.render.mockReturnValue({
+  const document = {
     html: '<image href="data:image/png;base64,SNIPTALE_ASSET_0">',
     rasters: [
       {
@@ -75,7 +78,9 @@ function setup() {
         mime: 'image/png',
       },
     ],
-  });
+  };
+  io.sink.mockResolvedValue({ writable, close, abort });
+  io.render.mockReturnValue(document);
   const controller = new AbortController();
   const args = {
     project: createGuideProject('Test'),
@@ -83,7 +88,7 @@ function setup() {
     theme: 'light' as const,
     signal: controller.signal,
   };
-  return { chunks, order, close, abort, png, controller, args };
+  return { chunks, order, close, abort, png, controller, args, writable, document };
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -117,6 +122,67 @@ it('prepares identical resolved bytes without opening a file or recording export
   await exportGuideHtml(s.args);
   expect(await blob.text()).toBe(s.chunks.map((chunk) => new TextDecoder().decode(chunk)).join(''));
 });
+it('rejects legacy serif before opening the native file chooser without affecting local viewing', async () => {
+  const s = setup();
+  s.args.project.style.font = 'serif';
+  await expect(exportGuideHtml(s.args)).rejects.toMatchObject({ legacy: true });
+  expect(io.sink).not.toHaveBeenCalled();
+  expect(io.record).not.toHaveBeenCalled();
+  await prepareGuideHtml({ ...s.args, readAsset: io.asset });
+  expect(io.render.mock.lastCall?.at(-1)).toBe('local-view');
+  expect(s.args.project.style.font).toBe('serif');
+});
+
+it('accepts the exact UTF-8 limit and rejects an oversized first chunk before any write', async () => {
+  const exact = setup();
+  exact.document.html = 'Я'.repeat(SCENARIO_PREVIEW_MAX_BYTES / 2);
+  expect(await exportGuideHtml(exact.args)).toBe('saved');
+  expect(exact.chunks[0]?.byteLength).toBe(SCENARIO_PREVIEW_MAX_BYTES);
+  expect(exact.writable.locked).toBe(false);
+  io.record.mockClear();
+  io.retain.mockClear();
+  const over = setup();
+  over.document.html = exact.document.html + 'X';
+  await expect(exportGuideHtml(over.args)).rejects.toBeInstanceOf(GuideHtmlBudgetError);
+  expect(over.chunks).toHaveLength(0);
+  expect(io.retain).not.toHaveBeenCalled();
+  expect(over.writable.locked).toBe(false);
+  expect(over.abort).toHaveBeenCalledOnce();
+  expect(io.captureAbort).toHaveBeenCalledOnce();
+  expect(over.close).not.toHaveBeenCalled();
+  expect(io.record).not.toHaveBeenCalled();
+});
+
+it('aborts before a raster crosses the combined HTML limit in export and local preview', async () => {
+  const s = setup();
+  s.document.html = 'Я'.repeat(32 * 1024) + s.document.html;
+  await expect(exportGuideHtml(s.args)).rejects.toBeInstanceOf(GuideHtmlBudgetError);
+  expect(s.chunks.map((chunk) => new TextDecoder().decode(chunk))).toEqual([
+    'Я'.repeat(32 * 1024) + '<image ',
+    'href="data:image/png;base64,',
+  ]);
+  expect(io.retain.mock.calls.map(([chunk]) => chunk)).toEqual(s.chunks);
+  expect(s.abort).toHaveBeenCalledOnce();
+  expect(io.captureAbort).toHaveBeenCalledOnce();
+  expect(s.writable.locked).toBe(false);
+  expect(s.close).not.toHaveBeenCalled();
+  expect(io.finish).not.toHaveBeenCalled();
+  expect(io.record).not.toHaveBeenCalled();
+  await expect(prepareGuideHtml({ ...s.args, readAsset: io.asset })).rejects.toBeInstanceOf(
+    GuideHtmlBudgetError
+  );
+  expect(io.sink).toHaveBeenCalledOnce();
+});
+
+it('releases the native sink when capture setup fails before streaming', async () => {
+  const s = setup();
+  io.capture.mockRejectedValueOnce(new Error('capture failed'));
+  await expect(exportGuideHtml(s.args)).rejects.toThrow('capture failed');
+  expect(s.abort).toHaveBeenCalledOnce();
+  expect(s.close).not.toHaveBeenCalled();
+  expect(io.record).not.toHaveBeenCalled();
+});
+
 it('streams exact bytes and records export only after file commit', async () => {
   const s = setup();
   expect(await exportGuideHtml(s.args)).toBe('saved');

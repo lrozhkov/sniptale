@@ -41,6 +41,7 @@ afterEach(() => vi.unstubAllGlobals());
 it.each([
   'text',
   'native title',
+  'graphic group',
   'crop',
   'workspace color',
   'track controls',
@@ -133,12 +134,32 @@ it.each([
           instances: [],
           textClips: [
             createReviewAnnotationTextClip('old-title', 'Deleted project title', 2, 4, 0),
+            ...(kind === 'graphic group'
+              ? [createReviewAnnotationTextClip('old-second', 'Deleted second title', 1, 5, 1)]
+              : []),
           ],
+          ...(kind === 'graphic group'
+            ? {
+                graphicGroups: [
+                  {
+                    id: 'old-group',
+                    name: 'Deleted group',
+                    members: ['old-title', 'old-second'],
+                    x: 0.5,
+                    y: 0.5,
+                    width: 0.5,
+                    height: 0.25,
+                    rotation: 15,
+                    scale: 1.25,
+                  },
+                ],
+              }
+            : {}),
         },
       },
     };
     const write = () =>
-      kind === 'native title'
+      kind === 'native title' || kind === 'graphic group'
         ? oldEditor.commit(titleOperation)
         : kind === 'text'
           ? oldEditor.saveDraft(annotation, null)

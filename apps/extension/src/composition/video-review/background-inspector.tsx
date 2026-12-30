@@ -1,13 +1,15 @@
 import type { BackgroundImageSource } from '../background-resources/picker';
 import { ColorField, SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
+import { InspectorColumn } from '../../ui/compact-inspector-controls/layout';
 import { ReviewDetails, reviewSelectFieldClassName } from './controls';
 import { PreviewNumericRow as ReviewPreviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BackgroundImagePicker } from '../background-resources/picker';
 import { translate } from '../../platform/i18n';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
 import type { QuickEditBackgroundPatch } from '../../features/video/review/advanced/background';
 import { createSolidPaint, type Paint } from '@sniptale/foundation/paint';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import { BackgroundKeys } from '../../ui/background-keys';
 import { ReviewBackgroundPaints } from './background-paints';
 import { DEFAULT_BACKGROUND_MOTION } from '../../features/video/project/scene/background-motion';
@@ -18,16 +20,22 @@ const kinds = [
   { key: 'image', label: 'gallery.videoReview.backgroundImage' },
 ] as const;
 
-function backgroundPaint(background: QuickEditBackgroundSettings): Paint {
-  if (!background.enabled) return createSolidPaint('#000000ff');
-  if (background.type === 'solid') return createSolidPaint(background.color);
-  if (background.type === 'gradient') return { kind: 'gradient', gradient: background.gradient };
-  return createSolidPaint('#000000ff');
+// The picker resets its mode drafts when the committed paint reference changes.
+function useBackgroundPaint(background: QuickEditBackgroundSettings): Paint {
+  const gradient =
+    background.enabled && background.type === 'gradient' ? background.gradient : null;
+  const color = background.enabled && background.type === 'solid' ? background.color : '#000000ff';
+  return useMemo<Paint>(
+    () => (gradient ? { kind: 'gradient', gradient } : createSolidPaint(color)),
+    [gradient, color]
+  );
 }
 
 /** Canvas background owner: kind, paint, and layout belong to the whole frame. */
 export function ReviewBackgroundInspector(props: {
   composition?: boolean;
+  modeControl?: ReactNode;
+  disabled?: boolean;
   time?: number | undefined;
   pending?: boolean;
   onImportImage?: ((file: BackgroundImageSource, originMediaId?: string) => void) | undefined;
@@ -36,8 +44,9 @@ export function ReviewBackgroundInspector(props: {
   onPreview?(patch: QuickEditBackgroundPatch | null): void;
 }) {
   const [imageRequested, setImageRequested] = useState(false);
+  const keysDisclosure = useInspectorDisclosure('background:keys', false);
   const { background, onChange } = props;
-  const paint = backgroundPaint(background);
+  const paint = useBackgroundPaint(background);
   // A pending image import still has the previous paint in the project.
   const activeBackground =
     background.enabled && (!imageRequested || background.type === 'image') ? background : null;
@@ -46,11 +55,26 @@ export function ReviewBackgroundInspector(props: {
   // Leaving the inspector cancels an unfinished scene gesture.
   useEffect(() => () => preview.current?.(null), []);
 
-  const fillControls = (
-    <>
+  const editable = (fields: ReactNode) =>
+    props.disabled === undefined ? (
+      fields
+    ) : (
+      <fieldset
+        disabled={props.disabled}
+        aria-disabled={props.disabled || undefined}
+        className="m-0 min-w-0 border-0 p-0 disabled:opacity-75"
+      >
+        {fields}
+      </fieldset>
+    );
+
+  const fill = (
+    <div className="sniptale-parameter-stack">
+      {!props.composition && <ReviewZoomObject background={background} onChange={onChange} />}
       <div className="review-background-kinds">
         <SegmentedRow
           columns={3}
+          label={translate('gallery.videoReview.backgroundType')}
           ariaLabel={translate('gallery.videoReview.background')}
           options={kinds.map((kind) => ({ value: kind.key, label: translate(kind.label) }))}
           value={
@@ -70,14 +94,14 @@ export function ReviewBackgroundInspector(props: {
             }
             if (kind === 'none') onChange({ enabled: false });
             else {
-              const paint =
+              const next =
                 background.enabled && background.type !== 'image'
-                  ? backgroundPaint(background)
+                  ? paint
                   : background.rememberedPaint;
               onChange(
-                paint?.kind === 'gradient'
-                  ? { enabled: true, type: 'gradient', gradient: paint.gradient }
-                  : { enabled: true, type: 'solid', color: paint?.color ?? '#000000ff' }
+                next?.kind === 'gradient'
+                  ? { enabled: true, type: 'gradient', gradient: next.gradient }
+                  : { enabled: true, type: 'solid', color: next?.color ?? '#000000ff' }
               );
             }
           }}
@@ -144,86 +168,77 @@ export function ReviewBackgroundInspector(props: {
           onChange={(imageFit) => onChange({ imageFit })}
         />
       ) : null}
-    </>
+      {!props.composition && activeBackground && (
+        <ReviewBackgroundFrameControls
+          background={activeBackground}
+          onChange={onChange}
+          onPreview={props.onPreview}
+        />
+      )}
+      {activeBackground && props.time !== undefined && (
+        <BackgroundKeys
+          disclosure={keysDisclosure}
+          time={props.time}
+          motion={activeBackground.motion}
+          layout={props.composition ? undefined : activeBackground.layout}
+          paint={activeBackground.type === 'image' ? undefined : paint}
+          onChange={(motion) => onChange({ motion })}
+        />
+      )}
+    </div>
   );
-
-  if (props.composition) {
-    return (
-      <div data-ui="gallery.videoReview.backgroundInspector" className="sniptale-parameter-stack">
-        {fillControls}
-        {activeBackground && props.time !== undefined && (
-          <BackgroundKeys
-            time={props.time}
-            motion={activeBackground.motion}
-            paint={activeBackground.type === 'image' ? undefined : paint}
-            onChange={(motion) => onChange({ motion })}
-          />
-        )}
-        {activeBackground ? <ReviewBackgroundMotionControls {...props} /> : null}
-      </div>
-    );
-  }
+  const motion = <ReviewBackgroundMotionControls {...props} />;
 
   return (
-    <div data-ui="gallery.videoReview.backgroundInspector" className="review-inspector-columns">
-      <div className="min-w-0">
-        <ReviewDetails
-          level="section"
-          preferenceId="gallery.videoReview.backgroundFill"
-          label={translate('gallery.videoReview.backgroundType')}
-          initiallyOpen
-        >
-          <div className="sniptale-parameter-stack">
-            <ReviewZoomObject background={background} onChange={onChange} />
-            {fillControls}
-            {activeBackground ? (
-              <ReviewBackgroundFrameControls
-                background={activeBackground}
-                onChange={onChange}
-                onPreview={props.onPreview}
-              />
-            ) : null}
-            {activeBackground && props.time !== undefined && (
-              <BackgroundKeys
-                time={props.time}
-                motion={activeBackground.motion}
-                layout={activeBackground.layout}
-                paint={activeBackground.type === 'image' ? undefined : paint}
-                onChange={(motion) => onChange({ motion })}
-              />
-            )}
-          </div>
-        </ReviewDetails>
-      </div>
-      {activeBackground ? (
-        <div className="min-w-0">
+    <div data-ui="gallery.videoReview.backgroundInspector" className="sniptale-inspector-columns">
+      <InspectorColumn>
+        {props.composition ? (
+          fill
+        ) : (
           <ReviewDetails
             level="section"
-            preferenceId="gallery.videoReview.backgroundShadow"
-            label={translate('gallery.videoReview.backgroundShadow')}
+            preferenceId="gallery.videoReview.backgroundFill"
+            label={translate('gallery.videoReview.background')}
             initiallyOpen
           >
-            <ReviewBackgroundShadowControls
-              background={activeBackground}
-              onChange={onChange}
-              onPreview={props.onPreview}
-            />
+            {props.modeControl}
+            {editable(fill)}
           </ReviewDetails>
-        </div>
-      ) : null}
-      {activeBackground ? (
-        <div className="min-w-0">
-          <ReviewDetails
-            key={activeBackground.type === 'solid' ? 'solid' : 'dynamic'}
-            level="section"
-            preferenceId="gallery.videoReview.backgroundMotion"
-            label={translate('editor.scene.backgroundMotion')}
-            initiallyOpen={activeBackground.type !== 'solid'}
-          >
-            <ReviewBackgroundMotionControls {...props} />
-          </ReviewDetails>
-        </div>
-      ) : null}
+        )}
+      </InspectorColumn>
+      {activeBackground && (!props.composition || activeBackground.type !== 'solid') && (
+        <InspectorColumn>
+          {!props.composition && (
+            <ReviewDetails
+              level="section"
+              preferenceId="gallery.videoReview.backgroundShadow"
+              label={translate('gallery.videoReview.backgroundShadow')}
+              initiallyOpen
+            >
+              {editable(
+                <ReviewBackgroundShadowControls
+                  background={activeBackground}
+                  onChange={onChange}
+                  onPreview={props.onPreview}
+                />
+              )}
+            </ReviewDetails>
+          )}
+          {props.composition ? (
+            motion
+          ) : (
+            <ReviewDetails
+              key={activeBackground.type === 'solid' ? 'solid' : 'dynamic'}
+              level="section"
+              preferenceId="gallery.videoReview.backgroundMotion"
+              label={translate('editor.scene.backgroundMotion')}
+              initiallyOpen={activeBackground.type !== 'solid'}
+            >
+              {editable(motion)}
+            </ReviewDetails>
+          )}
+        </InspectorColumn>
+      )}
     </div>
   );
 }

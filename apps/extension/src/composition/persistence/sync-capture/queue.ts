@@ -216,13 +216,17 @@ export async function readSyncQueueSourceInTransaction(
 /** Read one exact retained capture join without scanning unrelated operations. */
 export async function loadSyncQueueOperation(
   value: SyncQueueScope,
-  operationId: string
+  operationId: string,
+  options?: { requireUnpaused: true }
 ): Promise<SyncQueueOperation> {
   const scope = scopeInput(value);
+  const requireUnpaused = options?.requireUnpaused === true;
   if (!queueIdentity(operationId)) throw new Error('Invalid sync queue operation identity.');
   const db = await initDB();
   const tx = db.transaction([SYNC_CAPTURE_STORE, SYNC_OUTBOX_STORE], 'readonly');
   await requireSyncQueueScopeInTransaction(tx, scope);
+  if (requireUnpaused && (await readConnection(tx, scope)).paused)
+    throw new Error('Sync queue is paused.');
   const operation = await readOperation(tx, scope, operationId);
   await tx.done;
   return operation;

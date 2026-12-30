@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { MediaLibraryItem } from '../persistence/media-library/contracts';
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
 import { useAudioLibraryState } from './state';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 
 const io = vi.hoisted(() => ({ media: vi.fn(), views: vi.fn() }));
 vi.mock('../persistence/media-library', () => ({ listMediaLibrary: io.media }));
@@ -142,6 +143,44 @@ it('retries a failed listing while preserving search and selected filter', async
   expect(result.current.query).toBe('song');
   expect(result.current.viewId).toBe('saved');
 });
+it('opens an audio subfolder without reading bytes and cancels an outstanding connected selection', async () => {
+  const selected = Promise.withResolvers<{ id: string }>();
+  const read = vi.fn(async ({ kind }: { kind: string }) => {
+    if (kind === 'audio-library')
+      return [
+        [{ ...audio('opaque'), folderItem: { kind: 'media', id: 'sample' } }, audio('root')],
+        [view('music', 'audio')],
+      ];
+    if (kind === 'library-folders')
+      return {
+        snapshot: {
+          ...emptyFolderSnapshot(),
+          folders: [{ id: 'set', tree: 'files', name: 'Tracks', parentId: null, revision: '1' }],
+          placements: [{ item: { kind: 'media', id: 'sample' }, folderId: 'set', revision: '1' }],
+        },
+        enabled: true,
+      };
+    return selected.promise;
+  });
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const result = await mount();
+  expect(result.current.visible.map((row) => row.id)).toEqual(['root']);
+  act(() => result.current.setViewId('music'));
+  act(() => result.current.folders.open('set'));
+  expect(result.current.visible.map((row) => row.id)).toEqual(['opaque']);
+  expect(read).toHaveBeenCalledTimes(2);
+  const choose = vi.fn();
+  const preparing = result.current.withAudio('opaque', choose);
+  expect(read).toHaveBeenCalledWith({ kind: 'prepare-library-item', id: 'opaque' });
+  result.current.cancel();
+  selected.resolve({ id: 'sample' });
+  await preparing;
+  expect(choose).not.toHaveBeenCalled();
+  await result.current.withSelection(['opaque', 'root'], choose);
+  expect(choose).toHaveBeenCalledExactlyOnceWith(['sample', 'root']);
+  expect(io.media).not.toHaveBeenCalled();
+});
+
 it('loads audio and saved filters from the project host without a browser database', async () => {
   const read = vi
     .fn()

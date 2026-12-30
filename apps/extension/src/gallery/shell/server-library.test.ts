@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { it, expect } from 'vitest';
 import { createMediaItem } from '../library/actions/test-support';
-import { libraryVersions, applyLibraryChange } from './server-library';
+import {
+  applyConnectedFolderChange,
+  readConnectedFolders,
+  libraryVersions,
+  applyLibraryChange,
+} from './server-library';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 
 function setup() {
   const a = createMediaItem({ id: 'a' });
@@ -49,6 +55,17 @@ const io = vi.hoisted(() => ({
   blocking: vi.fn(),
   mutate: vi.fn(),
   file: vi.fn(),
+  snapshot: vi.fn(),
+  saveMode: vi.fn(),
+  place: vi.fn(),
+}));
+vi.mock('../../composition/persistence/library-folders/commands', () => ({
+  readLibraryFolders: io.snapshot,
+  saveFolderMode: io.saveMode,
+  readFolderMode: async () => true,
+}));
+vi.mock('../../workflows/sync-transfer/catalog-view', () => ({
+  applyCatalogFolderCommand: io.place,
 }));
 vi.mock('../library/preview/useGalleryPreviewState', () => ({ loadPreviewBlob: io.load }));
 vi.mock('../../composition/persistence/review-workspaces/summaries', () => ({
@@ -143,4 +160,67 @@ it('refuses deletion of an original still used by a project', async () => {
     applyLibraryChange(versions, catalog, { targets, change: { action } });
   expect(await send('usage')).toEqual(['project']);
   await expect(send('delete')).rejects.toThrow('in-use');
+});
+
+it('rejects stale targets after deletion and recreation', async () => {
+  const { a, b, versions, catalog, targets } = setup();
+  const command = {
+    type: 'place',
+    folderId: null,
+    expectedRevision: 'initial',
+    commandId: 'same-command',
+    items: [{ kind: 'media', id: a.id }],
+  };
+  const submit = () => applyConnectedFolderChange(versions, catalog, { command, targets });
+  await expect(
+    applyConnectedFolderChange(versions, catalog, {
+      command: { ...command, items: [{ kind: 'media', id: b.id }] },
+      targets,
+    })
+  ).rejects.toThrow('stale');
+  versions.invalidate([a]);
+  const [replacement] = versions.publish([a, b]);
+  await expect(submit()).rejects.toThrow('stale');
+  expect(io.place).not.toHaveBeenCalled();
+  io.place.mockResolvedValueOnce(emptyFolderSnapshot());
+  targets[0]!.revision = replacement!.libraryRevision;
+  await expect(submit()).resolves.toEqual(emptyFolderSnapshot());
+  expect(io.place).toHaveBeenCalledExactlyOnceWith(command);
+});
+
+it('returns only the file tree to a connected project and refuses arbitrary mode keys', async () => {
+  const snapshot = emptyFolderSnapshot();
+  snapshot.folders.push(
+    { tree: 'files', id: 'f', parentId: null, name: 'Files', revision: '1' },
+    { tree: 'projects', id: 'p', parentId: null, name: 'Other project', revision: '2' }
+  );
+  io.snapshot.mockResolvedValue(snapshot);
+  const input = { kind: 'library-folders', surface: 'video-start', enabled: true };
+  await expect(readConnectedFolders({ ...input, surface: '../profile' }, false)).rejects.toThrow();
+  await expect(readConnectedFolders({ ...input, surface: 'gallery' }, false)).rejects.toThrow();
+  expect(io.saveMode).not.toHaveBeenCalled();
+  expect((await readConnectedFolders(input, false)).snapshot.folders).toEqual([
+    snapshot.folders[0],
+  ]);
+  expect(io.saveMode).toHaveBeenCalledExactlyOnceWith('video-start', true);
+  expect((await readConnectedFolders({ ...input, surface: 'gallery' }, true)).snapshot).toEqual(
+    snapshot
+  );
+});
+
+it('refuses a stale ZIP before publishing any file', async () => {
+  const { versions, catalog, targets } = setup();
+  const input = {
+    kind: 'library-zip',
+    ticket: crypto.randomUUID(),
+    targets,
+    revision: 'old',
+    preserve: true,
+    relativeTo: null,
+  };
+  io.snapshot.mockResolvedValue(emptyFolderSnapshot());
+  await expect(libraryDownload(versions, catalog, input)).rejects.toThrow('stale');
+  await expect(
+    libraryDownload(versions, catalog, { ...input, path: '../forged' })
+  ).rejects.toThrow();
 });

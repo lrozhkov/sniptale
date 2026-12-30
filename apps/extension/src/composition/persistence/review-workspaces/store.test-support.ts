@@ -112,6 +112,7 @@ function createWorkspaceFixtureRows(id: string): Map<string, Map<string, unknown
       'aggregate_presentations',
       'thumbnails',
       'editor_vector_library',
+      'font_library',
       'asset_owners',
       'asset_refs',
       'asset_operations',
@@ -119,6 +120,9 @@ function createWorkspaceFixtureRows(id: string): Map<string, Map<string, unknown
       'sync_capture',
       'sync_outbox',
       'sync_connection',
+      'library_folders',
+      'library_placements',
+      'library_folder_state',
       'video_project_revisions',
       'scenario_project_revisions',
       'scenario_projects',
@@ -136,7 +140,10 @@ const fixtureKeyFields = new Map<string, string | readonly string[]>([
   ['sync_capture', 'key'],
   ['sync_outbox', 'key'],
   ['sync_connection', 'key'],
+  ['library_placements', 'key'],
+  ['library_folder_state', 'key'],
   ['editor_vector_library', 'key'],
+  ['font_library', 'key'],
   ['video_project_revisions', 'projectId'],
   ['scenario_project_revisions', 'projectId'],
   ['scenario_project_history', ['projectId', 'revision']],
@@ -244,7 +251,8 @@ export function createReviewWorkspaceStoreFixture(failure: (storeName?: string) 
                   ownRows(key, indexName)
                     .slice(0, count)
                     .map(([encoded]) => {
-                      if (name === 'sync_capture') return encoded;
+                      if (name === 'sync_capture' || name === 'library_folder_state')
+                        return encoded;
                       const parsed: unknown = JSON.parse(encoded);
                       if (
                         !Array.isArray(parsed) ||

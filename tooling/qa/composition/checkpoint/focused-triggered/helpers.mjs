@@ -53,14 +53,16 @@ export function shouldRunManifestIntegrity(targetFiles) {
   );
 }
 
-export function shouldRunConfigPolicy(targetFiles) {
-  return targetFiles.some((file) =>
+export function shouldRunConfigPolicy(targetFiles, qualityTargetFiles = []) {
+  // The quality scope keeps deleted configuration paths even when no file can be read.
+  return [...targetFiles, ...qualityTargetFiles].some((file) =>
     [
       '.nvmrc',
       '.npmrc',
       'package.json',
       'package-lock.json',
       'apps/extension/manifest.json',
+      'jsconfig.json',
       'tsconfig.json',
       'tsconfig.node.json',
       'tooling/qa/guards/product-contracts/config/config-policy/check.mjs',

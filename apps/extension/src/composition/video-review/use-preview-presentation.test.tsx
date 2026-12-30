@@ -1,4 +1,11 @@
 // @vitest-environment jsdom
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import * as presentationSession from './preview-presentation-session';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { graphicDraft } from './graphic-gesture';
+import { createGraphicMovement } from './graphic-movement';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
@@ -35,6 +42,7 @@ import { reviewPresentedGeometry } from '../../workflows/video-review/gpu-previe
 const io = vi.hoisted(() => ({
   factory: vi.fn(),
   prepare: vi.fn(),
+  prepareGraphicsMove: vi.fn(),
   render: vi.fn(),
   dispose: vi.fn(),
   cut: vi.fn<(time: number) => unknown>(() => null),
@@ -171,6 +179,7 @@ beforeEach(() => {
   io.factory.mockImplementation(() => ({
     maximumInFlight: () => 2,
     prepare: io.prepare,
+    prepareGraphicsMove: io.prepareGraphicsMove,
     renderPresentation: io.render,
     dispose: io.dispose,
   }));
@@ -1339,6 +1348,81 @@ it('publishes geometry only with the matching completed front frame', async () =
   expect(report).toHaveBeenLastCalledWith(null, undefined, props.sourceIdentity);
 });
 
+it('delivers only the latest queued drag to the mounted paused owner and restores the baseline on cancel', async () => {
+  const shape = createReviewRectangle(0, 4, 0);
+  const lane = { enabled: true, instances: [], shapeClips: [shape] };
+  const movement = createGraphicMovement();
+  props.annotationMovement = { graphics: movement, subscribe: () => () => {} };
+  props.scene.annotationEffects = { lane, snapshots: [], segments: [] };
+  io.prepareGraphicsMove.mockImplementation(() => ({
+    generation: 1,
+    watermarkBounds: null,
+    allocationAssets: assets,
+    release: preparedRelease,
+  }));
+  await render();
+  await step(0);
+  const count = hookRenders;
+  act(() => {
+    for (let index = 1; index <= 60; index++) {
+      const after = { ...lane, shapeClips: [{ ...shape, x: index / 100 }] };
+      expect(movement.preview(lane, after)).toBe(true);
+    }
+  });
+  expect(hookRenders).toBe(count);
+  expect(result.status.phase).toBe('ready');
+  await step(16);
+  expect(io.prepareGraphicsMove).toHaveBeenCalledOnce();
+  await step(32);
+  expect(io.prepareGraphicsMove).toHaveBeenCalledOnce();
+  expect(io.prepareGraphicsMove.mock.lastCall?.[1].annotationEffects.lane.shapeClips[0].x).toBe(
+    0.6
+  );
+  expect(shape.x).not.toBe(0.6);
+  act(() => movement.clear());
+  await step(48);
+  await step(64);
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(io.prepare.mock.lastCall?.[0].annotationEffects.lane.shapeClips[0].x).toBe(shape.x);
+  props.pausedResultTime += 1;
+  await render();
+  act(() => {
+    expect(movement.preview(lane, { ...lane, shapeClips: [{ ...shape, x: 0.3 }] })).toBe(true);
+  });
+  expect(result.status.phase).toBe('pending');
+  act(() => movement.clear());
+  props.playing = true;
+  await render();
+  expect(movement.preview(lane, lane)).toBe(false);
+});
+
+it('coalesces paused graphic poses only within their captured scene and keeps copies on the binding path', () => {
+  const shape = createReviewRectangle(0, 3, 0);
+  const lane = { enabled: true, instances: [], shapeClips: [shape] };
+  props.scene.annotationEffects = { lane, snapshots: [], segments: [] };
+  const base = resolvePresentationDescription(props, {}, null, false, null).description;
+  const moved = (x: number) => ({ ...lane, shapeClips: [{ ...shape, x }] });
+  const a = graphicDraft(base, lane, moved(0.22))!;
+  const b = graphicDraft(base, lane, moved(0.35))!;
+  expect(a.scene.annotationEffects?.lane.shapeClips?.[0]?.x).toBe(0.22);
+  expect(base.scene.annotationEffects?.lane.shapeClips?.[0]?.x).toBe(shape.x);
+  expect(canCoalescePresentationInteraction(a, b)).toBe(true);
+  expect(canCoalescePresentationInteraction(a, base)).toBe(false);
+  const seek = resolvePresentationDescription(
+    { ...props, pausedResultTime: 2 },
+    {},
+    null,
+    false,
+    null
+  );
+  expect(
+    canCoalescePresentationInteraction(a, graphicDraft(seek.description, lane, moved(0.4))!)
+  ).toBe(false);
+  expect(
+    graphicDraft(base, lane, { ...lane, shapeClips: [shape, { ...shape, id: 'copy' }] })
+  ).toBeNull();
+});
+
 it('coalesces only one annotation draft while retaining every unrelated source and scene invariant', () => {
   const before: ReviewAnnotationEffect = {
     id: 'drag',
@@ -2145,4 +2229,101 @@ it('applies click position preview drafts to point clicks without altering gestu
 
   const cleared = resolvePresentationDescription(input, {}, null, false, drafted, {});
   expect(cleared.description.scene.clicks[0]!.point).toEqual({ x: 0.2, y: 0.3 });
+});
+
+it('updates the layer during a single handle drag and restores its projection on cancel', async () => {
+  const sequence = sequenceFixture();
+  const track = sequence.tracks[0]!;
+  track.position.layout = { kind: 'window' };
+  const title = createReviewAnnotationTextClip('title', 'R7 TEST 42', 0, 3, 0);
+  const local = createReviewRectangle(0, 3, 1, true);
+  const canvas = createReviewRectangle(0, 3, 2);
+  const before = { enabled: true, instances: [], textClips: [title], shapeClips: [local, canvas] };
+  track.bindings = [
+    { kind: 'label', id: 'label', itemId: title.id, position: 'layer', time: 'project' },
+    { kind: 'shape', id: 'shape', itemId: local.id, position: 'layer', time: 'project' },
+  ];
+  const montage = prepareSequenceExecution(
+    sequence,
+    props.canonical,
+    { read: vi.fn() },
+    { ...createQuickEditAdvancedContent(), annotationEffects: before }
+  );
+  props.montage = montage;
+  props.scene.annotationEffects = { lane: before, snapshots: [], segments: [] };
+  const create = presentationSession.createManualPresentationOwner;
+  const descriptions: Parameters<ReturnType<typeof create>['update']>[0][] = [];
+  vi.spyOn(presentationSession, 'createManualPresentationOwner').mockImplementation((...args) => {
+    const owner = create(...args);
+    const update = owner.update.bind(owner);
+    vi.spyOn(owner, 'update').mockImplementation((...values) => {
+      descriptions.push(values[0]);
+      return update(...values);
+    });
+    return owner;
+  });
+  await render();
+  const baseline = descriptions.at(-1)!;
+  const sample = () => descriptions.at(-1)!.montage!.projection.frameAt(1).layers[0]!.bindings;
+  for (const rotation of [0.3, -0.6]) {
+    const after = {
+      ...before,
+      textClips: [{ ...title, transform: { ...title.transform, rotation } }],
+    };
+    props.graphicGesture = { before, after };
+    props.scene.annotationEffects = { ...props.scene.annotationEffects, lane: after };
+    await render();
+    expect(sample().find((item) => item.binding.kind === 'label')?.owner).toMatchObject({
+      transform: { rotation },
+    });
+    const presented = descriptions.at(-1)!;
+    expect(presented.graphicsBase).toBe(baseline);
+    expect(presented.scene.annotationEffects?.lane.textClips).toEqual([]);
+    expect(presented.scene.annotationEffects?.lane.shapeClips).toEqual([canvas]);
+    expect(presented.montage?.media).toBe(montage.media);
+  }
+  const resized = { ...local, x: 0.25, width: 0.5 };
+  const after = { ...before, shapeClips: [resized, canvas] };
+  props.graphicGesture = { before, after };
+  props.scene.annotationEffects = { ...props.scene.annotationEffects, lane: after };
+  await render();
+  expect(sample().find((item) => item.binding.kind === 'shape')?.owner).toMatchObject(resized);
+  props.graphicGesture = undefined;
+  props.scene.annotationEffects = { ...props.scene.annotationEffects, lane: before };
+  await render();
+  expect(descriptions.at(-1)).toBe(baseline);
+  expect(sample().find((item) => item.binding.kind === 'label')?.owner).toMatchObject(title);
+  expect(sample().find((item) => item.binding.kind === 'shape')?.owner).toMatchObject(local);
+});
+
+it('uses the frame scheduler at Current quality until the last speed edge is removed', async () => {
+  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, frameRate: 'current' };
+  const speed = {
+    id: 'speed',
+    kind: 'speed' as const,
+    start: 0,
+    end: 3,
+    requestedStart: 0,
+    requestedEnd: 3,
+    rate: 2,
+    audio: 'speed' as const,
+  };
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, curve: 'smooth', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  props.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 3,
+    time: 0,
+    edits: [{ ...speed, ramp }],
+  };
+  await render();
+  expect(result.active).toBe(true);
+  props = { ...props, playing: true };
+  await render();
+  expect(result.active).toBe(true);
+  props = { ...props, cut: { ...props.cut!, edits: [speed] } };
+  await render();
+  expect(result.active).toBe(false);
 });

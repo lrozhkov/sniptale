@@ -3,6 +3,8 @@ import { editingTools } from '@sniptale/runtime-contracts/video/editing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { StandaloneReview } from './standalone';
 
 const io = vi.hoisted(() => ({
@@ -11,6 +13,17 @@ const io = vi.hoisted(() => ({
   media: vi.fn(),
   inventory: vi.fn(),
   candidate: vi.fn(),
+  extraItems: vi.fn(),
+  local: vi.fn(),
+  duplicate: vi.fn(),
+}));
+vi.mock('../../workflows/sync-transfer/native-residency', async (original) => ({
+  ...(await original<typeof import('../../workflows/sync-transfer/native-residency')>()),
+  isNativeEditingRootReady: io.local,
+}));
+vi.mock('../../workflows/video-review/duplicate-project', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/duplicate-project')>()),
+  duplicateReviewProject: io.duplicate,
 }));
 vi.mock('../../workflows/media-hub-backup', () => ({
   inspectMediaHubBackup: io.inspect,
@@ -145,7 +158,10 @@ vi.mock('../library/snapshot', () => ({
         source: { kind: 'recording' },
         mimeType: 'video/webm',
         filename: 'clip.webm',
+        sourceUrl: 'https://private.invalid',
+        tags: ['private'],
       },
+      ...(io.extraItems() ?? []),
       { type: 'quick-edit-project', entityId: 'one', filename: 'Video', unavailableReason: null },
       {
         type: 'quick-edit-project',
@@ -323,22 +339,250 @@ vi.mock('./server-review', async () => {
   return {
     ServerReview: ({
       aggregateId,
+      sourceMediaId,
       admission,
     }: {
       aggregateId: string;
+      sourceMediaId?: string;
       admission?: { resolve(): void; reject(reason: unknown): void };
     }) => {
       useLayoutEffect(() => {
         if (admission)
-          void Promise.resolve(io.candidate(aggregateId)).then(
+          void Promise.resolve(io.candidate(aggregateId, sourceMediaId)).then(
             () => admission.resolve(),
             admission.reject
           );
-      }, [admission, aggregateId]);
+      }, [admission, aggregateId, sourceMediaId]);
       return admission ? null : 'session ' + aggregateId;
     },
   };
 });
+
+function libraryCommand() {
+  return Reflect.get(window, 'sniptaleLibraryCommand') as {
+    (
+      request: unknown,
+      owner?: string
+    ): Promise<{
+      version: string;
+      active: string | null;
+      materials?: { id: string; name: string }[];
+    }>;
+    session(): string;
+  };
+}
+
+it('lists only available local originals and creates a project from a current material ID', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  const library = libraryCommand();
+  const video = { type: 'media', source: { kind: 'recording' }, mimeType: 'video/webm' };
+  io.extraItems.mockReturnValue([
+    { ...video, id: 'hidden', savedIndependently: false },
+    { ...video, id: 'trashed', lifecycle: { trashedAt: 4 } },
+    { ...video, id: 'camera', recordingGroup: { role: 'camera' } },
+    { ...video, id: 'remote', type: 'remote-root' },
+    { ...video, id: 'photo', mimeType: 'image/png' },
+    { ...video, id: 'offline', filename: 'offline.webm' },
+  ]);
+  io.local.mockImplementation(async ({ rootId }) => rootId === 'recording:x');
+  try {
+    await act(async () => {
+      await open(null);
+    });
+    expect(await library({ type: 'project.list' })).not.toHaveProperty('materials');
+    expect(io.local).not.toHaveBeenCalled();
+    const list = await library({ type: 'project.list', materials: true });
+    expect(list.materials).toEqual([{ id: expect.any(String), name: 'clip.webm' }]);
+    const schema = editingTools.find((tool) => tool.name === 'project.list')!.output;
+    expect(schema.parse(list)).toEqual(list);
+    const mediaId = list.materials![0]!.id;
+    expect(mediaId).not.toBe('recording:x');
+    const request = (id = mediaId, version = list.version) =>
+      library({
+        type: 'project.fromLibrary',
+        mediaId: id,
+        version,
+        requestId: crypto.randomUUID(),
+      });
+    await expect(request('recording:x')).rejects.toThrow('project-unavailable');
+    await expect(request('hidden')).rejects.toThrow('project-unavailable');
+    await expect(request(mediaId, crypto.randomUUID())).rejects.toThrow('stale');
+    io.local.mockResolvedValueOnce(false);
+    await expect(request()).rejects.toThrow('project-unavailable');
+    expect(io.candidate).not.toHaveBeenCalled();
+    await act(async () => {
+      const result = await request();
+      const create = editingTools.find((tool) => tool.name === 'project.fromLibrary')!.output;
+      expect(create.parse(result)).toEqual(result);
+      expect(result.active).toMatch(/^recording:quick-project:/);
+      expect(io.candidate).toHaveBeenCalledWith(result.active, 'recording:x');
+      expect(host.textContent).toBe('session ' + result.active);
+    });
+    await expect(request()).rejects.toThrow();
+    expect(io.candidate).toHaveBeenCalledOnce();
+    expect(io.media).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+});
+
+it('refuses a material from a replaced catalog item or session during admission', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  const library = libraryCommand();
+  io.local.mockResolvedValue(true);
+  const item = {
+    type: 'media',
+    source: { kind: 'recording' },
+    mimeType: 'video/webm',
+    id: 'recording:reused',
+    filename: 'second.webm',
+    originalSaveId: 'original',
+  };
+  io.extraItems.mockReturnValue([item]);
+  try {
+    await act(async () => {
+      await open(null);
+    });
+    const list = await library({ type: 'project.list', materials: true });
+    const request = (mediaId: string) =>
+      library({
+        type: 'project.fromLibrary',
+        version: list.version,
+        mediaId,
+        requestId: crypto.randomUUID(),
+      });
+    io.local.mockImplementationOnce(async () => {
+      io.extraItems.mockReturnValue([{ ...item, originalSaveId: 'replaced' }]);
+      return true;
+    });
+    const second = list.materials!.find((entry) => entry.name === 'second.webm')!;
+    await expect(request(second.id)).rejects.toThrow('project-unavailable');
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<boolean>();
+    io.local.mockImplementationOnce(() => {
+      started.resolve();
+      return gate.promise;
+    });
+    const first = list.materials!.find((entry) => entry.name === 'clip.webm')!;
+    await act(async () => {
+      const pending = request(first.id);
+      await started.promise;
+      await expect(request(first.id)).rejects.toThrow('busy');
+      window.dispatchEvent(new Event('sniptale-session-change'));
+      gate.resolve(true);
+      await expect(pending).rejects.toThrow('stale');
+    });
+    expect(host.textContent).toBe('');
+    expect(io.candidate).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+});
+
+function copyEditor() {
+  const version = crypto.randomUUID();
+  const view = crypto.randomUUID();
+  const projectId = 'recording:quick-project:original';
+  const editor = Object.assign(async () => ({ version, projectId }), {
+    guardCopy: vi.fn((owner?: string) => {
+      if (owner !== 'owner') throw Error('review-required');
+    }),
+    viewVersion: () => view,
+    savedSnapshot: vi.fn((_version: string) => ({
+      workspace: {
+        aggregateId: projectId,
+        generation: 'previous',
+        sourceMediaId: 'recording:x',
+        sourceAssetId: 'source',
+        revision: 3,
+      },
+    })),
+    depart: vi.fn((current: string) => {
+      if (current !== version) throw Error('stale');
+    }),
+  });
+  vi.stubGlobal('sniptaleGalleryCommand', editor);
+  return { editor, version, view, projectId };
+}
+
+it('copies a saved project once across a lost write receipt and a refused opening', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  const library = libraryCommand();
+  const { editor, version, view, projectId } = copyEditor();
+  const copy = (owner = 'owner', token = version) =>
+    library({ type: 'project.copy', version: token, requestId: crypto.randomUUID() }, owner);
+  try {
+    await act(async () => {
+      await open({ projectId });
+    });
+    await expect(copy('other')).rejects.toThrow('review-required');
+    await expect(copy('owner', view)).rejects.toThrow('stale');
+    editor.depart.mockImplementationOnce(() => {
+      throw Error('save-required');
+    });
+    await expect(copy()).rejects.toThrow('save-required');
+    expect(io.duplicate).not.toHaveBeenCalled();
+    io.duplicate
+      .mockRejectedValueOnce(Error('unknown-result'))
+      .mockImplementation(async ({ newProjectId }) => ({ aggregateId: newProjectId }));
+    await expect(copy()).rejects.toThrow('unknown-result');
+    const target = io.duplicate.mock.calls[0]![0]!.newProjectId;
+    expect(target).toMatch(/^recording:quick-project:/);
+    io.candidate.mockRejectedValueOnce(Error('project-unavailable'));
+    await act(async () => {
+      await expect(copy()).rejects.toThrow('project-unavailable');
+    });
+    expect(host.textContent).toBe('session ' + projectId);
+    await act(async () => {
+      const result = await copy();
+      const schema = editingTools.find((tool) => tool.name === 'project.copy')!.output;
+      expect(schema.parse(result)).toEqual({ active: target });
+      expect(host.textContent).toBe('session ' + target);
+    });
+    expect(editor.savedSnapshot).toHaveBeenCalledWith(view);
+    expect(io.duplicate).toHaveBeenCalledTimes(2);
+    expect(io.duplicate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        aggregateId: projectId,
+        newProjectId: target,
+        expectedRevision: 3,
+        expectedGeneration: 'previous',
+        expectedSourceAssetId: 'source',
+      })
+    );
+  } finally {
+    await close();
+  }
+});
+
+it('keeps the active editor when the copy owner changes before the candidate opens', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  const library = libraryCommand();
+  const { version, projectId } = copyEditor();
+  try {
+    await act(async () => {
+      await open({ projectId });
+    });
+    io.duplicate.mockResolvedValue({ aggregateId: 'recording:quick-project:copy' });
+    io.candidate.mockImplementationOnce(() => {
+      copyEditor();
+    });
+    await act(async () => {
+      const copy = { type: 'project.copy', version, requestId: crypto.randomUUID() };
+      await expect(library(copy, 'owner')).rejects.toThrow('stale');
+      await expect(library(copy, 'owner')).rejects.toThrow('stale');
+    });
+    expect(host.textContent).toBe('session ' + projectId);
+    expect(io.duplicate).toHaveBeenCalledOnce();
+  } finally {
+    await close();
+  }
+});
+
 it('mounts only the command session in a server runtime', async () => {
   vi.stubGlobal('sniptaleProjectHost', true);
   const { open, host, close } = await mount();
@@ -454,7 +698,10 @@ it('opens the candidate before releasing the active session and rechecks edits a
     await close();
   }
 });
-vi.mock('./server-settings', () => ({ serverSettings: async (value: unknown) => value }));
+vi.mock('./server-settings', () => ({
+  serverSettings: async (value: unknown, allowed?: () => Promise<boolean>) =>
+    allowed ? allowed() : value,
+}));
 vi.mock('./server-effects', () => ({ serverEffect: async (value: unknown) => value }));
 vi.mock('./server-views', () => ({
   serverViews: () => ({
@@ -500,6 +747,10 @@ it('routes scoped library operations and refuses calls from a replaced generatio
     expect(await call('effect', 'flag')).toBe('flag');
     expect(await call('catalogResource', 'list')).toBe('list');
     expect(await call('configure', 'theme')).toBe('theme');
+    expect(await call('configure', 'palette-read', async () => true)).toBe(true);
+    expect(await call('configure', 'palette-prepare', async () => false)).toBe(false);
+    const permission = Promise.withResolvers<boolean>();
+    const pending = call('configure', 'palette-change', () => permission.promise);
     expect(await call('views')).toEqual([]);
     const zip = new File(['archive'], 'archive.zip');
     io.inspect.mockResolvedValue({ conflicts: ['same'] });
@@ -513,6 +764,8 @@ it('routes scoped library operations and refuses calls from a replaced generatio
     await expect(call('restore', 'unknown', 'skip')).rejects.toThrow('stale');
     await expect(call('details', 'metadata', 'missing')).rejects.toThrow('unavailable');
     await expect(call('libraryChange', {})).rejects.toThrow();
+    await expect(call('folderChange', {})).rejects.toThrow();
+    await expect(call('readFolders', { kind: 'library-folders', surface: '/' })).rejects.toThrow();
     await expect(call('download', {})).rejects.toThrow();
     await expect(call('archive', gen, { ticket: 'invalid' })).rejects.toThrow();
     const file = new File(['video'], 'original.webm');
@@ -522,9 +775,63 @@ it('routes scoped library operations and refuses calls from a replaced generatio
     await act(async () => {
       expect(await call('create', 'raw')).toMatch(/^recording:quick-project:/);
     });
+    permission.resolve(true);
+    expect(await pending).toBe(false);
     expect(() => call('configure', 'theme')).toThrow('stale');
-    for (const op of ['catalogResource', 'effect', 'views', 'retention', 'trashSize', 'archive'])
+    for (const op of [
+      'catalogResource',
+      'effect',
+      'views',
+      'retention',
+      'trashSize',
+      'archive',
+      'readFolders',
+      'folderChange',
+      'download',
+    ])
       await expect(call(op)).rejects.toThrow('stale');
+  } finally {
+    await close();
+  }
+});
+
+it('copies a format 7 project under the current carrier after the recording was replaced', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, close } = await mount();
+  const library = libraryCommand();
+  const { editor, version, view, projectId } = copyEditor();
+  const sequence = sequenceFixture();
+  const source = { ...sequence.sources[0]!, mediaId: 'project-asset:replacement' };
+  const workspace = {
+    ...editor.savedSnapshot(view).workspace,
+    formatVersion: 7,
+    source,
+    history: [],
+    cursor: 0,
+    baseline: {
+      sequence: { ...sequence, sources: [source] },
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+    },
+  };
+  editor.savedSnapshot.mockReturnValue({ workspace });
+  io.duplicate.mockImplementationOnce(async ({ newProjectId }) => ({ aggregateId: newProjectId }));
+  try {
+    await act(async () => {
+      await open({ projectId });
+    });
+    await act(async () => {
+      const result = await library(
+        { type: 'project.copy', version, requestId: crypto.randomUUID() },
+        'owner'
+      );
+      expect(result).toMatchObject({
+        active: expect.stringMatching(/^project-asset:quick-project:/),
+      });
+    });
+    expect(io.duplicate).toHaveBeenCalledOnce();
   } finally {
     await close();
   }

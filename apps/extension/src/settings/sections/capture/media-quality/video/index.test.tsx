@@ -54,9 +54,10 @@ it('shows loading until settings or an error is available', () => {
   const ready = createState(DEFAULT_VIDEO_SETTINGS, null);
   useProfilesMock.mockReturnValue(ready);
   const content = VideoQualityProfilesSection();
-  expect(content.type).toBe(contentMock);
-  expect(content.props).toEqual(ready);
+  expect(content.props.children[0].type).toBe(contentMock);
+  expect(content.props.children[0].props).toEqual(ready);
+  expect(content.props.children[1].type.name).toBe('RenderServerSettings');
 
   useProfilesMock.mockReturnValue(createState(null, 'load error'));
-  expect(VideoQualityProfilesSection().type).toBe(contentMock);
+  expect(VideoQualityProfilesSection().props.children[0].type).toBe(contentMock);
 });

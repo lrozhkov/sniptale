@@ -18,7 +18,11 @@ import {
   TextField,
 } from '../../../ui/compact-inspector-controls/index';
 import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
-import { renderPresetListPreview, renderReferencePanelPreview } from './design-system-examples';
+import {
+  renderCurvePreview,
+  renderPresetListPreview,
+  renderReferencePanelPreview,
+} from './design-system-examples';
 import { renderToggleGridPreview } from './toggle-grid.preview.tsx';
 
 /** Render migrated parameter families through the same surface and layout owner as the editor. */
@@ -283,6 +287,7 @@ const COMPACT_INSPECTOR_PREVIEW_FACTORIES = [
   ['toggle-row', renderToggleRowsPreview],
   ['toggle-grid', renderToggleGridPreview],
   ['preset-list', renderPresetListPreview],
+  ['curve', renderCurvePreview],
   ['reference-panel', renderReferencePanelPreview],
 ] as const;
 

@@ -12,6 +12,7 @@ import { translate, useAppLocale } from '../../../platform/i18n';
 import type { EditorLayerChild, EditorLayerItem } from '../../../features/editor/document/types';
 import { getLayerIcon } from '../../chrome/tool-icons';
 import { EditorIconButton, cx } from '../../chrome/ui';
+import { LayerMaskControls } from './layer-mask-controls';
 import { LayerRow } from './row';
 import { useLayerPointerReorder } from './pointer-reorder';
 import { useEditorController } from '../../application/controller-context';
@@ -190,33 +191,38 @@ function GroupChildRows(props: { layers: EditorLayerChild[]; autoNavigateSelecte
     >
       {props.layers.map((child) => (
         <div key={child.id}>
-          <button
-            type="button"
-            title={child.name}
-            aria-pressed={child.selected === true}
-            data-ui="editor.layers.group-child"
-            data-layer-id={child.id}
-            data-editor-layer-id={child.id}
-            data-parent-context={child.containsSelection || undefined}
-            className={cx(
-              GROUP_CHILD_BUTTON_CLASS_NAME,
-              GROUP_CHILD_FOCUS_CLASS_NAME,
-              child.selected ? GROUP_CHILD_SELECTED_CLASS_NAME : GROUP_CHILD_IDLE_CLASS_NAME
-            )}
-            onClick={(event) =>
-              controller.selectLayer(child.id, {
-                additive: event.ctrlKey || event.metaKey,
-                toggle: event.ctrlKey || event.metaKey,
-                range: event.shiftKey,
-                focusViewport: props.autoNavigateSelectedLayer,
-              })
-            }
-          >
-            <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
-              {getLayerIcon(child.type)}
-            </span>
-            <span className="truncate">{child.name}</span>
-          </button>
+          <div className="flex items-center gap-1">
+            {child.layerMask ? <LayerMaskControls layer={child} /> : null}
+            <button
+              type="button"
+              title={child.name}
+              aria-pressed={child.selected === true}
+              data-ui="editor.layers.group-child"
+              disabled={child.compoundPart && (child.locked || child.visible === false)}
+              data-layer-id={child.id}
+              data-editor-layer-id={child.id}
+              data-parent-context={child.containsSelection || undefined}
+              className={cx(
+                GROUP_CHILD_BUTTON_CLASS_NAME,
+                'min-w-0',
+                GROUP_CHILD_FOCUS_CLASS_NAME,
+                child.selected ? GROUP_CHILD_SELECTED_CLASS_NAME : GROUP_CHILD_IDLE_CLASS_NAME
+              )}
+              onClick={(event) =>
+                controller.selectLayer(child.id, {
+                  additive: !child.compoundPart && (event.ctrlKey || event.metaKey),
+                  toggle: !child.compoundPart && (event.ctrlKey || event.metaKey),
+                  range: !child.compoundPart && event.shiftKey,
+                  focusViewport: props.autoNavigateSelectedLayer,
+                })
+              }
+            >
+              <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+                {getLayerIcon(child.type)}
+              </span>
+              <span className="truncate">{child.name}</span>
+            </button>
+          </div>
           {(child.selected || child.containsSelection) && child.groupChildren?.length ? (
             <GroupChildRows
               layers={child.groupChildren}

@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { collectArchiveNativeMimeTypes } from './root-codecs/object-inventory';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
@@ -14,7 +15,11 @@ export interface StagedArchiveObject extends PreparedAssetObject {
   objectId: string;
 }
 
+/** Only a completed byte comparison can authorize trying another immutable copy. */
+export class StagedObjectIntegrityMismatch extends Error {}
+
 export async function stageArchiveRootObjects(args: {
+  reviewReader?: RampFormat;
   envelope: MediaHubBackupRootEnvelope;
   onBytesRead?: (bytes: number, filename: string) => void;
   reader: ArchiveReader;
@@ -22,7 +27,7 @@ export async function stageArchiveRootObjects(args: {
   transitionPermit?: PersistenceMutationTransitionPermit;
 }): Promise<StagedArchiveObject[]> {
   const envelope = structuredClone(args.envelope);
-  const nativeMimeTypes = await collectArchiveNativeMimeTypes(envelope);
+  const nativeMimeTypes = await collectArchiveNativeMimeTypes(envelope, args.reviewReader);
   return stageRootObjects({
     objects: envelope.objects.map((object) => ({
       ...object,
@@ -86,7 +91,9 @@ export async function stageRootObjects(args: {
             async write(chunk) {
               written += chunk.byteLength;
               if (written > object.size) {
-                throw new Error(`Media backup object exceeds its declared size: ${object.path}.`);
+                throw new StagedObjectIntegrityMismatch(
+                  `Media backup object exceeds its declared size: ${object.path}.`
+                );
               }
               const copy = new Uint8Array(chunk.byteLength);
               copy.set(chunk);
@@ -98,14 +105,16 @@ export async function stageRootObjects(args: {
           args.signal
         );
         if (written !== object.size) {
-          throw new Error(`Media backup object size does not match: ${object.path}.`);
+          throw new StagedObjectIntegrityMismatch(
+            `Media backup object size does not match: ${object.path}.`
+          );
         }
         if (digest) {
           const actual = Array.from(digest.digest(), (byte) =>
             byte.toString(16).padStart(2, '0')
           ).join('');
           if (actual !== expectedSha256?.get(object.objectId)) {
-            throw new Error('Root object checksum does not match.');
+            throw new StagedObjectIntegrityMismatch('Root object checksum does not match.');
           }
         }
         if (args.signal?.aborted) {

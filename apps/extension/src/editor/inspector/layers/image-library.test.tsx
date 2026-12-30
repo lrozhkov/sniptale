@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
   upload: vi.fn(),
   insertRaster: vi.fn(),
+  folders: vi.fn(),
+}));
+vi.mock('../../../composition/library-preview/folders', () => ({
+  usePickerFolders: mocks.folders,
 }));
 vi.mock('../../application/controller-context', () => ({
   useEditorController: () => mocks.controller,
@@ -123,6 +127,48 @@ it('filters, opens and decodes a preview, and inserts the selected full-size ima
     expect.any(Function)
   );
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('navigates through a parent without images and inserts only the confirmed nested version', async () => {
+  const folder = { id: 'course', name: 'Course', parentId: null, tree: 'files', revision: '1' };
+  mocks.folders.mockReturnValue({
+    enabled: true,
+    snapshot: {
+      revision: '1',
+      folders: [folder, { ...folder, parentId: 'course', id: 'slides', name: 'Слайды' }],
+      placements: [
+        { item: { kind: 'media', id: dashboard.id }, folderId: 'slides', revision: '1' },
+      ],
+      conflicts: [],
+      pending: 0,
+      incomplete: false,
+    },
+  });
+  await mount();
+  expect(item()?.textContent).toContain(poster.title);
+  const scroll = () => host.querySelector<HTMLElement>('.review-detail-scroll')!;
+  scroll().scrollTop = 42;
+  scroll().dispatchEvent(new Event('scroll'));
+  await click(buttons().find((button) => button.textContent === 'Course'));
+  expect(scroll().scrollTop).toBe(0);
+  expect(item()).toBeNull();
+  await click(host.querySelector('button[aria-label="shared.libraryPicker.up"]'));
+  expect(scroll().scrollTop).toBe(42);
+  await click(buttons().find((button) => button.textContent === 'Course'));
+  await click(buttons().find((button) => button.textContent === 'Слайды'));
+  expect(item()?.textContent).toContain(dashboard.title);
+  expect(insert().disabled).toBe(true);
+  expect(mocks.readFile).not.toHaveBeenCalled();
+  scroll().scrollTop = 125;
+  scroll().dispatchEvent(new Event('scroll'));
+  await click(host.querySelector('[data-ui="editor.layers.image-library.open-preview"]'));
+  await click(host.querySelector('button[aria-label="editor.imageLayerLibrary.backToLibrary"]'));
+  expect(document.activeElement).toBe(item());
+  expect(scroll().scrollTop).toBe(125);
+  expect(mocks.insertRaster).not.toHaveBeenCalled();
+  await click(insert());
+  expect(mocks.readFile).toHaveBeenLastCalledWith(dashboard, expect.any(AbortSignal));
+  expect(mocks.insertRaster).toHaveBeenCalledOnce();
 });
 
 it('returns from a failed preview and keeps the library available after a failed insertion', async () => {

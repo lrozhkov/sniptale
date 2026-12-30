@@ -309,7 +309,7 @@ it('restores important translation without a residual report change after pointe
   await act(async () => pointer(move, 'pointerdown', 10, 20));
   await act(async () => pointer(move, 'pointermove', 25, 30));
   await act(async () => pointer(move, 'pointercancel', 25, 30));
-  expect(target.style.getPropertyValue('translate')).toBe('10px 0px');
+  expect(target.style.getPropertyValue('translate')).toBe('10px');
   expect(target.style.getPropertyPriority('translate')).toBe('important');
   expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(0);
 });
@@ -353,7 +353,7 @@ it('restores the original moved target on retarget without changing the new targ
   document.body.append(next);
   target = next;
   await act(async () => root.render(<Harness tool="move" />));
-  expect(original.style.translate).toBe('10px 0px');
+  expect(original.style.translate).toBe('10px');
   expect(next.style.translate).toBe('200px 100px');
 });
 

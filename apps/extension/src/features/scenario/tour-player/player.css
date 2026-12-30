@@ -23,7 +23,7 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 button {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 button:disabled {
   opacity: 0.4;
@@ -257,7 +257,7 @@ a:focus-visible {
   text-decoration: none;
   font-size: 14px;
   z-index: 2;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .tour-hotspot::after {
   content: '';
@@ -294,7 +294,7 @@ a:focus-visible {
   display: none;
 }
 .tour-hint-text {
-  font-family: var(--sniptale-font-document-sans);
+  font-family: var(--tour-text-font, var(--sniptale-font-document-sans));
   min-height: 0;
   flex: 1;
   overflow: hidden;
@@ -778,13 +778,13 @@ a:focus-visible {
   max-width: 100%;
 }
 .tour-navigation-content h1 {
-  font-family: var(--sniptale-font-document-sans);
+  font-family: var(--tour-text-font, var(--sniptale-font-document-sans));
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: clamp(1rem, 3vw, 2rem);
 }
 .tour-navigation-text {
-  font-family: var(--sniptale-font-document-sans);
+  font-family: var(--tour-text-font, var(--sniptale-font-document-sans));
   margin: 0;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -834,7 +834,7 @@ a:focus-visible {
   opacity: 0.65;
 }
 .tour-hint-action-title {
-  font-family: var(--sniptale-font-document-sans);
+  font-family: var(--tour-text-font, var(--sniptale-font-document-sans));
   min-width: 0;
   margin-right: auto;
   overflow-wrap: anywhere;
@@ -1105,7 +1105,7 @@ a:focus-visible {
   overscroll-behavior: contain;
 }
 .tour-hint[data-caption-long='true'][data-collapsed='true'] {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .tour-hint[data-caption-long='true'][data-collapsed='true'] .tour-hint-text {
   white-space: nowrap;

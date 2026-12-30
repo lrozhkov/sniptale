@@ -4,13 +4,16 @@ import {
   buildRecordingMediaEntry,
   buildProjectExportMediaEntry,
 } from '../media-library/entry-mapping';
+import { parseMediaThumbnailEntry } from '../media-library/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { acquireAssetResourceSession } from '../assets/resource-sessions';
 import {
   createReviewWorkspaceStoreFixture,
   fixtureWorkspaceValue,
 } from '../review-workspaces/store.test-support';
 import {
+  sequenceWithSources,
   workspace as template,
   annotation,
 } from '../review-workspaces/backup-restore.test-support';
@@ -21,15 +24,26 @@ import {
   createProjectExportEntry,
 } from '../projects/index.test-support';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { readArchiveSnapshot } from '../review-workspaces/backup-restore';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { SpeedRamp } from '../../../features/video/review/speed-ramp';
 import { saveVideoWorkspaceDraft, commitVideoWorkspace } from '../review-workspaces/store';
 import { deleteVideoWorkspaceProject } from '../review-workspaces/project-commands';
 import { updateQuickEditBackground } from '../../../features/video/review/advanced/background';
+import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
 import { createSequence } from '../../../features/video/review/montage/clips';
-import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../../features/video/review/montage/history';
 import { replayReviewHistory } from '../../../features/video/review/document';
 import type { AssetRef } from '../assets/contracts';
 import { digestCapturedMediaRows } from './freeze';
+import {
+  publishPreparedReplicaJournal,
+  syncReplicaPublicationAdapter,
+} from './replica-publication';
 import { captureRootKey } from './contracts';
 import { parseSyncCaptureRecord } from './guards';
 import {
@@ -319,17 +333,20 @@ it('applies default and archived reviews through native consumers without fake L
   expect(current().project?.name).toBe('Transferred review');
   expect(current(archiveId).revision).toBeGreaterThan(archive.root.review.workspace.revision);
 });
-it('applies a review of the native export media kind without requiring its parent project', async () => {
+
+function exportReview(implicit = false) {
   const exportId = 'export:original';
   const candidate = input(exportId);
   const dependency = candidate.dependencies[0]!;
-  const projectExport = createProjectExportEntry({
+  const explicit = createProjectExportEntry({
     id: 'original',
     projectId: 'absent-parent',
     assetId: dependency.ref.assetId,
     size: dependency.ref.size,
     mimeType: dependency.ref.mimeType,
   });
+  const { mimeType: _mime, ...legacy } = explicit;
+  const projectExport = implicit ? legacy : explicit;
   const media = buildProjectExportMediaEntry(projectExport);
   table('media_library').set(exportId, media);
   table('project_exports').set(projectExport.id, projectExport);
@@ -356,6 +373,199 @@ it('applies a review of the native export media kind without requiring its paren
   candidate.root.sourceMediaId = exportId;
   candidate.root.review.workspace.sourceMediaId = exportId;
   candidate.dependencies = [{ ...dependency, entry: media }];
+  return { candidate, exportId, media, rootKey, projectExport, explicit, ref: dependency.ref };
+}
+
+it.each(['ready journal', 'current writer'])(
+  'accepts the next Review after replaying a tag change on an implicit WebM export (%s)',
+  async (path) => {
+    const { candidate, exportId, media, rootKey, projectExport, explicit, ref } =
+      exportReview(true);
+    await applyPreparedVideoReviewReplica(candidate);
+    const reviewState = structuredClone(table('sync_capture').get(stateKey(exportId)));
+    const tagged = { ...media, tags: ['work'] };
+    const operationId = 'tag-export';
+    const journal = {
+      journalId: '00000000-0000-4000-8000-000000000001',
+      domain: syncReplicaPublicationAdapter.domain,
+      createdAt: 1,
+      assetRefs: [ref],
+      payload: {
+        kind: 'media',
+        input: {
+          spaceId,
+          profileCreatedAt: 1,
+          connectionGeneration: 1,
+          expectedBasis: ['source-operation'],
+          expectedLocalGeneration: 1,
+          operationId,
+          sourceDigest: 'b'.repeat(64),
+          rows: {
+            media: tagged,
+            ref,
+            projectExport: path === 'ready journal' ? projectExport : explicit,
+          },
+        },
+      },
+    };
+    // A competing native change after preparation still invalidates the accepted predecessor.
+    table('project_exports').set(projectExport.id, explicit);
+    const before = structuredClone(fixture.rows);
+    await expect(publishPreparedReplicaJournal(journal)).rejects.toThrow('source-changed');
+    expect(fixture.rows).toEqual(before);
+    table('project_exports').set(projectExport.id, projectExport);
+    const changed = structuredClone(journal);
+    changed.payload.input.rows.projectExport.duration += 1;
+    const original = structuredClone(fixture.rows);
+    await expect(publishPreparedReplicaJournal(changed)).rejects.toMatchObject({
+      name: 'SupersededAssetPublicationError',
+    });
+    expect(fixture.rows).toEqual(original);
+    await publishPreparedReplicaJournal(journal);
+    const committed = structuredClone(fixture.rows);
+    await publishPreparedReplicaJournal(journal);
+    expect(fixture.rows).toEqual(committed);
+    expect(table('project_exports').get(projectExport.id)).toEqual(projectExport);
+    expect(table('media_library').get(exportId)).toMatchObject(tagged);
+    expect(table('sync_capture').get(stateKey(exportId))).toEqual(reviewState);
+    expect(table('sync_capture').get(JSON.stringify(['root-state', rootKey]))).toMatchObject({
+      basis: [operationId],
+      generation: 2,
+      nativeDigest: digestCapturedMediaRows({ media: tagged, projectExport, ref }),
+    });
+    const next = replacement(candidate);
+    next.dependencies = [
+      { entry: tagged, ref, expectedGeneration: 2, expectedBasis: [operationId] },
+    ];
+    await expect(applyPreparedVideoReviewReplica(next)).resolves.toMatchObject({
+      status: 'applied',
+      generation: 2,
+    });
+    expect(current(exportId).sourceAssetId).toBe(ref.assetId);
+  }
+);
+
+it('preserves accepted Review versions across export renames without trusting local edits', async () => {
+  const { candidate, exportId, media, projectExport, explicit, ref } = exportReview(true);
+  await applyPreparedVideoReviewReplica(candidate);
+  const archive = (id: string) => {
+    const value = structuredClone(candidate);
+    value.root.review.workspace.aggregateId = id;
+    value.operationId = 'import-' + id;
+    return value;
+  };
+  const shared = archive('project-asset:quick-project:shared');
+  const stale = archive('project-asset:quick-project:stale');
+  await applyPreparedVideoReviewReplica(shared);
+  await applyPreparedVideoReviewReplica(stale);
+  // A separate Review borrows this export as a private camera, outside its primary source.
+  const auxiliary = input('project-asset:quick-project:camera');
+  const owner = registerOriginal('independent-original', 6);
+  auxiliary.root.sourceMediaId = owner.entry.id;
+  const workspace = auxiliary.root.review.workspace;
+  workspace.sourceMediaId = owner.entry.id;
+  workspace.sourceAssetId = owner.ref.assetId;
+  const camera = createProjectAssetEntry({
+    id: 'camera',
+    assetId: 'camera-body',
+    mimeType: ref.mimeType,
+    size: ref.size,
+    originMediaId: exportId,
+  });
+  const cameraRef = {
+    ...ref,
+    assetId: camera.assetId,
+    location: { kind: 'opfs' as const, objectKey: 'objects/camera-body' },
+  };
+  workspace.advanced.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    workspace.source,
+    workspace.source
+  );
+  auxiliary.root.assets = [{ entry: camera, ref: cameraRef, filename: 'camera.webm' }];
+  auxiliary.dependencies = [owner, candidate.dependencies[0]!];
+  await applyPreparedVideoReviewReplica(auxiliary);
+  const filename = 'renamed.webm';
+  const renamed = { ...media, filename };
+  const operationId = 'rename-export';
+  const journal = {
+    journalId: '00000000-0000-4000-8000-000000000001',
+    domain: syncReplicaPublicationAdapter.domain,
+    createdAt: 1,
+    assetRefs: [ref],
+    payload: {
+      kind: 'media',
+      input: {
+        spaceId,
+        profileCreatedAt: 1,
+        connectionGeneration: 1,
+        expectedBasis: ['source-operation'],
+        expectedLocalGeneration: 1,
+        operationId,
+        sourceDigest: 'c'.repeat(64),
+        rows: { media: renamed, ref, projectExport: { ...explicit, filename } },
+      },
+    },
+  };
+  const staleId = stale.root.review.workspace.aggregateId;
+  table('video_workspace_drafts').set(staleId, {
+    aggregateId: staleId,
+    revision: 1,
+    annotation,
+    before: null,
+    updatedAt: 2,
+  });
+  const before = structuredClone(fixture.rows);
+  fail = 'sync_capture';
+  await expect(publishPreparedReplicaJournal(journal)).rejects.toThrow();
+  expect(fixture.rows).toEqual(before);
+  fail = undefined;
+  await publishPreparedReplicaJournal(journal);
+  const committed = structuredClone(fixture.rows);
+  await publishPreparedReplicaJournal(journal);
+  expect(fixture.rows).toEqual(committed);
+  expect(table('project_exports').get(projectExport.id)).toEqual({ ...projectExport, filename });
+  expect(table('media_library').get(exportId)).toMatchObject(renamed);
+  for (const name of ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'])
+    expect(table(name)).toEqual(before.get(name));
+  const removeCamera = replacement(auxiliary);
+  removeCamera.root.assets = [];
+  removeCamera.root.review.workspace.advanced = structuredClone(template.advanced);
+  removeCamera.dependencies = [owner];
+  await expect(applyPreparedVideoReviewReplica(removeCamera)).resolves.toMatchObject({
+    status: 'applied',
+    generation: 2,
+  });
+  for (const value of [candidate, shared, stale]) {
+    const id = value.root.review.workspace.aggregateId;
+    const key = stateKey(id);
+    const old = parseSyncCaptureRecord(before.get('sync_capture')!.get(key));
+    if (old?.kind !== 'root-state') throw new Error('Review state missing.');
+    const next = replacement(value);
+    next.dependencies = [
+      { entry: renamed, ref, expectedGeneration: 2, expectedBasis: [operationId] },
+    ];
+    if (id === staleId) {
+      expect(table('sync_capture').get(key)).toEqual(old);
+      await expect(applyPreparedVideoReviewReplica(next)).rejects.toThrow();
+      expect(table('video_workspace_drafts').get(id)).toEqual(
+        before.get('video_workspace_drafts')!.get(id)
+      );
+    } else {
+      const updated = parseSyncCaptureRecord(table('sync_capture').get(key));
+      if (updated?.kind !== 'root-state') throw new Error('Review state missing.');
+      expect(updated.nativeDigest).not.toEqual(old.nativeDigest);
+      expect({ ...updated, nativeDigest: old.nativeDigest }).toEqual(old);
+      await expect(applyPreparedVideoReviewReplica(next)).resolves.toMatchObject({
+        status: 'applied',
+        generation: 2,
+      });
+    }
+  }
+});
+
+it('applies a review of the native export media kind without requiring its parent project', async () => {
+  const { candidate, exportId, media } = exportReview();
   expect(parseApplyPreparedVideoReviewReplicaInput(candidate)).not.toBeNull();
   await expect(applyPreparedVideoReviewReplica(candidate)).resolves.toMatchObject({
     status: 'applied',
@@ -523,9 +733,31 @@ it('rejects private asset identity collisions without overwriting another author
   expect(fixture.rows).toEqual(before);
 });
 it('restores a deleted graveyard identity above its surviving revision fence', async () => {
+  // Scope native locks to this in-memory profile. Node shares its LockManager across workers.
+  const scope = 'review-replica:' + crypto.randomUUID() + ':';
+  const locks = navigator.locks;
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: (name: string, ...args: unknown[]) =>
+        Reflect.apply(locks.request, locks, [scope + name, ...args]),
+    },
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const value = input();
   await applyPreparedVideoReviewReplica(value);
   const revision = current().revision;
+  const before = structuredClone(fixture.rows);
+  const reader = await acquireAssetResourceSession();
+  try {
+    await expect(deleteVideoWorkspaceProject(mediaId, revision)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    expect(fixture.rows).toEqual(before);
+  } finally {
+    await reader.release();
+  }
   await deleteVideoWorkspaceProject(mediaId, revision);
   const state = parseSyncCaptureRecord(table('sync_capture').get(stateKey(mediaId)));
   if (!state || state.kind !== 'root-state') throw new Error('Missing graveyard');
@@ -849,4 +1081,181 @@ it('refuses pending work with unchanged causal generation and native digest', as
   expect(await consumeCheckpointInTransaction(consume, pending)).toBe(true);
   await consume.done;
   await expect(applyPreparedVideoReviewReplica(next)).resolves.toMatchObject({ status: 'applied' });
+});
+
+const speed = SpeedRamp.create(
+  { sourceStart: 2, sourceEnd: 10, inSeconds: 0.4, outSeconds: 0.8, curve: 'smooth' },
+  { mode: 'speed', rate: 4 }
+).store();
+
+async function nativeSnapshot(id: string) {
+  const tx = fixture.database.transaction([...fixture.rows.keys()], 'readonly');
+  const snapshot = await readArchiveSnapshot(
+    tx as unknown as Parameters<typeof readArchiveSnapshot>[0],
+    id,
+    readSpeedRamps
+  );
+  if (!snapshot) throw new Error('Review project is missing.');
+  return snapshot;
+}
+
+it('admits one ramp successor and rejects local draft, cover and competing revision races before receipt', async () => {
+  const id = 'project-asset:quick-project:linked';
+  const base = input(id);
+  base.root.review.workspace.source.duration = 12;
+  base.root.thumbnail = {
+    entry: { assetId: id, createdAt: 1, updatedAt: 1, width: 1, height: 1 },
+    ref: {
+      assetId: 'cover',
+      size: 6,
+      mimeType: 'image/png',
+      createdAt: 1,
+      sha256: null,
+      location: { kind: 'opfs', objectKey: 'objects/cover' },
+    },
+  };
+  io.read.mockResolvedValue(new File(['author'], 'cover', { type: 'image/png' }));
+  await applyPreparedVideoReviewReplica(base);
+  const next = replacement(base);
+  delete next.root.thumbnail;
+  next.root.review.workspace = {
+    ...next.root.review.workspace,
+    formatVersion: 6,
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+    },
+    history: [
+      {
+        id: 'speed-op',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed',
+          kind: 'speed',
+          start: 2,
+          end: 10,
+          requestedStart: 2,
+          requestedEnd: 10,
+          rate: 4,
+          audio: 'speed',
+          ramp: speed,
+        },
+      },
+    ],
+    cursor: 1,
+  };
+  const draft = { aggregateId: id, revision: 1, annotation, before: null, updatedAt: 2 };
+  next.root.review.draft = draft;
+  const previous = structuredClone(fixture.rows);
+  const cover = parseMediaThumbnailEntry(table('thumbnails').get(id));
+  if (!cover) throw new Error('Review cover is missing.');
+  expect(cover).toMatchObject({ assetId: id, width: 1 });
+  for (const [name, local] of [
+    ['video_workspace_drafts', draft],
+    ['thumbnails', { ...cover, updatedAt: 10, generatorVersion: 2 }],
+  ] as const) {
+    table(name).set(id, local);
+    const before = structuredClone(fixture.rows);
+    await expect(applyPreparedVideoReviewReplica(next)).rejects.toMatchObject({
+      name: 'SupersededAssetPublicationError',
+    });
+    expect(fixture.rows).toEqual(before);
+    if (name === 'thumbnails') table(name).set(id, cover);
+    else table(name).delete(id);
+  }
+  fail = 'sync_capture';
+  await expect(applyPreparedVideoReviewReplica(next)).rejects.toThrow('No space');
+  expect(fixture.rows).toEqual(previous);
+  fail = undefined;
+  const competing = { ...next, operationId: 'concurrent' };
+  const results = await Promise.allSettled(
+    [next, competing].map((value) => applyPreparedVideoReviewReplica(value))
+  );
+  expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  const accepted = results[0]!.status === 'fulfilled' ? next : competing;
+  const stored = await nativeSnapshot(id);
+  expect(stored.workspace.history).toEqual(next.root.review.workspace.history);
+  expect(stored.draft?.annotation).toEqual(annotation);
+  expect(table('video_workspaces').get(id)).toMatchObject({ formatVersion: 9 });
+  expect(table('thumbnails').get(id)).toEqual(cover);
+  expect(table('sync_capture').get(stateKey(id))).toMatchObject({
+    generation: 2,
+    basis: [accepted.operationId],
+  });
+  expect(await applyPreparedVideoReviewReplica(accepted)).toEqual({
+    status: 'duplicate',
+    generation: 2,
+  });
+  expect(await nativeSnapshot(id)).toEqual(stored);
+});
+
+it('keeps a ramp sequence and its redo originals across receipt replay and a downgrade attempt', async () => {
+  const id = 'project-asset:quick-project:redo';
+  const incoming = input(id);
+  const a = incoming.dependencies[0]!;
+  const b = registerOriginal('second', 9);
+  const source = (item: typeof a) => ({
+    ...template.source,
+    duration: 12,
+    size: item.ref.size,
+    hasAudio: true,
+    id: item.ref.assetId,
+    mediaId: item.entry.id,
+    assetId: item.ref.assetId,
+  });
+  const sequence = sequenceWithSources(0, source(a), source(b));
+  const before = replayReviewHistory(
+    sequence.history,
+    2,
+    sequence.source,
+    sequence.baseline
+  ).sequence!;
+  const track = before.tracks[0]!;
+  const clip = { ...track.clips[0]!, sourceStart: 2, sourceEnd: 10, rate: 4, ramp: speed };
+  const change = differenceOfSequence(before, { ...before, tracks: [{ ...track, clips: [clip] }] });
+  const legacy = { ...sequence, aggregateId: id };
+  incoming.root.review.workspace = {
+    ...legacy,
+    formatVersion: 7,
+    history: [
+      ...legacy.history,
+      { id: 'ramp', target: 'sequence', action: 'speed', at: 3, change },
+    ],
+  };
+  const original = structuredClone(fixture.rows);
+  await expect(applyPreparedVideoReviewReplica(incoming)).rejects.toThrow();
+  expect(fixture.rows).toEqual(original);
+  incoming.dependencies = [a, b];
+  expect(await applyPreparedVideoReviewReplica(incoming)).toEqual({
+    status: 'applied',
+    generation: 1,
+  });
+  const { workspace } = await nativeSnapshot(id);
+  expect(table('video_workspaces').get(id)).toMatchObject({ formatVersion: 10 });
+  expect(workspace.cursor).toBe(0);
+  expect(
+    replayReviewHistory(workspace.history, 3, workspace.source, workspace.baseline).sequence
+      ?.tracks[0]?.clips[0]?.ramp
+  ).toEqual(speed);
+  const admitted = structuredClone(fixture.rows);
+  const downgrade = {
+    ...incoming,
+    operationId: 'older-client',
+    expectedLocalGeneration: 1,
+    expectedBasis: [incoming.operationId],
+    expectedWorkspaceRevision: workspace.revision,
+    root: { ...incoming.root, review: { workspace: legacy, draft: null } },
+  };
+  await expect(applyPreparedVideoReviewReplica(downgrade)).rejects.toMatchObject({
+    name: 'SupersededAssetPublicationError',
+  });
+  expect(await applyPreparedVideoReviewReplica(incoming)).toEqual({
+    status: 'duplicate',
+    generation: 1,
+  });
+  expect(fixture.rows).toEqual(admitted);
 });

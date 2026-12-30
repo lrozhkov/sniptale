@@ -49,6 +49,7 @@ afterEach(() => {
 it('routes rich-shape text alignment and style grids through compact toggle controls', () => {
   const props = createProps();
   renderTextSection(props);
+  expect(container?.querySelector('[data-ui="font-toggle"]')).not.toBeNull();
 
   expect(
     container?.querySelectorAll('[data-ui="shared.ui.compact-inspector.toggle-grid"]')

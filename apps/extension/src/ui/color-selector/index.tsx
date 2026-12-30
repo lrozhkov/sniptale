@@ -1,6 +1,6 @@
 import { normalizeColor, setColorAlpha } from '@sniptale/foundation/color';
 import { RotateCcw } from 'lucide-react';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { usePickerPreferences } from '../../composition/picker-preferences/use-picker-preferences';
 import { createPortal } from 'react-dom';
 import { useAppLocale } from '../../platform/i18n';
@@ -28,15 +28,43 @@ export type {
   CompactColorSelectorProps,
 } from '@sniptale/ui/color-selector/types';
 
-function PickerLayer(props: {
+interface PickerLayerProps {
   state: ReturnType<typeof useColorSelectorState>;
   options: CompactColorSelectorProps;
   ownerId: string;
-}) {
-  const { state, options } = props;
+}
+
+function StoredPickerLayer(props: PickerLayerProps) {
+  const preferences = usePickerPreferences(props.options.density);
+  return <PickerLayer {...props} preferences={preferences} />;
+}
+
+function LocalPickerLayer(props: PickerLayerProps) {
+  const [compact, setCompact] = useState(props.options.density === 'compact');
+  const [catalogMode, setCatalogMode] = useState(false);
+  return (
+    <PickerLayer
+      {...props}
+      preferences={{
+        compact,
+        setCompact,
+        catalogMode,
+        setCatalogMode,
+        recentColors: [],
+        paletteNames: {},
+      }}
+    />
+  );
+}
+
+type PickerPreferences = Omit<ReturnType<typeof usePickerPreferences>, 'rememberColor'> & {
+  rememberColor?: (color: string) => void;
+};
+
+function PickerLayer(props: PickerLayerProps & { preferences: PickerPreferences }) {
+  const { state, options, preferences } = props;
   const framed = useInspectorLayout();
   const focusOwner = useFloatingFocusOwner();
-  const preferences = usePickerPreferences(options.density);
   const rootNode = state.rootRef.current;
   const editorOwned = Boolean(
     rootNode?.closest('.sniptale-image-workspace, .sniptale-image-dialog')
@@ -59,7 +87,7 @@ function PickerLayer(props: {
   if (!state.pickerOpen || !portalTarget) return null;
   const finish = (apply: boolean) => {
     if (apply) {
-      preferences.rememberColor(state.draftColor);
+      preferences.rememberColor?.(state.draftColor);
       state.handlePickerApply();
     } else state.handlePickerCancel();
     const trigger = state.rootRef.current?.querySelector<HTMLButtonElement>(
@@ -77,6 +105,8 @@ function PickerLayer(props: {
       ui="shared.ui.color-selector.picker-layer"
     >
       <ColorSelectorPickerPopover
+        localOnly={options.localOnly === true}
+        onLocalInputChange={options.onLocalInputChange}
         allowAlpha={options.allowAlpha !== false}
         allowTransparent={options.allowTransparent !== false}
         color={state.draftColor}
@@ -131,8 +161,12 @@ function PickerLayer(props: {
 }
 
 /** Color swatch opens a transactional picker; the value offers independent text editing. */
-export function CompactColorSelector(props: CompactColorSelectorProps) {
+export function CompactColorSelector(options: CompactColorSelectorProps) {
   useAppLocale();
+  const props = options.localOnly
+    ? { ...options, allowAlpha: false, allowTransparent: false, recentColors: [] }
+    : options;
+  const Layer = props.localOnly ? LocalPickerLayer : StoredPickerLayer;
   const floatingOwnerId = useId();
   const state = useColorSelectorState({
     onChange: props.onChange,
@@ -168,6 +202,9 @@ export function CompactColorSelector(props: CompactColorSelectorProps) {
       <ColorSelectorTrigger
         variant={props.triggerVariant ?? 'value'}
         active={pickerOpen}
+        localOnly={props.localOnly === true}
+        initialLocalInput={props.initialLocalInput}
+        onLocalInputChange={props.onLocalInputChange}
         disabled={props.disabled === true}
         formatMode={state.formatMode}
         label={props.label}
@@ -179,7 +216,7 @@ export function CompactColorSelector(props: CompactColorSelectorProps) {
         allowAlpha={props.allowAlpha !== false}
         allowTransparent={props.allowTransparent !== false}
       />
-      <PickerLayer state={state} options={props} ownerId={floatingOwnerId} />
+      <Layer state={state} options={props} ownerId={floatingOwnerId} />
     </div>
   );
 }

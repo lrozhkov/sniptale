@@ -3,7 +3,8 @@ import {
   type RasterParameter,
   type RasterPreferences,
 } from '../../features/editor/raster-parameters';
-import type { Canvas } from 'fabric';
+import { FabricImage, Group, type Canvas, type FabricObject } from 'fabric';
+import { invalidateImagePlane } from '../objects/image-frame';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import { RasterComputeError, type RasterComputeClient } from './compute';
 import { createRasterComputeWorkerClient } from './compute-worker-client';
@@ -28,6 +29,13 @@ interface EditorRasterRuntimeOptions {
   isPanning?: () => boolean;
 }
 const runtimes = new WeakMap<Canvas, EditorRasterRuntime>();
+
+/** Canvas removal fires for the root only, including when a document is replaced. */
+function releaseImagePlanes(object: FabricObject) {
+  if (object instanceof Group) object.getObjects().forEach(releaseImagePlanes);
+  else if (object instanceof FabricImage) invalidateImagePlane(object);
+}
+
 /** Mount exactly one raster owner for this Canvas. All external effects are explicit dependencies. */
 export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
   unmountEditorRasterRuntime(options.canvas);
@@ -171,6 +179,7 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
     }),
     canvas.on('object:modified', refresh),
     canvas.on('object:removed', ({ target }) => {
+      releaseImagePlanes(target);
       if (!session.retainOwnReplacementEvent('removed', [target])) refresh();
     }),
     canvas.on('object:added', ({ target }) => {
@@ -274,6 +283,7 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
       releaseIdleWaiters();
       refreshSequence++;
       for (const remove of removers) remove();
+      canvas.getObjects().forEach(releaseImagePlanes);
       interaction.dispose();
       unsubscribeActivity();
       session.dispose();

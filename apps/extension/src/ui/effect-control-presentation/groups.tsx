@@ -7,6 +7,7 @@ import {
   type ControlDefinition,
   type EffectControlGroup,
 } from '@sniptale/runtime-contracts/effect-controls';
+import { InspectorColumn } from '../compact-inspector-controls/layout';
 
 /** Render admitted metadata; editor adapters own disclosure preferences and all mutations. */
 type TreeProps = {
@@ -68,14 +69,21 @@ function EffectControlBranch(props: TreeProps & { icons: ReadonlyMap<number, Eff
       })),
   ].sort((left, right) => left.order - right.order);
   const columns = props.groupColumns && directControls.length === 0 && entries.length > 1;
+  const items = entries.map((entry) => <Fragment key={entry.key}>{entry.content()}</Fragment>);
+  const split = Math.ceil(items.length / 2);
   return (
     <div
       className={columns ? 'sniptale-inspector-columns' : 'min-w-0 space-y-1'}
       data-effect-control-group={props.parentId}
     >
-      {entries.map((entry) => (
-        <Fragment key={entry.key}>{entry.content()}</Fragment>
-      ))}
+      {columns && items.length > 2 ? (
+        <>
+          <InspectorColumn>{items.slice(0, split)}</InspectorColumn>
+          <InspectorColumn>{items.slice(split)}</InspectorColumn>
+        </>
+      ) : (
+        items
+      )}
     </div>
   );
 }

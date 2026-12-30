@@ -3,6 +3,7 @@ import { openDB, deleteDB, type IDBPDatabase } from 'idb';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import {
   DB_VERSION,
+  VIDEO_REVIEW_IDENTITIES_STORE,
   NATIVE_TRANSFER_SESSIONS_STORE as SESSIONS,
   NATIVE_TRANSFER_CHUNKS_STORE as CHUNKS,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core.stores';
@@ -48,6 +49,23 @@ it('persists and lists native transfer sessions and chunks', async () => {
   await expect(staging.listNativeTransferChunks('transfer-1')).resolves.toEqual([chunk]);
 });
 
+it('keeps set histories outside the legacy staging namespace and TTL', async () => {
+  const staging = await import('./staging');
+  const parent = {
+    id: 'group-primary',
+    kind: 'recording-set-history',
+    binding: 'b'.repeat(64),
+    metadata: { openEditor: false },
+    expiresAt: 1,
+  };
+  await database.put(SESSIONS, parent);
+  expect(await staging.getNativeTransferSession(parent.id)).toBeUndefined();
+  expect(await staging.listNativeTransferSessions()).toEqual([]);
+  await staging.deleteNativeTransferSession(parent.id);
+  expect(await staging.cleanupStaleNativeTransferSessions(2)).toEqual([]);
+  expect(await database.get(SESSIONS, parent.id)).toEqual(parent);
+});
+
 it('deletes transfers and cleans up stale sessions', async () => {
   const staging = await import('./staging');
   await database.put(SESSIONS, createSession({ expiresAt: 200, id: 'fresh' }));
@@ -73,6 +91,27 @@ it('atomically replaces completed transfers with a tombstone and deletes chunks'
 
   expect(await database.get(SESSIONS, 'transfer-1')).toEqual(complete);
   expect(await database.get(CHUNKS, ['transfer-1', 0])).toBeUndefined();
+});
+
+it('excludes set members from single sessions and expires every temporary set part', async () => {
+  const staging = await import('./staging');
+  const id = 'recording-one';
+  const key = JSON.stringify(['native-set-member', id]);
+  await database.add(VIDEO_REVIEW_IDENTITIES_STORE, { key, binding: 'other' });
+  const session = createSession({ id, kind: 'recording' });
+  await expect(staging.putNativeTransferSession(session)).rejects.toThrow();
+  await expect(
+    staging.putNativeTransferChunkAndSession({ session, chunk: createChunk() })
+  ).rejects.toThrow();
+  await expect(staging.completeNativeTransferSession(session)).rejects.toThrow();
+  const setId = 'set/' + 'a'.repeat(64);
+  await database.put(SESSIONS, { id: setId, kind: 'recording-set', expiresAt: 50, metadata: {} });
+  await database.put(CHUNKS, createChunk({ sessionId: setId }));
+  await database.put(CHUNKS, createChunk({ sessionId: setId, chunkIndex: 1 }));
+  expect(await staging.listNativeTransferSessions()).toEqual([]);
+  expect(await staging.cleanupStaleNativeTransferSessions(50)).toEqual([setId]);
+  expect(await database.count(CHUNKS)).toBe(0);
+  expect(await database.get(VIDEO_REVIEW_IDENTITIES_STORE, key)).toBeDefined();
 });
 
 function createSession(

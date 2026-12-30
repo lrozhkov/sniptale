@@ -46,6 +46,28 @@ function deliver(type: string, clientX = 0, detail = 1) {
 
 const RIPPLE = '[data-ui="content.video-recording.spotlight-click"]';
 
+it('keeps unspecified live effects independent of the interface accent', () => {
+  const host = mountClickFeedback();
+  host.style.setProperty('--sniptale-color-accent', '#f01425');
+  act(() =>
+    root?.render(
+      <VideoRecordingSpotlight
+        cursorHaloEnabled
+        cursorDimmingEnabled={false}
+        clickAnimationEnabled
+      />
+    )
+  );
+  const halo = host.querySelector<HTMLElement>(
+    '[data-ui="content.video-recording.spotlight-halo"]'
+  )!;
+  expect(halo.style.borderColor).toBe('rgb(120, 104, 239)');
+  host.style.setProperty('--sniptale-color-accent', '#30dcfa');
+  deliver('click', 30, 0);
+  expect(halo.style.borderColor).toBe('rgb(120, 104, 239)');
+  expect(host.querySelector<HTMLElement>(RIPPLE)!.style.borderColor).toBe('rgb(120, 104, 239)');
+});
+
 it.each([0, 8, 40])('renders halo glow %s as blur without a hard spread', (haloGlow) => {
   const host = mountClickFeedback();
   act(() =>
@@ -62,7 +84,9 @@ it.each([0, 8, 40])('renders halo glow %s as blur without a hard spread', (haloG
     '[data-ui="content.video-recording.spotlight-halo"]'
   )!;
   expect(halo.style.boxShadow).toBe(
-    haloGlow === 0 ? 'none' : `0 0 ${haloGlow}px 0 color-mix(in srgb, #2563eb 20%, transparent)`
+    haloGlow === 0
+      ? 'none'
+      : `color-mix(in srgb, rgb(37, 99, 235) 20%, transparent 80%) 0px 0px ${haloGlow}px`
   );
   expect(halo.style.borderColor).toBe('rgb(37, 99, 235)');
   expect(halo.style.opacity).toBe(String(DEFAULT_VIDEO_CURSOR_EFFECTS.haloOpacity / 100));
@@ -138,7 +162,8 @@ it.each(['ripple', 'press', 'glow'] as const)(
     expect(effect.style.animation).toContain('500ms linear 2');
     expect(effect.style.borderStyle).toBe(clickEffect === 'ripple' ? 'solid' : 'none');
     if (clickEffect === 'ripple') expect(effect.style.borderWidth).toBe('4px');
-    expect(effect.style.background).toBe(
+    expect(effect.style.backgroundImage).toBe('none');
+    expect(effect.style.backgroundColor).toBe(
       clickEffect === 'ripple' ? 'transparent' : 'rgba(18, 52, 86, 0.5)'
     );
     expect(effect.style.boxShadow === 'none').toBe(clickEffect !== 'glow');
@@ -358,7 +383,7 @@ it('renders independently selected pointer effects without delaying the page eve
   expect(
     host.querySelector('[data-ui="content.video-recording.spotlight-dimming"]')
   ).not.toBeNull();
-  expect(
-    host.querySelector('[data-ui="content.video-recording.spotlight-click"]')?.getAttribute('style')
-  ).toContain('sniptale-recording-click-ripple 420ms');
+  const click = host.querySelector<HTMLElement>(RIPPLE);
+  expect(click?.style.animationName).toBe('sniptale-recording-click-ripple');
+  expect(click?.style.animationDuration).toBe('420ms');
 });

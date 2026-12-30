@@ -1,5 +1,6 @@
 import { Globe, Info, Wallpaper, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { CanvasToolAction } from '@sniptale/ui/canvas-tools';
 import type { EditorTool } from '../../../features/editor/document/types';
 import { translate } from '../../../platform/i18n';
 import { EDITOR_TOOLBAR_SECTION_CLASS_NAME } from '@sniptale/ui/editor-chrome';
@@ -39,23 +40,66 @@ function createInspectorIcon(Icon: LucideIcon) {
   return <Icon size={18} strokeWidth={2} />;
 }
 
+export function getEditorToolHint(
+  tool: EditorTool,
+  hasImage: boolean
+): Pick<CanvasToolAction, 'hintDescription' | 'hintGesture' | 'hintGestureLabel'> {
+  if (!hasImage) return { hintDescription: translate('editor.toolbar.documentRequiredReason') };
+  switch (tool) {
+    case 'select':
+      return {
+        hintDescription: translate('editor.toolbar.selectionHint'),
+        hintGesture: 'Shift',
+        hintGestureLabel: translate('editor.toolbar.gestureAdd'),
+      };
+    case 'pencil':
+    case 'marker':
+      return {
+        hintGesture: 'Shift',
+        hintGestureLabel: translate('editor.toolbar.gestureStrokeSnap'),
+      };
+    case 'shape':
+      return { hintGesture: 'Shift', hintGestureLabel: translate('editor.toolbar.gestureShape') };
+    case 'arrow':
+      return { hintGesture: 'Shift', hintGestureLabel: translate('editor.toolbar.gestureArrow') };
+    case 'text':
+      return {
+        hintGesture: 'Shift+Enter',
+        hintGestureLabel: translate('editor.toolbar.gestureText'),
+      };
+    case 'blur':
+    case 'crop':
+    case 'frame-annotation':
+    case 'image':
+    case 'simplify':
+    case 'step':
+      return {};
+  }
+}
+
 export function EditorToolbarToolButtons(props: {
   tools?: readonly EditorTool[];
   hasImage: boolean;
   isToolButtonActive: (tool: EditorTool) => boolean;
   onActivateTool: (tool: EditorTool) => void;
 }) {
-  return (props.tools ?? TOOL_ORDER).map((tool) => (
-    <EditorIconButton
-      key={tool}
-      title={getDocumentRequiredTitle(getToolLabel(tool), props.hasImage)}
-      onClick={() => props.onActivateTool(tool)}
-      active={props.isToolButtonActive(tool)}
-      disabled={!props.hasImage}
-    >
-      {TOOL_ICONS[tool]}
-    </EditorIconButton>
-  ));
+  return (props.tools ?? TOOL_ORDER).map((tool) => {
+    const hint = getEditorToolHint(tool, props.hasImage);
+    return (
+      <EditorIconButton
+        key={tool}
+        title={getToolLabel(tool)}
+        data-hint-description={hint.hintDescription}
+        data-hint-gesture={hint.hintGesture}
+        data-hint-gesture-label={hint.hintGestureLabel}
+        onClick={() => props.onActivateTool(tool)}
+        active={props.isToolButtonActive(tool)}
+        disabled={!props.hasImage}
+      >
+        {TOOL_ICONS[tool]}
+      </EditorIconButton>
+    );
+  });
 }
 
 export function EditorToolbarInspectorButtons(props: {

@@ -1,7 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { NativeAppRuntimeStatus } from '../../../contracts/native-app/runtime';
-import type { NativeAppInboundMessage } from '../../../contracts/native-app';
+import { NATIVE_RECORDING_SETS_V1 } from '@sniptale/runtime-contracts/native-app/platform-types';
+import {
+  parseNativeAppInboundMessage,
+  type NativeAppInboundMessage,
+} from '../../../contracts/native-app';
 import type { NativeAppIngestionController } from '../../capture/native-app/controller';
 import type { NativeIngestionOutboundMessage } from '../../capture/native-app/ingestion-types';
 import {
@@ -81,6 +85,111 @@ it('rejects stale lease-owned control messages before side effects', () => {
   expect(ctx.warn).toHaveBeenCalledWith('Stale settings');
   expect(ctx.warn).toHaveBeenCalledWith('Stale open-settings');
   expect(ctx.warn).toHaveBeenCalledWith('Stale tray action');
+  expect(mocks.openLegacySettingsPage).not.toHaveBeenCalled();
+});
+
+it('routes set messages to their own receiver only under the current lease', () => {
+  const receiveRecordingSet = vi.fn();
+  const ownsLease = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const ctx = { ...createContext(), receiveRecordingSet, ownsLease };
+  const message = {
+    type: 'app.recording.set.withdraw',
+    protocolVersion: 2,
+    controllerLeaseId: 'active',
+    deliveryId: '1'.repeat(32),
+    revision: 1,
+    manifestSha256: '2'.repeat(64),
+    acceptId: null,
+  } as const;
+  dispatchNativeRuntimeMessage(ctx, message);
+  expect(receiveRecordingSet).not.toHaveBeenCalled();
+  dispatchNativeRuntimeMessage(ctx, message);
+  expect(receiveRecordingSet).toHaveBeenCalledWith(message);
+});
+
+it('keeps set messages off the single recording path when no set receiver is available', async () => {
+  const ctx = createContext();
+  const host = createNativeHello();
+  const lease = createNativeLease();
+  ctx.setStatus({
+    ...ctx.getStatus(),
+    capabilities: { ...host.capabilities, recordingSets: NATIVE_RECORDING_SETS_V1 },
+    controllerLease: lease,
+  });
+  ctx.setStatus.mockClear();
+
+  const key = '1'.repeat(32);
+  const identity = {
+    protocolVersion: 2,
+    controllerLeaseId: lease.controllerLeaseId,
+    deliveryId: '2'.repeat(32),
+    revision: 1,
+    manifestSha256: '3'.repeat(64),
+    acceptId: '4'.repeat(32),
+  };
+  const display = {
+    key,
+    role: 'window',
+    width: 320,
+    height: 240,
+    fpsNum: 24,
+    fpsDen: 1,
+    fileDurationUs: 1_000_000,
+    audio: 'none',
+    totalBytes: 1,
+    chunkCount: 1,
+    sha256: 'a'.repeat(64),
+    runs: [[0, 1_000_000, 0, 1_000_000]],
+    audioRuns: [],
+  };
+  const manifestJson = JSON.stringify({
+    version: 1,
+    deliveryId: identity.deliveryId,
+    revision: 1,
+    primaryKey: key,
+    durationUs: 1_000_000,
+    chunkBytes: 524288,
+    openEditor: true,
+    members: [display, { ...display, key: '5'.repeat(32) }],
+    cursor: null,
+    events: null,
+  });
+  const part = {
+    requestId: '6'.repeat(32),
+    chunkIndex: 0,
+    chunkByteOffset: 0,
+    chunkRawBytes: 1,
+    chunkSha256: display.sha256,
+    base64: 'YQ==',
+  };
+  const message = {
+    ...part,
+    type: 'app.recording.events.chunk',
+    protocolVersion: 2,
+    controllerLeaseId: lease.controllerLeaseId,
+    recordingId: 'recording-' + '7'.repeat(64),
+    eventStreamId: '8'.repeat(32),
+    sequence: 0,
+    blockBytes: 1,
+    blockSha256: display.sha256,
+    chunkCount: 1,
+  };
+  for (const body of [
+    { type: 'app.recording.set.offer', acceptId: null, manifestJson },
+    { type: 'app.recording.set.offer', manifestJson },
+    { type: 'app.recording.set.chunk', key, ...part },
+    { type: 'app.recording.set.history', key, message },
+    { type: 'app.recording.set.withdraw' },
+  ]) {
+    const parsed = parseNativeAppInboundMessage({ ...identity, ...body });
+    if (!parsed.ok) throw new Error(parsed.error);
+    dispatchNativeRuntimeMessage(ctx, parsed.value);
+  }
+  await Promise.resolve();
+  for (const operation of Object.values(ctx.ingestion)) expect(operation).not.toHaveBeenCalled();
+  expect(ctx.post).not.toHaveBeenCalled();
+  expect(ctx.setStatus).not.toHaveBeenCalled();
+  expect(ctx.acquire).not.toHaveBeenCalled();
   expect(mocks.openLegacySettingsPage).not.toHaveBeenCalled();
 });
 

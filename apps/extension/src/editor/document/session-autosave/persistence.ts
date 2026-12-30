@@ -8,7 +8,7 @@ import type { EditorDocument } from '../../../features/editor/document/types';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { createUserFacingErrorMessage } from '../../../platform/i18n/user-facing-error';
 import { useEditorStore } from '../../state/useEditorStore';
-import { scheduleImagePresentation } from './presentation';
+import { flushImagePresentationForExit, scheduleImagePresentation } from './presentation';
 import { EDITOR_AUTOSAVE_POLICY } from '../../../features/autosave/policy';
 import { publishMediaHubLibraryChanged } from '../../../features/media-hub/events';
 import {
@@ -478,12 +478,20 @@ export async function saveEditorSessionSnapshot(
 /** Join the existing local save barrier and guard the document across an awaited exit intent. */
 export async function prepareEditorCheckpointExit(
   state: EditorSessionAutosaveState,
-  getDocument: () => EditorDocument
+  getDocument: () => EditorDocument,
+  intent?: 'save-and-return'
 ): Promise<EditorCheckpointExit> {
   const generation = {
     contextGeneration: state.contextGeneration,
     hydrationGeneration: state.hydrationGeneration,
   };
+  if (intent && !state.enabled) {
+    while (state.interactionActive) {
+      await new Promise<void>((resolve) => state.interactionWaiters.push(resolve));
+      requireAutosaveGeneration(state, generation);
+    }
+    if (state.hasUnsavedChanges) await saveEditorSessionSnapshot(state, getDocument);
+  }
   await flushPendingAutosave(state, getDocument);
   requireAutosaveGeneration(state, generation);
   const aggregateId = state.activeContext?.aggregateId ?? null;
@@ -501,6 +509,7 @@ export async function prepareEditorCheckpointExit(
     !state.pendingDocument &&
     !state.interactionActive &&
     !state.lastWriteError;
+  if (intent && isCurrent()) await flushImagePresentationForExit(state, isCurrent);
   return {
     receipt: isCurrent() && state.lastCheckpointReceipt ? { ...state.lastCheckpointReceipt } : null,
     isCurrent,

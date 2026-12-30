@@ -1,4 +1,5 @@
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { hasExactKeys, isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { RuntimeMessageResponse } from '@sniptale/runtime-contracts/messaging/contracts/response';
 import type { ProcessWithLLMMessage, ProcessWithLLMResponse } from '../../../llm';
 import type { RequestLlmSessionMessage, RequestLlmSessionResponse } from '../../../llm';
@@ -59,7 +60,10 @@ import { pageAccessRuntimeContracts } from './page-access';
 import { isScreenshotImageFormat } from '@sniptale/runtime-contracts/capture/action';
 import type { SettingsTransferMessage } from '../../../../settings-transfer';
 import { SETTINGS_TRANSFER_MAX_BYTES } from '../../../../settings-transfer';
-import { isSettingsTransferResponse } from './settings-transfer-response-guard';
+import {
+  isSettingsTransferDigest,
+  isSettingsTransferResponse,
+} from './settings-transfer-response-guard';
 import { isFullPageCaptureGeometry } from '../../../../full-page-capture';
 import type { RuntimeContentActionRequestByType } from '@sniptale/runtime-contracts/messaging/contracts/runtime-message/content-action';
 import type {
@@ -93,32 +97,49 @@ function isOpenEditorWithImageMessage(value: unknown): value is OpenEditorWithIm
   return 'assetId' in value === 'editorAssetCapability' in value;
 }
 
+const commitKeys = [
+  'type',
+  'operation',
+  'fileText',
+  'strategy',
+  'selectedNodeIds',
+  'decisions',
+  'fingerprint',
+  'destructiveConfirmed',
+] as const;
+
 function isSettingsTransferMessage(value: unknown): value is SettingsTransferMessage {
-  if (!isRecord(value) || value['type'] !== MessageType.SETTINGS_TRANSFER) return false;
+  if (!isPlainRecord(value) || value['type'] !== MessageType.SETTINGS_TRANSFER) return false;
   const operation = value['operation'];
-  if (operation === 'read-export-tree') return Object.keys(value).length === 2;
+  if (operation === 'read-export-tree') return hasExactKeys(value, ['type', 'operation']);
   if (operation === 'build-export-package') {
     return (
-      Object.keys(value).length === 4 &&
+      hasExactKeys(value, ['type', 'operation', 'exportKind', 'selectedNodeIds']) &&
       (value['exportKind'] === 'backup' || value['exportKind'] === 'selective') &&
       isStringArray(value['selectedNodeIds'])
     );
   }
   if (operation === 'inspect-import') {
-    return Object.keys(value).length === 3 && isBoundedSettingsTransferText(value['fileText']);
+    return (
+      hasExactKeys(value, ['type', 'operation', 'fileText']) &&
+      isBoundedSettingsTransferText(value['fileText'])
+    );
   }
   if (operation !== 'commit-import') return false;
+  const withAcceptance = 'contrastAcceptance' in value;
+  const keys = withAcceptance ? [...commitKeys, 'contrastAcceptance'] : commitKeys;
   return (
-    Object.keys(value).length === 8 &&
+    hasExactKeys(value, keys) &&
+    Reflect.ownKeys(value).length === keys.length &&
+    (!withAcceptance || isSettingsTransferDigest(value['contrastAcceptance'])) &&
     isBoundedSettingsTransferText(value['fileText']) &&
     (value['strategy'] === 'safe-merge' ||
       value['strategy'] === 'overwrite-matching' ||
       value['strategy'] === 'exact-restore') &&
     isStringArray(value['selectedNodeIds']) &&
-    isString(value['fingerprint']) &&
-    value['fingerprint'].length === 64 &&
+    isSettingsTransferDigest(value['fingerprint']) &&
     isBoolean(value['destructiveConfirmed']) &&
-    isRecord(value['decisions']) &&
+    isPlainRecord(value['decisions']) &&
     Object.keys(value['decisions']).length <= 50_000 &&
     Object.keys(value['decisions']).every(isSettingsTransferNodeId) &&
     Object.values(value['decisions']).every(

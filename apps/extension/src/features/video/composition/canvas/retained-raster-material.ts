@@ -48,15 +48,21 @@ export function createRetainedRasterMaterialOwner<T>() {
       },
     };
   };
+  const borrowExisting = (identity: object, key: string) =>
+    current && current.identity === identity && current.key === key
+      ? borrow(current, true)
+      : undefined;
   return {
+    /** A reader in another session can use a ready value but cannot allocate in this pool. */
+    borrowExisting,
     borrow(
       identity: object,
       key: string,
       allocate: () => { value: T; release(): void }
     ): RetainedRasterMaterialLease<T> {
       if (disposed) throw new Error('Raster material owner is disposed.');
-      if (current && current.identity === identity && current.key === key)
-        return borrow(current, true);
+      const existing = borrowExisting(identity, key);
+      if (existing) return existing;
       const allocated = allocate();
       if (disposed) {
         allocated.release();
@@ -80,6 +86,14 @@ export function createRetainedRasterMaterialOwner<T>() {
       current = next;
       if (previous) retire(previous);
       return borrow(next, true);
+    },
+    /** A shared pool can ask for space while a different key is being prepared. */
+    releaseIdle() {
+      if (!current || current.readers) return false;
+      const previous = current;
+      current = null;
+      retire(previous);
+      return true;
     },
     dispose() {
       if (disposed) return;

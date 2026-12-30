@@ -68,7 +68,8 @@ export function isOwnedSnapshotViewerPage(url: string | null | undefined): boole
     const viewerDirectoryPath = viewerUrl.pathname.replace(/index\.html$/, '');
 
     return (
-      candidateUrl.origin === viewerUrl.origin &&
+      candidateUrl.protocol === viewerUrl.protocol &&
+      candidateUrl.host === viewerUrl.host &&
       (candidateUrl.pathname === viewerUrl.pathname ||
         candidateUrl.pathname === viewerDirectoryPath) &&
       Boolean(snapshotId)

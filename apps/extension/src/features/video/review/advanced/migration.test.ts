@@ -1,5 +1,10 @@
 import { createQuickEditBorder } from '../../project/scene/focus-appearance';
 import { createReviewAnnotationTextClip } from '../annotation-effects/text-animation';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+  switchReviewShape,
+} from '../annotation-effects/shape';
 
 import { reviewSpeechTextSignature } from '../speech-transcript';
 import { loadQuickEditAdvancedState, loadQuickEditAdvancedContentState } from './validation';
@@ -17,6 +22,59 @@ import {
   type QuickEditCursorAppearance,
   type QuickEditCursorMotion,
 } from './types';
+
+it('opens schema 67 unchanged and requires 68 to store a privacy region', () => {
+  const state = createQuickEditAdvancedState();
+  const shape = createReviewRectangle(0, 3, 0);
+  state.annotationEffects = { enabled: true, instances: [], shapeClips: [shape] };
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 67 })).toEqual(state);
+  state.annotationEffects.shapeClips!.push(createReviewPrivacy(0, 3, 1, 'blur'));
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 67 })).toBeNull();
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 68 })).toEqual(state);
+  expect(loadQuickEditAdvancedState(state)).toEqual(state);
+});
+
+it('opens schema 65 without rewriting audio and requires 66 for groups and retained shape poses', () => {
+  const state = createQuickEditAdvancedState();
+  state.audio.normalization = 'tutorial-v1';
+  const shape = createReviewRectangle(0, 3, 0);
+  const arrow = switchReviewShape(createReviewRectangle(1, 2, 1), 'arrow');
+  const lane = { enabled: true, instances: [], shapeClips: [shape, arrow] };
+  state.annotationEffects = lane;
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 65 })).toEqual(state);
+  const group = {
+    id: 'pair',
+    name: 'Pair',
+    members: [shape.id, arrow.id],
+    x: 0.5,
+    y: 0.5,
+    width: 0.5,
+    height: 0.25,
+    rotation: 0,
+    scale: 1,
+  };
+  const outer = { x: 0.1, y: -0.1, rotation: 20, scale: 1, aspect: 16 / 9 };
+  const title = createReviewAnnotationTextClip('title', 'Caption', 1, 2, 2);
+  expect(
+    loadQuickEditAdvancedState({
+      ...state,
+      annotationEffects: { ...lane, textClips: [{ ...title, motionRotation: Math.PI * 3 }] },
+    })
+  ).toBeNull();
+  for (const annotationEffects of [
+    { ...lane, graphicGroups: [group] },
+    { ...lane, textClips: [{ ...title, motionRotation: Math.PI / 2 }] },
+    { ...lane, shapeClips: [{ ...shape, outer }, arrow] },
+    { ...lane, shapeClips: [shape, { ...arrow, headSize: 6 }] },
+  ]) {
+    const current = { ...state, annotationEffects };
+    const content = reviewAdvancedContentBaseline(current);
+    expect(loadQuickEditAdvancedState(current)).toEqual(current);
+    expect(loadQuickEditAdvancedContentState(content)).toEqual(content);
+    expect(loadQuickEditAdvancedState({ ...current, schemaVersion: 65 })).toBeNull();
+    expect(loadQuickEditAdvancedContentState({ ...content, schemaVersion: 65 })).toBeNull();
+  }
+});
 
 /** cut [0,2) + speed [2,6)x2 + keep [6,12): source 8 sits at result time 4. */
 const segments = buildReviewTimeMap(12, [

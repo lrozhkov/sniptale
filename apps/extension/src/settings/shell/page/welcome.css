@@ -127,7 +127,7 @@
   font: inherit;
   font-size: 13px;
   line-height: 18px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition:
     background-color 120ms ease-out,
     border-color 120ms ease-out;
@@ -168,20 +168,27 @@
   width: 100%;
   height: 34px;
   border-radius: 3px;
-  background: var(--sniptale-color-surface-hover);
+  background: var(--sniptale-color-surface-panel);
+  color: var(--sniptale-color-accent);
+  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-soft);
 }
-.sniptale-welcome [data-theme-preview='light'] {
-  background: #f6f1eb;
-  color: #32291f;
+.sniptale-welcome [data-theme-preview='system'] {
+  background: linear-gradient(
+    90deg,
+    var(--sniptale-palette-light-panel) 50%,
+    var(--sniptale-palette-dark-panel) 50%
+  );
 }
-.sniptale-welcome [data-theme-preview='dark'] {
-  background: #242326;
-  color: #f5f0e9;
+.sniptale-welcome [data-theme-preview='system'] svg {
+  background: var(--sniptale-color-surface-panel);
+  border-radius: 3px;
 }
 .sniptale-welcome .welcome-choice-check {
   position: absolute;
   right: 5px;
   top: 5px;
+  border-radius: 50%;
+  background: var(--sniptale-color-surface-panel);
   color: var(--sniptale-color-text-primary);
 }
 .sniptale-welcome .welcome-navigation-actions {
@@ -193,7 +200,7 @@
   justify-content: center;
   gap: 8px;
   border: 1px solid var(--sniptale-color-border-strong);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   min-height: 32px;
   padding: 0 12px;
   border-radius: 4px;
@@ -301,7 +308,7 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-welcome .welcome-permission-button:hover:not(:disabled) {
   background: var(--sniptale-color-surface-hover);

@@ -1,3 +1,7 @@
+import { useLayoutEffect, useMemo, useRef, type ContextType } from 'react';
+import { LibraryPageContext } from '../../library/actions/library-page';
+import { LibraryPageDialog } from './library-page';
+import { canSelectGalleryCard } from '../../library/folders/items';
 import { canOpenReview, canEditVideo, type ReviewDestination } from '../../library/review-target';
 import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
 import type { GalleryDeletionOpening } from '../../library/deletion/types';
@@ -15,7 +19,6 @@ import {
   isGalleryRemoteItem,
   isGalleryScenarioExportItem,
   isGalleryScenarioItem,
-  isGallerySelectableItem,
   isGalleryVideoProjectItem,
 } from '../../library/items';
 import type { GallerySavedView } from '../../../composition/persistence/gallery-saved-views';
@@ -279,10 +282,14 @@ function buildGallerySelectionHandlers(
       if (!controller.state.filters.trashMode) void actions.selection.applyTag(tag);
     },
     onSelectionBackup: () => {
-      if (!controller.state.filters.trashMode) void actions.selection.downloadBackup();
+      if (controller.state.filters.trashMode) return;
+      if (controller.state.folders) void actions.backup.exportBackup();
+      else void actions.selection.downloadBackup();
     },
-    onSelectionZip: () => {
-      if (!controller.state.filters.trashMode) void actions.selection.downloadZip();
+    onSelectionZip: (options?: import('../../library/folders/paths').GalleryZipOptions) => {
+      if (controller.state.filters.trashMode) return;
+      if (!options) return actions.selection.downloadZip();
+      return actions.selection.downloadZip(options);
     },
     onDeleteMany: (
       items: Parameters<UseGalleryAppActionsResult['selection']['deleteMany']>[0],
@@ -292,9 +299,7 @@ function buildGallerySelectionHandlers(
     onSelectAllFiltered: () =>
       controller.actions.selection.setSelectedIds(
         new Set(
-          controller.state.derived.filteredItems
-            .filter(isGallerySelectableItem)
-            .map((item) => item.id)
+          controller.state.derived.filteredItems.filter(canSelectGalleryCard).map((item) => item.id)
         )
       ),
     onToggleSelection: controller.actions.selection.toggleSelection,
@@ -306,6 +311,14 @@ function buildGalleryLayoutProps(props: GalleryAppBindingsProps) {
   const { actions, controller } = props;
 
   return {
+    onCancelDownload: controller.actions.surface.cancelActiveBackupExport,
+    onFolderRefresh: () => controller.actions.storage.refresh(),
+    onFolderPlaced: (ids: Set<string>) =>
+      controller.actions.selection.setSelectedIds(
+        (previous) => new Set([...previous].filter((id) => !ids.has(id)))
+      ),
+    onFolderBackup: (selection: import('../../library/actions/backup').SelectedFolderBackup) =>
+      void actions.backup.exportBackup(selection),
     onTrashModeChange: (value: boolean) => {
       controller.actions.preview.setPreview({ inspectorCollapsed: false, item: null, url: null });
       controller.actions.filters.setTrashMode?.(value);
@@ -398,5 +411,55 @@ function buildGalleryLayoutProps(props: GalleryAppBindingsProps) {
 }
 
 export function GalleryAppBindings(props: GalleryAppBindingsProps) {
-  return <GalleryAppLayout {...buildGalleryLayoutProps(props)} />;
+  const { controller, actions } = props;
+  const page = controller.state.storage.libraryPage;
+  const sourceId = controller.state.preview.session.item?.id;
+  const restore = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (page || !restore.current) return;
+    const id = restore.current;
+    restore.current = undefined;
+    if (sourceId || controller.state.folders?.dialog || document.activeElement !== document.body)
+      return;
+    const grid = controller.refs.gridViewportRef.current;
+    const card = grid?.querySelector<HTMLElement>(`[data-gallery-keyboard-id="${CSS.escape(id)}"]`);
+    (card ?? grid)?.focus({ preventScroll: true });
+  }, [page, sourceId, controller]);
+  const current = useRef({ preview: actions.preview, sourceId });
+  useLayoutEffect(() => {
+    current.current = { preview: actions.preview, sourceId };
+  });
+  const available = Boolean(actions.preview.launchPage);
+  const context = useMemo<ContextType<typeof LibraryPageContext>>(
+    () =>
+      available
+        ? {
+            launch: async (...args) => {
+              if (current.current.sourceId === sourceId)
+                await current.current.preview.launchPage?.(...args);
+            },
+            edit: (...args) => current.current.preview.openInEditor(...args),
+            screenshot: (tab) => current.current.preview.openSnapshotScreenshotInEditor(tab),
+          }
+        : null,
+    [available, sourceId]
+  );
+  return (
+    <LibraryPageContext.Provider value={context}>
+      <GalleryAppLayout {...buildGalleryLayoutProps(props)} />
+      {page ? (
+        <LibraryPageDialog
+          page={page}
+          onExit={(destination) => {
+            const item = controller.state.preview.session.item;
+            if (destination === 'close' || !page.previewId || item?.id !== page.previewId)
+              openPreview(controller, null, { inspectorCollapsed: false });
+            restore.current = page.previewId ?? page.openerId;
+            controller.actions.surface.setLibraryPage?.(null);
+            void controller.actions.storage.refresh();
+          }}
+        />
+      ) : null}
+    </LibraryPageContext.Provider>
+  );
 }

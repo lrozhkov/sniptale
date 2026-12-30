@@ -1,5 +1,6 @@
 import {
   deleteRecordingTelemetry,
+  saveNativeRecordingHistory,
   saveRecordingTelemetry,
   getRecordingTelemetry,
 } from './telemetry';
@@ -109,6 +110,24 @@ function createDb() {
     })),
   };
 }
+
+it('refuses a set snapshot when the caller has no live history grant', async () => {
+  const db = createDb();
+  initDbMock.mockResolvedValue(db);
+  db.get.mockResolvedValue({
+    id: 'primary',
+    kind: 'recording-set-history',
+    controllerLeaseId: 'lease',
+    binding: 'a'.repeat(64),
+    sha256: 'b'.repeat(64),
+    createdAt: 0,
+    updatedAt: 1,
+    expiresAt: 100,
+    metadata: { width: 160, height: 90, openEditor: false },
+  });
+  await expect(saveNativeRecordingHistory('primary', 'events')).rejects.toThrow();
+  expect(db.put).not.toHaveBeenCalled();
+});
 
 describe('shared recording telemetry db', () => {
   beforeEach(() => {

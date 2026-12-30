@@ -9,6 +9,7 @@ import type { CausalRootDependency } from './contracts';
 import { captureProfileBounds } from './contracts';
 import type { IDBPTransaction } from 'idb';
 import { initDB, capturePreparedDatabase } from '../infrastructure/indexed-db/core';
+import { MAX_CATALOG_ROOTS } from '../sync-catalog/limits';
 import {
   collectNativeEditingResources,
   NATIVE_EDITING_RESOURCE_STORES,
@@ -40,8 +41,8 @@ import {
 } from '../remote-connection/model';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseVideoProjectEntry } from '../projects/read-guards';
-import { readWorkspaceStorage } from '../review-workspaces/storage';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { readArchiveSnapshot } from '../review-workspaces/backup-restore';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { captureRootKey, type CaptureRootKind, type SyncCaptureRootState } from './contracts';
 import { parseSyncCaptureRecord } from './guards';
 import { isImageCaptureSource } from './image-snapshot';
@@ -53,7 +54,7 @@ import { isCaptureRootKind } from './checkpoint-contracts';
 import type { CapturedMediaDependency } from './contracts';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
 
-type ReadTransaction = IDBPTransaction<unknown, string[], 'readonly'>;
+type ReadTransaction = IDBPTransaction<unknown, string[], 'readonly' | 'readwrite'>;
 
 /** Target-owned counters and immutable sources for one incoming root. */
 interface CatalogReplicaAdmission extends SyncConnectionScope {
@@ -104,11 +105,7 @@ async function workspaceRevision(
     return project.workspaceRevision;
   }
   if (rootKind === 'video-review') {
-    const stored = await readWorkspaceStorage(tx, rootId);
-    if (stored.logical === undefined) return null;
-    const workspace = parseVideoWorkspace(stored.logical);
-    if (!workspace || workspace.aggregateId !== rootId) refuse();
-    return workspace.revision;
+    return (await readArchiveSnapshot(tx, rootId, readSpeedRamps))?.workspace.revision ?? null;
   }
   if (rootKind === 'video-project') {
     const raw: unknown = await tx.objectStore(VIDEO_PROJECTS_STORE).get(rootId);
@@ -242,6 +239,7 @@ export async function loadCatalogReplicaResidentCandidates(args: {
   expectedLocalGeneration: number;
   expectedBasis: readonly string[];
   expectedWorkspaceRevision: number | null;
+  recording?: { cursor?: string; events?: string };
 }) {
   const db = capturePreparedDatabase();
   if (!db) refuse();
@@ -284,10 +282,15 @@ export async function loadCatalogReplicaResidentCandidates(args: {
         ? parseScenarioProjectEntry((await readScenarioStorage(tx, selected.rootId)).logical)
         : null;
     if (selected.rootKind === 'scenario-project' && !scenarioEntry) refuse();
+    // Resolve only the requested recording roles through the same owner checks as repair.
+    const recording = selected.rootKind === 'media' && selected.recording;
     const resources = await collectNativeEditingResources(
       tx,
       selected,
-      selected.rootKind === 'scenario-project' ? 'backup' : 'editing'
+      recording || selected.rootKind === 'scenario-project' ? 'backup' : 'editing',
+      recording
+        ? { thumbnails: new Map(), recording: { ...recording, mediaId: selected.rootId } }
+        : undefined
     );
     const inlineOriginals: { mediaId: string; blob: Blob; mimeType: string }[] = [];
     for (const mediaId of resources.inlineMediaIds) {
@@ -307,6 +310,7 @@ export async function loadCatalogReplicaResidentCandidates(args: {
     return structuredClone({
       refs: resources.refs,
       inlineOriginals,
+      ...(resources.repairAttachments ? { recordingRefs: resources.repairAttachments } : {}),
       ...(scenarioEntry ? { scenarioEntry } : {}),
     });
   } catch (error) {
@@ -353,23 +357,42 @@ export async function hasCatalogReplicaReceipt(args: {
   return true;
 }
 
-type CatalogMaterializationSelection = {
+/** Logical operation and exact portable bytes that must be present in native storage. */
+export type CatalogMaterializationSelection = {
   rootKind: CaptureRootKind;
   rootId: string;
   operationId: string;
   sourceDigest: string;
 };
 
-/** Match exact incoming or published local heads for display; byte availability requires separate proof. */
-export async function loadMaterializedCatalogSelections(args: {
+type MaterializationRequest = {
   scope: SyncConnectionScope;
   selections: readonly CatalogMaterializationSelection[];
   /** A saved pending edit can precede the next change of basis or generation. */
   forOpening?: true;
-}): Promise<readonly CatalogMaterializationSelection[]> {
+};
+
+/** Match exact incoming or published local heads. Byte availability requires separate proof. */
+export async function loadMaterializedCatalogSelections(
+  args: MaterializationRequest
+): Promise<readonly CatalogMaterializationSelection[]> {
   const selected = structuredClone(args);
+  const db = await initDB();
+  const tx = db.transaction([SYNC_CAPTURE_STORE, SYNC_OUTBOX_STORE], 'readonly');
+  try {
+    return await readMaterializedCatalogSelectionsInTransaction(tx, selected);
+  } finally {
+    await tx.done;
+  }
+}
+
+/** Check the same causal evidence inside a caller-owned transaction before retiring a profile. */
+export async function readMaterializedCatalogSelectionsInTransaction(
+  tx: ReadTransaction,
+  selected: MaterializationRequest
+): Promise<readonly CatalogMaterializationSelection[]> {
   if (
-    selected.selections.length > 10_000 ||
+    selected.selections.length > MAX_CATALOG_ROOTS ||
     selected.selections.some(
       (selection) =>
         !isCaptureRootKind(selection.rootKind) ||
@@ -381,8 +404,6 @@ export async function loadMaterializedCatalogSelections(args: {
     )
   )
     refuse();
-  const db = await initDB();
-  const tx = db.transaction([SYNC_CAPTURE_STORE, SYNC_OUTBOX_STORE], 'readonly');
   const rawProfile: unknown = await tx.objectStore(SYNC_CAPTURE_STORE).get('profile');
   const profile = rawProfile === undefined ? null : parseSyncCaptureRecord(rawProfile);
   if (rawProfile !== undefined && (!profile || profile.kind !== 'profile')) refuse();
@@ -393,10 +414,8 @@ export async function loadMaterializedCatalogSelections(args: {
     profile.spaceId !== selected.scope.spaceId ||
     profile.createdAt !== selected.scope.profileCreatedAt ||
     profile.connectionGeneration !== selected.scope.connectionGeneration
-  ) {
-    await tx.done;
+  )
     return [];
-  }
   const matches: CatalogMaterializationSelection[] = [];
   for (const selection of selected.selections) {
     const state = await rootState(tx, selected.scope.spaceId, selection.rootKind, selection.rootId);
@@ -445,7 +464,6 @@ export async function loadMaterializedCatalogSelections(args: {
     )
       matches.push(selection);
   }
-  await tx.done;
   return matches;
 }
 

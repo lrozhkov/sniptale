@@ -29,9 +29,18 @@ export type MoveClip = {
 };
 type Command = (RemoveClip | MoveClip) & { trackId: string };
 
-function selection(sequence: ReviewSequence, command: Command, group: readonly string[]) {
+function selection(
+  sequence: ReviewSequence,
+  command: Command,
+  group: readonly string[],
+  frozen = false
+) {
   const selected = new Set(group);
-  if (selected.size !== group.length || group.length < 2 || !selected.has(command.clipId))
+  if (
+    selected.size !== group.length ||
+    group.length < (frozen ? 1 : 2) ||
+    !selected.has(command.clipId)
+  )
     throw new RangeError('invalid-clip-group');
   let first = Infinity;
   let anchor: SequenceClip | undefined;
@@ -40,7 +49,7 @@ function selection(sequence: ReviewSequence, command: Command, group: readonly s
   for (const track of sequence.tracks) {
     const members = track.clips.filter((item) => selected.has(item.id));
     if (!members.length) continue;
-    if (track.locked) throw new RangeError('track-locked');
+    if (!frozen && track.locked) throw new RangeError('track-locked');
     for (const clip of members) {
       if (clip.cut) throw new RangeError('missing-clip');
       if (clip.id === command.clipId && track.id === command.trackId) anchor = clip;
@@ -67,14 +76,20 @@ type PlacementRow = {
 export function planClipGroup(
   sequence: ReviewSequence,
   command: GroupMove,
-  group: readonly string[]
+  group: readonly string[],
+  frozen?: ReviewSequence
 ) {
-  const { selected, targets, first, anchor } = selection(sequence, command, group);
+  const { selected, targets, first, anchor } = selection(
+    frozen ?? sequence,
+    command,
+    group,
+    !!frozen
+  );
   const copy = command.kind === 'duplicate';
   const mode: ClipPlacement = command.overwrite ? 'overwrite' : command.ripple ? 'shift' : 'free';
   const distance =
     sequence.tracks.findIndex((t) => t.id === command.toTrackId) -
-    sequence.tracks.findIndex((t) => t.id === command.trackId);
+    (frozen ?? sequence).tracks.findIndex((t) => t.id === command.trackId);
   const origin = copy ? command.time : command.time - (anchor.start - first);
   const rows: PlacementRow[] = [];
   let conflict: 'bounds' | 'locked' | 'protected' | 'occupied' | undefined;
@@ -89,7 +104,7 @@ export function planClipGroup(
     conflict = 'bounds';
   for (const [source, members] of targets) {
     if (conflict) break;
-    const destination = sequence.tracks[sequence.tracks.indexOf(source) + distance];
+    const destination = sequence.tracks[(frozen ?? sequence).tracks.indexOf(source) + distance];
     if (!destination) {
       conflict = 'bounds';
       break;
@@ -141,7 +156,8 @@ export function editClipGroup(
   sequence: ReviewSequence,
   command: Command,
   group: readonly string[],
-  ids: SequenceIds
+  ids: SequenceIds,
+  frozen?: ReviewSequence
 ): ReviewSequence {
   if (command.kind === 'remove') {
     const { targets } = selection(sequence, command, group);
@@ -155,7 +171,8 @@ export function editClipGroup(
   }
   if (command.closeGap || (command.overwrite && (command.ripple || command.kind === 'duplicate')))
     throw new RangeError('invalid-clip-group');
-  const plan = planClipGroup(sequence, command, group);
+  if (frozen && command.kind !== 'duplicate') throw new RangeError('invalid-clip-group');
+  const plan = planClipGroup(sequence, command, group, frozen);
   if (plan.conflict)
     throw new RangeError(
       plan.conflict === 'locked'

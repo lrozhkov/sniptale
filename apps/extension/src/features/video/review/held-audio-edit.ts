@@ -1,6 +1,7 @@
 import type { ReviewEdit } from './types';
 import type { QuickEditAudioClip } from './advanced/types';
-import type { ReviewTimeSegment } from './time-segment';
+import { reviewSegmentSourceTime, type ReviewTimeSegment } from './time-segment';
+import { SpeedRamp } from './speed-ramp';
 import {
   getIndependentReviewAudioPlacement,
   createReviewSegmentDisplayMap,
@@ -15,6 +16,9 @@ import {
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   moveReviewVisualDisplayRange,
   projectReviewVisualAnchor,
+  visualPhaseAt,
+  phaseEnd,
+  sourceAtPhase,
   reviewVisualAnchorDuration,
   type ReviewVisualPlacement,
 } from './visual-anchor';
@@ -121,9 +125,7 @@ export function editIndependentHeldAudioPlacement(
   const target = lanePart
     ? hold
       ? hold.start + result - lanePart.resultStart
-      : display.sourceToDisplay(
-          lanePart.sourceStart + (result - lanePart.resultStart) * lanePart.rate
-        )
+      : display.sourceToDisplay(reviewSegmentSourceTime(lanePart, result))
     : display.duration;
   const clip = {
     ...args.clip,
@@ -145,7 +147,8 @@ export function heldAudioDisplayRange(placement: Placement, display: Display) {
 export function heldAudioPhaseAtDisplay(placement: Placement, display: Display, time: number) {
   let axis = displaySegments.get(display);
   if (!axis) {
-    axis = display.parts.map(({ segment, start, end }) => ({
+    // The ruler uses source seconds. Only the captured placement supplies sample phase.
+    axis = display.parts.map(({ segment: { ramp: _ramp, ...segment }, start, end }) => ({
       ...segment,
       kind: segment.kind === 'freeze' ? 'freeze' : 'keep',
       rate: segment.kind === 'freeze' ? 0 : 1,
@@ -164,7 +167,7 @@ export function heldAudioPhaseAtDisplay(placement: Placement, display: Display, 
   }
   const span = spans[lo];
   if (!span) return reviewVisualAnchorDuration(placement);
-  return span.offset + Math.max(0, time - span.start) * span.rate;
+  return visualPhaseAt(span, Math.max(time, span.start));
 }
 
 /** Keep the original audio under cuts when the editor changes the voice speed. */
@@ -205,13 +208,17 @@ export function refitHeldAudioPlacement(clip: QuickEditAudioClip, display: Displ
 function slicePhase(placement: Placement, from: number, to: number): Placement {
   return placement.flatMap((span) => {
     const start = Math.max(from, span.offset);
-    const end = Math.min(to, span.offset + (span.end - span.start) / span.rate);
+    const end = Math.min(to, phaseEnd(span));
     if (end <= start) return [];
+    const first = sourceAtPhase(span, start);
+    const last = sourceAtPhase(span, end);
+    const motion = span.ramp && SpeedRamp.restore(span.ramp, span.rate, span.start, span.end);
     return [
       {
         ...span,
-        start: start === span.offset ? span.start : span.start + (start - span.offset) * span.rate,
-        end: Math.min(span.end, span.start + (end - span.offset) * span.rate),
+        start: first,
+        end: last,
+        ...(motion && { ramp: motion.store(first, last) }),
         offset: start - from,
       },
     ];

@@ -529,3 +529,34 @@ it.each([
     else expect(row?.querySelector('button')).toBeNull();
   }
 );
+
+it('shows refused initial items with a safe label and a path to retry after restart', async () => {
+  const failure = {
+    label: '<img src=x onerror=bad()> Пример.png',
+    reason: 'unsupported-root',
+    rootKind: 'media',
+    rootId: 'refused',
+  };
+  const page = {
+    ...ready,
+    operations: [],
+    sources: [],
+    problemCount: 0,
+    pending: { count: 2, failures: [failure], nextCursor: { pendingAfter: 'after' } },
+  };
+  mocks.read.mockResolvedValueOnce(page).mockResolvedValueOnce({
+    ...page,
+    pending: { count: 2, failures: [{ ...failure, label: 'Second file' }] },
+  });
+  const f = await render('problems');
+  const notice = f.node.querySelector('[data-ui="sync-queue.pending"]');
+  expect(notice?.textContent).toContain(failure.label);
+  expect(notice?.querySelector('img')).toBeNull();
+  expect(notice?.textContent).toContain(translate('settings.syncQueue.initialFailure'));
+  expect(notice?.querySelector('a')?.getAttribute('href')).toBe('?section=saving&view=connection');
+  expect(f.node.textContent).not.toContain(translate('settings.syncQueue.noMatches'));
+  await act(async () => f.button('settings.syncQueue.nextPending').click());
+  expect(mocks.read).toHaveBeenLastCalledWith(page.pending.nextCursor, 'problems');
+  expect(f.node.textContent).toContain('Second file');
+  expect(f.node.textContent).not.toContain(failure.label);
+});

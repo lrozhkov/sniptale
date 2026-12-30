@@ -64,6 +64,37 @@ afterEach(async () => {
 
 const layout: QuickEditBackgroundLayout = { padding: 24, cornerRadius: 12 };
 
+it('keeps one effects column only while the background is active', async () => {
+  const change = vi.fn();
+  const render = (background: QuickEditBackgroundSettings) =>
+    act(() => root.render(<ReviewBackgroundInspector background={background} onChange={change} />));
+  render({ enabled: false });
+  const panel = host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')!;
+  expect(panel.children).toHaveLength(1);
+
+  render({ enabled: true, type: 'solid', color: '#000000ff', layout });
+  expect(panel.children).toHaveLength(2);
+  const [fill, effects] = [...panel.children];
+  const type = fill!.querySelector<HTMLDetailsElement>('details')!;
+  const shadow = effects!.querySelector<HTMLDetailsElement>('details')!;
+  expect(type.open).toBe(true);
+  expect(shadow.open).toBe(true);
+  expect(shadow.textContent).toContain('gallery.videoReview.backgroundShadow');
+  expect(effects!.querySelectorAll('details')).toHaveLength(2);
+  expect(effects!.textContent).toContain('editor.scene.backgroundMotion');
+  const toggle = type.querySelector('summary')!;
+  await act(async () => toggle.click());
+  expect(type.open).toBe(false);
+  expect(shadow.open).toBe(true);
+  await act(async () => toggle.click());
+  await act(async () =>
+    fill!.querySelector<HTMLButtonElement>('[title="gallery.videoReview.backgroundImage"]')!.click()
+  );
+  expect(panel.children).toHaveLength(1);
+  expect(fill!.querySelector('input[type="file"]')).not.toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});
+
 it('offers animation and paint keys without window geometry in the composition inspector', async () => {
   const change = vi.fn();
   await act(async () =>
@@ -81,6 +112,8 @@ it('offers animation and paint keys without window geometry in the composition i
   );
   expect(change).toHaveBeenCalledWith({ motion: { mode: 'glow', speed: 50, intensity: 50 } });
   expect(host.querySelector('[aria-label="gallery.videoReview.backgroundPadding"]')).toBeNull();
+  expect(host.querySelector('[aria-label="gallery.videoReview.backgroundShadow"]')).toBeNull();
+  expect(host.querySelector('[aria-label="gallery.videoReview.backgroundZoom"]')).toBeNull();
   await act(async () =>
     root.render(
       <ReviewBackgroundInspector
@@ -165,6 +198,45 @@ it('uses exact shadow text and keeps its draft separate until confirmation', asy
   expect(change).toHaveBeenCalledExactlyOnceWith({
     layout: { ...layout, shadow: { intensity: 50, color: '#475569ff' } },
   });
+});
+
+it('keeps the edited gradient across color previews until Escape cancels the draft', async () => {
+  const change = vi.fn();
+  const preview = vi.fn();
+  const render = () =>
+    act(async () =>
+      root.render(
+        <ReviewBackgroundInspector
+          composition
+          background={{ enabled: true, type: 'solid', color: '#000000ff', layout }}
+          onChange={change}
+          onPreview={preview}
+        />
+      )
+    );
+  await render();
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[data-ui="shared.ui.paint-selector.trigger"]')!.click()
+  );
+  const mode = (kind: 'solid' | 'gradient') =>
+    document.querySelector<HTMLButtonElement>(
+      `button[aria-label="highlighter.paintPicker.${kind}"]`
+    )!;
+  const direction = () => document.querySelector('[data-gradient-handle="direction"]')!;
+  act(() => mode('gradient').click());
+  const initial = direction().getAttribute('aria-valuenow');
+  act(() =>
+    direction().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  );
+  const edited = direction().getAttribute('aria-valuenow');
+  expect(edited).not.toBe(initial);
+  act(() => mode('solid').click());
+  await render();
+  act(() => mode('gradient').click());
+  expect(direction().getAttribute('aria-valuenow')).toBe(edited);
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(preview).toHaveBeenLastCalledWith(null);
+  expect(change).not.toHaveBeenCalled();
 });
 
 it('switches the background kind and commits layout values', async () => {
@@ -466,6 +538,10 @@ it('adapts background motion choices while retaining speed and intensity', async
   const group = () =>
     host.querySelector('[role="group"][aria-label="editor.scene.backgroundMotion"]');
   render();
+  const kind = host.querySelector('[aria-label="gallery.videoReview.background"]');
+  expect(
+    kind?.closest('.sniptale-parameter-row')?.querySelector('.sniptale-parameter-name')?.textContent
+  ).toBe('gallery.videoReview.backgroundType');
   expect(group()?.querySelectorAll('button')).toHaveLength(4);
   act(() =>
     group()!

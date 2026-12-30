@@ -22,19 +22,25 @@ export async function cleanupScreenshotModeAfterNavigation(
   screenshotModeState: ModeState,
   viewportState: ViewportState,
   viewportOwnerState: ViewportOwnerState,
-  webSnapshotViewerPorts: WebSnapshotViewerPorts = new Map()
+  webSnapshotViewerPorts: WebSnapshotViewerPorts = new Map(),
+  navigation: 'tab' | 'viewer-disconnect' = 'tab'
 ): Promise<void> {
   return runScreenshotModeOperation(tabId, async () => {
     const owner = viewportOwnerState.get(tabId);
     const capability =
-      owner === 'viewer' || webSnapshotViewerPorts.has(tabId)
+      navigation === 'viewer-disconnect' || owner === 'viewer' || webSnapshotViewerPorts.has(tabId)
         ? TabRuntimeCapability.OwnedSnapshotViewer
         : TabRuntimeCapability.Regular;
-    await disablePreparationByCapability({
-      capability,
-      ports: webSnapshotViewerPorts,
-      tabId,
-    }).catch((error) => logger.debug('Preparation receiver disappeared during navigation', error));
+    // A Library viewer already detached. Any current port belongs to its replacement.
+    if (navigation === 'tab') {
+      await disablePreparationByCapability({
+        capability,
+        ports: webSnapshotViewerPorts,
+        tabId,
+      }).catch((error) =>
+        logger.debug('Preparation receiver disappeared during navigation', error)
+      );
+    }
     await releaseQuickActionSurface(tabId, viewportState);
     if (capability === TabRuntimeCapability.Regular) {
       await getCaptureSurfaceService().releaseTabOwners(tabId, ['quick-action', 'screenshot']);
@@ -43,7 +49,7 @@ export async function cleanupScreenshotModeAfterNavigation(
     screenshotModeState.delete(tabId);
     viewportOwnerState.delete(tabId);
     viewportState.delete(tabId);
-    webSnapshotViewerPorts.delete(tabId);
+    if (navigation === 'tab') webSnapshotViewerPorts.delete(tabId);
   });
 }
 

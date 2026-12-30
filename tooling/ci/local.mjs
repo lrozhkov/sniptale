@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+import { reportWorkflowDiagnostics } from './workflow-diagnostics.mjs';
 import { createCandidateControlDigest } from './control-digest.mjs';
 import {
   ensureLocalToolchain,
@@ -119,6 +120,28 @@ function releaseResources() {
   }
 }
 
+function recordDiagnostic(session, name, state) {
+  const line = '[ci:diagnostic] ' + name + ' ' + state + '\n';
+  process.stderr.write(line);
+  if (state === 'passed') {
+    session.writeLog(line);
+    return;
+  }
+  session.addStep({
+    stepId: 'qa.rule.wrapper-lifecycle',
+    outcome: state === 'failed' ? 'problems-found' : 'blocked',
+    problemIds: ['ci.diagnostic.' + name.toLowerCase().replaceAll(' ', '-')],
+    diagnostic: {
+      summary: name + ' ' + state + ' after workflow validation failed',
+      locations: [],
+      remediation: 'Check the diagnostic output and correct the workflow before rerunning CI.',
+      ruleDoc: 'docs/tooling/ci-cd.md',
+      evidence: [],
+    },
+    log: line,
+  });
+}
+
 async function executeLocalCi({ session }) {
   const localToolchain = await ensureLocalToolchain({ lane });
   environment = {
@@ -189,11 +212,21 @@ async function executeLocalCi({ session }) {
       return collectReleaseWrapperResults({ session });
     }
     process.stdout.write(`[ci:phase] start ${id}\n`);
+    const validation = id === 'validate-workflows';
     const result = spawnSync(executable, commandArguments, {
       env: environment,
-      stdio: 'inherit',
+      encoding: 'utf8',
+      stdio: validation ? ['ignore', 'pipe', 'inherit'] : 'inherit',
     });
-    status = result.status ?? 1;
+    status = result.error || result.signal ? 1 : (result.status ?? 1);
+    if (validation) {
+      reportWorkflowDiagnostics({
+        result,
+        phases,
+        npm: path.join(localToolchain.root, 'npm'),
+        report: (name, state) => recordDiagnostic(session, name, state),
+      });
+    }
     phases.push({
       id,
       command: [executable, ...commandArguments].join(' '),
@@ -205,7 +238,8 @@ async function executeLocalCi({ session }) {
     process.stdout.write(`[ci:phase] ${status === 0 ? 'passed' : 'failed'} ${id}\n`);
   }
 
-  throw new Error('Local CI prerequisite phase failed.');
+  const failed = phases.find((phase) => phase.status === 'failed');
+  throw new Error('Local CI prerequisite phase failed: ' + failed.id);
 }
 
 process.once('exit', releaseResources);

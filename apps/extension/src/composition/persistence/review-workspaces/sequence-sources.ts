@@ -21,7 +21,7 @@ import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import type { MediaLibraryEntry } from '../media-library/contracts';
 import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
-import { VideoWorkspaceError, type VideoWorkspace } from './contracts';
+import { VideoWorkspaceError, type RampWorkspace, type VideoWorkspace } from './contracts';
 
 type SourceStore =
   | typeof MEDIA_LIBRARY_STORE
@@ -35,9 +35,9 @@ interface SourceTransaction {
 
 /** A local source has one immutable descriptor, including in the redo tail. */
 export function retainedSequenceSources(
-  workspace: Pick<VideoWorkspace, 'formatVersion' | 'baseline' | 'history'>
+  workspace: Pick<VideoWorkspace | RampWorkspace, 'formatVersion' | 'baseline' | 'history'>
 ): readonly SequenceSource[] {
-  if (workspace.formatVersion !== 5) return [];
+  if (workspace.formatVersion !== 5 && workspace.formatVersion !== 7) return [];
   const sequence = workspace.baseline?.sequence;
   if (!sequence) throw new VideoWorkspaceError('invalid');
   const sources = new Map<string, SequenceSource>();
@@ -57,9 +57,12 @@ export function retainedSequenceSources(
 
 /** A transport carrier can change after edits without changing the project's identity. */
 export function sequenceCarrier(
-  workspace: Pick<VideoWorkspace, 'formatVersion' | 'baseline' | 'history' | 'cursor' | 'source'>
+  workspace: Pick<
+    VideoWorkspace | RampWorkspace,
+    'formatVersion' | 'baseline' | 'history' | 'cursor' | 'source'
+  >
 ): SequenceSource | undefined {
-  if (workspace.formatVersion !== 5) return undefined;
+  if (workspace.formatVersion !== 5 && workspace.formatVersion !== 7) return undefined;
   const { history, cursor, source, baseline } = workspace;
   const current = replayReviewHistory(history, cursor, source, baseline);
   const active = current.sequence?.sources;
@@ -69,11 +72,37 @@ export function sequenceCarrier(
   return retained.find(isSequenceVideo) ?? active?.[0] ?? retained[0];
 }
 
+/** Facts from the catalogue, original bytes and recording row, supplied independently of the edit. */
+export interface SequenceOriginal {
+  media: Pick<MediaLibraryEntry, 'id' | 'kind' | 'size' | 'mimeType' | 'source' | 'recordingGroup'>;
+  ref: Pick<AssetRef, 'assetId' | 'size' | 'mimeType'>;
+  recordingGroup?: MediaLibraryEntry['recordingGroup'];
+}
+
+function sameRecordingGroup(
+  group: MediaLibraryEntry['recordingGroup'],
+  catalog: MediaLibraryEntry['recordingGroup']
+) {
+  return (
+    group?.groupId === catalog?.groupId &&
+    group?.startedAt === catalog?.startedAt &&
+    group?.role === catalog?.role
+  );
+}
+
+/** The first-sample time is immutable even for a source reachable only by Redo. */
+export function matchesSequenceOriginal(item: SequenceSource, original: SequenceOriginal): boolean {
+  return (
+    sameRecordingGroup(original.recordingGroup, original.media.recordingGroup) &&
+    matchesSequenceMedia(item, original.media, original.ref)
+  );
+}
+
 /** Match immutable media identity for an admitted row, archive carrier or frozen capture. */
 export function matchesSequenceMedia(
   item: SequenceSource,
-  media: Pick<MediaLibraryEntry, 'id' | 'kind' | 'size' | 'mimeType' | 'source' | 'recordingGroup'>,
-  ref: Pick<AssetRef, 'assetId' | 'size' | 'mimeType'>
+  media: SequenceOriginal['media'],
+  ref: SequenceOriginal['ref']
 ): boolean {
   if (
     media.id !== item.mediaId ||
@@ -132,12 +161,9 @@ async function assertOriginal(tx: SourceTransaction, item: SequenceSource, retai
       const row = parseRecordingEntry(await tx.objectStore(STORE_NAME).get(owner.recordingId));
       if (!row || (!retained && row.lifecycle?.trashedAt !== undefined))
         throw new VideoWorkspaceError('missing-media');
-      const group = row.recordingGroup;
       if (
         row.id !== owner.recordingId ||
-        group?.groupId !== media.recordingGroup?.groupId ||
-        group?.startedAt !== media.recordingGroup?.startedAt ||
-        group?.role !== media.recordingGroup?.role
+        !sameRecordingGroup(row.recordingGroup, media.recordingGroup)
       )
         throw new VideoWorkspaceError('changed-source');
       checkFile(row);
@@ -172,10 +198,10 @@ async function assertOriginal(tx: SourceTransaction, item: SequenceSource, retai
 /** Read-only admission. A new workspace cannot borrow another generation's access to Trash. */
 export async function assertSequenceSources(
   tx: SourceTransaction,
-  next: VideoWorkspace,
-  previous?: VideoWorkspace
+  next: VideoWorkspace | RampWorkspace,
+  previous?: VideoWorkspace | RampWorkspace
 ): Promise<void> {
-  if (next.formatVersion !== 5) return;
+  if (next.formatVersion !== 5 && next.formatVersion !== 7) return;
   if (
     previous &&
     (previous.aggregateId !== next.aggregateId || previous.generation !== next.generation)

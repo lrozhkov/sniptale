@@ -1,6 +1,7 @@
 import { updateQuickEditBackground } from './background';
 import { describe, expect, it } from 'vitest';
 import {
+  computeCompositionLayout,
   computeQuickEditContentRect,
   computeQuickEditSceneLayout,
   computeQuickEditSceneCamera,
@@ -827,5 +828,69 @@ describe('focus keyframes in scene evaluation', () => {
     const legacyMid = evaluateQuickEditCameraAtTime([legacy3d], 2);
     expect(legacyMid.spatial?.perspective).toBeCloseTo(0.6, 10);
     expect(legacyMid.spatial?.rotation).toEqual(mid.spatial?.rotation);
+  });
+});
+
+describe('clip framing', () => {
+  const source = { width: 1920, height: 1080 };
+  const full = { ...source, x: 0, y: 0 };
+  const strip = { x: 0, y: 0, width: 1, height: 144 / 1080 };
+  const graph = { x: 0.6, y: 0.3, width: 0.4, height: 0.4 };
+  const square = { width: 1080, height: 1080 };
+  const frame = (
+    clip: Parameters<typeof computeCompositionLayout>[1]['clip'],
+    output = source,
+    zoom = 1
+  ) =>
+    computeCompositionLayout(
+      {
+        source,
+        output,
+        background: { enabled: false },
+        camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+      },
+      { fit: 'contain', zoom, panX: 0, panY: 0, clip }
+    );
+
+  it('reveals the layer below a 144 px strip without moving the document on resize or return', () => {
+    const ordinary = frame({ crop: strip });
+    expect(ordinary.windowRect).toEqual({ ...full, height: 144 });
+    expect(ordinary.videoRect).toEqual(full);
+    expect(frame({ crop: strip }, { width: 3840, height: 2160 }).visibleVideoRect?.height).toBe(
+      288
+    );
+    const portrait = frame({ crop: strip }, { width: 1080, height: 1920 });
+    expect(portrait.visibleVideoRect?.height).toBeCloseTo(81);
+    expect(portrait.videoRect.y).toBeCloseTo((1920 - 607.5) / 2);
+    expect(frame({ crop: strip })).toEqual(ordinary);
+  });
+
+  it('fits a snapshot only once, then trims the graph in place and overrides composition zoom', () => {
+    const fit = { fit: 'contain' as const, crop: graph, basis: graph };
+    expect(frame({ crop: graph }).windowRect).toEqual({ x: 1152, y: 324, width: 768, height: 432 });
+    expect(frame(fit, source, 2).windowRect).toEqual({
+      ...full,
+      height: expect.closeTo(full.height, 8),
+    });
+    const before = frame(fit, square);
+    expect(before.windowRect.height).toBeCloseTo(607.5);
+    expect(frame({ ...fit, crop: { ...graph, height: 0.3 } }, square).videoRect).toEqual(
+      before.videoRect
+    );
+    expect(frame({ ...fit, fit: 'cover' }, square).windowRect).toEqual({
+      x: 0,
+      y: 0,
+      width: square.width,
+      height: expect.closeTo(square.height, 8),
+    });
+    expect(frame({ crop: graph }, source, 2).videoRect.width).toBe(3840);
+  });
+
+  it('pins a source landmark independently of the mask and clips at the cell edges', () => {
+    const anchor = { x: graph.x, y: graph.y, atX: 0, atY: 0 };
+    const placement = { anchor, crop: graph, scale: 0.5 };
+    expect(frame(placement).windowRect).toEqual({ x: 0, y: 0, width: 384, height: 216 });
+    expect(frame({ ...placement, offsetX: 0.9 }).windowRect.width).toBeCloseTo(192);
+    expect(frame({ ...placement, offsetY: 2 }).windowRect.height).toBe(0);
   });
 });

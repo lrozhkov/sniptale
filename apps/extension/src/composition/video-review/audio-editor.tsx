@@ -7,6 +7,7 @@ import { SelectField } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
+import { EnhanceSpeech } from './speech-enhancement';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import { AudioFadeEnvelope } from './sequence-audio';
 import {
@@ -34,13 +35,13 @@ import {
 } from '../../features/video/review/voiceover-edits';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import { translate } from '../../platform/i18n';
-import { Trash2, AudioLines, Waves, VolumeX, SlidersHorizontal } from 'lucide-react';
+import { Trash2, AudioLines, Waves, VolumeX, SlidersHorizontal, Activity } from 'lucide-react';
 import {
   reviewSelectFieldClassName,
   ReviewDetails,
   ReviewInterval,
   ReviewButton,
-  ReviewMuteVolumeRow,
+  ReviewMixerMute,
   reviewDeleteButtonClassName,
   reviewTextButtonClassName,
 } from './controls';
@@ -83,7 +84,14 @@ function MusicDuckingPreview(props: { clip: QuickEditAudioClip }) {
   const duckedPct = Math.max(0, Math.min(200, basePct * minGain));
   const rows = [
     { label: translate('gallery.videoReview.audioMusic'), amount: basePct },
-    { label: translate('gallery.videoReview.gainDuck'), amount: duckedPct },
+    {
+      label: translate(
+        props.clip.gainPoints?.length
+          ? 'gallery.videoReview.gainMinimum'
+          : 'gallery.videoReview.gainDuck'
+      ),
+      amount: duckedPct,
+    },
   ];
   return (
     <div
@@ -131,6 +139,8 @@ export function ReviewAudioClipEditor(props: {
   onDelete(): void;
 }) {
   const [notice, setNotice] = useState('');
+  const beatSelection = useState(0);
+  const gainSelection = useState(0);
   const lastVolumeRef = useRef(props.clip.volume > 0 ? props.clip.volume : 1);
   if (props.clip.volume > 0) lastVolumeRef.current = props.clip.volume;
   const ownerKey = JSON.stringify(['gallery-take', props.clip.id, props.clip.assetId]);
@@ -143,21 +153,19 @@ export function ReviewAudioClipEditor(props: {
     : reviewVoiceoverRange(props.clip);
   const audition = { asset: assetId, start: () => sourceOffset, end: sourceOffset + duration };
   const isMuted = props.clip.muted || props.clip.volume === 0;
+  const volumePercent = props.clip.volume * 100;
   const tempo = props.clip.tempo ?? audioClipFields.tempo.initial;
   const tempoPreset = tempoPresets.find((option) => option.value === String(tempo));
 
   const toggleMute = () => {
-    if (isMuted) {
-      props.onPatch({
-        volume: props.clip.volume > 0 ? props.clip.volume : lastVolumeRef.current || 1,
-        ...(props.clip.muted ? { muted: false } : {}),
-      });
-    } else {
-      lastVolumeRef.current = props.clip.volume;
-      props.onPatch({ volume: 0 });
-    }
+    props.onPatch({
+      muted: !isMuted,
+      ...(props.clip.volume === 0 ? { volume: lastVolumeRef.current } : {}),
+    });
   };
 
+  const beatsLabel = translate('gallery.videoReview.beats');
+  const gainLabel = translate('gallery.videoReview.gainCurve');
   const sections = [
     {
       id: 'audio',
@@ -167,12 +175,16 @@ export function ReviewAudioClipEditor(props: {
         <ReviewInspectorColumns>
           <ReviewDetails
             level="group"
-            label={translate('gallery.videoReview.volume')}
+            label={translate('videoEditor.sidebar.audioClipLabel')}
+            summary={`${Math.round(volumePercent)}%`}
             preferenceId="audio:mixer"
+            actions={
+              <ReviewMixerMute muted={isMuted} disabled={props.busy} onToggleMute={toggleMute} />
+            }
             initiallyOpen
           >
             <div className="sniptale-parameter-stack">
-              <ReviewMuteVolumeRow muted={isMuted} disabled={props.busy} onToggleMute={toggleMute}>
+              <div className={isMuted ? 'min-w-0 opacity-60' : 'min-w-0'}>
                 <DraftNumericRow
                   label={translate('gallery.videoReview.audioClipVolume')}
                   rangePresentation="field"
@@ -183,7 +195,7 @@ export function ReviewAudioClipEditor(props: {
                   min={audioClipFields.volume.min * 100}
                   max={audioClipFields.volume.max * 100}
                   step={audioClipFields.volume.step * 100}
-                  value={props.clip.volume * 100}
+                  value={volumePercent}
                   disabled={props.busy}
                   onChange={(value) =>
                     props.onPatch({
@@ -192,7 +204,7 @@ export function ReviewAudioClipEditor(props: {
                     })
                   }
                 />
-              </ReviewMuteVolumeRow>
+              </div>
               {props.lane === 'music' && (
                 <SelectField
                   className={reviewSelectFieldClassName}
@@ -220,6 +232,7 @@ export function ReviewAudioClipEditor(props: {
             <ReviewDetails
               level="group"
               label={translate('gallery.preview.player.speed')}
+              summary={`${tempo}×`}
               preferenceId="audio:tempo"
               initiallyOpen
             >
@@ -289,22 +302,30 @@ export function ReviewAudioClipEditor(props: {
       label: translate('audioProcessing.title'),
       icon: SlidersHorizontal,
       content: (
-        <ReviewInspectorColumns>
-          <ReviewDetails
-            level="group"
-            label={translate('audioProcessing.title')}
-            preferenceId="audio:effects"
-            initiallyOpen
-          >
-            <AudioTakeProcessingFields
-              clip={props.clip}
-              disabled={props.busy}
-              onPatch={props.onPatch}
-              createDefaultProcessing={presets.createDefaultProcessing}
-              renderAdd={(controls) =>
-                renderReviewAudioEffectAdd(controls, audition, props.clip.audioProcessing)
-              }
-              presetControls={
+        <AudioTakeProcessingFields
+          clip={props.clip}
+          disabled={props.busy}
+          onPatch={props.onPatch}
+          createDefaultProcessing={presets.createDefaultProcessing}
+          renderAdd={(controls) =>
+            renderReviewAudioEffectAdd(controls, audition, props.clip.audioProcessing)
+          }
+          renderGroup={(actions, fields) => (
+            <ReviewInspectorColumns>
+              <ReviewDetails
+                level="group"
+                label={translate('audioProcessing.title')}
+                preferenceId="audio:effects"
+                actions={actions}
+                initiallyOpen
+              >
+                {props.lane === 'voiceover' && (
+                  <EnhanceSpeech
+                    scope={{ kind: 'voiceover', id: props.clip.id }}
+                    clip={props.clip}
+                    disabled={props.busy}
+                  />
+                )}
                 <ReviewAudioPresetControls
                   key={ownerKey}
                   {...presets}
@@ -313,26 +334,28 @@ export function ReviewAudioClipEditor(props: {
                   disabled={props.busy}
                   onApply={(audioProcessing) => props.onPatch({ audioProcessing })}
                 />
-              }
-            />
-          </ReviewDetails>
-        </ReviewInspectorColumns>
+                {fields}
+              </ReviewDetails>
+            </ReviewInspectorColumns>
+          )}
+        />
       ),
     },
     {
       id: 'animation',
-      label: translate('gallery.videoReview.audioClipVolume'),
-      icon: SlidersHorizontal,
+      label: `${beatsLabel} · ${gainLabel}`,
+      icon: Activity,
       content: (
         <ReviewInspectorColumns>
           <ReviewDetails
             level="group"
-            label={translate('gallery.videoReview.beats')}
+            label={`${beatsLabel} · ${props.clip.beatMarkers?.length ?? 0}`}
             preferenceId="audio:beats"
             initiallyOpen
           >
             <BeatFields
               key={ownerKey + '-beats'}
+              selection={beatSelection}
               analyze={
                 props.lane === 'music' && !props.playing && !props.busy
                   ? async (start, end, signal) => {
@@ -359,7 +382,7 @@ export function ReviewAudioClipEditor(props: {
           </ReviewDetails>
           <ReviewDetails
             level="group"
-            label={translate('gallery.videoReview.gainCurve')}
+            label={`${gainLabel} · ${props.clip.gainPoints?.length ?? 0}`}
             preferenceId="audio:gain"
             initiallyOpen
           >
@@ -371,6 +394,7 @@ export function ReviewAudioClipEditor(props: {
                 )}
               <AudioGainFields
                 key={ownerKey}
+                selection={gainSelection}
                 points={props.clip.gainPoints}
                 start={props.clip.sourceOffset}
                 end={props.clip.sourceOffset + props.clip.duration}
@@ -431,9 +455,9 @@ export function ReviewAudioClipEditor(props: {
     <>
       <ReviewButton
         label={translate('gallery.videoReview.audioClipMute')}
-        disabled={props.busy || props.clip.volume === 0}
+        disabled={props.busy || isMuted}
         className={`${reviewTextButtonClassName} !w-full justify-start`}
-        onClick={() => props.onPatch({ volume: 0 })}
+        onClick={toggleMute}
       >
         <VolumeX size={15} aria-hidden="true" />
         <span>{translate('gallery.videoReview.audioClipMute')}</span>
@@ -494,7 +518,7 @@ export function ReviewAudioInspectorSection(props: {
       resultTime={props.resultTime}
       clip={selected.clip}
       lane={selected.lane}
-      busy={props.busy}
+      busy={props.busy || !!props.advanced?.ui?.lockedTracks?.[selected.lane]}
       onPatch={(patch) => void props.audio.patchClip(selected.lane, selected.clip.id, patch)}
       onDelete={() => void props.audio.removeClip(selected.lane, selected.clip.id)}
     />

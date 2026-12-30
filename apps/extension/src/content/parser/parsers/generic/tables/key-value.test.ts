@@ -284,6 +284,7 @@ function registerNoOutputFallbackTests() {
     );
     dataTableWithoutRows.append(hiddenDataRow);
 
+    document.body.append(hiddenKeyValueTable, dataTableWithoutRows);
     expect(parser.parse(hiddenKeyValueTable, createContext())).toEqual({});
     expect(parser.parse(dataTableWithoutRows, createContext())).toEqual({});
   });

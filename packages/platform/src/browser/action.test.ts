@@ -17,6 +17,8 @@ describe('browser action adapters', () => {
         setIcon: vi.fn(),
         setBadgeBackgroundColor: vi.fn(),
         setBadgeText: vi.fn(),
+        getTitle: vi.fn().mockResolvedValue('Recording'),
+        setBadgeTextColor: vi.fn(),
         setTitle: vi.fn(),
       },
     };
@@ -29,6 +31,10 @@ describe('browser action adapters', () => {
     await browserAction.setIcon({ path: 'icons/icon-16.png' });
     await browserAction.setBadgeBackgroundColor({ color: '#ff0000' });
     await browserAction.setBadgeText({ text: 'REC' });
+    await browserAction.setBadgeTextColor({ color: '#ffffff' });
+    expect(await browserAction.getTitle({})).toBe('Recording');
+    expect(chromeStub.action.getTitle).toHaveBeenCalledWith({});
+    expect(chromeStub.action.setBadgeTextColor).toHaveBeenCalledWith({ color: '#ffffff' });
     await browserAction.setTitle({ title: 'Recording' });
 
     expect(chromeStub.action.openPopup).toHaveBeenCalledWith({ windowId: 8 });

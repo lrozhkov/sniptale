@@ -9,6 +9,7 @@ import {
   routeLocalDataErasureMessageMock,
 } from '../../../../../../../tooling/test/support/background-runtime-messaging.test-support';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { eraseLocalExtensionDataFromBackground } from '../runtime-wiring/privacy-erasure';
 import { resetPopupTabRouteCapabilitiesForTests } from '../capabilities/popup-tab/route-capabilities';
 
 beforeEach(() => {
@@ -31,5 +32,10 @@ it('routes local data erasure through the background-owned runtime state seam', 
   routeLocalDataErasureMessageMock.mockReturnValue(true);
 
   expectListenerResult(true, listener, message, sender, sendResponse);
-  expect(routeLocalDataErasureMessageMock).toHaveBeenCalledWith(message, sendResponse, deps);
+  expect(routeLocalDataErasureMessageMock).toHaveBeenCalledWith(
+    message,
+    sendResponse,
+    deps,
+    eraseLocalExtensionDataFromBackground
+  );
 });

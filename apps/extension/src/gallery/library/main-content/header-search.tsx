@@ -1,5 +1,5 @@
 import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
-import { getGalleryPrimaryShortcut, getGalleryShortcutTitle } from '../keyboard/shortcut-labels';
+import { getGalleryPrimaryShortcut } from '../keyboard/shortcut-labels';
 import { Search, X } from 'lucide-react';
 import { useContext, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { translate } from '../../../platform/i18n';
@@ -40,10 +40,7 @@ export function GalleryHeaderSearchField(props: {
         aria-label={translate(
           props.trashMode ? 'gallery.app.trashSearchLabel' : 'gallery.app.searchLabel'
         )}
-        title={getGalleryShortcutTitle(
-          translate(props.trashMode ? 'gallery.app.trashSearchLabel' : 'gallery.app.searchLabel'),
-          getGalleryPrimaryShortcut('F')
-        )}
+        aria-keyshortcuts={props.searchNavigation ? getGalleryPrimaryShortcut('F').aria : undefined}
         value={props.search}
         onChange={(event) => props.onSearchChange(event.target.value)}
         onKeyDown={(event) => {

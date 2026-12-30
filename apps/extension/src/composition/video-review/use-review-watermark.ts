@@ -102,7 +102,13 @@ export function useReviewWatermark(args: {
       setDraft(null);
       return true;
     } catch (failure) {
-      if (lifecycle.current === owner && !signal.aborted)
+      const retained = owner.retained?.attachment.hasRetainedAsset();
+      if (signal.aborted && !retained) owner.retained = null;
+      if (
+        lifecycle.current === owner &&
+        !owner.controller.signal.aborted &&
+        (!signal.aborted || retained)
+      )
         setError(translate('gallery.videoReview.saveFailed'));
       throw failure;
     } finally {
@@ -376,6 +382,6 @@ async function attachWatermarkImage(args: {
   }
   operation.attempt.signal = signal;
   await operation.attachment.run();
-  assertCurrent(owner, signal);
   owner.retained = null;
+  assertCurrent(owner, signal);
 }

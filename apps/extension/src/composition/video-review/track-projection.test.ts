@@ -1,7 +1,11 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { expect, it } from 'vitest';
 import {
   createTrackProjection,
   reviewAudioClipRows,
+  reviewOriginalAudioDisplayRange,
+  reviewOriginalAudioResultRange,
+  reviewOriginalAudioSourceTime,
   reviewTimelineNavigationBounds,
 } from './track-projection';
 
@@ -144,4 +148,95 @@ it('groups music roles without duplicating clips or leaving gaps for missing rol
     ['fx', 2],
     ['later', 2],
   ]);
+});
+
+it('round trips a source selection and spoken sample through both ramp edges', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+  const edit = {
+    id: 'typing',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: motion.store(),
+  } as const;
+  const projection = createTrackProjection(12, [edit]);
+  for (const [result, source] of [
+    [2.2, 2.3125],
+    [2.4, 3],
+    [4.05, 9.375],
+    [4.65, 10.2],
+  ] as const) {
+    expect(projection.position(result) * 12).toBeCloseTo(source, 9);
+    expect(projection.output(source)).toBeCloseTo(result, 9);
+  }
+});
+
+it('places a waveform and its trimmed selection on an independent audio clock inside a ramp', () => {
+  const shape = {
+    sourceStart: 2,
+    sourceEnd: 10,
+    curve: 'smooth' as const,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+  };
+  const motion = SpeedRamp.create(shape, { mode: 'speed', rate: 4 });
+  const speed = {
+    id: 'typing',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: motion.store(),
+  } as const;
+  const still = {
+    id: 'still',
+    kind: 'freeze',
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    frameTime: 1.98,
+    frameDuration: 0.04,
+    duration: 0.2,
+    shiftAudio: false,
+    shiftCamera: false,
+  } as const;
+  const cut = {
+    id: 'cut',
+    kind: 'cut',
+    start: 10,
+    end: 11,
+    requestedStart: 10,
+    requestedEnd: 11,
+  } as const;
+  const projection = createTrackProjection(12, [speed, still, cut]);
+  const selection = { start: 2.3125, end: 9.375 };
+  const mapped = reviewOriginalAudioResultRange(projection.audioTimeline, selection)!;
+  expect(mapped.start).toBeCloseTo(2.2, 10);
+  expect(mapped.end).toBeCloseTo(4.05, 10);
+  const position = reviewOriginalAudioDisplayRange(projection, selection);
+  expect(reviewOriginalAudioSourceTime(projection, position.start)).toBeCloseTo(
+    selection.start,
+    10
+  );
+  expect(reviewOriginalAudioSourceTime(projection, position.end)).toBeCloseTo(selection.end, 10);
+  expect(
+    reviewOriginalAudioResultRange(projection.audioTimeline, { start: 10, end: 11 })
+  ).toBeUndefined();
+  expect(reviewOriginalAudioDisplayRange(projection, cut)).toEqual({
+    start: projection.display.sourceToDisplay(10),
+    end: projection.display.sourceToDisplay(11, 'end'),
+  });
+  expect(reviewOriginalAudioDisplayRange(undefined, selection)).toBe(selection);
+  expect(reviewOriginalAudioSourceTime(projection, projection.display.duration)).toBe(12);
 });

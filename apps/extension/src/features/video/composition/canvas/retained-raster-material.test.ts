@@ -39,6 +39,26 @@ it('keeps borrowed pixels stable and releases a temporary replacement after its 
   f.owner.dispose();
 });
 
+it('allows explicit pressure relief during replacement without releasing live readers', () => {
+  const f = fixture();
+  const first = f.owner.borrow(f.identity, 'first', f.allocate);
+  expect(f.owner.releaseIdle()).toBe(false);
+  first.release();
+  const next = f.owner.borrow(f.identity, 'next', () => {
+    expect(f.owner.releaseIdle()).toBe(true);
+    expect(f.owner.releaseIdle()).toBe(false);
+    return f.allocate();
+  });
+  expect(f.allocate.mock.results[0]!.value!.release).toHaveBeenCalledOnce();
+  const same = f.owner.borrow(f.identity, 'next', f.allocate);
+  expect(same.value).toBe(next.value);
+  next.release();
+  expect(f.owner.releaseIdle()).toBe(false);
+  same.release();
+  f.owner.dispose();
+  expect(f.allocate.mock.results[1]!.value!.release).toHaveBeenCalledOnce();
+});
+
 it('retires idle pixels only after replacement allocation and painting succeed', () => {
   const f = fixture();
   const first = f.owner.borrow(f.identity, 'first', f.allocate);

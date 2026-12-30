@@ -1,8 +1,12 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
 import {
   assertContentRuntimeMessagingInputsAreCompact,
   assertInjectedI18nInputsAreScoped,
+  createInlineCssTextPlugin,
   createReleaseSafeDependencyAliasPlugin,
 } from '../../../apps/extension/build/injected-build-support';
 import { esbuildI18nCatalogs } from '../../../apps/extension/build/i18n-catalogs';
@@ -94,4 +98,39 @@ it('permits the emitted English-only bootstrap projection without full catalogs'
   });
   expect(Object.keys(result.metafile.inputs)).toContain('sniptale-i18n:bootstrap');
   expect(() => assertInjectedI18nInputsAreScoped(result.metafile.inputs)).not.toThrow();
+});
+
+it('preserves both inline CSS modules without publishing the checkout path', async ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), 'inline-css-'));
+  onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+  for (const dir of ['one', 'two']) {
+    mkdirSync(join(root, dir));
+    writeFileSync(join(root, dir, 'shared.css'), '.marker-' + dir + ' { display: block; }');
+  }
+  const result = await build({
+    absWorkingDir: root,
+    stdin: {
+      contents:
+        "import a from './one/shared.css?inline'; import b from './two/shared.css?inline'; console.log(a, b)",
+      resolveDir: root,
+    },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    sourcemap: true,
+    metafile: true,
+    plugins: [createInlineCssTextPlugin(root)],
+  });
+  const script = result.outputFiles.find((file) => file.path.endsWith('.js'))?.text;
+  expect(script).toContain('.marker-one');
+  expect(script).toContain('.marker-two');
+  for (const file of result.outputFiles) expect(file.text).not.toContain(root);
+  expect(Object.keys(result.metafile.inputs)).toEqual(
+    expect.arrayContaining([
+      'sniptale-inline-css:one/shared.css',
+      'sniptale-inline-css:two/shared.css',
+    ])
+  );
 });

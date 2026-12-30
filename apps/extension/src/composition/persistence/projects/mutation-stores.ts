@@ -7,6 +7,7 @@ import {
   VIDEO_PROJECT_REVISIONS_STORE,
   SYNC_CAPTURE_STORE,
   SYNC_CONNECTION_STORE,
+  WEB_SNAPSHOTS_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_REVIEW_IDENTITIES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
@@ -42,7 +43,7 @@ export function createProjectMutationStores(
   const tx = db.transaction(
     [
       ...SCENARIO_CAPTURE_STORES,
-      ...(options.checkpointAdmission ? [SYNC_CONNECTION_STORE] : []),
+      ...(options.checkpointAdmission ? [SYNC_CONNECTION_STORE, WEB_SNAPSHOTS_STORE] : []),
       ...(options.reviewSourceAdmission ? [VIDEO_REVIEW_IDENTITIES_STORE] : []),
       VIDEO_PROJECT_REVISIONS_STORE,
       SYNC_CAPTURE_STORE,

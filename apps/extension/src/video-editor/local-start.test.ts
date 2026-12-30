@@ -60,6 +60,18 @@ beforeEach(() => {
   db.entry.mockImplementation((id) => [first, second].find((item) => item.id === id));
 });
 
+it('resolves an explicit saved recording set without opening the group picker', async () => {
+  const { signal, source, open } = setup();
+  const id = 'recording:quick-project:' + crypto.randomUUID();
+  await expect(resolveLocalTarget({ kind: 'workspace', id }, signal)).resolves.toEqual({
+    aggregateId: id,
+  });
+  await source.open(id);
+  expect(open).toHaveBeenCalledExactlyOnceWith({ aggregateId: id });
+  expect(db.library).not.toHaveBeenCalled();
+  expect(db.import).not.toHaveBeenCalled();
+});
+
 it('lists active Review metadata, preserving unavailable projects and excluding trash', async () => {
   const { open, source } = setup();
   const project = { aggregateId: 'p', sourceMediaId: first.id, lifecycle: {} };
@@ -95,10 +107,9 @@ it('refreshes only on library changes and loads thumbnails on demand', async () 
   db.thumbnail.mockResolvedValueOnce({ blob: cover });
   expect(await source.thumbnail('p', signal)).toBe(cover);
   expect(db.blob).not.toHaveBeenCalled();
-  db.blob.mockResolvedValueOnce(file);
-  db.frame.mockResolvedValueOnce(cover);
-  expect(await source.thumbnail(first.id, signal)).toBe(cover);
-  expect(db.frame).toHaveBeenCalledWith(file);
+  expect(await source.thumbnail(first.id, signal)).toBeUndefined();
+  expect(db.blob).not.toHaveBeenCalled();
+  expect(db.frame).not.toHaveBeenCalled();
   expect(await source.thumbnail('missing', signal)).toBeUndefined();
   controller.abort();
   await expect(source.thumbnail('p', signal)).rejects.toThrow();

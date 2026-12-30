@@ -5,6 +5,8 @@ import {
   type RecordingMediaPermissionBootstrap,
   type RecordingMediaPermissionResult,
 } from '@sniptale/runtime-contracts/video/types/messages.surface';
+import { initializeAppTheme } from '../ui/theme';
+import { bindEmbeddedHints } from '../ui/native-hints/embedded';
 import { createRuntimeMessagingTransport } from '../platform/runtime-messaging';
 import { createTranslator, prepareTranslations } from '../platform/i18n';
 import { openMediaPermissionSettingsPage } from '../platform/navigation/extension-pages';
@@ -41,7 +43,7 @@ function mountPermissionSession(bootstrap: RecordingMediaPermissionBootstrap, po
   }
   const translate = createTranslator(bootstrap.locale);
   document.documentElement.lang = bootstrap.locale;
-  document.documentElement.dataset['theme'] = bootstrap.theme;
+  const disposeTheme = initializeAppTheme(bootstrap.theme, document.documentElement);
   main.hidden = false;
   main.setAttribute('aria-labelledby', 'heading');
   heading.textContent = translate(
@@ -53,6 +55,7 @@ function mountPermissionSession(bootstrap: RecordingMediaPermissionBootstrap, po
   cancel.setAttribute('aria-label', translate('common.actions.close'));
   cancel.title = translate('common.actions.close');
   settings.textContent = translate('content.toolbar.videoRecordingPermissionSettings');
+  const disposeHints = bindEmbeddedHints(document);
   let disposed = false;
   const permission =
     bootstrap.request.command.deviceKind === 'audioinput' ? 'microphone' : 'camera';
@@ -109,6 +112,10 @@ function mountPermissionSession(bootstrap: RecordingMediaPermissionBootstrap, po
   });
   const dispose = () => {
     disposed = true;
+    window.removeEventListener('pagehide', dispose);
+    window.removeEventListener('unload', dispose);
+    disposeTheme();
+    disposeHints();
     session.dispose();
     port.close();
   };

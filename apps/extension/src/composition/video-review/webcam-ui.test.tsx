@@ -224,7 +224,19 @@ it('edits camera placement, appearance and signed timing through inspector contr
     await choose(label('webcamPlacement'), label(`webcamPlacement_${preset}`));
     expect(editor.placement?.x).toBeGreaterThanOrEqual(0);
     expect(editor.placement!.x + editor.placement!.width).toBeLessThanOrEqual(1);
+    if (preset === 'full') {
+      expect(field(label('webcam_x'))).toBeNull();
+      expect(field(label('webcam_y'))).toBeNull();
+    }
   }
+  const precise = field(label('webcam_x')).closest('details')!;
+  expect(precise.querySelector('summary')?.textContent).toBe(label('precisePosition'));
+  expect(precise.open).toBe(false);
+  expect(precise.contains(field(label('webcam_y')))).toBe(true);
+  expect(precise.contains(field(label('webcam_width')))).toBe(false);
+  expect(precise.contains(field(label('webcam_height')))).toBe(false);
+  act(() => precise.querySelector('summary')!.click());
+  expect(precise.open).toBe(true);
   await enter(label('webcam_x'), '20');
   await enter(label('webcam_y'), '25');
   await enter(label('webcam_width'), '90');
@@ -282,6 +294,7 @@ it('edits camera placement, appearance and signed timing through inspector contr
 it('selects a split pane and restores docked placement without rewriting its authored rectangle', async () => {
   render = () => root.render(<ReviewWebcamInspector editor={editor} />);
   act(render);
+  expect(field(label('webcamPosition'))).toBeNull();
   const dock = editor.placement;
   await choose(label('webcamSplit'), label('webcamSplit_left'));
   expect(editor.setSplit).toHaveBeenCalledWith('left');
@@ -318,7 +331,9 @@ it('edits an authored position and respects neighboring time bounds and transiti
   render = () => root.render(<ReviewWebcamInspector editor={editor} />);
   act(render);
   section('webcam-timing');
-  expect(field(label('webcamOffset'))).not.toBeNull();
+  const offset = field(label('webcamOffset')).closest('[role="group"]')!;
+  expect(offset.getAttribute('aria-label')).toBe(label('webcamOffsetHint'));
+  expect(offset.getAttribute('title')).toBe(label('webcamOffsetHint'));
   expect(field(label('webcamPositionTime'))).not.toBeNull();
   expect(field(label('webcamTransitionDuration'))).toBeNull();
   await choose(label('webcamTransition'), label('webcamSmooth'));
@@ -353,29 +368,40 @@ it('edits an authored position and respects neighboring time bounds and transiti
   expect(editor.remove).toHaveBeenCalledOnce();
 });
 
-it('explains unavailable hide intervals and keeps hidden bounds on the timeline without exposing layout', async () => {
-  editor.canHide = vi.fn(() => false);
-  render = () =>
-    root.render(<ReviewWebcamInspector editor={editor} range={{ start: 3, end: 5 }} />);
-  act(render);
-  expect(field(label('webcamHideRange')).disabled).toBe(true);
-  expect(field(label('webcamHideRange')).title).toBe(label('webcamHideConflict'));
-  editor.hidden = { id: 'hidden', start: 3, end: 5 };
-  editor.selection = { kind: 'webcam-hidden', id: 'hidden' };
-  editor.candidate = null;
-  act(render);
-  expect(field(label('webcamPlacement'))).toBeNull();
-  expect(field(label('rangeStart'))).toBeNull();
-  expect(field(label('rangeEnd'))).toBeNull();
-  expect(host.querySelector('[role="tablist"]')).toBeNull();
-  expect(host.querySelector('[role="status"]')?.textContent).toBe(label('webcamHidden'));
-  click('removeEdit');
-  expect(editor.remove).toHaveBeenCalledOnce();
-  expect(editor.hide).not.toHaveBeenCalled();
-  editor.camera = undefined;
-  act(render);
-  expect(host.textContent).toBe('');
-});
+it.each(['sections', 'all'] as const)(
+  'explains hide conflicts and restores the hidden interval without extra controls in %s',
+  (value) => {
+    editor.canHide = vi.fn(() => false);
+    render = () =>
+      root.render(
+        <ReviewInspectorPresentation value={value}>
+          <ReviewWebcamInspector editor={editor} range={{ start: 3, end: 5 }} />
+        </ReviewInspectorPresentation>
+      );
+    act(render);
+    expect(field(label('webcamHideRange')).disabled).toBe(true);
+    expect(field(label('webcamHideRange')).title).toBe(label('webcamHideConflict'));
+    editor.hidden = { id: 'hidden', start: 3, end: 5 };
+    editor.selection = { kind: 'webcam-hidden', id: 'hidden' };
+    editor.candidate = null;
+    act(render);
+    expect(field(label('webcamPlacement'))).toBeNull();
+    expect(field(label('rangeStart'))).toBeNull();
+    expect(field(label('rangeEnd'))).toBeNull();
+    expect(field(label('webcamHideRange'))).toBeNull();
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.disclosure"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.interval"]')).not.toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(label('webcamHidden'));
+    expect(field(label('sequenceShowVideo')).dataset['selectionAction']).toBe('delete');
+    click('sequenceShowVideo');
+    expect(editor.remove).toHaveBeenCalledOnce();
+    expect(editor.hide).not.toHaveBeenCalled();
+    editor.camera = undefined;
+    act(render);
+    expect(host.textContent).toBe('');
+  }
+);
 
 it('omits the no-op remove action at track root while preserving available track actions', () => {
   editor.selection = { kind: 'none' };
@@ -396,6 +422,7 @@ it('omits the no-op remove action at track root while preserving available track
       />
     );
   act(render);
+  expect(field(label('webcamPosition'))).not.toBeNull();
   expect(field(label('removeEdit'))).toBeNull();
   expect(field(label('webcamDisable'))).toBeNull();
   click('webcamAddPosition');
@@ -424,6 +451,13 @@ it('renders webcam crop once in layout without duplicating it in appearance or a
       </ReviewInspectorPresentation>
     )
   );
+  const columns = host.querySelectorAll(
+    '[data-presentation="all"] > .review-inspector-section-column'
+  );
+  expect(columns).toHaveLength(2);
+  expect(columns[0]!.querySelector('[data-section="webcam-layout"]')).not.toBeNull();
+  expect(columns[1]!.querySelector('[data-section="webcam-appearance"]')).not.toBeNull();
+  expect(columns[1]!.querySelector('[data-section="webcam-timing"]')).not.toBeNull();
   expect(
     host.querySelector(
       '[data-section="webcam-layout"] input[aria-label="videoEditor.sidebar.cameraCropZoom"]'
@@ -687,7 +721,9 @@ it('shows separate covered camera points and commits a move in display coordinat
     pointer(first, 'pointerdown', 300);
     now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     pointer(first, 'pointermove', 340);
-    expect(first.style.left).toBe(`${(3.4 / 12) * 100}%`);
+    const probe = document.createElement('div');
+    probe.style.left = `${(3.4 / 12) * 100}%`;
+    expect(first.style.left).toBe(probe.style.left);
     vi.mocked(editor.movePosition).mockImplementation(() => null);
     pointer(first, 'pointerup', 350);
     expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('covered-3', 3.5);
@@ -769,6 +805,13 @@ it('retains shadow angle across inspector modes and normalizes a full turn', asy
   expect(host.querySelector(`[title="${label('webcamShadowDirection_angle')}"]`)).toBeNull();
   await enter(label('webcamShadow'), '60');
   await choose(label('webcamShadowDirection'), label('webcamShadowDirection_angle'));
+  const angleRange = field(label('webcamShadowAngle range'));
+  expect(angleRange.type).toBe('range');
+  act(() => {
+    angleRange.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    angleRange.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(editor.camera?.shadowDirection).toEqual({ mode: 'angle', angle: 1 });
   await enter(label('webcamShadowAngle'), '225');
   for (const mode of ['center', 'nearest-edge', 'classic']) {
     await choose(label('webcamShadowDirection'), label(`webcamShadowDirection_${mode}`));

@@ -4,13 +4,20 @@ import { createProjectAssetEntry } from '../../composition/persistence/projects/
 import { buildProjectAssetMediaEntry } from '../../composition/persistence/media-library/entry-mapping';
 import { workspace as reviewTemplate } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
 import { materializeVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-metadata';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import type { CapturedVideoReviewRows } from '../../composition/persistence/sync-capture/review-snapshot';
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
 import type { stageRootObjects } from '../media-hub-backup/v6/staging';
 import { encodeCapturedVideoReviewRoot } from './captured-review';
 import { projectSyncCatalog, type CatalogAttempt } from './catalog-graph';
-import { createSyncAttempt, hashSyncText, parseSyncAttemptText } from './wire-record';
+import {
+  createSyncAttempt,
+  hashSyncText,
+  parseSyncAttemptText,
+  syncOperationVersionForRoot,
+} from './wire-record';
 import { prepareCatalogReplica } from './incoming';
 import type { SyncRemoteStore } from './remote-store';
 
@@ -104,7 +111,7 @@ async function record(
 ): Promise<CatalogAttempt> {
   const operationText = JSON.stringify({
     format: 'sniptale-sync-operation',
-    version: 1,
+    version: syncOperationVersionForRoot(envelope, reviewSourceMediaId ? 'video-review' : 'media'),
     spaceId: 'space',
     operationId,
     rootKind: reviewSourceMediaId ? 'video-review' : 'media',
@@ -127,7 +134,7 @@ async function record(
   );
   return { ...(await parseSyncAttemptText(attempt.recordText)), operationText };
 }
-async function fixture() {
+async function fixture(linked = false) {
   const original = asset('source', 'video/webm');
   const background = asset('background', 'image/png');
   const music = asset('music', 'audio/mpeg');
@@ -167,6 +174,31 @@ async function fixture() {
       fadeOut: 0,
     },
   ];
+  if (linked) {
+    const ramp = SpeedRamp.create(
+      { sourceStart: 0, sourceEnd: 2, inSeconds: 0.1, outSeconds: 0.3, curve: 'smooth' },
+      { mode: 'speed', rate: 2 }
+    ).store();
+    review.formatVersion = 6;
+    review.baseline = {
+      edits: [
+        {
+          kind: 'speed',
+          id: 'ramp',
+          start: 0,
+          end: 2,
+          requestedStart: 0,
+          requestedEnd: 2,
+          rate: 2,
+          audio: 'speed',
+          ramp,
+        },
+      ],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(review.advanced),
+    };
+  }
   const carrier = await encodeCapturedVideoReviewRoot({
     review: { workspace: review, draft: null },
     source: {
@@ -346,5 +378,29 @@ it('reuses a private resident Review background while preserving admitted source
     'target-music'
   );
   expect(f.reads).toEqual([]);
+  expect(io.discard).not.toHaveBeenCalled();
+});
+
+it('prepares a speed profile, private background and renamed source before journal publication', async () => {
+  const f = await fixture(true);
+  const result = await prepareCatalogReplica({
+    ...f,
+    rootKind: 'video-review',
+    rootId: reviewId,
+    signal: new AbortController().signal,
+  });
+  if (result.payload.kind !== 'video-review') throw new Error('Expected review.');
+  const { root, dependencies } = result.payload.input;
+  expect(root.review.workspace).toMatchObject({
+    formatVersion: 6,
+    aggregateId: reviewId,
+    sourceMediaId: mediaId,
+    sourceAssetId: 'target-original',
+    baseline: { edits: [{ kind: 'speed', rate: 2, ramp: { inSeconds: 0.1, outSeconds: 0.3 } }] },
+  });
+  expect(root.assets.find((item) => item.entry.id === 'music')?.ref.assetId).toBe('target-music');
+  expect(dependencies[0]?.expectedBasis).toEqual(['source-renamed']);
+  expect(f.reads).toHaveLength(1);
+  expect(io.journal).toHaveBeenCalledTimes(1);
   expect(io.discard).not.toHaveBeenCalled();
 });

@@ -401,11 +401,9 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     await expect(scope).toContainText(label('gallery.videoReview.transitionScopeVideo'));
     const button = (key: Parameters<typeof label>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
-    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await dialog.locator('[data-review-header-track="style"] [data-review-track-select]').click();
     await dialog
-      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-      .click();
-    await dialog
+      .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
       .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
       .click();
     const browserHeader = button('windowHeader.browser');
@@ -669,14 +667,9 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
 
     await drawer.getByRole('button', { name: label('common.actions.cancel'), exact: true }).click();
     await expect(drawer).toBeHidden();
-    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await dialog.locator('[data-review-header-track="style"] [data-review-track-select]').click();
     await dialog
-      .getByRole('tab', {
-        name: label('videoEditor.sidebar.inspectorGroupStyle'),
-        exact: true,
-      })
-      .click();
-    await dialog
+      .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
       .getByRole('tab', {
         name: label('videoEditor.sidebar.sourceFiltersEnabled'),
         exact: true,

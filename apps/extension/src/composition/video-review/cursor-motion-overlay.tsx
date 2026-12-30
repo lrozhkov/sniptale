@@ -10,6 +10,9 @@ import {
 } from '../../features/video/composition/motion/spatial-geometry';
 import { resolveCursorMotionPointName } from './keyframe-markers';
 
+const handleInk = 'var(--sniptale-color-marker-ink)';
+const selectedInk = 'var(--sniptale-color-canvas-selection)';
+
 /** Handles use the same presented plane and inverse projection as content editing. */
 export function ReviewCursorMotionOverlay(props: {
   path: CursorFocusPath;
@@ -176,18 +179,14 @@ export function ReviewCursorMotionOverlay(props: {
               cx={p.x}
               cy={p.y}
               r={key.id === props.selectedKeyId ? 9 : 8}
-              fill={
-                key.id === props.selectedKeyId ? 'var(--sniptale-color-canvas-selection)' : '#fff'
-              }
+              fill={key.id === props.selectedKeyId ? selectedInk : handleInk}
               stroke="var(--sniptale-color-canvas-selection)"
               strokeWidth={1.25}
             />
             {boundary === 'start' ? (
               <polygon
                 points={`${p.x - 2.5},${p.y - 3.5} ${p.x - 2.5},${p.y + 3.5} ${p.x + 3.5},${p.y}`}
-                fill={
-                  key.id === props.selectedKeyId ? '#fff' : 'var(--sniptale-color-canvas-selection)'
-                }
+                fill={key.id === props.selectedKeyId ? handleInk : selectedInk}
                 aria-hidden="true"
                 className="pointer-events-none"
               />
@@ -198,9 +197,7 @@ export function ReviewCursorMotionOverlay(props: {
                 width={6}
                 height={6}
                 rx={1}
-                fill={
-                  key.id === props.selectedKeyId ? '#fff' : 'var(--sniptale-color-canvas-selection)'
-                }
+                fill={key.id === props.selectedKeyId ? handleInk : selectedInk}
                 aria-hidden="true"
                 className="pointer-events-none"
               />
@@ -210,9 +207,7 @@ export function ReviewCursorMotionOverlay(props: {
                 y={p.y + 3.5}
                 fontSize={10}
                 textAnchor="middle"
-                fill={
-                  key.id === props.selectedKeyId ? '#fff' : 'var(--sniptale-color-canvas-selection)'
-                }
+                fill={key.id === props.selectedKeyId ? handleInk : selectedInk}
                 aria-hidden="true"
                 className="pointer-events-none select-none"
               >

@@ -1,3 +1,4 @@
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import type { SyncCheckpointReceipt } from '../sync-capture/checkpoint-contracts';
 import type {
   ReviewAnnotation,
@@ -79,10 +80,10 @@ export interface VideoWorkspace {
   generation?: string;
   /** Independent projects retain their source separately from their workspace identity. */
   sourceMediaId?: string;
-  formatVersion: 1 | 2 | 3 | 4 | 5;
-  /** Formats 3 through 5 require permanent project metadata. */
+  formatVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  /** Formats 3 through 7 require permanent project metadata. */
   project?: VideoWorkspaceProject;
-  /** Formats 2, 4 and 5 retain the complete document immediately before the first remaining operation. */
+  /** Formats 2 and 4 through 7 retain the complete document immediately before the first remaining operation. */
   baseline?: ReviewDocument;
   typing?: VideoWorkspaceTyping;
   source: ReviewSource;
@@ -97,6 +98,29 @@ export interface VideoWorkspace {
   updatedAt: number;
 }
 
+/** The version travels with the complete baseline, including history retained only for Redo. */
+export type RampWorkspace = VideoWorkspace & { formatVersion: 6 | 7 };
+
+export function isRampWorkspace(workspace: VideoWorkspace): workspace is RampWorkspace {
+  return workspace.formatVersion === 6 || workspace.formatVersion === 7;
+}
+
+export function isSequenceWorkspace(workspace: Pick<VideoWorkspace, 'formatVersion'>) {
+  return workspace.formatVersion === 5 || workspace.formatVersion === 7;
+}
+
+/** Internal opening. Only the original handle can compare against the observed transaction. */
+export interface RampWorkspaceOpening {
+  readonly workspace: VideoWorkspace | RampWorkspace;
+  readonly draft: VideoWorkspaceDraft | null;
+}
+
+/** A detached full copy has no writer receipt or admitted physical format. */
+export interface RampWorkspaceSnapshot {
+  workspace: RampWorkspace;
+  draft: VideoWorkspaceDraft | null;
+}
+
 /** Recovery text is separate from history, including the value the user started editing. */
 export interface VideoWorkspaceDraft {
   aggregateId: string;
@@ -106,8 +130,13 @@ export interface VideoWorkspaceDraft {
   updatedAt: number;
 }
 
+/** Only a version discriminator. Full read admission still requires all rows and their digests. */
+export function isRampStorageVersion(version: unknown): version is 9 | 10 {
+  return version === 9 || version === 10;
+}
+
 /** Physical IndexedDB storage format version observed from admitted reads or writer ACKs. */
-export type VideoWorkspaceStorageFormatVersion = 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type VideoWorkspaceStorageFormatVersion = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export interface VideoWorkspaceSnapshot {
   /** Transient acknowledgement metadata; never part of durable review content. */
@@ -204,4 +233,51 @@ export interface VideoWorkspaceLastDeltaReceipt {
   readonly requestToken: string;
   readonly requestDigest: string;
   readonly ack: VideoWorkspaceDeltaAck;
+}
+
+/** CAS-guarded, idempotent request to create an independent copy of a saved project. */
+export interface DuplicateVideoWorkspaceProjectRequest {
+  aggregateId: string;
+  newProjectId: string;
+  expectedRevision?: number | undefined;
+  expectedSourceAssetId?: string | undefined;
+  /** When present on the request object, must match the stored generation (including legacy undefined). */
+  expectedGeneration?: string | undefined;
+  name?: string | undefined;
+  copyLabel?: string | undefined;
+  initialCover?: Blob | undefined;
+}
+
+/** Destination settings are independent of the source opening and its concurrency checks. */
+export type VideoWorkspaceCopyOptions = Pick<
+  DuplicateVideoWorkspaceProjectRequest,
+  'newProjectId' | 'name' | 'copyLabel' | 'initialCover'
+>;
+
+/** One in-process attempt retains its copy identity across rollback and lost acknowledgement. */
+export interface PreparedRampWorkspaceCopy {
+  readonly newProjectId: string;
+  commit(): Promise<RampWorkspaceSnapshot>;
+}
+
+/** Only a version-aware command can bind a project action to the observed local lifetime. */
+export interface RampProjectGuard {
+  readonly reader: RampFormat;
+  readonly expectedGeneration: string | undefined;
+}
+
+export function rampProjectTarget(project: { generation?: string; hasRampFormat?: true }): {
+  ramp?: RampProjectGuard;
+} {
+  return project.hasRampFormat
+    ? { ramp: { reader: readSpeedRamps, expectedGeneration: project.generation } }
+    : {};
+}
+
+/** Leave legacy command signatures intact for clients which have no versioned project. */
+export function rampProjectArgs(
+  project: VideoWorkspace | { generation?: string; hasRampFormat?: true }
+): [] | [RampProjectGuard] {
+  const enabled = 'formatVersion' in project ? isRampWorkspace(project) : project.hasRampFormat;
+  return enabled ? [{ reader: readSpeedRamps, expectedGeneration: project.generation }] : [];
 }

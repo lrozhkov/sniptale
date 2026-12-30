@@ -14,6 +14,7 @@ import type { Translate } from '../../platform/i18n';
 import { GuideNumberingControls } from './numbering-controls';
 import { GuideInspectorGroup, InspectorCategorizedContent } from './inspector';
 import { GuideStyleFields, GuideLayoutFields } from './style-controls';
+import { guideFontSample } from './document-appearance';
 
 type AppearanceProps = {
   presentation?: 'all' | 'sections';
@@ -146,6 +147,7 @@ export function GuideAppearance({
           <InspectorCategorizedContent flatten={false}>
             <GuideStyleFields
               nested
+              sample={guideFontSample([item])}
               style={resolveGuideStyle(project.style, item.styleOverrides)}
               disabled={disabled}
               t={t}

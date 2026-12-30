@@ -2420,3 +2420,45 @@ it('reopens a single recut after long history and replays its final map', () => 
   const cold = parseVideoWorkspace(JSON.parse(JSON.stringify(next.workspace)));
   expect(getAdmittedVideoWorkspaceDocument(cold)).toEqual(projected);
 });
+
+it('promotes a legacy buffer once and retains its exact ramp after undo and redo', () => {
+  const opening = initial();
+  const after = {
+    id: 'typing',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: {
+      version: 1,
+      mode: 'speed',
+      curve: 'smooth',
+      sourceStart: 2,
+      sourceEnd: 10,
+      seconds: 2.45,
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+      windowStart: 0,
+      windowEnd: 2.45,
+    },
+  } as const;
+  const command = {
+    kind: 'commit',
+    operation: { id: 'ramp', at: 1, target: 'edit', before: null, after },
+    consumeDraft: false,
+  } as const;
+  const changed = applyLocalReviewChange(opening, command);
+  expect(changed.workspace.formatVersion).toBe(6);
+  const undone = applyLocalReviewChange(changed, { kind: 'history', direction: 'undo' });
+  expect(undone.workspace.formatVersion).toBe(6);
+  expect(document(undone).edits).toEqual([]);
+  const restored = applyLocalReviewChange(undone, { kind: 'history', direction: 'redo' });
+  expect(document(restored).edits).toEqual([after]);
+  expect(buildReviewTimeMap(12, document(restored).edits).at(-1)?.resultEnd).toBeCloseTo(6.45);
+  expect(opening.workspace.history).toHaveLength(0);
+  expect(opening.workspace.formatVersion).toBe(1);
+  expect(applyLocalReviewChange(undone, { kind: 'reset' }).workspace.formatVersion).toBe(6);
+});

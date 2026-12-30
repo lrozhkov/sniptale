@@ -23,6 +23,7 @@ import {
   AGGREGATE_PRESENTATIONS_STORE,
   IMAGE_WORKSPACES_STORE,
 } from '../infrastructure/indexed-db/core.stores';
+import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { runWithDurableAssetLifecycleLock } from '../infrastructure/mutation-barrier';
 import { buildPhysicalDeleteOperation, completePhysicalDeleteOperation } from '../assets';
@@ -32,11 +33,19 @@ import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
 import { collectReviewAssetReferences } from './asset-refs';
 import { sequenceCarrier } from './sequence-sources';
-import { parseVideoWorkspace } from './parser';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { parseRetainedVideoWorkspaceDraft, parseVideoWorkspace } from './parser';
+import { materializeAndInspectWorkspaceStorage } from './storage-format';
 import { materializeVideoWorkspaceProject, parseWorkspaceProject } from './project-metadata';
-import { createVideoWorkspaceStore, readWorkspaceStorage, writeWorkspaceStorage } from './storage';
+import {
+  createVideoWorkspaceStore,
+  readWorkspaceStorage,
+  replaceRampWorkspaceStorage,
+  writeWorkspaceStorage,
+} from './storage';
 import type { WorkspaceStorageReadTransaction } from './storage';
-import type { VideoWorkspaceProject } from './contracts';
+import type { VideoWorkspaceProject, RampProjectGuard } from './contracts';
+export type { RampProjectGuard } from './contracts';
 import { VideoWorkspaceError } from './contracts';
 import { fenceVideoReviewIdentity } from './identity';
 import { deleteVideoPreviewCacheProjectRecords } from '../video-preview-cache';
@@ -63,17 +72,50 @@ const PROJECT_STORES = [
 /** Admit existing project content in the caller's transaction; never create a missing project. */
 export async function readStoredVideoWorkspaceProject(
   tx: WorkspaceStorageReadTransaction,
-  id: string
+  id: string,
+  ramp?: RampProjectGuard
 ) {
   const storage = await readWorkspaceStorage(tx, id);
+  if (ramp !== undefined) {
+    if (ramp.reader !== readSpeedRamps || !Object.hasOwn(ramp, 'expectedGeneration'))
+      throw new VideoWorkspaceError('invalid');
+    const { inspected } = materializeAndInspectWorkspaceStorage(
+      storage.head,
+      storage.rows,
+      ramp.reader
+    );
+    const workspace = inspected?.workspace;
+    if (!workspace?.project || workspace.aggregateId !== id)
+      throw new VideoWorkspaceError('invalid');
+    if (workspace.generation !== ramp.expectedGeneration) throw new VideoWorkspaceError('conflict');
+    const draft = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(id);
+    if (
+      draft !== undefined &&
+      parseRetainedVideoWorkspaceDraft(draft, workspace)?.aggregateId !== id
+    )
+      throw new VideoWorkspaceError('invalid');
+    return {
+      mode: 'snapshot' as const,
+      storage: null,
+      workspace: { ...workspace, project: workspace.project },
+    };
+  }
   const workspace = parseVideoWorkspace(storage.logical);
   if (!workspace || workspace.aggregateId !== id) throw new VideoWorkspaceError('invalid');
   if (workspace.project)
-    return { storage, workspace: { ...workspace, project: workspace.project } };
+    return {
+      mode: 'cursor' as const,
+      storage,
+      workspace: { ...workspace, project: workspace.project },
+    };
   const media = parseMediaLibraryEntry(
     await tx.objectStore(MEDIA_LIBRARY_STORE).get(workspace.sourceMediaId ?? id)
   );
-  return { storage, workspace: materializeVideoWorkspaceProject(workspace, media?.filename ?? id) };
+  return {
+    mode: 'cursor' as const,
+    storage,
+    workspace: materializeVideoWorkspaceProject(workspace, media?.filename ?? id),
+  };
 }
 
 /** Metadata shares workspace CAS and preserves physical history and recovery in the caller's transaction. */
@@ -83,9 +125,12 @@ export async function writeVideoWorkspaceProject(
   expectedRevision: number,
   project: VideoWorkspaceProject,
   now: number,
-  options: { checkpoint?: 'defer' | 'freeze' | 'lifecycle' } = {}
+  options: {
+    checkpoint?: 'defer' | 'freeze' | 'lifecycle';
+    ramp?: RampProjectGuard | undefined;
+  } = {}
 ): Promise<void> {
-  const { storage, workspace } = await readStoredVideoWorkspaceProject(tx, id);
+  const { mode, storage, workspace } = await readStoredVideoWorkspaceProject(tx, id, options.ramp);
   if (workspace.revision !== expectedRevision) throw new VideoWorkspaceError('conflict');
   const admitted = parseWorkspaceProject(project);
   if (
@@ -95,17 +140,30 @@ export async function writeVideoWorkspaceProject(
     !Number.isSafeInteger(workspace.revision + 1)
   )
     throw new VideoWorkspaceError('invalid');
-  const next = {
-    ...workspace,
+  const metadata = {
     project: admitted,
     revision: await allocateVideoReviewRevision(tx, id, workspace.revision + 1),
     updatedAt: Math.max(now, workspace.updatedAt),
   };
+  if (mode === 'snapshot') {
+    // Restore fences editor openings in the identity store and old cards in the project itself.
+    const restoring =
+      workspace.project.lifecycle.trashedAt !== undefined &&
+      admitted.lifecycle.trashedAt === undefined;
+    await replaceRampWorkspaceStorage(tx, {
+      ...workspace,
+      ...metadata,
+      ...(restoring ? { generation: crypto.randomUUID() } : {}),
+    });
+    await captureVideoReviewInTransaction(tx, id, options);
+    return;
+  }
+  const next = { ...workspace, ...metadata };
   await writeWorkspaceStorage(tx, {
     storage,
     previous: workspace,
     workspace: next,
-    mode: 'cursor',
+    mode,
     usageReferenceKeys: withReviewWorkspaceUsage(next).usageReferenceKeys,
   });
   await captureVideoReviewInTransaction(tx, id, options);
@@ -115,9 +173,10 @@ export async function writeVideoWorkspaceProject(
 export async function renameVideoWorkspaceProject(
   id: string,
   expectedRevision: number,
-  name: string
+  name: string,
+  ramp?: RampProjectGuard
 ): Promise<void> {
-  return updateProjectMetadata(id, expectedRevision, { name: name.trim() });
+  return updateProjectMetadata(id, expectedRevision, { name: name.trim() }, ramp);
 }
 
 export function projectCoverEntry(assetId: string, blob: Blob, now: number) {
@@ -126,20 +185,30 @@ export function projectCoverEntry(assetId: string, blob: Blob, now: number) {
   return { assetId, blob, createdAt: now, updatedAt: now, width: 320, height: 180 };
 }
 
-export function setVideoWorkspaceCover(id: string, expectedRevision: number, cover: Blob) {
-  return updateProjectMetadata(id, expectedRevision, { cover });
+export function setVideoWorkspaceCover(
+  id: string,
+  expectedRevision: number,
+  cover: Blob,
+  ramp?: RampProjectGuard
+) {
+  return updateProjectMetadata(id, expectedRevision, { cover }, ramp);
 }
 
 async function updateProjectMetadata(
   id: string,
   expectedRevision: number,
-  change: { name: string } | { cover: Blob }
+  change: { name: string } | { cover: Blob },
+  guard?: RampProjectGuard
 ) {
+  const ramp = guard && { ...guard };
   await runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(PROJECT_STORES, 'readwrite', { durability: 'strict' });
     try {
-      const { workspace } = await readStoredVideoWorkspaceProject(tx, id);
-      if (workspace.project.lifecycle.trashedAt !== undefined)
+      const { workspace } = await readStoredVideoWorkspaceProject(tx, id, ramp);
+      if (
+        workspace.revision !== expectedRevision ||
+        workspace.project.lifecycle.trashedAt !== undefined
+      )
         throw new VideoWorkspaceError('conflict');
       const now = Math.max(Date.now(), workspace.project.lifecycle.updatedAt + 1);
       if ('cover' in change) {
@@ -159,7 +228,8 @@ async function updateProjectMetadata(
           name: 'name' in change ? change.name : workspace.project.name,
           lifecycle: { ...workspace.project.lifecycle, updatedAt: now },
         },
-        now
+        now,
+        { ramp }
       );
       await tx.done;
     } catch (error) {
@@ -177,8 +247,10 @@ async function updateProjectMetadata(
 /** Purge only a confirmed project and journal its private resources; retain the Library source. */
 export async function deleteVideoWorkspaceProject(
   id: string,
-  expectedRevision: number
+  expectedRevision: number,
+  guard?: RampProjectGuard
 ): Promise<string> {
+  const ramp = guard && { ...guard };
   const db = await initDB();
   return runWithDurableAssetLifecycleLock(async (permit) => {
     const operation = buildPhysicalDeleteOperation([]);
@@ -187,8 +259,9 @@ export async function deleteVideoWorkspaceProject(
       // Check the confirmed identity before touching cached completed work. The actual
       // mutation rechecks CAS after the separately owned derived cache has been erased.
       const read = db.transaction(PROJECT_STORES, 'readonly');
-      const { workspace } = await readStoredVideoWorkspaceProject(read, id);
-      await read.done;
+      const { workspace } = await readUntilIndexedDbTransactionEnds(read, () =>
+        readStoredVideoWorkspaceProject(read, id, ramp)
+      );
       if (workspace.revision !== expectedRevision) throw new VideoWorkspaceError('conflict');
       await deleteVideoPreviewCacheProjectRecords(id);
       return runWithIndexedDbMutation(async (db) => {
@@ -196,7 +269,7 @@ export async function deleteVideoWorkspaceProject(
           durability: 'strict',
         });
         try {
-          const { workspace } = await readStoredVideoWorkspaceProject(tx, id);
+          const { workspace } = await readStoredVideoWorkspaceProject(tx, id, ramp);
           if (workspace.revision !== expectedRevision) throw new VideoWorkspaceError('conflict');
           await enqueuePrivateSourceRetirement(
             tx,
@@ -220,7 +293,7 @@ export async function deleteVideoWorkspaceProject(
           if (operation.privateSources?.length)
             await tx.objectStore(ASSET_OPERATIONS_STORE).put(operation);
           await tx.done;
-          return workspace.formatVersion === 5
+          return workspace.formatVersion === 5 || workspace.formatVersion === 7
             ? (sequenceCarrier(workspace)?.mediaId ?? workspace.aggregateId)
             : (workspace.sourceMediaId ?? workspace.aggregateId);
         } catch (error) {

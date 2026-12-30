@@ -23,16 +23,17 @@ let root: Root;
 function dispatchPointer(
   target: Element | null,
   type: 'pointerdown' | 'pointermove' | 'pointerup',
-  options: { clientX?: number; clientY?: number; pointerId?: number } = {}
+  options: { clientX?: number; clientY?: number } = {}
 ) {
-  const event = new MouseEvent(type, {
+  const event = new PointerEvent(type, {
+    pointerId: 1,
+    pointerType: 'mouse',
     bubbles: true,
     button: 0,
     cancelable: true,
     clientX: options.clientX ?? 0,
     clientY: options.clientY ?? 0,
   });
-  Object.defineProperty(event, 'pointerId', { value: options.pointerId ?? 1 });
   target?.dispatchEvent(event);
 }
 
@@ -261,15 +262,14 @@ describe('SettingsCollection drag lifecycle', () => {
     act(() =>
       dispatchPointer(
         container.querySelector<HTMLElement>('[aria-label="Изменить позицию"]'),
-        'pointerdown',
-        { pointerId: 2 }
+        'pointerdown'
       )
     );
     act(() =>
       dispatchPointer(
         container.querySelector<HTMLElement>('[aria-label="Изменить позицию"]'),
         'pointermove',
-        { clientY: 10, pointerId: 2 }
+        { clientY: 10 }
       )
     );
     render(

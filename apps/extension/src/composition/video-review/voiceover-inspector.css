@@ -1,12 +1,10 @@
 /* Gallery placement adapts shared recorder views without changing their capture controller. */
 .review-voiceover-header {
   justify-content: space-between;
-  padding-inline: 8px;
 }
 .review-voiceover-transport {
   justify-content: space-between;
   min-inline-size: 0;
-  margin-inline: 8px;
   padding-block-start: 8px;
   border-block-start: 1px solid var(--sniptale-color-field-border);
 }
@@ -16,7 +14,6 @@
 .review-voiceover-inspector [data-ui='audio-recording.setup'] > div:last-child {
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  padding-inline: 8px;
 }
 .review-voiceover-inspector [data-ui='audio-recording.setup'] > div:last-child > span {
   width: 100%;
@@ -161,7 +158,18 @@
   border-color: var(--sniptale-color-danger);
 }
 
-/* Text voice, rewrite, and subtitle forms share one canonical column and 8px parameter inset. */
+/* Match the parameter edges and keep short controls within one column. */
+.review-voiceover-inspector > div:has([data-ui='audio-recording.setup']),
+[data-ui='gallery.videoReview.aiVoiceover'] {
+  max-inline-size: var(--sniptale-inspector-row-max);
+}
+[data-ui='gallery.videoReview.aiVoiceover']
+  :is(.review-text-form-note, .review-text-form-alert, .review-text-form-status) {
+  padding-inline: 0;
+}
+[data-ui='gallery.videoReview.aiVoiceover'] .review-text-form-actions {
+  margin-inline: 0;
+}
 .review-text-form {
   inline-size: 100%;
   min-inline-size: 0;
@@ -235,12 +243,6 @@
   margin: 4px 8px;
   border: 0;
   border-block-start: 1px solid var(--sniptale-color-border-soft);
-}
-[data-ui='gallery.videoReview.textSubtitles']
-  .sniptale-parameter-row[data-layout='stacked']
-  > .sniptale-parameter-value
-  > span {
-  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
 }
 .review-text-form-grid {
   display: grid;

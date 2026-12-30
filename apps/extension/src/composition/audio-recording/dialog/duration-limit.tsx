@@ -78,7 +78,7 @@ export function RecordingDurationLimit(props: {
         ) : null}
       </div>
       {value.invalid ? (
-        <p id={errorId} role="alert" className="text-[var(--sniptale-color-danger-text)]">
+        <p id={errorId} role="alert" className="text-[var(--sniptale-color-text-danger)]">
           {translate(
             props.maximum === undefined
               ? 'videoEditor.app.recordAudioPositiveDuration'

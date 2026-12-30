@@ -215,6 +215,9 @@ function TourImageSettings({
 /** Localized fixed reasons and authored labels explain recovery without exposing exception text. */
 function TourExportFailure({ blocker, t }: { blocker: TourHtmlBlocker | null; t: Translate }) {
   if (!blocker) return t('scenario.editor.tourHtmlFailed');
+  if (blocker.approvalChanged) return t('scenario.editor.tourFontApprovalChanged');
+  if (blocker.character)
+    return t('scenario.editor.fontGlyphUnavailable').replace('{character}', blocker.character);
   const messages = {
     invalid: 'scenario.editor.tourHtmlBlockerInvalid',
     unsupported: 'scenario.editor.tourHtmlBlockerUnsupported',
@@ -227,6 +230,8 @@ function TourExportFailure({ blocker, t }: { blocker: TourHtmlBlocker | null; t:
     missingAudioMedia: 'scenario.editor.tourHtmlBlockerMissingAudioMedia',
     conflictingMedia: 'scenario.editor.tourHtmlBlockerConflictingMedia',
     rasterFailed: 'scenario.editor.tourHtmlBlockerRasterFailed',
+    fontUnavailable: 'scenario.editor.fontUnavailable',
+    htmlBudget: 'scenario.editor.htmlBudget',
     mediaBudget: 'scenario.editor.tourHtmlBlockerMediaBudget',
   } as const;
   const context = [

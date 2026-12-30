@@ -34,6 +34,7 @@ export type SyncQueueFailureCode =
   | 'authentication'
   | 'access-denied'
   | 'storage-full'
+  | 'metadata-limit'
   | 'selection-changed'
   | 'invalid-workspace'
   | 'source'
@@ -45,6 +46,7 @@ export const SYNC_QUEUE_FAILURE_CODES: readonly SyncQueueFailureCode[] = [
   'authentication',
   'access-denied',
   'storage-full',
+  'metadata-limit',
   'selection-changed',
   'invalid-workspace',
   'source',
@@ -91,6 +93,8 @@ export interface SyncQueueCaptureProgress {
 }
 /** Native roots are visited once per enrollment. Accepted writes use the same capture owner. */
 export interface SyncQueueEnrollmentProgress {
+  /** Older scans could advance past a refused native capture without retaining the root. */
+  scanVersion?: 2;
   authorization: SyncConnectionIdentity;
   revision: number;
   source: CaptureRootKind | 'complete';
@@ -317,6 +321,7 @@ function parseEnrollmentProgress(value: unknown): SyncQueueEnrollmentProgress | 
   const source = value['source'];
   if (
     !authorization ||
+    (Object.hasOwn(value, 'scanVersion') && value['scanVersion'] !== 2) ||
     (source !== 'complete' && !isCaptureRootKind(source)) ||
     !queueOrdinal(value['revision']) ||
     value['revision'] < 1 ||
@@ -324,7 +329,13 @@ function parseEnrollmentProgress(value: unknown): SyncQueueEnrollmentProgress | 
     (source === 'complete' && value['afterKey'] !== null)
   )
     return null;
-  return { authorization, revision: value['revision'], source, afterKey: value['afterKey'] };
+  return {
+    ...(value['scanVersion'] === 2 ? { scanVersion: 2 } : {}),
+    authorization,
+    revision: value['revision'],
+    source,
+    afterKey: value['afterKey'],
+  };
 }
 export function parseSyncQueueConnection(value: unknown): SyncQueueConnection | null {
   const scope = parseSyncQueueScope(value);

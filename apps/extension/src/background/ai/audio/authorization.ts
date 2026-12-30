@@ -6,6 +6,8 @@ import { readLibrarySceneSource } from '../../../composition/persistence/project
 import { readAssetFile } from '../../../composition/persistence/assets/opfs-store';
 import { sequenceDuration } from '../../../features/video/review/montage/clock';
 import {
+  draftSpeechHash,
+  isAudioDraftJobScope,
   isAudioSourceJobScope,
   isScenarioSpeechScope,
   isProjectAudioSourceJobScope,
@@ -29,28 +31,31 @@ import type { AudioJobStart } from '../../../contracts/ai/audio';
 import { readVideoWorkspace } from '../../../composition/persistence/review-workspaces/store';
 import { isOwnedExtensionPagePath } from '../../../platform/navigation/extension-pages/sender-url';
 
-import { videoEditorWorkspaceId } from '../../../platform/navigation/extension-pages/video-editor';
+import { resolveActiveVideoReviewTarget } from '../../../platform/navigation/extension-pages/video-editor';
 
 export type AudioJobConsumer = 'gallery' | 'scenario' | 'project' | { workspaceId: string };
 
 /** Resolves an owned top-level document; its consumer is bound for the Port lifetime. */
 export function getAudioJobSenderConsumer(
   sender: chrome.runtime.MessageSender | undefined
-): AudioJobConsumer | null {
+): AudioJobConsumer | null | Promise<AudioJobConsumer | null> {
   if (!sender?.documentId || sender.id !== chrome.runtime.id || sender.frameId !== 0) return null;
   if (isOwnedExtensionPagePath(sender.url, 'apps/extension/src/gallery/index.html'))
     return 'gallery';
   if (isOwnedExtensionPagePath(sender.url, 'apps/extension/src/scenario-editor/index.html'))
     return 'scenario';
-  const workspaceId = videoEditorWorkspaceId(sender);
-  return workspaceId ? { workspaceId } : null;
+  if (!isOwnedExtensionPagePath(sender.url, 'apps/extension/src/video-editor/index.html'))
+    return null;
+  return resolveActiveVideoReviewTarget(sender).then((target) =>
+    target?.kind === 'workspace' ? { workspaceId: target.id } : null
+  );
 }
 
-export function isAudioJobSender(
+export async function isAudioJobSender(
   sender: chrome.runtime.MessageSender | undefined,
   scope?: AudioJobScope
-): boolean {
-  const consumer = getAudioJobSenderConsumer(sender);
+): Promise<boolean> {
+  const consumer = await getAudioJobSenderConsumer(sender);
   if (!consumer) return false;
   if (!scope) return true;
   return allowsScope(consumer, scope);
@@ -71,7 +76,8 @@ export function isAudioJobAllowedForConsumer(
   consumer: AudioJobConsumer
 ): boolean {
   return (
-    (consumer !== 'scenario' || request.operation === 'speech') &&
+    (request.operation === 'speech' ||
+      (consumer !== 'scenario' && !isAudioDraftJobScope(request.scope))) &&
     allowsScope(consumer, request.scope)
   );
 }
@@ -90,7 +96,7 @@ async function authorizeOriginalSource(
   }
 }
 
-/** Sender identity alone never authorizes an asset: durable selection is rechecked before POST. */
+/** Recheck the approved operation and its current owner before each provider request. */
 export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
   if (isProjectAudioTextJobScope(request.scope)) {
     if (request.operation !== 'speech' || !('phraseId' in request) || !request.approvedProviderId)
@@ -116,21 +122,41 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
     if (savedText !== request.text) throw new Error('stale');
     return;
   }
-  const snapshot = await readVideoWorkspace(request.scope.workspaceId);
+  const scope = request.scope;
+  if (isAudioDraftJobScope(scope)) {
+    const approved = request.approvedSelection;
+    if (
+      request.operation !== 'speech' ||
+      !approved ||
+      approved.modelId !== request.modelId ||
+      approved.approvedProviderId !== request.approvedProviderId
+    )
+      throw new Error('unauthorized');
+    if ((await draftSpeechHash(request.text, request.profile, approved)) !== scope.basisHash)
+      throw new Error('stale');
+  }
+  const snapshot = await readVideoWorkspace(scope.workspaceId);
   const workspace = snapshot?.workspace;
   if (
     !workspace ||
     workspace.project?.lifecycle.trashedAt !== undefined ||
-    workspace.revision !== request.scope.workspaceRevision
+    workspace.revision !== scope.workspaceRevision
   )
     throw new Error('stale');
+  if (isAudioDraftJobScope(scope)) {
+    if (
+      workspace.aggregateId !== scope.workspaceId ||
+      (workspace.generation ?? null) !== scope.workspaceGeneration
+    )
+      throw new Error('stale');
+    return;
+  }
   const document = replayReviewHistory(
     workspace.history,
     workspace.cursor,
     workspace.source,
     reviewDocumentBaseline(workspace)
   );
-  const scope = request.scope;
   const duration = document.sequence
     ? sequenceDuration(document.sequence)
     : workspace.source.duration;

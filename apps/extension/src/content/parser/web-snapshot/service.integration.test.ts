@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CONTENT_ROOT_ID } from '@sniptale/ui/branding';
 import { initializeContentUiRoots } from '../../platform/dom-host';
@@ -134,7 +135,8 @@ beforeEach(() => {
   document.title = 'Prepared web snapshot';
   window.history.replaceState(null, '', '/snapshot');
   captureWebSnapshotScreenshotWithWarningsMock.mockResolvedValue({
-    blob: new Blob(['png'], { type: 'image/png' }),
+    // URL.createObjectURL uses the Node blob store in this environment.
+    blob: new NodeBlob(['png'], { type: 'image/png' }),
     captureGeometry: {
       devicePixelRatio: 1,
       extentHeight: 768,
@@ -251,6 +253,8 @@ it('packages an inline icon font used by readable iframe content', async () => {
 
 it('keeps unreadable iframe warnings in the manifest without failing package creation', async () => {
   document.body.append(createUnreadableIframe());
+  const createUrl = vi.spyOn(URL, 'createObjectURL');
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL');
 
   const result = await buildCurrentPageWebSnapshot({
     allowAnonymousCrossOriginAssets: false,
@@ -259,6 +263,9 @@ it('keeps unreadable iframe warnings in the manifest without failing package cre
   });
   const packageEntries = await readSnapshotPackage(result);
 
+  expect(createUrl).toHaveBeenCalledOnce();
+  expect(revokeUrl).toHaveBeenCalledWith(createUrl.mock.results[0]?.value);
+  expect(packageEntries.html).toContain('data-sniptale-iframe-raster-status="decoder-unavailable"');
   expect(packageEntries.html).toContain('data-iframe-unreadable="true"');
   expect(packageEntries.html).not.toContain('token=secret');
   expect(packageEntries.manifest.warnings).toEqual(

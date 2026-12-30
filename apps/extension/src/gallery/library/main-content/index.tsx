@@ -1,3 +1,4 @@
+import { GalleryFolderLevel } from '../folders/navigation';
 import { GalleryResultActions, type GalleryFoundResultsProps } from './selection-bar';
 import { GalleryGrid } from './grid';
 import { GalleryHeaderBanner } from './header';
@@ -15,6 +16,7 @@ export function GalleryMainContent(
           <GalleryHeaderBanner banner={props.banner} onBannerDismiss={props.onBannerDismiss} />
         </div>
       ) : null}
+      <GalleryFolderLevel count={props.filteredItems.length} />
       {props.resultActions && (
         <GalleryResultActions {...props} resultActions={props.resultActions} />
       )}

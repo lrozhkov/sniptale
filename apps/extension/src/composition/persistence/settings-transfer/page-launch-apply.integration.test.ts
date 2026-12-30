@@ -127,6 +127,7 @@ import { DEFAULT_SETTINGS, loadSettings } from '../settings';
 import { readSettingsTransferSnapshot } from './read';
 import { applySettingsTransferDomains } from './apply';
 const initial = normalizePageLaunchPreferences(undefined);
+const currentInteraction = { hand: false, details: false, keys: true, image: { keys: false } };
 const imported = {
   enabled: true,
   hoverOnly: true,
@@ -140,6 +141,7 @@ beforeEach(() => {
     sniptale_settings: {
       ...structuredClone(DEFAULT_SETTINGS),
       pageLaunch: initial,
+      interaction: currentInteraction,
       imageQuality: 37,
     },
     untouched: 'sync-private',
@@ -190,9 +192,56 @@ it('preserves existing page-launch and unrelated fields when importing a legacy 
   });
   await applySettingsTransferDomains({ domains: legacy, summary: emptySummary() });
   expect((await loadSettings()).pageLaunch).toEqual(initial);
+  expect((await loadSettings()).interaction).toEqual(currentInteraction);
   expect((await loadSettings()).imageQuality).toBe(37);
   expect(backend.local['sniptale-theme-preference']).toBe('light');
 });
+it('round trips only selected interaction preferences and replaces removed overrides', async () => {
+  const previous = backend.sync['sniptale_settings'];
+  const interaction = {
+    hand: true,
+    details: true,
+    keys: false,
+    video: { keys: true },
+    scenario: { details: false },
+  };
+  backend.sync['sniptale_settings'] = { ...structuredClone(DEFAULT_SETTINGS), interaction };
+  const snapshot = await readSettingsTransferSnapshot();
+  const built = buildSettingsTransferPackage({
+    appVersion: '1.0.0',
+    domains: snapshot.domains,
+    tree: buildSettingsTransferTree(snapshot.dynamicItems, snapshot.dependencies),
+    exportKind: 'selective',
+    selectedNodeIds: ['interface.preferences.interaction'],
+  });
+  const parsed = parseSettingsTransferDomains(
+    parseSettingsTransferPackageText(built.fileText).domains
+  );
+  expect(parsed['interface.preferences']?.data).toEqual({ interaction });
+  expect(backend.writes).toEqual([]);
+  backend.sync['sniptale_settings'] = previous;
+  await applySettingsTransferDomains({ domains: parsed, summary: emptySummary() });
+  const restored = await loadSettings();
+  expect(restored.interaction).toEqual(interaction);
+  expect(restored.imageQuality).toBe(37);
+  expect(restored.pageLaunch).toEqual(initial);
+  expect(backend.local['sniptale-theme-preference']).toBe('dark');
+});
+
+it('refuses malformed interaction data before writing any imported preference', async () => {
+  const interaction = { ...currentInteraction, image: null };
+  await expect(
+    applySettingsTransferDomains({
+      domains: {
+        'interface.preferences': { schemaVersion: 1, data: { theme: 'light', interaction } },
+      },
+      summary: emptySummary(),
+    })
+  ).rejects.toThrow('Invalid interaction transfer preferences');
+  expect(backend.writes).toEqual([]);
+  expect((await loadSettings()).interaction).toEqual(currentInteraction);
+});
+
 it('restores page-launch settings and local fields after a partially applied import and permits retry', async () => {
   const payload = domains();
   payload['interface.preferences'] = {

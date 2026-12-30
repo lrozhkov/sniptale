@@ -42,13 +42,11 @@ export function replayStoredReviewHistory(args: {
       current = applyReviewOperation(current, operation, args.source);
       history.push(operation);
     } catch (error) {
-      if (
-        !(
-          error instanceof ReviewHistoryError &&
-          error.reason === 'no-change' &&
-          args.discardedHeaderChanges.has(index)
-        )
-      ) {
+      if (!(
+        error instanceof ReviewHistoryError &&
+        error.reason === 'no-change' &&
+        args.discardedHeaderChanges.has(index)
+      )) {
         throw new ReviewHistoryError(
           error instanceof ReviewHistoryError ? error.reason : 'unexpected-replay-failure',
           index,

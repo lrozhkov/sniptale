@@ -24,7 +24,6 @@ const DIAMOND_CLASS_NAME = [
   'pointer-events-none block h-1.5 w-1.5 rotate-45',
   'border border-[var(--sniptale-color-text-secondary)] bg-[var(--sniptale-color-surface-panel)]',
 ].join(' ');
-const CHECKER = 'conic-gradient(#c4c4c4 25%, transparent 0 50%, #c4c4c4 0 75%, transparent 0)';
 type Stop = Gradient['stops'][number];
 interface RailProps {
   compact?: boolean;
@@ -222,11 +221,12 @@ function StopMarker({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none block h-4 w-4 rounded-full border-2 border-white bg-transparent"
+        className="pointer-events-none block h-4 w-4 rounded-full border-2 bg-transparent"
         style={{
+          borderColor: 'var(--sniptale-color-marker-ink)',
           boxShadow: selected
-            ? '0 0 0 1px #000b, 0 0 0 3px var(--sniptale-color-text-primary)'
-            : '0 0 0 1px #0008',
+            ? '0 0 0 1px var(--sniptale-color-marker-shadow), 0 0 0 3px var(--sniptale-color-text-primary)'
+            : '0 0 0 1px var(--sniptale-color-marker-shadow)',
         }}
       />
     </button>
@@ -267,9 +267,8 @@ export function GradientRail(props: RailProps) {
         className={RAIL_CLASS_NAME}
         title={translate('highlighter.paintPicker.addStopHint')}
         style={{
-          backgroundImage: `${background}, ${CHECKER}`,
+          backgroundImage: `${background}, var(--sniptale-swatch-checkerboard)`,
           backgroundSize: 'auto, 12px 12px',
-          backgroundColor: '#eee',
         }}
         onPointerDown={add}
       >

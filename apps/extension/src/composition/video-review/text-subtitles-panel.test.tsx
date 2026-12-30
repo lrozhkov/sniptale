@@ -103,6 +103,25 @@ async function select(key: string, text: string) {
   await act(async () => option.click());
 }
 
+it('keeps the scope and current file format visible when settings are collapsed', async () => {
+  render({ embeddedHeader: true });
+  const settings = button('subtitlesFormat').closest('details')!;
+  const summary = settings.querySelector('summary')!;
+  expect(summary.textContent).toContain('gallery.videoReview.textRewriteAllScope');
+  expect(summary.textContent).toContain('gallery.videoReview.subtitlesWebVtt');
+  await select('subtitlesFormat', 'gallery.videoReview.subtitlesSrt');
+  act(() => {
+    summary.click();
+    settings.dispatchEvent(new Event('toggle'));
+  });
+  expect(settings.open).toBe(false);
+  expect(summary.textContent).toContain('gallery.videoReview.subtitlesSrt');
+  expect(settings.contains(button('subtitlesDownload'))).toBe(false);
+  render({ embeddedHeader: true, whole: false, ids: ['shown', 'hidden'] });
+  expect(summary.textContent).toContain('gallery.videoReview.textRewriteSelectedScope');
+  expect(settings.open).toBe(false);
+});
+
 it('selects explicit language and format, with recoverable normalization refusal and bounded preview', async () => {
   render();
   await select('subtitlesLanguage', 'en');

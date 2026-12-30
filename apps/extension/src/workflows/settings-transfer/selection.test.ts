@@ -5,6 +5,46 @@ import { buildSettingsTransferTree } from './tree';
 import { SettingsTransferMissingDependencyError } from './tree';
 
 describe('settings transfer selection', () => {
+  it('projects both interface profiles as one field and clears omitted overrides on exact restore', () => {
+    const profile = { selected: 'sniptale', overrides: {} };
+    const palettes = { schemaVersion: 1, light: profile, dark: profile };
+    const domain = 'interface.preferences';
+    const selectedNodeIds = [domain + '.palettes'];
+    const current = {
+      [domain]: {
+        schemaVersion: 1,
+        data: {
+          theme: 'dark',
+          palettes: {
+            ...palettes,
+            dark: { ...profile, overrides: { nature: { accent: '#8DEEC2' } } },
+          },
+        },
+      },
+    };
+    const imported = { [domain]: { schemaVersion: 1, data: { theme: 'light', palettes } } };
+    const tree = buildSettingsTransferTree([], {}, imported);
+    const built = buildSettingsTransferPackage({
+      appVersion: '1.0.0',
+      domains: imported,
+      exportKind: 'selective',
+      selectedNodeIds,
+      tree,
+    });
+    expect(built.package.domains).toEqual({ [domain]: { schemaVersion: 1, data: { palettes } } });
+    const exact = buildExactRestoreDomainsBySelection({ current, imported, selectedNodeIds, tree });
+    expect(exact[domain]?.data).toEqual({ theme: 'dark', palettes });
+    const legacy = { [domain]: { schemaVersion: 1, data: { theme: 'light' } } };
+    const legacyTree = buildSettingsTransferTree([], {}, legacy);
+    expect(closeSettingsTransferSelection(selectedNodeIds, legacyTree)).toEqual([]);
+    const restored = buildExactRestoreDomainsBySelection({
+      current,
+      imported: legacy,
+      selectedNodeIds: [domain + '.theme'],
+      tree: legacyTree,
+    });
+    expect(restored[domain]?.data).toEqual({ ...current[domain].data, theme: 'light' });
+  });
   it('keeps selected attachment limits in a selective package', () => {
     const tree = buildSettingsTransferTree();
     const built = buildSettingsTransferPackage({

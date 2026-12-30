@@ -94,24 +94,6 @@
       }
     },
     {
-      "id": "0f3d58c83d45d3617834d51d929992bd137cdb69f387478545d7d69872acfe5b",
-      "classification": "tool-noise",
-      "owner": "composition/video-review <-> popup/shell/app",
-      "reason": "Independent extension-page stylesheets: popup startup.css is critical-path popup startup CSS while timeline-hints.css is gallery video-review tooltip CSS. The 6-line match is coincidental generic design-token properties with different padding values and unrelated trailing declarations.",
-      "removalCondition": "Remove when popup startup and video-review share a common panel utility class or when this exact detector pair disappears.",
-      "reviewBy": "2027-06-25",
-      "firstFile": {
-        "path": "apps/extension/src/composition/video-review/timeline-hints.css",
-        "start": 15,
-        "end": 20
-      },
-      "secondFile": {
-        "path": "apps/extension/src/popup/shell/app/startup.css",
-        "start": 506,
-        "end": 511
-      }
-    },
-    {
       "id": "18d1665f3d78fb5b89ea7e8734e87beadf2b6940e108d53a5e107e8bcd3d3222",
       "classification": "tool-noise",
       "owner": "apps/extension/src/features/video/project/validation",
@@ -238,6 +220,24 @@
       }
     },
     {
+      "id": "220f1157b73d4bb225794d7aa4952bb897a1423f1d0ba0a18f0a7d59417c2efc",
+      "classification": "tool-noise",
+      "owner": "composition spotlight painting",
+      "reason": "The fragment projects a point and appends it to a closed Path2D. Rounded openings sample corner curves. Outlines traverse authored vertices. Their point-generation contracts remain distinct.",
+      "removalCondition": "Remove if this exact match disappears or an accepted common point-generation contract replaces both algorithms.",
+      "reviewBy": "2027-06-10",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
+        "start": 868,
+        "end": 877
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
+        "start": 912,
+        "end": 921
+      }
+    },
+    {
       "id": "2568f931f703a8c88c06df49787737ded6ffa4ca3c833b01fbbf1849f9c8ee64",
       "classification": "tool-noise",
       "owner": "simplify-engine-texture",
@@ -256,75 +256,21 @@
       }
     },
     {
-      "id": "25b19bec0f6a443ab48c51e306fc1a442fe0296db949fe31c5385482b63cbcbf",
+      "id": "2b270fde3db4b4fdce6e363c28cf8276c24a60ad822748f752050c030ecd28f4",
       "classification": "tool-noise",
-      "owner": "tooling/design-reference/examples/shared/numbers.css",
-      "reason": "Gradient targets native WebKit range track versus contextual overlay track; these are distinct rendering targets.",
-      "removalCondition": "Remove when one target is removed or a tested shared track-fill declaration replaces both.",
+      "owner": "apps/extension/src/features/highlighter/frame-annotation/settings-parser.ts",
+      "reason": "Separate annotation schemas validate a common typography subset inside distinct complete hostile-boundary contracts; extraction would create partial validation authority.",
+      "removalCondition": "Remove when one accepted semantic owner can replace both endpoints without a configuration bag or cross-owner coupling, or when the exact detector pair disappears.",
       "reviewBy": "2027-09-01",
       "firstFile": {
-        "path": "tooling/design-reference/examples/shared/numbers.css",
-        "start": 130,
-        "end": 138
+        "path": "apps/extension/src/features/highlighter/frame-annotation/settings-parser.ts",
+        "start": 371,
+        "end": 377
       },
       "secondFile": {
-        "path": "tooling/design-reference/examples/shared/numbers.css",
-        "start": 94,
-        "end": 102
-      }
-    },
-    {
-      "id": "264652b7d721f5a759cd13497a55926ac45502f373a61761bc981e85118acbbc",
-      "classification": "tool-noise",
-      "owner": "packages/ui/src/styles/product-form-controls/range.css",
-      "reason": "CSS Selectors Level 4 invalidates an entire selector list containing an unrecognized vendor pseudo-element, so ::-webkit-slider-thumb and ::-moz-range-thumb cannot be merged into one selector. index.contract.test.ts also enforces the exact thumb border and halo declarations on both blocks.",
-      "removalCondition": "Remove if browsers standardize a single range thumb pseudo-element or when this exact detector pair disappears.",
-      "reviewBy": "2027-06-25",
-      "firstFile": {
-        "path": "packages/ui/src/styles/product-form-controls/range.css",
-        "start": 117,
-        "end": 125
-      },
-      "secondFile": {
-        "path": "packages/ui/src/styles/product-form-controls/range.css",
-        "start": 144,
-        "end": 152
-      }
-    },
-    {
-      "id": "2776d5072aa3b062890873fe2cdf2c499f324e67edf2808199db60638b421582",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The buttons and layers pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if buttons/layers bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/buttons/index.html",
-        "start": 2,
-        "end": 13
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/layers/index.html",
-        "start": 2,
-        "end": 13
-      }
-    },
-    {
-      "id": "2cf46cd0b49dc56e84c85a6fecde22bfefae45ccb5732f8175b8880ff9dc2688",
-      "classification": "tool-noise",
-      "owner": "features/video/project/motion and features/video/review/advanced",
-      "reason": "Project crop rejects zero width or height. Webcam placement requires width and height at least Number.EPSILON. Each validator builds a rectangle and checks normalized extents.",
-      "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/project/motion/spatial.ts",
-        "start": 428,
-        "end": 434
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/review/advanced/webcam.ts",
-        "start": 63,
-        "end": 69
+        "path": "apps/extension/src/features/highlighter/frame-annotation/settings-parser.ts",
+        "start": 409,
+        "end": 414
       }
     },
     {
@@ -397,24 +343,6 @@
         "path": "apps/extension/src/background/storage/page-recovery/index.ts",
         "start": 35,
         "end": 43
-      }
-    },
-    {
-      "id": "34d0e22632fdce2d1141172041e22f7b1c1fdac75fe8d55a291b019896a2e71d",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The buttons and fields pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if buttons/fields bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/buttons/index.html",
-        "start": 2,
-        "end": 13
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/fields/index.html",
-        "start": 2,
-        "end": 14
       }
     },
     {
@@ -508,42 +436,6 @@
       }
     },
     {
-      "id": "50112f3693d52df4f247678b274cbec58e3921855ea8d2d1c99ac5a87196fe7e",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/contracts/ai/audio.ts",
-      "reason": "Project-clip input binds an asset and native interval. Project-text input binds document, fragment and basis hash. Equal project checks do not define one job scope.",
-      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
-      "reviewBy": "2027-04-28",
-      "firstFile": {
-        "path": "apps/extension/src/contracts/ai/audio.ts",
-        "start": 300,
-        "end": 307
-      },
-      "secondFile": {
-        "path": "apps/extension/src/contracts/ai/audio.ts",
-        "start": 331,
-        "end": 338
-      }
-    },
-    {
-      "id": "51338bda68a1de98fa546eca929b5b9164de68154a9c6c2c3889fe8e5bb72228",
-      "classification": "tool-noise",
-      "owner": "project and review camera adapters",
-      "reason": "The fragment publishes a success result and bounds a four-entry cache. Project and review adapters own different conflict records, keys, contexts, and observation inputs. A shared cache wrapper would not unify those contracts.",
-      "removalCondition": "Remove if this exact match disappears or an accepted common camera result and cache owner replaces both adapters.",
-      "reviewBy": "2027-06-10",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/composition/motion/project-follow.ts",
-        "start": 702,
-        "end": 709
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/review/advanced/scene.ts",
-        "start": 420,
-        "end": 426
-      }
-    },
-    {
       "id": "52732c12cd52c3ae0efc32fa3650b18de507a63b188e45b7196fd6e7985391f3",
       "classification": "tool-noise",
       "owner": "background-design-review-session and background-page-recovery",
@@ -595,6 +487,24 @@
         "path": "apps/extension/src/content/parser/export-manager/diagnostics/extended-evidence.ts",
         "start": 42,
         "end": 48
+      }
+    },
+    {
+      "id": "54ac8a8bead2b86625fb5a1d23e3ca46575ab57d1bb9ff947ecd2ce2d8588a4a",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/media-permission/index.html",
+      "reason": "The media permission page and Settings load independently. The repeated head supplies UTF-8, viewport, title and resolution-specific icons before scripts. One page then styles the permission prompt, the other starts the Settings shell. No settings or permission logic is shared.",
+      "removalCondition": "Remove if either document drops these tags or if the build generates the shared metadata for both pages.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/media-permission/index.html",
+        "start": 4,
+        "end": 17
+      },
+      "secondFile": {
+        "path": "apps/extension/src/settings/index.html",
+        "start": 4,
+        "end": 17
       }
     },
     {
@@ -652,6 +562,24 @@
       }
     },
     {
+      "id": "5e329f112f3aeb0521888cc4aee6ac4765fa98b3488521459a40830f53188a2c",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/composition/video-review/voiceover-inspector.css",
+      "reason": "The input setup caption and the duration option label use the same secondary text tokens. The setup caption is a flex descendant. The duration label occupies its own grid cell.",
+      "removalCondition": "Remove when the recorder owns a common caption style for these slots or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/voiceover-inspector.css",
+        "start": 28,
+        "end": 33
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/voiceover-inspector.css",
+        "start": 53,
+        "end": 58
+      }
+    },
+    {
       "id": "620676528a23edad673f45bd6a9a9feb8167cc16f5fd79536d9d7b8b1e349995",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/frame-annotation-controls/callout/views.tsx",
@@ -685,6 +613,24 @@
         "path": "apps/extension/src/background/routing-contracts/runtime-messaging/content-toolbar-readiness.ts",
         "start": 17,
         "end": 27
+      }
+    },
+    {
+      "id": "65989150758f79fa0a90cf8d9431ba349773626f65e7e6e697343fe9205edd67",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/workflows/media-hub-backup/v6/root-codecs/editor-document.ts",
+      "reason": "Portable editor-document projection and restoration are inverse recursive traversals with different binary-field terminal operations.",
+      "removalCondition": "Remove when one accepted semantic owner can replace both endpoints without a configuration bag or cross-owner coupling, or when the exact detector pair disappears.",
+      "reviewBy": "2027-09-01",
+      "firstFile": {
+        "path": "apps/extension/src/workflows/media-hub-backup/v6/root-codecs/editor-document.ts",
+        "start": 144,
+        "end": 149
+      },
+      "secondFile": {
+        "path": "apps/extension/src/workflows/media-hub-backup/v6/root-codecs/editor-document.ts",
+        "start": 52,
+        "end": 57
       }
     },
     {
@@ -742,21 +688,21 @@
       }
     },
     {
-      "id": "69e6d0fa8504c80e19236e11308ed41981efb9c0c7c95bb5a423e4138e49c640",
+      "id": "6888ff447657b5e81ed369e558eca0adad5e54b3aa247355d5a79a9671a41489",
       "classification": "tool-noise",
-      "owner": "apps/extension/src/workflows/media-hub-backup/v6/root-codecs/editor-document.ts",
-      "reason": "Portable editor-document projection and restoration are inverse recursive traversals with different binary-field terminal operations.",
-      "removalCondition": "Remove when one accepted semantic owner can replace both endpoints without a configuration bag or cross-owner coupling, or when the exact detector pair disappears.",
-      "reviewBy": "2027-09-01",
+      "owner": "content/overlay/design-review/settings <-> ui/compact-inspector-controls",
+      "reason": "Independent host stylesheet boundary enforced by preparation-surface/styles.test.ts: design-review settings CSS must directly declare its shadow-DOM container focus outline and pointer-modality suppression without coupling ui/compact-inspector-controls to design-review selectors.",
+      "removalCondition": "Remove when design-review overlay containers adopt a shared focus-scope class owned by inspector-surface.css and styles.test.ts is updated.",
+      "reviewBy": "2027-06-25",
       "firstFile": {
-        "path": "apps/extension/src/workflows/media-hub-backup/v6/root-codecs/editor-document.ts",
-        "start": 143,
-        "end": 148
+        "path": "apps/extension/src/content/overlay/design-review/settings/styles.css",
+        "start": 8,
+        "end": 14
       },
       "secondFile": {
-        "path": "apps/extension/src/workflows/media-hub-backup/v6/root-codecs/editor-document.ts",
-        "start": 52,
-        "end": 57
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 1583,
+        "end": 1589
       }
     },
     {
@@ -775,42 +721,6 @@
         "path": "apps/extension/src/features/video/composition/motion/index.ts",
         "start": 503,
         "end": 515
-      }
-    },
-    {
-      "id": "7054f5fe66fe875ff7f80d515d6d725d13a319a9a45ead01977b06e04eb4c39f",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.css",
-      "reason": "CSS Selectors Level 4 drops the whole rule if ::-webkit-slider-thumb and ::-moz-range-thumb are combined in one selector list, so both vendor thumb blocks must remain separate despite shared custom properties.",
-      "removalCondition": "Remove if browsers standardize a single range thumb pseudo-element or when this exact detector pair disappears.",
-      "reviewBy": "2027-06-25",
-      "firstFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.css",
-        "start": 503,
-        "end": 510
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.css",
-        "start": 512,
-        "end": 519
-      }
-    },
-    {
-      "id": "7209d8ab92403b6eae5e9b586aade28c676093f0914eb17f0627f60605e3c3bc",
-      "classification": "tool-noise",
-      "owner": "tooling/qa/composition scheduler workers",
-      "reason": "The shared imports connect two scheduler implementations to the same runtime contracts; wrapping or aliasing imports would add indirection without consolidating either scheduler owner.",
-      "removalCondition": "Remove when the schedulers acquire one execution owner or when the exact import overlap disappears.",
-      "reviewBy": "2027-09-01",
-      "firstFile": {
-        "path": "tooling/qa/composition/checkpoint/focused/scheduler.mjs",
-        "start": 9,
-        "end": 25
-      },
-      "secondFile": {
-        "path": "tooling/qa/composition/repository/full-verification/scheduler.mjs",
-        "start": 11,
-        "end": 27
       }
     },
     {
@@ -904,21 +814,21 @@
       }
     },
     {
-      "id": "7cac5eb457903e13dc023b048d5c4db30b8b39fe2324f545693de47f3ae1341b",
+      "id": "7b970aca80482969db8cd0e231d183fba6026d6504ccad4ceb47de630936fd9d",
       "classification": "tool-noise",
-      "owner": "apps/extension/src/composition/video-review/voiceover-inspector.css",
-      "reason": "The input setup caption and the duration option label use the same secondary text tokens. The setup caption is a flex descendant. The duration label occupies its own grid cell.",
-      "removalCondition": "Remove when the recorder owns a common caption style for these slots or the exact pair disappears.",
+      "owner": "apps/extension/src/camera-recorder/index.html",
+      "reason": "Camera recording and Settings are distinct extension entry documents. The match contains the opening markup and the static head needed before either page runs. Each document declares its own language, icon links and entry point.",
+      "removalCondition": "Remove if either document drops these tags or if the build generates the shared metadata for both pages.",
       "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "apps/extension/src/composition/video-review/voiceover-inspector.css",
-        "start": 31,
-        "end": 36
+        "path": "apps/extension/src/camera-recorder/index.html",
+        "start": 2,
+        "end": 15
       },
       "secondFile": {
-        "path": "apps/extension/src/composition/video-review/voiceover-inspector.css",
-        "start": 56,
-        "end": 61
+        "path": "apps/extension/src/settings/index.html",
+        "start": 2,
+        "end": 15
       }
     },
     {
@@ -1066,6 +976,24 @@
       }
     },
     {
+      "id": "8b86419f5fe51b8e046736a13cad32adf00da8b4aa23b11bf5fa023101dcb193",
+      "classification": "tool-noise",
+      "owner": "project and review camera adapters",
+      "reason": "The fragment publishes a success result and bounds a four-entry cache. Project and review adapters own different conflict records, keys, contexts, and observation inputs. A shared cache wrapper would not unify those contracts.",
+      "removalCondition": "Remove if this exact match disappears or an accepted common camera result and cache owner replaces both adapters.",
+      "reviewBy": "2027-06-10",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/motion/project-follow.ts",
+        "start": 702,
+        "end": 709
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/review/advanced/scene.ts",
+        "start": 422,
+        "end": 428
+      }
+    },
+    {
       "id": "8f53c761010ad74d4895603d7a8f1b591f59170edd7250d47d11e76f4dc7c6ae",
       "classification": "tool-noise",
       "owner": "simplify-engine-components",
@@ -1120,24 +1048,6 @@
       }
     },
     {
-      "id": "93515c92082f31b716997e5b5449f5387d5967be2c1118e56070c4dae3c00903",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The collections and navigation pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if collections/navigation bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/collections/index.html",
-        "start": 6,
-        "end": 13
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/navigation/index.html",
-        "start": 6,
-        "end": 14
-      }
-    },
-    {
       "id": "94bbcda7ac44e16097da7f125e0b15af19fad3777a14915266b73255841e2c33",
       "classification": "tool-noise",
       "owner": "apps/extension/src/design-system/parity/helpers.tsx",
@@ -1153,6 +1063,24 @@
         "path": "apps/extension/src/design-system/parity/helpers.tsx",
         "start": 45,
         "end": 61
+      }
+    },
+    {
+      "id": "96b52e081d0553abfa631561b4e2d0d94f5f0010744d48aae7aaa1e4a1622807",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.css",
+      "reason": "CSS Selectors Level 4 drops the whole rule if ::-webkit-slider-thumb and ::-moz-range-thumb are combined in one selector list, so both vendor thumb blocks must remain separate despite shared custom properties.",
+      "removalCondition": "Remove if browsers standardize a single range thumb pseudo-element or when this exact detector pair disappears.",
+      "reviewBy": "2027-06-25",
+      "firstFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.css",
+        "start": 508,
+        "end": 515
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-numeric-fields.css",
+        "start": 517,
+        "end": 524
       }
     },
     {
@@ -1210,6 +1138,24 @@
       }
     },
     {
+      "id": "a085c7c7a17ef263032fda62a042ea2557192b13af5ceab598ffdd101285b795",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/camera-recorder/index.html",
+      "reason": "The camera recorder and snapshot viewer are independent pages. Each needs its own static icons and React root before it can load its local index.tsx. The page titles and entry modules differ. Sharing the bootstrap markup would introduce a new HTML generation step.",
+      "removalCondition": "Remove if either document drops these tags or if the build generates the shared metadata for both pages.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/camera-recorder/index.html",
+        "start": 6,
+        "end": 20
+      },
+      "secondFile": {
+        "path": "apps/extension/src/web-snapshot-viewer/index.html",
+        "start": 6,
+        "end": 20
+      }
+    },
+    {
       "id": "a3ce8e8a5fdf6b433589ec0151c8580d4781620f45aaba9ec97e629e7a5a886c",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/persistence",
@@ -1261,24 +1207,6 @@
         "path": "apps/extension/src/settings/sections/styles/scenario-layouts/controller.ts",
         "start": 35,
         "end": 50
-      }
-    },
-    {
-      "id": "aa66c4b51d405840c183a46f52359373ba24cb70a716bbce1c0d31d51b643fc9",
-      "classification": "tool-noise",
-      "owner": "composition spotlight painting",
-      "reason": "The fragment projects a point and appends it to a closed Path2D. Rounded openings sample corner curves. Outlines traverse authored vertices. Their point-generation contracts remain distinct.",
-      "removalCondition": "Remove if this exact match disappears or an accepted common point-generation contract replaces both algorithms.",
-      "reviewBy": "2027-06-10",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
-        "start": 836,
-        "end": 845
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
-        "start": 880,
-        "end": 889
       }
     },
     {
@@ -1354,60 +1282,6 @@
       }
     },
     {
-      "id": "ac653e7622e423ce7a9abaa2bf2f83b91c7ae05573e5026fa37fa367b1256ff8",
-      "classification": "tool-noise",
-      "owner": "content/overlay/design-review/settings <-> ui/compact-inspector-controls",
-      "reason": "Independent host stylesheet boundary enforced by preparation-surface/styles.test.ts: design-review settings CSS must directly declare its shadow-DOM container focus outline and pointer-modality suppression without coupling ui/compact-inspector-controls to design-review selectors.",
-      "removalCondition": "Remove when design-review overlay containers adopt a shared focus-scope class owned by inspector-surface.css and styles.test.ts is updated.",
-      "reviewBy": "2027-06-25",
-      "firstFile": {
-        "path": "apps/extension/src/content/overlay/design-review/settings/styles.css",
-        "start": 8,
-        "end": 14
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 1480,
-        "end": 1486
-      }
-    },
-    {
-      "id": "adfc0f55e2418453717fc06acffb3715fd47399f1394a25c5171324a1083e831",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The buttons and navigation pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if buttons/navigation bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/buttons/index.html",
-        "start": 2,
-        "end": 13
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/navigation/index.html",
-        "start": 2,
-        "end": 13
-      }
-    },
-    {
-      "id": "b07219f2e5af149f429fb7410de2f9d0a3a0aad276c90a83a758646d13147236",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The buttons and specialized pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if buttons/specialized bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/buttons/index.html",
-        "start": 2,
-        "end": 15
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/specialized/index.html",
-        "start": 2,
-        "end": 15
-      }
-    },
-    {
       "id": "b22fcb3a7935262c286b29f8302c18df2cbbbbb166ef30b38e70f33cc9148ca8",
       "classification": "tool-noise",
       "owner": "apps/extension/src/offscreen/recording/geometry <-> packages/runtime-contracts/src/video/types",
@@ -1423,24 +1297,6 @@
         "path": "packages/runtime-contracts/src/video/types/output-profile.ts",
         "start": 65,
         "end": 73
-      }
-    },
-    {
-      "id": "b2df984c716d9e9893a3fb9010e404bbd68c2de45b476e08526039afb7a4d85a",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The collections and properties pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if collections/properties bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/collections/index.html",
-        "start": 6,
-        "end": 15
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/properties/index.html",
-        "start": 6,
-        "end": 15
       }
     },
     {
@@ -1498,6 +1354,24 @@
       }
     },
     {
+      "id": "ba490f0887e9b31ce035f21ae50c8ccff753619616e12cdda2b42710a706e80e",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/contracts/ai/audio.ts",
+      "reason": "Project-clip input binds an asset and native interval. Project-text input binds document, fragment and basis hash. Equal project checks do not define one job scope.",
+      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
+      "reviewBy": "2027-04-28",
+      "firstFile": {
+        "path": "apps/extension/src/contracts/ai/audio.ts",
+        "start": 339,
+        "end": 346
+      },
+      "secondFile": {
+        "path": "apps/extension/src/contracts/ai/audio.ts",
+        "start": 370,
+        "end": 377
+      }
+    },
+    {
       "id": "bcf501a4754f1d88238b1b0a9f763089babecfe7cf2d8a9b73dd40294decdaaf",
       "classification": "tool-noise",
       "owner": "apps/extension/src/scenario-editor/page-shell <-> apps/extension/src/settings/sections/styles/scenario-layouts",
@@ -1549,24 +1423,6 @@
         "path": "apps/extension/src/background/page-recovery/service.ts",
         "start": 24,
         "end": 32
-      }
-    },
-    {
-      "id": "c4e80d896081c6b42238717acab8cfbd8b64500eb96667bd6345028ee88f68a0",
-      "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The buttons and collections pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if buttons/collections bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "tooling/design-reference/examples/buttons/index.html",
-        "start": 2,
-        "end": 13
-      },
-      "secondFile": {
-        "path": "tooling/design-reference/examples/collections/index.html",
-        "start": 2,
-        "end": 13
       }
     },
     {
@@ -1642,6 +1498,24 @@
       }
     },
     {
+      "id": "cd3236c3fd100e0e729f978c58e871204b0e714f01a8131af3e52c35f0ca0fb6",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/ui/color-selector/picker.css",
+      "reason": "The range input needs separate WebKit and Gecko thumb rules. An unknown vendor pseudo-element invalidates a combined selector list. Both thumbs use the same marker tokens for size, ink and shadow. Only the WebKit rule resets native appearance.",
+      "removalCondition": "Remove if the matching marker properties change or if the supported browsers provide a common selector for these markers.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/ui/color-selector/picker.css",
+        "start": 115,
+        "end": 123
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/color-selector/picker.css",
+        "start": 124,
+        "end": 132
+      }
+    },
+    {
       "id": "cda58e96d82511f013e73202bebb74fd5b1f7a47cad175d3edae112643c8199d",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/persistence",
@@ -1657,6 +1531,24 @@
         "path": "apps/extension/src/composition/persistence/highlighter/mutation-write.ts",
         "start": 37,
         "end": 51
+      }
+    },
+    {
+      "id": "ce0beff34e6ab376b33705720da31f6e8ffcede9aa2fc0a67f0875aff823f2c9",
+      "classification": "tool-noise",
+      "owner": "packages/ui/src/styles/product-form-controls/range.css",
+      "reason": "CSS Selectors Level 4 invalidates an entire selector list containing an unrecognized vendor pseudo-element, so ::-webkit-slider-thumb and ::-moz-range-thumb cannot be merged into one selector. index.contract.test.ts also enforces the exact thumb border and halo declarations on both blocks.",
+      "removalCondition": "Remove if browsers standardize a single range thumb pseudo-element or when this exact detector pair disappears.",
+      "reviewBy": "2027-06-25",
+      "firstFile": {
+        "path": "packages/ui/src/styles/product-form-controls/range.css",
+        "start": 104,
+        "end": 112
+      },
+      "secondFile": {
+        "path": "packages/ui/src/styles/product-form-controls/range.css",
+        "start": 131,
+        "end": 139
       }
     },
     {
@@ -1714,7 +1606,7 @@
       }
     },
     {
-      "id": "d29edc558c5ab6de2e89cd09f9171b93240fdf34493025ec11a9bb52706a8797",
+      "id": "d2ae605b310c30e07dfe8b7d2304271718a035ee65d977373878f1e1857e7a7b",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/overlays/menu-surfaces.css <-> packages/ui/src/styles/toolbar/menu-items.css",
       "reason": "Independent @sniptale/ui CSS entrypoints enforced by menu-surfaces.contract.test.ts and menu-items.contract.test.ts: each entrypoint must independently declare focus-ring outline and pointer-modality suppression for dropdown vs popover items.",
@@ -1732,21 +1624,21 @@
       }
     },
     {
-      "id": "d5828f66164550f8d4ad1eb05b436eca93c02ab8e0befeb61893ad409f8035b5",
+      "id": "d6796f57bf8c02243b459a8593d865334e45f7794428c5c7c5b93b57c4c0f2fc",
       "classification": "tool-noise",
-      "owner": "packages/ui/src/styles/glass/toolbar-form-layout.css",
-      "reason": "Production @sniptale/ui stylesheet versus standalone design-reference HTML/CSS fixture (tooling/design-reference/examples/shared/buttons.css). Product CSS cannot import from tooling/design-reference.",
-      "removalCondition": "Remove when tooling/design-reference/examples is excluded from jscpd or when the reference fixture diverges or is retired.",
-      "reviewBy": "2027-06-25",
+      "owner": "apps/extension/src/ui/color-selector/picker.css",
+      "reason": "The two-dimensional color plane has a real DOM marker. The range input uses a Gecko thumb pseudo-element. A shared selector list would drop the plane marker in browsers that reject the Gecko selector. Both controls use the same marker tokens.",
+      "removalCondition": "Remove if the matching marker properties change or if the supported browsers provide a common selector for these markers.",
+      "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "packages/ui/src/styles/glass/toolbar-form-layout.css",
-        "start": 44,
-        "end": 57
+        "path": "apps/extension/src/ui/color-selector/picker.css",
+        "start": 123,
+        "end": 131
       },
       "secondFile": {
-        "path": "tooling/design-reference/examples/shared/buttons.css",
-        "start": 348,
-        "end": 360
+        "path": "apps/extension/src/ui/color-selector/picker.css",
+        "start": 155,
+        "end": 163
       }
     },
     {
@@ -1786,6 +1678,42 @@
       }
     },
     {
+      "id": "d7328e0f4930033f243ad8e544afa0eb7a91c8fd4718708261132e0627a8b6d1",
+      "classification": "tool-noise",
+      "owner": "features/video/project/motion and features/video/review/advanced",
+      "reason": "Project crop rejects zero width or height. Webcam placement requires width and height at least Number.EPSILON. Each validator builds a rectangle and checks normalized extents.",
+      "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/project/motion/spatial.ts",
+        "start": 428,
+        "end": 434
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/review/advanced/webcam.ts",
+        "start": 64,
+        "end": 70
+      }
+    },
+    {
+      "id": "d80526ae181a17a5656f97d577eb9176370bf6280007c5b8c052d21127b69f66",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/camera-recorder/index.html",
+      "reason": "The recorder and the media permission prompt each own their top-level document and need static icon and viewport metadata on first paint. The recorder mounts a React root. The permission prompt starts with its own markup and style. This match contains no shared permission handling.",
+      "removalCondition": "Remove if either document drops these tags or if the build generates the shared metadata for both pages.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/camera-recorder/index.html",
+        "start": 2,
+        "end": 15
+      },
+      "secondFile": {
+        "path": "apps/extension/src/media-permission/index.html",
+        "start": 2,
+        "end": 15
+      }
+    },
+    {
       "id": "dc4c4676fdbed71d9c743d74111462ca7cc5cca84418632990a869075f180a41",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/overlays/ai-modal-overrides/actions.css",
@@ -1804,21 +1732,21 @@
       }
     },
     {
-      "id": "e4bd799e03db314c2a5f368ebea84cade965f27d8eea291c98d2305c56d2a598",
+      "id": "e1ee11a4c2d1f261af22b7a3bfdfe61510d0ec7865bc850c34e4d37f7d59f74d",
       "classification": "tool-noise",
-      "owner": "tooling/design-reference example entry pages",
-      "reason": "The buttons and properties pages share HTML metadata and stylesheet bootstrap tags. Their data-group values differ, and their full stylesheet dependency lists differ. Shared shell.js already owns rendering, catalog/rule loading, and interactions. The clone contains no duplicated authored specimen behavior.",
-      "removalCondition": "Remove this exact finding if buttons/properties bootstrap metadata changes, or an explicitly requested shared entry template replaces both pages.",
-      "reviewBy": "2027-04-15",
+      "owner": "apps/extension/src/background/capture/native-app",
+      "reason": "Two typed recording adapters use openHead for the same generation and journal checks. Only the cursor writer needs the width and height when it starts. The adapters bind different writer types to the corresponding stores.",
+      "removalCondition": "Remove when this exact finding disappears or both stores acquire one accepted lifecycle API that eliminates these adapters.",
+      "reviewBy": "2027-05-02",
       "firstFile": {
-        "path": "tooling/design-reference/examples/buttons/index.html",
-        "start": 2,
-        "end": 13
+        "path": "apps/extension/src/background/capture/native-app/history-pull.ts",
+        "start": 157,
+        "end": 169
       },
       "secondFile": {
-        "path": "tooling/design-reference/examples/properties/index.html",
-        "start": 2,
-        "end": 13
+        "path": "apps/extension/src/background/capture/native-app/history-pull.ts",
+        "start": 222,
+        "end": 233
       }
     },
     {
@@ -1837,24 +1765,6 @@
         "path": "apps/extension/src/workflows/video-review/camera-split-screen.ts",
         "start": 93,
         "end": 101
-      }
-    },
-    {
-      "id": "eacfb537ed2fa88094fa82d23cf66452b6a05f7005b3229df07dbd689a84b6e1",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/features/highlighter/frame-annotation/settings-parser.ts",
-      "reason": "Separate annotation schemas validate a common typography subset inside distinct complete hostile-boundary contracts; extraction would create partial validation authority.",
-      "removalCondition": "Remove when one accepted semantic owner can replace both endpoints without a configuration bag or cross-owner coupling, or when the exact detector pair disappears.",
-      "reviewBy": "2027-09-01",
-      "firstFile": {
-        "path": "apps/extension/src/features/highlighter/frame-annotation/settings-parser.ts",
-        "start": 361,
-        "end": 367
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/highlighter/frame-annotation/settings-parser.ts",
-        "start": 399,
-        "end": 404
       }
     },
     {
@@ -1930,24 +1840,6 @@
       }
     },
     {
-      "id": "f52f38f81fe59e255ec025715ffdf70494e7b5a8739dd38fe9e6dae8d977552e",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/background/capture/native-app",
-      "reason": "Typed adapters forward to distinct stores. Cursor begin requires geometry and finalize takes descriptor state. Events has different signatures. Shared openHead owns generation, recording, and journal checks. No persistence or retry algorithm remains copied.",
-      "removalCondition": "Remove when this exact finding disappears or both stores acquire one accepted lifecycle API that eliminates these adapters.",
-      "reviewBy": "2027-05-02",
-      "firstFile": {
-        "path": "apps/extension/src/background/capture/native-app/history-pull.ts",
-        "start": 169,
-        "end": 180
-      },
-      "secondFile": {
-        "path": "apps/extension/src/background/capture/native-app/history-pull.ts",
-        "start": 227,
-        "end": 235
-      }
-    },
-    {
       "id": "f56efe1c12d1ce2382a8ceea88bd730b8dfcc4dcb9fa2e4eda07827b94e396d9",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/frame-annotation-controls/voice <-> apps/extension/src/content/voice-input",
@@ -1981,6 +1873,24 @@
         "path": "apps/extension/src/ui/surface-style-selector/layer-lifecycle.ts",
         "start": 73,
         "end": 84
+      }
+    },
+    {
+      "id": "fbe4132783725cffe6a3f99ce98b1b234689c9b3dcb0816de1917717785b843a",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/background/capture/native-app",
+      "reason": "The cursor adapter supplies the trajectory state at finalization and the event adapter closes a stream without that parameter. Both invoke the same lease guard before the typed append and finalize calls. The shared admission owner remains lease.",
+      "removalCondition": "Remove when this exact finding disappears or both stores acquire one accepted lifecycle API that eliminates these adapters.",
+      "reviewBy": "2027-05-02",
+      "firstFile": {
+        "path": "apps/extension/src/background/capture/native-app/history-pull.ts",
+        "start": 170,
+        "end": 184
+      },
+      "secondFile": {
+        "path": "apps/extension/src/background/capture/native-app/history-pull.ts",
+        "start": 233,
+        "end": 244
       }
     },
     {

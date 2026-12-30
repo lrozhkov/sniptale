@@ -140,7 +140,7 @@ it('renders focus preview dimming with a box-shadow cutout instead of an excludi
 
   const focusLayer = container?.querySelector<HTMLDivElement>('[data-preview-effect="focus"]');
   expect(focusLayer).toBeTruthy();
-  expect(focusLayer?.style.boxShadow).toContain('0 0 0 9999px rgba(15, 23, 42,');
+  expect(focusLayer?.style.boxShadow).toBe('rgba(15, 23, 42, 0.5) 0px 0px 0px 9999px');
   expect(focusLayer?.style.maskComposite).toBe('');
 });
 
@@ -180,8 +180,9 @@ it('applies focus backdrop blur, clamps opacity, and toggles dark backdrop style
   );
 
   expect(backdropBars?.style.filter).toBe('blur(4px)');
-  expect(focusLayer?.style.boxShadow).toContain('0 0 0 9999px rgba(15, 23, 42, 1)');
-  expect(frameOverlay?.style.background).toBe('transparent');
+  expect(focusLayer?.style.boxShadow).toBe('rgb(15, 23, 42) 0px 0px 0px 9999px');
+  expect(frameOverlay?.style.backgroundColor).toBe('transparent');
+  expect(frameOverlay?.style.backgroundImage).toBe('none');
   expect(previewTarget?.className).toContain('bg-white/95');
 
   await clickPreviewOption('highlighter.editor.previewBackdropDark');

@@ -4,6 +4,8 @@ import { DEFAULT_VIDEO_SETTINGS } from '@sniptale/runtime-contracts/video/types/
 import type { NativeAppRuntimeStatus } from '../../../contracts/native-app/runtime';
 import type { NativeAppInboundMessage } from '../../../contracts/native-app';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { createBackgroundOwnedRoutePreauthorization } from '../../routing-contracts/owned-route-context';
+import { getBackgroundOwnedRouteInventoryEntry } from '../routing/action-kernel/owned-route-inventory';
 import { createNativeHello, createNativeLease } from './service.test-support';
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   loadVideoSettings: vi.fn(),
   hasNativeMessagingPermission: vi.fn(),
   reconnect: vi.fn(),
+  render: vi.fn(),
   forgetClient: vi.fn(),
   trustClient: vi.fn(),
 }));
@@ -38,6 +41,7 @@ vi.mock('./service-singleton', () => ({
   getNativeAppRuntimeService: () => ({
     getStatus: mocks.getStatus,
     reconnect: mocks.reconnect,
+    render: mocks.render,
     forgetClient: mocks.forgetClient,
     trustClient: mocks.trustClient,
   }),
@@ -76,7 +80,7 @@ function createStatus(patch: Partial<NativeAppRuntimeStatus> = {}): NativeAppRun
   };
 }
 
-it('resolves native host names from manifest channel hints', async () => {
+it('resolves the selected host without granting dev trust from display text', async () => {
   const { resolveNativeHostName } = await import('./host');
 
   expect(resolveNativeHostName('stable')).toBe('com.sniptale.native_host');
@@ -84,10 +88,10 @@ it('resolves native host names from manifest channel hints', async () => {
   expect(resolveNativeHostName('dev')).toBe('com.sniptale.dev.native_host');
 
   mocks.getManifest.mockReturnValue({ name: 'Sniptale Beta', version: '0.1.0' });
-  expect(resolveNativeHostName()).toBe('com.sniptale.beta.native_host');
+  expect(resolveNativeHostName()).toBe('com.sniptale.native_host');
 
   mocks.getManifest.mockReturnValue({ name: 'Sniptale local', version_name: '0.1.0-dev' });
-  expect(resolveNativeHostName()).toBe('com.sniptale.dev.native_host');
+  expect(resolveNativeHostName()).toBe('com.sniptale.native_host');
 });
 
 it('maps native startup, disconnect, and command ids', async () => {
@@ -253,3 +257,87 @@ function createPolicyDeniedMessage(): Extract<
     type: 'app.operation.failed',
   };
 }
+
+it('routes only the authorized Gallery request and never forwards raw Desktop responses', async () => {
+  const { routeNativeAppRuntimeMessage } = await import('./route');
+  const message = {
+    type: MessageType.NATIVE_APP_RENDER,
+    requestId: '12345678-1234-4234-8333-123456789abc',
+    action: { op: 'resume' },
+  };
+  const entry = getBackgroundOwnedRouteInventoryEntry(message.type);
+  if (!entry) throw new Error('Missing native route');
+  const { routeContext } = createBackgroundOwnedRoutePreauthorization({
+    message,
+    entry,
+    senderClassification: 'gallery-page',
+    handle: { kind: 'background-owned-route-policy' },
+  });
+  const reply = vi.fn();
+  expect(routeNativeAppRuntimeMessage(message, {}, reply)).toBe(false);
+  expect(
+    routeNativeAppRuntimeMessage(message, {}, reply, {
+      ...routeContext,
+      senderClassification: 'settings-page',
+    })
+  ).toBe(false);
+  expect(
+    routeNativeAppRuntimeMessage(
+      { ...message, requestId: '12345678-1234-4234-8333-123456789abd' },
+      {},
+      reply,
+      routeContext
+    )
+  ).toBe(false);
+  expect(mocks.render).not.toHaveBeenCalled();
+  mocks.render
+    .mockResolvedValueOnce({ success: true })
+    .mockResolvedValueOnce({ success: true, ticket: 'private' })
+    .mockRejectedValueOnce(new Error('private transport exception'));
+  for (const result of [
+    { success: true },
+    { success: false, error: 'failed' },
+    { success: false, error: 'failed' },
+  ]) {
+    expect(routeNativeAppRuntimeMessage(message, {}, reply, routeContext)).toBe(true);
+    await flushAsync();
+    expect(reply).toHaveBeenLastCalledWith(result);
+  }
+  expect(mocks.render).toHaveBeenCalledWith(message.action);
+  expect(mocks.reconnect).not.toHaveBeenCalled();
+});
+
+it('refuses server jobs with a missing Gallery document or mismatched route binding', async () => {
+  const { routeNativeAppRuntimeMessage } = await import('./route');
+  const message = {
+    type: MessageType.RENDER_SERVER,
+    requestId: crypto.randomUUID(),
+    action: { op: 'render', action: { op: 'resume' } },
+  };
+  const entry = getBackgroundOwnedRouteInventoryEntry(message.type);
+  if (!entry) throw new Error('Missing server route');
+  const { routeContext } = createBackgroundOwnedRoutePreauthorization({
+    message,
+    entry,
+    senderClassification: 'gallery-page',
+    handle: { kind: 'background-owned-route-policy' },
+  });
+  const reply = vi.fn();
+  expect(routeNativeAppRuntimeMessage(message, {}, reply, routeContext)).toBe(false);
+  const sender = { documentId: 'approved' };
+  expect(
+    routeNativeAppRuntimeMessage(
+      { ...message, requestId: crypto.randomUUID() },
+      sender,
+      reply,
+      routeContext
+    )
+  ).toBe(false);
+  expect(
+    routeNativeAppRuntimeMessage(message, sender, reply, {
+      ...routeContext,
+      senderClassification: 'settings-page',
+    })
+  ).toBe(false);
+  expect(reply).not.toHaveBeenCalled();
+});

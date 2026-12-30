@@ -1,22 +1,27 @@
+import { selectedBrowserAdmission } from '../../../test/e2e/selected-proof.mjs';
 import { createCheckpointState, writeCheckpointState } from './verify-checkpoint.state.helpers.mjs';
-import { assertQaResultContract } from '../catalog/contract.mjs';
+import { assertQaResultContract, isBlockingQaStep } from '../catalog/contract.mjs';
 
 export function persistCheckpointResult(
-  result,
+  candidate,
   {
     producerRunId,
     contractValidator = assertQaResultContract,
     stateWriter = writeCheckpointState,
   } = {}
 ) {
+  const selected = selectedBrowserAdmission(candidate.context);
+  if (selected) candidate = { ...candidate, steps: [...candidate.steps, selected.step] };
+  const blocker = candidate.steps.find(isBlockingQaStep);
+  const result = blocker ? { ...candidate, readyForBuild: false, skipped: false } : candidate;
   contractValidator({ wrapperId: 'qa:checkpoint', result });
-  const hasFailure = result.steps.some((step) => step.status === 'failed');
   stateWriter(
     createCheckpointState({
       context: result.context,
-      success: !hasFailure,
-      errorMessage: hasFailure ? 'blocking checkpoint steps failed' : '',
+      success: !blocker,
+      errorMessage: blocker ? `${blocker.label} ${blocker.status}` : '',
       skipped: result.skipped,
+      selectedBrowser: selected?.evidence,
       producerRunId,
     })
   );

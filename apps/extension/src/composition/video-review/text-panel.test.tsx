@@ -7,21 +7,27 @@ import { Captions } from 'lucide-react';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { InspectorDisclosurePreferences } from '../inspector-disclosures/state';
+import { createInspectorDisclosureStore } from '../persistence/inspector-disclosures/store';
 import { ReviewTextDocumentPanel } from './text-panel';
 import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewSelectedTextProperties } from './selected-properties';
 import { ReviewTrackWorkspace } from './track-workspace';
+import { ReviewInspectorPresentation } from './inspector-sections';
 import {
   createReviewInspectorTrackView,
   type ReviewInspectorTrackView,
 } from './inspector-navigation';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { SequenceControlsContext, type Controls } from './use-sequence-controls';
 import type { ReviewTextVoiceAccess } from './use-text-voice';
 import { useReviewText } from './use-review-text';
-import type {
-  ReviewTextDocument,
-  ReviewTextFragment,
+import {
+  createReviewCaptionSettings,
+  type ReviewTextDocument,
+  type ReviewTextFragment,
 } from '../../features/video/review/text-document';
 
 vi.mock('../../platform/i18n', async (original) => ({
@@ -88,6 +94,8 @@ const phrase = (index: number): ReviewTextFragment => ({
 });
 function Fixture({
   count = 120,
+  fragments,
+  captionsEnabled = false,
   voice,
   selectedId,
   sourceClock = false,
@@ -97,6 +105,8 @@ function Fixture({
   trackView,
 }: {
   count?: number;
+  fragments?: ReviewTextFragment[];
+  captionsEnabled?: boolean;
   voice?: ReviewTextVoiceAccess;
   selectedId?: string;
   sourceClock?: boolean;
@@ -107,11 +117,13 @@ function Fixture({
 }) {
   const document = useRef<ReviewTextDocument>({
     version: 1,
-    fragments: Array.from({ length: count }, (_, index) => ({
-      ...phrase(index),
-      ...(sourceClock ? { timeDomain: 'source' as const } : {}),
-      ...(materialTime ? { materialTime } : {}),
-    })),
+    fragments:
+      fragments ??
+      Array.from({ length: count }, (_, index) => ({
+        ...phrase(index),
+        ...(sourceClock ? { timeDomain: 'source' as const } : {}),
+        ...(materialTime ? { materialTime } : {}),
+      })),
   });
   const [, refresh] = useState(0);
   const [selection, setSelection] = useState<ReviewSelection>({ kind: 'none' });
@@ -125,6 +137,7 @@ function Fixture({
       advanced: { ...createQuickEditAdvancedState(), text: document.current },
     })),
     document: document.current,
+    captions: { ...createReviewCaptionSettings(), enabled: captionsEnabled },
     sourceDuration: 600,
     edits: [],
     sourceTime,
@@ -239,6 +252,48 @@ it('keeps document commands beside search', () => {
   expect(searchRow.contains(button('subtitlesDownload'))).toBe(true);
   expect(searchRow.contains(button('textRewriteAll'))).toBe(true);
   expect(searchRow.contains(button('textFragmentAdd'))).toBe(true);
+});
+
+it('keeps search and selection across modes and remembers expanded filters on reentry', () => {
+  const trackView = createReviewInspectorTrackView();
+  const render = (value: 'sections' | 'all', instance = 'first') =>
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value={value} section="track">
+          <Fixture key={instance} count={3} trackView={trackView} />
+        </ReviewInspectorPresentation>
+      )
+    );
+  render('sections');
+  act(() => button('textFragmentFilters').click());
+  list();
+  act(() => button('speechBatch').click());
+  act(() => button('textFragmentSelectFound').click());
+  const search = () => host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      search(),
+      'Phrase 2'
+    );
+    search().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => trackView.choose('text', 'captions'));
+  render('all');
+  expect(search().value).toBe('Phrase 2');
+  expect(host.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(1);
+  expect(button('textFragmentFilters').getAttribute('aria-expanded')).toBe('true');
+  act(() => button('textViewDocument').click());
+  expect(host.querySelector('.review-text-bar-count')?.textContent).toContain(
+    'gallery.videoReview.textSelectionHiddenCount'
+  );
+  render('sections');
+  expect(host.querySelector<HTMLElement>('#text-track-list')!.hidden).toBe(true);
+  act(() => trackView.choose('text', 'list'));
+  expect(search().value).toBe('Phrase 2');
+  render('sections', 'second');
+  expect(button('textFragmentFilters').getAttribute('aria-expanded')).toBe('true');
+  expect(search().value).toBe('');
+  expect(host.querySelector('.review-text-selection-bar')).toBeNull();
 });
 
 it('keeps jump metadata independent from opening the detail drawer', () => {
@@ -384,21 +439,33 @@ it('edits, hides and removes canonical text without changing timing or mounting 
     timeDomain: 'result',
     showInVideo: true,
   });
-  const shown = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
-    (g) =>
-      host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
-      'gallery.videoReview.textFragmentShown'
-  )!;
-  const [shownOff, shownOn] = shown.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-  expect(shownOn!.getAttribute('aria-checked')).toBe('true');
-  act(() => shownOff!.click());
+  expect(detail()?.textContent).not.toContain('gallery.videoReview.textFragmentShown');
+  const visibility = button('hideFromVideo');
+  expect(visibility.closest('.review-text-phrase-toolbar')).not.toBeNull();
+  expect(detail()?.textContent).toContain('gallery.videoReview.textFragmentCaptionsOff');
+  act(() => {
+    visibility.focus();
+    visibility.click();
+  });
   expect(current.fragments[0]).toMatchObject({
     text: 'Updated narration',
     start: 0,
     end: 3,
     showInVideo: false,
   });
-  expect(shownOn!.getAttribute('aria-checked')).toBe('false');
+  expect(button('showInVideo')).toBe(visibility);
+  expect(document.activeElement).toBe(visibility);
+  expect(detail()?.textContent).not.toContain('gallery.videoReview.textFragmentCaptionsOff');
+  const row = rowOpen('text-0');
+  expect(document.getElementById(row.getAttribute('aria-describedby')!)?.textContent).toContain(
+    'gallery.videoReview.textFragmentHidden'
+  );
+  expect(row.title).toContain('Updated narration');
+  expect(row.title).toContain('gallery.videoReview.textFragmentHidden');
+  act(() => button('showInVideo').click());
+  expect(current.fragments[0]?.showInVideo).toBe(true);
+  expect(detail()?.textContent).toContain('gallery.videoReview.textFragmentCaptionsOff');
+  expect(row.title).not.toContain('gallery.videoReview.textFragmentHidden');
   act(() => button('textFragmentDelete').click());
   expect(current.fragments).toHaveLength(0);
 });
@@ -416,8 +483,10 @@ it('opens one details drawer, keeps seeking separate, and restores the opening r
   act(() => row.click());
   expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 1');
   expect(host.querySelectorAll('textarea')).toHaveLength(1);
+  expect(row.getAttribute('aria-current')).toBe('true');
   closeDetail();
   expect(detail()).toBeNull();
+  expect(row.hasAttribute('aria-current')).toBe(false);
   expect(document.activeElement).toBe(row);
 });
 
@@ -442,6 +511,35 @@ it('selects all matching phrases beyond the first fifty rendered rows and remove
   expect(button('textFragmentDelete').disabled).toBe(false);
   act(() => button('textFragmentDelete').click());
   expect(current.fragments).toHaveLength(0);
+  expect(host.querySelector('[data-ui="text-document.batch"]')).toBeNull();
+});
+
+it('lets the user clear a fully filtered selection without acting on hidden phrases', () => {
+  act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
+  list();
+  act(() => button('speechBatch').click());
+  act(() => button('textFragmentSelectFound').click());
+  act(() => button('textViewDocument').click());
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      search,
+      'No match'
+    );
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const bar = host.querySelector<HTMLElement>('.review-text-selection-bar')!;
+  expect(bar.querySelector('[role="status"]')?.textContent).toContain(
+    'gallery.videoReview.textSelectionHiddenCount'
+  );
+  expect(bar.querySelectorAll('button')).toHaveLength(1);
+  act(() => button('speechDeselectAll').click());
+  expect(host.querySelector('.review-text-selection-bar')).toBeNull();
+  act(() => button('textFragmentResetFilters').click());
+  list();
+  expect(rows()).toHaveLength(3);
+  expect(host.querySelector('input[type="checkbox"]:checked')).toBeNull();
+  expect(button('speechGenerateSelected').disabled).toBe(true);
 });
 
 it('offers one way to add the first phrase and reveals search after creation', () => {
@@ -480,7 +578,10 @@ it('limits batch deletion to matching selection and resets an empty search witho
   list();
   act(() => button('speechBatch').click());
   act(() => button('textFragmentSelectFound').click());
+  const body = host.querySelector<HTMLElement>('.review-text-body')!;
+  body.scrollTop = 400;
   act(() => button('textFragmentFilters').click());
+  expect(body.scrollTop).toBe(0);
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
   const input = (value: string) =>
     act(() => {
@@ -492,10 +593,15 @@ it('limits batch deletion to matching selection and resets an empty search witho
     });
   input('Phrase 119');
   expect(host.querySelectorAll('[data-ui="gallery.videoReview.textPhrase"]')).toHaveLength(1);
+  expect(host.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).toBe(
+    'gallery.videoReview.speechSelectPhrase 120'
+  );
   act(() => button('textFragmentDelete').click());
   expect(current.fragments).toHaveLength(119);
   expect(current.fragments.some((entry) => entry.id === 'text-119')).toBe(false);
   expect(button('textFragmentDelete').disabled).toBe(true);
+  expect(button('textFragmentSelectFound').disabled).toBe(true);
+  expect(host.querySelector('.review-text-filters-reset')).toBeNull();
   act(() => button('textFragmentResetFilters').click());
   expect(host.querySelectorAll('[data-ui="gallery.videoReview.textPhrase"]')).toHaveLength(50);
   act(() => button('speechDeselectAll').click());
@@ -517,6 +623,33 @@ it('keeps a selected text detail distinct from an expandable numbered list row',
     'videoEditor.effectsLibrary.objectText',
     'videoEditor.effectsLibrary.objectAppearance',
   ]);
+});
+
+it('keeps the caption clip binding with the selected text commands and out of Appearance', () => {
+  const sequence = sequenceFixture();
+  const advancedContent = {
+    ...createQuickEditAdvancedState(),
+    text: { version: 1, fragments: [phrase(0)] },
+  };
+  const controls = {
+    sequence,
+    resource: { session: { getSnapshot: () => ({ document: { advancedContent } }) } },
+  } as unknown as Controls;
+  act(() =>
+    root.render(
+      <SequenceControlsContext value={controls}>
+        <Fixture count={1} selectedId="text-0" />
+      </SequenceControlsContext>
+    )
+  );
+  const content = host.querySelector('[data-section="content"]')!;
+  expect(content.textContent).toContain('gallery.videoReview.audioBinding');
+  expect(content.querySelector('.review-text-phrase-toolbar')).not.toBeNull();
+  expect(
+    content.querySelector('input[aria-label="gallery.videoReview.textFragmentStart"]')
+  ).toBeNull();
+  act(() => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!.click());
+  expect(host.textContent).not.toContain('gallery.videoReview.audioBinding');
 });
 
 it('passes the current source-clock fragment cap into the selected voice form without joining the session', () => {
@@ -573,6 +706,30 @@ it('defaults to connected text and keeps search and selected phrase after closin
   expect(host.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('Phrase 119');
 });
 
+it('remembers the text view across track visits without restoring a phrase selection', async () => {
+  const store = createInspectorDisclosureStore({
+    get: async () => ({}),
+    set: async () => undefined,
+  });
+  const visit = () =>
+    root.render(
+      <InspectorDisclosurePreferences scope="gallery:track" store={store}>
+        <Fixture count={3} />
+      </InspectorDisclosurePreferences>
+    );
+  await act(async () => visit());
+  act(() => host.querySelector<HTMLElement>('[data-text-phrase-id="text-1"]')!.click());
+  list();
+  act(() => root.render(null));
+  await act(async () => visit());
+  expect(rows()).toHaveLength(3);
+  act(() => button('textViewDocument').click());
+  expect(host.querySelector('[data-text-phrase-id][aria-pressed="true"]')).toBeNull();
+  act(() => root.render(null));
+  await act(async () => visit());
+  expect(host.querySelectorAll('[data-text-phrase-id]')).toHaveLength(3);
+});
+
 it('keeps Document mounted through real phrase navigation instead of routing to the fragment inspector', () => {
   act(() => root.render(<Fixture count={56} />));
   const documentRoot = host.querySelector('[data-ui="gallery.videoReview.textDocument"]');
@@ -588,6 +745,49 @@ it('keeps Document mounted through real phrase navigation instead of routing to 
   expect(host.querySelector('[data-ui="gallery.videoReview.textDocument"]')).toBe(documentRoot);
   expect(first.getAttribute('aria-pressed')).toBe('true');
   expect(host.querySelectorAll('[data-text-phrase-id]')).toHaveLength(56);
+});
+
+it('distinguishes track visibility from the current phrase setting', () => {
+  const render = (enabled: boolean) =>
+    act(() => root.render(<Fixture count={1} captionsEnabled={enabled} />));
+  render(false);
+  list();
+  act(() => rowOpen('text-0').click());
+  const hint = 'gallery.videoReview.textFragmentCaptionsOff';
+  expect(detail()?.textContent).toContain(hint);
+  render(true);
+  expect(detail()?.textContent).not.toContain(hint);
+  expect(current.fragments[0]?.showInVideo).toBe(true);
+});
+
+it('steps through search matches without merging a hidden neighbor', () => {
+  const fragments = [{ ...phrase(0), end: 4 }, { ...phrase(1), text: 'Middle' }, phrase(2)];
+  act(() => root.render(<Fixture fragments={fragments} />));
+  list();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const filter = (value: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        value
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  filter('Phrase');
+  act(() => rowOpen('text-0').click());
+  expect(button('textFragmentMerge').disabled).toBe(true);
+  expect(detail()?.textContent).toContain('gallery.videoReview.textFragmentMergeFiltered');
+  act(() => button('textFragmentMerge').click());
+  expect(current.fragments).toEqual(fragments);
+  act(() => button('textFragmentNext').click());
+  expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 2');
+  closeDetail();
+  filter('');
+  act(() => rowOpen('text-0').click());
+  expect(button('textFragmentMerge').disabled).toBe(false);
+  act(() => button('textFragmentMerge').click());
+  expect(current.fragments.map((entry) => entry.id)).toEqual(['text-0', 'text-2']);
+  expect(current.fragments[0]?.text).toContain('Middle');
 });
 
 it('steps filtered phrases via prev/next without remounting and keeps non-duplicate headers', () => {
@@ -850,6 +1050,45 @@ function placeTestCaret(textarea: HTMLTextAreaElement, position: number) {
     textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
   });
 }
+
+it.each([523, 524])('keeps focus while stepping and returns to the new row at %i px', (size) => {
+  const width = mockPanelWidth(size);
+  try {
+    act(() => root.render(<Fixture count={3} />));
+    list();
+    act(() => rowOpen('text-0').click());
+    const field = host.querySelector('textarea')!;
+    placeTestCaret(field, 3);
+    act(() => button('textFragmentNext').click());
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe('Phrase 1');
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe(0);
+    closeDetail();
+    expect(document.activeElement).toBe(rowOpen('text-1'));
+  } finally {
+    width.restore();
+  }
+});
+
+it('returns from a split editor to the current phrase after switching from Enter to click', () => {
+  const width = mockPanelWidth(524);
+  try {
+    act(() => root.render(<Fixture count={3} />));
+    const first = host.querySelector<HTMLElement>('[data-text-phrase-id="text-0"]')!;
+    const second = host.querySelector<HTMLElement>('[data-text-phrase-id="text-1"]')!;
+    act(() => first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(document.activeElement).toBe(host.querySelector('textarea'));
+    closeDetail();
+    expect(document.activeElement).toBe(first);
+    act(() => second.click());
+    expect(host.querySelector('textarea')?.value).toBe('Phrase 1');
+    closeDetail();
+    expect(document.activeElement).toBe(second);
+  } finally {
+    width.restore();
+  }
+});
 
 it('keeps wide layout and opened fragment without opening a portal when track tab is hidden', () => {
   const width = mockPanelWidth(524);

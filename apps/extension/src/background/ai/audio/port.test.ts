@@ -56,13 +56,13 @@ function connectedPort(owner: typeof sender | 'scenario' = sender) {
 }
 
 describe('Gallery audio ingress', () => {
-  it('rejects missing identity, content frames and another extension document', () => {
-    expect(isAudioJobSender(sender)).toBe(true);
-    expect(isAudioJobSender(undefined)).toBe(false);
-    expect(isAudioJobSender({ ...sender, id: 'other' })).toBe(false);
-    expect(isAudioJobSender({ ...sender, url: 'https://example.test/' })).toBe(false);
-    expect(isAudioJobSender({ ...sender, frameId: 1 })).toBe(false);
-    expect(isAudioJobSender({ id: sender.id, frameId: 0, url: sender.url })).toBe(false);
+  it('rejects missing identity, content frames and another extension document', async () => {
+    expect(await isAudioJobSender(sender)).toBe(true);
+    expect(await isAudioJobSender(undefined)).toBe(false);
+    expect(await isAudioJobSender({ ...sender, id: 'other' })).toBe(false);
+    expect(await isAudioJobSender({ ...sender, url: 'https://example.test/' })).toBe(false);
+    expect(await isAudioJobSender({ ...sender, frameId: 1 })).toBe(false);
+    expect(await isAudioJobSender({ id: sender.id, frameId: 0, url: sender.url })).toBe(false);
   });
   it('ignores other channels and disconnects unauthorized Gallery channels before service access', () => {
     const service = createAudioJobService();
@@ -153,11 +153,35 @@ it('admits original targets but refuses legacy and mixed target payloads at the 
   fixture.stop();
 });
 
-it('binds the editor Port to the selected Review and refuses Montage in both hosts', () => {
-  const editorSender = {
+const editorUrl = 'chrome-extension://extension/apps/extension/src/video-editor/index.html';
+const editorPage = {
+  contextType: 'TAB',
+  frameId: 0,
+  tabId: 5,
+  documentId: sender.documentId,
+  documentUrl: editorUrl + '?workspaceId=w',
+  documentOrigin: 'chrome-extension://extension',
+};
+
+function reviewPortOwner(getContexts: () => Promise<unknown[]> = async () => [editorPage]) {
+  vi.stubGlobal('chrome', {
+    runtime: {
+      id: sender.id,
+      getURL: (path: string) => 'chrome-extension://extension/' + path,
+      getContexts,
+    },
+  });
+  return {
     ...sender,
-    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=w',
+    documentLifecycle: 'active' as const,
+    origin: editorPage.documentOrigin,
+    url: editorPage.documentUrl,
+    tab: { id: editorPage.tabId, url: editorPage.documentUrl } as chrome.tabs.Tab,
   };
+}
+
+it('binds the editor Port to the selected Review and refuses Montage in both hosts', async () => {
+  const editorSender = reviewPortOwner();
   const projectScope = {
     projectId: 'project',
     projectRevision: 3,
@@ -175,9 +199,9 @@ it('binds the editor Port to the selected Review and refuses Montage in both hos
     approvedProviderId: 'provider',
     scope: projectScope,
   };
-  expect(isAudioJobSender(editorSender)).toBe(true);
-  expect(isAudioJobSender(editorSender, projectScope)).toBe(false);
-  expect(isAudioJobSender(sender, projectScope)).toBe(false);
+  expect(await isAudioJobSender(editorSender)).toBe(true);
+  expect(await isAudioJobSender(editorSender, projectScope)).toBe(false);
+  expect(await isAudioJobSender(sender, projectScope)).toBe(false);
   const galleryScope = {
     workspaceId: 'w',
     workspaceRevision: 1,
@@ -186,17 +210,19 @@ it('binds the editor Port to the selected Review and refuses Montage in both hos
     nativeStart: 0,
     nativeEnd: 1,
   };
-  expect(isAudioJobSender(editorSender, galleryScope)).toBe(true);
-  expect(isAudioJobSender(sender, galleryScope)).toBe(true);
+  expect(await isAudioJobSender(editorSender, galleryScope)).toBe(true);
+  expect(await isAudioJobSender(sender, galleryScope)).toBe(true);
   const accepted = connectedPort(editorSender);
   const current = { ...start, scope: galleryScope };
   accepted.onMessage.emit(current);
-  expect(accepted.connection.receive).toHaveBeenCalledExactlyOnceWith(current);
+  await vi.waitFor(() =>
+    expect(accepted.connection.receive).toHaveBeenCalledExactlyOnceWith(current)
+  );
   expect(accepted.connect.mock.calls[0]?.[1]).toEqual({ workspaceId: 'w' });
   for (const scope of [projectScope, { ...galleryScope, workspaceId: 'another' }]) {
     const other = connectedPort(editorSender);
     other.onMessage.emit({ ...start, scope });
-    expect(other.disconnect).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(other.disconnect).toHaveBeenCalledOnce());
     expect(other.connection.receive).not.toHaveBeenCalled();
   }
   const wrongGallery = connectedPort();
@@ -208,15 +234,61 @@ it('binds the editor Port to the selected Review and refuses Montage in both hos
     { frameId: 1 },
     { documentId: '' },
     { url: editorSender.url.replace('workspaceId', 'project') },
-  ])
-    expect(connectedPort({ ...editorSender, ...patch }).connect).not.toHaveBeenCalled();
+  ]) {
+    const rejected = connectedPort({ ...editorSender, ...patch });
+    await vi.waitFor(() => expect(rejected.disconnect).toHaveBeenCalledOnce());
+    expect(rejected.connect).not.toHaveBeenCalled();
+  }
 });
 
-it('refuses Montage speech and malformed scope at ingress', () => {
-  const editorSender = {
-    ...sender,
-    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=w',
+it('rechecks the active editor for each audio connection and forgets cancelled starts', async () => {
+  const lookup = Promise.withResolvers<unknown[]>();
+  const getContexts = vi.fn(() => lookup.promise);
+  const owner = { ...reviewPortOwner(getContexts), url: editorUrl };
+  const start = {
+    type: 'start',
+    operation: 'transcription',
+    requestId: 'live',
+    modelId: 'model',
+    approvedProviderId: 'provider',
+    scope: {
+      workspaceId: 'w',
+      workspaceRevision: 1,
+      target: { kind: 'original' },
+      assetId: 'source',
+      nativeStart: 0,
+      nativeEnd: 1,
+    },
   };
+  const active = connectedPort(owner);
+  const closed = connectedPort(owner);
+  const cancelled = connectedPort(owner);
+  const duplicate = connectedPort(owner);
+  const stale = connectedPort({ ...owner, documentId: 'previous' });
+  for (const fixture of [active, closed, cancelled, duplicate, stale]) {
+    fixture.onMessage.emit(start);
+    expect(fixture.connect).not.toHaveBeenCalled();
+  }
+  closed.onDisconnect.emit(closed.port);
+  cancelled.onMessage.emit({ type: 'cancel', requestId: start.requestId });
+  duplicate.onMessage.emit(start);
+  lookup.resolve([editorPage]);
+  await vi.waitFor(() => expect(active.connection.receive).toHaveBeenCalledExactlyOnceWith(start));
+  expect(active.connect.mock.calls[0]?.[1]).toEqual({ workspaceId: 'w' });
+  for (const fixture of [closed, cancelled, duplicate, stale]) {
+    expect(fixture.connect).not.toHaveBeenCalled();
+    expect(fixture.connection.receive).not.toHaveBeenCalled();
+  }
+  active.onDisconnect.emit(active.port);
+  getContexts.mockResolvedValueOnce([{ ...editorPage, documentId: 'replacement' }]);
+  const retry = connectedPort(owner);
+  retry.onMessage.emit(start);
+  await vi.waitFor(() => expect(retry.disconnect).toHaveBeenCalledOnce());
+  expect(retry.connect).not.toHaveBeenCalled();
+});
+
+it('refuses Montage speech and malformed scope at ingress', async () => {
+  const editorSender = reviewPortOwner();
   const message = {
     type: 'start',
     operation: 'speech',
@@ -235,11 +307,11 @@ it('refuses Montage speech and malformed scope at ingress', () => {
       basisHash: `sha256:${'a'.repeat(64)}`,
     },
   };
-  expect(isAudioJobSender(editorSender, message.scope)).toBe(false);
-  expect(isAudioJobSender(sender, message.scope)).toBe(false);
+  expect(await isAudioJobSender(editorSender, message.scope)).toBe(false);
+  expect(await isAudioJobSender(sender, message.scope)).toBe(false);
   const denied = connectedPort(editorSender);
   denied.onMessage.emit(message);
-  expect(denied.disconnect).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(denied.disconnect).toHaveBeenCalledOnce());
   expect(denied.connection.receive).not.toHaveBeenCalled();
   const gallery = connectedPort();
   gallery.onMessage.emit(message);
@@ -301,16 +373,10 @@ it('binds the exact owned top-level Scenario document to its consumer', () => {
 
 it.each(['gallery', 'editor'] as const)(
   'refuses Scenario scope from %s before service dispatch',
-  (consumer) => {
-    const fixture =
-      consumer === 'editor'
-        ? connectedPort({
-            ...sender,
-            url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=w',
-          })
-        : connectedPort();
+  async (consumer) => {
+    const fixture = consumer === 'editor' ? connectedPort(reviewPortOwner()) : connectedPort();
     fixture.onMessage.emit(scenarioStart);
-    expect(fixture.disconnect).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(fixture.disconnect).toHaveBeenCalledOnce());
     expect(fixture.connection.receive).not.toHaveBeenCalled();
   }
 );
@@ -340,3 +406,43 @@ it.each(['speech', 'transcription'] as const)(
     expect(fixture.connection.receive).not.toHaveBeenCalled();
   }
 );
+
+it('holds one Scenario speech start until both Library documents match and honours early disconnect', async () => {
+  const url =
+    'chrome-extension://extension/apps/extension/src/scenario-editor/index.html?projectId=scenario';
+  const owner = {
+    ...sender,
+    url,
+    frameId: 3,
+    documentLifecycle: 'active',
+    tab: { id: 7, url: sender.url },
+  };
+  const lookup = Promise.withResolvers<unknown[]>();
+  const getContexts = vi.fn(() => lookup.promise);
+  vi.stubGlobal('chrome', {
+    runtime: { getURL: (path: string) => 'chrome-extension://extension/' + path, getContexts },
+  });
+  const active = connectedPort(owner);
+  const closed = connectedPort(owner);
+  const cancelled = connectedPort(owner);
+  const refused = connectedPort({ ...owner, documentId: 'old' });
+  for (const fixture of [active, closed, cancelled, refused]) {
+    fixture.onMessage.emit(scenarioStart);
+    expect(fixture.connect).not.toHaveBeenCalled();
+  }
+  closed.onDisconnect.emit(closed.port);
+  cancelled.onMessage.emit({ type: 'cancel', requestId: 'scenario' });
+  const base = { contextType: 'TAB', tabId: 7 };
+  lookup.resolve([
+    { ...base, documentId: 'gallery', documentUrl: sender.url, frameId: 0 },
+    { ...base, documentId: sender.documentId, documentUrl: url, frameId: 3 },
+  ]);
+  await vi.waitFor(() =>
+    expect(active.connection.receive).toHaveBeenCalledExactlyOnceWith(scenarioStart)
+  );
+  expect(active.connect.mock.calls[0]?.[1]).toBe('scenario');
+  expect(closed.connect).not.toHaveBeenCalled();
+  expect(cancelled.connect).not.toHaveBeenCalled();
+  expect(refused.disconnect).toHaveBeenCalledOnce();
+  expect(refused.connect).not.toHaveBeenCalled();
+});

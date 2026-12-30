@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { cruise, format } from 'dependency-cruiser';
 
 import { PRODUCT_SOURCE_ROOTS } from '../repository/src-production-targets.mjs';
+import { cruiseWithSyntaxCache } from './dependency-graph-cache.mjs';
 
 const require = createRequire(import.meta.url);
 const config = require('../../../../.dependency-cruiser.cjs');
@@ -92,7 +93,7 @@ export function createGraphInputDigest({ configOverride, root, roots }) {
   return hash.digest('hex');
 }
 
-export function createDependencyGraphArtifactStore() {
+export function createDependencyGraphArtifactStore({ retainCompleted = true } = {}) {
   const artifacts = new Map();
   let buildCount = 0;
 
@@ -104,6 +105,7 @@ export function createDependencyGraphArtifactStore() {
         if (!validate(value, inputDigest)) {
           throw new Error(`Dependency graph artifact validation failed for ${inputDigest}`);
         }
+        if (!retainCompleted) artifacts.delete(inputDigest);
         return value;
       })
       .catch((error) => {
@@ -128,7 +130,8 @@ export function createDependencyGraphArtifactStore() {
   });
 }
 
-const graphArtifactStore = createDependencyGraphArtifactStore();
+// Share a pending evaluation only. The resolver can observe changes outside the source roots.
+const graphArtifactStore = createDependencyGraphArtifactStore({ retainCompleted: false });
 
 function createRuleSet(sourceConfig) {
   return Object.fromEntries(
@@ -284,16 +287,22 @@ export async function runDependencyGraphCheck({
   return graphArtifactStore.ensureArtifact(
     inputDigest,
     async () => {
-      const cruiseResult = await cruiseRunner(
-        root == null ? roots : [root],
-        createDependencyCruiserOptions({ config: configOverride })
-      );
+      const run = () =>
+        cruiseRunner(
+          root == null ? roots : [root],
+          createDependencyCruiserOptions({ config: configOverride })
+        );
+      const cruiseResult =
+        cruiseRunner === cruise && root === null
+          ? await cruiseWithSyntaxCache(run, resolveDependencyCruiserVersion())
+          : await run();
       const cruiseOutput = cruiseResult.output;
       const formatted = await formatRunner(cruiseOutput, { outputType: 'err' });
 
       return Object.freeze({
         cruiseOutput,
         inputDigest,
+        extraction: cruiseResult.extraction,
         boundary: Object.freeze({
           output: formatted.output ?? '',
           exitCode: formatted.exitCode ?? 0,

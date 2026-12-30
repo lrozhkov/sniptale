@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RasterComputeError } from '../../raster-editing/compute';
+import { runEditorDocumentTransition } from '../history/transition-queue';
+import * as maskEdit from '../layer-actions/layer-mask-edit';
 
 const actionMocks = vi.hoisted(() => ({
   duplicateEditorSelection: vi.fn(),
@@ -85,5 +87,49 @@ describe('editor-controller public api layer selection actions', () => {
     expect(controller.setSource).toHaveBeenCalledWith({ id: 'nudged-source' });
     expect(controller.ensureObjectReachable).toHaveBeenCalledWith({ sniptaleId: 'nudged-layer' });
     expect(controller.syncRuntimeState).toHaveBeenCalledOnce();
+  });
+
+  it('routes arrows to the active mask even when the edit is refused', () => {
+    const controller = createController();
+    const nudge = vi
+      .spyOn(maskEdit, 'nudgeLayerMask')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const delta = { deltaX: 2, deltaY: -1 };
+    actionMocks.nudgeEditorSelectionMock.mockClear();
+    try {
+      expect(nudgeEditorControllerSelection(controller as never, delta)).toBe(false);
+      expect(controller.syncRuntimeState).not.toHaveBeenCalled();
+      expect(nudgeEditorControllerSelection(controller as never, delta)).toBe(true);
+      expect(nudge).toHaveBeenCalledWith(controller.canvas, delta);
+      expect(actionMocks.nudgeEditorSelectionMock).not.toHaveBeenCalled();
+      expect(controller.syncRuntimeState).toHaveBeenCalledOnce();
+    } finally {
+      nudge.mockRestore();
+    }
+  });
+
+  it('rejects duplicate results after a mutation or a pending and then completed document transition', async () => {
+    const controller = { ...createController(), layerMutationToken: 1 };
+    const duplicate = actionMocks.duplicateEditorSelection;
+    duplicate.mockClear();
+    duplicate.mockImplementationOnce(async ({ isCurrent }: { isCurrent: () => boolean }) => {
+      expect(isCurrent()).toBe(true);
+      controller.layerMutationToken++;
+      expect(isCurrent()).toBe(false);
+    });
+    await duplicateEditorControllerSelection(controller as never);
+    duplicate.mockImplementationOnce(async ({ isCurrent }: { isCurrent: () => boolean }) => {
+      expect(isCurrent()).toBe(true);
+      const transition = runEditorDocumentTransition(controller.canvas, async () => undefined);
+      expect(isCurrent()).toBe(false);
+      const skipped = duplicateEditorControllerSelection(controller as never);
+      await transition;
+      await skipped;
+      expect(isCurrent()).toBe(false);
+    });
+    await duplicateEditorControllerSelection(controller as never);
+    expect(duplicate).toHaveBeenCalledTimes(2);
+    expect(controller.syncRuntimeState).not.toHaveBeenCalled();
   });
 });

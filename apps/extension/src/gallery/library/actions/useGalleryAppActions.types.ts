@@ -1,3 +1,5 @@
+import type { GalleryZipOptions } from '../folders/paths';
+import type { SelectedFolderBackup } from './backup';
 import type { GalleryDeletionOpening } from '../deletion/types';
 import type {
   MediaHubBackupExportOptions,
@@ -11,7 +13,7 @@ export interface UseGalleryAppActionsResult {
   backup: {
     closePendingExport: () => void;
     confirmExport: (options: MediaHubBackupExportOptions) => Promise<void>;
-    exportBackup: () => Promise<void>;
+    exportBackup: (folder?: SelectedFolderBackup) => Promise<void>;
     inspectExport: (options: MediaHubBackupExportOptions) => Promise<MediaHubLocalBackupSummary>;
   };
   importing: {
@@ -35,8 +37,9 @@ export interface UseGalleryAppActionsResult {
     download: () => Promise<boolean>;
     downloadOriginal: () => Promise<boolean>;
     navigate: (target: GalleryItem) => Promise<void>;
-    openInEditor: (item: GalleryItem) => void;
-    openSnapshotScreenshotInEditor: () => void;
+    launchPage?: import('./library-page').LaunchLibraryPage;
+    openInEditor: (item: GalleryItem, tab?: boolean) => void;
+    openSnapshotScreenshotInEditor: (tab?: boolean) => void;
     resetChanges: () => void;
     restoreOriginal: () => void;
     saveCopy: () => Promise<boolean>;
@@ -47,6 +50,6 @@ export interface UseGalleryAppActionsResult {
     applyTag: (tag?: string) => Promise<void>;
     deleteMany: (targets: GalleryItem[], opening?: GalleryDeletionOpening) => Promise<void>;
     downloadBackup: () => Promise<void>;
-    downloadZip: () => Promise<void>;
+    downloadZip: (options?: GalleryZipOptions) => Promise<void>;
   };
 }

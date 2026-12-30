@@ -130,10 +130,10 @@
 }
 .sniptale-inspector-surface
   button:not(:disabled):not(:where(.inspector-hex-trigger, .alpha-value > button)) {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-inspector-surface button:disabled {
-  cursor: not-allowed;
+  cursor: default;
 }
 /* The form controls own value typography, radius, border and state colors. */
 .sniptale-inspector-surface .sniptale-input {
@@ -219,7 +219,7 @@
   .sniptale-inspector-surface
     :is(
       [data-ui='shared.ui.compact-inspector.segmented-row']:not(.sniptale-framed-segments),
-      [data-ui='shared.ui.compact-inspector.toggle-grid'],
+      [data-ui='shared.ui.compact-inspector.toggle-grid']:not(.sniptale-framed-segments),
       [data-inspector-choices]
     )
     > button {
@@ -237,7 +237,7 @@
   .sniptale-inspector-surface
     :is(
       [data-ui='shared.ui.compact-inspector.segmented-row']:not(.sniptale-framed-segments),
-      [data-ui='shared.ui.compact-inspector.toggle-grid'],
+      [data-ui='shared.ui.compact-inspector.toggle-grid']:not(.sniptale-framed-segments),
       [data-inspector-choices]
     )
     > button[aria-pressed='true'] {
@@ -247,7 +247,7 @@
   .sniptale-inspector-surface
     :is(
       [data-ui='shared.ui.compact-inspector.segmented-row']:not(.sniptale-framed-segments),
-      [data-ui='shared.ui.compact-inspector.toggle-grid'],
+      [data-ui='shared.ui.compact-inspector.toggle-grid']:not(.sniptale-framed-segments),
       [data-inspector-choices]
     )
     > button:hover:not(:disabled) {
@@ -317,13 +317,14 @@
     padding-block: 0 !important;
   }
 
-  /* Scoped opt-in for annotation popovers and preset drawers so toggle labels never truncate early. */
+  /* Compact switches leave the remaining space to their labels. */
   :is(
       .sniptale-frame-settings-popover,
       .sniptale-callout-settings-popover,
       .sniptale-step-badge-popover,
       .sniptale-annotation-secondary-sheet,
       [data-ui='shared.highlighter-manual-inspector-surface'],
+      [data-ui='gallery.videoReview.inspector'],
       [data-ui='editor.floating.view-controls.popover.workspace']
     )
     .sniptale-parameter-row.sniptale-boolean-parameter {
@@ -452,7 +453,7 @@
   border: 0;
   background: transparent;
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 :where(.sniptale-compact-workspace) .sniptale-field-clear {
   position: absolute;
@@ -491,6 +492,21 @@
     min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%)) + 8px +
       var(--sniptale-parameter-value-width)
   );
+}
+/* Text choices follow the same value edges as numeric and select fields. */
+.sniptale-inspector-surface :is(.sniptale-property-segments, .sniptale-state-choice-segments) {
+  max-inline-size: var(--sniptale-inspector-entry-max, 256px);
+}
+.sniptale-inspector-surface .sniptale-property-segments[data-icon-only='true'] {
+  inline-size: fit-content;
+  margin-inline-end: auto;
+}
+.sniptale-inspector-surface .sniptale-property-segments[data-icon-only='true'] > button {
+  inline-size: var(--sniptale-control-height, 32px);
+  max-inline-size: 100%;
+}
+.sniptale-inspector-surface [data-ui='shared.ui.compact-inspector.toggle-grid'] {
+  max-inline-size: var(--sniptale-inspector-entry-max, 256px);
 }
 .sniptale-compact-workspace .sniptale-property-segments[data-icon-only='true'] > button {
   display: flex;
@@ -615,11 +631,11 @@
   height: 18px;
   margin: 0 7px;
   accent-color: var(--sniptale-color-text-primary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-compact-workspace .sniptale-parameter-check:disabled {
   opacity: 0.4;
-  cursor: not-allowed;
+  cursor: default;
 }
 .sniptale-compact-workspace .sniptale-parameter-check:focus-visible {
   outline: 2px solid var(--sniptale-color-focus-ring);
@@ -640,12 +656,12 @@
 .sniptale-compact-workspace
   .sniptale-parameter-row[data-activates='true']:has(:enabled)
   > .sniptale-parameter-name {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-compact-workspace .sniptale-text-value > .sniptale-parameter-textarea {
   width: 100%;
   height: auto;
-  min-height: 80px;
+  min-height: var(--sniptale-parameter-textarea-min, 80px);
   padding: 8px 32px 8px 8px;
   border-radius: var(--sniptale-control-radius, 4px);
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
@@ -864,8 +880,28 @@
   --sniptale-parameter-label-whitespace: normal;
 }
 
+/* Reserve the same space for adjacent controls as for a swatch, HEX and opacity. */
+:is(.sniptale-parameter-stack, .sniptale-disclosure, .sniptale-disclosure-body):has(
+    .sniptale-framed-color-value[data-alpha]
+  )
+  .sniptale-parameter-row {
+  --sniptale-editor-rail: clamp(
+    86px,
+    min(44%, calc(100% - 168px)),
+    var(--sniptale-inspector-label-max, 116px)
+  );
+}
+
+/* Icon palettes follow the same bounded value column as adjacent fields. */
+.sniptale-icon-palette .sniptale-property-segments[data-icon-only='true'] {
+  inline-size: 100%;
+}
+.sniptale-icon-palette .sniptale-property-segments[data-icon-only='true'] > button {
+  inline-size: 100%;
+}
+
 /* Keep a complete HEX value and alpha together below a full-width label. */
-@container inspector-surface (width < 292px) {
+@container inspector-surface (width < 254px) {
   .sniptale-compact-workspace
     .sniptale-parameter-row:has(
       > .sniptale-parameter-value .sniptale-framed-color-value[data-alpha]
@@ -896,7 +932,9 @@
   font-weight: 500;
 }
 
-.sniptale-compact-workspace .sniptale-parameter-dependents .sniptale-parameter-name {
+.sniptale-compact-workspace:not(.sniptale-inspector-surface)
+  .sniptale-parameter-dependents
+  .sniptale-parameter-name {
   padding-inline-start: 8px;
 }
 
@@ -920,7 +958,7 @@
   min-width: 0;
   color: var(--sniptale-color-text-secondary);
   font: var(--sniptale-font-weight-interface, 400) 13px / 18px var(--sniptale-font-interface);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   text-align: end;
   overflow-wrap: anywhere;
 }
@@ -989,7 +1027,7 @@
   border: 0;
   border-radius: var(--sniptale-radius-sm);
   list-style: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   font: 600 14px / 20px var(--sniptale-font-sans);
   color: var(--sniptale-color-text-primary);
 }
@@ -1185,16 +1223,16 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 }
 
 .sniptale-state-choice-segments > button:enabled {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-state-choice-segments > button:disabled {
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 [aria-busy='true'] .sniptale-state-choice-segments > button:disabled {
-  cursor: pointer;
+  cursor: default;
   opacity: 1;
 }
 
@@ -1240,6 +1278,7 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
     :is(
       .sniptale-inspector-columns,
       .review-inspector-columns,
+      .sniptale-disclosure,
       .col-span-full,
       [data-inspector-layout='collection'],
       [data-inspector-layout='workspace']
@@ -1278,7 +1317,7 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 .sniptale-parameter-row {
   --sniptale-editor-rail: clamp(
     86px,
-    min(44%, calc(100% - 130px)),
+    min(44%, calc(100% - 148px)),
     var(--sniptale-inspector-label-max, 116px)
   );
 }
@@ -1325,11 +1364,75 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--column-min), 40%)), 1fr));
 }
 
+.sniptale-inspector-curve {
+  position: relative;
+  container-type: inline-size;
+  --curve-padding: 6px;
+  --handle-size: 24px;
+  margin-inline: 12px;
+  min-inline-size: 0;
+  height: 56px;
+  color: var(--sniptale-color-accent);
+  touch-action: pan-y;
+}
+.sniptale-inspector-curve > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding-block: var(--curve-padding);
+}
+.sniptale-inspector-curve > [role='slider'] {
+  /* Split the targets vertically only as their horizontal hit areas overlap. */
+  --split: clamp(0px, (var(--handle-size) - var(--curve-separation)) * 2, var(--handle-size));
+  --plot-y: calc(var(--curve-padding) + (100% - var(--curve-padding) * 2) * var(--curve-level));
+  --radius: calc(var(--handle-size) / 2);
+  position: absolute;
+  top: clamp(var(--radius), var(--plot-y) - var(--split) / 2, 100% - var(--radius) - var(--split));
+  width: var(--handle-size);
+  height: var(--handle-size);
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+  color: inherit;
+}
+.sniptale-inspector-curve > [role='slider'] + [role='slider'] {
+  margin-block-start: var(--split);
+}
+.sniptale-inspector-curve > [role='slider']::after {
+  content: '';
+  position: relative;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--sniptale-color-surface-panel);
+  background: currentColor;
+}
+.sniptale-inspector-curve > [role='slider']:is(:focus-visible, :hover, :active)::after {
+  outline: 2px solid currentColor;
+}
+.sniptale-inspector-curve > [role='slider']:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sniptale-inspector-column {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: var(--sniptale-disclosure-gap, 8px);
+}
+
 /* Multi-group forms need room for the label, value and in-field actions. */
 .review-inspector-columns:has(> .review-inspector-section-column) {
   --column-min: var(--sniptale-inspector-detail-column-min, 320px);
 }
 
+.review-inspector-columns[data-color-fields],
 :is(.sniptale-inspector-columns, .review-inspector-columns):has(
   .sniptale-framed-color-value[data-alpha]
 ) {
@@ -1369,7 +1472,7 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-example-choices .sniptale-example-choice:last-child {
   margin-top: 4px;

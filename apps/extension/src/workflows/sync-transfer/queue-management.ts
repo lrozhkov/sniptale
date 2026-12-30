@@ -11,6 +11,7 @@ import {
   queueOrdinal,
   type SyncQueueScope,
 } from '../../composition/persistence/sync-capture/queue-model';
+import { withSyncQueueDispatchLock } from '../../composition/persistence/remote-connection/coordination';
 import { deliverSyncQueueHistory } from './queue-history';
 
 interface QueueManagementDependencies {
@@ -23,8 +24,9 @@ interface QueueManagementDependencies {
 const nativeDependencies: QueueManagementDependencies = {
   enrollment: loadSyncQueueHistoryEnrollment,
   page: loadSyncQueuePage,
-  queueCommand: commandSyncQueue,
-  operationCommand: commandSyncQueueOperation,
+  queueCommand: (...args) => withSyncQueueDispatchLock(() => commandSyncQueue(...args)),
+  operationCommand: (...args) =>
+    withSyncQueueDispatchLock(() => commandSyncQueueOperation(...args)),
   history: deliverSyncQueueHistory,
 };
 type QueueManagementCommand =

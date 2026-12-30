@@ -1,6 +1,20 @@
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 import { TOUR_HINT_SURFACE } from '@sniptale/runtime-contracts/scenario/types/tour';
+import {
+  isPortableLibraryFont,
+  libraryFontFamily,
+} from '@sniptale/runtime-contracts/validation/text';
 import { projectCanonicalSurfaceCss } from '../../highlighter/surface-style/surface-css';
+
+/** Project only canonical aliases, scoped to authored prose and separate from player controls. */
+export function applyTourTextFont(element, font) {
+  if (font !== 'face-golos' && isPortableLibraryFont(font))
+    element.style.setProperty(
+      '--tour-text-font',
+      `${libraryFontFamily(font)}, var(--sniptale-font-document-sans)`
+    );
+  else element.style.removeProperty('--tour-text-font');
+}
 
 /** Reuses the callout decoration policy; CSS cannot affect placement or load external resources. */
 export function applyTourHintSurface(hint, authored) {
@@ -27,6 +41,7 @@ export function sizeTourHint({
   availableHeight = Infinity,
 }) {
   const caption = appearance.presentation !== 'callout';
+  applyTourTextFont(hint, appearance.font);
   const inset = caption ? 0 : 16;
   const maximumHeight = Math.max(1, Math.min(240, stageHeight - inset, availableHeight));
   const width = caption ? stageWidth : Math.min(stageWidth - inset, surface.width);

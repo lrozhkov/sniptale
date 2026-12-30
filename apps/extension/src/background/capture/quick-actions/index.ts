@@ -3,7 +3,10 @@ import { processQuickAction } from './flow/process';
 import { assertQuickActionSupported } from './capability';
 import { notifyDuplicateCapture, notifyQuickActionError } from './notifications';
 import type { HandleQuickActionArgs } from './types';
-import { classifyTabRuntimeCapability } from '../../../features/tab-capabilities/runtime';
+import {
+  classifyTabRuntimeCapability,
+  getPreparationTarget,
+} from '../../../features/tab-capabilities/runtime';
 
 const logger = createLogger({ namespace: 'BackgroundQuickActions' });
 
@@ -31,14 +34,19 @@ export async function handleQuickAction({
     return { result: 'duplicate' };
   }
 
+  const registration = webSnapshotViewerPorts?.get(tabId);
+  const target = getPreparationTarget(tab, registration?.port.sender);
   if (runtimeContext?.captureMode !== 'desktop') {
+    if (registration?.port.sender?.frameId && target === tab) {
+      return { result: 'failed', error: 'The Library viewer has closed.' };
+    }
     try {
-      assertQuickActionSupported(actionId, tabId, tab);
+      assertQuickActionSupported(actionId, tabId, target);
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error), result: 'failed' };
     }
   }
-  const pageCapability = classifyTabRuntimeCapability(tab);
+  const pageCapability = classifyTabRuntimeCapability(target);
 
   captureGuardState.isCapturing = true;
 
@@ -50,7 +58,8 @@ export async function handleQuickAction({
       screenshotModeState,
       pageCapability,
       pageAccessPort,
-      webSnapshotViewerPorts,
+      webSnapshotViewerPorts:
+        registration && target !== tab ? new Map([[tabId, registration]]) : webSnapshotViewerPorts,
       ...(runtimeContext ? { runtimeContext } : {}),
       ...(desktopSelection === undefined ? {} : { desktopSelection }),
     };

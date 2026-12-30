@@ -1,20 +1,28 @@
 import type { Page } from '@playwright/test';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { readSpeedRamps } from '../../../../apps/extension/src/features/video/review/speed-ramp-storage';
 import { DB_NAME } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores';
 import { stripRowIndexMetadata } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/row-index-contract';
-import { withReviewWorkspaceUsage } from '../../../../apps/extension/src/composition/persistence/media-library/usage-index-keys';
 import {
+  reviewWorkspaceUsageKeys,
+  withReviewWorkspaceUsage,
+} from '../../../../apps/extension/src/composition/persistence/media-library/usage-index-keys';
+import {
+  materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
+  prepareRampWorkspaceStorage,
   workspaceStorageHead,
   workspaceStorageRows,
 } from '../../../../apps/extension/src/composition/persistence/review-workspaces/storage-format';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
-import type { VideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/contracts';
+import {
+  isRampStorageVersion,
+  isRampWorkspace,
+  type VideoWorkspace,
+} from '../../../../apps/extension/src/composition/persistence/review-workspaces/contracts';
 
 /** Observe retained logical evidence through one native head/history readonly snapshot. */
-export async function readNativeReviewWorkspaceValue(
-  page: Page,
-  aggregateId: string
-): Promise<unknown> {
+async function readNativeStorage(page: Page, aggregateId: string) {
   const stored = await page.evaluate(
     ({ name, id }) =>
       new Promise<{ head: unknown; rows: unknown[] }>((resolve, reject) => {
@@ -54,10 +62,21 @@ export async function readNativeReviewWorkspaceValue(
       }),
     { name: DB_NAME, id: aggregateId }
   );
-  return materializeWorkspaceStorage(
-    stripRowIndexMetadata(stored.head),
-    stored.rows.map(stripRowIndexMetadata)
-  );
+  const head = stripRowIndexMetadata(stored.head);
+  const rows = stored.rows.map(stripRowIndexMetadata);
+  if (isRecord(head) && isRampStorageVersion(head['formatVersion'])) {
+    const snapshot = materializeAndInspectWorkspaceStorage(head, rows, readSpeedRamps);
+    if (!snapshot.inspected?.workspace) throw new Error('Invalid stored speed ramp workspace');
+    return snapshot;
+  }
+  return { logical: materializeWorkspaceStorage(head, rows), inspected: null };
+}
+
+export async function readNativeReviewWorkspaceValue(
+  page: Page,
+  aggregateId: string
+): Promise<unknown> {
+  return (await readNativeStorage(page, aggregateId)).logical;
 }
 
 /** Admit the complete observed workspace with the product parser. */
@@ -65,15 +84,20 @@ export async function readNativeReviewWorkspace(
   page: Page,
   aggregateId: string
 ): Promise<VideoWorkspace | null> {
-  const value = await readNativeReviewWorkspaceValue(page, aggregateId);
-  if (value === undefined) return null;
-  const workspace = parseVideoWorkspace(value);
+  const { logical, inspected } = await readNativeStorage(page, aggregateId);
+  if (logical === undefined) return null;
+  const workspace = inspected ? inspected.workspace : parseVideoWorkspace(logical);
   if (!workspace || workspace.aggregateId !== aggregateId)
     throw new Error('Native workspace is invalid');
   return workspace;
 }
 
 export async function seedNativeReviewWorkspace(page: Page, workspace: VideoWorkspace) {
+  if (isRampWorkspace(workspace)) {
+    const snapshot = prepareRampWorkspaceStorage(workspace, reviewWorkspaceUsageKeys);
+    if (!snapshot) throw new Error('Invalid speed ramp workspace fixture');
+    return replaceNativeReviewWorkspace(page, workspace.aggregateId, snapshot.head, snapshot.rows);
+  }
   const head = workspaceStorageHead(
     workspace,
     withReviewWorkspaceUsage(workspace).usageReferenceKeys

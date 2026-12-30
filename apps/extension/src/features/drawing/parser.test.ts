@@ -64,6 +64,12 @@ it('retains every current drawing kind and its optional authored fields without 
   expect(parseDrawingDocument({ version: 1, objects })).toEqual({ version: 1, objects });
   expect(parseDrawingDocument({ version: 1, objects: [] })).toEqual({ version: 1, objects: [] });
 });
+it('does not admit editor-only font references in the site drawing format', () => {
+  const text = objects.find((object) => object.kind === 'text');
+  expect(
+    parseDrawingDocument({ version: 2, objects: [{ ...text, fontFamily: 'face-literata' }] })
+  ).toBeNull();
+});
 it('returns independent versions and does not copy unknown fields', () => {
   const raw = { version: 1, objects: structuredClone(objects), authority: 'foreign' };
   Object.assign(raw.objects[0]!, { payload: 'foreign' });

@@ -230,7 +230,13 @@ function fixture(selected: SyncQueueScope = scope) {
     eventSequence: 0,
     pendingTransitions: [],
     droppedTransitions: 0,
-    enrollmentProgress: { authorization, revision: 1, source: 'complete', afterKey: null },
+    enrollmentProgress: {
+      authorization,
+      scanVersion: 2,
+      revision: 1,
+      source: 'complete',
+      afterKey: null,
+    },
   };
   table('sync_outbox').set(connection.key, connection);
   const capture = (id: string, phase: string = 'published', other: SyncQueueScope = selected) => {
@@ -646,3 +652,22 @@ it.each([null, '60000', -1, 0.5])(
     expect(f.requests.some((request) => request.endsWith('.get'))).toBe(false);
   }
 );
+
+it('keeps a legacy complete scan unverified until the retry-aware pass finishes', async () => {
+  const f = fixture();
+  f.table('sync_outbox').set(f.connection.key, {
+    ...f.connection,
+    enrollmentProgress: { authorization, revision: 1, source: 'complete', afterKey: null },
+  });
+  expect(await readSyncQueueSummary()).toMatchObject({
+    enrollmentComplete: false,
+    localPublication: 'discovering',
+  });
+  f.table('sync_outbox').set(f.connection.key, f.connection);
+  f.pending('needs-initial-capture', 100);
+  expect(await readSyncQueueSummary()).toMatchObject({
+    enrollmentComplete: true,
+    localPublication: 'waiting',
+    counts: { pendingRoots: 1 },
+  });
+});

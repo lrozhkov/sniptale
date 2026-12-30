@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { repoRoot, toRelativePath } from '../../../analysis/repository/shared-paths.mjs';
+import { readOwnerSyntax } from '../../../analysis/source-index/owner-syntax.mjs';
 import { getSourceSnapshot } from '../../../analysis/source/source-snapshot.mjs';
 import { isProductSourcePath } from '../../../analysis/repository/src-production-targets.mjs';
 import { collectModuleReferenceLiterals } from '../../../analysis/source/typescript-ast-helpers.mjs';
@@ -116,7 +117,16 @@ function resolveImportTarget(importer, specifier, root) {
   return candidates.find((candidate) => fs.existsSync(path.join(root, candidate))) ?? base;
 }
 
-export function collectImportEdges(files, { root = repoRoot } = {}) {
+function moduleReferences(filePath, text) {
+  const { sourceFile } = getSourceSnapshot({ filePath, text });
+  return collectModuleReferenceLiterals(sourceFile).map(({ literal, line }) => ({
+    kind: 'module',
+    specifier: literal.text,
+    line,
+  }));
+}
+
+export function collectImportEdges(files, { root = repoRoot, syntaxIndex } = {}) {
   const edges = [];
   for (const file of files) {
     const relativePath = toRelativePath(file);
@@ -124,19 +134,20 @@ export function collectImportEdges(files, { root = repoRoot } = {}) {
     if (!PRODUCT_TS_FILE_PATTERN.test(relativePath) || !fs.existsSync(absolutePath)) {
       continue;
     }
-    const sourceFile = readSourceFile(root, relativePath);
-    for (const { literal, line } of collectModuleReferenceLiterals(sourceFile)) {
-      const target = resolveImportTarget(relativePath, literal.text, root);
-      if (target) {
-        edges.push({ from: relativePath, line, specifier: literal.text, to: target });
-      }
+    const source = fs.readFileSync(absolutePath, 'utf8');
+    const references = readOwnerSyntax(syntaxIndex, relativePath, source, () =>
+      moduleReferences(absolutePath, source)
+    );
+    for (const { specifier, line } of references) {
+      const target = resolveImportTarget(relativePath, specifier, root);
+      if (target) edges.push({ from: relativePath, line, specifier, to: target });
     }
   }
   return edges;
 }
 
-export function collectProductionImportEdges(files, { root = repoRoot } = {}) {
-  return collectImportEdges(files.filter(isProductionSourceFile), { root }).filter((edge) =>
-    isProductionImportTarget(edge.to)
+export function collectProductionImportEdges(files, { root = repoRoot, syntaxIndex } = {}) {
+  return collectImportEdges(files.filter(isProductionSourceFile), { root, syntaxIndex }).filter(
+    (edge) => isProductionImportTarget(edge.to)
   );
 }

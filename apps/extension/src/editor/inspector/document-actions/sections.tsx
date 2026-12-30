@@ -1,3 +1,5 @@
+import { useId } from 'react';
+import { translate } from '../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { fireAndReportEditorAction } from '../../runtime/async-actions';
 import type { EditorDocumentActionGroup } from './model/types';
@@ -45,7 +47,9 @@ function EditorDocumentActionButton({
   const Icon = action.icon;
   const feedbackBadge = resolveActionFeedbackBadge(action, status);
 
-  return (
+  const hintId = useId();
+  const project = action.id === 'export-session';
+  const button = (
     <ProductActionButton
       compact
       tone={action.emphasis === 'danger' ? 'danger' : 'secondary'}
@@ -54,8 +58,9 @@ function EditorDocumentActionButton({
       data-tone={action.emphasis === 'danger' ? 'danger' : 'default'}
       data-ui={`editor.file-actions.action.${action.id}`}
       title={action.disabledReason}
+      aria-describedby={project ? hintId : undefined}
       disabled={status === 'saving' || action.disabled}
-      className={getActionButtonClassName(action)}
+      className={getActionButtonClassName(action) + (project ? ' peer' : '')}
       onClick={() => fireAndReportEditorAction(`document-action:${action.id}`, action.onClick)}
     >
       <span className="flex min-w-0 items-center gap-2.5">
@@ -71,6 +76,24 @@ function EditorDocumentActionButton({
       {feedbackBadge ??
         (action.meta ? <span className={actionMetaClassName}>{action.meta}</span> : null)}
     </ProductActionButton>
+  );
+  if (!project) return button;
+  return (
+    <div className="relative">
+      {button}
+      <span
+        role="tooltip"
+        id={hintId}
+        className={[
+          'pointer-events-none absolute inset-x-0 bottom-full z-10 mb-1 hidden rounded-lg border p-2',
+          'border-[color:var(--sniptale-color-border-soft)] bg-[color:var(--sniptale-color-surface-panel)]',
+          'text-[12px] leading-4 text-[color:var(--sniptale-color-text-primary)] shadow-md',
+          'peer-hover:block peer-focus-visible:block',
+        ].join(' ')}
+      >
+        {translate('editor.toolbar.layerMaskProject')}
+      </span>
+    </div>
   );
 }
 

@@ -1,3 +1,7 @@
+import {
+  DEFAULT_COLOR_CANVAS_SELECTION,
+  DEFAULT_COLOR_CANVAS_SELECTION_FILL,
+} from '@sniptale/ui/default-colors/constants';
 import { FabricImage, Group, Point, Rect, util, type FabricObject, type ImageSource } from 'fabric';
 import {
   getDrawingObjectSelectionBounds,
@@ -148,8 +152,8 @@ export function createEditorDrawingSimplifyObject(
       width: bounds.width,
       height: bounds.height,
       objectCaching: false,
-      fill: 'rgba(37,99,235,0.08)',
-      stroke: '#2563eb',
+      fill: DEFAULT_COLOR_CANVAS_SELECTION_FILL,
+      stroke: DEFAULT_COLOR_CANVAS_SELECTION,
       strokeWidth: 1,
       strokeDashArray: [4, 3],
       strokeUniform: true,

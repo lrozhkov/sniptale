@@ -1,13 +1,19 @@
 import { compositionCrops } from '../../features/video/review/montage/composition';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import { spanSegments } from '../../features/video/review/montage/clock';
-import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
-import type { ReviewSequence, SequenceClip } from '../../features/video/review/montage/model';
+import {
+  hasRestrictedClipSource,
+  projectSequenceVisuals,
+} from '../../features/video/review/montage/materials';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { createSequenceProjection } from '../../features/video/review/montage/projection';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import {
+  reviewSegmentResultTime,
+  type ReviewTimeSegment,
+} from '../../features/video/review/time-segment';
 import type { ReviewSequenceMedia } from './sequence-media';
-import { checkSourceAccess } from './source-access';
+import { checkSourceAccess, physicalSegment } from './source-access';
 import { trackRegion, trackingRestriction } from './track-region';
 
 interface Plan {
@@ -19,20 +25,11 @@ interface Plan {
   end?: number | undefined;
 }
 
-function physicalSegment(clip: SequenceClip, segment: ReviewTimeSegment): ReviewTimeSegment {
-  const offset = clip.syncOffset;
-  if (!offset) return segment;
-  return {
-    ...segment,
-    sourceStart: segment.sourceStart - offset,
-    sourceEnd: segment.sourceEnd - offset,
-    ...(segment.frameTime === undefined ? {} : { frameTime: segment.frameTime - offset }),
-  };
-}
-
 /** A file may also be used under protection elsewhere, including a retained half of a split. */
 function protectedUses(plan: Plan, assetId: string, segments: ReviewTimeSegment[]) {
   const { sequence, content, id, at } = plan;
+  if (hasRestrictedClipSource(sequence, assetId))
+    throw Error('protected-source:crop:ms:' + Math.round(at * 1000));
   const ids = new Set(
     sequence.sources.filter((item) => item.assetId === assetId).map((item) => item.id)
   );
@@ -73,7 +70,9 @@ function protectedUses(plan: Plan, assetId: string, segments: ReviewTimeSegment[
     }
     for (const clip of clips) {
       if (!clip.cut)
-        uses.push(...spanSegments(clip).map((segment) => physicalSegment(clip, segment)));
+        uses.push(
+          ...spanSegments(clip).map((segment) => physicalSegment(segment, clip.syncOffset))
+        );
     }
   }
   return uses;
@@ -97,12 +96,15 @@ function prepare(plan: Plan) {
   const layer = candidates[0];
   if (!layer) throw Error('tracking-boundary');
   const { source, clip, trackId } = layer;
-  const segment = physicalSegment(clip, layer.segment);
+  const segment = physicalSegment(layer.segment, clip.syncOffset);
   const track = sequence.tracks.find((track) => track.id === trackId)!;
   const hideAt = track.hidden.find((range) => range.start > at)?.start;
   const availableUntil =
     segment.rate > 0
-      ? segment.resultStart + (source.duration - segment.sourceStart) / segment.rate
+      ? reviewSegmentResultTime(
+          segment,
+          Math.max(segment.sourceStart, Math.min(segment.sourceEnd, source.duration))
+        )
       : segment.resultEnd;
   const segments = buildReviewTimeMap(projection.duration, []);
   return {

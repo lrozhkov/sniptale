@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { SpeedRamp } from './speed-ramp';
+import { buildReviewTimeMap } from './timeline';
 import { evaluateCursorFocusSegment } from '../project/cursor-focus-path/evaluator';
 import type { CursorFocusPath } from '../project/cursor-focus-path/types';
 import { evaluateCursorMotion, type CursorMotion } from '../project/cursor-motion';
@@ -259,4 +261,29 @@ it('preserves Gallery cursor motion inheritance flags across visualAnchor and fr
   const projected = projectReviewCursorMotions([motion], map);
   expect(projected?.[0]?.inherit).toEqual({ appearance: true, path: true });
   expect(projectReviewCursorMotions([motion], map)).toEqual(projected);
+});
+
+it('retimes both interval edges and points through a slow ramp with a plateau', () => {
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 2, curve: 'linear', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 0.5 }
+  );
+  const before = buildReviewTimeMap(2, []);
+  const after: ReviewTimeSegment[] = [
+    {
+      kind: 'speed',
+      sourceStart: 0,
+      sourceEnd: 2,
+      resultStart: 0,
+      resultEnd: 3.5,
+      rate: 0.5,
+      ramp: ramp.window(0, 2),
+    },
+  ];
+  const recorded = { start: 0.4375, end: 1.25 };
+  const shown = { start: 0.5, end: 2 };
+  expect(projectReviewVisualRange(recorded, after)).toEqual(shown);
+  expect(retimeReviewResultRange(recorded, before, after)).toEqual(shown);
+  expect(retimeReviewResultRange(shown, after, before)).toEqual(recorded);
+  expect(retimeReviewResultPoint(shown.start, after, before)).toBe(recorded.start);
 });

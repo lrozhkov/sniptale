@@ -1,7 +1,4 @@
-import {
-  drawReviewGraphic,
-  reviewGraphicsAt,
-} from '../../features/video/composition/draw/annotation-graphics';
+import { reviewGraphicsAt } from '../../features/video/composition/draw/annotation-graphics';
 import type {
   GpuPreviewPresentationMode,
   GpuPreviewPresentationStep,
@@ -24,14 +21,8 @@ import type { ExportEnhancer } from '../../features/video/composition/export-enh
 import { prepareReviewExportSourceSampling } from './export-source-sampling';
 import { reviewSplitScreenAt } from './camera-split-screen';
 import { hasCameraSplitScreenTransform } from '../../features/video/project/camera/split';
-import {
-  reviewActiveAnnotationText,
-  reviewAnnotationLayers,
-} from '../../features/video/composition/draw/annotation-text';
-import type {
-  ReviewAnnotationEffect,
-  ReviewGraphic,
-} from '../../features/video/review/annotation-effects/types';
+import { reviewActiveAnnotationText } from '../../features/video/composition/draw/annotation-text';
+import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import {
   reviewGpuAnnotationLayer,
@@ -143,6 +134,9 @@ interface ReviewGpuRenderInput {
   playbackGroup?: ReviewGpuPlaybackGroup;
   exportEnhancer?: ExportEnhancer | undefined;
   freezeSampleIdentity?: object | undefined;
+  pausedSampleIdentity?: object | undefined;
+  /** Stable camera and artwork for a gesture. Its graphic layers are rebound on every draw. */
+  graphicsBaseline?: PreviewScene;
   sourceSample?: Pick<ReviewTransitionSample, 'timestamp' | 'draw'> | undefined;
   orientation?: VideoCompositionFrameSource['orientation'];
   sourceTime: number;
@@ -780,6 +774,24 @@ export function createReviewGpuPreview(args: {
     renderer = null;
     provider?.dispose();
   };
+  function initialize(enhancedExport: boolean) {
+    initialization ??= createGpuPreviewRenderer({
+      reserve: args.reserve,
+      ...(args.prepareTransitions ? { prepareTransitions: true } : {}),
+      ...(args.preparedScene && args.prepareTransitions && !enhancedExport
+        ? { measureGpuWork: true }
+        : {}),
+      maximumInFlight: args.maximumInFlight ?? 1,
+      ...(args.maximumPresentationSurfaces
+        ? { maximumPresentationSurfaces: args.maximumPresentationSurfaces }
+        : {}),
+    }).then((provider) => {
+      renderer = provider;
+      disposeRetiredRenderer();
+      return provider;
+    });
+    return initialization;
+  }
   const canPrepareFixedCutSide = (
     input: Pick<
       ReviewGpuSceneInput,
@@ -924,6 +936,8 @@ export function createReviewGpuPreview(args: {
     };
     let owner = coverage;
     if (
+      role.startsWith('preview-gpu-figure:') ||
+      role.startsWith('preview-gpu-matte:') ||
       role.startsWith('preview-gpu-region-shadow:') ||
       role.startsWith('preview-gpu-feedback:') ||
       role.startsWith('preview-gpu-border-ink:') ||
@@ -997,6 +1011,15 @@ export function createReviewGpuPreview(args: {
       : null;
     const styleBlend =
       styleTransition && styleTransition.transition.type !== 'fade-black' ? styleTransition : null;
+    const graphicsWindow =
+      output.kind === 'presentation' &&
+      !output.playback &&
+      !input.transition &&
+      !styleTransition &&
+      !input.exportEnhancer &&
+      input.graphicsBaseline
+        ? resolveReviewPreviewSceneAtTime(input.graphicsBaseline, geometry.resultTime)
+        : undefined;
     const preparingEndpoint = output.kind === 'fixed-cut-side';
     const liveGpuPlayback =
       preparingEndpoint || (output.kind === 'presentation' && output.playback);
@@ -1284,19 +1307,8 @@ export function createReviewGpuPreview(args: {
     };
     let diagnosticOutcome: PreviewPerformanceOutcome = 'discarded';
     try {
-      initialization ??= createGpuPreviewRenderer({
-        reserve: args.reserve,
-        ...(args.prepareTransitions ? { prepareTransitions: true } : {}),
-        ...(args.preparedScene && args.prepareTransitions && !input.exportEnhancer
-          ? { measureGpuWork: true }
-          : {}),
-        maximumInFlight: args.maximumInFlight ?? 1,
-        ...(args.maximumPresentationSurfaces
-          ? { maximumPresentationSurfaces: args.maximumPresentationSurfaces }
-          : {}),
-      });
       try {
-        renderer = await initialization;
+        await initialize(!!input.exportEnhancer);
       } catch (error) {
         if (signal.aborted || !(error instanceof GpuPreviewDeviceError)) throw error;
         diagnosticOutcome = 'failed';
@@ -1362,8 +1374,9 @@ export function createReviewGpuPreview(args: {
             width: Math.max(1, Math.round(dimensions.backing.width * paintDensity)),
             height: Math.max(1, Math.round(dimensions.backing.height * paintDensity)),
           };
-      const owner = reviewWindowOwner(currentScene);
-      const windowOwner = shareArtwork && owner !== currentScene ? owner : undefined;
+      const owner = reviewWindowOwner(graphicsWindow ?? currentScene);
+      const windowOwner =
+        shareArtwork && owner !== (graphicsWindow ?? currentScene) ? owner : undefined;
       const key = windowOwner
         ? JSON.stringify([
             dimensions,
@@ -1654,7 +1667,7 @@ export function createReviewGpuPreview(args: {
         const current = sceneInput.scene;
         if (role && args.preparedScene && output.kind === 'presentation' && !input.exportEnhancer) {
           const windows = (art.windows ??= {});
-          const programOwner = reviewWindowOwner(current);
+          const programOwner = reviewWindowOwner(graphicsWindow ?? current);
           let window = windows[role];
           if (
             window?.scene !== programOwner ||
@@ -1668,7 +1681,7 @@ export function createReviewGpuPreview(args: {
               program: prepareReviewGpuScene(sceneInput),
             };
           }
-          const composed = await window.program.bind(sceneInput);
+          const composed = await window.program.bind(sceneInput, !!graphicsWindow);
           if (composed) {
             preparedWindow = true;
             if (sceneInput.omitBackground && onBackground)
@@ -2404,18 +2417,22 @@ export function createReviewGpuPreview(args: {
             orientation = { rotation: sample.rotation ?? 0, flip: sample.flip ?? false };
           }
         }
-        const freezeReuseToken =
+        const sampleIdentity =
+          output.kind === 'presentation'
+            ? output.playback
+              ? input.freezeSampleIdentity
+              : input.pausedSampleIdentity
+            : undefined;
+        const sourceReuseToken =
           !input.transition &&
-          output.kind === 'presentation' &&
-          output.playback &&
           !input.exportEnhancer &&
           currentScene.sourceFilters &&
           source === input.frame &&
-          input.freezeSampleIdentity &&
-          typeof input.freezeSampleIdentity === 'object'
+          sampleIdentity &&
+          typeof sampleIdentity === 'object'
             ? scene.sourceStyles?.length
-              ? freezeStyleToken(input.freezeSampleIdentity, currentScene.sourceFilters)
-              : input.freezeSampleIdentity
+              ? freezeStyleToken(sampleIdentity, currentScene.sourceFilters)
+              : sampleIdentity
             : undefined;
         const currentGeometry =
           styleTransition?.transition.type === 'fade-black' &&
@@ -2447,9 +2464,9 @@ export function createReviewGpuPreview(args: {
             geometry: currentGeometry,
             sourceTime,
             orientation,
-            ...(freezeReuseToken
+            ...(sourceReuseToken
               ? {
-                  sourceFilterReuseToken: freezeReuseToken,
+                  sourceFilterReuseToken: sourceReuseToken,
                   sourceFilterReuseMode: 'static-program' as const,
                 }
               : {}),
@@ -2549,44 +2566,21 @@ export function createReviewGpuPreview(args: {
       }
       const styleViewportLayers: GpuPreviewLayer[] = [];
       if (deferStyleViewportAnnotations && lane?.enabled) {
-        const ordered = reviewAnnotationLayers<(typeof deferredStyleViewportEntries)[number]>(
-          deferredStyleViewportEntries,
-          reviewGraphicsAt(lane, geometry.resultTime, annotationSegments, dimensions.canonical),
-          geometry.resultTime,
-          'viewport',
-          annotationSegments
+        styleViewportLayers.push(
+          ...reviewGpuViewportAnnotationLayers({
+            packages: deferredStyleViewportEntries,
+            clips: reviewGraphicsAt(
+              lane,
+              geometry.resultTime,
+              annotationSegments,
+              dimensions.canonical
+            ),
+            primitives,
+            dimensions,
+            time: geometry.resultTime,
+            segments: annotationSegments,
+          })
         );
-        const textRun: ReviewGraphic[] = [];
-        const flushText = () => {
-          if (!textRun.length) return;
-          const raster = primitives.raster(
-            'preview-gpu-annotation-text',
-            dimensions.backing,
-            (context) => {
-              for (const clip of textRun)
-                drawReviewGraphic(
-                  context,
-                  clip,
-                  geometry.resultTime,
-                  dimensions.canonical,
-                  dimensions.backing,
-                  annotationSegments
-                );
-            }
-          );
-          styleViewportLayers.push({ source: raster, rect: full, inverse: identity });
-          textRun.length = 0;
-        };
-        for (const layer of ordered) {
-          if (layer.kind !== 'package') textRun.push(layer.clip);
-          else {
-            flushText();
-            styleViewportLayers.push(
-              reviewGpuAnnotationLayer(layer.frame, full, layer.frame.source)
-            );
-          }
-        }
-        flushText();
       }
       const layers = reviewGpuFinishLayers({
         scene,
@@ -2834,14 +2828,15 @@ export function createReviewGpuPreview(args: {
             reportQuality();
           }
         }
+        const warmScene = input.graphicsBaseline ?? input.scene;
         if (
           args.preparedScene &&
           !args.managedScenePrograms &&
           !input.exportEnhancer &&
           !disposed &&
-          inspectedWarmScenes.get(provider) !== input.scene
+          inspectedWarmScenes.get(provider) !== warmScene
         ) {
-          inspectedWarmScenes.set(provider, input.scene);
+          inspectedWarmScenes.set(provider, warmScene);
           if (
             provider.prepareSourceImageFilterPipeline &&
             hasReviewPreviewSourceFilters(input.scene)
@@ -3012,6 +3007,10 @@ export function createReviewGpuPreview(args: {
   }
   return {
     borrowFixedCutSide,
+    /** Open the advisory device without allocating a surface. Render owns failure classification. */
+    async prepareDevice() {
+      if (!disabled && !disposed) await initialize(false).catch(() => undefined);
+    },
     hasFixedCutDependency(key: object) {
       return !!fixedEndpoints?.sides.some((side) => side?.preparationKey === key);
     },

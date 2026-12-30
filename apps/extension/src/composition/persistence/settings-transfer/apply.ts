@@ -1,6 +1,12 @@
-import type { SecretProtectionAdmissionPermit } from '../secret-protection/model';
+import { createPaletteRecord, INTERFACE_PALETTE_KEY } from '../interface-palette';
+import {
+  paletteWarnings,
+  type InterfacePalette,
+} from '../../../contracts/settings/interface-palette';
+import { SecretProtectionAdmissionPermit } from '../secret-protection/model';
 import { parseDrawingPaletteState } from '../drawing-palette/parser';
 import { parseStoredSettings } from '../settings/guards';
+import { parseInteractionPreferences } from '../../../contracts/settings/interaction';
 import { parsePageLaunchPreferences } from '../../../contracts/page-launch';
 import { parseFilenameRules } from '../../../features/file-naming/rules';
 import { parseStoredHighlighterSettings } from '../highlighter/guards';
@@ -22,7 +28,10 @@ import { serializeStepBadgePresetCatalog } from '../step-badge-presets/migration
 import { serializeSurfaceStylePresetCatalog } from '../surface-style-presets/parser';
 import type { SurfaceStylePresetCatalog } from '../surface-style-presets/contracts';
 import { browserStorage, restoreSelectedStorageKeys } from '../infrastructure/browser-storage';
-import type { PersistenceMutationPermit } from '../infrastructure/mutation-barrier';
+import {
+  isActivePersistenceMutationPermit,
+  type PersistenceMutationPermit,
+} from '../infrastructure/mutation-barrier';
 import { loadSettings } from '../settings';
 import { parseContextMenuTree } from '../../../contracts/settings/context-menu-layout';
 import {
@@ -50,6 +59,7 @@ const SYNC_KEYS = [
   'sniptale_surface_style_presets',
 ] as const;
 const LOCAL_KEYS = [
+  INTERFACE_PALETTE_KEY,
   AUDIO_PRESET_STORAGE_KEY,
   'sniptale-theme-preference',
   'sniptale-locale-preference',
@@ -71,12 +81,34 @@ const LOCAL_KEYS = [
 export class SettingsTransferQuotaError extends Error {}
 export class SettingsTransferRollbackError extends Error {}
 
-export async function applySettingsTransferDomains(args: {
+interface TransferWrites {
   domains: Record<string, SettingsTransferDomainPayload>;
   summary: SettingsTransferChangeSummary;
   permit?: PersistenceMutationPermit;
   admissionPermit?: SecretProtectionAdmissionPermit;
-}): Promise<void> {
+  /** Canonical pair from the command owner after verification under both permits. */
+  acceptedPalettes?: InterfacePalette;
+}
+
+function preparePaletteRestore(args: TransferWrites) {
+  const value = asRecord(args.domains['interface.preferences']?.data)?.['palettes'];
+  const record = value === undefined ? null : createPaletteRecord(value);
+  if (record && paletteWarnings(record.palettes).length) {
+    if (
+      !isActivePersistenceMutationPermit(args.permit) ||
+      !SecretProtectionAdmissionPermit.isActive(args.admissionPermit) ||
+      JSON.stringify(record.palettes) !== JSON.stringify(args.acceptedPalettes)
+    ) {
+      throw new Error('Unconfirmed palette replacement');
+    }
+  } else if (args.acceptedPalettes !== undefined) {
+    throw new Error('Unexpected palette acceptance');
+  }
+  return record;
+}
+
+export async function applySettingsTransferDomains(args: TransferWrites): Promise<void> {
+  const palette = preparePaletteRestore(args);
   const [beforeSync, beforeLocal, currentSettings, currentVideo] = await Promise.all([
     browserStorage.sync.get([...SYNC_KEYS]),
     browserStorage.local.get([...LOCAL_KEYS]),
@@ -88,6 +120,7 @@ export async function applySettingsTransferDomains(args: {
     currentVideo,
     domains: args.domains,
   });
+  if (palette) localWrites[INTERFACE_PALETTE_KEY] = palette;
   const audioData = args.domains['styles.audio-effects'];
   if (audioData) {
     const current = parseAudioPresetCatalog(beforeLocal[AUDIO_PRESET_STORAGE_KEY]);
@@ -240,6 +273,11 @@ function applySettingsWrites(context: WriteBuildContext): void {
       localWrites['sniptale-locale-preference'] = preferences['locale'];
     if (preferences['popupStartup'] !== undefined)
       localWrites['sniptale_popup_startup'] = preferences['popupStartup'];
+    if (preferences['interaction'] !== undefined) {
+      const interaction = parseInteractionPreferences(preferences['interaction']);
+      if (!interaction) throw new Error('Invalid interaction transfer preferences');
+      nextSettings.interaction = interaction;
+    }
     if (preferences['pageLaunch'] !== undefined) {
       const pageLaunch = parsePageLaunchPreferences(preferences['pageLaunch']);
       if (!pageLaunch) throw new Error('Invalid page-launch transfer preferences');

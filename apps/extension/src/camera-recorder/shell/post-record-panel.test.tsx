@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
-import { CameraPostRecordPanel } from './post-record-panel';
+import { CameraPostRecordPanel, CameraRecordingFailurePanel } from './post-record-panel';
 import * as actions from '../../workflows/media-hub/post-record-actions';
 vi.mock('../../platform/i18n', () => ({ translate: (key: string) => key }));
 vi.mock('../../workflows/media-hub/post-record-actions', () => ({
@@ -83,6 +83,19 @@ it('cancels confirmation when the recording surface moves without deleting the r
   expect(document.activeElement).toBe(trigger);
   expect(actions.deleteVideoPostRecordResult).not.toHaveBeenCalled();
   expect(acknowledge).not.toHaveBeenCalled();
+});
+
+it('identifies the editor and Library after a recording and the Library after interruption', () => {
+  const libraryIcon = () =>
+    button('popup.video.postRecordOpenGallery').querySelector('.lucide-iris-library');
+  expect(libraryIcon()).not.toBeNull();
+  expect(
+    button('popup.video.postRecordOpenEditor').querySelector('.lucide-iris-video-editor')
+  ).not.toBeNull();
+
+  act(() => root.render(<CameraRecordingFailurePanel reason="audio-capacity" />));
+  expect(libraryIcon()).not.toBeNull();
+  expect(host.querySelector('.lucide-iris-video-editor')).toBeNull();
 });
 
 it('preserves the result on a failed action and permits an explicit retry', async () => {

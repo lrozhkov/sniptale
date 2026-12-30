@@ -101,7 +101,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--sniptale-color-text-dim);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-ai-modal-inline-settings:hover:not(:disabled) {
@@ -185,7 +185,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-ai-spoiler-header-tools {
@@ -623,7 +623,7 @@
   background: var(--sniptale-color-surface-panel);
   font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   user-select: none;
 }
 
@@ -1024,13 +1024,13 @@
   align-items: flex-start;
   gap: 8px;
   padding: 7px 4px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-ai-drawer-review-item-label-row > .sniptale-checkbox {
   margin: 2px 0 0;
   flex: 0 0 auto;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-ai-drawer-review-item-label-row > .sniptale-checkbox:disabled {

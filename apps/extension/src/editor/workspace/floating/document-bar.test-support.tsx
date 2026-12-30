@@ -13,6 +13,9 @@ import type { ImageAggregateCopyResult } from '../../../composition/persistence/
 
 const mocks = vi.hoisted(() => ({
   autosaveDiscard: vi.fn(async () => undefined),
+  libraryActive: false,
+  libraryExit: vi.fn(),
+  prepareExit: vi.fn(),
   clearSelection: vi.fn(),
   embed: {
     mode: null as null | 'scenario',
@@ -41,6 +44,17 @@ const mocks = vi.hoisted(() => ({
     (_args: { aggregate: { id: string; kind: 'image' }; promote: () => Promise<void> }) => ({
       dispose: vi.fn(),
     })
+  ),
+}));
+
+vi.mock('../../../ui/library-page-navigation', () => ({
+  isLibraryPage: () => mocks.libraryActive,
+  LibraryPageNavigation: (props: { prepareExit: () => Promise<boolean>; disabled: boolean }) => (
+    <button
+      data-ui="library.page.close"
+      disabled={props.disabled}
+      onClick={() => void props.prepareExit().then(mocks.libraryExit)}
+    />
   ),
 }));
 
@@ -100,6 +114,7 @@ vi.mock('../../application/controller-context', async (importOriginal) => ({
       activate: mocks.autosaveActivate,
       rebindAggregate: mocks.autosaveRebindAggregate,
       discardDraft: mocks.autosaveDiscard,
+      ...(mocks.libraryActive ? { prepareCheckpointExit: mocks.prepareExit } : {}),
       flushAutosave: vi.fn(async () => undefined),
       saveNow: vi.fn(async () => undefined),
       isEnabled: () => mocks.autosaveEnabled,
@@ -226,6 +241,7 @@ beforeEach(() => {
   mocks.embed.mode = null;
   mocks.embed.onApply = null;
   mocks.embed.onClose = null;
+  mocks.libraryActive = false;
   mocks.autosaveLastWriteError = null;
   mocks.autosaveEnabled = true;
   mocks.autosaveCaptureCurrent = true;

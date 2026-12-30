@@ -31,7 +31,8 @@ function extractReviewSpeedRates(program, checker, speedPath) {
 export function describeEditorTracks({ typesPath, speedPath } = {}) {
   const path = resolve(typesPath ?? 'apps/extension/src/features/video/review/types.ts');
   const speedFile = resolve(speedPath ?? 'apps/extension/src/features/video/review/speed.ts');
-  const program = ts.createProgram([path, speedFile], {
+  const viewPath = resolve('apps/extension/src/gallery/video-review/agent-sequence-edit.ts');
+  const program = ts.createProgram(typesPath ? [path, speedFile] : [path, speedFile, viewPath], {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     strict: true,
@@ -93,6 +94,32 @@ export function describeEditorTracks({ typesPath, speedPath } = {}) {
   const { advancedContent, ...timeline } = root.fields;
   root.fields = { ...types[advancedContent.ref].fields, ...timeline };
   delete root.fields.schemaVersion;
+  const audio = root.fields.audio;
+  if (audio) delete types[audio.ref].fields.peakReduction;
+  // Describe the public projections. The storage model contains private resource handles.
+  if (!typesPath) {
+    const view = program.getSourceFile(viewPath);
+    for (const [field, name, description] of [
+      [
+        'edits',
+        'publicSequenceEdits',
+        'Read source intervals and the active speed goal. Use timeline.edit for changes.',
+      ],
+      ['sequence', 'agentSequenceView', 'Read with tracks.read. Use montage.edit for changes.'],
+      ['clips', 'sequenceClipTargets', 'Read clip IDs and edits. Use timeline.edit with clipId.'],
+    ]) {
+      const declaration = view?.statements.find(
+        (node) => ts.isFunctionDeclaration(node) && node.name?.text === name
+      );
+      const signature = declaration && checker.getSignatureFromDeclaration(declaration);
+      if (!signature) throw Error('missing-editor-view:' + name);
+      root.fields[field] = {
+        ref: describe(checker.getReturnTypeOfSignature(signature)),
+        optional: field !== 'edits',
+        description,
+      };
+    }
+  }
   const speedRates = extractReviewSpeedRates(program, checker, speedFile);
   return {
     types,

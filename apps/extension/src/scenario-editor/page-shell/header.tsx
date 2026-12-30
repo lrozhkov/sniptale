@@ -6,6 +6,7 @@ import { GuideProjectActions, type AlternateMode } from './project-actions';
 import type { useGuidePageState } from './runtime/use-state';
 import { GUIDE_LIMITS, type GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
+import { primaryAriaShortcut } from '../../features/keyboard-shortcuts/hotkey-format';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
@@ -257,8 +258,10 @@ function GuideHistoryAutosave(props: {
           tone="utility"
           disabled={props.disabled || !props.canUndo}
           onClick={props.onUndo}
-          title={props.t('scenario.editor.guideUndoHint')}
-          aria-label={props.t('scenario.editor.guideUndo')}
+          title={props.t('scenario.editor.guideUndo')}
+          aria-keyshortcuts={
+            !props.disabled && props.canUndo ? primaryAriaShortcut('Z') : undefined
+          }
         >
           <Undo2 size={16} aria-hidden="true" />
         </ContentToolbarButton>
@@ -267,8 +270,10 @@ function GuideHistoryAutosave(props: {
           tone="utility"
           disabled={props.disabled || !props.canRedo}
           onClick={props.onRedo}
-          title={props.t('scenario.editor.guideRedoHint')}
-          aria-label={props.t('scenario.editor.guideRedo')}
+          title={props.t('scenario.editor.guideRedo')}
+          aria-keyshortcuts={
+            !props.disabled && props.canRedo ? primaryAriaShortcut('Shift+Z') : undefined
+          }
         >
           <Redo2 size={16} aria-hidden="true" />
         </ContentToolbarButton>

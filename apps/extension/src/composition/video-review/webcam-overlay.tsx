@@ -1,3 +1,4 @@
+import { ReviewIssue } from './feedback';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   quickEditWebcamFrameAt,
@@ -111,33 +112,28 @@ export function ReviewWebcamOverlay(props: {
   const split = screen.width < 1 || screen.height < 1 || !!screen.clip || !!screen.cameraOverlay;
   return (
     <div
-      className={[
-        'pointer-events-none absolute inset-0',
-        !manual && shownResource.phase === 'failed' ? 'z-50' : 'z-20',
-      ].join(' ')}
+      className="pointer-events-none absolute inset-0 z-20"
       data-ui="gallery.videoReview.webcamOverlay"
     >
       {!props.manual ? (
         <canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-hidden="true" />
       ) : null}
-      {!manual && shownResource.phase !== 'ready' ? (
-        <div
-          role={shownResource.phase === 'failed' ? 'alert' : 'status'}
-          className="pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-2
-            bg-[var(--sniptale-color-surface-panel)] p-2 text-xs"
-        >
-          <span>
-            {translate(
-              shownResource.phase === 'failed'
-                ? 'gallery.videoReview.webcamFailed'
-                : 'gallery.videoReview.webcamLoading'
-            )}
-          </span>
-          {shownResource.phase === 'failed' ? (
+      {!manual && shownResource.phase === 'failed' && (
+        <ReviewIssue
+          id="webcam"
+          tone="error"
+          actions={
             <ReviewButton label={translate('gallery.videoReview.retry')} onClick={editor.retry} />
-          ) : null}
-        </div>
-      ) : null}
+          }
+        >
+          {translate('gallery.videoReview.webcamFailed')}
+        </ReviewIssue>
+      )}
+      {!manual && shownResource.phase === 'loading' && (
+        <span role="status" className="sr-only">
+          {translate('gallery.videoReview.webcamLoading')}
+        </span>
+      )}
       {frame && shownReady && !disabled && !split ? (
         <ReviewFocusArea
           area={quickEditWebcamBounds(

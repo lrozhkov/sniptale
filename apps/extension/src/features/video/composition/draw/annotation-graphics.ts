@@ -1,3 +1,4 @@
+import { supportsMatte } from '../../review/annotation-effects/layer-style';
 import { attachedTitle } from '../../project/text/animated-title';
 import { drawLiveRegion, type CanvasRegionSource } from './live-region';
 import { drawReviewAnnotationText } from './annotation-text';
@@ -99,12 +100,18 @@ export function reviewGraphicsAt(
   const frames = bound ? new Map<string, RectangleValues>() : undefined;
   const graphics: ReviewGraphic[] = [...clips];
   for (const clip of found) {
+    if (clip.privacy) continue;
     const frame = reviewShapeAt(clip, time, segments);
     if (frame && frame.opacity > 0) frames?.set(clip.id, frame);
     if (frame && frame.opacity > 0)
       graphics.push({
         kind: clip.kind,
+        ...(lane.trackMattes?.has(clip.id) && clip.graphicTrack === null && supportsMatte(clip)
+          ? { matteOnly: true }
+          : {}),
+        ...(clip.layerStyle ? { layerStyle: clip.layerStyle } : {}),
         ...(clip.strokeWidth === undefined ? {} : { strokeWidth: clip.strokeWidth }),
+        ...(clip.headSize === undefined ? {} : { headSize: clip.headSize }),
         attachment: 'viewport',
         frame,
         id: clip.id,
@@ -151,6 +158,7 @@ function drawReviewRectangle(
       context,
       {
         shapeType: graphicTypes[clip.kind],
+        ...(clip.headSize === undefined ? {} : { rectangle: { headSize: clip.headSize } }),
         style: {
           fillColor: frame.fill,
           strokeColor: frame.fill,

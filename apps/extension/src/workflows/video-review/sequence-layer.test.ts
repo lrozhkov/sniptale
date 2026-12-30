@@ -17,7 +17,10 @@ import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
-import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import { createQuickEditZoomRegion, spatialFocus } from '../../features/video/review/advanced/zoom';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
@@ -28,6 +31,7 @@ import { createSequenceProjection } from '../../features/video/review/montage/pr
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import * as overlays from './render-scene-overlays';
 import { createSequenceLayers } from './sequence-layer';
+import * as history from './sequence-events';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -67,7 +71,11 @@ function surface(size: { width: number; height: number }) {
   return { canvas, context, release: vi.fn() };
 }
 
-function setup(regions: QuickEditZoomRegion[], annotationEffects?: ReviewAnnotationEffects) {
+function setup(
+  regions: QuickEditZoomRegion[],
+  annotationEffects?: ReviewAnnotationEffects,
+  withUi = false
+) {
   const content = {
     ...createQuickEditAdvancedContent(),
     zoom: { enabled: true, regions },
@@ -86,7 +94,12 @@ function setup(regions: QuickEditZoomRegion[], annotationEffects?: ReviewAnnotat
     sources: [{ ...original.sources[0]!, ...camera }],
     tracks: [{ ...track, clips: [{ ...clip, bindings }] }],
   };
-  const context = { media: { read: vi.fn() }, sequence, content };
+  const context = {
+    media: { read: vi.fn() },
+    sequence,
+    content,
+    ...(withUi ? { ui: { ...createQuickEditAdvancedState().ui, mode: 'advanced' as const } } : {}),
+  };
   const projection = createSequenceProjection(sequence, content);
   const paint = vi.fn();
   const resources = {
@@ -94,18 +107,27 @@ function setup(regions: QuickEditZoomRegion[], annotationEffects?: ReviewAnnotat
     bytes: () => ({ release: vi.fn() }),
   };
   const owner = createSequenceLayers(resources, vi.fn());
-  async function draw(time: number) {
+  async function draw(
+    time: number,
+    playback = false,
+    request = signal,
+    filter: Parameters<typeof owner.draw>[4] = (apply) => apply(source),
+    decoration?: Parameters<typeof owner.draw>[7]
+  ) {
     const sample = projection.frameAt(time).layers[0]!;
     return owner.draw(
       sample,
       time,
       owner.plan(sample, time, context),
-      signal,
-      (filter) => filter(source),
-      paint
+      request,
+      filter,
+      paint,
+      30,
+      decoration,
+      playback
     );
   }
-  return { draw, paint, resources, dispose: owner.dispose };
+  return { draw, paint, resources, releaseMasks: owner.releaseMasks, dispose: owner.dispose };
 }
 
 it('opens WebGL only on demand and projects the border sharply over the 3D plane', async () => {
@@ -189,6 +211,59 @@ it('keeps both attachments and samples raw video under shapes, titles and spotli
   owner.dispose();
 });
 
+it('shares projected spotlight masks during playback and retires them before detailed drawing', async () => {
+  vi.spyOn(spatial, 'createReviewSpatialRenderer').mockImplementation(() => ({
+    allocations: [],
+    resourceCounters: { managedBytes: 0, peakManagedBytes: 0, canvasCount: 0, peakCanvasCount: 0 },
+    draw: vi.fn(),
+    dispose: vi.fn(),
+    validateSizes: vi.fn(),
+    surface: (_kind, width, height) => surface({ width, height }),
+  }));
+  const draw = vi.spyOn(spotlight, 'drawSceneSpotlights').mockImplementation(() => {});
+  const owner = setup([orbit, { ...zoom, spotlight: createQuickEditSpotlight() }]);
+  try {
+    await owner.draw(2, true);
+    await owner.draw(3, true);
+    const acquire = draw.mock.calls[0]![5]!;
+    expect(draw.mock.calls[0]![3][0]!.projection).toBeDefined();
+    expect(acquire).toBeTypeOf('function');
+    expect(draw.mock.calls[1]![5]).toBe(acquire);
+    owner.releaseMasks();
+    await owner.draw(3);
+    expect(draw.mock.calls[2]![5]).toBeUndefined();
+    expect(() => acquire(camera, [])).toThrow('disposed');
+  } finally {
+    owner.dispose();
+  }
+});
+
+it('releases the layer when a pending source filter outlives its playback frame', async () => {
+  const controller = new AbortController();
+  const entered = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  const open = vi.spyOn(spatial, 'createReviewSpatialRenderer');
+  const owner = setup([orbit]);
+  try {
+    const stale = owner.draw(2, true, controller.signal, async (apply) => {
+      entered.resolve();
+      await ready.promise;
+      apply(source);
+    });
+    await entered.promise;
+    const layer = owner.resources.canvas.mock.results[0]!.value;
+    expect(layer.release).not.toHaveBeenCalled();
+    controller.abort();
+    ready.resolve();
+    await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+    expect(open).not.toHaveBeenCalled();
+    expect(owner.paint).not.toHaveBeenCalled();
+    expect(layer.release).toHaveBeenCalledOnce();
+  } finally {
+    owner.dispose();
+  }
+});
+
 it.each(['cover', 'contain'] as const)(
   'keeps all four rotated corners and the header within a tall %s panel',
   (fit) => {
@@ -256,4 +331,50 @@ it('paints layer graphics into the projected overlay before drawing the camera p
   } finally {
     owner.dispose();
   }
+});
+
+it('limits a live fragment to the visible header before sampling the physical source', async () => {
+  const shape = createReviewRectangle(0, 6, 2, true);
+  const overlay = vi.spyOn(overlays, 'drawReviewSceneOverlays').mockImplementation(() => {});
+  const owner = setup([], { enabled: true, instances: [], shapeClips: [shape] });
+  const crop = { x: 0, y: 0, width: 1, height: 0.2 };
+  await owner.draw(2, false, signal, undefined, {
+    output: camera,
+    background: { enabled: false },
+    image: null,
+    crop: (input) => input,
+    framing: { fit: 'contain', zoom: 1, panX: 0, panY: 0, clip: { crop } },
+  });
+  const live = overlay.mock.calls[0]![0].annotationText!.live!;
+  expect(live.crop).toEqual(crop);
+  expect(live.sample).toBe(source);
+  owner.dispose();
+});
+
+it('opens recording events only for a demand and keeps a failed reader owned until release', async () => {
+  const dispose = vi.fn();
+  const read = vi.fn(async () => {
+    throw Error('history unavailable');
+  });
+  const create = vi
+    .spyOn(history, 'createSequenceEvents')
+    .mockImplementationOnce(() => {
+      throw Error('events unavailable');
+    })
+    .mockReturnValue({ dispose, read, incomplete: false });
+  const plain = setup([]);
+  await plain.draw(0);
+  plain.dispose();
+  expect(create).not.toHaveBeenCalled();
+  const owner = setup([{ ...zoom, followCursor: true }], undefined, true);
+  await expect(owner.draw(2)).rejects.toThrow('events unavailable');
+  await expect(owner.draw(2)).rejects.toThrow('history unavailable');
+  await expect(owner.draw(3)).rejects.toThrow('history unavailable');
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(owner.paint).not.toHaveBeenCalled();
+  owner.dispose();
+  expect(dispose).toHaveBeenCalledOnce();
+  await expect(owner.draw(2)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(create).toHaveBeenCalledTimes(2);
 });

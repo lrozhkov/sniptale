@@ -4,6 +4,7 @@ import { authorizationPolicyRegistry } from './policy-registry';
 import { backgroundOwnedRouteInventory } from '../action-kernel/owned-route-inventory';
 import { BACKGROUND_OWNED_POLICY_STATE_IDS } from './policy-registry.policy-state';
 import {
+  getPolicyStateDescriptor,
   hasPolicyStateDescriptor,
   policyStateRegistry,
 } from '../../../routing-contracts/policy-state';
@@ -51,4 +52,23 @@ it('includes annotation-fork route policy state in background-owned authorizatio
   );
 
   expect(missingPolicyStateIds).toEqual([]);
+});
+
+it('binds the disposable Review selection policy to the sync product owner', () => {
+  const route = backgroundOwnedRouteInventory.find((entry) => entry.handlerId === 'sync-product');
+  expect(route?.policyStateIds).toEqual([
+    'sync-connection-erasure-exclusion',
+    'sync-review-selections',
+  ]);
+  expect(BACKGROUND_OWNED_POLICY_STATE_IDS).toContain('sync-review-selections');
+  expect(getPolicyStateDescriptor('sync-review-selections')).toMatchObject({
+    ownerModule: route?.ownerModule,
+    authorityFamily: 'sync-product',
+    stateClass: 'capability',
+    storageClass: 'memory-only',
+    restartClass: 'disposable-fail-closed',
+    failClosedOnRestart: true,
+    oneShot: false,
+    requiresTtl: false,
+  });
 });

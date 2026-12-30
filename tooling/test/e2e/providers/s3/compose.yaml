@@ -1,0 +1,35 @@
+services:
+  s3:
+    image: chrislusf/seaweedfs@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    entrypoint: ['weed']
+    command:
+      - mini
+      - -dir=/data
+      - -ip=127.0.0.1
+      - -ip.bind=0.0.0.0
+      - -bucket=${SNIPTALE_S3_LAB_BUCKET:?missing lab bucket}
+      - -s3.config=/run/secrets/config.json
+      - -s3.port.https=8334
+      - -s3.cert.file=/run/secrets/tls.crt
+      - -s3.key.file=/run/secrets/tls.key
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      - -admin.ui=false
+      - -webdav=false
+      - -mq.broker=false
+      - -volume.max=4
+      - -master.volumeSizeLimitMB=128
+    mem_limit: 768m
+    cpus: 1
+    restart: 'no'
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - '127.0.0.1::8334'
+    volumes:
+      - data:/data
+      - ${SNIPTALE_S3_LAB_STATE:?missing lab state}/.secrets:/run/secrets:ro
+    logging:
+      driver: none
+volumes:
+  data:

@@ -64,7 +64,7 @@ export function createRecordingPermissionFrameOwner(
       zIndex: '2147483647',
       pointerEvents: 'auto',
       visibility: 'hidden',
-      boxShadow: '0 12px 40px #0003',
+      boxShadow: 'var(--sniptale-shadow-floating-strong, 0 12px 40px #0003)',
     });
     let resolve!: () => void;
     let reject!: (error: Error) => void;

@@ -34,7 +34,7 @@ it('keeps a bounded raster and clears its outer mapping when leaving spatial zoo
     const canvas = host.querySelector('canvas')!;
     expect(canvas.width).toBe(800);
     expect(canvas.height).toBe(450);
-    expect(canvas.style.transformOrigin).toBe('0 0');
+    expect(canvas.style.transformOrigin).toBe('0px 0px');
     expect(canvas.style.transform).toBe('matrix(2.3, 0, 0, 2.3, -520, -270)');
     await act(async () => root.render(<ReviewClickOverlay {...props} />));
     expect(host.querySelector('canvas')).toBe(canvas);

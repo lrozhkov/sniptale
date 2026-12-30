@@ -35,7 +35,7 @@ export function CompactSelectTrigger<T extends string>({
       type="button"
       aria-controls={menuId}
       aria-expanded={open}
-      aria-haspopup="listbox"
+      aria-haspopup={triggerProps['aria-haspopup'] ?? 'listbox'}
       disabled={disabled}
       className={cx(
         'flex w-full min-w-0 max-w-full items-center justify-between overflow-hidden',

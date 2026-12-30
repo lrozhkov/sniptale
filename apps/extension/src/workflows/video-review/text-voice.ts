@@ -6,6 +6,8 @@ import { readPreparedReviewSpeechAudio } from './speech-publication';
 import {
   AUDIO_STAGING_TTL_MS,
   type AudioStagedHandle,
+  type AudioDraftJobScope,
+  type AudioJobStart,
   type AudioTextJobScope,
 } from '../../contracts/ai/audio';
 import { discardAudioStaging } from '../../composition/persistence/assets/audio-staging';
@@ -31,7 +33,7 @@ type Session = ReturnType<typeof createVideoReviewSession>;
 
 /** Disposable generated take; only its accepted ordinary clip acquires durable byte ownership. */
 export interface ReviewTextVoicePreview extends ReviewTextTakePreview {
-  scope: AudioTextJobScope;
+  scope: AudioTextJobScope | AudioDraftJobScope;
   staged: AudioStagedHandle;
 }
 
@@ -95,7 +97,9 @@ export async function generateReviewTextVoice(
   )
     throw new Error('stale');
   const { modelId, ...parameters } = profile;
-  const result = await runReviewSpeechJob(
+  return prepareReviewSpeechTake(
+    session,
+    signal,
     {
       type: 'start',
       approvedProviderId: approved.approvedProviderId,
@@ -109,23 +113,11 @@ export async function generateReviewTextVoice(
       text: fragment.text,
       profile: parameters,
     },
-    { signal }
-  );
-  if (result.type !== 'audio') throw new Error('invalid-response');
-  try {
-    const { blob, duration } = await readPreparedReviewSpeechAudio(result.staged, scope, signal);
-    const restriction = reviewAudioRestriction({ mimeType: blob.type, size: blob.size, duration });
-    if (restriction) throw new Error(restriction === 'duration' ? 'duration' : 'invalid-response');
-    const preview: ReviewTextVoicePreview = {
-      clipId: `audio-${crypto.randomUUID()}`,
-      scope,
+    {
       geometry,
       resultStart,
-      duration,
-      blob,
-      url: '',
-      staged: result.staged,
       expiresAt,
+      resultDuration,
       textSnapshot: {
         kind: 'ai',
         textId: fragmentId,
@@ -137,9 +129,41 @@ export async function generateReviewTextVoice(
         timeDomain: fragment.timeDomain,
         profile,
       },
+    }
+  );
+}
+
+/** Both AI entry points decode and validate the same disposable audio before offering playback. */
+export async function prepareReviewSpeechTake(
+  session: Session,
+  signal: AbortSignal,
+  start: AudioJobStart & { operation: 'speech'; scope: ReviewTextVoicePreview['scope'] },
+  basis: Pick<
+    ReviewTextVoicePreview,
+    'geometry' | 'resultStart' | 'expiresAt' | 'draft' | 'textSnapshot'
+  > & { resultDuration?: number }
+): Promise<ReviewTextVoicePreview> {
+  const { scope } = start;
+  const { resultDuration, ...take } = basis;
+  const result = await runReviewSpeechJob(start, { signal });
+  if (result.type !== 'audio') throw new Error('invalid-response');
+  try {
+    const { blob, duration } = await readPreparedReviewSpeechAudio(result.staged, scope, signal);
+    const restriction = reviewAudioRestriction({ mimeType: blob.type, size: blob.size, duration });
+    if (restriction) throw new Error(restriction === 'duration' ? 'duration' : 'invalid-response');
+    const preview: ReviewTextVoicePreview = {
+      clipId: `audio-${crypto.randomUUID()}`,
+      ...take,
+      scope,
+      duration,
+      blob,
+      url: '',
+      staged: result.staged,
+      textSnapshot: take.draft ? { ...take.textSnapshot, end: duration } : take.textSnapshot,
     };
     assertTextVoiceBasis(session, preview);
-    if (resultStart + duration > resultDuration) throw new Error('duration');
+    if (resultDuration !== undefined && take.resultStart + duration > resultDuration)
+      throw new Error('duration');
     preview.url = URL.createObjectURL(blob);
     return preview;
   } catch (error) {

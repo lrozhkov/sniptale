@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { verifyPackagedBuild } from '../release/package/verify-packaged-build.mjs';
+import { productVersion } from '../release/package/build-identity.mjs';
 
 import { isExecutedAsScript } from '../qa/runtime/process/shared-cli.mjs';
 import { verifyDependencySourceArchive } from '../release/package/dependency-source-archive.mjs';
@@ -27,9 +30,32 @@ function parseChecksums(file) {
   return entries;
 }
 
+export function releaseBuild(commit, { id, number, attempt }) {
+  const version = productVersion(JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
+  const manifest = JSON.parse(fs.readFileSync('apps/extension/manifest.json', 'utf8'));
+  if (
+    !/^[a-f0-9]{40}$/u.test(commit) ||
+    ![id, number, attempt].every(
+      (field) => typeof field === 'string' && /^[1-9][0-9]*$/u.test(field)
+    ) ||
+    manifest.version !== version ||
+    !manifest.version_name
+  )
+    throw new Error('Invalid release source or producing run.');
+  return {
+    version,
+    versionName: manifest.version_name,
+    channel: 'stable',
+    sha: commit,
+    dirty: false,
+    run: { id, number, attempt },
+  };
+}
+
 export async function verifyPreparedReleaseAssets({
   releaseRoot,
   commit,
+  run,
   verifyProof = verifyReleaseProof,
   verifySourceArchive = verifyDependencySourceArchive,
 }) {
@@ -60,12 +86,32 @@ export async function verifyPreparedReleaseAssets({
       throw new Error(`Prepared release asset digest mismatch: ${name}`);
     }
   }
+  const build = releaseBuild(commit, run);
+  const prefix = 'sniptale_' + build.version + '_';
+  if (
+    !zipName.startsWith(prefix) ||
+    !/^\d{4}-\d{2}-\d{2}\.zip$/u.test(zipName.slice(prefix.length)) ||
+    verified.zipFile !== 'build/' + zipName
+  ) {
+    throw new Error('Release ZIP name differs from the product version.');
+  }
+  for (const [file, name] of [
+    [verified.zipFile, zipName],
+    ['.tmp/licenses/sbom.cdx.json', 'sbom.cdx.json'],
+  ]) {
+    const matches = verified.manifest.files.filter((entry) => entry.file === file);
+    if (matches.length !== 1 || matches[0].sha256 !== checksums.get(name)) {
+      throw new Error('Prepared asset differs from the source proof: ' + name);
+    }
+  }
+  await verifyPackagedBuild(fs.readFileSync(path.join(assetRoot, zipName)), build);
   const proofSha256 = sha256(path.join(releaseRoot, 'proof-manifest.json'));
   const provenance = JSON.parse(fs.readFileSync(path.join(assetRoot, 'provenance.json'), 'utf8'));
   if (
     provenance.schemaVersion !== 3 ||
     provenance.artifactKind !== 'sniptale-release-provenance' ||
     provenance.commit !== commit ||
+    !isDeepStrictEqual(provenance.build, build) ||
     provenance.releaseProofSha256 !== proofSha256 ||
     provenance.dependencySource?.file !== dependencySource.file ||
     provenance.dependencySource?.sha256 !== dependencySource.sha256 ||
@@ -79,11 +125,13 @@ export async function verifyPreparedReleaseAssets({
 }
 
 if (isExecutedAsScript(import.meta.url)) {
-  const [releaseRoot, commit] = process.argv.slice(2);
+  const [releaseRoot, commit, id, number, attempt] = process.argv.slice(2);
   if (!releaseRoot || !/^[a-f0-9]{40}$/u.test(commit ?? '')) {
-    throw new Error('Usage: verify-release-assets.mjs <release-proof-root> <commit>');
+    throw new Error(
+      'Usage: verify-release-assets.mjs <release-proof-root> <commit> <run-id> <run-number> <attempt>'
+    );
   }
   process.stdout.write(
-    `${JSON.stringify(await verifyPreparedReleaseAssets({ releaseRoot, commit }))}\n`
+    `${JSON.stringify(await verifyPreparedReleaseAssets({ releaseRoot, commit, run: { id, number, attempt } }))}\n`
   );
 }

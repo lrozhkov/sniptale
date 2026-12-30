@@ -1,4 +1,5 @@
 import type { EditorMagnetManager } from '../../magnet';
+import type { DrawingToolDefaults } from '../../../../features/drawing/public';
 import type { FrameSceneMutationOptions } from '../../public-actions/scene/resize/types';
 import type { FabricObject, Point, Rect } from 'fabric';
 
@@ -69,7 +70,7 @@ export interface EditorControllerInstanceLifecycleActions {
 
 export interface EditorControllerInstanceSelectionActions {
   clearSelection(): void;
-  applyActiveSettingsToSelection(): void;
+  applyActiveSettingsToSelection(textPatch?: Partial<DrawingToolDefaults['text']>): void;
   applyTextSelectionStyle(command: EditorTextInlineStyleCommand): boolean;
   deleteSelection(): void;
   duplicateSelection(): Promise<void>;

@@ -1,6 +1,11 @@
 import { buildReviewKeptRuns, reviewAnchoredCueWindows, reviewCueWindow } from './cue-window';
 import { reviewMarkerVisualAnchor } from './interaction-timeline';
-import { projectReviewVisualAnchor } from './visual-anchor';
+import {
+  projectReviewVisualAnchor,
+  resultAtVisualPhase,
+  visualPhaseAt,
+  type ProjectedVisualClock,
+} from './visual-anchor';
 import type { ReviewTelemetryMarker } from './telemetry';
 import type { ReviewTimeSegment } from './timeline';
 import type { ReviewClickAnimation, ReviewClickStyle } from './advanced/click-animation';
@@ -20,6 +25,7 @@ export interface ReviewClickCue {
   start: number;
   end: number;
   gesture?: {
+    clock?: ProjectedVisualClock;
     path: { time: number; x: number; y: number; captureSegment?: number }[];
     gaps?: { start: number; end: number }[];
   };
@@ -142,7 +148,8 @@ export function scheduleReviewClicks(
         from: number,
         to: number,
         mapTime: (time: number) => number,
-        monotonicGaps = false
+        monotonicGaps = false,
+        clock?: ProjectedVisualClock
       ): ReviewClickCue[] => {
         const first = points[0];
         if (!first) return [];
@@ -156,6 +163,7 @@ export function scheduleReviewClicks(
             end: mapTime(to),
             gesture: {
               path: points,
+              ...(clock?.motion && { clock }),
               ...(gesture.gaps
                 ? { gaps: selectOverlappingGaps(gesture.gaps, monotonicGaps, from, to, mapTime) }
                 : {}),
@@ -171,15 +179,15 @@ export function scheduleReviewClicks(
         const monotonicGaps = gesture.gaps ? isMonotonicGaps(gesture.gaps) : false;
         return slices.flatMap<ReviewClickCue>((slice, index) => {
           const sliceAuthoredStart = marker.start + slice.offset;
-          const sliceAuthoredEnd = sliceAuthoredStart + (slice.end - slice.start) * slice.rate;
+          const sliceAuthoredEnd = marker.start + visualPhaseAt(slice, slice.end);
           const from = Math.max(gesture.downTime, sliceAuthoredStart);
           const to = Math.min(end, sliceAuthoredEnd);
           if (to <= from) return [];
-          const mapping = (time: number) => slice.start + (time - sliceAuthoredStart) / slice.rate;
+          const mapping = (time: number) => resultAtVisualPhase(slice, time - marker.start);
           const prevSlice = slices[index - 1];
           const nextSlice = slices[index + 1];
           const prevAuthoredEnd = prevSlice
-            ? marker.start + prevSlice.offset + (prevSlice.end - prevSlice.start) * prevSlice.rate
+            ? marker.start + visualPhaseAt(prevSlice, prevSlice.end)
             : undefined;
           const nextAuthoredStart = nextSlice ? marker.start + nextSlice.offset : undefined;
           const wantsBefore = Boolean(
@@ -232,7 +240,7 @@ export function scheduleReviewClicks(
           const points = [...(before ? [before] : []), ...inRange, ...(after ? [after] : [])].map(
             (point) => ({ ...point, time: mapping(point.time) })
           );
-          return projectedGestureCue(points, from, to, mapping, monotonicGaps);
+          return projectedGestureCue(points, from, to, mapping, monotonicGaps, slice);
         });
       }
       if (marker.timeDomain === 'result') {
@@ -248,7 +256,24 @@ export function scheduleReviewClicks(
         const from = Math.max(gesture.downTime, part.sourceStart),
           to = Math.min(end, part.sourceEnd);
         if (to <= from) return [];
-        const mapping = (time: number) => part.resultStart + (time - part.sourceStart) / part.rate;
+        const clock: ProjectedVisualClock = {
+          start: part.resultStart,
+          end: part.resultEnd,
+          offset: part.sourceStart,
+          rate: part.rate,
+          ...(part.ramp && {
+            motion: {
+              segment: part,
+              span: {
+                start: part.sourceStart,
+                end: part.sourceEnd,
+                offset: part.sourceStart,
+                rate: 1,
+              },
+            },
+          }),
+        };
+        const mapping = (time: number) => resultAtVisualPhase(clock, time);
         const previous = segments[index - 1],
           next = segments[index + 1];
         const before =
@@ -264,7 +289,7 @@ export function scheduleReviewClicks(
           ...path.filter((point) => point.time >= part.sourceStart && point.time <= part.sourceEnd),
           ...(after ? [after] : []),
         ].map((point) => ({ ...point, time: mapping(point.time) }));
-        return projectedGestureCue(points, from, to, mapping);
+        return projectedGestureCue(points, from, to, mapping, false, clock);
       });
     }
     if (!marker.focusPoint) return [];
@@ -328,12 +353,16 @@ export function evaluateReviewClicks(
       const left = points[next < 0 ? points.length - 1 : Math.max(0, next - 1)]!;
       const right = next < 0 ? left : points[next]!;
       if (time < left.time) return [];
+      const clock = cue.gesture.clock;
+      const phase = (at: number) => (clock ? visualPhaseAt(clock, at) : at);
+      const from = phase(left.time),
+        to = phase(right.time);
       const p =
         (left.captureSegment === undefined ||
           right.captureSegment === undefined ||
           left.captureSegment === right.captureSegment) &&
-        right.time > left.time
-          ? Math.min(1, Math.max(0, (time - left.time) / (right.time - left.time)))
+        to > from
+          ? Math.min(1, Math.max(0, (phase(time) - from) / (to - from)))
           : 0;
       const point = { x: left.x + (right.x - left.x) * p, y: left.y + (right.y - left.y) * p };
       return [

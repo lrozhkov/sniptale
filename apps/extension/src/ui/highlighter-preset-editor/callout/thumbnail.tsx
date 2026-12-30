@@ -24,7 +24,7 @@ import {
 } from '../../../features/highlighter/callout-color-bindings';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 
-const TARGET_COLOR = 'var(--sniptale-color-text-tertiary, #94a3b8)';
+const TARGET_COLOR = 'var(--sniptale-color-text-secondary)';
 
 function getPlacementPreviewPoint(placement: CalloutPreset['placement']) {
   const x = placement.anchor.endsWith('left') ? 3 : placement.anchor.endsWith('right') ? 30 : 16.5;

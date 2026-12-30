@@ -1,4 +1,4 @@
-import { executeEditing, waitForProject } from './commands.mjs';
+import { editorInputPath, executeEditing, openedProject, waitForProject } from './commands.mjs';
 
 const host = globalThis;
 const { document, location, history, localStorage, sessionStorage, navigator } = host;
@@ -17,7 +17,9 @@ function notice(text) {
   const box = document.createElement('div');
   box.style.cssText =
     'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
-    'padding:14px 22px;background:#172238;color:white;border-radius:12px;font:15px/1.5 system-ui';
+    'padding:14px 22px;border-radius:12px;font:15px/1.5 system-ui;' +
+    'background:var(--sniptale-color-surface-panel,#172238);color:var(--sniptale-color-text-primary,white);' +
+    'box-shadow:var(--sniptale-shadow-floating,none)';
   box.textContent = text;
   document.body.append(box);
 }
@@ -57,15 +59,16 @@ async function invoke(type, payload) {
     return { active };
   }
   const result = await editing(payload);
-  if (payload.type === 'project.open') {
+  const target = openedProject(payload, result);
+  if (target) {
     await untilMounted('sniptaleGalleryCommand');
-    await waitForProject(editing, payload.projectId);
+    await waitForProject(editing, target);
   }
   return result;
 }
 
 async function loadFile({ key, name, mime }) {
-  const response = await host.fetch('/input/' + key, {
+  const response = await host.fetch(editorInputPath(key), {
     headers: { 'x-sniptale-session': host.sniptaleResourceToken },
     signal: lifetime.signal,
     credentials: 'omit',

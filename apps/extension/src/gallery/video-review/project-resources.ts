@@ -1,6 +1,12 @@
 import { readGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import { readBackgroundCatalog } from '../../composition/background-resources/catalog';
 import { z } from 'zod';
+import {
+  listPickerMedia,
+  preparePickerMedia,
+  pickerRemoteId,
+  type PickerMedia,
+} from '../../composition/library-preview/catalog';
 import { presentationLibraryEntry } from '../../composition/video-review/presentation-selection';
 import {
   sequenceLibraryEntry,
@@ -30,6 +36,7 @@ const query = z.discriminatedUnion('kind', [
     sequence: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal('audio-library') }),
+  z.strictObject({ kind: z.literal('prepare-library-item'), id: z.string().min(1).max(2048) }),
   z.strictObject({ kind: z.literal('audio-preview'), id }),
   z.strictObject({ kind: z.literal('audio-assets') }),
   z.strictObject({ kind: z.literal('waveform') }),
@@ -86,6 +93,33 @@ export async function readCatalogResource(input: unknown) {
   }
 }
 
+/** List local montage candidates without source URLs, storage references or remote preparation. */
+export async function localMontageMaterials() {
+  const items = await listPickerMedia();
+  return items
+    .filter(
+      (item) =>
+        !item.remote &&
+        !item.prepareNative &&
+        (sequenceLibraryEntry(item) ||
+          sequenceMicrophoneEntry(item) ||
+          (item.kind === 'audio' &&
+            item.mimeType.startsWith('audio/') &&
+            item.lifecycle?.trashedAt === undefined &&
+            item.savedIndependently !== false))
+    )
+    .map((item) => ({
+      mediaId: item.id,
+      name: item.filename,
+      mimeType: item.mimeType,
+      kind: item.kind,
+      ...(item.duration !== null && Number.isFinite(item.duration) && item.duration > 0
+        ? { duration: item.duration }
+        : {}),
+      ...(sequenceMicrophoneEntry(item) ? { microphone: true as const } : {}),
+    }));
+}
+
 export function projectResources(
   session: Session,
   resolve = resolveReviewAssetBytes,
@@ -98,6 +132,46 @@ export function projectResources(
   const sequence =
     sequenceMedia && projectSequenceResources(session, sequenceMedia, controller.signal);
   const previews = new Map<string, File>();
+  // Keep the receipt on the host. Even a materialized card may have unloaded native bytes.
+  const offered = new Map<string, PickerMedia>();
+  function pickerRow(item: PickerMedia) {
+    const {
+      kind,
+      filename,
+      mimeType,
+      size,
+      width,
+      height,
+      duration,
+      createdAt,
+      updatedAt,
+      tags,
+      lifecycle,
+      remote,
+    } = item;
+    const host = getLibraryFacetValue(item, 'source', 0);
+    const id = remote ? pickerRemoteId(remote) : item.id;
+    const prepare = remote || item.prepareNative;
+    if (prepare && !offered.has(id)) offered.set(id, item);
+    return {
+      id,
+      kind,
+      filename,
+      mimeType,
+      size,
+      width,
+      height,
+      duration,
+      createdAt,
+      updatedAt,
+      tags,
+      sourceUrl: host ? 'https://' + host : null,
+      ...(prepare && {
+        folderItem: { kind: 'media' as const, id: remote?.selection.rootId ?? item.id },
+      }),
+      ...(lifecycle ? { lifecycle: { storageClass: lifecycle.storageClass } } : {}),
+    };
+  }
   const references = new WeakMap<object, ReadonlySet<string>>();
   function owns(reference: string) {
     if (reference.startsWith('sequence:')) return !!sequence?.file(reference);
@@ -127,6 +201,7 @@ export function projectResources(
     originals: () => sequence?.active() ?? [],
     dispose() {
       previews.clear();
+      offered.clear();
       controller.abort();
     },
     async read(input: unknown) {
@@ -141,7 +216,17 @@ export function projectResources(
         }
         case 'sequence-original':
           return sequence ? await sequence.read(request.id) : null;
+        case 'prepare-library-item': {
+          const item = offered.get(request.id);
+          if (!item) throw Error('stale');
+          const id = await preparePickerMedia(item, controller.signal);
+          controller.signal.throwIfAborted();
+          if (offered.get(request.id) !== item || id !== (item.remote?.selection.rootId ?? item.id))
+            throw Error('stale');
+          return { value: { id } };
+        }
         case 'presentation-thumbnail': {
+          if (offered.has(request.id)) return { value: null };
           const { getMediaLibraryEntry } =
             await import('../../composition/persistence/media-library');
           const entry = await getMediaLibraryEntry(request.id);
@@ -169,11 +254,30 @@ export function projectResources(
         }
         case 'presentation-library':
         case 'audio-library': {
-          const { listMediaLibrary } = await import('../../composition/persistence/media-library');
           const { listGallerySavedViews } =
             await import('../../composition/persistence/gallery-saved-views');
-          const [items, views] = await Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+          const [catalog, views] = await Promise.all([listPickerMedia(), listGallerySavedViews()]);
           controller.signal.throwIfAborted();
+          const items = catalog.filter(
+            (item) =>
+              !item.remote?.conflict && (!item.remote?.unavailable || item.remote.materialized)
+          );
+          const live = new Map(
+            items.map(
+              (item) => [item.remote ? pickerRemoteId(item.remote) : item.id, item] as const
+            )
+          );
+          for (const [id, issued] of offered) {
+            const current = live.get(id);
+            if (
+              !current ||
+              !(current.prepareNative || current.remote) ||
+              current.updatedAt !== issued.updatedAt ||
+              current.originalSaveId !== issued.originalSaveId ||
+              current.remote?.selection.rootId !== issued.remote?.selection.rootId
+            )
+              offered.delete(id);
+          }
           if (request.kind === 'presentation-library') {
             const cards = items
               .filter((item) =>
@@ -181,41 +285,10 @@ export function projectResources(
                   ? sequenceLibraryEntry(item) || sequenceMicrophoneEntry(item)
                   : presentationLibraryEntry(item)
               )
-              .map((item) => {
-                const {
-                  id,
-                  kind,
-                  filename,
-                  mimeType,
-                  size,
-                  width,
-                  height,
-                  duration,
-                  createdAt,
-                  updatedAt,
-                  tags,
-                  lifecycle,
-                } = item;
-                const host = getLibraryFacetValue(item, 'source', 0);
-                return {
-                  id,
-                  kind,
-                  filename,
-                  mimeType,
-                  size,
-                  width,
-                  height,
-                  duration,
-                  createdAt,
-                  updatedAt,
-                  tags,
-                  sourceUrl: host ? 'https://' + host : null,
-                  ...(request.sequence && sequenceMicrophoneEntry(item)
-                    ? { microphone: true }
-                    : {}),
-                  ...(lifecycle ? { lifecycle: { storageClass: lifecycle.storageClass } } : {}),
-                };
-              });
+              .map((item) => ({
+                ...pickerRow(item),
+                ...(request.sequence && sequenceMicrophoneEntry(item) ? { microphone: true } : {}),
+              }));
             return {
               value: [
                 cards,
@@ -227,9 +300,9 @@ export function projectResources(
           }
           return {
             value: [
-              items.filter(
-                (item) => item.kind === 'audio' && item.lifecycle?.trashedAt === undefined
-              ),
+              items
+                .filter((item) => item.kind === 'audio' && item.lifecycle?.trashedAt === undefined)
+                .map(pickerRow),
               views.filter((view) => ['audio', 'all'].includes(view.folderFilter)),
             ],
           };

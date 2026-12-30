@@ -276,10 +276,10 @@ it('renders the actual projected sharp/soft contours and places width handles on
   );
   expect(widthButtons).toHaveLength(visibleWidthHandles.length);
   widthButtons.forEach((node, index) => {
-    expect(parseFloat(node.style.left)).toBeCloseTo(
-      (visibleWidthHandles[index]!.point.x / 900) * 100,
-      8
-    );
+    const reference = document.createElement('div').style;
+    reference.left = `${(visibleWidthHandles[index]!.point.x / 900) * 100}%`;
+    expect(reference.left).toMatch(/%$/);
+    expect(node.style.left).toBe(reference.left);
     expect(node.disabled).toBe(false);
   });
 });

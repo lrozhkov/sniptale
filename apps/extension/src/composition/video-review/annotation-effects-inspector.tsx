@@ -1,3 +1,5 @@
+import { graphicGroupFor } from '../../features/video/review/annotation-effects/graphic-groups';
+import { LayerStyleFields } from './layer-style';
 import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import {
   EffectControlChoices,
@@ -38,6 +40,7 @@ import {
   TextareaField,
   ToggleField,
 } from '../../ui/compact-inspector-controls';
+import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import {
   REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
@@ -54,12 +57,15 @@ import { trackEffectTemplate } from './graphic-kind';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
   ReviewButton,
+  ReviewGraphicVisibilityAction,
   reviewDeleteButtonClassName,
   reviewSelectFieldClassName,
   reviewTextButtonClassName,
   ReviewDetails,
 } from './controls';
 import {
+  ReviewInspectorColumn,
+  ReviewInspectorColumns,
   ReviewInspectorSections,
   reviewInspectorActions,
   useAllInspectorSections,
@@ -108,6 +114,7 @@ function isOutlineDimension(templateId: string, controlId: string): boolean {
 
 type Props = {
   trackField?: ReactNode;
+  alignment?: ReactNode;
   editor: Editor;
   id: string;
   source: string | undefined;
@@ -157,6 +164,7 @@ export function ReviewAnnotationInspector(props: Props) {
                     {translate('gallery.videoReview.annotationSourceMissing')}
                   </div>
                   {props.trackField}
+                  {props.alignment}
                 </>
               ),
             },
@@ -246,6 +254,7 @@ function AnnotationParameters(
       stepperPlacement="sides"
     />
   );
+  const grouped = !!graphicGroupFor(editor.lane, instance.id);
   const opposite = instance.attachment === 'content' ? 'viewport' : 'content';
   const converted = geometry
     ? convertReviewAnnotationAttachment(instance, opposite, geometry)
@@ -286,11 +295,7 @@ function AnnotationParameters(
     commit,
   });
   const preset = document.controlPresets?.length ? (
-    <ReviewDetails
-      preferenceId={`effect-preset:${document.id}`}
-      label={translate('gallery.videoReview.annotationPresets')}
-      initiallyOpen
-    >
+    <InspectorParameterRow label={translate('gallery.videoReview.annotationPresets')}>
       <AnnotationPreset
         document={document}
         instance={instance}
@@ -300,34 +305,41 @@ function AnnotationParameters(
         history={props.history}
         snapshot={props.snapshot}
       />
-    </ReviewDetails>
+    </InspectorParameterRow>
   ) : null;
-  const enabled = (
-    <ReviewDetails
-      preferenceId={`effect-visibility:${document.id}`}
-      label={translate('gallery.videoReview.shapeVisible')}
-      initiallyOpen
-    >
-      <ToggleField
-        presentation="segments"
-        value={instance.enabled}
+  const layerFields = (
+    <ReviewInspectorColumn>
+      {!instance.enabled && (
+        <ToggleField
+          presentation="segments"
+          value={instance.enabled}
+          disabled={disabled}
+          label={translate('gallery.videoReview.annotationEnabled')}
+          onChange={(enabled) => editor.change(instance.id, { enabled })}
+        />
+      )}
+      <LayerStyleFields
+        editor={editor}
+        target={instance}
+        lane={editor.previewLane}
         disabled={disabled}
-        label={translate('gallery.videoReview.annotationEnabled')}
-        onChange={(enabled) => editor.change(instance.id, { enabled })}
+        onChange={(layerStyle) => editor.change(instance.id, { layerStyle })}
       />
-    </ReviewDetails>
+    </ReviewInspectorColumn>
   );
   const appearanceIndex = sdkSections.findIndex((section) => section.id === 'sdk:appearance');
   const existingAppearance = appearanceIndex >= 0 ? sdkSections[appearanceIndex]!.content : null;
   const appearanceContent =
     preset || existingAppearance ? (
       <div className="sniptale-inspector-columns">
-        {preset}
-        {existingAppearance}
-        {enabled}
+        <ReviewInspectorColumn>
+          {preset}
+          {existingAppearance}
+        </ReviewInspectorColumn>
+        {layerFields}
       </div>
     ) : (
-      enabled
+      layerFields
     );
   if (appearanceIndex >= 0) {
     sdkSections[appearanceIndex] = {
@@ -419,57 +431,64 @@ function AnnotationParameters(
       label: translate('gallery.videoReview.annotationPlacement'),
       icon: Move,
       content: (
-        <div className="sniptale-inspector-columns">
-          <ReviewDetails
-            preferenceId="annotation.effect.attachment"
-            label={translate('gallery.videoReview.clipLinks')}
-            initiallyOpen
-          >
-            {props.trackField}
-            <InspectorTimingBindingField
-              kind="effect"
-              itemId={instance.id}
-              disabled={disabled || instance.graphicTrack === null}
-              value={instance.graphicTrack === null ? 'timeline' : instance.binding}
-              onChange={(binding) => editor.change(instance.id, { binding })}
-            />
-            <SelectField
-              className={reviewSelectFieldClassName}
-              label={translate('gallery.videoReview.annotationAttachment')}
-              value={instance.attachment}
-              disabled={disabled || instance.graphicTrack === null}
-              options={[
-                {
-                  value: 'content',
-                  label: translate('gallery.videoReview.annotationContentAttachment'),
-                  disabled: instance.attachment !== 'content' && !converted,
-                },
-                {
-                  value: 'viewport',
-                  label: translate('gallery.videoReview.annotationViewportAttachment'),
-                  disabled: instance.attachment !== 'viewport' && !converted,
-                },
-              ]}
-              onChange={(attachment) => {
-                if (!geometry) return;
-                editor.change(instance.id, (current) => {
-                  const next = convertReviewAnnotationAttachment(current, attachment, geometry);
-                  return next
-                    ? {
-                        attachment,
-                        transform: next.transform,
-                        ...(next.anchors ? { anchors: next.anchors } : {}),
-                      }
-                    : null;
-                });
-              }}
-            />
-            {instance.graphicTrack !== null && !converted && (
-              <div className="review-inspector-notice" role="status">
-                {translate('gallery.videoReview.annotationAttachmentUnavailable')}
-              </div>
-            )}
-          </ReviewDetails>
+        <ReviewInspectorColumns>
+          <ReviewInspectorColumn>
+            <ReviewDetails
+              preferenceId="annotation.effect.attachment"
+              label={translate('gallery.videoReview.clipLinks')}
+              initiallyOpen
+            >
+              {props.trackField}
+              <InspectorTimingBindingField
+                kind="effect"
+                itemId={instance.id}
+                disabled={disabled || instance.graphicTrack === null}
+                value={instance.graphicTrack === null ? 'timeline' : instance.binding}
+                onChange={(binding) => editor.change(instance.id, { binding })}
+              />
+              <SelectField
+                className={reviewSelectFieldClassName}
+                label={translate('gallery.videoReview.annotationAttachment')}
+                value={instance.attachment}
+                disabled={disabled || grouped || instance.graphicTrack === null}
+                options={[
+                  {
+                    value: 'content',
+                    label: translate('gallery.videoReview.annotationContentAttachment'),
+                    disabled: instance.attachment !== 'content' && !converted,
+                  },
+                  {
+                    value: 'viewport',
+                    label: translate('gallery.videoReview.annotationViewportAttachment'),
+                    disabled: instance.attachment !== 'viewport' && !converted,
+                  },
+                ]}
+                onChange={(attachment) => {
+                  if (!geometry) return;
+                  editor.change(instance.id, (current) => {
+                    const next = convertReviewAnnotationAttachment(current, attachment, geometry);
+                    return next
+                      ? {
+                          attachment,
+                          transform: next.transform,
+                          ...(next.anchors ? { anchors: next.anchors } : {}),
+                        }
+                      : null;
+                  });
+                }}
+              />
+              {(grouped || (instance.graphicTrack !== null && !converted)) && (
+                <div className="review-inspector-notice" role="status">
+                  {translate(
+                    grouped
+                      ? 'gallery.videoReview.graphicGroupAttachment'
+                      : 'gallery.videoReview.annotationAttachmentUnavailable'
+                  )}
+                </div>
+              )}
+            </ReviewDetails>
+            {props.alignment}
+          </ReviewInspectorColumn>
           <ReviewDetails
             preferenceId="annotation.effect.geometry"
             label={translate('gallery.videoReview.annotationGeometry')}
@@ -521,7 +540,7 @@ function AnnotationParameters(
               'deg'
             )}
           </ReviewDetails>
-        </div>
+        </ReviewInspectorColumns>
       ),
     },
     ...sdkSections.filter((section) => section.id !== 'sdk:content'),
@@ -549,6 +568,11 @@ function AnnotationParameters(
             <span>{translate('gallery.videoReview.annotationReset')}</span>
           </ReviewButton>
         ) : null}
+        <ReviewGraphicVisibilityAction
+          visible={instance.enabled}
+          disabled={disabled}
+          onChange={(enabled) => editor.change(instance.id, { enabled })}
+        />
         <ReviewButton
           selectionAction="duplicate"
           label={translate('gallery.videoReview.annotationDuplicate')}
@@ -574,23 +598,6 @@ function AnnotationParameters(
   ];
   return (
     <div data-ui="gallery.videoReview.annotationInspector">
-      {editor.failure && (
-        <div className="review-inspector-notice" role="alert">
-          {translate(
-            editor.failure === 'unsupported'
-              ? 'gallery.videoReview.annotationEffectsUnsupported'
-              : 'gallery.videoReview.annotationEditFailed'
-          )}
-          {editor.failure !== 'unsupported' ? (
-            <ReviewButton
-              label={translate('gallery.videoReview.retry')}
-              className={reviewTextButtonClassName}
-              disabled={editor.pending}
-              onClick={editor.retry}
-            />
-          ) : null}
-        </div>
-      )}
       <ReviewInspectorSections sections={sections} />
     </div>
   );
@@ -797,29 +804,31 @@ function AnnotationControl(props: AnnotationControlProps) {
     resolveEffectControlGroup(control.group, props.document.controlGroups) === 'animation'
   ) {
     return (
-      <ReviewPresetField
-        label={label}
-        value={JSON.stringify(props.value)}
-        disabled={disabled}
-        options={control.options.map((option) => ({
-          value: JSON.stringify(option.value),
-          label: resolveEffectLocaleText(option.label, props.locale),
-          controlValue: option.value,
-        }))}
-        renderPreview={({ controlValue }, playing) => (
-          <ReviewAnnotationPresetPreview
-            template={props.document.id}
-            sourceDigest={props.sourceDigest}
-            control={control.id}
-            value={controlValue}
-            playing={playing}
-          />
-        )}
-        onChange={({ controlValue }) => {
-          preview(controlValue);
-          props.commit();
-        }}
-      />
+      <InspectorParameterRow label={label}>
+        <ReviewPresetField
+          label={label}
+          value={JSON.stringify(props.value)}
+          disabled={disabled}
+          options={control.options.map((option) => ({
+            value: JSON.stringify(option.value),
+            label: resolveEffectLocaleText(option.label, props.locale),
+            controlValue: option.value,
+          }))}
+          renderPreview={({ controlValue }, playing) => (
+            <ReviewAnnotationPresetPreview
+              template={props.document.id}
+              sourceDigest={props.sourceDigest}
+              control={control.id}
+              value={controlValue}
+              playing={playing}
+            />
+          )}
+          onChange={({ controlValue }) => {
+            preview(controlValue);
+            props.commit();
+          }}
+        />
+      </InspectorParameterRow>
     );
   }
   if (control.options?.length)

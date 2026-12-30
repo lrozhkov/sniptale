@@ -1,8 +1,15 @@
 import type { QuickEditAdvancedContent } from '../../../features/video/review/advanced/types';
 import type { SequenceSource } from '../../../features/video/review/montage/model';
 import { sameReviewValue } from '../../../features/video/review/history-value';
-import { retainedSequenceSources, sequenceCarrier } from './sequence-sources';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
+import {
+  matchesSequenceOriginal,
+  retainedSequenceSources,
+  sequenceCarrier,
+  type SequenceOriginal,
+} from './sequence-sources';
 import { readWorkspaceStorage, type WorkspaceStorageReadTransaction } from './storage';
+import { materializeAndInspectWorkspaceStorage } from './storage-format';
 import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
@@ -10,19 +17,105 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
 } from '../infrastructure/indexed-db/core.stores';
-import type { VideoWorkspace, VideoWorkspaceDraft, VideoWorkspaceSnapshot } from './contracts';
-import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from './parser';
+import {
+  isRampStorageVersion,
+  type RampWorkspace,
+  type RampWorkspaceSnapshot,
+  type VideoWorkspace,
+  type VideoWorkspaceDraft,
+  type VideoWorkspaceSnapshot,
+} from './contracts';
+import {
+  inspectVideoWorkspace,
+  parseVideoWorkspace,
+  parseRetainedVideoWorkspaceDraft,
+} from './parser';
 import {
   assertPortableReviewAssetRefs,
   decodePortableReviewAssetRefs,
+  encodePortableReviewAssetRefs,
   remapReviewAssetReferences,
 } from './asset-refs';
 
-/** Portable review includes all history and field recovery, but no local OPFS identity. */
-export interface PortableVideoReview {
-  workspace: Omit<VideoWorkspace, 'sourceAssetId' | 'typing' | 'sourceMediaId' | 'generation'>;
+export type ArchiveSnapshot = VideoWorkspaceSnapshot | RampWorkspaceSnapshot;
+export function isRampSnapshot(snapshot: ArchiveSnapshot): snapshot is RampWorkspaceSnapshot {
+  return snapshot.workspace.formatVersion === 6 || snapshot.workspace.formatVersion === 7;
+}
+
+/** One full read for inventory and restore conflict admission, in the caller's transaction. */
+export async function readArchiveSnapshot(
+  tx: WorkspaceStorageReadTransaction,
+  id: string,
+  reader?: RampFormat
+): Promise<ArchiveSnapshot | null> {
+  const [stored, rawDraft] = await Promise.all([
+    readWorkspaceStorage(tx, id),
+    tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(id),
+  ]);
+  if (stored.head === undefined && !stored.rows.length && rawDraft === undefined) return null;
+  const snapshot = <W extends Workspace>(workspace: W | null | undefined) => {
+    if (!workspace || workspace.aggregateId !== id)
+      throw new Error('Quick project changed before backup.');
+    const draft =
+      rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
+    if (rawDraft !== undefined && draft?.aggregateId !== id)
+      throw new Error('Quick project changed before backup.');
+    return { workspace, draft };
+  };
+  if (
+    reader === readSpeedRamps &&
+    isRecord(stored.head) &&
+    isRampStorageVersion(stored.head['formatVersion'])
+  ) {
+    const { inspected } = materializeAndInspectWorkspaceStorage(stored.head, stored.rows, reader);
+    return snapshot(inspected?.workspace);
+  }
+  return snapshot(parseVideoWorkspace(stored.logical));
+}
+
+type Workspace = VideoWorkspace | RampWorkspace;
+type Reader<W extends Workspace> = (value: unknown) => W | null;
+type PortableWorkspace<W extends Workspace> = Omit<
+  W,
+  'sourceAssetId' | 'typing' | 'sourceMediaId' | 'generation'
+>;
+
+function portableFields<W extends Workspace>(workspace: W): PortableWorkspace<W> {
+  const {
+    sourceAssetId: _localId,
+    typing: _typing,
+    sourceMediaId: _mediaId,
+    generation: _generation,
+    ...portable
+  } = workspace;
+  return portable;
+}
+
+interface PortableReview<W extends Workspace> {
+  workspace: PortableWorkspace<W>;
   draft: VideoWorkspaceDraft | null;
   primaryMediaId?: string;
+}
+
+/** Portable review includes all history and field recovery, but no local OPFS identity. */
+export type PortableVideoReview = PortableReview<VideoWorkspace>;
+
+/** Only explicitly admitted linked Library projects may use this family. */
+export type PortableRampReview = PortableReview<RampWorkspace>;
+
+export function isPortableRampReview(
+  value: PortableVideoReview | PortableRampReview
+): value is PortableRampReview {
+  return value.workspace.formatVersion === 6 || value.workspace.formatVersion === 7;
+}
+
+export function parsePortableRampReview(
+  value: unknown,
+  aggregateId: string,
+  reader: RampFormat
+): PortableRampReview {
+  if (reader !== readSpeedRamps) throw new Error('Unsupported review format.');
+  return parsePortableVideoReviewShape(value, aggregateId, false, readRampWorkspace);
 }
 
 export interface RestoredSequenceSource {
@@ -33,10 +126,10 @@ export interface RestoredSequenceSource {
 }
 
 /** Project image references have a separate map. One physical file can have several media owners. */
-function mapSources(
-  workspace: PortableVideoReview['workspace'],
+function mapSources<T extends PortableWorkspace<Workspace>>(
+  workspace: T,
   map: (source: SequenceSource) => SequenceSource
-): PortableVideoReview['workspace'] {
+): T {
   const baseline = workspace.baseline;
   const sequence = baseline?.sequence;
   if (!baseline || !sequence) throw new Error('Review sequence is unavailable.');
@@ -57,10 +150,10 @@ function mapSources(
   };
 }
 
-function portableSequence(
-  workspace: PortableVideoReview['workspace']
-): Pick<PortableVideoReview, 'workspace' | 'primaryMediaId'> {
-  if (workspace.formatVersion !== 5) return { workspace };
+function portableSequence<T extends PortableWorkspace<Workspace>>(
+  workspace: T
+): { workspace: T; primaryMediaId?: string } {
+  if (workspace.formatVersion !== 5 && workspace.formatVersion !== 7) return { workspace };
   const carrier = sequenceCarrier(workspace);
   if (!carrier?.mediaId) throw new Error('Review carrier is unavailable.');
   return {
@@ -74,14 +167,15 @@ function portableSequence(
 
 /** Validates portable state and its association before archive publication. */
 export function parsePortableVideoReview(value: unknown, aggregateId: string): PortableVideoReview {
-  return parsePortableVideoReviewShape(value, aggregateId, false);
+  return parsePortableVideoReviewShape(value, aggregateId, false, parseVideoWorkspace);
 }
 
-function parsePortableVideoReviewShape(
+function parsePortableVideoReviewShape<W extends Workspace>(
   value: unknown,
   aggregateId: string,
-  allowLocalAssetIds: boolean
-): PortableVideoReview {
+  allowLocalAssetIds: boolean,
+  read: Reader<W>
+): PortableReview<W> {
   if (
     !isRecord(value) ||
     !isRecord(value['workspace']) ||
@@ -93,7 +187,7 @@ function parsePortableVideoReviewShape(
     throw new Error('Portable video review is invalid.');
   }
   if (!allowLocalAssetIds) assertPortableReviewAssetRefs(value['workspace']);
-  const workspace = parseVideoWorkspace({
+  const workspace = read({
     ...(decodePortableReviewAssetRefs(value['workspace']) as Record<string, unknown>),
     sourceAssetId: 'portable',
   });
@@ -107,7 +201,7 @@ function parsePortableVideoReviewShape(
     throw new Error('Portable video review association is invalid.');
   }
   const primaryMediaId = value['primaryMediaId'];
-  if (workspace.formatVersion === 5) {
+  if (workspace.formatVersion === 5 || workspace.formatVersion === 7) {
     if (
       typeof primaryMediaId !== 'string' ||
       primaryMediaId !== sequenceCarrier(workspace)?.mediaId ||
@@ -115,9 +209,8 @@ function parsePortableVideoReviewShape(
     )
       throw new Error('Portable sequence references are invalid.');
   } else if (primaryMediaId !== undefined) throw new Error('Unexpected review source table.');
-  const { sourceAssetId: _localId, ...portable } = workspace;
   return {
-    workspace: portable,
+    workspace: portableFields(workspace),
     draft,
     ...(typeof primaryMediaId === 'string' ? { primaryMediaId } : {}),
   };
@@ -161,47 +254,53 @@ export async function readVideoReviewForBackup(args: {
 }): Promise<PortableVideoReview | undefined> {
   const [raw, rawDraft] = await readSidecars(args.db, args.aggregateId);
   if (raw === undefined && rawDraft === undefined && !args.expectedSnapshot) return undefined;
-  const workspace = parseVideoWorkspace(raw);
+  return prepareBackup(raw, rawDraft, args, parseVideoWorkspace);
+}
+
+function prepareBackup<W extends Workspace>(
+  raw: unknown,
+  rawDraft: unknown,
+  args: {
+    aggregateId: string;
+    sourceAssetId: string;
+    expectedSnapshot?: { workspace: W; draft: VideoWorkspaceDraft | null } | undefined;
+  },
+  read: Reader<W>
+): PortableReview<W> {
+  const workspace = read(raw);
   if (
     !workspace ||
-    (workspace.formatVersion === 5
+    (workspace.formatVersion === 5 || workspace.formatVersion === 7
       ? sequenceCarrier(workspace)?.assetId
       : workspace.sourceAssetId) !== args.sourceAssetId
   ) {
     throw new Error('Video review source is missing or changed.');
   }
-  const {
-    sourceAssetId: _localId,
-    typing: _typing,
-    sourceMediaId: _sourceMediaId,
-    generation,
-    ...portable
-  } = workspace;
+  const portable = portableFields(workspace);
   const result = parsePortableVideoReviewShape(
     { ...portableSequence(portable), draft: rawDraft === undefined ? null : rawDraft },
     args.aggregateId,
-    true
+    true,
+    read
   );
   if (args.expectedSnapshot) {
-    const {
-      sourceAssetId,
-      typing: _expectedTyping,
-      sourceMediaId: _expectedMediaId,
-      generation: expectedGeneration,
-      ...expectedWorkspace
-    } = args.expectedSnapshot.workspace;
+    const expectedWorkspace = args.expectedSnapshot.workspace;
     const expected = parsePortableVideoReviewShape(
-      { ...portableSequence(expectedWorkspace), draft: args.expectedSnapshot.draft },
+      {
+        ...portableSequence(portableFields(expectedWorkspace)),
+        draft: args.expectedSnapshot.draft,
+      },
       args.aggregateId,
-      true
+      true,
+      read
     );
     if (
-      sourceAssetId !== workspace.sourceAssetId ||
+      expectedWorkspace.sourceAssetId !== workspace.sourceAssetId ||
       !sameReviewValue(
         retainedSequenceSources(workspace),
         retainedSequenceSources(expectedWorkspace)
       ) ||
-      generation !== expectedGeneration ||
+      workspace.generation !== expectedWorkspace.generation ||
       JSON.stringify(result) !== JSON.stringify(expected)
     )
       throw new Error('Video review changed before backup. Retry the backup.');
@@ -218,23 +317,28 @@ export function remapVideoReviewRecordingSource(
   return remapRecordingBindings(review, new Map([[sourceRecordingId, targetRecordingId]]));
 }
 
-function remapRecordingBindings(
-  review: PortableVideoReview,
+function remapRecordingBindings<W extends Workspace>(
+  review: PortableReview<W>,
   targets: ReadonlyMap<string, string>
-): PortableVideoReview {
+): PortableReview<W> {
+  const version = review.workspace.formatVersion;
+  const requireAliases = version === 6 || version === 7;
   const content = <T extends QuickEditAdvancedContent>(value: T): T => {
     if (!value.cursorFocusPath) return value;
     return {
       ...value,
       cursorFocusPath: {
         ...value.cursorFocusPath,
-        segments: value.cursorFocusPath.segments.map((segment) => ({
-          ...segment,
-          binding:
-            segment.binding.kind === 'recording-source' && targets.has(segment.binding.recordingId)
-              ? { ...segment.binding, recordingId: targets.get(segment.binding.recordingId)! }
-              : segment.binding,
-        })),
+        segments: value.cursorFocusPath.segments.map((segment) => {
+          const { binding } = segment;
+          if (binding.kind !== 'recording-source') return { ...segment };
+          const recordingId = targets.get(binding.recordingId);
+          if (recordingId === undefined) {
+            if (requireAliases) throw new Error('Review recording alias is missing.');
+            return { ...segment };
+          }
+          return { ...segment, binding: { ...binding, recordingId } };
+        }),
       },
     };
   };
@@ -271,29 +375,51 @@ function remapRecordingBindings(
   };
 }
 
-/** Rebinds a verified portable review to the restored video and its new local byte object. */
-export function prepareVideoReviewRestore(args: {
-  review: PortableVideoReview;
+interface RestoreTarget {
   sourceAggregateId: string;
   targetAggregateId: string;
   sourceAssetId: string;
   /** Restored project-asset id map for review audio and image references. */
   assetIdMap?: ReadonlyMap<string, string>;
   recordingIdMap?: ReadonlyMap<string, string>;
+}
+
+interface RestoreSources extends RestoreTarget {
   sequenceSources?: ReadonlyMap<string, RestoredSequenceSource>;
-}): VideoWorkspaceSnapshot {
-  let review = parsePortableVideoReviewShape(args.review, args.sourceAggregateId, true);
+}
+
+/** Rebinds a verified portable review to the restored video and its new local byte object. */
+export function prepareVideoReviewRestore(
+  args: RestoreSources & { review: PortableVideoReview }
+): VideoWorkspaceSnapshot {
+  const review = parsePortableVideoReviewShape(
+    args.review,
+    args.sourceAggregateId,
+    true,
+    parseVideoWorkspace
+  );
+  const snapshot = restoreReview(review, args, parseVideoWorkspace);
+  return remapReviewAssetReferences(snapshot, args.assetIdMap ?? new Map());
+}
+
+function restoreReview<W extends Workspace>(
+  review: PortableReview<W>,
+  args: RestoreSources,
+  read: Reader<W>
+) {
   const recordings = new Map(args.recordingIdMap);
   let sourceMediaId: string | undefined;
-  if (review.workspace.formatVersion === 5) {
+  const { baseline, history, formatVersion } = review.workspace;
+  if (formatVersion === 5 || formatVersion === 7) {
+    if (!baseline?.sequence) throw new Error('Review sequence is unavailable.');
+    const retained = retainedSequenceSources({ baseline, history, formatVersion });
     const sources = args.sequenceSources;
     const primary = review.primaryMediaId && sources?.get(review.primaryMediaId);
     if (
       !sources ||
       !primary ||
       primary.assetId !== args.sourceAssetId ||
-      new Set(retainedSequenceSources(review.workspace).map((source) => source.mediaId)).size !==
-        sources.size ||
+      new Set(retained.map((source) => source.mediaId)).size !== sources.size ||
       new Set([...sources.values()].map((item) => item.mediaId)).size !== sources.size
     )
       throw new Error('Restored sequence source inventory is invalid.');
@@ -320,6 +446,8 @@ export function prepareVideoReviewRestore(args: {
         const recording = source.recording;
         const item = { ...source, mediaId: target.mediaId, assetId: target.assetId };
         if (!recording) return item;
+        if (formatVersion === 7 && source.mediaId !== 'recording:' + recording.id)
+          throw new Error('Portable recording identity is inconsistent.');
         if (!target.recordingId || !target.groupId)
           throw new Error('Restored recording group is unresolved.');
         if (groups.has(recording.groupId) && groups.get(recording.groupId) !== target.groupId)
@@ -331,20 +459,96 @@ export function prepareVideoReviewRestore(args: {
         };
       }),
     };
+    if (formatVersion === 7 && new Set(groups.values()).size !== groups.size)
+      throw new Error('Restored recording groups overlap.');
   }
-  if (recordings.size) review = remapRecordingBindings(review, recordings);
-  const workspace = parseVideoWorkspace({
+  if (recordings.size || formatVersion === 6 || formatVersion === 7)
+    review = remapRecordingBindings(review, recordings);
+  const workspace = read({
     ...review.workspace,
     aggregateId: args.targetAggregateId,
     sourceAssetId: args.sourceAssetId,
     ...(sourceMediaId ? { sourceMediaId } : {}),
   });
   if (!workspace) throw new Error('Restored video review is invalid.');
-  const snapshot: VideoWorkspaceSnapshot = {
+  return {
     workspace,
     draft: review.draft ? { ...review.draft, aggregateId: args.targetAggregateId } : null,
   };
-  return remapReviewAssetReferences(snapshot, args.assetIdMap ?? new Map());
+}
+
+type Originals = ReadonlyMap<string, SequenceOriginal>;
+
+function readRampWorkspace(value: unknown) {
+  return inspectVideoWorkspace(value, readSpeedRamps).workspace;
+}
+
+function checkOriginals(workspace: RampWorkspace, originals: Originals | undefined) {
+  const sources = retainedSequenceSources(workspace);
+  if (new Set(sources.map((source) => source.mediaId)).size !== (originals?.size ?? 0))
+    throw new Error('Review original inventory is inconsistent.');
+  for (const source of sources) {
+    const original = source.mediaId && originals?.get(source.mediaId);
+    if (!original || !matchesSequenceOriginal(source, original))
+      throw new Error('Review original changed.');
+  }
+}
+
+/** Full wire transfer. Only the linked archive owner can supply every original. */
+export function preparePortableRampReview(args: {
+  snapshot: RampWorkspaceSnapshot;
+  expectedSnapshot: RampWorkspaceSnapshot;
+  aggregateId: string;
+  sourceAssetId: string;
+  originals?: Originals;
+}): PortableRampReview {
+  const expected = readRampWorkspace(args.expectedSnapshot.workspace);
+  if (!expected || args.snapshot.workspace.sourceMediaId !== expected.sourceMediaId)
+    throw new Error('Video review changed before backup. Retry the backup.');
+  checkOriginals(expected, args.originals);
+  const review = prepareBackup(
+    args.snapshot.workspace,
+    args.snapshot.draft,
+    { ...args, expectedSnapshot: { workspace: expected, draft: args.expectedSnapshot.draft } },
+    readRampWorkspace
+  );
+  const encoded = encodePortableReviewAssetRefs(review);
+  assertPortableReviewAssetRefs(encoded.workspace);
+  return encoded;
+}
+
+/** Restore in memory from wire data and independently supplied destination originals. */
+export function prepareRampReviewRestore(
+  args: RestoreTarget & { review: unknown; originals?: Originals }
+): RampWorkspaceSnapshot {
+  const review = parsePortableVideoReviewShape(
+    args.review,
+    args.sourceAggregateId,
+    false,
+    readRampWorkspace
+  );
+  const sequenceSources = new Map<string, RestoredSequenceSource>();
+  const restored = new Map<string, SequenceOriginal>();
+  for (const [sourceId, original] of args.originals ?? []) {
+    const { media, ref } = original;
+    // The wire prefix is "export:" for a project-export. The catalogue owner is checked below.
+    const prefix = media.id.slice(0, media.id.indexOf(':') + 1);
+    if (!prefix || !sourceId.startsWith(prefix) || sourceId.length === prefix.length)
+      throw new Error('Restored review original has a different owner.');
+    sequenceSources.set(sourceId, {
+      mediaId: media.id,
+      assetId: ref.assetId,
+      ...(media.source.kind === 'recording' ? { recordingId: media.source.recordingId } : {}),
+      ...(media.recordingGroup ? { groupId: media.recordingGroup.groupId } : {}),
+    });
+    restored.set(media.id, original);
+  }
+  const rebound = restoreReview(review, { ...args, sequenceSources }, readRampWorkspace);
+  checkOriginals(rebound.workspace, restored);
+  const snapshot = remapReviewAssetReferences(rebound, args.assetIdMap ?? new Map());
+  const workspace = readRampWorkspace(snapshot.workspace);
+  if (!workspace) throw new Error('Restored video review is invalid.');
+  return { workspace, draft: snapshot.draft };
 }
 
 /** Must be called inside the original media publication transaction. */

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { fork, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { parseQaWorkerEnvelope } from './lane-worker-contract.mjs';
+import { LocalLaneFailure, parseQaWorkerMessage } from './lane-worker-contract.mjs';
 import {
   currentTimelineActivityId,
   recordTimelineTransition,
@@ -168,6 +168,7 @@ export function runQaLaneWorker({
   memoryMiB,
   resultParser,
   signal,
+  singleThreadedGo = false,
   workerArguments = [],
   workerData,
   workerUrl,
@@ -192,7 +193,11 @@ export function runQaLaneWorker({
     }
     const child = fork(fileURLToPath(workerUrl), workerArguments, {
       detached: process.platform !== 'win32',
-      env: { ...process.env, SNIPTALE_QA_LANE_PROCESS: '1' },
+      env: {
+        ...process.env,
+        SNIPTALE_QA_LANE_PROCESS: '1',
+        ...(singleThreadedGo ? { GOMAXPROCS: '1' } : {}),
+      },
       execArgv: createExecArgv(memoryMiB),
       serialization: 'advanced',
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -228,11 +233,13 @@ export function runQaLaneWorker({
       finishRejected(cancellationError(signal, label));
     }
 
-    child.once('message', (message) => {
+    let running = false;
+    child.on('message', (message) => {
+      if (settlementStarted) return;
       try {
-        const envelope = parseQaWorkerEnvelope(message, `${label} failed.`);
-        if (!envelope.ok) {
-          finishRejected(envelope.error);
+        const envelope = parseQaWorkerMessage(message, running, label);
+        if (envelope.running) {
+          running = true;
           return;
         }
         const value = resultParser(envelope.value);
@@ -244,11 +251,16 @@ export function runQaLaneWorker({
     child.once('error', finishRejected);
     child.once('exit', (exitCode, exitSignal) => {
       if (settlementStarted) return;
-      finishRejected(
-        new Error(
-          `${label} exited without a result (code ${exitCode ?? 'null'}, signal ${exitSignal ?? 'none'}).`
-        )
-      );
+      // A signal (including a possible OOM kill), bootstrap failure or unknown
+      // exit is fatal. Windows cannot verify an exited parent's process tree.
+      const isolated =
+        running &&
+        !signal?.aborted &&
+        process.platform !== 'win32' &&
+        exitSignal === null &&
+        (exitCode === 0 || exitCode === 1 || exitCode === 124);
+      const reason = `exited without a result (code ${exitCode ?? 'null'}, signal ${exitSignal ?? 'none'}).`;
+      finishRejected(isolated ? new LocalLaneFailure(reason) : new Error(`${label} ${reason}`));
     });
     process.once('exit', onParentExit);
     signal?.addEventListener('abort', onAbort, { once: true });

@@ -143,6 +143,27 @@ it('returns a valid workspace and treats a missing row as absent without warning
   expect(mocks.warn).not.toHaveBeenCalled();
 });
 
+it('distinguishes an unreadable project from an absent one when opening the editor', async () => {
+  const options = { throwOnUnreadable: true };
+  const project = createWorkspace('image-1', 10);
+  for (const read of [recoverAndGetStoredImageWorkspace, recoverAndGetImageWorkspace]) {
+    mocks.get.mockResolvedValue(undefined);
+    await expect(read('image-1', options)).resolves.toBeUndefined();
+    for (const row of [
+      { ...project, document: { ...project.document, version: 7 } },
+      { ...project, document: { ...project.document, canvasJson: 'broken' } },
+      { ...project, aggregateId: 'other' },
+    ]) {
+      mocks.get.mockResolvedValue(row);
+      await expect(read('image-1', options)).rejects.toThrow('Image project metadata is invalid');
+    }
+    expect(mocks.hydrate).not.toHaveBeenCalled();
+    mocks.get.mockResolvedValue(project);
+    await expect(read('image-1', options)).resolves.toMatchObject({ aggregateId: 'image-1' });
+  }
+  expect(mocks.hydrate).toHaveBeenCalledOnce();
+});
+
 it('fails closed and logs invalid persisted workspace rows', async () => {
   mocks.get.mockResolvedValue({ aggregateId: 'image-1', revision: 0 });
 

@@ -1,4 +1,3 @@
-import type { RetainedLibraryPlan } from '../../workflows/sync-transfer/retained-library';
 import type {
   GallerySelectionRange,
   GalleryToggleSelectionOptions,
@@ -7,11 +6,9 @@ import type { GalleryDeletionRequest } from '../library/deletion/types';
 import type { GalleryPreviewPresentation, GalleryRefresh } from '../library/types';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type {
-  MediaHubBackupExportOptions,
   MediaHubBackupSummary,
-  MediaHubLocalBackupSummary,
+  MediaHubImportConflictStrategy,
 } from '../../workflows/media-hub-backup/index';
-import type { MediaHubImportConflictStrategy } from '../../workflows/media-hub-backup/index';
 import type { StorageEstimateInfo } from '../../features/media-hub/storage-capacity';
 import type { GalleryItem } from '../library/items';
 import type { GallerySavedView } from '../../composition/persistence/gallery-saved-views';
@@ -29,7 +26,9 @@ import type {
   GalleryFacetFilters,
   GalleryScope,
   GalleryTrashSummary,
+  GalleryFolders,
   GalleryPreviewSessionState,
+  PendingExportState,
   SortMode,
 } from '../library/types';
 
@@ -43,6 +42,7 @@ export type {
   GalleryFacetDefinition,
   GalleryFacetFilterId,
   GalleryFacetFilters,
+  PendingExportState,
   SortMode,
 } from '../library/types';
 
@@ -51,13 +51,6 @@ export interface PendingImportState {
   resumeOperationId?: string;
   resumeStrategy?: MediaHubImportConflictStrategy;
   summary: MediaHubBackupSummary;
-}
-
-export interface PendingExportState {
-  omittedRootCount?: number;
-  options: MediaHubBackupExportOptions;
-  summary: MediaHubLocalBackupSummary | null;
-  preparation?: RetainedLibraryPlan;
 }
 
 export type { ActiveImportState } from '../library/import-types';
@@ -106,6 +99,7 @@ interface GalleryAppPreviewState {
 }
 
 interface GalleryAppStorageState {
+  libraryPage?: import('../library/actions/library-page').LibraryPage | null;
   activeImport: ActiveImportState | null;
   storageInfo: StorageEstimateInfo | null;
   pendingImport: PendingImportState | null;
@@ -140,6 +134,7 @@ interface GalleryAppDerivedState {
 }
 
 export interface GalleryAppState {
+  folders?: GalleryFolders;
   derived: GalleryAppDerivedState;
   filters: GalleryAppFilterState;
   preview: GalleryAppPreviewState;
@@ -195,6 +190,9 @@ interface GalleryAppPreviewActions {
 }
 
 interface GalleryAppSurfaceActions {
+  setLibraryPage?: Dispatch<
+    SetStateAction<import('../library/actions/library-page').LibraryPage | null>
+  >;
   beginBlockingOperation: () => () => void;
   cancelActiveBackupExport: () => void;
   releaseActiveBackupExport: (abortController: AbortController) => void;

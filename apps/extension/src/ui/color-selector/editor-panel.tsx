@@ -14,13 +14,15 @@ import {
   useRgbInputs,
 } from '@sniptale/ui/color-selector/popover-state';
 import type { useEyedropper } from '@sniptale/ui/color-selector/popover-state';
-import type { ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
+import { isOpaqueHexInput, type ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
 
 function displayHex(color: string) {
   return color.toUpperCase().slice(0, 7);
 }
 
 type ColorEditorPanelProps = {
+  localOnly?: boolean;
+  onLocalInputChange?: ((text: string) => void) | undefined;
   compact?: boolean | undefined;
   catalogMode?: boolean | undefined;
   onCatalogExit?: (() => void) | undefined;
@@ -58,8 +60,10 @@ export function ColorEditorPanel(props: ColorEditorPanelProps) {
       manualEcho.current = null;
       return;
     }
-    setManualColor(displayHex(color.resolvedColor));
-  }, [color.resolvedColor]);
+    setManualColor((current) =>
+      props.localOnly && !isOpaqueHexInput(current) ? current : displayHex(color.resolvedColor)
+    );
+  }, [color.resolvedColor, props.localOnly]);
   useEffect(() => {
     if (props.compact) {
       setManualColor(displayHex(color.resolvedColor));
@@ -71,6 +75,7 @@ export function ColorEditorPanel(props: ColorEditorPanelProps) {
       hexAlpha.current = getColorAlpha(color.resolvedColor) ?? 1;
     },
     handleBlur: () => {
+      if (props.localOnly && !isOpaqueHexInput(manualColor)) return;
       if (
         normalizeColorSelectorValue(manualColor.startsWith('#') ? manualColor : `#${manualColor}`)
       )
@@ -78,6 +83,10 @@ export function ColorEditorPanel(props: ColorEditorPanelProps) {
     },
     handleManualColorChange: (value: string) => {
       setManualColor(value);
+      if (props.localOnly) {
+        props.onLocalInputChange?.(value);
+        if (!isOpaqueHexInput(value)) return;
+      }
       const normalized = normalizeColorSelectorValue(value.startsWith('#') ? value : `#${value}`);
       if (!normalized || normalized === 'transparent') return;
       const digits = value.replace(/^#/, '').length;
@@ -125,6 +134,7 @@ export function ColorEditorPanel(props: ColorEditorPanelProps) {
         value={color.value}
       />
       <PickerControls
+        localOnly={props.localOnly === true}
         compact={props.compact}
         allowAlpha={props.allowAlpha !== false}
         allowTransparent={props.allowTransparent !== false}

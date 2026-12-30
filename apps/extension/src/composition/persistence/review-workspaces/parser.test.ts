@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { readFileSync } from 'node:fs';
 import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../../features/video/review/advanced/types';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
@@ -19,6 +21,7 @@ import {
   parseVideoWorkspace,
   prepareCanonicalVideoWorkspaceAppend,
   tryAdmitLocalAdvancedContentAppend,
+  tryAdmitLocalSourceEditAppend,
 } from './parser';
 import {
   materializeAndInspectWorkspaceStorage,
@@ -36,7 +39,11 @@ import {
 } from '../../../features/video/review/document';
 import { buildReviewTimeMap } from '../../../features/video/review/timeline';
 import { createCanvasComment } from '../../../features/video/review/comments';
-import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { createReviewPrivacy } from '../../../features/video/review/annotation-effects/shape';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../../features/video/review/montage/history';
 import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 
 function workspace() {
@@ -2499,4 +2506,219 @@ it('checks both sides of a recut against the baseline and reuses only identical 
     edits: [{ kind: 'replace' as const, before: freeze, after: null }],
   };
   expect(alignWorkspaceHistoryOperations(stale, admitted)?.size).toBe(0);
+});
+
+function logicalRampProjects() {
+  const { legacy, next, operation } = projectWithSequence();
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 2.45,
+  } as const;
+  const edit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    audio: 'speed',
+    rate: 4,
+    ramp,
+  } as const;
+  const sequence = next.baseline.sequence;
+  const row = sequence.tracks[0]!;
+  const clip = { ...row.clips[0]!, sourceStart: 2, sourceEnd: 10, rate: 4, ramp };
+  const changed = { ...sequence, tracks: [{ ...row, clips: [clip] }] };
+  const review = { id: 'speed-op', target: 'edit', at: 1, before: null, after: edit };
+  const montage = { ...operation, change: differenceOfSequence(sequence, changed) };
+  return { legacy, next, review, montage, changed, edit };
+}
+
+it('refuses ramp baselines and redo in legacy logical projects', () => {
+  const { legacy, next, review, montage, changed, edit } = logicalRampProjects();
+  for (const input of [
+    { ...legacy, baseline: { ...legacy.baseline, edits: [edit] } },
+    { ...legacy, history: [review] },
+    { ...next, baseline: { ...next.baseline, sequence: changed } },
+    { ...next, history: [montage] },
+  ]) {
+    const before = structuredClone(input);
+    expect(parseVideoWorkspace(input)).toBeNull();
+    expect(
+      parseAdmittedVideoWorkspace({ ...input, formatVersion: input.formatVersion + 2 })
+    ).toBeNull();
+    expect(input).toEqual(before);
+  }
+  expect(parseVideoWorkspace(legacy)).toEqual(legacy);
+  expect(parseVideoWorkspace(next)).toEqual(next);
+});
+
+it('refuses an inherited mask ramp as the only new data in a format 5 project', () => {
+  const { next } = projectWithSequence();
+  const shape = createReviewPrivacy(2, 2.4, 0, 'cover');
+  const binding = {
+    id: 'mask',
+    kind: 'shape',
+    itemId: shape.id,
+    time: 'material',
+    position: 'layer',
+  } as const;
+  const row = next.baseline.sequence.tracks[0]!;
+  const clip = { ...row.clips[0]!, bindings: [binding] };
+  const sequence = { ...next.baseline.sequence, tracks: [{ ...row, clips: [clip] }] };
+  const snapshot = (visualAnchor: typeof shape.visualAnchor) => {
+    const annotationEffects = {
+      enabled: true,
+      instances: [],
+      shapeClips: [{ ...shape, visualAnchor }],
+    };
+    const advanced = { ...next.advanced, annotationEffects };
+    const advancedContent = { ...next.baseline.advancedContent, annotationEffects };
+    return { ...next, advanced, baseline: { ...next.baseline, advancedContent, sequence } };
+  };
+  const span = { start: 2, end: 3, offset: 0, rate: 4 };
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 0.4,
+  } as const;
+  const input = snapshot([{ ...span, ramp }]);
+  const before = structuredClone(input);
+  expect(parseVideoWorkspace(input)).toBeNull();
+  const current = { ...input, formatVersion: 7 };
+  const inspected = inspectVideoWorkspace(current, readSpeedRamps);
+  expect(inspected.workspace).toEqual(current);
+  expect(inspected.document?.advancedContent).toEqual(current.baseline.advancedContent);
+  const damaged = snapshot([{ ...span, ramp: { ...ramp, windowEnd: 0.25 } }]);
+  expect(
+    inspectVideoWorkspace({ ...current, advanced: damaged.advanced }, readSpeedRamps).workspace
+  ).toBeNull();
+  expect(input).toEqual(before);
+  const old = snapshot([span]);
+  expect(parseVideoWorkspace(old)).toEqual(old);
+});
+
+it('isolates full ramp inspection from legacy admission and checks the hidden redo suffix', () => {
+  const { legacy, next, review, montage, changed, edit } = logicalRampProjects();
+  const reviewProject = { ...legacy, formatVersion: 6, history: [review] };
+  const sequenceProject = { ...next, formatVersion: 7, history: [montage] };
+  const read = (input: unknown) => inspectVideoWorkspace(input, readSpeedRamps);
+  const broken = { ...review, after: { ...edit, ramp: { ...edit.ramp, windowEnd: 1 } } };
+  const attempts = [
+    { ...reviewProject, history: [broken] },
+    { ...reviewProject, history: [review, review] },
+    { ...sequenceProject, cursor: 2 },
+    { ...sequenceProject, formatVersion: 6 },
+    { ...reviewProject, formatVersion: 7 },
+    { ...reviewProject, formatVersion: 8 },
+    legacy,
+    next,
+  ];
+  for (const raw of attempts) expect(read(raw).workspace).toBeNull();
+  for (const project of [reviewProject, sequenceProject]) {
+    const input = JSON.parse(JSON.stringify(project));
+    expect(parseVideoWorkspace(input)).toBeNull();
+    const inspected = read(input);
+    expect(inspected.workspace).toEqual(project);
+    expect(inspected.document).toEqual(project.baseline);
+    expect(getAdmittedVideoWorkspaceSnapshot(inspected.workspace)).toBeNull();
+    expect(getAdmittedVideoWorkspaceDocument(inspected.workspace)).toBeNull();
+    expect(parseAdmittedVideoWorkspace(inspected.workspace)).toBeNull();
+    const applied = read({ ...input, cursor: 1 });
+    if (project.formatVersion === 6) expect(applied.document?.edits).toEqual([edit]);
+    else expect(applied.document?.sequence).toEqual(changed);
+    expect(input).toEqual(project);
+  }
+});
+
+it('keeps inspected ramps out of legacy speed history when the next edit triggers compaction', () => {
+  const { legacy, edit, review } = logicalRampProjects();
+  const { ramp, ...fixed } = edit;
+  const speed = (index: number) => ({ ...fixed, rate: index % 2 ? 0.5 : 2 });
+  const history = Array.from({ length: EDITOR_HISTORY_LIMITS.maxActions }, (_, index) => ({
+    ...review,
+    id: `speed-${index}`,
+    at: index + 1,
+    before: index ? speed(index - 1) : null,
+    after: speed(index),
+  }));
+  const opened = parseAdmittedVideoWorkspace({ ...legacy, history, cursor: history.length });
+  if (!opened) throw new Error('Expected a complete legacy history');
+  const before = history.at(-1)!.after;
+  const operation = { ...review, at: history.length + 1, before, after: fixed };
+  const inspected = inspectVideoWorkspace(
+    {
+      ...legacy,
+      formatVersion: 6,
+      baseline: { ...legacy.baseline, edits: [before] },
+      history: [{ ...operation, after: { ...fixed, ramp } }],
+      cursor: 1,
+    },
+    readSpeedRamps
+  );
+  const transient = inspected.workspace?.history[0];
+  if (transient?.target !== 'edit') throw new Error('Expected inspected speed edit');
+  expect(tryAdmitLocalSourceEditAppend(opened, transient).status).toBe('fallback');
+  expect(parseReviewOperation(transient, opened.source.duration)).toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(opened)?.edits).toEqual([before]);
+
+  const constant = parseReviewOperation(operation, opened.source.duration);
+  if (constant?.target !== 'edit') throw new Error('Expected constant speed edit');
+  const saved = tryAdmitLocalSourceEditAppend(opened, constant);
+  if (saved.status !== 'admitted') throw new Error('Expected legacy speed compaction');
+  expect(saved.workspace.formatVersion).toBe(4);
+  expect(saved.workspace.baseline?.edits).toEqual([speed(0)]);
+  expect(saved.workspace.history).toHaveLength(history.length);
+  expect(saved.workspace.history[0]?.id).toBe(history[1]!.id);
+  expect(inspectVideoWorkspace(saved.workspace).document?.edits).toEqual([fixed]);
+  expect(
+    inspectVideoWorkspace({ ...saved.workspace, cursor: history.length - 1 }).document?.edits
+  ).toEqual([before]);
+  expect(opened.baseline?.edits).toEqual([]);
+  expect(getAdmittedVideoWorkspaceDocument(opened)?.edits).toEqual([before]);
+});
+
+it('retains missing and zero recording starts across a ramp redo without a save admission', () => {
+  const { next, montage, changed } = logicalRampProjects();
+  const original = next.baseline.sequence;
+  const source = original.sources[0]!;
+  const recording = { id: 'a', groupId: 'session', role: 'display' };
+  const makeProject = (stamp: { startedAt?: number }) => {
+    const member = { ...source, mediaId: 'recording:a', recording: { ...recording, ...stamp } };
+    const sequence = { ...original, sources: [member] };
+    return {
+      ...next,
+      formatVersion: 7,
+      baseline: { ...next.baseline, sequence },
+      history: [montage],
+      cursor: 1,
+    };
+  };
+  const read = (stamp: { startedAt?: number }) =>
+    inspectVideoWorkspace(makeProject(stamp), readSpeedRamps);
+  expect(read({ startedAt: -1 }).workspace).toBeNull();
+  for (const stamp of [{}, { startedAt: 0 }, { startedAt: 3.125 }]) {
+    const result = read(stamp);
+    expect(result.document?.sequence?.sources[0]?.recording).toStrictEqual({
+      ...recording,
+      ...stamp,
+    });
+    expect(result.document?.sequence?.tracks).toEqual(changed.tracks);
+    expect(getAdmittedVideoWorkspaceSnapshot(result.workspace)).toBeNull();
+  }
 });

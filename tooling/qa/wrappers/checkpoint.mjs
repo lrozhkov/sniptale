@@ -16,7 +16,9 @@ import {
   formatFullChangeRiskReport,
   createChangeRiskAnalysis,
 } from '../composition/change-risk/render.mjs';
+import { isBlockingQaStep } from '../composition/catalog/contract.mjs';
 import { collectCurrentDiffContext } from '../runtime/scope/current-diff.helpers.mjs';
+import { finishLocalVerification } from '../composition/checkpoint/focused/product-diagnostics.mjs';
 import { collectFocusedStepResults } from '../composition/checkpoint/focused/execution.mjs';
 import { FOCUSED_CODE_VIOLATION_STEPS } from '../composition/checkpoint/focused/code-steps.mjs';
 import { createOkStep, createSkippedStep } from '../composition/checkpoint/focused-qa-results.mjs';
@@ -29,6 +31,7 @@ import {
 import { collectHarnessFreshnessStep } from '../composition/harness/harness-freshness-step.mjs';
 import { assertFreshHarnessState } from '../composition/harness/execution/state.mjs';
 import {
+  createBlockedCheckpointResult,
   createCheckpointPrerequisiteResult,
   createReadyCheckpointResult,
   persistCheckpointResult,
@@ -192,9 +195,12 @@ async function collectCheckpointVerificationSteps({
 }
 
 function normalizeAdvisoryStep(advisoryStep) {
-  if (advisoryStep.status !== 'failed') return advisoryStep;
+  if (!isBlockingQaStep(advisoryStep)) return advisoryStep;
   return {
-    ...createSkippedStep('Advisory report', 'non-blocking advisory collection failed'),
+    ...createSkippedStep(
+      'Advisory report',
+      `non-blocking advisory collection ${advisoryStep.status}`
+    ),
     ...(advisoryStep.consoleOutput ? { consoleOutput: advisoryStep.consoleOutput } : {}),
   };
 }
@@ -231,13 +237,16 @@ function mergePrerequisiteSteps(formatStep, harnessFreshnessStep, verificationSt
 
 async function collectCheckpointPrerequisites({
   contextCollector,
+  refreshRepositoryContext,
   formatStepCollector,
   harnessInventoryViolationCollector,
   harnessStateAsserter,
 }) {
   const initialContext = createScopedQaContext(contextCollector(), { suite: PRODUCT_QA_SUITE });
   const formatStep = await formatStepCollector(initialContext);
+  const repository = refreshRepositoryContext?.();
   const context = createCheckpointContext(contextCollector);
+  // Only an actual prerequisite failure permits the shorter checkpoint population.
   if (formatStep.status === 'failed') return { context, blockedSteps: [formatStep] };
 
   const harnessFreshnessStep = collectHarnessFreshnessStep(
@@ -247,10 +256,11 @@ async function collectCheckpointPrerequisites({
     harnessInventoryViolationCollector
   );
   if (harnessFreshnessStep?.status === 'failed') {
-    return { context, blockedSteps: [formatStep, harnessFreshnessStep] };
+    return { context, repository, blockedSteps: [formatStep, harnessFreshnessStep] };
   }
   return {
     context,
+    repository,
     formatStep,
     harnessFreshnessStep,
   };
@@ -276,6 +286,7 @@ async function collectProductCheckpointResult(prerequisites, dependencies) {
 export async function runCheckpoint({
   argv = [],
   producerRunId,
+  refreshRepositoryContext,
   contextCollector = collectCurrentDiffContext,
   formatStepCollector = collectFormatStep,
   harnessInventoryViolationCollector,
@@ -288,6 +299,7 @@ export async function runCheckpoint({
   assertCheckpointOptions(argv);
   const prerequisites = await collectCheckpointPrerequisites({
     contextCollector,
+    refreshRepositoryContext,
     formatStepCollector,
     harnessInventoryViolationCollector,
     harnessStateAsserter,
@@ -303,7 +315,12 @@ export async function runCheckpoint({
       focusedStepCollector,
       producerRunId,
     }));
-  return persistCheckpointResult(result, {
+  const verified = await finishLocalVerification(result, {
+    contextCollector,
+    repository: prerequisites.repository,
+    diagnose: prerequisites.blockedSteps?.some((step) => step.label === 'Harness QA'),
+  });
+  return persistCheckpointResult(verified, {
     producerRunId,
     contractValidator: executionContractAsserter,
     stateWriter,
@@ -311,17 +328,9 @@ export async function runCheckpoint({
 }
 
 function createCheckpointResultFromSteps(context, steps) {
-  if (steps.some((step) => step.status === 'failed')) {
-    return {
-      context,
-      executionMode: 'product',
-      readyForBuild: false,
-      skipped: false,
-      steps,
-    };
-  }
-
-  return createReadyCheckpointResult({ context, steps });
+  return steps.some(isBlockingQaStep)
+    ? createBlockedCheckpointResult(context, steps)
+    : createReadyCheckpointResult({ context, steps });
 }
 
 function shouldRunRuntimeTopology(targetFiles) {

@@ -70,6 +70,7 @@ afterEach(() => {
 
 describe('SettingsSidebar', () => {
   it('renders the sidebar chrome, translated labels, and active marker state', () => {
+    vi.stubGlobal('__SNIPTALE_BUILD_LABEL__', '#308.2 · 0123456789');
     renderSidebar('interface-browser');
 
     expect(container?.querySelector('[data-ui="settings.sidebar.header"]')?.textContent).toBe(
@@ -78,6 +79,9 @@ describe('SettingsSidebar', () => {
     expect(container?.querySelector('[data-ui="settings.sidebar.header"] h1')).toBeNull();
     expect(container?.querySelector('[data-ui="settings.sidebar.footer"]')?.textContent).toContain(
       'Sniptale v0.0.0-test alpha'
+    );
+    expect(container?.querySelector('[data-ui="settings.sidebar.footer"] span')?.textContent).toBe(
+      '#308.2 · 0123456789'
     );
     expect(container?.querySelectorAll('button')).toHaveLength(SETTINGS_NAV_ITEMS.length);
     expect(

@@ -41,3 +41,14 @@ jobs:
         env:
           CANONICAL_PROOF_RESULT: ${{ needs.canonical-proof.result }}
         run: test "$CANONICAL_PROOF_RESULT" = success
+
+  additional-reports:
+    name: Optional checks
+    needs: [canonical-proof, pr-gate]
+    if: >-
+      !cancelled() &&
+      needs.canonical-proof.result == 'success' &&
+      needs.canonical-proof.outputs.reports-ready == 'true' &&
+      (needs.pr-gate.result == 'success')
+    permissions: { contents: read }
+    uses: ./.github/workflows/_additional-reports.yml

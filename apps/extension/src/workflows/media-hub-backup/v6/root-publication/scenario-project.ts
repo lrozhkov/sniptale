@@ -64,7 +64,7 @@ export const scenarioProjectRootPublisher: ArchiveRootPublisher = {
       return true;
     });
   },
-  async publish({ envelope, session, staged, lifecyclePermit }) {
+  async publish({ envelope, session, staged, lifecyclePermit, folders }) {
     const metadata = parsePortableScenarioProjectMetadata(envelope.metadata);
     const sourceExists = await runWithIndexedDbMutation(async (db) =>
       Boolean(await db.get(SCENARIO_PROJECTS_STORE, metadata.entry.id))
@@ -76,6 +76,6 @@ export const scenarioProjectRootPublisher: ArchiveRootPublisher = {
       sourceExists,
       staged,
     });
-    return commitScenarioProjectPublication(prepared, session, lifecyclePermit);
+    return commitScenarioProjectPublication(prepared, session, lifecyclePermit, folders);
   },
 };

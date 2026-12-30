@@ -1,6 +1,7 @@
 import type { NativeAppCapabilities } from '../../../contracts/native-app';
 import {
   MIN_SUPPORTED_NATIVE_APP_VERSION,
+  NATIVE_REQUIRED_CAPABILITIES,
   NATIVE_APP_PROTOCOL_VERSION,
   NATIVE_APP_SETTINGS_SCHEMA_VERSION,
   NATIVE_SUPPORTED_PROTOCOL_VERSIONS,
@@ -31,26 +32,36 @@ type ControllerAcquireReason =
   | 'user-requested-takeover'
   | 'stale-controller-recovery';
 
+/** Both the sender and the response check use the same local offer. */
+export function nativeHelloOffer(
+  extensionVersion: string
+): Omit<ExtensionHelloMessage, 'type' | 'extensionId' | 'connectionIntent'> {
+  return {
+    capabilities: [
+      ...NATIVE_REQUIRED_CAPABILITIES,
+      ...(NATIVE_CURSOR_TRAJECTORY_ENABLED ? ['cursor-trajectory-v1' as const] : []),
+      ...(NATIVE_RECORDING_EVENTS_ENABLED ? ['recording-events-v1' as const] : []),
+      'render-jobs-v1',
+      'recording-set-v1',
+    ],
+    extensionVersion,
+    minAppVersion: MIN_SUPPORTED_NATIVE_APP_VERSION,
+    protocolVersion: NATIVE_APP_PROTOCOL_VERSION,
+    settingsSchemaVersion: NATIVE_APP_SETTINGS_SCHEMA_VERSION,
+    supportedProtocolVersions: [...NATIVE_SUPPORTED_PROTOCOL_VERSIONS],
+    supportedSettingsSchemaVersions: [...NATIVE_SUPPORTED_SETTINGS_SCHEMA_VERSIONS],
+  };
+}
+
 export function createNativeHelloMessage(args: {
   extensionId: string;
   extensionVersion: string;
   connectionIntent?: 'user-requested' | 'automatic';
 }): ExtensionHelloMessage {
   return {
+    ...nativeHelloOffer(args.extensionVersion),
     connectionIntent: args.connectionIntent ?? 'automatic',
-    capabilities: [
-      'desktop-settings-v1',
-      'durable-media-ack-v1',
-      ...(NATIVE_CURSOR_TRAJECTORY_ENABLED ? ['cursor-trajectory-v1' as const] : []),
-      ...(NATIVE_RECORDING_EVENTS_ENABLED ? ['recording-events-v1' as const] : []),
-    ],
     extensionId: args.extensionId,
-    extensionVersion: args.extensionVersion,
-    minAppVersion: MIN_SUPPORTED_NATIVE_APP_VERSION,
-    protocolVersion: NATIVE_APP_PROTOCOL_VERSION,
-    settingsSchemaVersion: NATIVE_APP_SETTINGS_SCHEMA_VERSION,
-    supportedProtocolVersions: [...NATIVE_SUPPORTED_PROTOCOL_VERSIONS],
-    supportedSettingsSchemaVersions: [...NATIVE_SUPPORTED_SETTINGS_SCHEMA_VERSIONS],
     type: 'extension.hello',
   };
 }

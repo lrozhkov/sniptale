@@ -10,9 +10,18 @@ import {
 const mocks = vi.hoisted(() => ({
   entry: vi.fn(),
   prepare: vi.fn(),
+  restore: vi.fn(),
+  workspace: vi.fn(),
   sessionId: 'current' as string | null,
   setTitle: vi.fn(),
   setTime: vi.fn(),
+}));
+vi.mock('../../composition/persistence/image-workspaces', () => ({
+  recoverAndGetImageWorkspace: mocks.restore,
+}));
+vi.mock('../../composition/persistence/image-workspaces/read', async (original) => ({
+  ...(await original<typeof import('../../composition/persistence/image-workspaces/read')>()),
+  readStoredImageWorkspace: mocks.workspace,
 }));
 vi.mock('../../composition/persistence/media-library', () => ({
   getMediaLibraryEntry: mocks.entry,
@@ -105,6 +114,32 @@ function setup() {
   };
   return { controller, autosave, flush, finish, release, preparedEntry, original, target };
 }
+it('rejects an unreadable recent image before saving or replacing the current canvas', async () => {
+  const a = setup();
+  a.autosave.isEnabled.mockReturnValue(false);
+  a.autosave.hasUnsavedChanges.mockReturnValue(true);
+  const invalid = new Error('Image project metadata is invalid.');
+  mocks.restore.mockRejectedValueOnce(invalid);
+  mocks.prepare.mockImplementationOnce(
+    async (
+      _location: unknown,
+      id: string,
+      service: { restoreDraft: (id: string) => Promise<unknown> }
+    ) => service.restoreDraft(id)
+  );
+  await expect(openRecentEditorImage({ id: 'target', controller: a.controller })).rejects.toBe(
+    invalid
+  );
+  expect(mocks.restore).toHaveBeenCalledExactlyOnceWith('target', { throwOnUnreadable: true });
+  expect(a.autosave.saveNow).not.toHaveBeenCalled();
+  expect(a.flush).not.toHaveBeenCalled();
+  expect(a.controller.openImage).not.toHaveBeenCalled();
+  expect(a.controller.loadDocument).not.toHaveBeenCalled();
+  expect(a.autosave.adoptPreparedDocument).not.toHaveBeenCalled();
+  expect(a.controller.exportDocument()).toBe(a.original);
+  expect(location.search).toBe('?assetId=current');
+});
+
 it('prepares and saves before loading, then adopts the destination and changes URL without navigation', async () => {
   const a = setup();
   const outgoingOperation = captureEditorDocumentOpenOperation(a.controller);
@@ -124,6 +159,21 @@ it('prepares and saves before loading, then adopts the destination and changes U
   expect(location.search).toBe('?assetId=target');
   expect(a.release).not.toHaveBeenCalled();
   expect(a.finish).toHaveBeenCalledWith(true);
+});
+it('opens an independent project by aggregate and refuses a replacement during the outgoing save', async () => {
+  const a = setup();
+  const entry = { ...a.preparedEntry, sourceMediaId: 'original' };
+  mocks.prepare.mockResolvedValue({ kind: 'draft', entry, capturedAt: 1 });
+  mocks.workspace.mockResolvedValueOnce(entry).mockResolvedValueOnce({ ...entry, revision: 8 });
+  const open = () =>
+    openRecentEditorImage({ id: 'target', project: true, controller: a.controller });
+  await expect(open()).rejects.toThrow('unavailable');
+  expect(a.controller.loadDocument).not.toHaveBeenCalled();
+  expect(a.release).toHaveBeenCalledOnce();
+  mocks.workspace.mockResolvedValue(entry);
+  await open();
+  expect(a.autosave.adoptPreparedDocument).toHaveBeenCalledWith(entry);
+  expect(mocks.entry).not.toHaveBeenCalled();
 });
 it('adopts the target history cursor and Redo when switching to an existing image', async () => {
   const a = setup();

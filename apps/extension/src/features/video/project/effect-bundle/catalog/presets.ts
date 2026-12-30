@@ -5,6 +5,11 @@ import {
   validateEffectControlPresetValues,
   applyEffectControlPresetValues,
 } from '@sniptale/runtime-contracts/effect-controls';
+import {
+  BUILTIN_GL_PACK_ID,
+  GL_TRANSITIONS,
+  builtinGlTransitionSha256,
+} from '../../transition/gl-catalog';
 
 interface EffectUserPreset {
   id: string;
@@ -146,16 +151,14 @@ const visualPreferenceSchema = z.strictObject({
   kind: z.enum(['animation', 'transition']),
   packId: z.string().regex(/^(?:builtin:)?[A-Za-z0-9][A-Za-z0-9._@-]{0,191}$/),
   enabled: z.boolean().optional(),
-  documents: z
-    .record(
-      z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
-      z.strictObject({
-        sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
-        enabled: z.boolean().optional(),
-        presetPreferences: z.unknown().optional(),
-      })
-    )
-    .refine((value) => Object.keys(value).length <= 256),
+  documents: z.record(
+    z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+    z.strictObject({
+      sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      enabled: z.boolean().optional(),
+      presetPreferences: z.unknown().optional(),
+    })
+  ),
 });
 /** Preference references remain data when their exact implementation is unavailable. */
 export function parseVisualCatalogPreference(value: unknown): VisualCatalogPreference | null {
@@ -166,8 +169,13 @@ export function parseVisualCatalogPreference(value: unknown): VisualCatalogPrefe
   }
   const parsed = visualPreferenceSchema.safeParse(value);
   if (!parsed.success) return null;
+  const builtin = parsed.data.packId === BUILTIN_GL_PACK_ID;
+  if (builtin && parsed.data.kind !== 'transition') return null;
+  const entries = Object.entries(parsed.data.documents);
+  if (entries.length > (builtin ? GL_TRANSITIONS.length : 256)) return null;
   const documents: Record<string, VisualCatalogDocumentPreference> = {};
-  for (const [id, reference] of Object.entries(parsed.data.documents)) {
+  for (const [id, reference] of entries) {
+    if (builtin && builtinGlTransitionSha256(id) !== reference.sourceSha256) return null;
     const presetPreferences =
       reference.presetPreferences === undefined
         ? undefined

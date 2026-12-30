@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { ReviewAnnotation, ReviewEdit } from '../../features/video/review/types';
 import { translate } from '../../platform/i18n';
+import { InteractionContext } from '../../ui/native-hints/interaction';
 import { ReviewCommentMarkers } from './timeline-comment-markers';
 import { ReviewTimelineHints, reviewTimelineHint } from './timeline-hints';
 
@@ -22,7 +23,12 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
     act(() =>
       root.render(
         <dialog open>
-          <section data-ui="gallery.videoReview.timeline" title="Timeline">
+          <section
+            data-ui="gallery.videoReview.timeline"
+            title="Timeline"
+            data-review-track="text"
+            data-review-track-content=""
+          >
             <ReviewTimelineHints />
             <button title="Native" aria-describedby="existing" data-review-hint={hint}>
               Text
@@ -97,49 +103,156 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
   }
 });
 
-it('shows formatted shortcut hints on hover and keyboard focus without altering accessible labels', async () => {
+it('uses the active video preferences and first chord without changing the accessible name', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('PointerEvent', MouseEvent);
   vi.useFakeTimers();
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const draw = (keys: boolean, details: boolean) =>
+    act(() =>
+      root.render(
+        <InteractionContext.Provider
+          value={{
+            preferences: { hand: true, details: !details, keys: !keys, video: { keys, details } },
+            readOnly: false,
+            status: 'ready',
+            change: vi.fn(),
+            retry: vi.fn(),
+          }}
+        >
+          <dialog open>
+            <section data-ui="gallery.videoReview.timeline">
+              <ReviewTimelineHints />
+              <button
+                aria-label="Duplicate"
+                title="Duplicate"
+                aria-keyshortcuts="Control+D"
+                aria-describedby="existing"
+                data-hint-description="Make an independent copy"
+              >
+                <svg aria-hidden="true" />
+              </button>
+            </section>
+          </dialog>
+        </InteractionContext.Provider>
+      )
+    );
+  const keycaps = () => [...host.querySelectorAll('kbd')].map((cap) => cap.textContent);
+  try {
+    draw(true, false);
+    const command = host.querySelector('button')!;
+    act(() => command.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    const tip = host.querySelector('[role="tooltip"]')!;
+    expect(tip.querySelector('.review-hint-heading > span')?.textContent).toBe('Duplicate');
+    expect(keycaps()).toEqual(['Ctrl', 'D']);
+    expect(command.getAttribute('aria-describedby')).toBe('existing');
+    expect(tip.querySelector('.review-hint-description')).toBeNull();
+
+    draw(false, true);
+    expect(keycaps()).toEqual([]);
+    const description = tip.querySelector('.review-hint-description')!;
+    expect(description.textContent).toBe('Make an independent copy');
+    expect(command.getAttribute('aria-describedby')).toBe('existing ' + description.id);
+    expect(command.getAttribute('aria-keyshortcuts')).toBe('Control+D');
+    draw(true, true);
+    await act(async () => command.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown'));
+    expect(keycaps()).toEqual(['Alt', '↑']);
+    command.setAttribute('aria-describedby', 'other existing ' + description.id);
+    draw(false, false);
+    expect(tip.textContent).toBe('Duplicate');
+    expect(command.getAttribute('aria-describedby')).toBe('other existing');
+    draw(true, false);
+    await act(async () => {
+      command.setAttribute('aria-disabled', 'true');
+      command.setAttribute('data-hint-description', 'Select a clip first');
+    });
+    expect(keycaps()).toEqual([]);
+    expect(tip.querySelector('.review-hint-description')?.textContent).toBe('Select a clip first');
+    expect(command.getAttribute('aria-label')).toBe('Duplicate');
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => command.dispatchEvent(escape));
+    expect(escape.defaultPrevented).toBe(true);
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(command.getAttribute('aria-describedby')).toBe('other existing');
+    expect(command.title).toBe('Duplicate');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('delays commands, warms only shown neighbors and keeps a hovered hint open across the gap', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const tip = () => host.querySelector('[role="tooltip"]');
+  const over = (node: Element) =>
+    act(() => node.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+  const out = (node: Element) =>
+    act(() => node.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
   try {
     act(() =>
       root.render(
         <dialog open>
           <section data-ui="gallery.videoReview.timeline">
             <ReviewTimelineHints />
-            <button aria-label="Cut" title="Cut" aria-keyshortcuts="1">
-              Cut
-            </button>
-            <button aria-label="Duplicate" title="Duplicate" aria-keyshortcuts="Control+D">
-              Duplicate
-            </button>
+            <div data-ui="gallery.videoReview.toolbar">
+              <button
+                title="Pointer"
+                aria-label="Pointer"
+                aria-keyshortcuts="V"
+                data-caption-hidden=""
+              >
+                <span data-review-toolbar-label="">Pointer</span>
+              </button>
+              <button title="Cut" aria-label="Cut" aria-keyshortcuts="C" />
+              <button title="Notes" aria-label="Notes">
+                Notes
+              </button>
+            </div>
           </section>
         </dialog>
       )
     );
-    const [cut, duplicate] = host.querySelectorAll('button');
-    act(() => cut!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Cut (1)');
-    expect(cut!.getAttribute('aria-label')).toBe('Cut');
-    await act(async () => {
-      cut!.setAttribute('aria-keyshortcuts', '2');
-    });
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Cut (2)');
-    act(() => cut!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-    expect(cut!.getAttribute('title')).toBe('Cut');
-
-    act(() => duplicate!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
-    expect(duplicate!.getAttribute('aria-label')).toBe('Duplicate');
-    await act(async () => {
-      duplicate!.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
-    });
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Alt+↑ / Alt+↓)');
+    const [pointer, cut, notes] = host.querySelectorAll('button');
+    over(pointer!);
+    wait(599);
+    expect(tip()).toBeNull();
+    wait(1);
+    expect(tip()?.querySelector('kbd')?.textContent).toBe('V');
+    over(cut!);
+    wait(249);
+    expect(tip()).toBeNull();
+    wait(1);
+    expect(tip()?.querySelector('kbd')?.textContent).toBe('C');
+    out(cut!);
+    wait(139);
+    over(tip()!);
+    wait(501);
+    expect(tip()).not.toBeNull();
+    out(tip()!);
+    wait(139);
+    expect(tip()).not.toBeNull();
+    wait(1);
+    expect(tip()).toBeNull();
+    over(pointer!);
+    wait(599);
+    expect(tip()).toBeNull();
+    wait(1);
+    expect(tip()?.querySelector('kbd')?.textContent).toBe('V');
+    act(() => pointer!.click());
+    expect(tip()).toBeNull();
+    over(notes!);
+    wait(600);
+    expect(tip()).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -229,7 +342,7 @@ it('suppresses non-text lane item hints while keeping headers, toolbar, and text
               <div data-review-track="zoom">
                 <div data-ui="gallery.videoReview.trackHeader">
                   <button data-test="header-btn" aria-label="Hide Focus" data-review-hint="Hide">
-                    Hide
+                    <svg aria-hidden="true" />
                   </button>
                 </div>
                 <div data-review-track-content>
@@ -305,8 +418,9 @@ it('suppresses non-text lane item hints while keeping headers, toolbar, and text
 
     // Toolbar tooltip opens, then moving onto a suppressed lane item clears it immediately.
     act(() => toolbarBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Zoom (1)');
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('.review-hint-heading > span')?.textContent).toBe('Zoom');
+    expect(host.querySelector('[role="tooltip"] kbd')?.textContent).toBe('1');
 
     act(() =>
       toolbarBtn.dispatchEvent(
@@ -412,7 +526,7 @@ it('suppresses non-text lane item hints while keeping headers, toolbar, and text
 
     // Track header hints remain active.
     act(() => headerBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Hide');
     expect(host.querySelector<HTMLElement>('[role="tooltip"]')?.style.pointerEvents).toBe('none');
     act(() =>
@@ -643,8 +757,9 @@ it('keeps non-text hints hidden during Escape, scroll, and resize while active',
 
     // Normal toolbar and text lane tooltips still dismiss on Escape, scroll, and resize.
     act(() => toolbarBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Zoom (1)');
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('.review-hint-heading > span')?.textContent).toBe('Zoom');
+    expect(host.querySelector('[role="tooltip"] kbd')?.textContent).toBe('1');
     act(() =>
       toolbarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     );
@@ -836,7 +951,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     });
     expect(notes.getAttribute('title')).toBe('Notes');
     act(() => notes.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Notes');
     await act(async () => {
       notes.removeAttribute('data-caption-hidden');
@@ -853,7 +968,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
       notes.setAttribute('data-caption-hidden', '');
     });
     expect(notes.hasAttribute('title')).toBe(false);
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Notes');
     await act(async () => {
       notes.removeAttribute('data-caption-hidden');
@@ -870,13 +985,14 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     // A live compacted hint adopts a new disabled reason, then re-suppresses once redundant again.
     notes.setAttribute('data-caption-hidden', '');
     act(() => notes.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Notes');
     await act(async () => {
       notes.setAttribute('title', 'This range is already occupied on this track.');
       notes.setAttribute('aria-disabled', 'true');
     });
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(
+    expect(host.querySelector('.review-hint-heading')?.textContent).toBe('Notes');
+    expect(host.querySelector('.review-hint-description')?.textContent).toBe(
       'This range is already occupied on this track.'
     );
     expect(notes.hasAttribute('title')).toBe(false);
@@ -897,8 +1013,9 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
       get: () => freezeScrollWidth,
     });
     act(() => freeze.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Freeze frame (4)');
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Freeze frame');
+    expect(host.querySelector('kbd')).toBeNull();
     act(() =>
       freeze.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
     );
@@ -915,7 +1032,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
 
     // Icon-only transport and selection-action buttons keep hints and shortcut formatting.
     act(() => play.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Play');
     act(() =>
       play.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
@@ -924,12 +1041,13 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
 
     vi.spyOn(duplicate, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 32, 32));
     act(() => duplicate.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
-    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('.review-hint-heading > span')?.textContent).toBe('Duplicate');
+    expect([...host.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['Ctrl', 'D']);
     const actionHint = host.querySelector<HTMLElement>('[role="tooltip"]')!;
     // The test DOM has zero-size hints. Placement must already be set on mount.
     expect(actionHint.style.left).toBe('116px');
-    expect(actionHint.style.top).toBe('192px');
+    expect(actionHint.style.top).toBe('194px');
     act(() =>
       duplicate.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
     );
@@ -937,7 +1055,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
 
     // Distinct disabled placement reason, suppressed-advanced status, listbox field name, and alerts stay discoverable.
     act(() => disabledReason.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(
       'This range is already occupied on this track.'
     );
@@ -959,7 +1077,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     );
 
     act(() => suppressedAdvanced.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(
       'Some advanced edits are hidden in basic mode.'
     );
@@ -971,7 +1089,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     act(() => vi.advanceTimersByTime(150));
 
     act(() => speedSelect.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Interval speed');
     act(() =>
       speedSelect.dispatchEvent(
@@ -981,7 +1099,7 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     act(() => vi.advanceTimersByTime(150));
 
     act(() => toolbarAlert.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Catalog failed to load');
   } finally {
     vi.restoreAllMocks();
@@ -1017,7 +1135,7 @@ it('keeps a clicked toolbar action dismissed across icon replacement until point
     const button = host.querySelector('button')!;
     const icon = button.firstElementChild!;
     act(() => icon.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Play');
     act(() => icon.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
     act(() => window.dispatchEvent(new MouseEvent('pointerup')));
@@ -1027,19 +1145,19 @@ it('keeps a clicked toolbar action dismissed across icon replacement until point
     act(() =>
       button.firstElementChild!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
     );
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')).toBeNull();
     expect(button.hasAttribute('title')).toBe(false);
     expect(button.getAttribute('aria-label')).toBe('Pause');
     act(() => button.dispatchEvent(new MouseEvent('pointerleave')));
     expect(button.getAttribute('title')).toBe('Pause');
     act(() => button.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Pause');
     act(() => button.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
     act(() => vi.advanceTimersByTime(150));
     act(() => button.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Pause');
 
     // A keyboard user can leave and return to the action without moving the pointer.
@@ -1057,7 +1175,7 @@ it('keeps a clicked toolbar action dismissed across icon replacement until point
     act(() => button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
     act(() => button.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
     act(() => window.dispatchEvent(new MouseEvent('pointerup')));
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')).toBeNull();
     act(() =>
       button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: outside }))
@@ -1066,7 +1184,7 @@ it('keeps a clicked toolbar action dismissed across icon replacement until point
     act(() =>
       button.dispatchEvent(new FocusEvent('focusin', { bubbles: true, relatedTarget: outside }))
     );
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(600));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Pause');
   } finally {
     vi.restoreAllMocks();

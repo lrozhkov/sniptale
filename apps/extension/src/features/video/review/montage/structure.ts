@@ -1,5 +1,11 @@
 import type { ReviewAnnotation } from '../types';
-import type { ProjectScene, ProjectStructure, ReviewSequence, SequenceRange } from './model';
+import type {
+  ProjectScene,
+  ProjectStructure,
+  ReviewSequence,
+  SequenceClip,
+  SequenceRange,
+} from './model';
 import { prepareTrackClock, resultAtAddress } from './clock';
 
 export {
@@ -33,13 +39,30 @@ function clipFollower(before: ReviewSequence, after: ReviewSequence) {
     if (same === source) return { clipId, time };
     const address = prepareTrackClock([source]).sample(time)?.address;
     if (!address) return;
+    // Split holds get new ids. Resolve their stable origin and offset before changing the clip id.
+    const held = address.hold;
+    const original = held && source.holds.find((hold) => hold.id === held.id);
+    const locate = (clip: SequenceClip) => {
+      if (!held || !original) return resultAtAddress(clip, { ...address, clipId: clip.id });
+      const id = original.origin?.id ?? original.id;
+      const offset = (original.origin?.offset ?? 0) + held.offset;
+      for (const piece of clip.holds) {
+        if ((piece.origin?.id ?? piece.id) !== id) continue;
+        const result = resultAtAddress(clip, {
+          ...address,
+          clipId: clip.id,
+          hold: { id: piece.id, offset: offset - (piece.origin?.offset ?? 0) },
+        });
+        if (result !== undefined) return result;
+      }
+    };
     if (same) {
-      const result = resultAtAddress(same, address);
+      const result = locate(same);
       if (result !== undefined) return { time: result, clipId };
     }
     for (const clip of clips) {
       if (clip.occurrenceId !== source.occurrenceId || clip.id === clipId) continue;
-      const result = resultAtAddress(clip, { ...address, clipId: clip.id });
+      const result = locate(clip);
       if (result !== undefined) return { time: result, clipId: clip.id };
     }
   };

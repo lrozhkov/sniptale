@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
+import * as repositoryFiles from '../../../analysis/repository/shared-files.mjs';
+import { toRelativePath } from '../../../analysis/repository/shared-paths.mjs';
 import { collectPersistenceOwnershipViolations, runPersistenceOwnershipCheck } from './check.mjs';
 
 const tempDirs: string[] = [];
@@ -162,10 +164,26 @@ it('does not treat an unrelated local save function name as persistence authorit
 });
 
 it('supports repo-wide mode without skipping when no explicit files are provided', () => {
-  const result = runPersistenceOwnershipCheck({ scope: 'repo-wide' });
+  const root = createTempRoot();
+  const bypass = 'apps/extension/src/background/preferences.ts';
+  const files = [
+    'apps/extension/src/composition/persistence/infrastructure/browser-storage/area-adapter.ts',
+    bypass,
+    'apps/extension/src/background/preferences.test.ts',
+  ].map((file) => toRelativePath(writeFile(root, file, 'chrome.storage.local.get("theme");\n')));
 
-  expect(result.skipped).toBe(false);
-  expect(result.files.length).toBeGreaterThan(0);
+  const discover = vi.spyOn(repositoryFiles, 'collectCodeFiles').mockReturnValue([...files]);
+  try {
+    const result = runPersistenceOwnershipCheck({ scope: 'repo-wide' });
+    expect(discover).toHaveBeenCalledExactlyOnceWith();
+    expect(result.skipped).toBe(false);
+    expect(result.files).toEqual(files);
+    expect(result.violations).toEqual([
+      expect.objectContaining({ rule: 'storage-entrypoint-owner-bypass', file: bypass, line: 1 }),
+    ]);
+  } finally {
+    discover.mockRestore();
+  }
 }, 120_000);
 
 it('admits only the explicit event history database adapter', () => {

@@ -31,14 +31,14 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
 });
-function fixture(version = '3.2.0') {
+function fixture(version?: string) {
   const selection = createGlTransitionSelection('Fade');
   if (!selection) throw Error('Missing Fade');
   const source = JSON.stringify({
       format: 'sniptale-gl-preset',
       version: 1,
       name: 'Custom',
-      transition: { ...selection, version },
+      transition: { ...selection, version: version ?? selection.version },
     }),
     sha = createHash('sha256').update(source).digest('hex');
   return {

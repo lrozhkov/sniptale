@@ -1,16 +1,22 @@
 ## Outcome
 
-Describe the user or developer outcome of this change.
+What changes for a user or developer?
 
-## Acceptance and non-goals
+## Acceptance and scope
 
-- Acceptance criteria:
-- Explicit non-goals:
+- Observable result
+- Exclusions
+- Affected owners and consumers
+- Risks and rollback
 
-## Risk and proof
+## Evidence
 
-- Owner seam and risk families:
-- User-visible or deterministic negative proof:
-- QA: `qa:checkpoint` / `qa:release-harness` / `qa:closeout`
-- Review: architecture/security result, or implementation-specific reason each is not required
-- Rollback:
+Describe the success and failure cases that you checked. For a documentation change, identify the sources and affected links.
+
+- Applicable preflight and proof
+- `qa:release-harness` for harness or shared controls
+- `qa:checkpoint` and risk report
+- Required reviews and corrections, or the reason each review does not apply
+- `qa:closeout` status
+
+Identify each missing result and its cause.

@@ -4,6 +4,7 @@ import { graphics } from '../video/composition/canvas/gpu-preview.test-support';
 import {
   createSourceImageFilterGpu,
   createSourceImageFilterGpuPrograms,
+  sourceImageFilterGpuBytes,
   type SourceImageFilterReuseKey,
 } from './gpu';
 import { createSourceImageFilter } from './contract';
@@ -52,6 +53,44 @@ it('retains scratch and unique uniforms across completed frames without owning d
   for (const result of mock.reserve.mock.results)
     if (result.type === 'return') expect(result.value.release).toHaveBeenCalledTimes(1);
 });
+it('reclaims prior UHD paths and surplus textures without releasing the active frame', async () => {
+  const { device, owner } = await fixture();
+  const size = { width: 3840, height: 2160 };
+  const pixels = size.width * size.height;
+  const source = device.createTexture({
+    size: [size.width, size.height],
+    format: 'rgba8unorm',
+    usage: 4,
+  });
+  const mono = createSourceImageFilter('monochrome', 'a');
+  const light = compileSourceImageFilters({ version: 1, filters: [mono] }, size);
+  const heavy = compileSourceImageFilters(
+    { version: 1, filters: [mono, createSourceImageFilter('blur', 'b')] },
+    size
+  );
+  const encode = (key: string, program: typeof light) =>
+    owner.encode(device.createCommandEncoder(), source, key, program);
+  const bytes = sourceImageFilterGpuBytes(heavy, pixels);
+  expect(bytes).toBe(3 * pixels * 8 + heavy.steps.length * 64);
+  owner.beginFrame();
+  encode('old', heavy);
+  owner.endFrame(true);
+  owner.beginFrame();
+  encode('left', heavy);
+  expect(owner.allocatedBytes).toBe(bytes);
+  owner.endFrame(true);
+  owner.beginFrame();
+  const active = encode('left', light);
+  encode('right', heavy);
+  expect(owner.allocatedBytes).toBe(bytes + sourceImageFilterGpuBytes(light, pixels));
+  expect(() => encode('extra', light)).toThrow();
+  expect(active.destroy).not.toHaveBeenCalled();
+  owner.endFrame(true);
+  owner.dispose();
+  expect(active.destroy).toHaveBeenCalledOnce();
+  expect(owner.allocatedBytes).toBe(0);
+});
+
 it('bypasses neutral stacks and releases unused paths after completion', async () => {
   const { device, owner, source, program } = await fixture();
   owner.beginFrame();

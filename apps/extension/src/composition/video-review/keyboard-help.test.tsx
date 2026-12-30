@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewKeyboardHelp } from './keyboard-help';
+import { translateCatalogFixture } from '../../platform/i18n/catalog-fixture.test-support';
 import { translate } from '../../platform/i18n';
 
 let host: HTMLDivElement;
@@ -70,11 +71,14 @@ it('opens help through More as a native modal and restores the utility trigger a
   act(() => root.render(<ReviewKeyboardHelp />));
   open();
   expect(show).not.toHaveBeenCalled();
+  expect(document.querySelectorAll('[role="menuitemcheckbox"]')).toHaveLength(2);
   expect(trigger().getAttribute('aria-expanded')).toBe('true');
   act(() => item('gallery.keyboard.title').click());
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(show).toHaveBeenCalledOnce();
   const dialog = host.querySelector('dialog')!;
+  expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  expect([...dialog.querySelectorAll('kbd')].some((cap) => cap.textContent === 'D')).toBe(true);
   expect(dialog.textContent).toContain('F6');
   expect(dialog.textContent).toContain('1–9');
   expect(dialog.textContent).toContain(translate('gallery.videoReview.keyboardTrackTools'));
@@ -204,7 +208,7 @@ it('copies the entire localized shortcut list as plain text and allows retry aft
     const dialog = host.querySelector('dialog')!;
     const copy = dialog.querySelector('footer button') as HTMLButtonElement;
     await act(async () => copy.click());
-    expect(dialog.querySelector('[role=status]')?.textContent).toBe(
+    expect(dialog.querySelector('[role=alert]')?.textContent).toBe(
       translate('gallery.videoReview.keyboardCopyFailed')
     );
     const field = dialog.querySelector('textarea')!;
@@ -225,6 +229,15 @@ it('copies the entire localized shortcut list as plain text and allows retry aft
     }
     expect(text.endsWith(translate('gallery.videoReview.keyboardContext'))).toBe(true);
     expect(text).toContain(translate('gallery.videoReview.keyboardSeek') + ' — ← / →');
+    expect(text).toContain(translate('gallery.videoReview.keyboardInsertStep') + ' — ← / →');
+    expect(text).toContain(translate('gallery.videoReview.keyboardInsertBounds') + ' — I / O');
+    expect(text).toContain(translate('gallery.videoReview.keyboardTrim') + ' — ← / →');
+    expect(text).toContain(translate('gallery.videoReview.keyboardNudge') + ' — ← ↑ ↓ →');
+    expect(text).toContain(translate('gallery.videoReview.clipboardCopy'));
+    expect(text).toContain(translate('gallery.videoReview.clipboardPaste'));
+    expect(text).toContain(translate('gallery.videoReview.keyboardDragCopy') + ' — D');
+    expect(text).toContain(translate('gallery.videoReview.keyboardDragReplace') + ' — 3');
+    expect(text).not.toContain('1/30');
     expect(text).not.toContain(translate('gallery.preview.copied'));
     act(() => copy.focus());
     key('Tab');
@@ -261,4 +274,11 @@ it('copies selected plain text inside the modal without the Clipboard API', asyn
     if (descriptor) Object.defineProperty(document, 'execCommand', descriptor);
     else Reflect.deleteProperty(document, 'execCommand');
   }
+});
+
+it('describes adjacent frames in both locales', () => {
+  expect(translateCatalogFixture('gallery.videoReview.keyboardSeek', 'ru')).toContain('кадр');
+  expect(translateCatalogFixture('gallery.videoReview.keyboardSeek', 'en').toLowerCase()).toContain(
+    'frame'
+  );
 });

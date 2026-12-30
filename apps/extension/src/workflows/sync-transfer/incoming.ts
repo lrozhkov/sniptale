@@ -1,8 +1,5 @@
 import { readImageOriginalSource } from '../../composition/persistence/image-workspaces/read';
 import type { SyncDownloadAllowance } from './native-residency';
-import { encodePortableScenarioProjectEntry } from '../media-hub-backup/v6/root-codecs/projects';
-import { projectScenarioPrivacy } from '../media-hub-backup/v6/privacy';
-import { createMediaHubBackupExportOptions } from '../media-hub-backup/v6/options';
 import { loadCatalogReplicaResidentCandidates } from '../../composition/persistence/sync-capture/catalog-admission';
 import {
   runWithPersistenceMutationTransition,
@@ -22,6 +19,7 @@ import {
   type ApplyCatalogDeletionInput,
 } from '../../composition/persistence/sync-capture/apply-deletion';
 import {
+  assertAssetWriteAdmission,
   collectPreparedAssetCleanupFailures,
   discardPreparedAsset,
   MissingAssetObjectError,
@@ -51,9 +49,15 @@ import {
   type PortableReplicaAdmission,
   type DeferredProjectExport,
 } from './prepared-root';
-import { portableSyncRootDependencyIds, type DeferredScenarioExport } from './prepared-scenario';
-import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
-import { createSyncAttempt, hashSyncText, parseSyncOperationText } from './wire-record';
+import {
+  portableScenarioHistoryBlob,
+  portableSyncRootDependencyIds,
+  type DeferredScenarioExport,
+} from './prepared-scenario';
+import type { SyncRemoteStore } from './remote-store';
+import { isUnavailablePhysicalCopy } from './residency-copy';
+import { checkedPhysicalCopies } from './physical-copies';
+import { hashSyncText, parseSyncOperationText } from './wire-record';
 
 type Catalog = Awaited<ReturnType<typeof scanSyncCatalog>>;
 function check(condition: unknown): asserts condition {
@@ -104,6 +108,7 @@ async function loadOriginalPredecessorRef(
       ? {
           exportSource: {
             projectId: parsed.metadata.projectExport.projectId,
+            createdAt: parsed.metadata.projectExport.createdAt,
             sha256: operation.objects.find(
               (item) => item.objectId === parsed.metadata.originalObjectId
             )!.sha256,
@@ -555,6 +560,10 @@ async function collectResidentObjects(
   const { admission, editing, operation } = preparation;
   if (!admission.authorization || admission.expectedLocalGeneration < 1)
     throw new Error('On-demand incoming requires local verified objects.');
+  const recording =
+    preparation.parsed.kind === 'media' ? preparation.parsed.metadata.recording : undefined;
+  const cursor = recording?.cursorAttachment?.objectId;
+  const events = recording?.eventsAttachment?.objectId;
   const candidates = await loadCatalogReplicaResidentCandidates({
     scope: {
       spaceId: admission.spaceId,
@@ -567,26 +576,21 @@ async function collectResidentObjects(
     expectedLocalGeneration: admission.expectedLocalGeneration,
     expectedBasis: admission.expectedBasis,
     expectedWorkspaceRevision: admission.expectedWorkspaceRevision,
+    ...(cursor || events
+      ? { recording: { ...(cursor ? { cursor } : {}), ...(events ? { events } : {}) } }
+      : {}),
   });
   if (
     preparation.parsed.kind === 'scenario-project' &&
     candidates.scenarioEntry &&
     preparation.parsed.metadata.historyObjectId
   ) {
-    const { history } = encodePortableScenarioProjectEntry(
-      projectScenarioPrivacy(
-        candidates.scenarioEntry,
-        createMediaHubBackupExportOptions({
-          includeDrafts: candidates.scenarioEntry.lifecycle?.storageClass === 'temporary',
-          includeSourceMetadata: true,
-          includeTelemetry: true,
-          includeWebSnapshots: false,
-        })
-      )
+    const blob = portableScenarioHistoryBlob(
+      candidates.scenarioEntry,
+      preparation.parsed.metadata.entry
     );
-    if (history?.length) {
+    if (blob) {
       const objectId = preparation.parsed.metadata.historyObjectId;
-      const blob = new Blob([JSON.stringify(history)], { type: 'application/json' });
       const object = editing.find((item) => item.objectId === objectId);
       const expected = operation.objects.find((item) => item.objectId === objectId);
       if (
@@ -605,7 +609,11 @@ async function collectResidentObjects(
     if (refs.has(object.objectId) || localObjects.has(object.objectId)) continue;
     const expected = operation.objects.find((item) => item.objectId === object.objectId);
     check(expected);
-    for (const ref of candidates.refs) {
+    const isStream = object.objectId === cursor || object.objectId === events;
+    const streamRef = isStream ? candidates.recordingRefs?.get(object.objectId) : undefined;
+    if (isStream && streamRef?.sha256 !== expected.sha256)
+      throw new Error('On-demand incoming requires local verified objects.');
+    for (const ref of streamRef ? [streamRef] : candidates.refs) {
       if (
         ref.size !== object.size ||
         ref.mimeType.split(';', 1)[0]!.trim().toLowerCase() !== object.mimeType
@@ -625,16 +633,15 @@ async function collectResidentObjects(
         }
       } catch (error) {
         args.signal.throwIfAborted();
-        if (
-          !(
-            error instanceof MissingAssetObjectError ||
-            (error instanceof DOMException && error.name === 'NotFoundError')
-          )
-        )
+        if (!(
+          error instanceof MissingAssetObjectError ||
+          (error instanceof DOMException && error.name === 'NotFoundError')
+        ))
           throw error;
       }
     }
     if (refs.has(object.objectId)) continue;
+    if (isStream) throw new Error('On-demand incoming requires local verified objects.');
     for (const { blob, mimeType } of candidates.inlineOriginals) {
       if (
         blob.size !== object.size ||
@@ -667,12 +674,10 @@ async function verifyRetainedExportBytes(
     check(file.size === object.size && (await hashFile(file, signal)) === sha256);
   } catch (error) {
     signal.throwIfAborted();
-    if (
-      !(
-        error instanceof MissingAssetObjectError ||
-        (error instanceof DOMException && error.name === 'NotFoundError')
-      )
-    )
+    if (!(
+      error instanceof MissingAssetObjectError ||
+      (error instanceof DOMException && error.name === 'NotFoundError')
+    ))
       throw error;
     check(
       retained.copy && retained.copy.phase !== 'resident' && retained.copy.remote.sha256 === sha256
@@ -688,10 +693,15 @@ async function prepareStagedReplica(
   signal: AbortSignal
 ) {
   const { parsed, operation, admission, selected } = preparation;
-  const refs = new Map([
-    ...borrowedRefs,
-    ...staged.map((item): [string, AssetRef] => [item.objectId, item.ref]),
-  ]);
+  // Only newly staged files passed the streaming check for this operation. Preserve that
+  // digest for subsequent integrity checks, without changing borrowed native identities.
+  const refs = new Map(borrowedRefs);
+  const digests = new Map(operation.objects.map(({ objectId, sha256 }) => [objectId, sha256]));
+  for (const { objectId, ref } of staged) {
+    const sha256 = digests.get(objectId);
+    check(sha256 && !refs.has(objectId));
+    refs.set(objectId, { ...ref, sha256 });
+  }
   const deferredExports = new Map<string, DeferredProjectExport>();
   if (parsed.kind === 'video-project')
     for (const item of parsed.metadata.projectExports) {
@@ -709,7 +719,8 @@ async function prepareStagedReplica(
       check(Boolean(retained) === preparation.retainedExportIds.has(item.entry.id));
       if (retained) {
         check(
-          retained.ref.size === object.size &&
+          retained.entry.createdAt === item.entry.createdAt &&
+            retained.ref.size === object.size &&
             retained.ref.mimeType.split(';', 1)[0]!.trim().toLowerCase() === object.mimeType
         );
         await verifyRetainedExportBytes(retained, object, digest.sha256, signal);
@@ -863,87 +874,120 @@ async function stageReplicaAttempts(
   localObjects: ReadonlyMap<string, Blob>,
   transitionPermit: PersistenceMutationTransitionPermit
 ) {
-  const { editing, selected, operation } = preparation;
+  const { editing, selected } = preparation;
+  const copies = await checkedPhysicalCopies(selected, args.signal);
+  const primary = selected.attempts[0];
+  check(primary);
   const stagedObjects = editing.filter((object) => !borrowedRefs.has(object.objectId));
-  for (const [index, attempt] of selected.attempts.entries()) {
-    args.signal.throwIfAborted();
-    const physical = await createSyncAttempt(
-      selected.operationText,
-      attempt.attemptId,
-      attempt.objects
-    );
-    check(
-      physical.recordKey === attempt.recordKey &&
-        JSON.stringify(physical.objects) === JSON.stringify(attempt.objects)
-    );
-    let staged: StagedArchiveObject[] = [];
-    try {
-      staged = await stageRootObjects({
-        objects: stagedObjects,
-        transitionPermit,
-        expectedSha256: new Map(
-          stagedObjects.map((object) => {
-            const expected = operation.objects.find((item) => item.objectId === object.objectId);
-            check(expected);
-            return [object.objectId, expected.sha256];
-          })
-        ),
-        signal: args.signal,
-        async readObject(object) {
-          const local = localObjects.get(object.objectId);
-          if (local)
-            return {
-              pipeTo: (sink, signal) => local.stream().pipeTo(sink, signal ? { signal } : {}),
-            };
-          if (args.binaryAdmission === 'resident')
-            throw new Error('On-demand incoming requires local verified objects.');
-          const binding = physical.objects.find((item) => item.objectId === object.objectId);
-          check(binding);
-          args.downloadAllowance?.reserveObject(object.size);
-          const stream = await args.remote.read(binding.remoteKey, args.signal);
-          return { pipeTo: (sink, signal) => stream.pipeTo(sink, signal ? { signal } : {}) };
-        },
-      });
-      const retainedRefs = new Map(borrowedRefs);
-      await retainRestoredOriginal(args, preparation, staged, retainedRefs, transitionPermit);
-      const payload = await prepareStagedReplica(
-        preparation,
-        retainedRefs,
-        staged,
-        physical.objects,
-        args.signal
+  function stage(objects: typeof stagedObjects, alternative?: string) {
+    return stageRootObjects({
+      objects,
+      transitionPermit,
+      expectedSha256: new Map(
+        objects.map(({ objectId }) => {
+          const file = copies.get(objectId);
+          check(file);
+          return [objectId, file.sha256];
+        })
+      ),
+      signal: args.signal,
+      async readObject(object) {
+        const local = localObjects.get(object.objectId);
+        if (local)
+          return {
+            pipeTo: (sink, signal) => local.stream().pipeTo(sink, signal ? { signal } : {}),
+          };
+        if (args.binaryAdmission === 'resident')
+          throw new Error('On-demand incoming requires local verified objects.');
+        const key = alternative ?? copies.get(object.objectId)?.keys.values().next().value;
+        check(key);
+        args.downloadAllowance?.reserveObject(object.size);
+        const stream = await args.remote.read(key, args.signal);
+        return { pipeTo: (sink, signal) => stream.pipeTo(sink, signal ? { signal } : {}) };
+      },
+    });
+  }
+  let staged: StagedArchiveObject[] = [];
+  try {
+    const alternatives =
+      args.binaryAdmission !== 'resident' &&
+      stagedObjects.some(
+        ({ objectId }) => !localObjects.has(objectId) && (copies.get(objectId)?.keys.size ?? 0) > 1
       );
-      if (
-        payload.kind === 'scenario-project' ||
-        (payload.kind === 'video-project' && payload.input.root.history)
-      ) {
-        const retained = new Set(
-          (payload.kind === 'scenario-project'
-            ? collectPreparedScenarioReplicaRefs(payload.input.root)
-            : collectPreparedProjectReplicaRefs(payload.input.root)
-          ).map((ref) => ref.assetId)
+    if (!alternatives) {
+      staged = await stage(stagedObjects);
+    } else {
+      // Preserve whole-root admission before trying independent, digest-bound file copies.
+      if (stagedObjects.length > 1)
+        await assertAssetWriteAdmission(
+          stagedObjects.reduce((sum, object) => sum + object.size, 0)
         );
-        for (const item of [...staged]) {
-          if (retained.has(item.ref.assetId)) continue;
-          await discardPreparedAsset(item.ref.assetId);
-          staged = staged.filter((candidate) => candidate.ref.assetId !== item.ref.assetId);
+      for (const object of stagedObjects) {
+        const keys = copies.get(object.objectId)?.keys;
+        check(keys?.size);
+        let remaining = keys.size;
+        for (const key of keys) {
+          args.signal.throwIfAborted();
+          try {
+            staged.push(...(await stage([object], key)));
+            break;
+          } catch (error) {
+            // Cleanup errors, cancellation, local failures and transport errors end this action.
+            if (
+              --remaining === 0 ||
+              args.signal.aborted ||
+              localObjects.has(object.objectId) ||
+              !isUnavailablePhysicalCopy(error)
+            )
+              throw error;
+          }
         }
       }
-      return await createPreparedReplicaJournal(payload);
-    } catch (error) {
-      if (
-        error instanceof SyncRemoteError &&
-        error.code === 'missing' &&
-        index + 1 < selected.attempts.length
-      ) {
-        // stageRootObjects already discards a partial attempt before propagating a missing object.
-        check(staged.length === 0);
-        continue;
-      }
-      return cleanup(staged, error);
     }
+    const retainedRefs = new Map(borrowedRefs);
+    await retainRestoredOriginal(args, preparation, staged, retainedRefs, transitionPermit);
+    const payload = await prepareStagedReplica(
+      preparation,
+      retainedRefs,
+      staged,
+      primary.objects,
+      args.signal
+    );
+    // A restore can reuse the same bytes and dates. Keep the ancestry decision in the
+    // journal so a project that appears before publication or recovery is also protected.
+    if (
+      args.rootKind === 'media' &&
+      (payload.kind === 'image' ||
+        (payload.kind === 'media' && !('webSnapshot' in payload.input.rows))) &&
+      payload.input.expectedBasis.length > 0 &&
+      !resolveSyncMediaDependency(
+        args.catalog.operations,
+        args.rootId,
+        payload.input.expectedBasis,
+        [payload.input.operationId]
+      )
+    )
+      payload.input.requiresSourceReplacement = true;
+    if (
+      payload.kind === 'scenario-project' ||
+      (payload.kind === 'video-project' && payload.input.root.history)
+    ) {
+      const retained = new Set(
+        (payload.kind === 'scenario-project'
+          ? collectPreparedScenarioReplicaRefs(payload.input.root)
+          : collectPreparedProjectReplicaRefs(payload.input.root)
+        ).map((ref) => ref.assetId)
+      );
+      for (const item of [...staged]) {
+        if (retained.has(item.ref.assetId)) continue;
+        await discardPreparedAsset(item.ref.assetId);
+        staged = staged.filter((candidate) => candidate.ref.assetId !== item.ref.assetId);
+      }
+    }
+    return await createPreparedReplicaJournal(payload);
+  } catch (error) {
+    return cleanup(staged, error);
   }
-  throw new Error('No physical sync attempt is available.');
 }
 
 /** Prepare one selected live root. The existing durable journal owns publication and recovery. */

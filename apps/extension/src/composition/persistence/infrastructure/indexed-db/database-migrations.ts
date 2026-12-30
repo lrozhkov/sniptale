@@ -1,3 +1,5 @@
+import { libraryFoldersMigration } from './library-folders-migration';
+import { fontLibraryMigration } from './font-library-migration';
 import { requireMigrationStores } from './migration-validation';
 import {
   estimateProjectOriginalIndexBytes,
@@ -1779,6 +1781,8 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
     ],
     diagnostic: 'Review workspace format 8 stores are unavailable.',
   }),
+  fontLibraryMigration,
+  libraryFoldersMigration,
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

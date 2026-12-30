@@ -66,7 +66,7 @@ it('changes a single inherited field directly and resets overrides without chang
   await render();
   await click('Serif');
   const next = change.mock.calls.at(-1)![0];
-  expect(next.items[0]).toEqual({ ...project.items[0], styleOverrides: { font: 'serif' } });
+  expect(next.items[0]).toEqual({ ...project.items[0], styleOverrides: { font: 'face-literata' } });
   await render(next);
   await click('Step layout');
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
@@ -75,13 +75,24 @@ it('changes a single inherited field directly and resets overrides without chang
   await act(async () => option.click());
   expect(change.mock.calls.at(-1)![0].items[0]).toMatchObject({
     layout: 'comparison',
-    styleOverrides: { font: 'serif' },
+    styleOverrides: { font: 'face-literata' },
   });
   await click('Use guide appearance');
   expect(change.mock.calls.at(-1)![0].items[0]).toEqual(project.items[0]);
   expect(host.querySelector('select')).toBeNull();
   expect(host.textContent).not.toContain('Customize this step');
 });
+it('shows the legacy serif notice and waits for an explicit portable replacement', async () => {
+  const old = structuredClone(project);
+  old.style.font = 'serif';
+  await render(old);
+  expect(host.textContent).toContain(createTranslator('en')('scenario.editor.legacySerif'));
+  expect(change).not.toHaveBeenCalled();
+  await click('Serif');
+  expect(change.mock.lastCall?.[0].items[0].styleOverrides.font).toBe('face-literata');
+  expect(change.mock.lastCall?.[0].style.font).toBe('serif');
+});
+
 it('keeps section settings contextual and leaves an absent selection empty', async () => {
   await render(project, 'section');
   expect(host.textContent).toContain('Numbering reset');

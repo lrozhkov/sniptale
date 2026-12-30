@@ -88,8 +88,8 @@ it.each([true, false])('routes original restoration with autosave=%s', async (wi
 it('routes document selection commands through the public api adapter', async () => {
   const controller = createController();
 
-  applySelectionSettingsForController(controller as never);
-  previewSelectionSettingsForController(controller as never);
+  applySelectionSettingsForController(controller as never, { fontFamily: 'face-literata' });
+  previewSelectionSettingsForController(controller as never, { color: '#222222' });
   expect(applyTextSelectionStyleForController(controller as never, 'bold')).toBe(true);
   await undoForController(controller as never);
   await redoForController(controller as never);
@@ -97,8 +97,14 @@ it('routes document selection commands through the public api adapter', async ()
   deleteSelectionForController(controller as never);
   await duplicateSelectionForController(controller as never);
 
-  expect(mocks.applyEditorSelectionSettingsViaController).toHaveBeenCalledWith({ id: 'adapter' });
-  expect(mocks.previewEditorSelectionSettingsViaController).toHaveBeenCalledWith({ id: 'adapter' });
+  expect(mocks.applyEditorSelectionSettingsViaController).toHaveBeenCalledWith(
+    { id: 'adapter' },
+    { fontFamily: 'face-literata' }
+  );
+  expect(mocks.previewEditorSelectionSettingsViaController).toHaveBeenCalledWith(
+    { id: 'adapter' },
+    { color: '#222222' }
+  );
   expect(mocks.applyEditorTextSelectionStyle).toHaveBeenCalledWith({ id: 'adapter' }, 'bold');
   expect(mocks.undoEditorControllerSnapshot).toHaveBeenCalledWith({ id: 'adapter' });
   expect(mocks.redoEditorControllerSnapshot).toHaveBeenCalledWith({ id: 'adapter' });

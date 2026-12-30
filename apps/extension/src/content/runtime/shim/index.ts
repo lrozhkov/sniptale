@@ -1,5 +1,6 @@
 import { contentRuntimeShimBrowser } from '@sniptale/platform/browser/content-runtime-shim';
 import {
+  hasRegisteredContentRuntimeCleanup,
   isFullContentRuntimeMounted,
   requestFullContentRuntimeRelease,
 } from '../entrypoint/markers';
@@ -13,7 +14,11 @@ import { triggerQuickActionFromShim } from './transport/quick-action';
 import { openPageToolbarFromShim, savePageCornerFromShim } from './transport/launcher';
 import { wakeContentRuntimeFromShim } from './transport/wakeup';
 import { isContentRuntimeShimDocument } from './document-policy';
-import { createShimPreferencesLoader, type ShimPagePresentation } from './preferences';
+import {
+  createShimPreferencesLoader,
+  SHIM_APPEARANCE_KEYS,
+  type ShimPagePresentation,
+} from './preferences';
 import { createShimLauncher } from './launcher';
 
 const CONTENT_RUNTIME_SHIM_CLEANUP_KEY = '__sniptaleContentRuntimeShimCleanup';
@@ -30,6 +35,7 @@ class ContentRuntimeShimController {
   private epoch = 0;
   private presentation: ShimPagePresentation | null = null;
   private actions: ShimQuickAction[] = [];
+  private actionRead: Promise<ShimQuickAction[]> | undefined;
   private launcher: ReturnType<typeof createShimLauncher> | null = null;
   private hotkeys: ReturnType<typeof createQuickActionHotkeyRuntime> | null = null;
   private readonly loadPreferences = createShimPreferencesLoader(contentRuntimeShimBrowser);
@@ -38,8 +44,15 @@ class ContentRuntimeShimController {
   start() {
     this.observer.observe(document.documentElement, { childList: true, subtree: true });
     if (contentRuntimeShimBrowser.canObserveStorageChanges()) {
-      this.unsubscribe = contentRuntimeShimBrowser.subscribeToStorageChanges(() => {
-        void this.reload();
+      this.unsubscribe = contentRuntimeShimBrowser.subscribeToStorageChanges((changes, area) => {
+        if (
+          (area === 'sync' && changes['sniptale_settings']) ||
+          (area === 'local' && changes['sniptale_quick_actions'])
+        ) {
+          void this.reload();
+        } else if (area === 'local' && SHIM_APPEARANCE_KEYS.some((key) => changes[key])) {
+          void this.reload(false);
+        }
       });
     }
     getShimGlobal()[CONTENT_RUNTIME_SHIM_CLEANUP_KEY] = this.dispose;
@@ -83,6 +96,7 @@ class ContentRuntimeShimController {
     if (!this.hotkeys) {
       this.hotkeys = createQuickActionHotkeyRuntime({
         getActions: loadShimQuickActions,
+        shouldIgnoreEvent: hasRegisteredContentRuntimeCleanup,
         storage: shimQuickActionStorage,
         triggerQuickAction: (action) => this.command(() => triggerQuickActionFromShim(action)),
       });
@@ -111,12 +125,15 @@ class ContentRuntimeShimController {
     if (this.launcher) this.launcher.update(options);
     else if (!this.pending) this.launcher = createShimLauncher(options);
   }
-  private async reload() {
+  private async reload(refreshActions = true) {
+    if (this.disposed) return;
     const version = ++this.epoch;
     try {
+      // A color change must neither replace menu items nor lose a concurrent action edit.
+      if (refreshActions || !this.actionRead) this.actionRead = loadShimQuickActions();
       const [nextPresentation, nextActions] = await Promise.all([
         this.loadPreferences(),
-        loadShimQuickActions(),
+        this.actionRead,
       ]);
       if (this.disposed || version !== this.epoch) return;
       this.presentation = nextPresentation;

@@ -1,8 +1,14 @@
-import type { ShapeParent } from '../../project/motion/shape-parent';
+import type { LayerStyle } from './layer-style';
+import { followShape, type ShapeParent } from '../../project/motion/shape-parent';
 import type { GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
-import type { RectangleValues, RectangleMotion } from '../../project/motion/rectangle';
+import {
+  sampleRectangle,
+  type RectangleValues,
+  type RectangleMotion,
+} from '../../project/motion/rectangle';
 import type { ReviewTextAppearance } from './text-appearance';
-import type { ReviewVisualPlacement } from '../visual-anchor';
+import { resolveReviewVisualAnchorTime, type ReviewVisualPlacement } from '../visual-anchor';
+import type { ReviewTimeSegment } from '../time-segment';
 /** Canonical plane fractions; rotation is clockwise radians around the body centre. */
 export interface ReviewAnnotationEffectTransform {
   x: number;
@@ -25,6 +31,7 @@ export interface ReviewAnnotationPhaseTempo {
 }
 
 interface GraphicPlacement extends ReviewVisualPlacement {
+  layerStyle?: LayerStyle;
   /** null pins the graphic to the output. A changed video id requests a new sequence binding. */
   graphicTrack?: string | null;
 }
@@ -89,8 +96,8 @@ const seconds = { min: 0, max: 30, step: 0.05, unit: 'seconds' } as const;
 /** A stored field can be inactive for the current preset and become active again later. */
 export const textTransitionFields = {
   preset: { initial: 'none', values: REVIEW_TEXT_TRANSITIONS },
-  duration: { ...seconds, initial: 0.35 },
   direction: { initial: 'up', values: REVIEW_TEXT_DIRECTIONS, activeFor: ['slide'] },
+  duration: { ...seconds, initial: 0.35 },
   distance: {
     ...fraction,
     initial: 0.15,
@@ -112,25 +119,27 @@ export function textMotionActive(
   return field.activeFor ? field.activeFor.includes(preset) : preset !== 'none';
 }
 
-type ReviewTextTransitionPreset = (typeof REVIEW_TEXT_TRANSITIONS)[number];
-type ReviewTextLoopPreset = (typeof REVIEW_TEXT_LOOPS)[number];
-type ReviewTextDirection = (typeof REVIEW_TEXT_DIRECTIONS)[number];
+export type TextMotionFields = Readonly<
+  Record<
+    string,
+    | { readonly initial: number; readonly min: number; readonly max: number }
+    | { readonly initial: string; readonly values: readonly string[] }
+  >
+>;
+
+export type TextMotionValues<Fields extends TextMotionFields> = {
+  -readonly [Key in keyof Fields]: Fields[Key] extends {
+    readonly values: readonly (infer Choice)[];
+  }
+    ? Choice
+    : number;
+};
 
 /** Authored timing is preserved when a transition has to fit a shorter render interval. */
-export interface ReviewTextTransition {
-  preset: ReviewTextTransitionPreset;
-  duration: number;
-  direction: ReviewTextDirection;
-  distance: number;
-  stagger: number;
-}
+export type ReviewTextTransition = TextMotionValues<typeof textTransitionFields>;
 
 /** An optional motion sampled in seconds elapsed since the end of the entrance. */
-export interface ReviewTextLoop {
-  preset: ReviewTextLoopPreset;
-  period: number;
-  amount: number;
-}
+export type ReviewTextLoop = TextMotionValues<typeof textLoopFields>;
 
 /** Native text on the result clock, optionally anchored to source frames across edits. */
 export interface ReviewAnnotationTextClip extends GraphicPlacement {
@@ -151,6 +160,8 @@ export interface ReviewAnnotationTextClip extends GraphicPlacement {
   color: string;
   fontSize: number;
   appearance?: ReviewTextAppearance;
+  /** Clockwise rotation of directional motion in radians, applied after local animation. */
+  motionRotation?: number;
   order: number;
   entrance: ReviewTextTransition;
   loop: ReviewTextLoop;
@@ -162,8 +173,25 @@ export interface ReviewShapeClip extends GraphicPlacement, RectangleValues, Rect
   id: string;
   enabled: boolean;
   kind: GraphicKind;
+  /** A source-space rectangle. It protects the recording before any derived view samples it. */
+  privacy?: { mode: 'blur' | 'cover'; blurRadius: number };
   strokeWidth?: number;
+  headSize?: number;
   order: number;
+}
+
+/** Current frame in plane fractions, centred at (x, y). The clips own the rendered pose. */
+export interface ReviewGraphicGroup {
+  id: string;
+  name: string;
+  members: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Clockwise degrees and cumulative uniform scale since grouping. */
+  rotation: number;
+  scale: number;
 }
 
 // Shared aggregate limit for projected text and shape spans during editing and parsing.
@@ -171,11 +199,14 @@ export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
 
 /** Authored lane; disabled content remains editable and retained by history. */
 export interface ReviewAnnotationEffects {
+  /** Derived from sequence tracks at render time. */
+  trackMattes?: ReadonlySet<string>;
   canvasGraphics?: CanvasGraphics;
   enabled: boolean;
   instances: ReviewAnnotationEffect[];
   textClips?: ReviewAnnotationTextClip[];
   shapeClips?: ReviewShapeClip[];
+  graphicGroups?: ReviewGraphicGroup[];
 }
 
 /** JSON resource descriptor; bytes belong to the existing project-asset authority. */
@@ -200,12 +231,28 @@ export interface ReviewAnnotationEffectSnapshot {
   assets: ReviewAnnotationEffectAsset[];
 }
 
+type Graphic = ReviewShapeClip | ReviewAnnotationTextClip | ReviewAnnotationEffect;
+
+export function graphicAttachment(clip: Graphic): 'content' | 'viewport' {
+  if ('kind' in clip) return clip.privacy ? 'content' : 'viewport';
+  return clip.attachment ?? 'viewport';
+}
+
+export function sharesStack(a: Graphic, b: Graphic) {
+  const privacy = 'kind' in a && !!a.privacy;
+  return (
+    privacy === ('kind' in b && !!b.privacy) && (!privacy || a.graphicTrack === b.graphicTrack)
+  );
+}
+
 function graphics(lane: ReviewAnnotationEffects) {
   return [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])];
 }
 
-export function annotationOrderBounds(lane: ReviewAnnotationEffects) {
-  const orders = graphics(lane).map((c) => c.order);
+export function annotationOrderBounds(lane: ReviewAnnotationEffects, id?: string) {
+  const clips = graphics(lane);
+  const target = id && clips.find((clip) => clip.id === id);
+  const orders = clips.filter((clip) => !target || sharesStack(clip, target)).map((c) => c.order);
   return {
     back: orders.length ? Math.min(...orders) : 0,
     front: orders.length ? Math.max(...orders) : 0,
@@ -219,9 +266,13 @@ export function moveAnnotationLayer(
   order: number
 ): ReviewAnnotationEffects {
   if (!Number.isSafeInteger(order) || order < 0) throw Error('invalid-layer-order');
-  const clips = graphics(lane).sort((a, b) => a.order - b.order);
-  const from = clips.findIndex((c) => c.id === id);
-  if (from < 0) throw Error('missing-item');
+  const all = graphics(lane);
+  const item = all.find((c) => c.id === id);
+  if (!item) throw Error('missing-item');
+  const target = all.find((c) => c.order === order);
+  if (target && !sharesStack(item, target)) throw Error('invalid-layer-order');
+  const clips = all.filter((c) => sharesStack(item, c)).sort((a, b) => a.order - b.order);
+  const from = clips.indexOf(item);
   const to = clips.findIndex((c) => c.order === order);
   if (from === to) return lane;
   const orders = new Map([[id, order]]);
@@ -252,9 +303,13 @@ export function reorderGraphicLayers(
     .sort((a, b) => b.order - a.order);
   if (stack.length !== before.length || stack.some((item, index) => item.id !== before[index]))
     return lane;
-  const plane = (item: (typeof stack)[number]) =>
-    'kind' in item ? 'viewport' : (item.attachment ?? 'viewport');
-  if (stack.some((item) => plane(item) !== plane(stack[0]!))) return lane;
+  if (
+    stack.some(
+      (item) =>
+        !sharesStack(item, stack[0]!) || graphicAttachment(item) !== graphicAttachment(stack[0]!)
+    )
+  )
+    return lane;
   return orderedLane(lane, new Map(after.map((id, index) => [id, stack[index]!.order])));
 }
 
@@ -295,8 +350,11 @@ export function prepareReviewAnnotationAppend(
 }
 
 type RectangleFrame = {
+  matteOnly?: boolean;
+  layerStyle?: LayerStyle;
   kind: GraphicKind;
   strokeWidth?: number;
+  headSize?: number;
   attachment: 'viewport';
   id: string;
   order: number;
@@ -304,23 +362,64 @@ type RectangleFrame = {
 };
 export type ReviewGraphic = ReviewAnnotationTextClip | RectangleFrame;
 
+/** Removing the penultimate member dissolves the group. Never reset a survivor's pose. */
+export function remainingGraphicGroups(
+  groups: readonly ReviewGraphicGroup[],
+  removed: ReadonlySet<string>
+) {
+  return groups.flatMap((group) => {
+    const members = group.members.filter((id) => !removed.has(id));
+    if (members.length < 2) return [];
+    return [members.length === group.members.length ? group : { ...group, members }];
+  });
+}
+
 export function removeReviewGraphics(
   lane: ReviewAnnotationEffects,
-  ids: ReadonlySet<string>
+  ids: ReadonlySet<string>,
+  pose?: {
+    time: number;
+    segments?: readonly ReviewTimeSegment[] | undefined;
+    viewport: { width: number; height: number };
+  }
 ): ReviewAnnotationEffects {
+  function detach<T extends GraphicPlacement>(clip: T): T {
+    const style = clip.layerStyle;
+    const source = style?.mask?.sourceId ?? style?.combine?.sourceId;
+    if (!source || !ids.has(source)) return clip;
+    const copy = { ...clip };
+    if (style?.blend) copy.layerStyle = { blend: style.blend };
+    else delete copy.layerStyle;
+    return copy;
+  }
+  function detachTitle(clip: ReviewAnnotationTextClip): ReviewAnnotationTextClip {
+    if (!clip.parent || !ids.has(clip.parent.id)) return clip;
+    const { parent, ...rest } = clip;
+    const detached = { ...rest, clipToBox: true as const };
+    const source = lane.shapeClips?.find((item) => item.id === parent.id);
+    if (!source || !pose) return detached;
+    const elapsed =
+      source.visualAnchor && pose.segments
+        ? resolveReviewVisualAnchorTime(source.visualAnchor, pose.segments, pose.time)
+        : pose.time - source.start;
+    const frame = sampleRectangle(source, source, Math.max(0, elapsed ?? 0));
+    return followShape(detached, parent.pose, frame, pose.viewport);
+  }
+  const { graphicGroups, ...rest } = lane;
+  const groups = graphicGroups && remainingGraphicGroups(graphicGroups, ids);
   return {
-    ...lane,
-    instances: lane.instances.filter((clip) => !ids.has(clip.id)),
-    ...(lane.shapeClips ? { shapeClips: lane.shapeClips.filter((clip) => !ids.has(clip.id)) } : {}),
+    ...rest,
+    ...(groups?.length ? { graphicGroups: groups } : {}),
+    instances: lane.instances.filter((clip) => !ids.has(clip.id)).map(detach),
+    ...(lane.shapeClips
+      ? { shapeClips: lane.shapeClips.filter((clip) => !ids.has(clip.id)).map(detach) }
+      : {}),
     ...(lane.textClips
       ? {
           textClips: lane.textClips
             .filter((clip) => !ids.has(clip.id))
-            .map((clip) => {
-              if (!clip.parent || !ids.has(clip.parent.id)) return clip;
-              const { parent: _, ...rest } = clip;
-              return { ...rest, clipToBox: true as const };
-            }),
+            .map(detach)
+            .map(detachTitle),
         }
       : {}),
   };

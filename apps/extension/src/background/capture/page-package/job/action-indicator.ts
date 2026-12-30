@@ -1,22 +1,16 @@
 import { browserAction } from '@sniptale/platform/browser/action';
 import { DEFAULT_COLOR_ACCENT } from '@sniptale/ui/default-colors/constants';
-import { translate } from '../../../../platform/i18n';
+import { actionIndicator } from '../../../application/action-indicator';
 import { translatePopupExportJob, type ActivePopupExportJob } from './runtime-state';
 
 const ACTION_ICON_SIZES = [16, 32] as const;
 const ACTION_ICON_FRAME_INTERVAL_MS = 420;
 const POPUP_RESTORE_RETRY_DELAY_MS = 120;
-const DEFAULT_ACTION_ICON_PATHS = {
-  16: 'icons/icon-16.png',
-  48: 'icons/icon-48.png',
-  128: 'icons/icon-128.png',
-};
 
 type PagePackageActionIndicatorDeps = {
   openPopup: (options?: chrome.action.OpenPopupOptions) => Promise<void>;
   renderFrame: (size: number, frame: number) => ImageData;
-  setIcon: (details: Parameters<typeof chrome.action.setIcon>[0]) => Promise<void>;
-  setTitle: (details: chrome.action.TitleDetails) => Promise<void>;
+  startExport: ReturnType<typeof actionIndicator.getOwner>['startExport'];
 };
 
 function renderCaptureIconFrame(size: number, frame: number): ImageData {
@@ -47,8 +41,7 @@ function renderCaptureIconFrame(size: number, frame: number): ImageData {
 const DEFAULT_DEPS: PagePackageActionIndicatorDeps = {
   openPopup: (options) => browserAction.openPopup(options),
   renderFrame: renderCaptureIconFrame,
-  setIcon: (details) => browserAction.setIcon(details),
-  setTitle: (details) => browserAction.setTitle(details),
+  startExport: (label) => actionIndicator.getOwner().startExport(label),
 };
 
 function waitForPopupBrowserTransition(): Promise<void> {
@@ -89,6 +82,9 @@ export function startPagePackageActionIndicator(
   deps: PagePackageActionIndicatorDeps = DEFAULT_DEPS
 ): () => Promise<void> {
   if (!shouldPresentPagePackageProgress(job)) return async () => undefined;
+  const indicator = deps.startExport(
+    translatePopupExportJob(job, 'popup.export.batchCollectingMessage')
+  );
   let frame = 0;
   const paint = () => {
     try {
@@ -96,29 +92,17 @@ export function startPagePackageActionIndicator(
         ACTION_ICON_SIZES.map((size) => [size, deps.renderFrame(size, frame)])
       );
       frame = (frame + 1) % 6;
-      void Promise.resolve()
-        .then(() => deps.setIcon({ imageData }))
-        .catch(() => undefined);
+      indicator.update({ imageData });
     } catch {
       // Action presentation must never interrupt the capture authority.
     }
   };
   paint();
-  void Promise.resolve()
-    .then(() =>
-      deps.setTitle({ title: translatePopupExportJob(job, 'popup.export.batchCollectingMessage') })
-    )
-    .catch(() => undefined);
   const timer = setInterval(paint, ACTION_ICON_FRAME_INTERVAL_MS);
 
   return async () => {
     clearInterval(timer);
-    await Promise.resolve()
-      .then(() => deps.setIcon({ path: DEFAULT_ACTION_ICON_PATHS }))
-      .catch(() => undefined);
-    await Promise.resolve()
-      .then(() => deps.setTitle({ title: translate('background.runtime.actionOpenApp') }))
-      .catch(() => undefined);
+    await indicator.finish();
     const originalWindowId = job.status.originalActiveTabs?.[0]?.windowId;
     await openPopupAfterBrowserTransition(job, () =>
       deps.openPopup(originalWindowId === undefined ? undefined : { windowId: originalWindowId })

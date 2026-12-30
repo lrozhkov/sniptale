@@ -26,12 +26,12 @@ vi.mock('../../../../features/quick-actions-presets/catalog', () => ({
   resetBundledQuickAction: vi.fn(),
 }));
 
-vi.mock('./meta', () => ({
+vi.mock('./meta', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./meta')>()),
   DynamicIcon: (props: { color?: string; name: string }) => {
     dynamicIconSpy(props);
     return <span data-testid="dynamic-icon">{props.name}</span>;
   },
-  formatHotkeyShort: () => 'Ctrl+Shift+K',
   getQuickActionColor: vi.fn(),
   getQuickActionMeta: () => 'Visible page',
 }));
@@ -79,9 +79,14 @@ it('renders enabled items across supported density variants and triggers the act
     await renderDensityVariant(density, onTriggerAction);
 
     const button = getContainer()?.querySelector('button');
-    expect(button?.getAttribute('data-popup-hint')).toBe(
-      'display:' + density + ' • Visible page • Ctrl+Shift+K'
-    );
+    expect(button?.dataset['popupHint']).toBe('display:' + density);
+    expect(button?.dataset['hintLabel']).toBe('display:' + density);
+    expect(button?.dataset['hintDescription']).toBe('Visible page');
+    expect(button?.getAttribute('aria-keyshortcuts')).toBe('Control+Shift+K');
+    expect(button?.hasAttribute('title')).toBe(false);
+    const keys = [...button!.querySelectorAll('kbd')];
+    expect(keys.map((key) => key.textContent)).toEqual(['Ctrl', 'Shift', 'K']);
+    expect(keys[0]?.parentElement?.getAttribute('aria-hidden')).toBe('true');
     expect(button?.className).toContain('group');
     expect(
       button?.querySelector('[data-testid="dynamic-icon"]')?.parentElement?.className
@@ -119,9 +124,11 @@ it('renders disabled items with the disabled title and blocks triggering', async
   const button = getContainer()?.querySelector('button');
 
   expect(button?.disabled).toBe(true);
-  expect(button?.getAttribute('data-popup-hint')).toBe(
-    'display:disabled-action • Visible page • Ctrl+Shift+K • Quick actions unavailable'
-  );
+  expect(button?.getAttribute('data-popup-hint')).toBe('Quick actions unavailable');
+  expect(button?.dataset['hintLabel']).toBe('display:disabled-action');
+  expect(button?.dataset['hintDescription']).toBe('Quick actions unavailable');
+  expect(button?.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(button?.querySelector('kbd')).toBeNull();
 
   act(() => {
     button?.click();
@@ -134,7 +141,32 @@ it('renders disabled items with the disabled title and blocks triggering', async
   });
 });
 
-it('omits the trailing hotkey chip when the quick action has no assigned shortcut', async () => {
+it('uses the assigned keys after remapping an action and on macOS', async () => {
+  vi.stubGlobal('navigator', { platform: 'MacIntel' });
+  const hotkey = { ctrlKey: false, altKey: true, metaKey: true, shiftKey: false, key: 'ArrowDown' };
+  const draw = (binding: typeof hotkey) =>
+    renderNode(
+      <QuickActionListItem
+        action={createQuickAction({ id: 'remapped', hotkey: binding })}
+        presets={[]}
+        density="tight"
+        onTriggerAction={vi.fn()}
+      />
+    );
+  await draw(hotkey);
+  const button = getContainer()!.querySelector('button')!;
+  expect(button.getAttribute('aria-keyshortcuts')).toBe('Meta+Alt+ArrowDown');
+  expect([...button.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual([
+    '⌘',
+    '⌥',
+    '↓',
+  ]);
+  await draw({ ...hotkey, metaKey: false, altKey: false, ctrlKey: true, key: 'ы' });
+  expect(button.getAttribute('aria-keyshortcuts')).toBe('Control+S');
+  expect([...button.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['Ctrl', 'S']);
+});
+
+it('omits the trailing keys when the quick action has no assigned shortcut', async () => {
   await renderNode(
     <QuickActionListItem
       action={{
@@ -147,5 +179,6 @@ it('omits the trailing hotkey chip when the quick action has no assigned shortcu
     />
   );
 
-  expect(getContainer()?.textContent).not.toContain('Ctrl+Shift+K');
+  expect(getContainer()?.querySelector('kbd')).toBeNull();
+  expect(getContainer()?.querySelector('[aria-keyshortcuts]')).toBeNull();
 });

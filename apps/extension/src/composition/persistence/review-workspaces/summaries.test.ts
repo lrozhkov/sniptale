@@ -1,3 +1,4 @@
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { setImmediate } from 'node:timers/promises';
 import { createReviewWorkspaceStoreFixture } from './store.test-support';
@@ -221,4 +222,64 @@ it('checks only named Review targets, independent of the material used to find t
   expect(result.map((entry) => entry.aggregateId)).toEqual(['linked', 'trashed']);
   expect(result[0]?.unavailableReason).toBe('unsupported-version');
   expect(result[1]?.lifecycle.trashedAt).toBe(2);
+});
+
+it('preserves the source generation for gallery commands even at an identical revision', async () => {
+  for (const generation of ['first', 'restored']) {
+    fixture.rows.get('video_workspaces')!.set(id, { ...head, generation });
+    expect((await listVideoWorkspaceSummaries())[0]).toMatchObject({ generation, revision: 2 });
+  }
+});
+
+it('shows admitted ramp heads without treating a summary as an editing permit', async () => {
+  const heads = fixture.rows.get('video_workspaces')!;
+  const entry = { mediaId: id, assetId: head.sourceAssetId, clips: 2, sounds: 1 };
+  const shared = {
+    ...head,
+    historyStart: 0,
+    ui: createQuickEditAdvancedState().ui,
+    generation: 'ramp-life',
+    hasEffectSnapshotsRow: false,
+    usageReferenceKeys: [usageReferenceKey('library-asset', id)],
+  };
+  heads.set(id, { ...shared, formatVersion: 9 });
+  const sequence = {
+    ...shared,
+    aggregateId: 'sequence',
+    sourceMediaId: 'recording:former',
+    formatVersion: 10,
+    sequenceSummary: { duration: 7.45, media: [entry] },
+  };
+  heads.set('sequence', sequence);
+  heads.set('future', { ...sequence, aggregateId: 'future', formatVersion: 11 });
+  heads.set('invalid', {
+    ...sequence,
+    aggregateId: 'invalid',
+    sequenceSummary: { duration: -1, media: [entry] },
+  });
+  heads.set('trashed', {
+    ...sequence,
+    aggregateId: 'trashed',
+    project: { ...head.project, lifecycle: { ...head.project.lifecycle, trashedAt: 3 } },
+  });
+  const before = structuredClone(fixture.rows);
+  const projects = await listVideoProjectsForEditing(id);
+  expect(projects).toMatchObject([
+    {
+      aggregateId: 'sequence',
+      generation: 'ramp-life',
+      hasRampFormat: true,
+      sourceMediaId: id,
+      source: { duration: 7.45 },
+      placements: [{ mediaId: id, clips: 2, sounds: 1 }],
+    },
+  ]);
+  const all = await listVideoWorkspaceSummaries([id, 'future', 'invalid'], readSpeedRamps);
+  expect(all.map((item) => item.unavailableReason)).toEqual([
+    'unsupported-version',
+    'invalid-workspace',
+    'invalid-workspace',
+  ]);
+  expect(all[0]).not.toHaveProperty('legacyOriginalId');
+  expect(fixture.rows).toEqual(before);
 });

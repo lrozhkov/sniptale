@@ -8,9 +8,12 @@ import { build as buildVite } from 'vite';
 import {
   createBlobOnlyInlineWorkerPlugin,
   createReleaseSafeDependencyAliasPlugin,
+  createStaticAxePlugin,
   createZodRuntimeFallbackPlugin,
+  extensionWorkerOptions,
   transformZodCompiler,
 } from '../../../apps/extension/build/injected-build-support';
+import { transformAxeSource } from '../../release/package/axe-static.mjs';
 import { verifyDynamicCodeUsage } from '../../release/artifact-security/artifact-security-dynamic.mjs';
 
 import { expect, it, vi } from 'vitest';
@@ -23,6 +26,7 @@ vi.mock('@tailwindcss/postcss', () => ({
 }));
 
 const RELEASE_BUILD_SHIMS = [
+  'tooling/release/package/axe-static.mjs',
   'tooling/build/shims/readable-stream-browser-empty.cjs',
   'tooling/build/shims/set-immediate-function-only.cjs',
   'tooling/build/shims/zod-jitless.ts',
@@ -220,4 +224,143 @@ it('refuses direct Zod document compilation before the ambient constructor runs'
   vm.runInNewContext(result.outputFiles[0]!.text, context);
   expect(attempts).toBe(0);
   expect(context.result).toBe('The extension does not compile Zod documents.');
+});
+
+const axeFile = path.resolve('node_modules/axe-core/axe.js');
+const originalAxe = readFileSync(axeFile, 'utf8');
+
+function assertAxeBundle(code: string) {
+  verifyDynamicCodeUsage('axe-bundle.js', code);
+  const notice = originalAxe.slice(3, originalAxe.indexOf('*/'));
+  for (const line of notice
+    .split('\n')
+    .map((part) => part.trim())
+    .filter(Boolean))
+    expect(code.includes(line), line).toBe(true);
+  const context = vm.createContext(
+    { setTimeout, clearTimeout },
+    { codeGeneration: { strings: false, wasm: false } }
+  );
+  vm.runInContext(code, context);
+  expect(vm.runInContext('engine.version', context)).toBe('4.14.1');
+  expect(
+    vm.runInContext("engine.getRules().some(rule => rule.ruleId === 'image-alt')", context)
+  ).toBe(true);
+  expect(() =>
+    vm.runInContext(
+      "engine.configure({ checks: [{ id: 'test', evaluate: 'function () { return true; }' }] })",
+      context
+    )
+  ).toThrow('does not compile axe strings');
+}
+
+it('ships the injected axe engine with static rules and no dynamic compiler', async () => {
+  const bundle = await build({
+    entryPoints: [axeFile],
+    plugins: [createReleaseSafeDependencyAliasPlugin(process.cwd())],
+    globalName: 'engine',
+    format: 'iife',
+    legalComments: 'eof',
+    bundle: true,
+    write: false,
+    minify: true,
+    platform: 'browser',
+  });
+  assertAxeBundle(bundle.outputFiles[0]!.text);
+});
+
+it('ships the Vite axe engine with static rules and no dynamic compiler', async () => {
+  const bundle = await buildVite({
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [createStaticAxePlugin(process.cwd())],
+    build: {
+      lib: { entry: axeFile, name: 'engine', formats: ['iife'] },
+      minify: true,
+      write: false,
+    },
+  });
+  const result = Array.isArray(bundle) ? bundle[0] : bundle;
+  if (!result || !('output' in result)) throw new Error('Missing Vite axe output');
+  const chunk = result.output.find((file) => file.type === 'chunk');
+  if (!chunk || chunk.type !== 'chunk') throw new Error('Missing Vite axe chunk');
+  assertAxeBundle(chunk.code);
+});
+
+it('binds the axe transform to the exact module and rejects changed bytes', () => {
+  const plugin = createStaticAxePlugin(process.cwd());
+  const transform = plugin.transform;
+  if (typeof transform !== 'function') throw new Error('Missing axe transform');
+  const apply = (id: string, code = originalAxe) => Reflect.apply(transform, undefined, [code, id]);
+  expect(apply(axeFile).code).toBe(transformAxeSource(originalAxe));
+  expect(apply(axeFile.replaceAll('/', '\\')).code).toBe(transformAxeSource(originalAxe));
+  expect(apply(axeFile + '?commonjs-proxy')).toBeNull();
+  expect(apply('\0' + axeFile)).toBeNull();
+  expect(apply(path.resolve('other/axe-core/axe.js'))).toBeNull();
+  expect(() => apply(axeFile, originalAxe + '\n')).toThrow('axe-core');
+  expect(() => verifyDynamicCodeUsage('upstream.js', originalAxe)).toThrow('forbidden dynamic');
+});
+
+// A Vite worker has its own plugin list, including when its text is inside the parent bundle.
+it.each([false, true])('disables Zod compilation in Vite workers (inline=%s)', async (inline) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'sniptale-zod-worker-'));
+  const entry = path.join(root, 'entry.js');
+  const doc = path.resolve('node_modules/zod/v4/core/doc.js');
+  try {
+    writeFileSync(
+      entry,
+      `import Factory from './job.js?worker${inline ? '&inline' : ''}'; globalThis.factory = Factory;`
+    );
+    writeFileSync(
+      path.join(root, 'job.js'),
+      `import { Doc } from ${JSON.stringify(doc)};
+       const doc = new Doc(['input']);
+       doc.write('return input;');
+       try { doc.compile(); } catch (error) { globalThis.message = error.message; }`
+    );
+    const result = await buildVite({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      worker: extensionWorkerOptions(process.cwd()),
+      build: { write: false, lib: { entry, name: 'Proof', formats: ['iife'] } },
+    });
+    const output = Array.isArray(result) ? result[0] : result;
+    if (!output || !('output' in output)) throw new Error('Missing Vite worker build');
+    const chunk = output.output.find((file) => file.type === 'chunk');
+    const asset = output.output.find((file) => file.type === 'asset');
+    if (!chunk || chunk.type !== 'chunk') throw new Error('Missing Vite worker launcher');
+    let source: string;
+    if (inline) {
+      const urls: Blob[] = [];
+      const context = {
+        Blob,
+        Worker: class {
+          addEventListener = vi.fn();
+        },
+        URL: {
+          createObjectURL(blob: Blob) {
+            urls.push(blob);
+            return 'blob:proof';
+          },
+          revokeObjectURL: vi.fn(),
+        },
+      };
+      vm.runInNewContext(chunk.code + '\nnew globalThis.factory();', { ...context, self: context });
+      expect(urls).toHaveLength(1);
+      source = await urls[0]!.text();
+    } else {
+      if (!asset || asset.type !== 'asset') throw new Error('Missing Vite worker asset');
+      source = Buffer.from(asset.source).toString('utf8');
+    }
+    verifyDynamicCodeUsage('worker.js', source);
+    const target = {
+      message: '',
+      self: { URL: { revokeObjectURL: vi.fn() }, location: { href: 'blob:proof' } },
+    };
+    vm.runInNewContext(source, target, { contextCodeGeneration: { strings: false, wasm: false } });
+    expect(target.message).toBe('The extension does not compile Zod documents.');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

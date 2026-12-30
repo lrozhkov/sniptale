@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extension-browser-launch';
+import { chooseInspectorValue, expectInspectorValue } from '../support/inspector-utilities';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { translate } from '../support/catalog-fixture';
 
@@ -165,15 +166,10 @@ for (const size of [
         expect(
           Math.abs(toggleBox.y + toggleBox.height / 2 - thumbBox.y - thumbBox.height / 2)
         ).toBeLessThanOrEqual(0.5);
-        await panel
-          .getByRole('button', { name: label('gallery.videoReview.previewPaused'), exact: true })
-          .click();
-        await page
-          .getByRole('option', {
-            name: label('gallery.videoReview.previewPausedDetailed'),
-            exact: true,
-          })
-          .click();
+        const quality = label('gallery.videoReview.previewPaused');
+        const detailed = label('gallery.videoReview.previewPausedDetailed');
+        await chooseInspectorValue(page, panel, quality, detailed);
+        await expectInspectorValue(panel, quality, detailed);
         await expect(
           review.locator(
             '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'

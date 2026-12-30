@@ -8,7 +8,10 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { createVideoProject, createProjectExportEntry } from '../projects/index.test-support';
 import { createVideoProjectFromRecording } from '../../../features/video/project/factories/creation';
-import { buildRecordingMediaEntry } from '../media-library/entry-mapping';
+import {
+  buildProjectExportMediaEntry,
+  buildRecordingMediaEntry,
+} from '../media-library/entry-mapping';
 import { parseVideoProjectEntry } from '../projects/read-guards';
 import { saveVideoProject, deleteVideoProject } from '../projects/index';
 import { hashCaptureText, parseSyncCaptureRecord } from './guards';
@@ -800,7 +803,7 @@ it('preserves publication identity and its causal successor across all phases', 
   });
 });
 
-it('publishes a recording Montage export and preserves its capture through the next save', async () => {
+async function publishRecordingMontageExport(priorCount: number) {
   const { publishProjectExportJournal, PROJECT_EXPORT_PUBLICATION_DOMAIN } =
     await import('../projects/asset-publication');
   const recording = {
@@ -864,6 +867,26 @@ it('publishes a recording Montage export and preserves its capture through the n
     size: exported.size,
     location: { kind: 'opfs', objectKey: `objects/${exported.assetId}` },
   };
+  const prior = Array.from({ length: priorCount }, (_, index) => {
+    const id = `saved-${index}`;
+    const assetId = `bytes-${id}`;
+    const entry = { ...exported, id, assetId };
+    const mirror = buildProjectExportMediaEntry(entry);
+    table('project_exports').set(id, entry);
+    table('media_library').set(mirror.id, mirror);
+    table('asset_refs').set(assetId, {
+      ...ref,
+      assetId,
+      location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+    });
+    table('asset_owners').set(JSON.stringify(['project-export', id, 'body']), {
+      assetId,
+      ownerId: id,
+      ownerKind: 'project-export',
+      role: 'body',
+    });
+    return entry;
+  });
   const journal = {
     journalId: 'recording-montage-export-journal',
     domain: PROJECT_EXPORT_PUBLICATION_DOMAIN,
@@ -909,14 +932,36 @@ it('publishes a recording Montage export and preserves its capture through the n
   const saved = await forceCheckpoint(pending);
   if (!saved) throw new Error('Expected successor checkpoint');
   expect(saved.basis).toEqual([published.operationId]);
-  expect(saved).toMatchObject({ change: { rows: { exports: [exported] } } });
+  if (saved?.phase !== 'native' || saved.change.kind !== 'video-project')
+    throw new Error('Expected the successor project capture');
+  const rows = saved.change.rows;
+  const entries = [...prior, exported];
+  expect(new Set(rows.exports)).toEqual(new Set(entries));
+  expect(new Set(rows.refs.map((item) => item.assetId))).toEqual(
+    new Set([sourceRef.assetId, ...entries.map((item) => item.assetId)])
+  );
+  expect(new Set(rows.media.map((item) => item.id))).toEqual(
+    new Set([media.id, ...entries.map((item) => `export:${item.id}`)])
+  );
+  expect(rows.mediaDependencies?.map((item) => item.mediaId)).toEqual([media.id]);
   expect(currentProject().project.name).toBe('Saved after export');
   expect(table('recordings').get(recording.id)).toEqual(recording);
   expect(table('asset_refs').get(recording.assetId)).toEqual(sourceRef);
   expect(table('asset_owners').get(JSON.stringify(['recording', recording.id, 'body']))).toEqual(
     sourceOwner
   );
+}
+
+it('publishes a recording Montage export and preserves its capture through the next save', async () => {
+  await publishRecordingMontageExport(0);
 });
+
+it.each([32, 33])(
+  'publishes and checkpoints all %s saved exports alongside the recording',
+  async (count) => {
+    await publishRecordingMontageExport(count - 1);
+  }
+);
 
 it('coalesces ten real native project saves into one due immutable checkpoint', async () => {
   table('sync_capture').set('profile', { ...profile(), checkpointIntervalMs: 300000 });

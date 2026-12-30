@@ -22,7 +22,8 @@ beforeAll(async () => {
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FileArchive, FileCode, Library } from 'lucide-react';
+import { FileArchive, FileCode } from 'lucide-react';
+import { IrisLibrary } from '../../../../ui/application-icons';
 
 const popupActionButtonMock = vi.hoisted(() => vi.fn());
 
@@ -130,7 +131,7 @@ describe('ExportFooterPrimaryActionButton', () => {
   });
 
   it.each([
-    ['save', 'Сохранить в библиотеку', Library],
+    ['save', 'Сохранить в библиотеку', IrisLibrary],
     ['html', 'Скачать HTML', FileCode],
     ['export', 'Скачать ZIP', FileArchive],
   ] as const)(

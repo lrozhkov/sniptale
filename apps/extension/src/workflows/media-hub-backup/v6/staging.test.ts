@@ -16,7 +16,11 @@ vi.mock('../../../composition/persistence/assets', async (importOriginal) => ({
   discardPreparedAsset: mocks.discard,
 }));
 
-import { stageArchiveRootObjects, stageRootObjects } from './staging';
+import {
+  stageArchiveRootObjects,
+  stageRootObjects,
+  StagedObjectIntegrityMismatch,
+} from './staging';
 
 const descriptor = {
   mediaSubtype: 'library-item' as const,
@@ -217,6 +221,22 @@ it('rejects equal-size corruption before finalization', async () => {
   expect(mocks.abort).toHaveBeenCalledOnce();
   expect(mocks.finalize).not.toHaveBeenCalled();
 });
+
+it.each(['tiny', 'radio', 'oversized'])(
+  'classifies only verified length or digest mismatch for another physical read: %s',
+  async (bytes) => {
+    const stage = () =>
+      stageRootObjects({
+        objects: [object],
+        expectedSha256: new Map([[object.objectId, MEDIA_SHA256]]),
+        readObject: async () => streamedSource([bytes]),
+      });
+    await expect(stage()).rejects.toBeInstanceOf(StagedObjectIntegrityMismatch);
+    mocks.abort.mockRejectedValueOnce(new Error('abort failed'));
+    await expect(stage()).rejects.toBeInstanceOf(AggregateError);
+    expect(mocks.finalize).not.toHaveBeenCalled();
+  }
+);
 
 it.each([
   { name: 'missing', hashes: new Map<string, string>() },

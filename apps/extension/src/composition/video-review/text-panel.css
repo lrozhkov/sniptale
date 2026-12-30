@@ -5,6 +5,7 @@
   min-block-size: 0;
   min-inline-size: 0;
   block-size: 100%;
+  padding-block-start: 8px;
   overflow-x: clip;
   container: review-text-panel / inline-size;
 }
@@ -116,7 +117,7 @@
   color: var(--sniptale-color-accent);
   font-size: 12px;
   line-height: 16px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .review-text-filters-reset:hover {
@@ -329,7 +330,7 @@
 }
 
 .review-text-phrase-op-status[data-voice-status='changed'] {
-  color: var(--sniptale-color-warning-text, var(--sniptale-color-accent));
+  color: var(--sniptale-color-text-warning);
 }
 
 .review-text-list {
@@ -393,7 +394,7 @@
   line-height: 18px;
   font-weight: var(--sniptale-font-weight-interface);
   text-align: start;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .review-text-row-open:disabled {
@@ -429,7 +430,7 @@
 }
 
 .review-text-row-badge[data-voice-status='changed'] {
-  color: var(--sniptale-color-warning-text, var(--sniptale-color-accent));
+  color: var(--sniptale-color-text-warning);
 }
 
 .review-text-row-chevron {
@@ -463,7 +464,7 @@
   font-size: 12px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .review-text-row-jump:enabled:hover {
@@ -510,6 +511,10 @@
 }
 
 @media (max-height: 620px) {
+  .review-text-panel {
+    padding-block-start: 4px;
+  }
+
   .review-text-chrome {
     gap: 4px;
     padding-block-end: 4px;

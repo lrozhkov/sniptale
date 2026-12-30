@@ -101,7 +101,7 @@ it('matches parameter values independently of object key order, but requires the
   );
 });
 it('retains standalone pure-field builtin choices when no catalogue dependency is supplied', () => {
-  expect(glTransitionChoices()).toHaveLength(214);
+  expect(glTransitionChoices()).toHaveLength(GL_TRANSITIONS.length);
   expect(resolveGlTransitionChoice(undefined, 'CrossZoom')).toEqual(original);
 });
 

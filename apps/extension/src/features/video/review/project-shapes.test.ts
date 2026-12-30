@@ -1,4 +1,5 @@
 import { createResultFocus } from './editing-commands';
+import { readSpeedRamps } from './speed-ramp-storage';
 import { anchorReviewVisual, projectReviewVisualAnchor } from './visual-anchor';
 import {
   projectReviewAnnotationTextClip,
@@ -18,6 +19,7 @@ import {
   copyReviewGroup,
   splitReviewRectangle,
   createReviewRectangle,
+  createReviewPrivacy,
   parseReviewShape,
   reviewShapeAt,
 } from './annotation-effects/shape';
@@ -138,6 +140,58 @@ it.each(['rectangle', 'ellipse', 'line', 'arrow'] as const)(
   }
 );
 
+it.each(['outer', 'headSize', 'motionRotation'] as const)(
+  'requires Native 73 only when the project carries %s and restores the authored pose',
+  (field) => {
+    const { input, shape } = scene();
+    const title = createReviewAnnotationTextClip('label', 'Caption', 0, 7, 1);
+    input.document.advancedContent.annotationEffects!.textClips = [title];
+    if (field === 'headSize') {
+      shape.kind = 'arrow';
+      shape.strokeWidth = 2;
+    }
+    const prior = planReviewProjectConversion(input);
+    if (prior.status !== 'prepared') throw Error(JSON.stringify(prior.issues));
+    expect(prior.project.version).toBeLessThan(73);
+    if (field === 'outer')
+      shape.outer = { x: 0.6, y: -0.3, aspect: 16 / 9, scale: 0.8, rotation: 35 };
+    if (field === 'headSize') shape.headSize = 6;
+    if (field === 'motionRotation') title.motionRotation = Math.PI / 3;
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+    expect(plan.project.version).toBe(73);
+    expect(applyVideoProjectClipsPatch(prior.project, plan.project.clips).version).toBe(73);
+    const saved = JSON.parse(JSON.stringify(plan.project));
+    expect(parseHydratableVideoProject({ ...saved, version: 72 })).toBeNull();
+    const reopened = hydrateVideoProject(saved);
+    expect(isExportReadyVideoProject(reopened)).toBe(true);
+    const rectangle = reopened.clips.find((clip) => clip.type === 'SHAPE')!.rectangle!;
+    const label = reopened.clips.find(
+      (clip) => clip.type === 'TEXT' && clip.title?.id === title.id
+    );
+    if (label?.type !== 'TEXT' || !label.title) throw Error('missing-animated-title');
+    const text = label.title;
+    expect(rectangle.keys).toEqual(shape.keys);
+    expect(rectangle.outer).toEqual(shape.outer);
+    expect(rectangle.headSize).toBe(shape.headSize);
+    expect(text.motionRotation).toBe(title.motionRotation);
+    for (const time of [0, 1.25, 4, 5.5, 6.99]) {
+      const expected = reviewShapeAt(shape, time)!;
+      const layer = resolveVideoCompositionFrame(reopened, time).visualLayers.find(
+        (item) => item.kind === 'shape'
+      )!;
+      expect(layer.x).toBeCloseTo(expected.x * reopened.width, 7);
+      expect(layer.y).toBeCloseTo(expected.y * reopened.height, 7);
+      expect(layer.width).toBeCloseTo(expected.width * reopened.width, 7);
+      expect(layer.rotation).toBeCloseTo(expected.rotation, 7);
+    }
+    if (field === 'outer') rectangle.outer!.scale = 1000;
+    if (field === 'headSize') rectangle.headSize = 0;
+    if (field === 'motionRotation') text.motionRotation = 7;
+    expect(parseHydratableVideoProject(reopened)).toBeNull();
+  }
+);
+
 it('enforces schema, lane identities and order, preserving the original on refusal', () => {
   const { input, shape } = scene();
   const content = input.document.advancedContent;
@@ -199,6 +253,40 @@ it('enforces schema, lane identities and order, preserving the original on refus
   ]);
   expect(removed.annotationEffects?.shapeClips).toBeUndefined();
   expect(lane.shapeClips).toEqual([shape]);
+});
+
+it('samples a restored moving mask after removing its speed edit', () => {
+  const shape = createReviewPrivacy(2, 2.4, 0, 'cover');
+  shape.keys = {
+    x: [
+      { at: 0, id: 'left', value: 0.1, transition: 'linear' },
+      { at: shape.end - shape.start, id: 'right', value: 0.5, transition: 'hold' },
+    ],
+  };
+  const saved = (windowEnd: number) => {
+    const ramp = {
+      version: 1,
+      mode: 'speed',
+      sourceStart: 2,
+      sourceEnd: 10,
+      seconds: 2.45,
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+      curve: 'smooth',
+      windowStart: 0,
+      windowEnd,
+    };
+    const visualAnchor = [{ start: 2, end: 3, offset: 0, rate: 4, ramp }];
+    return JSON.parse(JSON.stringify({ ...shape, binding: 'recording', visualAnchor }));
+  };
+  expect(parseReviewShape(saved(0.4))).toBeNull();
+  expect(parseReviewShape(saved(0.25), readSpeedRamps)).toBeNull();
+  const restored = parseReviewShape(saved(0.4), readSpeedRamps)!;
+  expect(restored).toEqual(saved(0.4));
+  const map = buildReviewTimeMap(12, []);
+  // Halfway through the authored motion, the original ramp consumed 0.3125 s.
+  expect(reviewShapeAt(restored, 2.3125, map)?.x).toBeCloseTo(0.3, 12);
+  expect(reviewShapeAt(restored, 3, map)).toBeNull();
 });
 
 it('keeps a trimmed smooth curve editable through Native conversion and hydration', () => {

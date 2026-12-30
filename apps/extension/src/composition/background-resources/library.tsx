@@ -1,14 +1,20 @@
 import { MediaLibraryList } from '../../ui/media-library-list';
 import { NativeDrawer } from '@sniptale/ui/product-modal/native-drawer';
-import { DebouncedMediaLibraryHeader } from '../../ui/media-library-header';
+import { MediaLibraryHeader, useMediaLibraryQuery } from '../../ui/media-library-header';
+import {
+  useFolderNavigation,
+  PickerFolderTree,
+  type FolderNavigation,
+} from '../../ui/library-folders';
+import { usePickerFolders } from '../library-preview/folders';
+import {
+  listPickerMedia,
+  usePickerPreparation,
+  type PickerMedia,
+} from '../library-preview/catalog';
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  listMediaLibrary,
-  getMediaThumbnail,
-  getMediaAssetBlob,
-} from '../persistence/media-library';
-import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import { getMediaThumbnail } from '../persistence/media-library';
 import { listGallerySavedViews, type GallerySavedView } from '../persistence/gallery-saved-views';
 import { matchesLibraryFilters } from '../../features/media-hub/library-filters';
 import { translate } from '../../platform/i18n';
@@ -31,7 +37,7 @@ export function BackgroundLibraryThumbnail({
       observer.disconnect();
       void (async () => {
         const thumbnail = await getMediaThumbnail(mediaId);
-        const blob = thumbnail?.blob ?? (await getMediaAssetBlob(mediaId));
+        const blob = thumbnail?.blob;
         if (!blob || !active) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -80,20 +86,28 @@ export function BackgroundLibraryDrawer(props: {
 
 /** Library listing owns its read/search/retry lifecycle independently of modal placement. */
 function BackgroundLibraryContent(props: {
+  compactRight?: boolean;
   onSelect(id: string): void;
   onClose(): void;
   busy: boolean;
 }) {
-  const [items, setItems] = useState<MediaLibraryItem[]>([]);
+  const [items, setItems] = useState<PickerMedia[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [appliedQuery, setAppliedQuery] = useState('');
+  const input = useMediaLibraryQuery(setAppliedQuery);
+  const folders = useFolderNavigation(usePickerFolders('background'), items, appliedQuery, () => {
+    setAppliedQuery('');
+    input.setQuery('');
+  });
+  const preparation = usePickerPreparation();
+  const [failed, setFailed] = useState(false);
   const [views, setViews] = useState<GallerySavedView[]>([]);
   const [viewId, setViewId] = useState('');
   useEffect(() => {
     let active = true;
     setStatus('loading');
-    void Promise.all([listMediaLibrary(), listGallerySavedViews()])
+    void Promise.all([listPickerMedia(), listGallerySavedViews()])
       .then(([rows, savedViews]) => {
         if (!active) return;
         setItems(
@@ -116,9 +130,10 @@ function BackgroundLibraryContent(props: {
       active = false;
     };
   }, [attempt]);
-  const selected = views.find((view) => view.id === viewId);
+  const selected = !folders.enabled && views.find((view) => view.id === viewId);
   const visibleItems = items.filter(
     (item) =>
+      folders.accepts(item) &&
       item.filename.toLocaleLowerCase().includes(appliedQuery.trim().toLocaleLowerCase()) &&
       (!selected || matchesLibraryFilters(item, selected.filters, Date.now()))
   );
@@ -126,29 +141,56 @@ function BackgroundLibraryContent(props: {
   return (
     <>
       <BackgroundLibraryHeader
+        input={input}
+        navigation={folders}
         views={views}
         viewId={viewId}
         onViewChange={setViewId}
         onQuery={setAppliedQuery}
         onClose={props.onClose}
       />
-      <MediaLibraryList
-        label={title}
-        status={status}
-        total={items.length}
-        items={visibleItems}
-        busy={props.busy}
-        onSelect={props.onSelect}
-        onRetry={() => setAttempt((n) => n + 1)}
-        emptyLabel={translate('settings.editor.backgrounds.empty')}
-        thumbnail={(item) => <BackgroundLibraryThumbnail mediaId={item.id} fit="contain" />}
-      />
+      {failed && (
+        <p role="alert" className="px-4">
+          {translate('shared.libraryPicker.failed')}
+        </p>
+      )}
+      <div className="flex min-h-0 flex-1">
+        {folders.enabled && !props.compactRight && (
+          <div className="w-48 overflow-auto p-2">
+            <PickerFolderTree navigation={folders} />
+          </div>
+        )}
+        <MediaLibraryList
+          navigation={folders}
+          label={title}
+          status={status}
+          total={items.length}
+          items={visibleItems}
+          busy={props.busy}
+          unavailable={(item) => !!item.remote?.conflict}
+          onSelect={(id) => {
+            const item = visibleItems.find((row) => row.id === id);
+            if (!item) return;
+            setFailed(false);
+            void preparation
+              .run([item], ([target]) => {
+                if (target) props.onSelect(target);
+              })
+              .catch(() => setFailed(true));
+          }}
+          onRetry={() => setAttempt((n) => n + 1)}
+          emptyLabel={translate('settings.editor.backgrounds.empty')}
+          thumbnail={(item) => <BackgroundLibraryThumbnail mediaId={item.id} fit="contain" />}
+        />
+      </div>
     </>
   );
 }
 
 /** Header owns transient typing; applied filters remain with the listing. */
 function BackgroundLibraryHeader(props: {
+  input: ReturnType<typeof useMediaLibraryQuery>;
+  navigation: FolderNavigation;
   views: GallerySavedView[];
   viewId: string;
   onViewChange(id: string): void;
@@ -156,10 +198,14 @@ function BackgroundLibraryHeader(props: {
   onClose(): void;
 }) {
   return (
-    <DebouncedMediaLibraryHeader
+    <MediaLibraryHeader
+      navigation={props.navigation}
+      query={props.input.query}
+      onQueryChange={props.input.setQuery}
+      onComposingChange={props.input.setComposing}
+      onApplyQuery={() => props.onQuery(props.input.query)}
       title={translate('settings.editor.backgrounds.library')}
       dataUi="background.library"
-      onQuery={props.onQuery}
       searchLabel={translate('settings.editor.backgrounds.search')}
       filterLabel={translate('settings.editor.backgrounds.filter')}
       viewId={props.viewId}

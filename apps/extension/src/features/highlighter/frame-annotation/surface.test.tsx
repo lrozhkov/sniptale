@@ -672,8 +672,9 @@ it('exports standalone number and comment content without frame paint or interac
   )) {
     expect(['', 'none', 'hidden']).toContain(stroke.style.borderStyle);
   }
-  for (const fill of document.querySelectorAll('.sniptale-interactive-frame-fill')) {
-    expect(fill.getAttribute('style')).toContain('background: transparent');
+  for (const fill of document.querySelectorAll<HTMLElement>('.sniptale-interactive-frame-fill')) {
+    expect(fill.style.backgroundColor).toBe('transparent');
+    expect(fill.style.backgroundImage).toBe('none');
   }
   expect(document.querySelector('[contenteditable="true"]')).toBeNull();
   expect(html).not.toContain('sniptale-step-badge-move-handle');
@@ -731,7 +732,10 @@ it('recenters on font and size changes, preserves text on metric failure and rel
     }
   );
   vi.stubGlobal('getComputedStyle', (element: Element) => {
-    const style = nativeComputedStyle(element);
+    const measured = nativeComputedStyle(element);
+    const style = document.createElement('span').style;
+    style.fontFamily = measured.fontFamily;
+    style.letterSpacing = measured.letterSpacing;
     style.width = `${(element.textContent?.length ?? 0) * 9}px`;
     style.fontSize = '16.2px';
     style.fontWeight = '700';
@@ -760,17 +764,17 @@ it('recenters on font and size changes, preserves text on metric failure and rel
     expect(context.font).toContain('64px');
     sampleWidth = 2048;
     act(() => resize());
-    expect(value.style.translate).toBe('0px 0');
+    expect(value.style.translate).toBe('0px');
     expect(value.textContent).toBe('12');
     sampleWidth = 100;
     available = false;
     act(() => resize());
-    expect(value.style.translate).toBe('0px 0');
+    expect(value.style.translate).toBe('0px');
     expect(value.textContent).toBe('12');
     available = true;
     right = Number.NaN;
     act(() => fonts.dispatchEvent(new Event('loadingdone')));
-    expect(value.style.translate).toBe('0px 0');
+    expect(value.style.translate).toBe('0px');
     expect(value.textContent).toBe('12');
     act(() => root.unmount());
     const calls = context.measureText.mock.calls.length;

@@ -235,3 +235,41 @@ it.each([
   );
   expect(onPointerStart).not.toHaveBeenCalled();
 });
+
+it('keeps drag, mask controls and editable name independent on a long layer row', () => {
+  const onPointerStart = vi.fn();
+  const name = 'A very long imported screenshot layer name';
+  renderLayerRow({
+    onPointerStart,
+    layer: {
+      ...LAYER,
+      name,
+      layerMask: {
+        content: null,
+        mask: null,
+        enabled: true,
+        linked: true,
+        editable: true,
+        editing: false,
+      },
+    },
+  });
+  const controls = container!.querySelector('[data-ui="editor.layers.mask"]')!;
+  const grip = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.layers.drag-handle"]'
+  )!;
+  expect(controls.querySelectorAll('button')).toHaveLength(3);
+  expect(controls.closest('button')).toBeNull();
+  expect(controls.contains(grip)).toBe(false);
+  expect(container!.querySelector('button[title="' + name + '"]')).not.toBeNull();
+  const press = () => new MouseEvent('pointerdown', { bubbles: true, button: 0 });
+  for (const button of controls.querySelectorAll('button'))
+    act(() => {
+      button.dispatchEvent(press());
+    });
+  expect(onPointerStart).not.toHaveBeenCalled();
+  act(() => {
+    grip.dispatchEvent(press());
+  });
+  expect(onPointerStart).toHaveBeenCalledExactlyOnceWith('layer-1', expect.anything());
+});

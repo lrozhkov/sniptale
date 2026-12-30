@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import { ReviewFeedbackHost, ReviewFeedbackProvider } from './feedback';
+import { ReviewAnnotationIssue } from './annotation-feedback';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+} from '../../features/video/review/annotation-effects/shape';
 import {
   cameraSplitPanels,
   interpolateCameraScreen,
@@ -7,7 +12,7 @@ import {
 } from '../../features/video/project/camera/split';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
 import { createLiveTool } from './live-region-edit';
-import { act, useState } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -95,13 +100,17 @@ function fixture() {
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
     solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    layout: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    selectGraphic: vi.fn(),
+    previewBatch: vi.fn(),
+    applyBatch: vi.fn(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     change: vi.fn(),
     changeText: vi.fn<ReviewAnnotationEditing['editor']['changeText']>(),
     enabled: vi.fn(),
     remove: vi.fn(),
     duplicate: vi.fn(),
-    beginGesture: vi.fn(() => true),
+    beginGesture: vi.fn<ReviewAnnotationEditing['editor']['beginGesture']>(() => true),
     previewMovement: vi.fn(() => false),
     previewGesture: vi.fn(),
     cancelGesture: vi.fn(),
@@ -201,6 +210,10 @@ it('applies independent phase options and exposes only the settings each active 
     );
   }
   act(() => root.render(<Harness />));
+  const motion = host.querySelector<HTMLDetailsElement>('[data-section="animation"] details')!;
+  expect(motion.open).toBe(false);
+  await act(async () => motion.querySelector('summary')!.click());
+  expect(motion.open).toBe(true);
   expect(
     host.querySelector(`[aria-label="${labels('gallery.videoReview.annotationTextPeriod')}"]`)
   ).toBeNull();
@@ -259,6 +272,13 @@ it('applies independent phase options and exposes only the settings each active 
   expect(value.loop).toEqual({ preset: 'none', period: 2.5, amount: 0.6 });
 });
 
+function alignmentButtons() {
+  const name = labels('gallery.videoReview.annotationTextAlign');
+  return [
+    ...host.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${name}"] button`),
+  ];
+}
+
 it('lets a busy inspector show another phase while keeping its edits disabled', () => {
   const { editor } = fixture();
   act(() =>
@@ -268,6 +288,11 @@ it('lets a busy inspector show another phase while keeping its edits disabled', 
       </ReviewInspectorPresentation>
     )
   );
+  const alignment = alignmentButtons();
+  expect(alignment).toHaveLength(3);
+  expect(alignment.every((option) => option.disabled)).toBe(true);
+  act(() => alignment[0]!.click());
+  expect(editor.changeText).not.toHaveBeenCalled();
   const exit = host.querySelectorAll<HTMLButtonElement>(
     '[data-property-segments]:has(+ .review-text-motion-phase) button'
   )[2]!;
@@ -340,6 +365,23 @@ function expectTemplate(name: string) {
   expect(button(labels('gallery.videoReview.annotationTextTemplates')).textContent).toContain(name);
 }
 
+it('hides a title from its actions and restores it inline without changing its other fields', async () => {
+  const mounted = mountEditableTitle();
+  await mounted.render();
+  const label = labels('gallery.videoReview.annotationEnabled');
+  expect(host.textContent).not.toContain(label);
+  act(() => button(labels('gallery.videoReview.hideFromVideo')).click());
+  expect(mounted.read()).toEqual({ ...title, enabled: false });
+  act(() => button(labels('gallery.videoReview.showInVideo')).click());
+  expect(mounted.read()).toEqual(title);
+  act(() => button(labels('gallery.videoReview.hideFromVideo')).click());
+  const show = button(label);
+  expect(show.getAttribute('aria-label')).toBe(labels('shared.ui.stateChoice.on'));
+  act(() => show.click());
+  expect(mounted.read()).toEqual(title);
+  expect(host.textContent).not.toContain(label);
+});
+
 it('applies a template and edits font, marker and outline independently of its timing', async () => {
   const mounted = mountEditableTitle();
   await mounted.render();
@@ -356,12 +398,19 @@ it('applies a template and edits font, marker and outline independently of its t
     'gallery.videoReview.annotationTextFamily',
     'gallery.videoReview.annotationTextTypeface_oswald'
   );
-  await choose(
-    'gallery.videoReview.annotationTextAlign',
-    'gallery.videoReview.annotationTextAlignRight'
-  );
+  const alignment = alignmentButtons();
+  expect(alignment.map((option) => option.getAttribute('aria-label'))).toEqual([
+    labels('gallery.videoReview.annotationTextAlignLeft'),
+    labels('gallery.videoReview.annotationTextAlignCenter'),
+    labels('gallery.videoReview.annotationTextAlignRight'),
+  ]);
+  expect(alignment[1]!.getAttribute('aria-pressed')).toBe('true');
+  act(() => alignment[2]!.click());
+  expect(alignment[1]!.getAttribute('aria-pressed')).toBe('false');
+  expect(alignment[2]!.getAttribute('aria-pressed')).toBe('true');
   setValue('gallery.videoReview.annotationTextLineHeight', '130');
   setValue('gallery.videoReview.annotationTextLetterSpacing', '4');
+  expect(Number(field('gallery.videoReview.annotationTextOpacity').value)).toBe(100);
   setValue('gallery.videoReview.annotationTextOpacity', '70');
   setValue('gallery.videoReview.annotationTextPaddingX', '25');
   setValue('gallery.videoReview.annotationTextPaddingY', '10');
@@ -369,6 +418,11 @@ it('applies a template and edits font, marker and outline independently of its t
   setValue('gallery.videoReview.annotationTextOutlineWidth', '8');
   setValue('gallery.videoReview.annotationTextOutlineOpacity', '80');
   act(() => button(labels('gallery.videoReview.annotationTextShadow')).click());
+  const shadow = field('gallery.videoReview.annotationTextShadowBlur').closest('details')!;
+  expect(field('gallery.videoReview.annotationTextShadowOpacity').closest('details')).toBe(shadow);
+  expect(shadow.open).toBe(false);
+  await act(async () => shadow.querySelector('summary')!.click());
+  expect(shadow.open).toBe(true);
   setValue('gallery.videoReview.annotationTextShadowOpacity', '40');
   expect(mounted.read().appearance).toMatchObject({
     family: 'oswald',
@@ -799,20 +853,32 @@ it('keeps the latest profile templates when an older read finishes or fails late
   );
 });
 
+function withTextFeedback(editor: ReviewAnnotationEditing['editor'], inspector: ReactNode) {
+  return (
+    <ReviewFeedbackProvider>
+      {inspector}
+      <ReviewAnnotationIssue editor={editor} busy={false} admit={(action) => action()} />
+      <ReviewFeedbackHost />
+    </ReviewFeedbackProvider>
+  );
+}
+
 it('cancels or confirms a text draft and routes retry through the editor', () => {
   const { editor } = fixture();
-  const render = (overrides: Partial<ReviewAnnotationEditing['editor']> = {}) =>
+  const render = (overrides: Partial<ReviewAnnotationEditing['editor']> = {}) => {
+    const current = { ...editor, ...overrides };
     act(() =>
       root.render(
-        <ReviewAnnotationTextInspector
-          clip={title}
-          editor={{ ...editor, ...overrides }}
-          busy={false}
-        />
+        withTextFeedback(
+          current,
+          <ReviewAnnotationTextInspector clip={title} editor={current} busy={false} />
+        )
       )
     );
+  };
   render();
   const text = host.querySelector('textarea')!;
+  expect(text.maxLength).toBe(4096);
   act(() => {
     text.focus();
     input(text, 'Unconfirmed');
@@ -832,6 +898,7 @@ it('cancels or confirms a text draft and routes retry through the editor', () =>
   expect(editor.previewGesture).toHaveBeenCalledWith({ text: 'Confirmed' });
   expect(editor.commitGesture).toHaveBeenCalledOnce();
   render({ failure: 'save', pending: true });
+  expect(host.querySelectorAll('[data-review-issue="annotation-save"]')).toHaveLength(1);
   const retry = host.querySelector<HTMLButtonElement>(
     `button[aria-label="${labels('gallery.videoReview.retry')}"]`
   )!;
@@ -1287,6 +1354,54 @@ it('projects text overlays into split panes, unprojects drags, and keeps overlay
   }
 });
 
+it('uses the same rectangle number for a text parent and a mask after a blur area', async () => {
+  const { editor } = fixture();
+  const blur = createReviewPrivacy(1, 4, 0, 'blur');
+  const first = createReviewRectangle(1, 4, 1);
+  const second = createReviewRectangle(1, 4, 2);
+  const mask = { sourceId: second.id, inverted: false, feather: 0 };
+  const clip = { ...title, order: 3, layerStyle: { mask } };
+  const lane = { ...editor.lane, textClips: [clip], shapeClips: [blur, first, second] };
+  const geometry = createReviewAnnotationGeometry({
+    source: size,
+    output: size,
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    background: { enabled: false },
+  })!;
+  let edited = title;
+  act(() =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewAnnotationTextInspector
+          headerTemplates
+          clip={clip}
+          busy={false}
+          time={2}
+          editor={{
+            ...editor,
+            lane,
+            previewLane: lane,
+            geometry: { read: () => geometry, subscribe: () => () => undefined },
+            changeText: (_id, change) => {
+              edited = change(clip);
+            },
+          }}
+        />
+      </ReviewInspectorPresentation>
+    )
+  );
+  const rectangle = labels('gallery.videoReview.shapeName');
+  expect(button(labels('gallery.videoReview.layerSource')).textContent).toContain(rectangle + ' 3');
+  await act(async () => button(labels('gallery.videoReview.annotationAttachment')).click());
+  const parents = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].filter(
+    (item) => item.textContent?.startsWith(rectangle)
+  );
+  expect(parents.map((item) => item.textContent)).toEqual([rectangle + ' 2', rectangle + ' 3']);
+  await act(async () => parents[1]!.click());
+  expect(edited.parent?.id).toBe(mask.sourceId);
+  expect(edited.layerStyle?.mask).toEqual(mask);
+});
+
 it('binds a title to a moving shape and releases it in place at the selected time', async () => {
   const { editor } = fixture();
   const shape = createReviewRectangle(1, 4, 1);
@@ -1372,6 +1487,7 @@ it('switches text attachment in Placement and rejects unavailable conversions', 
         <ReviewAnnotationTextInspector
           clip={clip}
           busy={false}
+          alignment={<div data-graphic-alignment="" />}
           editor={{
             ...editor,
             lane,
@@ -1420,6 +1536,13 @@ it('switches text attachment in Placement and rejects unavailable conversions', 
   expect(value.fontSize).toBeCloseTo(title.fontSize / 2, 8);
 
   // Editing canonical placement fields previews and commits transform updates.
+  const geometry = field('gallery.videoReview.annotationX').closest('details')!;
+  const links = button(labels('gallery.videoReview.annotationAttachment')).closest('details')!;
+  expect(links.nextElementSibling?.hasAttribute('data-graphic-alignment')).toBe(true);
+  expect(links.parentElement?.nextElementSibling).toBe(geometry);
+  expect(geometry.open).toBe(false);
+  await act(async () => geometry.querySelector('summary')!.click());
+  expect(geometry.open).toBe(true);
   setValue('gallery.videoReview.annotationX', '25');
   setValue('gallery.videoReview.annotationRotation', '45');
   expect(previewGesture).toHaveBeenCalledWith({
@@ -1629,7 +1752,7 @@ it(
 );
 
 it(
-  'renders showStatus toggles, dependent parameter insets, separated motion phases, ' +
+  'renders standalone appearance groups, dependent parameter insets, separated motion phases, ' +
     'notices, and remembers tabs',
   async () => {
     const { editor } = fixture();
@@ -1659,24 +1782,31 @@ it(
       },
     };
 
+    const failed = { ...editor, failure: 'save' as const };
     act(() =>
       root.render(
-        <ReviewInspectorPresentation value="all">
-          <ReviewAnnotationTextInspector
-            clip={clipA}
-            busy={false}
-            editor={{ ...editor, failure: 'save' }}
-          />
-        </ReviewInspectorPresentation>
+        withTextFeedback(
+          failed,
+          <ReviewInspectorPresentation value="all">
+            <ReviewAnnotationTextInspector clip={clipA} busy={false} editor={failed} />
+          </ReviewInspectorPresentation>
+        )
       )
     );
-    // Canonical notice classes for error and unavailable attachment status.
-    expect(host.querySelector('.review-inspector-notice[role="alert"]')).not.toBeNull();
+    // The preview owns recovery. The attachment status remains next to its controls.
+    expect(
+      host.querySelector('[data-review-issue="annotation-save"][role="alert"]')?.textContent
+    ).toContain(labels('gallery.videoReview.annotationEditFailed'));
+    expect(host.querySelector('.review-inspector-notice[role="alert"]')).toBeNull();
     expect(host.querySelector('.review-inspector-notice[role="status"]')).not.toBeNull();
 
-    // Segmented state-choice toggles render parameter rows for Show annotation, Outline, and Shadow.
+    const background = field('gallery.videoReview.annotationTextOpacity').closest('details')!;
+    const effects = button(labels('gallery.videoReview.annotationTextShadow')).closest('details')!;
+    expect(background.open).toBe(true);
+    expect(effects.open).toBe(true);
+    expect(background.parentElement?.classList.contains('sniptale-inspector-column')).toBe(true);
+    expect(effects.parentElement).toBe(background.parentElement);
     for (const keyName of [
-      'gallery.videoReview.annotationEnabled',
       'gallery.videoReview.annotationTextOutline',
       'gallery.videoReview.annotationTextShadow',
     ] as const) {
@@ -1691,6 +1821,7 @@ it(
     // Keep the other presets visible without mounting their controls.
     const phases = host.querySelectorAll('fieldset.review-text-motion-phase');
     expect(phases).toHaveLength(1);
+    expect(phases[0]!.closest('details')?.open).toBe(true);
     const summary = phases[0]!.previousElementSibling!;
     expect(summary.querySelectorAll('button')).toHaveLength(3);
     for (const preset of ['slide', 'shine', 'fade'] as const) {
@@ -1720,11 +1851,11 @@ it(
     );
 
     // rememberSection={true} preserves the active tab when switching between text clips.
-    function SwitchHarness() {
+    function SwitchHarness({ presentation }: { presentation: 'all' | 'sections' }) {
       const [active, setActive] = useState<'a' | 'b'>('a');
       return (
         <ReviewInspectorPresentation
-          value="sections"
+          value={presentation}
           section="selected"
           selectionScope="annotation-text"
         >
@@ -1740,14 +1871,31 @@ it(
         </ReviewInspectorPresentation>
       );
     }
-    act(() => root.render(<SwitchHarness />));
+    const render = (presentation: 'all' | 'sections') =>
+      act(() => root.render(<SwitchHarness presentation={presentation} />));
+    const phase = () => host.querySelector('.review-text-motion-phase')!;
+    const exit = labels('gallery.videoReview.annotationTextExit');
+    const entrance = labels('gallery.videoReview.annotationTextEntrance');
+    render('sections');
     const animationTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) =>
       tab.textContent?.includes(labels('gallery.videoReview.annotationTextMotion'))
     )!;
     act(() => animationTab.click());
-    expect(host.querySelector('[data-section="animation"]')).not.toBeNull();
+    expect(host.querySelector('[data-section="animation"] details[open]')).not.toBeNull();
+    const exitButton = phase().previousElementSibling!.querySelectorAll('button')[2]!;
+    act(() => exitButton.click());
+    expect(exitButton.getAttribute('aria-pressed')).toBe('true');
+    act(() => host.querySelector<HTMLButtonElement>('[role="tab"]')!.click());
+    act(() => animationTab.click());
+    expect(phase().getAttribute('aria-label')).toBe(exit);
+    render('all');
+    expect(phase().getAttribute('aria-label')).toBe(exit);
+    render('sections');
+    expect(phase().getAttribute('aria-label')).toBe(exit);
     act(() => host.querySelector<HTMLButtonElement>('[data-switch-clip]')!.click());
     expect(host.querySelector('[data-section="animation"]')).not.toBeNull();
+    expect(phase().getAttribute('aria-label')).toBe(entrance);
+    expect(editor.changeText).not.toHaveBeenCalled();
   }
 );
 
@@ -4994,4 +5142,144 @@ it('coalesces mounted text duplicate and remove bursts until idle with separate 
     await harness.dispose();
     vi.useRealTimers();
   }
+});
+
+it('attaches a grouped title only to a shape in its own group and keeps its current plane', async () => {
+  const { editor } = fixture();
+  const first = createReviewRectangle(1, 4, 1);
+  const external = createReviewRectangle(1, 4, 2);
+  const group = {
+    id: 'group',
+    name: 'Lower third',
+    members: [title.id, first.id],
+    x: 0.5,
+    y: 0.5,
+    width: 0.8,
+    height: 0.3,
+    scale: 1,
+    rotation: 0,
+  };
+  const geometry = createReviewAnnotationGeometry({
+    source: { width: 640, height: 360 },
+    output: { width: 1280, height: 720 },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    background: { enabled: false },
+  })!;
+  const lane = { ...editor.lane, shapeClips: [first, external], graphicGroups: [group] };
+  let edited = title;
+  act(() =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewAnnotationTextInspector
+          time={2}
+          clip={title}
+          busy={false}
+          editor={{
+            ...editor,
+            lane,
+            previewLane: lane,
+            geometry: { read: () => geometry, subscribe: () => () => undefined },
+            changeText: (_id, change) => {
+              edited = change(title);
+            },
+          }}
+        />
+      </ReviewInspectorPresentation>
+    )
+  );
+  await act(async () => button(labels('gallery.videoReview.annotationAttachment')).click());
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  const content = options.find((item) =>
+    item.textContent?.includes(labels('gallery.videoReview.annotationContentAttachment'))
+  )!;
+  expect(content.disabled).toBe(true);
+  const shapes = options.filter((item) =>
+    item.textContent?.includes(labels('gallery.videoReview.shapeName'))
+  );
+  expect(shapes.map((item) => item.disabled)).toEqual([false, true]);
+  await act(async () => shapes[0]!.click());
+  expect(edited.parent?.id).toBe(first.id);
+});
+
+it('holds the opposite corner when rounded multiline ink bounds differ from proportional scaling', () => {
+  const measured = {
+    measureText: (text: string) => ({
+      width: text.length * 10,
+      actualBoundingBoxLeft: 1,
+      actualBoundingBoxRight: text.length * 10,
+      actualBoundingBoxAscent: 5,
+      actualBoundingBoxDescent: 3,
+    }),
+  } as CanvasRenderingContext2D;
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(measured);
+  const { binding, editor } = fixture();
+  const clip = {
+    ...title,
+    text: 'R7\nTypeface',
+    transform: { ...title.transform, rotation: Math.PI / 6 },
+  };
+  const show = (value: typeof clip) =>
+    renderOverlay({
+      ...binding,
+      editor: { ...editor, previewLane: { ...editor.lane, textClips: [value] } },
+    });
+  const point = (index: number) => {
+    const handle = host.querySelector<SVGRectElement>('[data-handle="resize-' + index + '"]')!;
+    const coordinates = handle
+      .parentElement!.getAttribute('transform')!
+      .match(/^translate\(([^ ]+) ([^)]+)\)/)!;
+    return { handle, x: Number(coordinates[1]), y: Number(coordinates[2]) };
+  };
+  try {
+    show(clip);
+    const start = point(2);
+    const anchor = point(0);
+    Object.assign(start.handle, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    pointer(start.handle, 'pointerdown', start.x, start.y);
+    pointer(start.handle, 'pointermove', (start.x + anchor.x) / 2, (start.y + anchor.y) / 2);
+    const patch = vi.mocked(binding.editor.previewGesture).mock.lastCall![0];
+    expect(patch.fontSize).toBeLessThan(clip.fontSize);
+    show({ ...clip, transform: patch.transform!, fontSize: patch.fontSize! });
+    const fixed = point(0);
+    expect(fixed.x).toBeCloseTo(anchor.x, 6);
+    expect(fixed.y).toBeCloseTo(anchor.y, 6);
+    pointer(start.handle, 'pointercancel', start.x, start.y);
+    expect(editor.commitGesture).not.toHaveBeenCalled();
+    expect(editor.cancelGesture).toHaveBeenCalledOnce();
+  } finally {
+    context.mockRestore();
+  }
+});
+
+it('resamples a held title rotation on Shift and cancels capture before an external action', () => {
+  const { binding, editor } = fixture();
+  const body = renderOverlay(binding)!;
+  const x = Number(body.getAttribute('x')) + Number(body.getAttribute('width')) / 2;
+  const y = Number(body.getAttribute('y')) + Number(body.getAttribute('height')) / 2;
+  const grip = host.querySelector<SVGGeometryElement>('[data-handle="rotate"]')!;
+  Object.assign(grip, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const rotation = () =>
+    vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0].transform?.rotation;
+  pointer(grip, 'pointerdown', x + 80, y);
+  pointer(grip, 'pointermove', x + 80, y + 32);
+  const angle = Math.atan2(32, 80);
+  expect(rotation()).toBeCloseTo(angle, 5);
+  act(() => key(window, 'Shift', true));
+  expect(rotation()).toBeCloseTo(Math.PI / 12, 5);
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' })));
+  expect(rotation()).toBeCloseTo(angle, 5);
+  const cancel = vi.mocked(binding.editor.beginGesture).mock.lastCall?.[2];
+  expect(cancel).toBeDefined();
+  act(() => cancel!());
+  pointer(grip, 'pointerup', x + 80, y + 36);
+  expect(editor.cancelGesture).toHaveBeenCalledOnce();
+  expect(editor.commitGesture).not.toHaveBeenCalled();
 });

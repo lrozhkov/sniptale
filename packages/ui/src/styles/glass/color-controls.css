@@ -45,7 +45,7 @@
   min-width: 52px;
   padding: 4px 8px;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -80,7 +80,7 @@
   position: absolute;
   inset: 0;
   opacity: 0;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-glass-color-palette {
@@ -96,7 +96,7 @@
   border-radius: var(--sniptale-control-inner-radius);
   border: 1px solid var(--sniptale-control-edge);
   box-shadow: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition: border-color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 

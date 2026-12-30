@@ -3,6 +3,10 @@ import { createPersistedEditorDocumentFixture } from '../document-assets/test-su
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
 import { deferCheckpointInTransaction, consumeCheckpointInTransaction } from './checkpoints';
 import type { PreparedVideoReviewReplicaRoot } from './prepared-review';
+import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
+import { SpeedRamp } from '../../../features/video/review/speed-ramp';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { readArchiveSnapshot } from '../review-workspaces/backup-restore';
 import { updateQuickEditBackground } from '../../../features/video/review/advanced/background';
 import { applyPreparedVideoReviewReplica } from './apply-review';
 import {
@@ -981,4 +985,107 @@ it('retries cache cleanup from an admitted tombstone receipt without recreating 
     generation: 2,
   });
   expect(io.deleteCache).toHaveBeenCalledTimes(2);
+});
+
+it('fences delayed ramp replicas after delete, restore and recreation of the same identity', async () => {
+  const f = await setupReview();
+  const id = f.archive.root.review.workspace.aggregateId;
+  const snapshot = async () => {
+    const tx = f.database.transaction([...f.nativeRows.keys()], 'readonly');
+    const current = await readArchiveSnapshot(
+      tx as unknown as Parameters<typeof readArchiveSnapshot>[0],
+      id,
+      readSpeedRamps
+    );
+    if (!current) throw new Error('Missing archived review.');
+    return current.workspace;
+  };
+  const predecessor = await snapshot();
+  const next = {
+    ...f.archive,
+    operationId: 'new-speed',
+    expectedLocalGeneration: 1,
+    expectedBasis: [f.archive.operationId],
+    expectedWorkspaceRevision: predecessor.revision,
+  };
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 2, inSeconds: 0.1, outSeconds: 0.3, curve: 'smooth' },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  next.root.review.workspace = {
+    ...next.root.review.workspace,
+    formatVersion: 6,
+    cursor: 1,
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(predecessor.advanced),
+    },
+    history: [
+      {
+        target: 'edit',
+        at: 2,
+        id: 'speed',
+        before: null,
+        after: {
+          id: 'faster',
+          kind: 'speed',
+          start: 0,
+          end: 2,
+          requestedStart: 0,
+          requestedEnd: 2,
+          rate: 2,
+          audio: 'speed',
+          ramp,
+        },
+      },
+    ],
+  };
+  await applyPreparedVideoReviewReplica(next);
+  const accepted = await snapshot();
+  const deletion = {
+    ...f.deletion,
+    rootId: id,
+    expectedBasis: [next.operationId],
+    expectedLocalGeneration: 2,
+    expectedWorkspaceRevision: accepted.revision,
+  };
+  f.table('thumbnails').set(id, {
+    assetId: id,
+    createdAt: 2,
+    updatedAt: 3,
+    generatorVersion: 2,
+    width: 320,
+    height: 180,
+    blob: new Blob(['local'], { type: 'image/webp' }),
+  });
+  const retained = structuredClone(f.nativeRows);
+  await expect(applyCatalogDeletionNative(deletion)).rejects.toThrow();
+  expect(f.nativeRows).toEqual(retained);
+  f.table('thumbnails').delete(id);
+  expect(await applyCatalogDeletionNative(deletion)).toEqual({ status: 'applied', generation: 3 });
+  expect(f.table('video_workspaces').has(id)).toBe(false);
+  const restore = {
+    ...next,
+    operationId: 'restore-linked',
+    expectedLocalGeneration: 3,
+    expectedBasis: [deletion.operationId],
+    expectedWorkspaceRevision: null,
+  };
+  expect(await applyPreparedVideoReviewReplica(restore)).toEqual({
+    status: 'applied',
+    generation: 4,
+  });
+  const restored = await snapshot();
+  expect(restored.revision).toBeGreaterThan(accepted.revision);
+  expect(restored.generation).not.toEqual(accepted.generation);
+  expect(restored.history).toEqual(accepted.history);
+  const stable = structuredClone(f.nativeRows);
+  await expect(applyPreparedVideoReviewReplica({ ...next, operationId: 'late' })).rejects.toThrow();
+  expect(await applyCatalogDeletionNative(deletion)).toEqual({
+    status: 'duplicate',
+    generation: 3,
+  });
+  expect(f.nativeRows).toEqual(stable);
 });

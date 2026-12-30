@@ -136,7 +136,7 @@ function parsePrepared(prepared: PreparedSecretParticipant) {
   return { source, target: { metadata, credential } };
 }
 
-/** The common owner supplies keys and exclusion. This adapter preserves native identity and AAD. */
+/** Both providers use the existing participant ID. Native metadata selects the credential format. */
 export function createWebdavSecretProtectionParticipant(): SecretProtectionParticipant {
   return {
     id: 'webdav',
@@ -179,7 +179,11 @@ export function createWebdavSecretProtectionParticipant(): SecretProtectionParti
         syncConnectionSecretAdditionalData(metadata, credential.credentialId)
       );
       const decoded: unknown = JSON.parse(plaintext);
-      const authentication = parseConnectionAuthentication(decoded, metadata.binding.accountId);
+      const authentication = parseConnectionAuthentication(
+        decoded,
+        metadata.binding.accountId,
+        metadata.binding.provider
+      );
       if (!authentication) return refused();
       let target: SyncConnectionCredential;
       let nativeKey: CryptoKey | undefined;

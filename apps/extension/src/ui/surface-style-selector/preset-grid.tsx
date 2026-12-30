@@ -19,7 +19,7 @@ const PRESET_IDLE_CLASS_NAME = [
   'hover:border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_35%,var(--sniptale-color-border-soft))]',
 ].join(' ');
 const PREVIEW_CLASS_NAME = [
-  'block h-6 w-9 shrink-0 overflow-hidden rounded-[6px] border bg-white shadow-sm',
+  'block h-6 w-9 shrink-0 overflow-hidden rounded-[6px] border shadow-sm',
   'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_76%,transparent)]',
 ].join(' ');
 const SELECTED_MARK_CLASS_NAME = [
@@ -136,7 +136,7 @@ export function SurfaceStylePresetGrid(props: {
               <span
                 className={props.selectionOnly ? SELECTION_PREVIEW_CLASS_NAME : PREVIEW_CLASS_NAME}
                 style={{
-                  backgroundImage: 'conic-gradient(#d1d5db 25%, #fff 0 50%, #d1d5db 0 75%, #fff 0)',
+                  backgroundImage: 'var(--sniptale-swatch-checkerboard)',
                   backgroundSize: '8px 8px',
                 }}
               >

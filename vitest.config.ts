@@ -171,10 +171,15 @@ function resolveCanonicalCoverageExclude() {
     .sort();
 }
 
+// Vitest imports virtual catalogs. Only browser servers need the source walk for /i18n/.
+const { configureServer: _browserServer, ...testCatalogs } = i18nCatalogs(
+  fileURLToPath(new URL('.', import.meta.url))
+);
+
 export default defineConfig({
   plugins: [
     audioEffects({ inlineRuntime: true, prepareOnStart: false }),
-    i18nCatalogs(fileURLToPath(new URL('.', import.meta.url))),
+    testCatalogs,
     tourPlayerScript(),
   ],
   test: {

@@ -13,6 +13,14 @@ describe('settings transfer registry', () => {
 
   it('classifies secrets, device choices, and actions as non-transferable', () => {
     const byId = new Map(SETTINGS_TRANSFER_REGISTRY.map((node) => [node.id, node.classification]));
+    expect(byId.get('interface.preferences.palettes')).toBe('transferable');
+    expect(
+      SETTINGS_TRANSFER_REGISTRY.find((node) => node.id === 'interface.preferences.palettes')
+    ).toMatchObject({
+      kind: 'scalar',
+      labelKey: 'settings.settingsTransfer.fields.palettes',
+      parentId: 'interface.preferences',
+    });
     expect(byId.get('ai.providers.api-keys')).toBe('secret');
     expect(byId.get('ai.providers.security-binding')).toBe('secret');
     expect(byId.get('system.voice.microphone')).toBe('device-bound');
@@ -105,6 +113,17 @@ it('accepts the persisted popup export destination in its own settings backup', 
     })
   ).toMatchObject({
     'interface.preferences': { data: { popupStartup: { lastExportDestination: 'export' } } },
+  });
+});
+
+it('offers the complete interaction profile as one selectable interface preference', () => {
+  expect(
+    SETTINGS_TRANSFER_REGISTRY.find((node) => node.id === 'interface.preferences.interaction')
+  ).toMatchObject({
+    domainId: 'interface.preferences',
+    classification: 'transferable',
+    kind: 'scalar',
+    labelKey: 'settings.settingsTransfer.fields.interaction',
   });
 });
 

@@ -77,6 +77,10 @@ it('covers wrapper lifecycle, reuse, help, no-target and e2e emitted steps', () 
 
   expect(labels(lanes.closeout)).toEqual(['QA checkpoint', 'Full build']);
   expect(labels(lanes.e2e)).toEqual(['E2E build', 'Playwright']);
+  expect(labels(lanes.harness)).not.toContain('Playwright');
+  expect(labels(lanes.harness)).not.toContain('E2E build');
+  expect(labels(lanes.harness)).toContain('Unit tests');
+  expect(labels(lanes['wrapper-lifecycle'])).toContain('Selected browser cases');
   expect(labels(lanes['wrapper-lifecycle'])).toEqual(
     expect.arrayContaining([
       'QA preflight',

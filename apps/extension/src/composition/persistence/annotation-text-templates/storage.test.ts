@@ -7,6 +7,7 @@ import {
 } from '../infrastructure/mutation-barrier';
 import {
   ANNOTATION_TEXT_TEMPLATES_KEY,
+  createBrowserExportPresetStorage,
   createBrowserReviewTextTemplateStorage,
   createReviewTextTemplateStorage,
 } from './storage';
@@ -196,4 +197,116 @@ it('refuses a mounted Gallery save during the exclusive Factory Reset barrier', 
   expect(set).not.toHaveBeenCalled();
   expect((await owner.load()).records).toEqual([]);
   await expect(owner.change(create('Новое действие'))).resolves.toBe(true);
+});
+
+it('retains the original text payload and reports invalid data separately from a stale revision', async () => {
+  const state = fixture();
+  const storage = state.open();
+  const createCommand = create('Original');
+  const pending = storage.submit(createCommand);
+  createCommand.name = 'Edited while waiting';
+  await expect(pending).resolves.toBe('saved');
+  const basis = await storage.load();
+  const record = basis.records[0]!;
+  expect(record.name).toBe('Original');
+  await expect(
+    storage.submit({ type: 'update', ...record, name: ' ', previous: record.revision })
+  ).resolves.toBe('failed');
+  await expect(
+    storage.submit({ type: 'update', ...record, previous: crypto.randomUUID() })
+  ).resolves.toBe('conflict');
+  expect(await storage.load()).toEqual(basis);
+});
+
+const preset = { version: 1, preset: 'balanced', settings: { frameRate: 30 } } as const;
+
+function exportCatalog(beforeWrite?: () => Promise<void>) {
+  let values: Record<string, unknown> = {};
+  const write = vi.fn(async (next: Record<string, unknown>, callback: () => void) => {
+    await beforeWrite?.();
+    Object.assign(values, structuredClone(next));
+    callback();
+  });
+  vi.stubGlobal('chrome', {
+    runtime: {},
+    storage: {
+      local: {
+        get: (_keys: string[], callback: (value: unknown) => void) =>
+          callback(structuredClone(values)),
+        set: write,
+      },
+    },
+  });
+  const open = () =>
+    createBrowserExportPresetStorage((input) =>
+      JSON.stringify(input) === JSON.stringify(preset) ? structuredClone(preset) : null
+    );
+  return {
+    open,
+    write,
+    replace: (next: Record<string, unknown>) => {
+      values = next;
+    },
+  };
+}
+
+function newExport(name: string, afterDeletion: string | null = null) {
+  return {
+    type: 'create' as const,
+    id: crypto.randomUUID(),
+    name,
+    template: preset,
+    afterDeletion,
+  };
+}
+
+it('serializes two export preset writers and preserves the deletion fence', async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const { open, write } = exportCatalog(async () => {
+    started.resolve();
+    await release.promise;
+  });
+  const left = open();
+  const right = open();
+  const delayed = newExport('Old', (await right.load()).deletionRevision);
+  expect(write).not.toHaveBeenCalled();
+  const one = left.submit(newExport('One'));
+  await started.promise;
+  const two = right.submit(newExport('Two'));
+  expect((await right.load()).records).toEqual([]);
+  release.resolve();
+  await expect(Promise.all([one, two])).resolves.toEqual(['saved', 'saved']);
+  const { records } = await open().load();
+  expect(records.map(({ name }) => name)).toEqual(['One', 'Two']);
+  const record = records[0]!;
+  expect(await right.submit({ type: 'delete', id: record.id, previous: record.revision })).toBe(
+    'saved'
+  );
+  expect(await left.submit(delayed)).toBe('conflict');
+  expect((await open().load()).records).toEqual([records[1]]);
+  expect(write).toHaveBeenCalledTimes(3);
+});
+
+it('rejects a stale delete after export preset identity reuse', async () => {
+  const { open, write, replace } = exportCatalog();
+  const old = open();
+  const other = open();
+  const command = newExport('Original');
+  expect(await old.submit(command)).toBe('saved');
+  expect(await old.submit(command)).toBe('saved');
+  expect(await other.submit({ ...command, name: 'Other' })).toBe('conflict');
+  const previous = (await old.load()).records[0]!.revision;
+  const remove = { type: 'delete' as const, id: command.id, previous };
+  expect(await other.submit(remove)).toBe('saved');
+  const { deletionRevision } = await other.load();
+  expect(await other.submit({ ...command, afterDeletion: deletionRevision })).toBe('saved');
+  expect(await old.submit(remove)).toBe('conflict');
+  expect((await other.load()).records[0]!.revision).not.toBe(previous);
+  await runWithPersistentDataErasureBarrier(async () => {
+    await expect(other.submit(newExport('Refused', deletionRevision))).rejects.toThrow('erasure');
+  });
+  replace({ 'sniptale_gallery_tool_templates:export': { version: 2 } });
+  await expect(other.submit(newExport('Refused'))).rejects.toThrow('unavailable');
+  expect(write).toHaveBeenCalledTimes(3);
 });

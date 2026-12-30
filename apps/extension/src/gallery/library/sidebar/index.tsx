@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { GalleryFolderTree, GalleryFolderContext } from '../folders/navigation';
 import { GalleryDeletionActions } from '../deletion/actions';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useId, useState, type ReactNode } from 'react';
@@ -99,6 +101,7 @@ function GalleryTrashReturnBar(props: {
 }
 
 export function GallerySidebar(props: GallerySidebarProps) {
+  const view = useContext(GalleryFolderContext);
   const [collapsed, setCollapsed] = useState(false);
   const compact = collapsed && !props.trashMode;
   const contentId = useId();
@@ -128,7 +131,8 @@ export function GallerySidebar(props: GallerySidebarProps) {
             <GalleryTrashControls {...props} />
           ) : (
             <>
-              <GalleryFolderList {...props} compact={compact} />
+              <GalleryFolderTree compact={compact} expand={() => setCollapsed(false)} />
+              {!view?.folders.active && <GalleryFolderList {...props} compact={compact} />}
               <div hidden={compact}>
                 {props.countsKnown ? <GalleryFacetFilters {...props} /> : null}
               </div>

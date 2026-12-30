@@ -133,6 +133,27 @@ async function setup(count: number, changes: CapturedChange['change'][] = []) {
     keyPath: ['kind', 'spaceId', 'connectionGeneration', 'profileCreatedAt', 'dueAt'],
     count: vi.fn(async (query?: unknown) => pendingEntries(query).length),
     openKeyCursor: vi.fn(async (query?: unknown) => pendingEntries(query)[0] ?? null),
+    openCursor: vi.fn(async (query?: unknown) => {
+      const entries = pendingEntries(query);
+      const at = (index: number): unknown => {
+        const entry = entries[index];
+        return entry
+          ? {
+              ...entry,
+              value: structuredClone(table('sync_capture').get(entry.primaryKey)),
+              continue: async () => at(index + 1),
+              continuePrimaryKey: async (target: IDBValidKey, key: string) =>
+                at(
+                  entries.findIndex((row) => {
+                    const order = compareIndexKeys(row.key, target);
+                    return order > 0 || (order === 0 && row.primaryKey >= key);
+                  })
+                ),
+            }
+          : null;
+      };
+      return at(0);
+    }),
   };
   const kindIndex = {
     keyPath: 'kind',
@@ -774,6 +795,7 @@ function pendingCheckpoint(
     dueAt,
     revision: '55555555-5555-4555-8555-555555555555',
   });
+  return key;
 }
 it('reports pending checkpoint count and earliest deadline without reading capture or root values', async () => {
   const f = await setup(0);
@@ -862,4 +884,38 @@ it('projects retry eligibility from the same current connection snapshot without
   const all = await loadSyncQueuePage(scope, { filter: 'all' });
   expect(all.sources[2]).toMatchObject({ retryAllowed: false, retryBlocked: null });
   expect(f.rows).toEqual(before);
+});
+
+it('pages initial preparation refusals without reading files or exposing foreign roots', async () => {
+  const f = await setup(0);
+  for (const id of ['a', 'b', 'c']) {
+    const owner = id === 'b' ? { ...scope, profileCreatedAt: 2 } : scope;
+    const key = pendingCheckpoint(f, id, 100, owner);
+    const previous = f.table('sync_capture').get(key);
+    if (!isRecord(previous)) throw new Error('Pending fixture missing');
+    f.table('sync_capture').set(key, {
+      ...previous,
+      flushRequested: true,
+      enrollmentFailure: { label: `Clip ${id}`, reason: 'unsupported-root' },
+    });
+  }
+  const first = await loadSyncQueuePage(scope, { filter: 'problems', limit: 1 });
+  expect(first.pending).toMatchObject({
+    count: 2,
+    failures: [{ label: 'Clip a', reason: 'unsupported-root', rootKind: 'media', rootId: 'a' }],
+  });
+  expect(first.pending?.nextCursor).toBeDefined();
+  const next = await loadSyncQueuePage(scope, {
+    filter: 'problems',
+    cursor: first.pending?.nextCursor,
+    limit: 1,
+  });
+  expect(next.pending?.failures).toEqual([
+    { label: 'Clip c', reason: 'unsupported-root', rootKind: 'media', rootId: 'c' },
+  ]);
+  expect(next.pending?.nextCursor).toBeUndefined();
+  await expect(
+    loadSyncQueuePage(scope, { filter: 'all', cursor: first.pending?.nextCursor })
+  ).rejects.toThrow('cursor');
+  expect(io.readFile).not.toHaveBeenCalled();
 });

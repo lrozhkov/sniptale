@@ -408,7 +408,17 @@ it('loads one remote display snapshot and preserves native items when the remote
   const snapshot = await loadGalleryLibrarySnapshot();
   expect(snapshot.nextItems).toHaveLength(1);
   expect(snapshot.nextItems[0]?.type).toBe('remote-root');
-  expect(readRemoteCardsMock).toHaveBeenCalledWith();
+  expect(readRemoteCardsMock).toHaveBeenCalledWith(expect.any(Function));
+  const previous = snapshot.nextItems;
+  readRemoteCardsMock.mockImplementationOnce(async (unavailable: (at: number) => void) => {
+    unavailable(123);
+    return previous.map((item) => (item.type === 'remote-root' ? item.remote : null));
+  });
+  await expect(loadGalleryLibrarySnapshot()).resolves.toMatchObject({
+    nextItems: previous,
+    remoteUnavailable: true,
+    remoteCheckedAt: 123,
+  });
   readRemoteCardsMock.mockRejectedValueOnce(new Error('cache failure'));
   await expect(loadGalleryLibrarySnapshot()).resolves.toMatchObject({
     nextItems: [],
@@ -464,4 +474,131 @@ it('loads the authorized server catalogue without consulting a local library', a
   expect(read).toHaveBeenCalledWith({ kind: 'library' });
   expect(result.nextItems).toEqual([{ id: 'one' }]);
   expect(await result.estimate).toBeNull();
+});
+
+it.each([true, false])(
+  'keeps delete/edit choices in the Gallery with deletion first = %s',
+  async (first) => {
+    readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems: [], thumbnailIds: new Set() });
+    listVideoProjectsMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
+    getStorageEstimateInfoMock.mockResolvedValue(null);
+    loadSettingsMock.mockResolvedValue(null);
+    createGalleryItemsMock.mockReturnValue([]);
+    const selection = {
+      rootKind: 'media',
+      rootId: 'original',
+      operationId: 'edit',
+      sourceDigest: 'a'.repeat(64),
+    };
+    const edit = { selection, label: 'Edit', deleted: false };
+    const deletion = {
+      selection: { ...selection, operationId: 'delete' },
+      label: 'Deletion',
+      deleted: true,
+    };
+    const versions = first ? [deletion, edit] : [edit, deletion];
+    const conflict = {
+      source: 'remote',
+      label: 'Edit',
+      kind: 'image',
+      tags: [],
+      size: 12,
+      mimeType: 'image/png',
+      createdAt: 1,
+      updatedAt: 2,
+      conflict: true,
+      unavailable: false,
+      deleted: true,
+      selection,
+      versions,
+    };
+    readRemoteCardsMock.mockResolvedValueOnce([conflict, { ...conflict, conflict: false }]);
+    const { nextItems } = await loadGalleryLibrarySnapshot();
+    expect(nextItems).toMatchObject([
+      { type: 'remote-root', remote: { conflict: true, versions } },
+    ]);
+  }
+);
+
+it('merges a matching Scenario receipt without hiding an older version or another family', async () => {
+  readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems: [], thumbnailIds: new Set() });
+  listVideoProjectsMock.mockResolvedValue([]);
+  listCommittedScenarioCatalogueMock.mockResolvedValue([]);
+  getStorageEstimateInfoMock.mockResolvedValue(null);
+  loadSettingsMock.mockResolvedValue(null);
+  const local = { id: 'scenario:guide', type: 'scenario', entityId: 'guide' };
+  const selection = {
+    rootKind: 'scenario-project',
+    rootId: 'guide',
+    operationId: 'saved',
+    sourceDigest: 'a'.repeat(64),
+  };
+  const card = {
+    selection,
+    label: 'Guide',
+    tags: [],
+    kind: 'scenario',
+    deleted: false,
+    materialized: true,
+  };
+  createGalleryItemsMock.mockReturnValue([local]);
+  readRemoteCardsMock.mockResolvedValueOnce([
+    card,
+    { ...card, materialized: undefined, selection: { ...selection, operationId: 'older' } },
+    { ...card, selection: { ...selection, rootKind: 'media' } },
+  ]);
+  expect((await loadGalleryLibrarySnapshot()).nextItems).toMatchObject([
+    local,
+    { remote: { selection: { operationId: 'older' } } },
+    { remote: { selection: { rootKind: 'media' } } },
+  ]);
+});
+
+it('merges a committed child export independently of its project and another export', async () => {
+  readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems: [], thumbnailIds: new Set() });
+  listVideoProjectsMock.mockResolvedValue([]);
+  listCommittedScenarioCatalogueMock.mockResolvedValue([]);
+  getStorageEstimateInfoMock.mockResolvedValue(null);
+  loadSettingsMock.mockResolvedValue(null);
+  const project = { id: 'scenario:guide', type: 'scenario', entityId: 'guide' };
+  const child = {
+    id: 'scenario-export:a',
+    type: 'scenario-export',
+    entityId: 'a',
+    project: { id: 'guide' },
+  };
+  const card = {
+    source: 'remote',
+    kind: 'scenario',
+    mimeType: 'text/html',
+    label: 'Saved',
+    tags: [],
+    createdAt: 1,
+    updatedAt: 1,
+    size: 12,
+    materialized: true,
+    unavailable: false,
+    deleted: false,
+    conflict: false,
+    selection: {
+      rootKind: 'scenario-project',
+      rootId: 'guide',
+      operationId: 'saved',
+      sourceDigest: 'a'.repeat(64),
+    },
+  };
+  createGalleryItemsMock.mockReturnValue([project, child]);
+  readRemoteCardsMock.mockResolvedValueOnce([
+    card,
+    ...['a', 'b'].map((id) => ({
+      ...card,
+      scenarioExport: { id, format: 'html', projectId: 'guide' },
+    })),
+  ]);
+  expect((await loadGalleryLibrarySnapshot()).nextItems).toMatchObject([
+    project,
+    child,
+    { remote: { scenarioExport: { id: 'b' } } },
+  ]);
 });

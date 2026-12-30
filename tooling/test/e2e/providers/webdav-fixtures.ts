@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { readFile, writeFile } from 'node:fs/promises';
 import { test as base, expect, type TestInfo } from '@playwright/test';
 import { launchExtensionBrowser } from '../support/extension-browser-launch';
+import { grantProviderOrigin } from './browser-origin';
 import { startWebdavLabProxy } from './webdav-server';
 
 async function createLab() {
@@ -142,43 +142,7 @@ export async function openProvider(
     if (options.harness !== false)
       await page.waitForFunction(() => Boolean(window.webdavTransferHarness));
     const origin = new URL(lab.proxy.rootUrl).origin;
-    if (
-      !(await page.evaluate(
-        (selected) => chrome.permissions.contains({ origins: [`${selected}/*`] }),
-        origin
-      ))
-    ) {
-      // Chrome's extension settings grant the actual optional host without a headless prompt.
-      const settings = await loaded.context.newPage();
-      try {
-        await settings.goto('chrome://extensions/');
-        await settings.waitForFunction('Boolean(chrome.developerPrivate?.addHostPermission)');
-        const session = await loaded.context.newCDPSession(settings);
-        try {
-          const result: unknown = await session.send('Runtime.evaluate', {
-            expression: [
-              `new Promise((resolve,reject)=>`,
-              `chrome.developerPrivate.addHostPermission(${JSON.stringify(loaded.extensionId)},`,
-              `${JSON.stringify(origin + '/*')},`,
-              `()=>chrome.runtime.lastError?reject(new Error('Origin grant refused')):resolve(true)))`,
-            ].join(''),
-            awaitPromise: true,
-            returnByValue: true,
-          });
-          if (
-            !isRecord(result) ||
-            result['exceptionDetails'] !== undefined ||
-            !isRecord(result['result']) ||
-            result['result']['value'] !== true
-          )
-            throw new Error('Chrome extension settings refused the optional provider origin.');
-        } finally {
-          await session.detach();
-        }
-      } finally {
-        await settings.close();
-      }
-    }
+    await grantProviderOrigin(page, loaded.extensionId, origin);
     await page.evaluate((origin) => {
       const button = document.createElement('button');
       button.textContent = 'Grant provider test origin';
@@ -188,7 +152,7 @@ export async function openProvider(
         );
       };
       document.body.append(button);
-    }, new URL(lab.proxy.rootUrl).origin);
+    }, origin);
     const grant = page.getByRole('button', { name: 'Grant provider test origin', exact: true });
     await grant.click();
     await expect(grant).toHaveAttribute('data-granted', 'true');

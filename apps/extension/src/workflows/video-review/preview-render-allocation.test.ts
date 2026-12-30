@@ -2,6 +2,8 @@
 import { calculateSpatialRenderAllocations } from './spatial-render-allocation';
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { expect, it, vi } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { compileSourceImageFilters } from '../../features/image-filters/plan';
 import {
   calculatePreviewRenderAllocation,
   calculatePreviewPreparationAllocation,
@@ -98,6 +100,19 @@ it('counts exactly front, staging and frozen source without an arbitrary reserve
   const plan = calculatePreviewRenderAllocation(input());
   expect(plan.maximumManagedBytes).toBe(1200);
   expect(plan.maximumCanvases).toBe(3);
+});
+
+it('charges one clean working canvas for a paused graphics gesture', () => {
+  const graph = input();
+  graph.assets.graphicsBackdrop = size;
+  const plan = calculatePreviewRenderAllocation(graph);
+  expect(phase(plan, 'scene').allocations).toContainEqual({
+    role: 'graphics-backdrop',
+    bytes: 400,
+    canvases: 1,
+  });
+  expect(plan.maximumManagedBytes).toBe(1600);
+  expect(plan.maximumCanvases).toBe(4);
 });
 
 it('charges direct GPU front and two staging canvases at eight bytes per pixel', () => {
@@ -682,7 +697,18 @@ it('accounts for simultaneous raw and enhanced filter storage without altering t
     baseline = calculatePreviewRenderAllocation(graph);
   graph.scene.sourceFilter = {
     raster: size,
-    scratchCount: 3,
+    programs: [
+      compileSourceImageFilters(
+        {
+          version: 1,
+          filters: [
+            createSourceImageFilter('monochrome', 'gray'),
+            createSourceImageFilter('blur', 'soft'),
+          ],
+        },
+        size
+      ),
+    ],
     preparedRaster: { width: 20, height: 20 },
   };
   const plan = calculatePreviewRenderAllocation(graph),
@@ -699,15 +725,15 @@ it('accounts for simultaneous raw and enhanced filter storage without altering t
   });
   expect(scene.allocations).toContainEqual({
     role: 'source-image-filter-working-0',
-    bytes: 7200,
+    bytes: 7200 + 32 * (10 + 10),
     canvases: 0,
   });
   expect(scene.allocations).toContainEqual({
     role: 'source-image-filter-working-1',
-    bytes: 28800,
+    bytes: 28800 + 32 * (20 + 20),
     canvases: 0,
   });
-  expect(plan.maximumManagedBytes - baseline.maximumManagedBytes).toBe(38000);
+  expect(plan.maximumManagedBytes - baseline.maximumManagedBytes).toBe(38000 + 640 + 1280);
   expect(plan.maximumCanvases - baseline.maximumCanvases).toBe(2);
 });
 

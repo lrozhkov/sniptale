@@ -10,6 +10,7 @@ import {
   CameraFollowMovementChoice,
   CameraFollowZoneChoice,
 } from './camera-follow-segment-controls';
+import { InspectorLayout } from './compact-inspector-controls/layout';
 
 vi.mock('../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../platform/i18n')>()),
@@ -28,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -80,5 +82,45 @@ it('uses the existing movement policy and refuses all disabled zone and movement
     expect(button.disabled).toBe(true);
     act(() => button.click());
   }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('shows custom values in narrow camera menus and keeps disabled choices unavailable', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(140);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    font: '',
+    measureText: (label: string) => ({ width: label.length * 8 }),
+  } as unknown as CanvasRenderingContext2D);
+  const settings = { ...createCameraFollowSettings(), zoneSize: 0.425, transitionDuration: 0.42 };
+  const onChange = vi.fn();
+  const render = (disabled: boolean) =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <CameraFollowZoneChoice
+            settings={settings}
+            disabled={disabled}
+            onChange={onChange}
+            showLabel
+          />
+          <CameraFollowMovementChoice
+            settings={settings}
+            disabled={disabled}
+            onChange={onChange}
+            showLabel
+          />
+        </InspectorLayout>
+      )
+    );
+  render(false);
+  const triggers = () => [
+    ...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]'),
+  ];
+  expect(triggers().map((button) => button.textContent)).toEqual([
+    '42.5%',
+    'videoEditor.sidebar.cameraCustom',
+  ]);
+  render(true);
+  expect(triggers().map((button) => button.disabled)).toEqual([true, true]);
   expect(onChange).not.toHaveBeenCalled();
 });

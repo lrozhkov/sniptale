@@ -49,13 +49,17 @@ function writer(
     value[cursor ? 'trajectoryId' : 'eventStreamId'] === streamId
   );
 }
-/** The base parent remains legacy-owned. Only validated identity and geometry grant history admission. */
+/** Only a separate, non-navigating parent can carry the primary history of a recording set. */
 export function isNativeRecordingHistoryParent(
   value: unknown
 ): value is NativeRecordingHistoryParent {
   return (
     isPlainRecord(value) &&
-    value['kind'] === 'recording-complete' &&
+    (value['kind'] === 'recording-complete' ||
+      (value['kind'] === 'recording-set-history' &&
+        hash(value['binding']) &&
+        isPlainRecord(value['metadata']) &&
+        value['metadata']['openEditor'] === false)) &&
     id(value['id']) &&
     id(value['controllerLeaseId']) &&
     hash(value['sha256']) &&
@@ -246,6 +250,13 @@ export function isNativeHistoryPublicationGrant(
 /** Expiry cannot remove a pending or malformed recovery authority. Explicit deletion is separate. */
 export function canExpireNativeRecordingHistoryParent(value: unknown): boolean {
   if (!isPlainRecord(value) || !isPlainRecord(value['metadata'])) return false;
+  // A set can need an independent history receipt long after its media receipt.
+  if (
+    value['kind'] === 'recording-set-history' &&
+    (!isNativeRecordingHistoryIntent(value['metadata']['history']) ||
+      value['metadata']['history'].phase !== 'cancelled')
+  )
+    return false;
   if (value['metadata']['history'] === undefined)
     return (
       value['metadata']['cursorTrajectory'] === undefined &&

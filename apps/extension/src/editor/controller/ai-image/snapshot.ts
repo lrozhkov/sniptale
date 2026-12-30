@@ -109,6 +109,15 @@ function selectedImageBounds(object: FabricObject): ImageBounds {
   return bounds;
 }
 
+/** A flat result cannot recover the editable contour of a layer or one of its children. */
+function containsLayerMask(object: FabricObject): boolean {
+  return (
+    !!object.sniptaleLayerMask ||
+    !!object.sniptaleFilterMask ||
+    (object instanceof Group && object.getObjects().some(containsLayerMask))
+  );
+}
+
 function replacementAllowed(objects: FabricObject[], order: FabricObject[]): boolean {
   if (
     !objects.length ||
@@ -117,6 +126,7 @@ function replacementAllowed(objects: FabricObject[], order: FabricObject[]): boo
         persistentParent(object) ||
         object.sniptaleLocked ||
         object.clipPath ||
+        containsLayerMask(object) ||
         object.globalCompositeOperation !== 'source-over' ||
         isSourceObject(object)
     )
@@ -193,6 +203,7 @@ export async function captureImageEditorSnapshot(
         (object) =>
           !object.sniptaleId ||
           !isUserObject(object) ||
+          (object.sniptaleType === 'compound-shape' && !object.sniptaleCompoundShape) ||
           isSourceObject(object) ||
           !visibleToUser(object)
       ))
@@ -267,7 +278,7 @@ export async function captureImageEditorSnapshot(
     targetBounds,
     replacementAllowed:
       options.intention === 'source'
-        ? Boolean(selected[0] && !selected[0].sniptaleLocked)
+        ? Boolean(selected[0] && !selected[0].sniptaleLocked && !containsLayerMask(selected[0]))
         : replacementAllowed(selected, order),
   };
   if (options.intention === 'new-image') return snapshot;

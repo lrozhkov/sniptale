@@ -39,6 +39,8 @@ describe('settings transfer response guard', () => {
     { success: 'yes', operation: 'commit-import' },
     { success: true, operation: 'unknown' },
     { success: false, operation: 'commit-import', errorCode: 'unknown', error: 'failed' },
+    { success: false, operation: ['commit-import'], errorCode: 'commit-failed', error: 'failed' },
+    { success: false, operation: 'commit-import', errorCode: ['commit-failed'], error: 'failed' },
     { success: false, operation: 'commit-import', errorCode: 'commit-failed', error: '' },
     {
       success: false,
@@ -54,7 +56,17 @@ describe('settings transfer response guard', () => {
     {
       success: true,
       operation: 'commit-import',
+      report: { ...reportFixture(), contrastAcceptance: 'c'.repeat(64) },
+    },
+    {
+      success: true,
+      operation: 'commit-import',
       report: { ...reportFixture(), strategy: 'other' },
+    },
+    {
+      success: true,
+      operation: 'commit-import',
+      report: { ...reportFixture(), strategy: ['safe-merge'] },
     },
     {
       success: true,
@@ -67,6 +79,8 @@ describe('settings transfer response guard', () => {
 
   it.each([
     { fingerprint: 'short' },
+    { fingerprint: 'x'.repeat(64) },
+    { contrastAcceptance: 'c'.repeat(64) },
     { package: {} },
     { tree: {} },
     { conflicts: {} },
@@ -75,6 +89,8 @@ describe('settings transfer response guard', () => {
     { conflicts: [conflictFixture({ kind: 'other' })] },
     { conflicts: [conflictFixture({ allowedDecisions: [] })] },
     { conflicts: [conflictFixture({ allowedDecisions: ['other'] })] },
+    { conflicts: [conflictFixture({ allowedDecisions: [['use-imported']] })] },
+    { conflicts: [conflictFixture({ defaultDecision: ['use-imported'] })] },
     { conflicts: [conflictFixture({ defaultDecision: 'other' })] },
     { conflicts: [conflictFixture({ defaultDecision: 'import-as-copy' })] },
     { summary: { ...summaryFixture(), added: -1 } },

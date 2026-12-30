@@ -1,5 +1,8 @@
 import {
   buildVoiceoverTimingSpan,
+  capturedAudioMotion,
+  motionDelta,
+  moveWithinMotion,
   voiceoverGroupStart,
   firstAnchorEndingAfterSource,
   firstSegmentEndingAfterSource,
@@ -19,7 +22,11 @@ import {
   type ReviewVisualPlacement,
 } from './visual-anchor';
 import type { QuickEditAudioClip, QuickEditVoiceoverAnchor } from './advanced/types';
-import type { ReviewTimeSegment } from './timeline';
+import {
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from './time-segment';
 import type { ReviewEdit } from './types';
 import { projectHeldAudioPlacement, withReviewAudioTail } from './held-audio-edit';
 
@@ -76,7 +83,9 @@ export function normalizeReviewVoiceoverTempo(
     next &&
     previous.start === next.start &&
     previous.end === next.end &&
-    previous.rate === next.rate
+    previous.rate === next.rate &&
+    !previous.ramp &&
+    !next.ramp
   )
     return clip;
   const anchors = clip.sourceAnchor;
@@ -93,9 +102,14 @@ export function normalizeReviewVoiceoverTempo(
   if (!hasUnratedCompensation || !overlapsUnrated) return clip;
   let start = anchors[0]!.start;
   const normalized = anchors.map((span, index) => {
-    const keepRated = span.rate !== undefined && Math.abs(start - span.start) < 1e-7;
-    const end = start + (keepRated ? span.end - span.start : span.duration);
-    const { rate: _rate, ...rest } = span;
+    const keepRated =
+      span.rate !== undefined &&
+      (span.ramp ? start === span.start : Math.abs(start - span.start) < 1e-7);
+    const end =
+      keepRated && span.ramp
+        ? span.end
+        : start + (keepRated ? span.end - span.start : span.duration);
+    const { rate: _rate, ramp: _ramp, ...rest } = span;
     const result = keepRated ? { ...span, start, end } : { ...rest, start, end };
     const following = anchors[index + 1];
     start = end + (following ? following.start - span.end : 0);
@@ -133,11 +147,8 @@ export function anchorReviewVoiceoverBounded(
       start:
         start === segment.resultStart
           ? segment.sourceStart
-          : segment.sourceStart + (start - segment.resultStart) * segment.rate,
-      end:
-        end === segment.resultEnd
-          ? segment.sourceEnd
-          : segment.sourceStart + (end - segment.resultStart) * segment.rate,
+          : reviewSegmentSourceTime(segment, start),
+      end: end === segment.resultEnd ? segment.sourceEnd : reviewSegmentSourceTime(segment, end),
       offset: (start - clipStart) * tempo,
       duration: (end - start) * tempo,
     });
@@ -363,6 +374,7 @@ export function captureReviewAudioCutPhase(
           ? nextCand
           : undefined;
       let rate = nextPart?.kind === 'speed' ? nextPart.rate : 1;
+      let ramp = nextPart?.ramp;
       let boundary = nextPart ? nextPart.sourceEnd : Number.POSITIVE_INFINITY;
       let preserveRate = false;
       if (nextPart?.kind === 'cut') {
@@ -378,6 +390,7 @@ export function captureReviewAudioCutPhase(
             : undefined;
         if (prevPart?.kind === 'speed') {
           rate = prevPart.rate;
+          ramp = prevPart.ramp;
           boundary = Math.min(nextPart.sourceEnd, prevPart.sourceEnd);
           preserveRate = true;
         } else if (prevPart?.kind === 'cut') {
@@ -394,6 +407,7 @@ export function captureReviewAudioCutPhase(
             const rated = original[ratedIndex];
             if (rated && rated.start <= source && source < rated.end) {
               rate = rated.rate!;
+              ramp = capturedAudioMotion(rated)?.window(rated.start, rated.end);
               boundary = Math.min(cutBoundary, rated.end);
               preserveRate = true;
             } else if (rated && rated.start > source && rated.start < cutBoundary) {
@@ -417,6 +431,7 @@ export function captureReviewAudioCutPhase(
         offset,
         remaining,
         boundary: nextPart ? boundary : undefined,
+        ramp,
         rate,
         tempo,
         preserveRate,
@@ -717,11 +732,17 @@ export function projectReviewVoiceoverAnchors(
         const end = Math.min(anchor.end, part.sourceEnd);
         if (!filling && end <= start) continue;
         const assetPerSource = anchor.duration / (anchor.end - anchor.start);
-        const assetOffset = anchor.offset + (start - anchor.start) * assetPerSource;
-        const duration = filling ? part.resultEnd - part.resultStart : (end - start) / part.rate;
-        const placedStart = filling
-          ? part.resultStart
-          : part.resultStart + (start - part.sourceStart) / part.rate;
+        const assetOffset =
+          anchor.offset +
+          (part.ramp && anchor.start >= part.sourceStart
+            ? motionDelta(part.ramp, anchor.start, start) * tempo
+            : (start - anchor.start) * assetPerSource);
+        const duration = filling
+          ? part.resultEnd - part.resultStart
+          : part.ramp
+            ? motionDelta(part.ramp, start, end)
+            : (end - start) / part.rate;
+        const placedStart = filling ? part.resultStart : reviewSegmentResultTime(part, start);
         let insertedDelay = 0;
         if (holdPolicy !== 'source') {
           while (
@@ -865,11 +886,14 @@ export function moveReviewVoiceover(
   return {
     ...clip,
     timelineStart: start,
-    sourceAnchor: clip.sourceAnchor!.map((span) => ({
-      ...span,
-      start: span.start + delta,
-      end: span.end + delta,
-    })),
+    sourceAnchor: clip.sourceAnchor!.map((span) => {
+      const start = span.start + delta;
+      const end = span.end + delta;
+      if (!delta || !span.ramp) return { ...span, start, end };
+      // A hidden take moved onto another source interval no longer owns its old Cut clock.
+      const { ramp: _motion, rate: _rate, ...rest } = span;
+      return { ...rest, start, end };
+    }),
   };
 }
 
@@ -883,7 +907,10 @@ function compactFreezeFromPlacementMap(
   for (const part of map) {
     if (part.kind === 'freeze') continue;
     const nextResultEnd =
-      resultEnd + (part.kind === 'cut' ? 0 : (part.sourceEnd - part.sourceStart) / part.rate);
+      resultEnd +
+      (part.kind === 'cut'
+        ? 0
+        : (part.ramp?.duration ?? (part.sourceEnd - part.sourceStart) / part.rate));
     compacted.push({ ...part, resultStart: resultEnd, resultEnd: nextResultEnd });
     resultEnd = nextResultEnd;
   }
@@ -908,12 +935,31 @@ function placeAudibleVoiceover(
         (requested === sourceDuration && part.sourceEnd === sourceDuration))
   );
   if (!segment || duration <= 0) return clip;
-  const outputStart =
-    segment.resultStart +
-    (Math.min(requested, segment.sourceEnd) - segment.sourceStart) / segment.rate;
+  const outputStart = reviewSegmentResultTime(segment, Math.min(requested, segment.sourceEnd));
   const { sourceAnchor: _anchor, ...recording } = clip;
   const placed = anchorReviewVoiceover({ ...recording, timelineStart: outputStart }, placementMap);
   return placed;
+}
+
+function audioAnchorMotion(anchor: QuickEditVoiceoverAnchor, map?: readonly ReviewTimeSegment[]) {
+  const part = map?.[firstSegmentEndingAfterSource(map, anchor.start)];
+  if (anchor.ramp && (!part || part.kind === 'cut'))
+    return capturedAudioMotion(anchor)?.window(anchor.start, anchor.end);
+  return part?.ramp && part.sourceStart <= anchor.start && anchor.end <= part.sourceEnd
+    ? part.ramp
+    : undefined;
+}
+
+function sourceAtSample(
+  anchor: QuickEditVoiceoverAnchor,
+  sample: number,
+  tempo: number,
+  map?: readonly ReviewTimeSegment[]
+) {
+  const ramp = audioAnchorMotion(anchor, map);
+  if (!ramp) return anchor.start + (sample * (anchor.end - anchor.start)) / anchor.duration;
+  if (sample >= anchor.duration) return anchor.end;
+  return moveWithinMotion(ramp, anchor.start, sample / tempo);
 }
 
 /** Converts a source-frame position into a recording-relative sample offset, extrapolating at trim edges. */
@@ -933,6 +979,9 @@ export function reviewVoiceoverOffset(
     );
   const span = spans.find((part) => time < part.end) ?? spans.at(-1)!;
   if (span !== spans[0] && time < span.start) return span.offset;
+  const ramp = audioAnchorMotion(span, map);
+  if (ramp && time >= span.start && time <= span.end)
+    return span.offset + motionDelta(ramp, span.start, time) * (clip.tempo ?? 1);
   return span.offset + ((time - span.start) * span.duration) / (span.end - span.start);
 }
 
@@ -965,8 +1014,13 @@ export function reviewVoiceoverSourceAtResultEnd(
         source = Math.max(source, part.sourceEnd);
         continue;
       }
-      const available = (part.sourceEnd - segStart) / part.rate;
-      if (remaining <= available) return segStart + remaining * part.rate;
+      const available = part.ramp
+        ? motionDelta(part.ramp, segStart, part.sourceEnd)
+        : (part.sourceEnd - segStart) / part.rate;
+      if (remaining <= available)
+        return part.ramp
+          ? moveWithinMotion(part.ramp, segStart, remaining)
+          : segStart + remaining * part.rate;
       remaining -= available;
       source = part.sourceEnd;
     }
@@ -1005,9 +1059,7 @@ export function reviewVoiceoverSourceAtResultEnd(
   const span =
     clip.sourceAnchor.find((part) => nativeOffset <= part.offset + part.duration + 1e-7) ??
     clip.sourceAnchor.at(-1)!;
-  return (
-    span.start + (Math.max(0, nativeOffset - span.offset) * (span.end - span.start)) / span.duration
-  );
+  return sourceAtSample(span, Math.max(0, nativeOffset - span.offset), tempo, map);
 }
 
 /** Explicit edge trimming changes the asset range; timeline cuts never call this function. */
@@ -1063,7 +1115,6 @@ export function trimReviewVoiceoverNative(
   }
   const expanded = anchors
     .map((span, index) => {
-      const rate = (span.end - span.start) / span.duration;
       const startOffset = index === 0 ? Math.min(from, span.offset) : span.offset;
       const endOffset =
         index === anchors.length - 1
@@ -1071,17 +1122,20 @@ export function trimReviewVoiceoverNative(
           : span.offset + span.duration;
       const start = Math.max(from, startOffset);
       const end = Math.min(to, endOffset);
-      return end > start
-        ? [
-            {
-              start: span.start + (start - span.offset) * rate,
-              end: span.start + (end - span.offset) * rate,
-              offset: start - from,
-              duration: end - start,
-              ...(span.rate !== undefined ? { rate: span.rate } : {}),
-            },
-          ]
-        : [];
+      if (end <= start) return [];
+      const first = sourceAtSample(span, start - span.offset, clip.tempo ?? 1, map);
+      const last = sourceAtSample(span, end - span.offset, clip.tempo ?? 1, map);
+      const captured = capturedAudioMotion(span);
+      return [
+        {
+          start: first,
+          end: last,
+          offset: start - from,
+          duration: end - start,
+          ...(span.rate !== undefined ? { rate: span.rate } : {}),
+          ...(captured && { ramp: captured.store(first, last) }),
+        },
+      ];
     })
     .flat();
   return retimeReviewVoiceover(

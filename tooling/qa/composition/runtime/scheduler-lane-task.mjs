@@ -1,4 +1,7 @@
+import { collectLaneFailure } from './scheduler-failure.mjs';
+
 export function createSchedulerLaneTask({
+  mode,
   cpuTokens,
   dependencies = [],
   executionProfile,
@@ -15,6 +18,7 @@ export function createSchedulerLaneTask({
 }) {
   return {
     id: lane,
+    collectFailure: (error) => collectLaneFailure(error, mode, lane, workerContext),
     cpuTokens,
     dependencies,
     exclusive,

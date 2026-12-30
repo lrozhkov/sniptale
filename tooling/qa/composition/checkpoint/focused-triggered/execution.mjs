@@ -6,10 +6,6 @@ import { runDesignSystemCheck } from '../../../guards/product-contracts/verify-d
 import { peekUnifiedAstGrepReceipt } from '../../../audits/ast-grep/unified-ast-grep.mjs';
 import { runDocumentationFactsCheck } from '../../../policy/documentation/documentation-facts/documentation-facts.mjs';
 import {
-  recordSuccessfulBoundaryCheck,
-  recordSuccessfulCycleCheck,
-} from '../../../analysis/dependency-graph/dependency-graph-cache.mjs';
-import {
   shouldRunConfigPolicy,
   shouldRunExtensionBuildLayout,
   shouldRunDependencyAdmission,
@@ -21,7 +17,6 @@ import {
 import { runFileScopedTriggeredChecks } from './file-scoped.mjs';
 import { runManifestIntegrityCheck } from '../../../guards/product-contracts/manifest-integrity/check.mjs';
 import { runOssReleaseSurfaceCheck } from '../../../audits/licenses/oss-release-surface/check.mjs';
-import { runPackageBoundaryCheck } from '../../../guards/product-contracts/package-boundaries/check.mjs';
 import { runRootSideEffectCheck } from '../../../guards/quality/root-side-effects/check.mjs';
 import {
   collectOwnerGuardStep,
@@ -38,7 +33,10 @@ import {
   timeSyncStep,
   withStepDuration,
 } from '../../../runtime/observability/step-timing.helpers.mjs';
-import { recordSuccessfulTypecheck } from '../../../proof/typecheck/verify-typecheck-cache.mjs';
+import {
+  createTypecheckStateFingerprint,
+  recordSuccessfulTypecheck,
+} from '../../../proof/typecheck/verify-typecheck-cache.mjs';
 import { runTypecheckAsync } from '../../../proof/typecheck/execution/check.mjs';
 
 function runConditionalRepoScopedCheck({ label, shouldRun, header, runner }) {
@@ -69,19 +67,13 @@ function runCoreOwnerChecks(targetFiles, deferOwnerGuards) {
         runDocumentationFactsCheck()
       )
     ),
-    timeSyncStep(() =>
-      createViolationStep(
-        'Package boundaries',
-        'Package boundary violations found:',
-        runPackageBoundaryCheck()
-      )
-    ),
+    collectOwnerGuardStep('packageBoundaries', { reuseSyntax: true }),
     deferOwnerGuards
       ? createDeferredOwnerGuardStep('appOwners')
-      : collectOwnerGuardStep('appOwners'),
+      : collectOwnerGuardStep('appOwners', { reuseSyntax: true }),
     deferOwnerGuards
       ? createDeferredOwnerGuardStep('targetPaths')
-      : collectOwnerGuardStep('targetPaths'),
+      : collectOwnerGuardStep('targetPaths', { reuseSyntax: true }),
     timeSyncStep(() =>
       createViolationStep(
         'OSS release surface',
@@ -99,12 +91,12 @@ function runCoreOwnerChecks(targetFiles, deferOwnerGuards) {
   ];
 }
 
-function runRepoScopedTriggeredChecks(targetFiles, deferOwnerGuards) {
+function runRepoScopedTriggeredChecks(targetFiles, deferOwnerGuards, qualityTargetFiles) {
   return [
     timeSyncStep(() =>
       runConditionalRepoScopedCheck({
         label: 'Config policy',
-        shouldRun: shouldRunConfigPolicy(targetFiles),
+        shouldRun: shouldRunConfigPolicy(targetFiles, qualityTargetFiles),
         header: 'Config policy violations found:',
         runner: () => runConfigPolicyCheck(),
       })
@@ -155,8 +147,9 @@ export async function runDependencyGraphTriggeredChecks(
     createProcessStep('Dependency boundaries', graphResult.boundary),
     durationMs
   );
-  if (boundaryStep.status === 'ok') {
-    recordSuccessfulBoundaryCheck({ targetFiles, source: 'focused' });
+  if (graphResult.extraction) {
+    const { parsed, reused } = graphResult.extraction;
+    boundaryStep.detail = `graph syntax: parsed=${parsed}; reused=${reused}`;
   }
 
   const cycleStep = withStepDuration(
@@ -167,9 +160,6 @@ export async function runDependencyGraphTriggeredChecks(
     ),
     durationMs
   );
-  if (cycleStep.status === 'ok') {
-    recordSuccessfulCycleCheck({ targetFiles, source: 'focused' });
-  }
 
   return [boundaryStep, cycleStep];
 }
@@ -182,6 +172,7 @@ export async function runFocusedTypecheckStep(
     return timeSyncStep(() => createSkippedStep('Typecheck'));
   }
 
+  const snapshot = createTypecheckStateFingerprint({ targetFiles: typecheckTargetFiles });
   const { durationMs, value: result } = await measureAsyncStep(() =>
     runTypecheckAsync({
       checkerCount,
@@ -208,6 +199,7 @@ export async function runFocusedTypecheckStep(
   );
   if (step.status === 'ok') {
     recordSuccessfulTypecheck({
+      snapshot,
       checkedProjectIds: step.checkedProjectIds,
       mode: step.typecheckMode,
       targetFiles: typecheckTargetFiles,
@@ -236,11 +228,12 @@ export async function runFocusedTriggeredChecks({
 
 export function runFocusedTriggeredStaticChecks({
   deferOwnerGuards = false,
+  qualityTargetFiles = [],
   targetFiles,
   jsLikeFiles,
 }) {
   return [
     ...runFileScopedTriggeredChecks(targetFiles, jsLikeFiles),
-    ...runRepoScopedTriggeredChecks(targetFiles, deferOwnerGuards),
+    ...runRepoScopedTriggeredChecks(targetFiles, deferOwnerGuards, qualityTargetFiles),
   ];
 }

@@ -1,10 +1,9 @@
-type PendingViewerPortRequest = (error: Error) => void;
+import type {
+  PendingViewerPortRequest,
+  ViewerPortRegistration,
+} from '../../routing-contracts/tab-mode-state';
 
-export type ViewerPortRegistration = {
-  generation: string;
-  pendingRequests: Set<PendingViewerPortRequest>;
-  port: chrome.runtime.Port;
-};
+export type { ViewerPortRegistration } from '../../routing-contracts/tab-mode-state';
 
 export function startViewerPortRequestLifecycle(
   registration: ViewerPortRegistration,

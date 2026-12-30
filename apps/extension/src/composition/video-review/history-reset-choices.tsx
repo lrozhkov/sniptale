@@ -8,6 +8,7 @@ export function ReviewHistoryResetChoices(props: {
   anchor: HTMLElement;
   target: HTMLElement;
   canStart: boolean;
+  focusOriginal: boolean;
   pending: boolean;
   onClose(): void;
   onStart(): void;
@@ -17,7 +18,10 @@ export function ReviewHistoryResetChoices(props: {
   const latest = useRef(props);
   latest.current = props;
   useLayoutEffect(() => {
-    surface.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    const focus = latest.current.focusOriginal
+      ? '[data-history-original]'
+      : 'button:not(:disabled)';
+    surface.current?.querySelector<HTMLButtonElement>(focus)?.focus();
     const outside = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&

@@ -8,7 +8,9 @@ import {
   ReviewTrackHeaderSectionSlotContext,
   ReviewTrackWorkspace,
   ReviewTrackWorkspaceHeading,
+  useReviewTrackListVisible,
 } from './track-workspace';
+import { ReviewInspectorPresentation, reviewInspectorActions } from './inspector-sections';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import {
   createReviewInspectorTrackView,
@@ -89,6 +91,154 @@ it('switches lane tabs by click and keyboard while retaining the mounted collect
     host.remove();
     vi.unstubAllGlobals();
   }
+});
+
+it('retains the collection, drafts and actions across lane presentations', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const count = vi.fn();
+  const guard = vi.fn((apply: () => void) => apply());
+  const view = createReviewInspectorTrackView(guard);
+  const command = vi.fn();
+  function ListAction() {
+    return useReviewTrackListVisible() ? <button>List action</button> : null;
+  }
+  function Fixture({
+    all = false,
+    settings = true,
+    track = 'source',
+  }: {
+    all?: boolean;
+    settings?: boolean;
+    track?: 'source' | 'text';
+  }) {
+    const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
+    return (
+      <ReviewInspectorPresentation
+        value={all ? 'all' : 'sections'}
+        section="track"
+        onSectionCountChange={count}
+      >
+        <ReviewTrackWorkspaceHeading id="lane" track={track} onSectionSlot={setSlot} />
+        <ReviewTrackHeaderSectionSlotContext value={slot}>
+          <ReviewTrackWorkspace
+            key={track}
+            id="lane"
+            track={track}
+            view={view}
+            list={<input aria-label="search" />}
+            trackActions={<ListAction />}
+            sections={[
+              ...(settings
+                ? [
+                    { id: 'name', label: 'Name', icon: Info, content: <input aria-label="name" /> },
+                    {
+                      id: 'style',
+                      label: 'Style',
+                      icon: Scan,
+                      initiallyOpen: false,
+                      content: <input aria-label="style" />,
+                    },
+                  ]
+                : []),
+              reviewInspectorActions(<button onClick={command}>Command</button>),
+            ]}
+          />
+        </ReviewTrackHeaderSectionSlotContext>
+      </ReviewInspectorPresentation>
+    );
+  }
+  const switches = () => [...host.querySelectorAll<HTMLButtonElement>('h3 button')];
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const search = () => host.querySelector<HTMLInputElement>('[aria-label="search"]')!;
+  const name = () => host.querySelector<HTMLInputElement>('[aria-label="name"]')!;
+  const list = () => host.querySelector<HTMLElement>('#lane-list')!;
+  const breadcrumb = () => host.querySelector('.review-track-heading-section');
+  try {
+    act(() => root.render(<Fixture />));
+    const filter = search();
+    const panel = list();
+    filter.value = 'clip';
+    panel.scrollTop = 137;
+    expect(count).toHaveBeenLastCalledWith(3);
+    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackList');
+    act(() => root.render(<Fixture all />));
+    expect(count).toHaveBeenLastCalledWith(3);
+    expect(tabs()).toHaveLength(0);
+    expect(host.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(breadcrumb()).toBeNull();
+    expect(switches().map((button) => button.textContent)).toEqual([
+      'gallery.videoReview.trackList',
+      'Name',
+      'Style',
+    ]);
+    expect(switches().map((button) => button.getAttribute('aria-expanded'))).toEqual([
+      'true',
+      'true',
+      'false',
+    ]);
+    for (const button of switches()) {
+      const body = document.getElementById(button.getAttribute('aria-controls')!)!;
+      expect(body.getAttribute('role')).toBe('region');
+      expect(body.getAttribute('aria-labelledby')).toBe(button.id);
+      expect(body.hidden).toBe(button.getAttribute('aria-expanded') === 'false');
+    }
+    expect(list()).toBe(panel);
+    expect(list().scrollTop).toBe(137);
+    expect(list().textContent).toContain('List action');
+    act(() => switches()[0]!.click());
+    expect(list().hidden).toBe(true);
+    expect(list().textContent).not.toContain('List action');
+    act(() => switches()[2]!.click());
+    expect(host.querySelector<HTMLElement>('#lane-style')!.hidden).toBe(false);
+    const draft = name();
+    draft.value = 'Draft';
+    const commands = host.querySelectorAll<HTMLButtonElement>('[data-section="actions"] button');
+    expect(commands).toHaveLength(1);
+    act(() => commands[0]!.click());
+    expect(command).toHaveBeenCalledOnce();
+    act(() => root.render(<Fixture />));
+    expect(guard).not.toHaveBeenCalled();
+    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(list().hidden).toBe(false);
+    expect(search()).toBe(filter);
+    expect(search().value).toBe('clip');
+    expect(list().scrollTop).toBe(137);
+    act(() => tabs()[1]!.click());
+    expect(name()).toBe(draft);
+    expect(name().value).toBe('Draft');
+    act(() => root.render(<Fixture all />));
+    expect(list().hidden).toBe(true);
+    expect(switches()[2]!.getAttribute('aria-expanded')).toBe('true');
+    act(() => switches()[0]!.click());
+    expect(search()).toBe(filter);
+    act(() => root.render(<Fixture />));
+    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
+    expect(breadcrumb()?.textContent).toBe('Name');
+    expect(list().hidden).toBe(true);
+    act(() => root.render(<Fixture all settings={false} />));
+    expect(count).toHaveBeenLastCalledWith(1);
+    expect(switches()).toHaveLength(0);
+    expect(tabs()).toHaveLength(0);
+    expect(name()).toBeNull();
+    expect(list().hidden).toBe(false);
+    expect(search()).toBe(filter);
+    expect(guard).toHaveBeenCalledOnce();
+    act(() => root.render(<Fixture all track="text" />));
+    expect(switches()[0]!.textContent).toBe('gallery.videoReview.trackText');
+    expect(list().classList.contains('overflow-clip')).toBe(true);
+    expect(switches()[2]!.getAttribute('aria-expanded')).toBe('false');
+    act(() => root.render(<Fixture all />));
+    expect(list().classList.contains('review-track-list-scroll')).toBe(true);
+    expect(switches()[2]!.getAttribute('aria-expanded')).toBe('true');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+  expect(count).toHaveBeenLastCalledWith(0);
 });
 
 it('uses a plain source title and a row above the retained list and individual setting panels', async () => {
@@ -977,7 +1127,13 @@ it('shows the breadcrumb when the selected tab caption is hidden or clipped', as
     expect(breadcrumb()).toBeNull();
 
     // Actual DOM clipping of the selected caption shows the breadcrumb without ancestor rerenders.
+    await act(async () => tabs()[1]!.click());
     clipStyleByOnePixel = true;
+    await act(async () => tabs()[2]!.click());
+    expect(breadcrumb()?.textContent).toBe('Style');
+    await act(async () => tabs()[1]!.click());
+    expect(breadcrumb()).toBeNull();
+    await act(async () => tabs()[2]!.click());
     await act(async () =>
       resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     );

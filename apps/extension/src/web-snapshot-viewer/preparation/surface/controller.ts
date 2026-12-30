@@ -32,6 +32,13 @@ function hasExactDimensions(
 function isViewerSurfaceCommitted(iframe: HTMLIFrameElement, viewport: ViewerViewport): boolean {
   const container = iframe.parentElement;
   if (!container) return false;
+  // With no preset, the viewer fits the document to its available area.
+  // Wait for the iframe to fill that logical box before we confirm the command.
+  if (container.dataset['viewerLayout'] === 'responsive') {
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+    return width > 0 && height > 0 && hasExactDimensions(iframe, { width, height });
+  }
   if (viewport === null) {
     return container.style.width === '' && container.style.height === '';
   }

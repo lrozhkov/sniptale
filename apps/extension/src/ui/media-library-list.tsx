@@ -5,6 +5,7 @@ import {
   SelectableMaterialGrid,
 } from '@sniptale/ui/material-browser/selectable-card';
 import { translate } from '../platform/i18n';
+import { PickerDirectories, PickerResultPath, type FolderNavigation } from './library-folders';
 export function mediaDisplayName(filename: string) {
   return (
     filename.replace(
@@ -22,6 +23,8 @@ export function MediaLibraryList<T extends { id: string; filename: string }>(pro
   items: readonly T[];
   emptyLabel: string;
   busy: boolean;
+  navigation?: FolderNavigation | undefined;
+  unavailable?(item: T): boolean;
   onRetry(): void;
   onSelect(id: string): void;
   thumbnail(item: T): ReactNode;
@@ -35,10 +38,10 @@ export function MediaLibraryList<T extends { id: string; filename: string }>(pro
       <button onClick={props.onRetry}>{translate('settings.editor.backgrounds.retry')}</button>
     ) : props.total === 0 ? (
       <p>{props.emptyLabel}</p>
-    ) : props.items.length === 0 ? (
+    ) : props.items.length === 0 && !props.navigation?.directories.length ? (
       <p>{translate('settings.editor.backgrounds.noResults')}</p>
     ) : undefined;
-  if (props.renderCard && status) {
+  if (props.renderCard && status && !props.navigation?.searching) {
     const Icon = props.total ? SearchX : FolderOpen;
     return (
       <div
@@ -55,12 +58,17 @@ export function MediaLibraryList<T extends { id: string; filename: string }>(pro
   }
   return (
     <SelectableMaterialGrid label={props.label} status={status}>
+      {props.navigation && props.status === 'ready' && (
+        <PickerDirectories navigation={props.navigation} empty={!props.items.length} />
+      )}
       {props.items.map((item) => {
+        const conflict = props.unavailable?.(item);
+        const title = props.renderCard ? mediaDisplayName(item.filename) : item.filename;
         const card = (
           <SelectableMaterialCard
             key={item.id}
-            disabled={props.busy}
-            title={props.renderCard ? mediaDisplayName(item.filename) : item.filename}
+            disabled={props.busy || !!conflict}
+            title={conflict ? title + ' · ' + translate('shared.libraryPicker.conflict') : title}
             onSelect={() => props.onSelect(item.id)}
           >
             {props.details ? (
@@ -72,7 +80,15 @@ export function MediaLibraryList<T extends { id: string; filename: string }>(pro
             )}
           </SelectableMaterialCard>
         );
-        return props.renderCard ? props.renderCard(item, card) : card;
+        const content = props.renderCard ? props.renderCard(item, card) : card;
+        return props.navigation?.searching ? (
+          <div className="grid min-w-0" key={item.id}>
+            {content}
+            <PickerResultPath navigation={props.navigation} item={item} />
+          </div>
+        ) : (
+          content
+        );
       })}
     </SelectableMaterialGrid>
   );

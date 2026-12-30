@@ -35,7 +35,7 @@
   color: var(--sniptale-color-text-primary);
   font: inherit;
   text-align: start;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .paint-inspector-field > button:hover:not(:disabled, .sniptale-gradient-value) {
   color: var(--sniptale-color-text-primary-strong);

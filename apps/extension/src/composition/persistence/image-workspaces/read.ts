@@ -71,9 +71,27 @@ async function hydrateWorkspace(
   };
 }
 
+export interface ImageWorkspaceReadOptions {
+  /** Opening an editor must not substitute original pixels for an unreadable project. */
+  throwOnUnreadable?: boolean;
+}
+
+function checkWorkspaceRead(
+  aggregateId: string,
+  raw: unknown,
+  entry: StoredImageWorkspaceEntry | null,
+  options?: ImageWorkspaceReadOptions & { reportInvalid?: boolean }
+): void {
+  if (raw === undefined) return;
+  if (options?.throwOnUnreadable && entry?.aggregateId !== aggregateId)
+    throw new Error('Image project metadata is invalid.');
+  if (!entry && options?.reportInvalid !== false)
+    logger.warn('Ignoring invalid image workspace entry', { aggregateId });
+}
+
 export async function readStoredImageWorkspace(
   aggregateId: string,
-  options?: { reportInvalid?: boolean; signal?: AbortSignal }
+  options?: ImageWorkspaceReadOptions & { reportInvalid?: boolean; signal?: AbortSignal }
 ): Promise<StoredImageWorkspaceEntry | undefined> {
   options?.signal?.throwIfAborted();
   const db = await initDB();
@@ -81,15 +99,13 @@ export async function readStoredImageWorkspace(
   const raw: unknown = await db.get(IMAGE_WORKSPACES_STORE, aggregateId);
   options?.signal?.throwIfAborted();
   const entry = parseImageWorkspaceEntry(raw);
-  if (options?.reportInvalid !== false && !entry && raw !== undefined) {
-    logger.warn('Ignoring invalid image workspace entry', { aggregateId });
-  }
+  checkWorkspaceRead(aggregateId, raw, entry, options);
   return entry ?? undefined;
 }
 
 export async function readImageWorkspace(
   aggregateId: string,
-  options: { includeHistory?: boolean } = {}
+  options: ImageWorkspaceReadOptions & { includeHistory?: boolean } = {}
 ): Promise<ImageWorkspaceEntry | undefined> {
   const db = await initDB();
   const tx = db.transaction(
@@ -115,10 +131,8 @@ export async function readImageWorkspace(
       )
     : [];
   await tx.done;
-  if (!entry) {
-    if (raw !== undefined) logger.warn('Ignoring invalid image workspace entry', { aggregateId });
-    return undefined;
-  }
+  checkWorkspaceRead(aggregateId, raw, entry, options);
+  if (!entry) return undefined;
   if (identity?.retired || entry.lifecycle?.trashedAt !== undefined)
     throw new Error('Image workspace is unavailable.');
   return hydrateWorkspace(entry, refs, identity?.generation ?? null, includeHistory);

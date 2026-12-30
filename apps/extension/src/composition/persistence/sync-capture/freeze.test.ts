@@ -9,6 +9,9 @@ import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { parseVideoProjectEntry } from '../projects/read-guards';
 import type { VideoWorkspace } from '../review-workspaces/contracts';
 import { collectCapturedProjectEditingMediaIds } from './project-snapshot';
+import { MAX_CAPTURE_PROJECT_EXPORTS } from './contracts';
+import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { buildProjectExportMediaEntry } from '../media-library/entry-mapping';
 import { expect, it } from 'vitest';
 import { createMediaLibraryEntry, createProjectAssetEntry } from '../projects/index.test-support';
 
@@ -212,6 +215,110 @@ it('refuses orphan review history even when its workspace head is absent', async
   await expect(freezeVideoProjectInTransaction(tx, data.project.id)).rejects.toBeInstanceOf(
     UnsupportedSyncCaptureGraphError
   );
+});
+
+it('retains the last export mirror and refuses a missing final body without truncating the project', async () => {
+  const data = fixture();
+  for (let index = 2; index <= 33; index++) {
+    const id = `export-${index}`;
+    const assetId = `export-object-${index}`;
+    const entry = { ...data.exported, id, assetId };
+    const mirror = buildProjectExportMediaEntry(entry);
+    data.stores.exports.seed(id, entry);
+    data.stores.refs.seed(assetId, reference(assetId, entry.mimeType!, entry.size));
+    data.stores.media.seed(mirror.id, mirror);
+    data.stores.owners.seed(['project-export', id, 'body'], {
+      assetId,
+      ownerId: id,
+      ownerKind: 'project-export',
+      role: 'body',
+    });
+  }
+  const rows = await freezeVideoProjectInTransaction(data.tx, data.project.id);
+  expect(rows.exports).toHaveLength(33);
+  expect(rows.refs).toHaveLength(35);
+  expect(rows.media).toHaveLength(35);
+  const last = await freezeMediaInTransaction(data.tx, 'export:export-33');
+  expect(rows.refs).toContainEqual(last.ref);
+  const mirror = rows.media.find((item) => item.id === last.media.id);
+  expect(mirror).toEqual(await data.stores.media.get('export:export-33'));
+  expect(parseMediaLibraryEntry(mirror)).toEqual(last.media);
+  data.stores.refs.rows.delete(JSON.stringify(last.ref.assetId));
+  await expect(freezeVideoProjectInTransaction(data.tx, data.project.id)).rejects.toBeInstanceOf(
+    UnsupportedSyncCaptureGraphError
+  );
+  expect(data.stores.exports.rows.size).toBe(33);
+  expect(data.stores.exports.delete).not.toHaveBeenCalled();
+});
+
+it('captures a legacy project export as WebM without rewriting the native source or admitting MP4', async () => {
+  const data = fixture();
+  const { mimeType: _implicit, ...legacy } = data.exported;
+  data.stores.exports.seed(legacy.id, legacy);
+  const rows = await freezeVideoProjectInTransaction(data.tx, data.project.id);
+  expect(rows.exports).toEqual([{ ...legacy, mimeType: 'video/webm' }]);
+  expect(await data.stores.exports.get(legacy.id)).toEqual(legacy);
+  data.stores.refs.seed(legacy.assetId, reference(legacy.assetId, 'video/mp4', legacy.size));
+  await expect(freezeVideoProjectInTransaction(data.tx, data.project.id)).rejects.toBeInstanceOf(
+    UnsupportedSyncCaptureGraphError
+  );
+});
+
+it.each(['implicit', 'explicit'])(
+  'keeps a standalone export Review independent when recapturing its parent (%s WebM)',
+  async (kind) => {
+    const data = fixture();
+    const { mimeType: _implicit, ...legacy } = data.exported;
+    const entry = kind === 'implicit' ? legacy : data.exported;
+    const media = buildProjectExportMediaEntry(entry);
+    const owner = {
+      ownerKind: 'project-export',
+      ownerId: entry.id,
+      assetId: entry.assetId,
+      role: 'body',
+    };
+    const ownerKey = [owner.ownerKind, owner.ownerId, owner.role];
+    data.stores.owners.seed(ownerKey, owner);
+    data.stores.exports.seed(entry.id, entry);
+    data.stores.media.seed(media.id, media);
+    const source = await freezeMediaInTransaction(data.tx, media.id);
+    const digest = digestCapturedMediaRows(source);
+    const review = {
+      ...reviewWorkspace,
+      aggregateId: media.id,
+      sourceAssetId: entry.assetId,
+      source: { ...reviewWorkspace.source, size: entry.size },
+    };
+    data.stores.videoWorkspaces.seed(media.id, { ...review, sourceAssetId: 'other-bytes' });
+    await expect(freezeVideoProjectInTransaction(data.tx, data.project.id)).rejects.toBeInstanceOf(
+      UnsupportedSyncCaptureGraphError
+    );
+    data.stores.videoWorkspaces.seed(media.id, review);
+    const rows = await freezeVideoProjectInTransaction(data.tx, data.project.id);
+    expect(rows.reviews).toEqual([]);
+    expect(rows.exports).toEqual([data.exported]);
+    expect(rows.refs).toContainEqual(source.ref);
+    expect(rows.media).toContainEqual(media);
+    expect(await data.stores.owners.get(ownerKey)).toEqual(owner);
+    expect(await data.stores.exports.get(entry.id)).toEqual(entry);
+    expect(await data.stores.videoWorkspaces.get(media.id)).toEqual(review);
+    const after = await freezeMediaInTransaction(data.tx, media.id, {
+      allowIndependentReview: true,
+    });
+    expect(digestCapturedMediaRows(after)).toBe(digest);
+  }
+);
+
+it('refuses an export count beyond the bounded part table before reading export bodies', async () => {
+  const data = fixture();
+  for (let index = 0; index < MAX_CAPTURE_PROJECT_EXPORTS; index++) {
+    const id = `surplus-${index}`;
+    data.stores.exports.seed(id, { ...data.exported, id, assetId: `bytes-${id}` });
+  }
+  await expect(freezeVideoProjectInTransaction(data.tx, data.project.id)).rejects.toBeInstanceOf(
+    UnsupportedSyncCaptureGraphError
+  );
+  expect(data.stores.refs.get).not.toHaveBeenCalledWith(data.exported.assetId);
 });
 
 it('refuses a malformed saved export rather than omitting it as ordinary backup listing can', async () => {

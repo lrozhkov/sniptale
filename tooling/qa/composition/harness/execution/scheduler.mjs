@@ -2,6 +2,8 @@ import {
   formatQaResourceProfile,
   resolveQaResourceProfile,
 } from '../../../runtime/scheduling/resource-profile.mjs';
+import { requiresFullTypecheckControlProof } from '../../../proof/typecheck/typecheck-project-map.mjs';
+import { collectLaneFailure } from '../../runtime/scheduler-failure.mjs';
 import { parseLaneResult } from '../../../runtime/workers/lane-worker-contract.mjs';
 import { runQaLaneWorker } from '../../../runtime/workers/lane-worker-runner.mjs';
 import {
@@ -10,7 +12,7 @@ import {
   runBoundedTasks,
 } from '../../../runtime/scheduling/task-scheduler.mjs';
 import {
-  TYPECHECK_CHECKERS,
+  resolveFullTypecheckResources,
   TYPESCRIPT_TOOL_VERSION,
 } from '../../../analysis/source/typescript-cli.mjs';
 import { OXLINT_TOOL_VERSION } from '../../../guards/quality/verify-oxlint.mjs';
@@ -18,7 +20,7 @@ import { OXLINT_TOOL_VERSION } from '../../../guards/quality/verify-oxlint.mjs';
 const HARNESS_WORKER_URL = new URL('./worker.mjs', import.meta.url);
 const LANE_RESOURCES = Object.freeze({
   static: { cpuTokens: 2, memoryMiB: 2048 },
-  typecheck: { cpuTokens: TYPECHECK_CHECKERS.full, memoryMiB: 5120 },
+  typecheck: { memoryMiB: 5120 },
   oxlint: { cpuTokens: 2, memoryMiB: 5120 },
   tests: { memoryMiB: 4096 },
 });
@@ -32,6 +34,7 @@ const HARNESS_RESULT_SHAPES = Object.freeze({
 
 export function runHarnessLaneWorker({
   context,
+  singleThreadedGo = false,
   lane,
   memoryMiB,
   signal,
@@ -39,6 +42,7 @@ export function runHarnessLaneWorker({
   vitestMaxWorkers,
 }) {
   return runQaLaneWorker({
+    singleThreadedGo,
     label: `Harness QA worker ${lane}`,
     memoryMiB,
     resultParser: (value) => parseLaneResult(value, { lane, shapes: HARNESS_RESULT_SHAPES }),
@@ -62,20 +66,27 @@ function createHarnessWorkerContext(context) {
 
 export function createHarnessLaneTasks({ context, profile, workerRunner = runHarnessLaneWorker }) {
   const workerContext = createHarnessWorkerContext(context);
-  const typecheckCheckerCount = Math.min(TYPECHECK_CHECKERS.full, profile.cpuTokens);
+  const {
+    checkerCount: typecheckCheckerCount,
+    cpuTokens: typecheckCpuTokens,
+    exclusive: isolateFullTypecheck,
+  } = resolveFullTypecheckResources(profile);
   return ['static', 'typecheck', 'oxlint', 'tests'].map((lane) => {
-    const resources =
-      lane === 'typecheck'
-        ? { ...LANE_RESOURCES.typecheck, cpuTokens: typecheckCheckerCount }
-        : LANE_RESOURCES[lane];
+    const resources = LANE_RESOURCES[lane];
+    const exclusive =
+      lane === 'typecheck' &&
+      isolateFullTypecheck &&
+      requiresFullTypecheckControlProof(workerContext.harnessTargetFiles);
     const cpuTokens =
       lane === 'tests'
         ? profile.vitestMaxWorkers
         : lane === 'typecheck'
-          ? typecheckCheckerCount
+          ? typecheckCpuTokens
           : Math.min(resources.cpuTokens, profile.cpuTokens);
     return {
       id: lane,
+      exclusive,
+      collectFailure: (error) => collectLaneFailure(error, 'harness', lane, workerContext),
       cpuTokens,
       dependencies: lane === 'oxlint' ? ['typecheck'] : [],
       executionProfile:
@@ -98,6 +109,7 @@ export function createHarnessLaneTasks({ context, profile, workerRunner = runHar
       run: ({ signal }) =>
         workerRunner({
           context: workerContext,
+          singleThreadedGo: exclusive,
           lane,
           memoryMiB: resources.memoryMiB,
           signal,

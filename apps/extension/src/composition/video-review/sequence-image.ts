@@ -7,7 +7,11 @@ import { getMediaLibraryEntry } from '../persistence/media-library';
 export type StillInput = { file: File } | { libraryId: string };
 
 /** Freeze the admitted pixels once. The result clock, never the decoder, owns the clip length. */
-export async function importSequenceImage(input: StillInput, signal: AbortSignal) {
+export async function importSequenceImage(
+  input: StillInput,
+  signal: AbortSignal,
+  assertCurrent?: () => void
+) {
   signal.throwIfAborted();
   let image: File;
   if ('libraryId' in input) {
@@ -50,6 +54,7 @@ export async function importSequenceImage(input: StillInput, signal: AbortSignal
     if (!target.buffer) throw Error('image-unavailable');
     signal.throwIfAborted();
     const id = createStillRecordingId();
+    assertCurrent?.();
     await saveRecordingsBatchSafely([
       {
         id,

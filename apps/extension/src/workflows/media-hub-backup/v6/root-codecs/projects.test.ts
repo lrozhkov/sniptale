@@ -7,8 +7,41 @@ import {
 import { assertPortableJson } from '../codec';
 import {
   encodePortableScenarioProjectEntry,
+  layerMaskScenarioVersion,
   parsePortableScenarioProjectMetadata,
 } from './projects';
+
+it('detects a masked step among current and retained scenario documents', () => {
+  expect(
+    layerMaskScenarioVersion({
+      stepDocuments: [{ document: { version: 6 } }, { document: { version: 7 } }],
+    })
+  ).toBe(6);
+  expect(
+    layerMaskScenarioVersion({
+      stepDocuments: [
+        { document: { version: 8 } },
+        { document: { version: 7 } },
+        { document: { version: NaN } },
+      ],
+    })
+  ).toBe(7);
+  for (const value of [
+    null,
+    { stepDocuments: null },
+    { stepDocuments: [{ document: { version: 7.5 } }] },
+    { historyObjectId: 'history' },
+    {
+      stepDocuments: [
+        null,
+        { version: 7 },
+        { document: { version: '7' } },
+        { document: { version: 6 } },
+      ],
+    },
+  ])
+    expect(layerMaskScenarioVersion(value)).toBeUndefined();
+});
 
 describe('portable guide project codec', () => {
   it('encodes every image in a step and preserves repeated references and immutable annotation identity', () => {

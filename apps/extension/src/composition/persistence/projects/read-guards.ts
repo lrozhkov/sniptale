@@ -100,6 +100,13 @@ export function parseProjectExportEntry(value: unknown): StoredProjectExportEntr
   };
 }
 
+/** Resolve the legacy format only for native consumers. Keep stored digests and wire rows unchanged. */
+export function withProjectExportMimeType(
+  entry: StoredProjectExportEntry
+): StoredProjectExportEntry {
+  return { ...entry, mimeType: entry.mimeType ?? 'video/webm' };
+}
+
 export function isRetiredVideoProjectRow(value: unknown): boolean {
   return isRecord(value) && value['__sniptaleRetiredVideoProjectV1'] === true;
 }

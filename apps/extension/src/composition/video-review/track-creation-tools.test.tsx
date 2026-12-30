@@ -201,10 +201,16 @@ it('opens a native picker through its command owner and retains the accepted lan
 it('exposes recording only for voiceover and blocks creation while busy', () => {
   const f = mount({ track: 'voiceover' });
   act(() => f.button('recordVoiceover').click());
-  expect(f.record).toHaveBeenCalledOnce();
+  expect(f.record).toHaveBeenCalledExactlyOnceWith();
+  act(() => f.button('aiVoiceover').click());
+  expect(f.record).toHaveBeenLastCalledWith('ai');
+  f.render({ track: 'voiceover', atEnd: true });
+  expect(f.button('aiVoiceover').disabled).toBe(true);
   f.render({ track: 'voiceover', blocked: true });
   expect(f.button('recordVoiceover').disabled).toBe(true);
+  expect(f.button('aiVoiceover').disabled).toBe(true);
   expect(f.button('audioImport').disabled).toBe(true);
   f.render({ track: 'music' });
   expect(f.button('recordVoiceover')).toBeNull();
+  expect(f.button('aiVoiceover')).toBeNull();
 });

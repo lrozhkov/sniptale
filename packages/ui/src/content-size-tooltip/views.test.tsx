@@ -189,7 +189,8 @@ describe('ContentSizeTooltipContent rendering', () => {
     expect(cancelButton?.previousElementSibling).toBeNull();
     expect(confirmButton?.parentElement?.lastElementChild).toBe(confirmButton);
     expect(cancelButton?.classList).toContain('sniptale-selection-size-cancel-button');
-    expect(confirmButton?.style.background).toBe('transparent');
+    expect(confirmButton?.style.backgroundColor).toBe('transparent');
+    expect(confirmButton?.style.backgroundImage).toBe('none');
     expect(confirmButton?.style.borderWidth).toBe('0px');
     expect(confirmButton?.classList).toContain('sniptale-content-size-tooltip-primary-action');
     expect(ratioButton?.style.background).toBe('var(--sniptale-color-surface-hover)');
@@ -388,7 +389,8 @@ it.each(['default', 'frame-edit'] as const)(
       '.sniptale-content-size-tooltip-primary-action'
     );
     expect(confirm?.style.borderRadius).toBe('4px');
-    expect(confirm?.style.background).toBe('transparent');
+    expect(confirm?.style.backgroundColor).toBe('transparent');
+    expect(confirm?.style.backgroundImage).toBe('none');
     expect(confirm?.style.height).toBe('32px');
   }
 );

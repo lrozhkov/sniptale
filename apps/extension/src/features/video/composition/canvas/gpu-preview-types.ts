@@ -149,7 +149,16 @@ export interface GpuPreviewLayer {
     rect: CameraSpatialRect;
     cache?: { key: string; revision: object | string | number };
   };
-  blend?: 'over' | 'add' | 'mask' | 'erase' | 'screen' | 'atop';
+  blend?:
+    | 'over'
+    | 'add'
+    | 'mask'
+    | 'erase'
+    | 'screen'
+    | 'atop'
+    | 'multiply'
+    | 'overlay'
+    | 'difference';
   /** Source-plane processing precedes camera, masks, and independent overlay layers. */
   imageFilters?: {
     stack: SourceImageFilterStack;
@@ -203,6 +212,8 @@ export interface GpuPreviewRenderer {
   prepareGlTransition?(selection: GlTransitionSelection, signal: AbortSignal): Promise<void>;
   /** Compiles the requested source-filter programs without acquiring frame textures or a surface. */
   prepareSourceImageFilterPipeline?(includeBloom?: boolean, signal?: AbortSignal): Promise<void>;
+  /** Prepare external conversion, filtering and raster output without reading a video sample. */
+  prepareSourcePrepass?(signal: AbortSignal): Promise<void>;
   prepareRasterProgram?(program: GpuPreviewRasterProgram, signal: AbortSignal): Promise<void>;
   /**
    * Advisory background warm-up of a source-over raster effects pipeline on this device.

@@ -15,12 +15,17 @@ const {
   commandPalettePropsMock: vi.fn(),
   galleryControllerMock: {
     actions: {
+      selection: { setSelectedIds: vi.fn() },
       storage: {
         refresh: vi.fn(async () => undefined),
       },
     },
     id: 'controller',
     state: {
+      derived: {
+        allItems: [{ id: 'quick-edit-project:new' }],
+        filteredItems: [{ id: 'quick-edit-project:new' }],
+      },
       storage: { isBusy: false },
       preview: { session: { item: null } },
       filters: {
@@ -87,6 +92,17 @@ afterEach(() => {
 });
 
 describe('GalleryApp', () => {
+  it('selects a visible duplicate without changing the filter', () => {
+    act(() => root?.render(<GalleryApp />));
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('sniptale-select-project', { detail: { id: 'quick-edit-project:new' } })
+      );
+    });
+    expect(galleryControllerMock.actions.selection.setSelectedIds).toHaveBeenCalledWith(
+      new Set(['quick-edit-project:new'])
+    );
+  });
   it('wires controller, actions, and command-palette hotkeys', () => {
     act(() => {
       root?.render(<GalleryApp />);

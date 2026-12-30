@@ -1,3 +1,4 @@
+import { graphicDraft } from './graphic-gesture';
 import { hasReviewTransitions } from '../../features/video/review/transition-edit';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import { hasActiveReviewRecordedCursorOverlay } from '../../features/video/review/advanced/cursor-appearance';
@@ -15,6 +16,7 @@ import type { QuickPreviewPreferences } from '../../features/video/preview/quick
 import type { QuickEditWebcamPlacement } from '../../features/video/review/advanced/webcam';
 import { useReviewCutTransitionProvider } from './cut-transition-preview';
 import type { ReviewWebcamManualBinding } from './webcam-overlay';
+import { hasVisibleSpeedRamp } from '../../features/video/review/timeline';
 import { createManualPresentationOwner } from './preview-presentation-session';
 import type { PreviewDiagnosticStatus } from './preview-performance';
 import {
@@ -76,6 +78,10 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     placement !== null ||
     Object.keys(comments).length > 0 ||
     Object.keys(clicks).length > 0;
+  const variableSpeed = useMemo(
+    () => hasVisibleSpeedRamp(input.cut?.edits ?? []),
+    [input.cut?.edits]
+  );
   // A raw-source dissolve cannot represent two independently decorated camera poses.
   const manual =
     !!input.montage ||
@@ -106,6 +112,7 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     ) ||
     !!input.scene.captions?.settings?.enabled ||
     !!input.cut?.edits.some((edit) => edit.kind === 'freeze') ||
+    variableSpeed ||
     input.scene.webcam?.timeDomain === 'result' ||
     hasReviewTransitions(input.cut?.edits ?? []);
   const active = manual && input.visible !== false && pageVisible;
@@ -246,6 +253,18 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     clicks
   );
   const key = stable.current.key;
+  // The canvas already contains the draft. Layer-owned graphics are excluded from that
+  // scene, so their edits must also update the projection captured by the compositor.
+  const layerGesture =
+    active &&
+    !input.playing &&
+    !input.preparingPlayback &&
+    montage?.layerContext &&
+    !montage.layerContext.eventsOnly
+      ? input.graphicGesture
+      : undefined;
+  const before = layerGesture?.before;
+  const after = layerGesture?.after;
   useLayoutEffect(() => {
     const current = stable.current!;
     if (diagnostics) {
@@ -270,9 +289,18 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
         diagnostics
       );
     }
-    owner.current?.update(current.description, current.generation, !!interacting, active);
+    const draft = before && after && graphicDraft(current.description, before, after);
+    const layered = draft && draft.montage !== current.description.montage ? draft : null;
+    owner.current?.update(
+      layered ?? current.description,
+      current.generation,
+      !!interacting || !!layered,
+      active
+    );
   }, [
     active,
+    before,
+    after,
     owner,
     key,
     interacting,
@@ -281,6 +309,29 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     reportPresentation,
     diagnostics,
   ]);
+  const graphics = input.annotationMovement?.graphics;
+  useLayoutEffect(() => {
+    const presenter = owner.current;
+    const baseline = stable.current;
+    if (!active || !presenter || !baseline || !graphics || input.playing || input.preparingPlayback)
+      return;
+    let token: object | undefined;
+    let source = baseline.description;
+    return graphics.subscribe((change) => {
+      if (baseline.key !== stable.current?.key || owner.current !== presenter) return false;
+      if (!change) {
+        if (token) presenter.update(baseline.description, baseline.generation, !!interacting, true);
+        token = undefined;
+        return false;
+      }
+      if (token !== change.token) source = { ...baseline.description };
+      const next = graphicDraft(source, change.before, change.after);
+      if (!next) return false;
+      token = change.token;
+      presenter.update(next, baseline.generation, true, true);
+      return true;
+    });
+  }, [graphics, active, key, owner, interacting, input.playing, input.preparingPlayback]);
   const registerVisualStart = input.registerVisualStart;
   useLayoutEffect(() => {
     if (!active || !owner.current || !registerVisualStart) return;

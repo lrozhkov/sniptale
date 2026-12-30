@@ -1,9 +1,10 @@
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PAGE_PACKAGE_ARCHIVE_MIME_TYPE,
   PAGE_PACKAGE_ARCHIVE_PATHS,
 } from '@sniptale/runtime-contracts/page-package';
+import { createZipEntryFixture } from '../../composition/archive-transfer/test-support';
 import { WEB_SNAPSHOT_PACKAGE_PATHS } from './manifest';
 import {
   createPagePackageArchiveFixture,
@@ -17,6 +18,41 @@ import {
 } from './provenance';
 
 describe('Page Package provenance sanitizer', () => {
+  it('refuses Deflate64 even when the caller provides the screenshot manifest', async () => {
+    const { manifest } = await createPagePackageArchiveFixture();
+    const file = await createZipEntryFixture(WEB_SNAPSHOT_PACKAGE_PATHS.screenshot, 'image', {
+      method: 9,
+    });
+    await expect(readWebSnapshotPackageScreenshotBytes(file, manifest)).rejects.toThrow(
+      'Unsupported ZIP compression'
+    );
+    await expect(sanitizeWebSnapshotPackageProvenance(file)).rejects.toThrow(
+      'Unsupported ZIP compression'
+    );
+  });
+
+  it('reopens a rewritten Deflate package and requires native screenshot decoding', async () => {
+    const fixture = await createPagePackageArchiveFixture();
+    const zip = await JSZip.loadAsync(await readPagePackageTestBlobBytes(fixture.packageBlob));
+    const raw = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    const file = createPagePackageTestBlobFromBytes(raw, PAGE_PACKAGE_ARCHIVE_MIME_TYPE);
+    const result = await sanitizeWebSnapshotPackageProvenance(file, undefined, {
+      includeSourceMetadata: false,
+    });
+    expect(result.changed).toBe(true);
+    await expect(readWebSnapshotPackageScreenshotBytes(result.packageBlob)).resolves.toEqual(
+      await readPagePackageTestBlobBytes(fixture.screenshotBlob)
+    );
+    try {
+      vi.stubGlobal('DecompressionStream', undefined);
+      await expect(
+        readWebSnapshotPackageScreenshotBytes(result.packageBlob, result.manifest)
+      ).rejects.toThrow('DecompressionStream');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('preserves the exact archive when provenance is already safe', async () => {
     const fixture = await createPagePackageArchiveFixture();
 

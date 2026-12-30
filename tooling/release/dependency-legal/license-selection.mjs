@@ -71,10 +71,17 @@ function candidateRank(fileName) {
   return Number.POSITIVE_INFINITY;
 }
 
-async function selectLicenseFile(record) {
+async function selectLicenseFile(record, selectedLicense) {
   const fileNames = await fs.readdir(record.packageDirectory);
+  const separate =
+    licenseAlternatives(record.licenseExpression).length > 1
+      ? `license-${selectedLicense.toLowerCase()}.txt`
+      : null;
   const candidates = fileNames
-    .map((fileName) => ({ fileName, rank: candidateRank(fileName) }))
+    .map((fileName) => ({
+      fileName,
+      rank: fileName.toLowerCase() === separate ? -1 : candidateRank(fileName),
+    }))
     .filter((candidate) => Number.isFinite(candidate.rank))
     .sort((left, right) => left.rank - right.rank || compareText(left.fileName, right.fileName));
   if (candidates.length === 0) return undefined;
@@ -175,7 +182,7 @@ async function createLegalMaterial(
   const selectedLicense = resolveSelectedLicense(record, selections);
   const selectedText =
     (await selectPinnedLicenseSource(record, selectedLicense, pinnedSources)) ??
-    (await selectLicenseFile(record)) ??
+    (await selectLicenseFile(record, selectedLicense)) ??
     (await selectReadmeLicense(record));
   if (!selectedText) {
     throw new Error(`Installed package has no redistributable license text: ${record.packagePath}`);

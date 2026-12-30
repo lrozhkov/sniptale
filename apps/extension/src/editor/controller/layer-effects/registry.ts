@@ -146,6 +146,10 @@ export function createDefaultEditorRasterEffect(
   }
 }
 
+export function isListFilter(effect: EditorRasterEffect): boolean {
+  return getEditorLayerEffectDefinition(effect.id)?.category === 'filters';
+}
+
 export function isEditorRasterEffectId(id: EditorLayerEffectCommandId): id is EditorRasterEffectId {
   const definition = getEditorLayerEffectDefinition(id);
   return definition !== null && definition.category !== 'transformations';

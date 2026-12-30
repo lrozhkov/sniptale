@@ -2,6 +2,7 @@ import {
   settingsCompactWorkbenchClassName,
   settingsSectionClassName,
   SettingsSubpageTabs,
+  useSettingsNavigationLock,
 } from '../../../../section-surface';
 import { translate } from '../../../../../platform/i18n';
 
@@ -16,6 +17,7 @@ export function AppearanceSectionContent(props: {
   view?: string;
 }) {
   const { state } = props;
+  const { locked } = useSettingsNavigationLock();
   const view =
     import.meta.env.MODE !== 'standalone' && props.view === 'context-menu'
       ? 'context-menu'
@@ -26,6 +28,7 @@ export function AppearanceSectionContent(props: {
       {import.meta.env.MODE !== 'standalone' && (
         <SettingsSubpageTabs
           navRef={navigationRef}
+          disabled={locked}
           activeId={view}
           ariaLabel={translate('settings.navigation.interfaceBrowser', state.locale)}
           items={[

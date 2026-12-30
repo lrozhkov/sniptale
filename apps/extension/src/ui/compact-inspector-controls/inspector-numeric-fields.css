@@ -76,7 +76,7 @@
     min-height: calc(var(--inspector-numeric-control-height) - 2px);
     padding: 0;
     color: var(--inspector-numeric-icon-ink);
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
   }
   .field-action svg {
     width: var(--inspector-numeric-icon-size);
@@ -341,7 +341,7 @@
   width: var(--sniptale-stepper-button-width, calc(var(--sniptale-control-height) - 2px));
   height: 100%;
   pointer-events: auto;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition: color var(--sniptale-control-hover-duration) ease;
 }
 
@@ -415,6 +415,11 @@
   --sniptale-parameter-label-share: min(42%, max(0px, calc(100% - 164px)));
 }
 
+/* Compact the field chrome before sacrificing usable range or moving the label. */
+.sniptale-inspector-surface .sniptale-parameter-row:has(.sniptale-numeric-dial) {
+  container: numeric-dial-row / inline-size;
+}
+
 .sniptale-numeric-dial {
   --dial-entry-bg: var(--sniptale-color-surface-panel);
   box-sizing: border-box;
@@ -451,7 +456,7 @@
 
 .sniptale-numeric-dial[data-disabled='true'] {
   opacity: 0.55;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .sniptale-numeric-dial-range {
@@ -475,7 +480,7 @@
 }
 
 .sniptale-numeric-dial-range:disabled {
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .sniptale-numeric-dial-range:focus-visible {
@@ -599,6 +604,16 @@
   > .sniptale-numeric-entry
   > .sniptale-numeric-unit {
   user-select: none;
+}
+
+@container numeric-dial-row (width < 280px) {
+  .sniptale-numeric-dial {
+    gap: 4px;
+    padding-inline-start: 5px;
+  }
+  .sniptale-numeric-dial .sniptale-numeric-dial-field > .sniptale-numeric-entry {
+    padding-inline: 3px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

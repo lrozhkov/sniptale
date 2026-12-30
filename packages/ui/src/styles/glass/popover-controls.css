@@ -48,7 +48,7 @@
   height: 30px;
   padding: 0;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -81,7 +81,7 @@
   min-height: var(--sniptale-control-height);
   padding: 6px 10px;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   font-size: 12px;
   font-weight: var(--sniptale-font-weight-interface-emphasis);
   line-height: 16px;
@@ -135,7 +135,7 @@
   gap: 10px;
   padding: 8px 10px;
   border-radius: var(--sniptale-control-radius);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-glass-preset-list--menu .sniptale-glass-preset-item {

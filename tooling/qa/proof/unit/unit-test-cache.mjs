@@ -13,6 +13,10 @@ const COVERAGE_REPORT_PATH = '.tmp/coverage/unit/coverage-final.json';
 const UNIT_TEST_CONFIG_FILES = [
   'vitest.config.ts',
   'tooling/test/harness/vitest.setup.ts',
+  'tooling/qa/proof/unit/verify-unit-tests.mjs',
+  'tooling/qa/proof/unit/unit-execution-reporter.mjs',
+  'tooling/qa/proof/unit/unit-execution.mjs',
+  'tooling/qa/proof/unit/unit-test-plan.mjs',
   'package.json',
 ];
 
@@ -21,6 +25,7 @@ function createUnitTestKeyInputs(
   { coverageMode = 'manual', coverageTargets = [], pool = null, suite = PRODUCT_QA_SUITE } = {}
 ) {
   return {
+    executionVersion: 1,
     coverage: plan.coverage,
     coverageMode,
     coverageTargets,

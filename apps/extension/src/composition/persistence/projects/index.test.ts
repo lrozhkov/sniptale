@@ -1,3 +1,4 @@
+import { createGlTransitionSelection } from '../../../features/video/project/transition/gl-catalog';
 import { parseVideoProjectEntry } from './read-guards';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { captureRootKey, pendingCheckpointKey } from '../sync-capture/contracts';
@@ -143,6 +144,37 @@ describe('retained native project history admission', () => {
     });
     await expect(saveVideoProject(createVideoProject())).rejects.toThrow('invalid');
     expect(projectsDbMocks.txPutMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses to overwrite a saved project pinned to the previous GL catalog', async () => {
+    const { saveVideoProject } = await importProjectsDbModule();
+    const entry = createVideoProjectEntryWithMediaClip({ duration: 19 });
+    const first = entry.project.clips[0]!;
+    const second = { ...first, id: 'next', startTime: 9 };
+    entry.project.clips.push(second);
+    const selection = createGlTransitionSelection('Fade')!;
+    entry.project.transitions = [
+      {
+        id: 'join',
+        kind: 'gl',
+        leadingClipId: first.id,
+        trailingClipId: second.id,
+        selection,
+        duration: 1,
+        easing: 'LINEAR',
+      },
+    ];
+    expect(parseVideoProjectEntry(entry)?.project.transitions).toEqual(entry.project.transitions);
+    const stored = structuredClone(entry);
+    const previous = stored.project.transitions![0]!;
+    if (previous.kind !== 'gl') throw new Error('Missing GL boundary');
+    Reflect.set(previous.selection, 'version', '3.2.0');
+    const before = structuredClone(stored);
+    expect(parseVideoProjectEntry(stored)).toBeNull();
+    projectsDbMocks.txGetMock.mockResolvedValue(stored);
+    await expect(saveVideoProject(entry.project)).rejects.toThrow('invalid');
+    expect(projectsDbMocks.txPutMock).not.toHaveBeenCalled();
+    expect(stored).toEqual(before);
   });
 
   it('preserves history through CAS refusal and retry from the observed predecessor', async () => {

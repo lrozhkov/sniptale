@@ -1,3 +1,4 @@
+import { primaryAriaShortcut } from '../../../features/keyboard-shortcuts/hotkey-format';
 import { translate } from '../../../platform/i18n';
 
 type ToolbarHistoryAction = 'redo' | 'undo';
@@ -12,15 +13,14 @@ const HISTORY_UNAVAILABLE_REASON_KEYS = {
   undo: 'editor.toolbar.undoUnavailableReason',
 } as const;
 
-function getHistoryButtonTitle(action: ToolbarHistoryAction, available: boolean): string {
-  const label = translate(HISTORY_TITLE_KEYS[action]);
-  return available ? label : `${label} · ${translate(HISTORY_UNAVAILABLE_REASON_KEYS[action])}`;
-}
-
-export function getUndoButtonTitle(canUndo: boolean): string {
-  return getHistoryButtonTitle('undo', canUndo);
-}
-
-export function getRedoButtonTitle(canRedo: boolean): string {
-  return getHistoryButtonTitle('redo', canRedo);
+export function getHistoryButtonHints(action: ToolbarHistoryAction, available: boolean) {
+  return {
+    title: translate(HISTORY_TITLE_KEYS[action]),
+    'aria-keyshortcuts': available
+      ? primaryAriaShortcut(action === 'undo' ? 'Z' : 'Shift+Z')
+      : undefined,
+    'data-hint-description': available
+      ? undefined
+      : translate(HISTORY_UNAVAILABLE_REASON_KEYS[action]),
+  };
 }

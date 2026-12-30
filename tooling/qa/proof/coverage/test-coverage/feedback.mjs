@@ -51,24 +51,47 @@ function collectUncoveredChangedLines(fileCoverage, changedLines) {
   );
 }
 
-function collectUncoveredChangedBranches(fileCoverage, changedLines) {
-  const branchMap = fileCoverage.data.branchMap ?? {};
-  const branchCounts = fileCoverage.data.b ?? {};
-  const lines = [];
-  for (const [id, branchMeta] of Object.entries(branchMap)) {
-    const counts = branchCounts[id] ?? [];
-    for (const [index, location] of branchMeta.locations.entries()) {
-      if (counts[index] !== 0) {
-        continue;
-      }
-      for (const lineNumber of changedLines) {
-        if (lineOverlapsLocation(lineNumber, location)) {
-          lines.push(lineNumber);
-        }
-      }
+function mappedLocation(location, lineCount) {
+  const start = location?.start?.line;
+  const end = location?.end?.line;
+  return (
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) &&
+    start > 0 &&
+    end >= start &&
+    end <= lineCount
+  );
+}
+
+// Vitest's JSON report contains Istanbul locations after source-map conversion.
+function collectUncoveredChangedBranches(fileCoverage, changedLines, lineCount = Infinity) {
+  const { branchMap = {}, b: branchCounts = {} } = fileCoverage.data;
+  if (Object.keys(branchMap).length !== Object.keys(branchCounts).length) return null;
+  const lines = new Set();
+  for (const [id, branch] of Object.entries(branchMap)) {
+    const counts = branchCounts[id];
+    if (
+      !Array.isArray(branch?.locations) ||
+      !Array.isArray(counts) ||
+      counts.length !== branch.locations.length
+    )
+      return null;
+    for (const [index, location] of branch.locations.entries()) {
+      if (!mappedLocation(location, lineCount)) return null;
+      if (counts[index] !== 0) continue;
+      for (const line of changedLines) if (lineOverlapsLocation(line, location)) lines.add(line);
     }
   }
-  return lines;
+  return [...lines];
+}
+
+export function changedBranchNote(file, coverage, changedLines, lineCount) {
+  if (!coverage || !changedLines?.size) return '';
+  const lines = collectUncoveredChangedBranches(coverage, changedLines, lineCount);
+  if (!lines) return file + ': changed branch coverage unknown (invalid source locations)';
+  return lines.length
+    ? file + ': uncovered changed branches near lines ' + compactLineRanges(lines).join(', ')
+    : '';
 }
 
 function collectSuggestedProofFiles(relativePath) {
@@ -106,7 +129,9 @@ export function formatCoverageAdvice(fileCoverage, changedLines, relativePath) {
     );
   }
 
-  if (uncoveredBranches.length > 0) {
+  if (!uncoveredBranches)
+    advice.push('Changed branch coverage unknown (invalid source locations).');
+  if (uncoveredBranches?.length > 0) {
     advice.push(
       `Uncovered changed branches near lines: ${compactLineRanges(uncoveredBranches)
         .slice(0, 4)

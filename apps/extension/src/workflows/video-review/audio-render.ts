@@ -1,7 +1,16 @@
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
+import {
+  applyReviewPeakEnvelope,
+  reviewPeakEnvelope,
+  type ReviewPeakDip,
+} from '../../features/video/audio/peak-reduction';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { ReviewOriginal } from './original-source';
-import { createReviewProcessedClip, hasReviewAudioProcessing } from './audio-clip-processing';
+import {
+  createReviewProcessedClip,
+  dryProcessing,
+  hasReviewAudioProcessing,
+} from './audio-clip-processing';
 import type { AudioProcessingRenderer } from '../../features/video/audio/effects/prepare';
 import { CANONICAL_AUDIO_RATE } from '../../features/video/audio/effects/source';
 import type { RecordingProjectActionAudioSource } from './recording-action-audio';
@@ -16,11 +25,12 @@ import {
   type EncodedPacket,
   type InputAudioTrack,
 } from 'mediabunny';
+import { reviewSegmentAtResult } from '../../features/video/review/timeline';
 import {
-  reviewSegmentAtResult,
-  reviewSegmentSourceTime,
+  reviewSegmentResultTime,
+  sliceReviewSegment,
   type ReviewTimeSegment,
-} from '../../features/video/review/timeline';
+} from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
 import {
   buildQuickEditClipEnvelope,
@@ -40,6 +50,10 @@ export interface ReviewSequenceAudio {
 }
 
 export interface ReviewExportClipPlan {
+  /** One linear correction on the final sum. A presentation applies it after its own envelope. */
+  masterGain?: number | undefined;
+  /** 48 kHz frames on this main output, including negative offsets for a partial dip. */
+  peakDips?: readonly ReviewPeakDip[] | undefined;
   /** Sequence clips own the entire source mix, independent of the opening file's layout. */
   sequenceMix?: true;
   /** Fragment-local entries: output time is already shifted into the fragment. */
@@ -113,11 +127,8 @@ export function* reviewExportAudioParts(
         muted: true,
       };
     } else {
-      const sourceStart = reviewSegmentSourceTime(part, time);
-      const sourceEnd =
-        next === part.resultEnd ? part.sourceEnd : reviewSegmentSourceTime(part, next);
       yield {
-        segment: { ...part, sourceStart, sourceEnd, resultStart, resultEnd },
+        segment: { ...sliceReviewSegment(part, time, next), resultStart, resultEnd },
         muted:
           !!plan?.originalMuted ||
           timeline.edits.some(
@@ -168,14 +179,16 @@ async function* renderReviewAudioPart(
   renderer: ReviewAudioClipRenderer,
   exportAudio?: ReviewExportClipPlan
 ): AsyncGenerator<AudioSample, void, unknown> {
-  let original: { renderer: AudioProcessingRenderer; start: number } | undefined;
+  let original: AudioRenderWindow['original'];
   try {
     const held = segment.kind === 'freeze';
     const sink = track && !held ? new AudioSampleSink(track) : null;
     const sourceRate = track ? await track.getSampleRate() : outputRate;
     const channels = track ? await track.getNumberOfChannels() : 2;
-    if (track && sink && exportAudio?.originalProcessing) {
-      const origin = exportAudio.originalProcessing.segments.find(
+    if (track && sink && (exportAudio?.originalProcessing || segment.ramp)) {
+      const intervals = exportAudio?.originalProcessing?.segments ??
+        exportAudio?.originalTimeline?.segments ?? [segment];
+      const origin = intervals.find(
         (part) =>
           part.kind !== 'cut' &&
           part.rate === segment.rate &&
@@ -207,13 +220,18 @@ async function* renderReviewAudioPart(
         },
       };
       original = {
-        start: origin.sourceStart,
+        elapsed:
+          segment.ramp && origin.ramp
+            ? segment.ramp.offset - origin.ramp.offset
+            : (segment.sourceStart - origin.sourceStart) / origin.rate,
         renderer: await createReviewProcessedClip(
           {
-            audioProcessing: exportAudio.originalProcessing.configuration,
+            audioProcessing: exportAudio?.originalProcessing?.configuration ?? dryProcessing,
             sourceOffset: origin.sourceStart,
-            duration: (origin.sourceEnd - origin.sourceStart) / origin.rate,
+            duration:
+              origin.ramp?.duration ?? (origin.sourceEnd - origin.sourceStart) / origin.rate,
             playbackRate: origin.rate,
+            ...(origin.ramp && { ramp: origin.ramp }),
           },
           source,
           signal
@@ -224,6 +242,7 @@ async function* renderReviewAudioPart(
       !original && !held && segment.rate !== 1
         ? createReviewTempo(sourceRate, channels, segment.rate)
         : undefined;
+    const peakEnvelope = exportAudio?.peakDips && reviewPeakEnvelope(exportAudio.peakDips);
     let frame = Math.round(segment.resultStart * outputRate);
     const end = Math.round(segment.resultEnd * outputRate);
     while (frame < end) {
@@ -241,6 +260,7 @@ async function* renderReviewAudioPart(
         muted: muted || held,
         signal,
         clipRenderer: renderer,
+        peakEnvelope,
         ...(original ? { original } : {}),
         ...(exportAudio ? { exportAudio } : {}),
       });
@@ -269,22 +289,20 @@ interface AudioRenderWindow {
   muted: boolean;
   signal: AbortSignal;
   clipRenderer: ReviewAudioClipRenderer;
+  peakEnvelope: ReturnType<typeof reviewPeakEnvelope> | undefined;
   exportAudio?: ReviewExportClipPlan;
-  original?: { renderer: AudioProcessingRenderer; start: number };
+  original?: { renderer: AudioProcessingRenderer; elapsed: number };
   tempo?: ReturnType<typeof createReviewTempo>;
 }
 
 async function renderWindow(args: AudioRenderWindow) {
   const { segment, frame, count, channels, sourceRate, signal } = args;
-  const start = segment.sourceStart + (frame / outputRate - segment.resultStart) * segment.rate;
-  const windowStart = start - (paddingFrames / outputRate) * segment.rate;
-  const windowEnd = start + ((count + paddingFrames) / outputRate) * segment.rate;
   const offline = new OfflineAudioContext(channels, paddingFrames + count, outputRate);
   if (!args.muted && args.sink && args.track) {
     const node = offline.createBufferSource();
     if (args.original) {
       const from = Math.round(
-        ((start - args.original.start) / segment.rate) * CANONICAL_AUDIO_RATE
+        (args.original.elapsed + (frame / outputRate - segment.resultStart)) * CANONICAL_AUDIO_RATE
       );
       const planes = await args.original.renderer.render(
         from - paddingFrames,
@@ -301,6 +319,9 @@ async function renderWindow(args: AudioRenderWindow) {
     } else if (args.tempo) {
       node.buffer = await renderTempoWindow(offline, args, args.tempo);
     } else {
+      const start = segment.sourceStart + (frame / outputRate - segment.resultStart) * segment.rate;
+      const windowStart = start - (paddingFrames / outputRate) * segment.rate;
+      const windowEnd = start + ((count + paddingFrames) / outputRate) * segment.rate;
       const pcm = offline.createBuffer(
         channels,
         Math.ceil((windowEnd - windowStart) * sourceRate),
@@ -316,7 +337,12 @@ async function renderWindow(args: AudioRenderWindow) {
       node.buffer = pcm;
     }
     node.playbackRate.value = 1;
-    applySourceRangeGains(node.buffer, args.exportAudio?.originalRanges, start, segment.rate);
+    applySourceRangeGains(
+      node.buffer,
+      args.exportAudio?.originalRanges,
+      segment,
+      frame / outputRate
+    );
     connectOriginal(node, offline, args.exportAudio);
     node.start();
   }
@@ -329,11 +355,14 @@ async function renderWindow(args: AudioRenderWindow) {
     length: count,
     sampleRate: outputRate,
   });
-  for (let channel = 0; channel < channels; channel++)
-    result.copyToChannel(
-      rendered.getChannelData(channel).subarray(paddingFrames, paddingFrames + count),
-      channel
-    );
+  const masterGain = args.exportAudio?.masterGain;
+  for (let channel = 0; channel < channels; channel++) {
+    const plane = rendered.getChannelData(channel).subarray(paddingFrames, paddingFrames + count);
+    if (args.peakEnvelope) applyReviewPeakEnvelope(plane, frame, args.peakEnvelope);
+    if (masterGain !== undefined && masterGain !== 1)
+      for (let frame = 0; frame < count; frame++) plane[frame] = plane[frame]! * masterGain;
+    result.copyToChannel(plane, channel);
+  }
   return result;
 }
 
@@ -341,18 +370,21 @@ async function renderWindow(args: AudioRenderWindow) {
 function applySourceRangeGains(
   buffer: AudioBuffer,
   ranges: readonly QuickEditOriginalAudioRange[] | undefined,
-  start: number,
-  rate: number
+  segment: Segment,
+  start: number
 ) {
+  const frameAt = (at: number) => {
+    if (!segment.ramp) {
+      const first = segment.sourceStart + (start - segment.resultStart) * segment.rate;
+      return Math.ceil(((at - first) / segment.rate + leadSeconds) * buffer.sampleRate);
+    }
+    const source = Math.max(segment.sourceStart, Math.min(segment.sourceEnd, at));
+    const time = reviewSegmentResultTime(segment, source);
+    return Math.ceil((time - start + leadSeconds) * buffer.sampleRate);
+  };
   for (const range of ranges ?? []) {
-    const from = Math.max(
-      0,
-      Math.ceil(((range.start - start) / rate + leadSeconds) * buffer.sampleRate)
-    );
-    const to = Math.min(
-      buffer.length,
-      Math.ceil(((range.end - start) / rate + leadSeconds) * buffer.sampleRate)
-    );
+    const from = Math.max(0, frameAt(range.start));
+    const to = Math.min(buffer.length, frameAt(range.end));
     for (let c = 0; c < buffer.numberOfChannels; c++) {
       const plane = buffer.getChannelData(c);
       for (let i = from; i < to; i++) plane[i] = plane[i]! * range.volume;

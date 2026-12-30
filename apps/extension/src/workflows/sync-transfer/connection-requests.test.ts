@@ -837,3 +837,37 @@ it('closes admission and drains lock during response body', async () => {
   await closing;
   await reading;
 });
+
+it('refuses a changed S3 binding after permission', async () => {
+  const f = setup();
+  const initial = metadata();
+  const s3 = {
+    endpoint: 'https://store.example',
+    region: 'eu-west-1',
+    bucket: 'sample',
+    addressing: 'virtual' as const,
+  };
+  const binding = {
+    ...initial.binding,
+    provider: 's3' as const,
+    rootUrl: 'https://sample.store.example/library/',
+    accountId: 's3',
+    s3,
+  };
+  const expected = { ...initial, binding };
+  f.replace(expected);
+  f.permission.mockImplementation(async () => {
+    f.replace({ ...expected, binding: { ...binding, s3: { ...s3, region: 'us-east-1' } } });
+    return true;
+  });
+  const issue = vi.fn(async () => emptyResponse());
+  await expect(f.requests.request(signal(), issue, expected)).rejects.toMatchObject({
+    code: 'authentication',
+  });
+  expect(f.permission).toHaveBeenCalledExactlyOnceWith('https://sample.store.example');
+  await expect(f.requests.request(signal(), issue)).rejects.toMatchObject({
+    code: 'authentication',
+  });
+  expect(issue).not.toHaveBeenCalled();
+  await f.requests.close();
+});

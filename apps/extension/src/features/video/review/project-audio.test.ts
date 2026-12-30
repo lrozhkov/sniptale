@@ -1288,3 +1288,55 @@ it('keeps a timeline take editable in Native across a video cut', () => {
     },
   ]);
 });
+
+it('blocks flattening a variable clock into a constant reference when transferring a rated Cut', () => {
+  const input = fixture();
+  const cut = {
+    id: 'cut',
+    kind: 'cut',
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+  } as const;
+  const speed = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: {
+      version: 1,
+      mode: 'speed',
+      curve: 'smooth',
+      sourceStart: 2,
+      sourceEnd: 10,
+      seconds: 2.45,
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+      windowStart: 0,
+      windowEnd: 2.45,
+    },
+  } as const;
+  const reference = buildReviewTimeMap(12, [cut]);
+  const audioTimeline = buildReviewTimeMap(12, [cut, speed]);
+  input.audio.voiceoverSegments = reference;
+  input.audio.voiceover[0]!.sourceAnchor = [
+    { start: 1, end: 2, offset: 0, duration: 1 },
+    { start: 2, end: 3, offset: 1, duration: 0.25, rate: 4 },
+    { start: 3, end: 5.75, offset: 1.25, duration: 2.75 },
+  ];
+  const source = {
+    binding: { kind: 'source' as const, assetId: 'screen', sourceInstanceId: 'instance' },
+    reference,
+  };
+  const before = structuredClone(input);
+  expect(planReviewProjectAudio({ ...input, source, audioTimeline })).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'audio-input', lane: 'voiceover', clipId: 'take' }],
+  });
+  expect(input).toEqual(before);
+});

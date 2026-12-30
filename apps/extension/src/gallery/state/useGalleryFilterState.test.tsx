@@ -27,8 +27,8 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 let latestValue: ReturnType<typeof useGalleryFilterState> | null = null;
 
-function HookProbe() {
-  latestValue = useGalleryFilterState();
+function HookProbe({ folders = false }: { folders?: boolean }) {
+  latestValue = useGalleryFilterState(folders);
   return null;
 }
 
@@ -631,4 +631,33 @@ it('uses the server collection for saved views and follows another tab', async (
   expect(latestValue?.state.activeSavedView).toBeNull();
   expect(savedViewMocks.list).not.toHaveBeenCalled();
   expect(savedViewMocks.create).not.toHaveBeenCalled();
+});
+
+it('shares search and selected IDs while preserving category filters across folder navigation', async () => {
+  await act(async () => root?.render(<HookProbe />));
+  act(() => {
+    latestValue?.actions.setFolderFilter('audio');
+    latestValue?.actions.setActiveTags(['selected']);
+    latestValue?.actions.commitSearch('recording');
+    latestValue?.actions.setSelectedIds(new Set(['media']));
+  });
+  await act(async () => root?.render(<HookProbe folders />));
+  expect(latestValue?.state).toMatchObject({
+    activeTags: [],
+    appliedSearch: 'recording',
+    folderFilter: 'all',
+    selectedIds: new Set(['media']),
+  });
+  act(() => {
+    latestValue?.actions.setActiveTags(['other']);
+    latestValue?.actions.setFacetFilter('format', ['wav']);
+  });
+  await act(async () => root?.render(<HookProbe />));
+  expect(latestValue?.state).toMatchObject({
+    activeTags: ['selected'],
+    folderFilter: 'audio',
+    appliedSearch: 'recording',
+    selectedIds: new Set(['media']),
+    facetFilters: { format: [] },
+  });
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import {
@@ -7,7 +7,7 @@ import {
   MAX_AUDIO_GAIN_POINTS,
   type AudioGainPoint,
 } from '../../features/video/audio/source-envelope';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { AudioProcessingFields } from './processing-fields';
 import {
@@ -30,6 +30,7 @@ export function AudioMixModeRow(props: {
     <SegmentedRow<AudioMixMode>
       columns={3}
       showOptionLabels
+      label={translate('gallery.videoReview.styleFamilyMode')}
       ariaLabel={props.label}
       value={props.mode}
       options={[
@@ -57,7 +58,7 @@ export function AudioMixModeRow(props: {
 interface TakeFieldProps {
   clip: QuickEditAudioClip;
   disabled: boolean;
-  presetControls?: ReactNode;
+  renderGroup?: ComponentProps<typeof AudioProcessingFields>['renderGroup'];
   renderAdd?: ComponentProps<typeof AudioProcessingFields>['renderAdd'];
   createDefaultProcessing?(): AudioProcessing | null | undefined;
   onPatch(patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>): void;
@@ -118,21 +119,19 @@ export function AudioTakeLevelFields(
 /** Processing can occupy a dedicated inspector section while legacy consumers retain combined fields. */
 export function AudioTakeProcessingFields(props: TakeFieldProps) {
   return (
-    <>
-      {props.presetControls}
-      <AudioProcessingFields
-        key={props.clip.id}
-        value={props.clip.audioProcessing}
-        createDefaultProcessing={props.createDefaultProcessing}
-        disabled={props.disabled}
-        {...(props.renderAdd ? { renderAdd: props.renderAdd } : {})}
-        onChange={(audioProcessing) =>
-          props.onPatch({
-            audioProcessing: audioProcessing ?? { version: 1, bypassed: true, effects: [] },
-          })
-        }
-      />
-    </>
+    <AudioProcessingFields
+      key={props.clip.id}
+      value={props.clip.audioProcessing}
+      createDefaultProcessing={props.createDefaultProcessing}
+      disabled={props.disabled}
+      {...(props.renderGroup ? { renderGroup: props.renderGroup } : {})}
+      {...(props.renderAdd ? { renderAdd: props.renderAdd } : {})}
+      onChange={(audioProcessing) =>
+        props.onPatch({
+          audioProcessing: audioProcessing ?? { version: 1, bypassed: true, effects: [] },
+        })
+      }
+    />
   );
 }
 
@@ -180,14 +179,32 @@ export function AudioFadeFields(props: {
 
 /** One graph for the retained file range, including points beyond a trimmed edge. */
 export function AudioGainFields(props: {
+  selection?: readonly [number, (index: number) => void];
   points: AudioGainPoint[] | undefined;
   start: number;
   end: number;
   disabled: boolean;
   onChange(points: AudioGainPoint[]): void;
 }) {
-  const { points = [], disabled, onChange } = props;
-  const [selected, select] = useState(0);
+  const { points: saved = [], disabled, onChange } = props;
+  const localSelection = useState(0);
+  const [selected, select] = props.selection ?? localSelection;
+  const drag = useRef<{
+    id: number;
+    index: number;
+    source: AudioGainPoint[];
+    top: number;
+    height: number;
+  } | null>(null);
+  const [preview, setPreview] = useState<{
+    source: AudioGainPoint[];
+    values: AudioGainPoint[];
+  } | null>(null);
+  const points = preview?.source === saved && !disabled ? preview.values : saved;
+  const cancelDrag = () => {
+    drag.current = null;
+    setPreview(null);
+  };
   const index = Math.min(selected, Math.max(0, points.length - 1));
   const point = points[index];
   const start = Math.min(props.start, points[0]?.at ?? props.start);
@@ -215,8 +232,7 @@ export function AudioGainFields(props: {
   const title = translate('gallery.videoReview.gainCurve');
   return (
     <div data-ui="audio.gain-curve" className="min-w-0 space-y-1">
-      <div className="flex items-center gap-1">
-        <span className="mr-auto text-xs">{title}</span>
+      <div className="flex items-center justify-end gap-1">
         {point && (
           <>
             <EditorIconButton
@@ -242,6 +258,7 @@ export function AudioGainFields(props: {
         )}
         <EditorIconButton
           title={translate('gallery.videoReview.gainAdd')}
+          className={point ? '' : '!w-auto gap-1 px-2'}
           variant="utility"
           disabled={disabled || pending === undefined || points.length >= MAX_AUDIO_GAIN_POINTS}
           onClick={() => {
@@ -256,6 +273,7 @@ export function AudioGainFields(props: {
           }}
         >
           <Plus size={15} />
+          {!point && <span>{translate('gallery.videoReview.gainAdd')}</span>}
         </EditorIconButton>
         {point && (
           <EditorIconButton
@@ -279,21 +297,82 @@ export function AudioGainFields(props: {
             disabled={disabled}
             aria-label={title}
             className={[
-              'block h-14 w-full cursor-crosshair rounded border',
+              'block h-14 w-full touch-none cursor-crosshair rounded border',
               'border-[color:var(--sniptale-color-border-soft)]',
               'bg-[color:var(--sniptale-color-surface-canvas)] p-2',
             ].join(' ')}
-            onClick={(event) => {
+            onPointerDown={(event) => {
+              if (disabled || event.button !== 0 || drag.current) return;
               const rect = event.currentTarget.firstElementChild!.getBoundingClientRect();
+              if (!rect.width || !rect.height) return;
               const t = start + (width * (event.clientX - rect.left)) / rect.width;
-              const next = firstGainPointAfter(points, t);
-              select(
+              const next = firstGainPointAfter(saved, t);
+              const nearest =
                 next === 0
                   ? 0
-                  : next === points.length || t - points[next - 1]!.at <= points[next]!.at - t
+                  : next === saved.length || t - saved[next - 1]!.at <= saved[next]!.at - t
                     ? next - 1
-                    : next
+                    : next;
+              select(nearest);
+              drag.current = {
+                id: event.pointerId,
+                source: saved,
+                index: nearest,
+                top: rect.top,
+                height: rect.height,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const g = drag.current;
+              if (g?.id !== event.pointerId) return;
+              if (disabled || g.source !== saved) return cancelDrag();
+              const gain = Math.max(
+                0,
+                Math.min(1, Math.round(100 * (1 - (event.clientY - g.top) / g.height)) / 100)
               );
+              setPreview({
+                source: saved,
+                values: saved.map((p, i) => (i === g.index ? { ...p, gain } : p)),
+              });
+            }}
+            onPointerUp={(event) => {
+              const g = drag.current;
+              if (g?.id !== event.pointerId) return;
+              cancelDrag();
+              if (
+                preview &&
+                !disabled &&
+                g.source === saved &&
+                preview.values[g.index]!.gain !== saved[g.index]!.gain
+              )
+                onChange(preview.values);
+            }}
+            onPointerCancel={cancelDrag}
+            onLostPointerCapture={cancelDrag}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && drag.current) {
+                event.stopPropagation();
+                cancelDrag();
+              } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault();
+                select(
+                  Math.max(
+                    0,
+                    Math.min(points.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1))
+                  )
+                );
+              } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault();
+                const gain = Math.max(
+                  0,
+                  Math.min(
+                    1,
+                    (Math.round(point.gain * 100) + (event.key === 'ArrowUp' ? 1 : -1)) / 100
+                  )
+                );
+                if (gain !== point.gain && !drag.current) update({ gain });
+              }
             }}
           >
             <svg width="100%" height="100%" aria-hidden="true" className="overflow-visible">
@@ -350,7 +429,7 @@ export function AudioGainFields(props: {
             max={max}
             step={0.01}
             unit="s"
-            precision={2}
+            precision={3}
             disabled={disabled || min >= max}
             onChange={(at) => update({ at })}
           />

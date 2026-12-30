@@ -28,21 +28,27 @@ import {
 import { readReadySyncWorkspaceJoin, type SyncWorkspaceJoin } from './workspace-join';
 import {
   SYNC_CAPTURE_STORE,
+  SYNC_CATALOG_CACHE_STORE,
   SYNC_OUTBOX_STORE,
   SYNC_CONNECTION_STORE,
   SECRET_PROTECTION_STORE,
 } from '../infrastructure/indexed-db/core.stores';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { parseSyncCaptureRecord } from '../sync-capture/guards';
+import { folderReviewDigest } from '../library-folders/coverage';
+import { LIBRARY_FOLDER_STATE_STORE } from '../infrastructure/indexed-db/core.stores';
+import { syncCatalogSnapshotDigest } from '../sync-catalog/catalog-cache';
 import { withSyncConnectionAdmissionLock } from './coordination';
 import {
   connectionUuid,
+  parseConnectionAddress,
   parseConnectionBinding,
   parseConnectionMetadata,
   parseSyncStoragePolicy,
   parseConnectionAuthentication,
   parseSyncConnectionIdentity,
   parseSyncWorkspaceSource,
+  sameConnectionAddress,
   sameConnectionBinding,
   sameConnectionScope,
   sameSyncConnectionIdentity,
@@ -100,14 +106,20 @@ async function readMetadata(tx: ConnectionTransaction): Promise<SyncConnectionMe
 }
 async function mutate<T>(
   operation: (tx: IDBPTransaction<unknown, string[], 'readwrite'>) => Promise<T>,
-  permit?: SecretProtectionAdmissionPermit
+  permit?: SecretProtectionAdmissionPermit,
+  checkCatalog = false
 ): Promise<T> {
   return withSecretProtectionWriter(
     () =>
       withSyncConnectionAdmissionLock(() =>
         runWithIndexedDbMutation(async (db) => {
           const tx = db.transaction(
-            [SYNC_CAPTURE_STORE, SYNC_CONNECTION_STORE, SECRET_PROTECTION_STORE],
+            [
+              SYNC_CAPTURE_STORE,
+              SYNC_CONNECTION_STORE,
+              SECRET_PROTECTION_STORE,
+              ...(checkCatalog ? [SYNC_CATALOG_CACHE_STORE, LIBRARY_FOLDER_STATE_STORE] : []),
+            ],
             'readwrite'
           );
           try {
@@ -137,6 +149,15 @@ export function syncConnectionSecretAdditionalData(
   return {
     version: metadata.workspace ? 'sync-connection-secret:v2' : 'sync-connection-secret:v1',
     provider: binding.provider,
+    // The canonical root URL binds the prefix. Keep the WebDAV context byte-compatible.
+    ...(binding.provider === 's3'
+      ? {
+          endpoint: binding.s3.endpoint,
+          bucket: binding.s3.bucket,
+          region: binding.s3.region,
+          addressing: binding.s3.addressing,
+        }
+      : {}),
     rootUrl: binding.rootUrl,
     accountId: binding.accountId,
     spaceId: binding.spaceId,
@@ -320,7 +341,9 @@ export async function beginSyncConnectionAuthUpdate(
   const binding = parseConnectionBinding(structuredClone(bindingInput));
   const expected =
     expectedInput === null ? null : parseSyncConnectionIdentity(structuredClone(expectedInput));
-  if (!binding || (expectedInput !== null && !expected)) return refused();
+  // Only legacy WebDAV can open without a checked enrollment receipt.
+  if (!binding || (expectedInput !== null && !expected) || (binding.provider === 's3' && !expected))
+    return refused();
   return mutate(async (tx) => {
     await checkProfile(tx, binding);
     const current = await readMetadata(tx);
@@ -366,7 +389,8 @@ export async function commitSyncConnectionAuthentication(
   if (!reservation || reservation.phase !== 'updating-auth') return refused();
   const authentication = parseConnectionAuthentication(
     detachedAuthentication,
-    reservation.binding.accountId
+    reservation.binding.accountId,
+    reservation.binding.provider
   );
   if (!authentication) return refused();
   const credentialId = crypto.randomUUID();
@@ -431,8 +455,6 @@ export async function commitSyncConnectionAuthentication(
 }
 interface ReadyEnrollmentSelection {
   native: SyncWorkspaceAllocation | SyncWorkspaceJoin;
-  rootUrl: string;
-  accountId: string;
   workspace: SyncWorkspaceIdentity;
   nativeRows: number;
 }
@@ -449,8 +471,6 @@ async function readReadyEnrollmentSelection(
     if (!native.marker) return refused();
     return {
       native,
-      rootUrl: native.rootUrl,
-      accountId: native.accountId,
       workspace: parseSyncWorkspaceMarker(native.marker.text),
       nativeRows: 1,
     };
@@ -460,8 +480,6 @@ async function readReadyEnrollmentSelection(
   if (!native.workspace || (allocation && allocation.phase !== 'abandoned')) return refused();
   return {
     native,
-    rootUrl: native.rootUrl,
-    accountId: native.accountId,
     workspace: native.workspace,
     nativeRows: allocation ? 2 : 1,
   };
@@ -502,8 +520,7 @@ async function readEnrollmentEvidence(
     enrolled.phase !== 'active' ||
     enrolled.identity.revision !== 1 ||
     !enrolled.workspace ||
-    enrolled.binding.rootUrl !== selection.rootUrl ||
-    enrolled.binding.accountId !== selection.accountId ||
+    !sameConnectionAddress(enrolled.binding, selection.native) ||
     enrolled.binding.spaceId !== workspace.spaceId ||
     enrolled.binding.connectionGeneration !== 1 ||
     JSON.stringify(enrolled.workspace) !== JSON.stringify(workspace) ||
@@ -512,10 +529,15 @@ async function readEnrollmentEvidence(
     current.identity.incarnation !== enrolled.identity.incarnation ||
     current.identity.revision < enrolled.identity.revision ||
     !sameConnectionBinding(current.binding, enrolled.binding) ||
-    JSON.stringify(current.workspace) !== JSON.stringify(workspace) ||
-    (await rows.count()) !== selection.nativeRows + 3
+    JSON.stringify(current.workspace) !== JSON.stringify(workspace)
   )
     return refused();
+  // Only an installed S3 connection may also own in-progress multipart uploads.
+  const parts =
+    current.binding.provider === 's3'
+      ? await rows.count(IDBKeyRange.bound('s3-part:', 's3-part;', false, true))
+      : 0;
+  if ((await rows.count()) !== selection.nativeRows + 3 + parts) return refused();
   await checkProfile(tx, current.binding);
   parseCredential(await rows.get('credential'), current);
   return { selection, connection: current };
@@ -569,7 +591,8 @@ export async function enrollSyncWorkspaceConnection(
       );
       const authentication = parseConnectionAuthentication(
         detachedAuthentication,
-        initial.selection.accountId
+        initial.selection.native.accountId,
+        initial.selection.native.provider
       );
       if (!authentication) return refused();
       if (initial.connection) return initial.connection;
@@ -584,10 +607,10 @@ export async function enrollSyncWorkspaceConnection(
         connectionGeneration: 1,
       });
       if (!profile || profile.kind !== 'profile') return refused();
+      const address = parseConnectionAddress(selection.native);
+      if (!address) return refused();
       const binding: SyncConnectionBinding = {
-        provider: 'webdav',
-        rootUrl: selection.rootUrl,
-        accountId: selection.accountId,
+        ...address,
         spaceId: profile.spaceId,
         connectionGeneration: profile.connectionGeneration,
         profileCreatedAt: profile.createdAt,
@@ -671,27 +694,56 @@ export async function enrollSyncWorkspaceConnection(
 export async function commandSyncConnection(
   identityInput: unknown,
   command: 'pause' | 'resume',
-  permit?: SecretProtectionAdmissionPermit
+  permit?: SecretProtectionAdmissionPermit,
+  review?: { binding: SyncConnectionBinding; snapshotDigest: string }
 ): Promise<SyncConnectionMetadata> {
   const identity = parseSyncConnectionIdentity(structuredClone(identityInput));
   if (!identity || (command !== 'pause' && command !== 'resume')) return refused();
-  return mutate(async (tx) => {
-    const current = await readMetadata(tx);
-    if (
-      !current ||
-      !sameSyncConnectionIdentity(current.identity, identity) ||
-      current.phase === 'updating-auth'
-    )
-      return refused();
-    await checkProfile(tx, current.binding);
-    const metadata: SyncConnectionMetadata = {
-      ...current,
-      identity: nextIdentity(current.identity),
-      phase: command === 'pause' ? 'paused' : 'active',
-    };
-    await tx.objectStore(SYNC_CONNECTION_STORE).put(metadata);
-    return metadata;
-  }, permit);
+  const expected = structuredClone(review);
+  if (
+    expected !== undefined &&
+    (command !== 'pause' ||
+      !expected ||
+      !parseConnectionBinding(expected.binding) ||
+      typeof expected.snapshotDigest !== 'string' ||
+      !/^[a-f0-9]{64}$/u.test(expected.snapshotDigest))
+  )
+    return refused();
+  return mutate(
+    async (tx) => {
+      const current = await readMetadata(tx);
+      if (
+        !current ||
+        !sameSyncConnectionIdentity(current.identity, identity) ||
+        current.phase === 'updating-auth'
+      )
+        return refused();
+      await checkProfile(tx, current.binding);
+      if (
+        expected &&
+        (current.phase !== 'active' ||
+          !sameConnectionBinding(current.binding, expected.binding) ||
+          (await folderReviewDigest(
+            tx,
+            current.binding,
+            syncCatalogSnapshotDigest(
+              await tx.objectStore(SYNC_CATALOG_CACHE_STORE).get('active'),
+              current.binding
+            )
+          )) !== expected.snapshotDigest)
+      )
+        return refused();
+      const metadata: SyncConnectionMetadata = {
+        ...current,
+        identity: nextIdentity(current.identity),
+        phase: command === 'pause' ? 'paused' : 'active',
+      };
+      await tx.objectStore(SYNC_CONNECTION_STORE).put(metadata);
+      return metadata;
+    },
+    permit,
+    !!expected
+  );
 }
 /** Used inside the caller's native queue transaction, never in a prior independent read. */
 export async function checkSyncConnectionAdmission(
@@ -760,7 +812,11 @@ export async function loadSyncConnectionAuthentication(
       syncConnectionSecretAdditionalData(metadata, credential.credentialId)
     );
     const decoded: unknown = JSON.parse(plaintext);
-    authentication = parseConnectionAuthentication(decoded, metadata.binding.accountId);
+    authentication = parseConnectionAuthentication(
+      decoded,
+      metadata.binding.accountId,
+      metadata.binding.provider
+    );
   } catch {
     return refused();
   }

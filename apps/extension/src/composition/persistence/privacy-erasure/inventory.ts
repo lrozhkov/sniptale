@@ -1,3 +1,4 @@
+import { INTERFACE_PALETTE_KEY, PALETTE_IMPORT_SESSION_KEY } from '../interface-palette';
 import {
   ALPHA_RESET_JOURNAL_KEY,
   DATABASE_BACKUP_RECEIPT_KEY,
@@ -27,13 +28,18 @@ import type {
   BrowserStorageErasurePlan,
   LocalExtensionDataErasureOptions,
 } from '@sniptale/runtime-contracts/privacy-erasure/types';
-import { ANNOTATION_TEXT_TEMPLATES_KEY } from '../annotation-text-templates/storage';
+import {
+  ANNOTATION_TEXT_TEMPLATES_KEY,
+  TOOL_TEMPLATE_KEY_PREFIX,
+} from '../annotation-text-templates/storage';
+import { INSPECTOR_DISCLOSURE_KEY_PREFIX } from '../inspector-disclosures/store';
 import { QUICK_PREVIEW_PREFERENCES_STORAGE_KEY } from '../quick-preview-preferences';
 import { POPUP_PAGE_PACKAGE_PREFERENCES_STORAGE_KEY } from '../popup-export-preferences';
 import { PICKER_CATALOG_STORAGE_KEY, PICKER_COMPACT_STORAGE_KEY } from '../picker-preferences';
 
 export const LOCAL_EXTENSION_PAGE_STORAGE_KEYS = [
   'sniptale-theme-preference',
+  'sniptale-palette-paint-hint',
   'sniptale-locale-preference',
   'sniptale.popup.trace',
   'sniptale.popup.perf',
@@ -53,6 +59,7 @@ export const LOCAL_EXTENSION_PAGE_STORAGE_PREFIXES = [
 ] as const;
 
 const localPreferenceKeys = [
+  INTERFACE_PALETTE_KEY,
   'sniptale_audio_presets',
   'sniptale_welcome_shown',
   'sniptale-theme-preference',
@@ -115,6 +122,8 @@ const aiProviderSecretKeys = [
 
 const localSensitiveKeys = [
   'sniptale.nativeApp.trustedClient',
+  'sniptale.nativeApp.renderGeneration',
+  'sniptale.renderServer.renderGeneration',
   'sniptale_page_recovery',
   'sniptale_design_review_sessions',
   'sniptale_background_presets',
@@ -144,6 +153,7 @@ const localSensitiveKeys = [
 ] as const;
 
 const sessionSensitiveKeys = [
+  PALETTE_IMPORT_SESSION_KEY,
   'sniptale.nativeApp.autoConnectPaused',
   'sniptale_page_recovery_claims',
   'sniptale_design_review_bindings',
@@ -204,7 +214,12 @@ export function buildBrowserStorageErasurePlan(
 
   return {
     local: removePreservedKeys(localKeys, preservedLocalKeys),
-    localPrefixes: [...localSensitiveKeyPrefixes],
+    localPrefixes: [
+      ...localSensitiveKeyPrefixes,
+      ...(options.preservePreferences
+        ? []
+        : [TOOL_TEMPLATE_KEY_PREFIX, INSPECTOR_DISCLOSURE_KEY_PREFIX]),
+    ],
     session: [...sessionSensitiveKeys],
     sessionPrefixes: [...sessionSensitiveKeyPrefixes],
     sync: options.preservePreferences ? [] : [...syncPreferenceKeys],

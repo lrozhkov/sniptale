@@ -1,3 +1,4 @@
+import { createLayerMaskFixture } from '../../../composition/persistence/document-assets/test-support';
 import { FabricImage, Group, Rect } from 'fabric';
 import { expect, it, vi } from 'vitest';
 import {
@@ -28,6 +29,10 @@ it('counts full decoded projection sizes across nested layers and prospective re
   vi.spyOn(group, 'getObjects').mockReturnValue([first, second, third]);
   expect(() => createRasterEffectProjectionBudget([group])(filtered())).toThrow('resource-limit');
   expect(() => createRasterEffectProjectionBudget([group], first)(filtered())).not.toThrow();
+  first.sniptaleFilterMask = createLayerMaskFixture();
+  expect(() => createRasterEffectProjectionBudget([group])).toThrow('resource-limit');
+  first.sniptaleFilterMask.enabled = false;
+  expect(() => createRasterEffectProjectionBudget([group])).not.toThrow();
 });
 
 it.each(['image', 'tile'] as const)(

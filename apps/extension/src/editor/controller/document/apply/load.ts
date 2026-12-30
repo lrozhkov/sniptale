@@ -19,16 +19,35 @@ import { readEditorDrawingObject } from '../../../drawing/object/metadata';
 import { normalizeScenarioAnnotationsInCanvasJson } from '../../../document/scenario-annotation-import';
 import { EditorCanvas } from '../../../document/canvas-surface/render-region';
 import { loadEditorCanvasWithSourceReuse } from './reuse-source';
+import { projectCompoundPaths } from '../../../objects/compound-shape';
+import { prepareEditorDocumentFonts, watchEditorMissingFonts } from '../fonts';
+import { getFrameCalloutLibraryFonts } from '../../../../features/highlighter/frame-annotation/callout/font-readiness';
 
 export async function loadPreparedDocumentOnCanvas(
   options: LoadPreparedDocumentOptions & AppliedDocumentCanvasLoadCallbacks
 ): Promise<SourceState | null> {
+  const fonts = new Set<string>();
   const canvasJson = normalizeFrameAnnotationsInCanvasJson(
-    normalizeScenarioAnnotationsInCanvasJson(options.prepared.normalizedDocument.canvasJson)
+    normalizeScenarioAnnotationsInCanvasJson(options.prepared.normalizedDocument.canvasJson),
+    (frame) => {
+      for (const id of getFrameCalloutLibraryFonts(frame, true)) fonts.add(id);
+    }
   );
-  assertValidEditorDrawingCanvasJson(canvasJson);
-  const vectorLoad = await prepareEditorVectorCanvasLoad(
+  assertValidEditorDrawingCanvasJson(
     canvasJson,
+    (text) => {
+      if (text.fontFamily) fonts.add(text.fontFamily);
+    },
+    options.prepared.normalizedDocument.version
+  );
+  for (const shape of options.prepared.normalizedDocument.richShapes ?? []) {
+    fonts.add(shape.text.fontFamily);
+  }
+  const missingFonts = fonts.size ? await prepareEditorDocumentFonts(fonts) : [];
+  const vectorLoad = await prepareEditorVectorCanvasLoad(
+    options.prepared.normalizedDocument.version >= 5
+      ? projectCompoundPaths(canvasJson)
+      : canvasJson,
     options.prepared.normalizedDocument.vectorDefinitions
   );
   await loadEditorCanvasWithSourceReuse(
@@ -105,6 +124,7 @@ export async function loadPreparedDocumentOnCanvas(
     options.prepared.canvasSize
   );
   await options.rebuildFrameDecorations(options.prepared.browserFrame);
+  watchEditorMissingFonts(options.canvas, missingFonts);
   if (options.canvas instanceof EditorCanvas) {
     options.canvas.ensureWorkspaceContainsObjects();
     if (!options.preserveViewport) options.canvas.centerDocumentInViewport();

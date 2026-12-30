@@ -161,8 +161,11 @@ it('uses popup folder wording and offers six ordinary actions for tab captures',
     ?.querySelector('select');
   expect(afterCapture?.options).toHaveLength(6);
   expect(
-    getContainer()?.querySelector('[data-option-icon="edit"] svg')?.getAttribute('data-ui')
-  ).toBe('popup.image-editor-icon');
+    getContainer()?.querySelector('[data-option-icon="edit"] .lucide-iris-image-editor')
+  ).toBeTruthy();
+  expect(
+    getContainer()?.querySelector('[data-option-icon="save_to_library"] .lucide-iris-library')
+  ).toBeTruthy();
   expect(getContainer()?.querySelector('[data-option-icon="scenario"]')).toBeNull();
 });
 

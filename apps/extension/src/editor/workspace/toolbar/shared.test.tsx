@@ -126,8 +126,15 @@ it('surfaces disabled undo and redo titles when history is unavailable', async (
 
   const disabledButtons = container?.querySelectorAll<HTMLButtonElement>('button[disabled]') ?? [];
   expect(disabledButtons).toHaveLength(3);
-  expect(disabledButtons[0]?.title).toContain('·');
-  expect(disabledButtons[1]?.title).toContain('·');
+  for (const [index, command] of (['undo', 'redo'] as const).entries()) {
+    const button = disabledButtons[index]!;
+    expect(button.title).toBe(translate(`editor.toolbar.${command}`));
+    expect(button.getAttribute('aria-label')).toBe(button.title);
+    expect(button.getAttribute('data-hint-description')).toBe(
+      translate(`editor.toolbar.${command}UnavailableReason`)
+    );
+    expect(button.hasAttribute('aria-keyshortcuts')).toBe(false);
+  }
 });
 
 it('disables return to history start when the document is already there', async () => {

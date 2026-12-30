@@ -145,7 +145,7 @@ it('does not let a large title font impose the input default character width on 
   expect(props.containerRef.current?.style.boxShadow).toBe('');
   expect(
     document.querySelector<HTMLElement>('[data-ui="content.callout.surface-effects"]')?.style.filter
-  ).toBe('drop-shadow(0 2px 3px #000)');
+  ).toBe('drop-shadow(rgb(0, 0, 0) 0px 2px 3px)');
   expect(props.contentEditableRef.current?.style.letterSpacing).toBe('1px');
   const titleMeasure = document.querySelector<HTMLElement>('[data-sniptale-callout-title-measure]');
   expect(titleMeasure?.textContent).toBe('MARKWide heading');

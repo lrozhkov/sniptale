@@ -130,22 +130,23 @@ export function connectedReview(
     veto = blocked;
     mark(generation, editing, veto);
   }
-  const { pointer, interaction, acquireAnnotation, upload, importVideo, ...edits } = connectedEdits(
-    observer,
-    () => ({ sequence, version }),
-    async (base, change) => {
-      if (conflict) throw Error('conflict');
-      return submit(generation, base, change);
-    },
-    (active) => {
-      editing = active;
-      mark(generation, active, veto);
-    },
-    () => {
-      conflict = state;
-      notify();
-    }
-  );
+  const { pointer, interaction, acquireAnnotation, upload, importVideo, importAudio, ...edits } =
+    connectedEdits(
+      observer,
+      () => ({ sequence, version }),
+      async (base, change) => {
+        if (conflict) throw Error('conflict');
+        return submit(generation, base, change);
+      },
+      (active) => {
+        editing = active;
+        mark(generation, active, veto);
+      },
+      () => {
+        conflict = state;
+        notify();
+      }
+    );
   const review = connectedReviewControls(view.presence, (change) =>
     submit(generation, version, change)
   );
@@ -245,6 +246,7 @@ export function connectedReview(
   return {
     resource,
     importVideo,
+    importAudio,
     navigation,
     pointer,
     receive,

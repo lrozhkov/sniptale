@@ -132,7 +132,7 @@ export async function restoreAutosaveDraft(
   aggregateId: string,
   isCurrent: () => boolean = () => true
 ): Promise<ImageWorkspaceEntry | undefined> {
-  const entry = await recoverAndGetImageWorkspace(aggregateId);
+  const entry = await recoverAndGetImageWorkspace(aggregateId, { throwOnUnreadable: true });
   if (!entry) {
     return undefined;
   }

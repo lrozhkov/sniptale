@@ -1,12 +1,15 @@
 import { Control, controlsUtils, type FabricObject } from 'fabric';
-import { DEFAULT_COLOR_CANVAS_SELECTION } from '@sniptale/ui/default-colors/constants';
+import {
+  DEFAULT_COLOR_CANVAS_HANDLE,
+  DEFAULT_COLOR_CANVAS_SELECTION,
+} from '@sniptale/ui/default-colors/constants';
 import {
   renderCanvasSelectionHandle,
   renderCanvasRotationHandle,
 } from '../../../../ui/drawing-tools/selection-chrome';
 
 export const DRAWING_SELECTION_ACCENT = DEFAULT_COLOR_CANVAS_SELECTION;
-const DRAWING_SELECTION_SURFACE = '#ffffff';
+const DRAWING_SELECTION_SURFACE = DEFAULT_COLOR_CANVAS_HANDLE;
 
 /** Capture identity is stable even when Fabric updates its hover control. */
 export function isDrawingControlCaptured(

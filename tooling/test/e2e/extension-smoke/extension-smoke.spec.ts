@@ -4,6 +4,7 @@ import { translate } from '../support/catalog-fixture';
 import { test, expect, resolveExtensionServiceWorkerUrl } from '../support/extension-fixture';
 import {
   captureDesignSystemScreenshot,
+  checkLocalPalettes,
   expectFloatingPreviewContained,
   expectThemeSurfaceToggle,
 } from './extension-smoke.helpers';
@@ -534,4 +535,35 @@ test('design-system page keeps theme ownership local and contains floating previ
   await expect(countdownContainer).toBeVisible();
   await expectFloatingPreviewContained(countdownContainer);
   await captureDesignSystemScreenshot(page, testInfo);
+});
+
+test('design-system preview applies all eight palettes without saving', async ({
+  page,
+  extensionId,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const url =
+    'chrome-extension://' + extensionId + '/apps/extension/src/design-system/index.html#tokens';
+  await page.goto(url);
+  await page.locator('[data-ui="design-system.page.root"]').waitFor();
+  await page.evaluate(async () => chrome.storage.local.set({ 'sniptale-locale-preference': 'ru' }));
+  await page.reload();
+  const readGlobal = () =>
+    page.evaluate(async () => {
+      const names = ['sniptale-theme-preference', 'sniptale-interface-palettes'];
+      return {
+        stored: await chrome.storage.local.get(names),
+        paint: names.map((name) => localStorage.getItem(name)),
+        roots: [document.documentElement, document.body].map((node) => [
+          node.dataset['theme'],
+          node.style.cssText,
+        ]),
+      };
+    });
+  const surface = page.locator('[data-ui="design-system.theme-surface"]');
+  await expect(surface.locator('[data-ui="design-system.palette-preview"]')).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await readGlobal();
+  await checkLocalPalettes(page, info);
+  expect(await readGlobal()).toEqual(before);
 });

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { createCanvas, loadImage } from 'canvas';
 import { FabricImage, Group, Rect } from 'fabric';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_EDITOR_FRAME_SETTINGS } from '../../features/editor/document/constants';
-import { createEditorRasterMetadata, decodeEditorRasterPixels } from './image-state';
+import { createEditorRasterMetadata } from './image-state';
 import { createRasterTargetAdapter } from './adapters';
 import * as rasterWorker from './compute-worker-client';
 import { syncEditorRasterEffects } from '../controller/layer-effects/raster-effects';
@@ -174,6 +175,11 @@ it('projects committed brush pixels without loading or serializing the bitmap as
 
 it('previews a native adjustment from the accepted bitmap without decoding its data URL', async () => {
   const { adapter, object } = setup();
+  const before = adapter.resolve()!;
+  object.globalCompositeOperation = 'difference';
+  expect(adapter.isCurrent(before)).toBe(false);
+  object.opacity = 0.6;
+  object.sniptaleImageStrokeWidth = 3;
   const original = object.getElement() as HTMLCanvasElement;
   const context = original.getContext('2d')!;
   context.fillStyle = '#808080';
@@ -183,6 +189,9 @@ it('previews a native adjustment from the accepted bitmap without decoding its d
   ]);
   try {
     if (!(copy?.object instanceof FabricImage)) throw new Error('Missing native image preview');
+    expect(copy.object.globalCompositeOperation).toBe('difference');
+    expect(copy.object.opacity).toBe(0.6);
+    expect(copy.object.sniptaleImageStrokeWidth).toBe(3);
     const preview = copy.object.getElement() as HTMLCanvasElement;
     expect(preview.getContext('2d')?.getImageData(0, 0, 1, 1).data[0]).toBeGreaterThan(128);
     expect(object.getElement()).toBe(original);
@@ -335,6 +344,7 @@ it('hydrates original tile dimensions transiently without writing retained metad
 
 it('copies only a fragment with its source affine while preserving other objects', async () => {
   const { adapter, object, canvas, commitNative } = setup();
+  object.globalCompositeOperation = 'difference';
   const target = adapter.resolve()!;
   const copy = image();
   copy.set({ width: 4, height: 3 });
@@ -342,6 +352,8 @@ it('copies only a fragment with its source affine while preserving other objects
   expect(await adapter.copy(target, source, { x: 2, y: 3, width: 4, height: 3 })).toBe(true);
   const added = canvas.add.mock.calls[0]?.[0];
   expect(added).toBe(copy);
+  expect(copy.globalCompositeOperation).toBe('source-over');
+  expect(object.globalCompositeOperation).toBe('difference');
   expect(added).toMatchObject({ sniptaleRole: 'annotation', sniptaleType: 'image' });
   expect(object.sniptaleRasterColorData).toBeUndefined();
   expect(commitNative).toHaveBeenCalledOnce();
@@ -488,9 +500,8 @@ it('resolves a fresh native source without retained metadata after explicit row 
 });
 
 it('copies full-source corrections before cropping and masks only unselected fragment pixels', async () => {
-  const element = document.createElement('canvas');
-  element.width = 16;
-  element.height = 12;
+  // Use the exact PNG profile. The jsdom encoder adds sBIT, which needs browser color conversion.
+  const element = createCanvas(16, 12);
   const context = element.getContext('2d')!;
   context.fillStyle = 'rgb(40,50,60)';
   context.fillRect(0, 0, 16, 12);
@@ -501,16 +512,16 @@ it('copies full-source corrections before cropping and masks only unselected fra
   const { adapter, canvas, commitNative } = setup(object);
   const target = adapter.resolve()!;
   const loadFragment = vi.spyOn(FabricImage, 'fromURL').mockImplementation(async (source) => {
-    const size = { width: 4, height: 3 };
-    const pixels = await decodeEditorRasterPixels(
-      createEditorRasterMetadata(source, size.width, size.height)
-    );
+    const image = await loadImage(source);
+    expect([image.width, image.height]).toEqual([4, 3]);
+    const native = createCanvas(image.width, image.height).getContext('2d');
+    native.drawImage(image, 0, 0);
     const canvas = document.createElement('canvas');
-    canvas.width = size.width;
-    canvas.height = size.height;
+    canvas.width = image.width;
+    canvas.height = image.height;
     const context = canvas.getContext('2d')!,
-      rgba = context.createImageData(size.width, size.height);
-    rgba.data.set(pixels.color);
+      rgba = context.createImageData(image.width, image.height);
+    rgba.data.set(native.getImageData(0, 0, image.width, image.height).data);
     context.putImageData(rgba, 0, 0);
     return new FabricImage(canvas);
   });

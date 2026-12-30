@@ -1,74 +1,58 @@
 # Web Snapshot smoke
 
-This document owns the local Web Snapshot visual-fidelity procedure. The smoke is outside QA and CI. It stores no external-site golden images.
+Use this optional local check to compare a page with its saved copy in Viewer. For image processing, use the separate [Simplify laboratory](../../tooling/simplify-lab/README.md). Neither check replaces [required QA](operator-handbook.md).
 
-For Simplify algorithm checks, use the separate [Simplify laboratory](../../tooling/simplify-lab/README.md). Each tool owns its own website catalog.
+Install [Playwright Chromium](wsl-setup.md#browser-smoke-prerequisites). If you use the repository browser directory, set `export PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"`. Run each command from the repository root. The command builds `dist/` without a typecheck.
 
-The command builds the extension before running. It does not typecheck. Use the [operator handbook](operator-handbook.md) for canonical QA and build commands.
+**Use an isolated test environment.** The [runner](../../tooling/web-snapshot-smoke/runtime/polygon-runner.mjs) starts Chromium with `--no-sandbox`. It grants `<all_urls>` to a temporary extension copy. Use test inputs without credentials or private content. Keep screenshots, URLs and logs private. Save any necessary evidence before the next run replaces `.tmp/web-snapshot-smoke/results/`.
 
 ## External targets
 
-Run the default catalog, one target, or the extended catalog:
-
-```bash
+```sh
 npm run web-snapshot:smoke
-npm run web-snapshot:smoke -- --target <target-id>
+npm run web-snapshot:smoke -- --target wiki-world-wide-web
 npm run web-snapshot:smoke -- --extended
 ```
 
-[`external-targets.mjs`](../../tooling/web-snapshot-smoke/support/external-targets.mjs) owns target URLs, readiness selectors, comparison modes, and tolerances. The runner owns viewport, capture profile, preparation, and output layout. Do not copy those values into documentation.
+Select an ID from the [target catalog](../../tooling/web-snapshot-smoke/support/external-targets.mjs). Include `--extended` for an ID outside the default list. An unknown ID stops the run. The catalog specifies the URL, readiness selector, comparison method and tolerances.
 
-The runner captures each ready target live. It saves the target through the extension. It opens the saved target in the Viewer. It compares the views after the same page preparation. Static Web Copy is the authority for DOM pages. The retained screenshot is the authority for canvas, WebGL, and PDF targets.
+The runner captures a fresh reference for each ready page. It saves the page through the extension and opens it in Viewer. It compares the static Web Copy for DOM pages or the retained screenshot for canvas, WebGL and PDF targets.
 
-An unavailable page, server error, login or CAPTCHA wall, or missing readiness selector is `SKIP`. A capture, Viewer, diagnostic, or comparison failure after readiness is `FAIL`.
+| Result | Meaning |
+| --- | --- |
+| `PASS` | The selected comparison and diagnostics passed. |
+| `SKIP` | Navigation failed, the server returned HTTP 500 or higher, or the readiness selector stayed hidden. A login page or CAPTCHA can prevent readiness. |
+| `FAIL` | The runner could not finish the check or found a capture, Viewer, diagnostic or comparison error. |
 
-The runner writes results under `.tmp/web-snapshot-smoke/results/`. Each attempted target has `metrics.json`. Completed comparisons also include source, exported, diff, and diagnostic evidence. The runner replaces the result root at the start of a run.
+Read `report.json` and each target's `metrics.json`. A failed target causes a nonzero exit. Even if every target skips, the exit code can be zero. Count only completed comparisons. Inspect `source.png`, `exported.png`, `diff.png` and `diagnostics-check.json` when available.
 
 ## Deterministic fixtures
 
-Run all fixtures or one named case:
-
-```bash
+```sh
 npm run web-snapshot:smoke -- --fixtures
-SNAPSHOT_SMOKE_CASE=<case-name> npm run web-snapshot:smoke -- --fixtures
-```
-
-Fixture descriptors in [`runner.mjs`](../../tooling/web-snapshot-smoke/runtime/runner.mjs) own the case inventory. Fixture assertions own accepted layout, content, security, Viewer, gallery, screenshot, and diagnostic behavior.
-
-Add a local HTML page to the matrix:
-
-```bash
+SNAPSHOT_SMOKE_CASE=parser-unstable-fixture npm run web-snapshot:smoke -- --fixtures
 SNAPSHOT_SMOKE_LOCAL_HTML=/absolute/page.html SNAPSHOT_SMOKE_CASE=local-html npm run web-snapshot:smoke -- --fixtures
-```
-
-Test a live URL without committing it:
-
-```bash
 SNAPSHOT_SMOKE_URL='https://example.test/page' SNAPSHOT_SMOKE_CASE=external-url npm run web-snapshot:smoke -- --fixtures
 ```
 
-Optional fixture controls are:
+Replace the example file or URL with your test input. The [fixture runner](../../tooling/web-snapshot-smoke/runtime/runner.mjs) starts a loopback server for local pages. It records the selected names and a digest of the build inputs from `dist/`. Every selected case must finish, including `external-url`. An unknown case fails.
 
-- `SNAPSHOT_SMOKE_POPUP_UI=1` to save through the visible popup and check progress and Viewer navigation
-- `SNAPSHOT_SMOKE_DOWNLOAD=1` to check archive download, terminal state, lease release, and durable cleanup
-- `SNAPSHOT_SMOKE_RICH_PACKAGE=1` to use the full data-and-files profile
-- `SNAPSHOT_SMOKE_TIMEOUT_MS=<milliseconds>` to replace the fixture completion timeout when the value is an integer of at least `10000`
+| Setting | Effect |
+| --- | --- |
+| `SNAPSHOT_SMOKE_POPUP_UI=1` | Use the visible popup to check progress and Viewer navigation. |
+| `SNAPSHOT_SMOKE_DOWNLOAD=1` | Check package download, terminal state, lease release and cleanup instead of the save path. |
+| `SNAPSHOT_SMOKE_RICH_PACKAGE=1` | Select the full data and files profile. |
+| `SNAPSHOT_SMOKE_TIMEOUT_MS` | Set a whole number of milliseconds, at least 10000. Invalid values use the 90000 ms default. |
 
 ## Snapshot print
 
-Run the Viewer print path against a saved Page Package:
+Choose one input. Each print option must appear alone with its value.
 
-```bash
+```sh
 npm run web-snapshot:smoke -- --print-package /absolute/snapshot.sniptale-page-package.zip
 npm run web-snapshot:smoke -- --print-url https://example.test/application
 ```
 
-The package smoke serves the saved inert Web copy. It captures that copy into Library again. This keeps old package profiles usable without weakening import policy.
+The [print runner](../../tooling/web-snapshot-smoke/runtime/print-package-runner.mjs) captures the package's inert Web Copy or a live HTTP(S) page into Library. It opens Viewer and prepares a temporary print document. Inspect `screen.png`, `print.png`, portrait and landscape A4 PDFs and `metrics.json` in `results/print-package/`. Check failures for clipped scroll regions, missing height, text loss or excess blank space.
 
-The URL smoke captures the live page. Both open the real Viewer and prepare its disposable print projection. They write `screen.png`, `print.png`, portrait and landscape A4 PDFs, and `metrics.json` under `.tmp/web-snapshot-smoke/results/print-package/`. It fails if an internal scroll region remains clipped or the projected document misses required content height. It also fails if most source text disappears or layout expansion creates implausible blank space.
-
-The built `dist` bytes and selected case set bind fixture output. After success or failure, the runner removes temporary browser profiles and extension copies. A temporary manifest copy receives the permissions needed for arbitrary test origins. The product manifest and user profiles remain unchanged.
-
-Install Chromium and its Linux dependencies through the [WSL browser prerequisites](wsl-setup.md#browser-smoke-prerequisites) when the repository browser is unavailable.
-
-The smoke proves only its selected targets and fixtures. Closed Shadow DOM, inaccessible cross-origin frames, DRM, live canvas or video state, unavailable authenticated resources, and user-disabled resources remain fidelity limits. Exported static documents must remain inert, offline, and sanitized.
+A result applies only to the selected inputs. Closed shadow roots, inaccessible frames, protected media and unavailable resources can limit fidelity. Live video and canvas state can also differ. Static exports must remain sanitized, inert and usable offline.

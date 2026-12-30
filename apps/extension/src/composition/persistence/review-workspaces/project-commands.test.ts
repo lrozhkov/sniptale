@@ -8,13 +8,28 @@ import { createReviewWorkspaceStoreFixture, fixtureWorkspaceValue } from './stor
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { parseVideoWorkspace } from './parser';
 import { acquireAssetResourceSession } from '../assets/resource-sessions';
-import { workspaceStorageHead, workspaceStorageRows } from './storage-format';
-import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
-import { renameVideoWorkspaceProject, deleteVideoWorkspaceProject } from './project-commands';
+import { sequenceBackupWorkspace } from './backup-restore.test-support';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import {
+  prepareRampWorkspaceStorage,
+  materializeAndInspectWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from './storage-format';
+import {
+  withReviewWorkspaceUsage,
+  reviewWorkspaceUsageKeys,
+} from '../media-library/usage-index-keys';
+import {
+  renameVideoWorkspaceProject,
+  setVideoWorkspaceCover,
+  deleteVideoWorkspaceProject,
+} from './project-commands';
 import {
   moveStoredItemsToTrash,
   restoreStoredItemsFromTrash,
   runWithStoredItemLifecycle,
+  runWithTrashedStoredItem,
 } from '../library-lifecycle/trash';
 
 const mocks = vi.hoisted(() => ({
@@ -406,4 +421,199 @@ it('preserves the review if cache erasure fails and allows an exact retry', asyn
   expect(fixture.rows).toEqual(before);
   await deleteVideoWorkspaceProject(id, 1);
   expect(fixture.rows.get('video_workspaces')!.has(id)).toBe(false);
+});
+
+function storedRampProject() {
+  const workspace = sequenceBackupWorkspace(2);
+  if (!workspace.baseline) throw new Error('Missing fixture baseline');
+  const background = {
+    enabled: true,
+    type: 'image',
+    imageFit: 'cover',
+    assetId: 'project-asset:private',
+    layout: { padding: 8, cornerRadius: 12 },
+  } as const;
+  const snapshot = prepareRampWorkspaceStorage(
+    {
+      ...workspace,
+      formatVersion: 7,
+      advanced: { ...workspace.advanced, background },
+      baseline: {
+        ...workspace.baseline,
+        advancedContent: { ...workspace.baseline.advancedContent, background },
+      },
+    },
+    reviewWorkspaceUsageKeys
+  );
+  if (!snapshot) throw new Error('Invalid fixture');
+  const { head, rows } = snapshot;
+  const project = head.aggregateId;
+  const heads = fixture.rows.get('video_workspaces')!;
+  const history = fixture.rows.get('video_workspace_history')!;
+  heads.set(project, head);
+  for (const row of rows) history.set(JSON.stringify([project, row.ordinal]), row);
+  fixture.rows.get('video_workspace_drafts')!.set(project, {
+    aggregateId: project,
+    revision: 2,
+    annotation: { id: 'memo', text: 'Recover', anchor: { kind: 'point', time: 18 } },
+    before: null,
+    updatedAt: 2,
+  });
+  fixture.rows.get('project_assets')!.set('private', {
+    id: 'private',
+    assetId: 'bytes',
+    createdAt: 1,
+    size: 3,
+    mimeType: 'image/png',
+  });
+  const guard = { reader: readSpeedRamps, expectedGeneration: head.generation } as const;
+  return {
+    project,
+    head,
+    heads,
+    guard,
+    read: () =>
+      materializeAndInspectWorkspaceStorage(
+        fixture.rows.get('video_workspaces')!.get(project),
+        rows.map((row) =>
+          fixture.rows.get('video_workspace_history')!.get(JSON.stringify([project, row.ordinal]))
+        ),
+        readSpeedRamps
+      ).inspected?.workspace,
+  };
+}
+
+it('keeps ramp history and recovery through metadata changes and restoration', async () => {
+  const { project, head, guard, read } = storedRampProject();
+  const version = head.revision;
+  const before = structuredClone(fixture.rows);
+  const rename = (revision: number) =>
+    renameVideoWorkspaceProject(project, revision, '  Cut  ', guard);
+  await expect(renameVideoWorkspaceProject(project, version, 'Legacy')).rejects.toMatchObject({
+    code: 'invalid',
+  });
+  await expect(
+    renameVideoWorkspaceProject(project, version, 'Stale', {
+      ...guard,
+      expectedGeneration: 'other',
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(fixture.rows).toEqual(before);
+  await rename(version);
+  const cover = new Blob(['cover'], { type: 'image/png' });
+  await setVideoWorkspaceCover(project, version + 1, cover, guard);
+  expect(fixture.rows.get('thumbnails')!.get(project)).toMatchObject({
+    assetId: project,
+    blob: { size: cover.size },
+  });
+  const target = {
+    kind: 'quick-edit-project',
+    id: project,
+    expectedRevision: version + 2,
+    ramp: guard,
+  } as const;
+  await moveStoredItemsToTrash([target], 50);
+  await expect(rename(version + 3)).rejects.toMatchObject({ code: 'conflict' });
+  const at = read()?.project?.lifecycle.trashedAt;
+  if (at === undefined) throw new Error('Not in Trash');
+  const inTrash = { ...target, expectedRevision: version + 3 };
+  await expect(runWithTrashedStoredItem(inTrash, at, async () => true)).resolves.toBe(true);
+  await restoreStoredItemsFromTrash([inTrash], at + 1);
+  const restored = read();
+  expect(restored).toMatchObject({
+    formatVersion: 7,
+    revision: version + 4,
+    project: { name: 'Cut' },
+  });
+  expect(restored?.project?.lifecycle).not.toHaveProperty('trashedAt');
+  expect(restored?.generation).not.toEqual(guard.expectedGeneration);
+  await expect(rename(version + 4)).rejects.toMatchObject({ code: 'conflict' });
+  await expect(
+    runWithStoredItemLifecycle(inTrash, { updatedAt: at, trashedAt: at }, async () => true)
+  ).rejects.toThrow();
+  for (const store of [
+    'video_workspace_history',
+    'video_workspace_drafts',
+    'project_assets',
+    'media_library',
+  ])
+    expect(fixture.rows.get(store)).toEqual(before.get(store));
+});
+
+it('purges only the confirmed ramp lifetime after checking live state', async () => {
+  const { project, head, heads, guard } = storedRampProject();
+  const purge = () => deleteVideoWorkspaceProject(project, head.revision, guard);
+  const capture = fixture.rows.get('sync_capture')!;
+  capture.set('profile', {
+    version: 1,
+    kind: 'profile',
+    key: 'profile',
+    enabled: true,
+    createdAt: 1,
+    spaceId: 'test',
+    connectionGeneration: 1,
+  });
+  await expect(
+    deleteVideoWorkspaceProject(project, head.revision, { ...guard, expectedGeneration: 'stale' })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  capture.delete('profile');
+  await expect(deleteVideoWorkspaceProject(project, head.revision)).rejects.toThrow();
+  expect(mocks.deleteCache).not.toHaveBeenCalled();
+  mocks.deleteCache.mockImplementationOnce(async () => {
+    heads.set(project, { ...head, generation: 'replacement' });
+    return { removedCount: 0 };
+  });
+  await expect(purge()).rejects.toMatchObject({ code: 'conflict' });
+  expect(heads.get(project)).toMatchObject({ generation: 'replacement' });
+  heads.set(project, head);
+  const before = structuredClone(fixture.rows);
+  fail = true;
+  await expect(purge()).rejects.toThrow();
+  expect(fixture.rows).toEqual(before);
+  fail = false;
+  expect(await purge()).toBe('project-asset:two');
+  expect(fixture.rows.get('video_workspaces')!.has(project)).toBe(false);
+  expect(fixture.rows.get('video_workspace_drafts')!.has(project)).toBe(false);
+  expect(fixture.rows.get('video_workspaces')!.get(id)).toEqual(
+    before.get('video_workspaces')!.get(id)
+  );
+  expect(fixture.rows.get('media_library')).toEqual(before.get('media_library'));
+  expect([...fixture.rows.get('asset_operations')!.values()]).toEqual([
+    expect.objectContaining({
+      privateSources: [{ projectAssetId: 'private', expectedAssetId: 'bytes' }],
+    }),
+  ]);
+  expect(mocks.complete).toHaveBeenCalledOnce();
+});
+
+it('requires explicit generation evidence and intact recovery before ramp metadata writes', async () => {
+  const { project, head, heads, guard } = storedRampProject();
+  const { generation: _generation, ...ungenerated } = head;
+  heads.set(project, ungenerated);
+  const known = { ...guard, expectedGeneration: undefined };
+  const missing = { ...known };
+  Reflect.deleteProperty(missing, 'expectedGeneration');
+  const foreign = { ...known };
+  Object.defineProperty(foreign, 'reader', { value: Symbol('readSpeedRamps') });
+  const rename = (access: typeof guard) =>
+    renameVideoWorkspaceProject(project, head.revision, 'Rename', access);
+  const before = structuredClone(fixture.rows);
+  await expect(rename(missing)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(rename(foreign)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(rename(guard)).rejects.toMatchObject({ code: 'conflict' });
+  expect(fixture.rows).toEqual(before);
+  const drafts = fixture.rows.get('video_workspace_drafts')!;
+  const draft = drafts.get(project);
+  drafts.set(project, drafts.get(id));
+  await expect(rename(known)).rejects.toMatchObject({ code: 'invalid' });
+  expect(heads.get(project)).toEqual(ungenerated);
+  drafts.set(project, draft);
+  // A mutation of the caller's guard after submission cannot select a different generation.
+  const pending = rename(known);
+  Object.assign(known, { expectedGeneration: 'other' });
+  await pending;
+  expect(fixture.rows.get('video_workspaces')!.get(project)).toMatchObject({
+    formatVersion: 10,
+    project: { name: 'Rename' },
+  });
 });

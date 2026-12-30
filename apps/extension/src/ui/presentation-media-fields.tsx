@@ -187,6 +187,7 @@ function MediaFramingFields({
   return (
     <Details label={label('presentationFraming')} preferenceId={`${preferenceId}.framing`}>
       <SegmentedRow
+        label={label('presentationFit')}
         ariaLabel={label('presentationFit')}
         value={value.fit}
         columns={2}

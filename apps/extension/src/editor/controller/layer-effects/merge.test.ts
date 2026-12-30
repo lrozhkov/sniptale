@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  showToast: vi.fn(),
   commitLayerMutation: vi.fn(),
   createRasterizedEditorImage: vi.fn(async () => ({
     sniptaleId: 'merged-layer',
@@ -12,6 +13,11 @@ const mocks = vi.hoisted(() => ({
     dataUrl: 'data:image/png;base64,merged',
   })),
   syncSourceFromObject: vi.fn(),
+}));
+
+vi.mock('@sniptale/ui/product-feedback/toast-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sniptale/ui/product-feedback/toast-service')>()),
+  showToast: mocks.showToast,
 }));
 
 vi.mock('./rasterize', async (importOriginal) => ({
@@ -58,6 +64,28 @@ function createContext(
 describe('editor-controller layer-effects merge', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('explains a refused partial blend merge before touching the canvas or history', async () => {
+    const lower = { sniptaleId: 'lower', sniptaleType: 'image' };
+    const middle = { sniptaleId: 'middle', sniptaleType: 'image' };
+    const upper = {
+      sniptaleId: 'upper',
+      sniptaleType: 'image',
+      globalCompositeOperation: 'difference',
+    };
+    const canvas = createCanvas([middle, upper]);
+    canvas.getObjects().unshift(lower);
+    await mergeEditorSelectedLayers(createContext(canvas) as never);
+    expect(mocks.showToast).toHaveBeenCalledWith(expect.any(String), 'warning', 5_000);
+    expect(mocks.rasterizeEditorObjects).not.toHaveBeenCalled();
+    expect(mocks.commitLayerMutation).not.toHaveBeenCalled();
+    expect(canvas.remove).not.toHaveBeenCalled();
+    expect(canvas.getObjects()).toEqual([lower, middle, upper]);
+    canvas.getActiveObjects().unshift(lower);
+    await mergeEditorSelectedLayers(createContext(canvas) as never);
+    expect(mocks.showToast).toHaveBeenCalledOnce();
+    expect(mocks.commitLayerMutation).toHaveBeenCalledOnce();
   });
 
   runNoOpSuite();

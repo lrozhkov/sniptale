@@ -22,6 +22,11 @@ import {
 } from './voiceover-edits';
 import { parseReviewAudioClip } from './audio-clip-validation';
 import { parseVoiceoverAnchors, parseVoiceoverSegments } from './voiceover-validation';
+import { SpeedRamp, speedRamp } from './speed-ramp';
+import { readSpeedRamps } from './speed-ramp-storage';
+import { parseReviewOperation } from './validation';
+import { createQuickEditAdvancedContent } from './advanced/defaults';
+import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { buildReviewTimeMap } from './timeline';
 import type { ReviewEdit } from './types';
 import type { QuickEditAudioClip } from './advanced/types';
@@ -1159,4 +1164,199 @@ it('moves anchored clips across Freeze, Speed/Cut, and terminal Freeze; keeps an
     { start: 4, end: 5, offset: 0, duration: 1 },
     { start: 5, end: 6, offset: 3, duration: 1 },
   ]);
+});
+
+it('refuses a plateau-only map that a constant-rate reader could silently shorten', () => {
+  const shape = {
+    sourceStart: 2,
+    sourceEnd: 10,
+    curve: 'smooth',
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+  } as const;
+  const motion = SpeedRamp.create(shape, { mode: 'speed', rate: 4 });
+  const retained = {
+    kind: 'speed',
+    rate: 4,
+    audio: 'speed',
+    id: 'speed',
+    start: 3,
+    end: 7,
+    requestedStart: 3,
+    requestedEnd: 7,
+    [speedRamp]: motion,
+  } as const;
+  const map = buildReviewTimeMap(12, [retained]);
+  expect(map[1]?.ramp?.offset).toBe(0.4);
+  expect(map[1]?.resultEnd).toBe(4);
+  const old = buildReviewTimeMap(12, [structuredClone(retained)]);
+  expect(parseVoiceoverSegments(old)).toEqual(old);
+  expect(parseVoiceoverSegments(map)).toBeNull();
+  const content = createQuickEditAdvancedContent();
+  const after = { ...content, audio: { ...content.audio, voiceoverSegments: map } };
+  expect(loadQuickEditAdvancedContentState(after)).toBeNull();
+  expect(
+    parseReviewOperation({ id: 'o', at: 1, target: 'advancedContent', before: content, after }, 12)
+  ).toBeNull();
+});
+
+it('round trips the derived motion with and without voiceover and refuses inconsistent samples', () => {
+  const motion = SpeedRamp.create(
+    {
+      sourceStart: 2,
+      sourceEnd: 10,
+      curve: 'smooth',
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+    },
+    { mode: 'duration', duration: 2 }
+  );
+  const edit = {
+    kind: 'speed',
+    rate: motion.profile.rate,
+    audio: 'speed',
+    id: 's',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    [speedRamp]: motion,
+  } as const;
+  const pause = {
+    id: 'f',
+    kind: 'freeze',
+    start: 6,
+    end: 6,
+    requestedStart: 6,
+    requestedEnd: 6,
+    frameTime: 6,
+    frameDuration: 0.04,
+    duration: 1,
+  } as const;
+  const map = buildReviewTimeMap(12, [edit, pause]);
+  const initial = createQuickEditAdvancedContent();
+  for (const voiceover of [[], [clip]]) {
+    const content = { ...initial, audio: { ...initial.audio, voiceover, voiceoverSegments: map } };
+    expect(
+      loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(content)), readSpeedRamps)
+    ).toEqual(content);
+    expect(loadQuickEditAdvancedContentState(content)).toBeNull();
+  }
+  const span = map[1]!;
+  const ramp = span.ramp!;
+  for (const patch of [
+    { ramp: null },
+    { ramp: { ...ramp, duration: 1 } },
+    { rate: 4 },
+    { ramp: { ...ramp, offset: 1 } },
+    { ramp: { ...ramp, sourceEnd: 9 } },
+    { ramp: { ...ramp, profile: { ...ramp.profile, entryEnd: 20 } } },
+    { ramp: { ...ramp, profile: { ...ramp.profile, other: 1 } } },
+    { ramp: { ...ramp, profile: { ...ramp.profile, curve: 'unsupported' } } },
+    { resultEnd: span.resultEnd + 0.01 },
+  ])
+    expect(
+      parseVoiceoverSegments([map[0], { ...span, ...patch }, ...map.slice(2)], readSpeedRamps)
+    ).toBeNull();
+  for (const index of [0, 2]) {
+    const malformed = map.map((item, i) => (i === index ? { ...item, ramp } : item));
+    expect(parseVoiceoverSegments(malformed, readSpeedRamps)).toBeNull();
+  }
+  expect(parseVoiceoverSegments(map.slice(0, 2), readSpeedRamps)).toBeNull();
+  expect(parseVoiceoverSegments(map, readSpeedRamps)).toEqual(map);
+});
+
+function speechRamp() {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+  return {
+    id: 'moving',
+    kind: 'speed',
+    rate: 4,
+    audio: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    ramp: motion.store(),
+  } as const;
+}
+
+it('keeps narration at its own tempo while its sample and trim anchors cross a speed ramp', () => {
+  const map = buildReviewTimeMap(12, [speechRamp()]);
+  const take = anchorReviewVoiceover({ ...clip, timelineStart: 2, duration: 0.8, tempo: 2 }, map);
+  expect(take.sourceAnchor?.[0]?.end).toBeCloseTo(3, 12);
+  expect(reviewVoiceoverOffset(take, 2.3125, map)).toBeCloseTo(0.4, 12);
+  expect(reviewVoiceoverNativeTime(take, 2.2, map)).toBeCloseTo(2.4, 12);
+  expect(reviewVoiceoverSourceAtResultEnd(take, 2.2, map)).toBeCloseTo(2.3125, 12);
+  const trimmed = trimReviewVoiceover(take, 'start', 2.3125, 12, 12, map);
+  expect(trimmed.timelineStart).toBeCloseTo(2.3125, 12);
+  expect(trimmed.sourceOffset).toBeCloseTo(2.4, 12);
+  expect(trimmed.duration).toBeCloseTo(0.4, 12);
+  expect(trimReviewVoiceoverNative(trimmed, 'start', -0.4, 12, map).timelineStart).toBeCloseTo(
+    2,
+    12
+  );
+  const moved = moveReviewVoiceover(take, 2.3125, 12, map);
+  const audible = projectReviewVoiceover([moved], map);
+  expect(audible).toHaveLength(1);
+  expect(audible[0]).toMatchObject({
+    timelineStart: expect.closeTo(2.2, 12),
+    duration: expect.closeTo(0.4, 12),
+    sourceOffset: 2,
+    playbackRate: 2,
+  });
+  const free = { ...clip, binding: 'timeline' as const, timeDomain: 'result' as const };
+  expect(projectReviewVoiceover([free], map)).toEqual([free]);
+});
+
+it('retains the nonlinear sample footprint below a Cut through replay and rejects lost phase', () => {
+  const before = buildReviewTimeMap(12, [speechRamp()]);
+  const after = buildReviewTimeMap(12, [speechRamp(), cut(2, 3)]);
+  const take = anchorReviewVoiceover({ ...clip, timelineStart: 2, duration: 1 }, before);
+  const budget = { remainingSteps: 64, remainingSpans: 32 };
+  const phased = captureReviewAudioCutPhase(take, before, after, budget)!;
+  const first = phased.sourceAnchor![0]!;
+  expect(first).toMatchObject({
+    start: 2,
+    end: 3,
+    duration: 0.4,
+    rate: 4,
+    ramp: { windowEnd: 0.4 },
+  });
+  expect(reviewVoiceoverOffset(phased, 2.3125, after)).toBeCloseTo(0.2, 12);
+  expect(projectReviewVoiceover([phased], after)[0]?.sourceOffset).toBeCloseTo(2.4, 12);
+  expect(projectReviewVoiceover([phased], before)[0]?.duration).toBeCloseTo(1, 12);
+  expect(captureReviewAudioCutPhase(phased, after, after, budget)).toEqual(phased);
+  const trimmed = trimReviewVoiceoverNative(phased, 'start', 0.2, 12, after);
+  expect(trimmed.sourceAnchor?.[0]?.ramp?.windowStart).toBeCloseTo(0.2, 12);
+  const parsed = (value: unknown) =>
+    parseReviewAudioClip(value, { allowRate: true, format: readSpeedRamps });
+  expect(parsed(phased)).toEqual(phased);
+  expect(parseReviewAudioClip(phased, { allowRate: true })).toBeNull();
+  const invalid = structuredClone(phased);
+  invalid.sourceAnchor![0]!.ramp!.windowEnd = 0.5;
+  expect(parsed(invalid)).toBeNull();
+  const initial = createQuickEditAdvancedContent();
+  const content = {
+    ...initial,
+    audio: {
+      ...initial.audio,
+      voiceover: [phased],
+      voiceoverSegments: buildReviewTimeMap(12, [cut(2, 3)]),
+    },
+  };
+  expect(loadQuickEditAdvancedContentState(content, readSpeedRamps)).toEqual(content);
+  expect(loadQuickEditAdvancedContentState(content)).toBeNull();
+  expect(
+    loadQuickEditAdvancedContentState(
+      {
+        ...content,
+        audio: { ...content.audio, voiceoverSegments: buildReviewTimeMap(9, [cut(2, 3)]) },
+      },
+      readSpeedRamps
+    )
+  ).toBeNull();
 });

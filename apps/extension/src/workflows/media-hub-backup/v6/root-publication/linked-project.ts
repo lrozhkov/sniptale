@@ -3,6 +3,7 @@ import {
   readAssetFile,
   type AssetRef,
 } from '../../../../composition/persistence/assets';
+import { readVideoReviewIdentity } from '../../../../composition/persistence/review-workspaces/identity';
 import { readImageWorkspaceIdentity } from '../../../../composition/persistence/image-workspaces/identity';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
@@ -13,6 +14,7 @@ import {
   PROJECT_ASSETS_STORE,
   PROJECT_EXPORTS_STORE,
   STORE_NAME,
+  VIDEO_REVIEW_IDENTITIES_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
   initDB,
@@ -47,6 +49,7 @@ interface LinkedClaimReader extends LinkedSourceReader {
 const linkedSourceStores = [
   MEDIA_LIBRARY_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  VIDEO_REVIEW_IDENTITIES_STORE,
   STORE_NAME,
   PROJECT_ASSETS_STORE,
   PROJECT_EXPORTS_STORE,
@@ -55,13 +58,14 @@ const linkedSourceStores = [
 
 async function readSourceAssetId(
   tx: LinkedSourceReader,
-  source: NonNullable<ReturnType<typeof parseMediaLibraryEntry>>['source']
+  source: Exclude<
+    NonNullable<ReturnType<typeof parseMediaLibraryEntry>>['source'],
+    { kind: 'recording' }
+  >
 ): Promise<string | undefined> {
   switch (source.kind) {
     case 'stored-asset':
       return source.assetId;
-    case 'recording':
-      return parseRecordingEntry(await tx.objectStore(STORE_NAME).get(source.recordingId))?.assetId;
     case 'project-asset':
       return parseProjectAssetEntry(
         await tx.objectStore(PROJECT_ASSETS_STORE).get(source.projectAssetId)
@@ -84,11 +88,23 @@ async function readLinkedSource(tx: LinkedSourceReader, mediaId: string) {
   const image = media.kind === 'image' || media.kind === 'screenshot';
   const identity = image ? await readImageWorkspaceIdentity(tx, mediaId) : null;
   if (identity?.retired) throw new Error('Archived project original was deleted.');
-  const id = await readSourceAssetId(tx, media.source);
+  const recording =
+    media.source.kind === 'recording'
+      ? parseRecordingEntry(await tx.objectStore(STORE_NAME).get(media.source.recordingId))
+      : null;
+  if (media.source.kind === 'recording' && recording?.id !== media.source.recordingId)
+    throw new Error(ORIGINAL_CHANGED);
+  const id =
+    media.source.kind === 'recording'
+      ? recording?.assetId
+      : await readSourceAssetId(tx, media.source);
   const asset = id ? parseAssetRef(await tx.objectStore(ASSET_REFS_STORE).get(id)) : null;
   if (media.source.kind === 'screenshot' ? !media.blob : !asset || asset.assetId !== id)
     throw new Error('Archived project original bytes are unavailable.');
-  return { media, asset, generation: identity?.generation ?? null };
+  const generation = image
+    ? (identity?.generation ?? null)
+    : await readVideoReviewIdentity(tx, 'original', mediaId);
+  return { media, asset, generation, recordingGroup: recording?.recordingGroup };
 }
 
 export type LinkedProjectSource = Awaited<ReturnType<typeof readLinkedSource>>;
@@ -115,6 +131,7 @@ export async function hasLinkedEditorClaims(
     (row) =>
       !isRecord(row) ||
       row['formatVersion'] === 8 ||
+      row['formatVersion'] === 10 ||
       (row['sourceMediaId'] === media.id && row['aggregateId'] !== media.id)
   );
 }
@@ -197,6 +214,12 @@ export async function assertLinkedProjectSourceCurrent(
     current.media.size !== expected.media.size ||
     current.media.mimeType !== expected.media.mimeType ||
     current.generation !== expected.generation ||
+    current.recordingGroup?.groupId !== expected.recordingGroup?.groupId ||
+    current.recordingGroup?.role !== expected.recordingGroup?.role ||
+    current.recordingGroup?.startedAt !== expected.recordingGroup?.startedAt ||
+    current.media.recordingGroup?.groupId !== expected.media.recordingGroup?.groupId ||
+    current.media.recordingGroup?.role !== expected.media.recordingGroup?.role ||
+    current.media.recordingGroup?.startedAt !== expected.media.recordingGroup?.startedAt ||
     JSON.stringify(current.asset) !== JSON.stringify(expected.asset)
   )
     throw new Error(ORIGINAL_CHANGED);

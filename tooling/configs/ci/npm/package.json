@@ -10,10 +10,12 @@
     "npm": "12.2.1",
     "postcss-selector-parser": "7.1.8",
     "semver": "7.8.6",
-    "undici": "6.29.1"
+    "tar": "8.1.12",
+    "undici": "6.29.2"
   },
   "overrides": {
     "glob": "$glob",
-    "minimatch": "$minimatch"
+    "minimatch": "$minimatch",
+    "tar": "$tar"
   }
 }

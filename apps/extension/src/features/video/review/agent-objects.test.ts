@@ -159,6 +159,72 @@ it('changes viewport shape kind without changing keys or exposing protected kind
   ).toThrow();
 });
 
+it('changes privacy mode without replacing the shape, its geometry keys or its inactive settings', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 5, [
+    {
+      type: 'shape.create',
+      timeDomain: 'result',
+      start: 1,
+      end: 4,
+      privacy: { mode: 'blur', blurRadius: 26 },
+      values: { fill: '#456789ff' },
+      keys: [
+        { at: 0, property: 'x', value: 0.2 },
+        { at: 2, property: 'x', value: 0.4 },
+      ],
+    },
+  ]).after;
+  const shape = doc.advancedContent.annotationEffects!.shapeClips![0]!;
+  const id = 'annotationEffects/shapeClips/@' + shape.id;
+  const edit = { type: 'object.edit', id, action: 'update' } as const;
+  const catalog = inspectReviewObjects(doc, id, 2, 5);
+  expect(catalog).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['privacy', 'mode'], values: ['cover', 'blur'] }),
+      expect.objectContaining({
+        path: ['privacy', 'blurRadius'],
+        min: 1,
+        max: 40,
+        step: 1,
+        current: 26,
+        initial: 12,
+        active: true,
+      }),
+      expect.objectContaining({ path: ['fill'], active: false, animation: 'none' }),
+      expect.objectContaining({ path: ['y'], initial: 0.45 }),
+      expect.objectContaining({ path: ['x'], computed: expect.closeTo(0.3, 10) }),
+    ]),
+  });
+  const result = planReviewBatch(doc, 5, [
+    {
+      ...edit,
+      changes: [{ action: 'set', path: ['privacy', 'mode'], value: 'cover' }],
+    },
+  ]);
+  expect(result.after.annotationEffects?.shapeClips).toEqual([
+    { ...shape, privacy: { mode: 'cover', blurRadius: 26 } },
+  ]);
+  doc.advancedContent = result.after;
+  const copy = planReviewBatch(doc, 5, [{ ...edit, action: 'duplicate' }]);
+  const duplicate = copy.after.annotationEffects!.shapeClips![1]!;
+  expect(duplicate.privacy).toEqual({ mode: 'cover', blurRadius: 26 });
+  expect(duplicate.keys?.x?.[0]?.id).not.toBe(shape.keys?.x?.[0]?.id);
+  for (const action of ['update', 'duplicate'] as const) {
+    expect(() =>
+      planReviewBatch(doc, 5, [
+        { ...edit, action, changes: [{ action: 'remove', path: ['privacy'] }] },
+      ])
+    ).toThrow('protected-field');
+  }
+  expect(doc.advancedContent).toEqual(result.after);
+});
+
 it('preserves shape and key identities across updates and bakes the last deleted key', () => {
   const doc: ReviewDocument = {
     edits: [],

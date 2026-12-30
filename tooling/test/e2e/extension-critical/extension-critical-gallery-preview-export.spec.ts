@@ -1,3 +1,4 @@
+import { chooseInspectorValue, expectInspectorValue } from '../support/inspector-utilities';
 import {
   readNativeReviewWorkspace,
   replaceNativeReviewWorkspace,
@@ -116,11 +117,9 @@ test('preview quality never changes the encoded project output', async ({ page }
     await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
     await button('gallery.videoReview.advancedEditing').click();
-    await review.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
     await review
-      .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
-      .locator('[data-ui="gallery.videoReview.inspectorSectionNavigation"][data-variant="track"]')
-      .first()
+      .locator('[data-ui="gallery.videoReview.previewInspector"]')
       .getByRole('tab', { name: label('gallery.videoReview.watermark'), exact: true })
       .click();
     const watermark = review.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
@@ -162,10 +161,8 @@ test('preview quality never changes the encoded project output', async ({ page }
     await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
     const panel = review.locator('[data-ui="gallery.videoReview.previewInspector"]');
     const choose = async (key: Parameters<typeof translate>[0], value: string) => {
-      const field = panel.getByRole('button', { name: label(key), exact: true });
-      await field.click();
-      await page.getByRole('option', { name: value, exact: true }).click();
-      await expect(field).toHaveText(value);
+      await chooseInspectorValue(page, panel, label(key), value);
+      await expectInspectorValue(panel, label(key), value);
     };
     await choose('gallery.videoReview.previewResolution', '360p');
     await choose('gallery.videoReview.previewFrameRate', '≤ 15 FPS');
@@ -173,15 +170,10 @@ test('preview quality never changes the encoded project output', async ({ page }
       'gallery.videoReview.previewPaused',
       label('gallery.videoReview.previewPausedDetailed')
     );
-    const showFrameRate = panel
-      .getByRole('radiogroup', {
-        name: label('gallery.videoReview.previewShowFrameRate'),
-        exact: true,
-      })
-      .getByRole('radio', {
-        name: label('shared.ui.stateChoice.on'),
-        exact: true,
-      });
+    const showFrameRate = panel.getByRole('switch', {
+      name: label('gallery.videoReview.previewShowFrameRate'),
+      exact: true,
+    });
     await showFrameRate.click();
     await expect(showFrameRate).toBeChecked();
     await expect(

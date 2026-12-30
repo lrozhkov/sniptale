@@ -67,12 +67,13 @@ function matchesMarker(text: string, expected: string): boolean {
   return ref !== null && canonicalMarker(ref, value['operationId'], value['sha256']) === expected;
 }
 
-async function hashBlob(blob: Blob, check: () => void): Promise<string> {
+/** Hash retained bytes in bounded slices outside the IndexedDB transaction. */
+export async function hashResidencyBlob(blob: Blob, check?: () => void): Promise<string> {
   const hash = sha256.create();
   for (let offset = 0; offset < blob.size; offset += CHUNK_BYTES) {
-    check();
+    check?.();
     const chunk = new Uint8Array(await blob.slice(offset, offset + CHUNK_BYTES).arrayBuffer());
-    check();
+    check?.();
     hash.update(chunk);
   }
   return hex(hash.digest());
@@ -150,7 +151,7 @@ export async function restoreMissingAssetObject(
         let target = await optional(() => objects.getFileHandle(ref.assetId));
         if (target) {
           const file = await target.getFile();
-          if (file.size === ref.size && (await hashBlob(file, check)) === expectedSha256) {
+          if (file.size === ref.size && (await hashResidencyBlob(file, check)) === expectedSha256) {
             await current();
             if (marker) await markers.removeEntry(markerName);
             await current();

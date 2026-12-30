@@ -1,4 +1,4 @@
-import { Clapperboard } from 'lucide-react';
+import { ApplicationMark } from '../../ui/application-mark';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatDateTime, translate, useAppLocale } from '../../platform/i18n';
 import {
@@ -7,6 +7,7 @@ import {
   useEditorStartItems,
 } from '../../ui/editor-start';
 import { formatTime } from '../library-preview/time-format';
+import { usePickerFolders } from '../library-preview/folders';
 import { ReviewHostContext } from './review-host';
 import { ReviewStartVideos } from './start-videos';
 import type {
@@ -27,6 +28,8 @@ function useStartCatalog(source: ReviewStartSource) {
     if (turn === sequence.current) setCatalog(next);
     return next.projects.map((project) => ({
       id: project.aggregateId,
+      ...(project.folderItem && { folderItem: project.folderItem }),
+      ...(project.prepare && { prepare: project.prepare }),
       title: project.name,
       detail: [
         formatDateTime(project.updatedAt, { dateStyle: 'medium', timeStyle: 'short' }, locale),
@@ -54,7 +57,11 @@ function useStartCatalog(source: ReviewStartSource) {
 }
 
 /** A selection can outlive an idle session when another viewer opens a project. */
-function useStartAction(source: ReviewStartSource, refresh: () => Promise<void>) {
+function useStartAction(
+  source: ReviewStartSource,
+  refresh: () => Promise<void>,
+  catalog: StartCatalog
+) {
   const active = useRef<{ controller: AbortController; opening: boolean } | null>(null);
   const [phase, setPhase] = useState<'idle' | 'reading' | 'opening'>('idle');
   const [failure, setFailure] = useState<'saved' | 'open' | null>(null);
@@ -137,9 +144,11 @@ function useStartAction(source: ReviewStartSource, refresh: () => Promise<void>)
       return true;
     },
     open: (id: string) =>
-      void run((operation) => {
+      void run(async (operation) => {
+        const project = catalog.projects.find((item) => item.aggregateId === id);
+        const target = project?.prepare ? await project.prepare(operation.signal) : id;
         operation.opening();
-        return source.open(id);
+        return source.open(target);
       }),
     create: (video: StartVideo) => void run((operation) => source.create(video, operation)),
     importVideo: (file: File, asCopy = false) =>
@@ -163,7 +172,8 @@ export function ReviewStart({
 }) {
   const { SettingsButton } = useContext(ReviewHostContext);
   const { items, status, catalog, refresh } = useStartCatalog(source);
-  const action = useStartAction(source, refresh);
+  const action = useStartAction(source, refresh, catalog);
+  const folders = usePickerFolders('video-project');
   const [picker, setPicker] = useState<{ anchor: HTMLElement | null } | null>(null);
   const choose = () => {
     action.clear();
@@ -203,9 +213,11 @@ export function ReviewStart({
         createLabel={translate('gallery.videoReview.startChooseVideo')}
         openLabel={translate('gallery.videoReview.startOpenProject')}
         recentLabel={translate('videoEditor.app.startRecent')}
-        icon={<Clapperboard size={24} aria-hidden="true" />}
+        icon={<ApplicationMark name="video-editor" />}
         extraActions={SettingsButton && <SettingsButton />}
         items={items}
+        folders={folders}
+        folderKind="video-review"
         status={status}
         browseOnOpen
         pending={action.pending}

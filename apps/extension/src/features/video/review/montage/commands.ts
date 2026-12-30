@@ -1,3 +1,4 @@
+import { changeMicrophoneSpeed, recordingSpeedTarget } from './recording-group';
 import { webcamLayoutFor, preserveWebcamItems } from './webcam';
 import {
   compositionTracks,
@@ -44,10 +45,12 @@ import {
   restoreMaterial,
   retimeTrack,
   trimClip,
+  applyTrim,
   rollTrim,
 } from './clips';
 import { clipEnd, endsAt, spanDuration, spanSegments } from './clock';
 import { editClipGroup, type RemoveClip, type MoveClip } from './clip-group';
+import { editFraming, hasFramingPixels, type FramingCommand } from './framing';
 import type {
   ReviewSequence,
   SequenceBinding,
@@ -105,6 +108,7 @@ type TrackCommand =
   | { kind: 'clip-fade'; clipId: string; edge: 'start' | 'end'; seconds: number }
   | { kind: 'sync'; clipId: string; seconds: number }
   | { kind: 'hidden'; before: SequenceRange | null; after: SequenceRange | null }
+  | { kind: 'layer-style'; value: NonNullable<SequenceTrack['layerStyle']> }
   | { kind: 'decoration'; value: NonNullable<SequenceTrack['decoration']> | null }
   | { kind: 'appearance'; clipId?: string; value: import('./model').AppearanceOverride }
   | { kind: 'style'; style: SequenceStyle; replace: boolean }
@@ -119,20 +123,17 @@ type TrackCommand =
   | { kind: 'lock'; locked: boolean };
 
 export type SequenceCommand =
+  | FramingCommand
   | import('./structure').StructureCommand
   | { kind: 'composition'; value: NonNullable<ReviewSequence['composition']> }
   | TargetCommand
   | { kind: 'replace-source'; sourceId: string; source: SequenceSource }
   | { kind: 'sound'; soundId: string; edit: SoundEdit }
-  | {
+  | (import('./speed-layout').SpeedChange & {
       kind: 'speed';
-      anchorEnd?: true;
-      spacing?: import('./speed-layout').SpeedSpacing;
+      microphoneSourceIds?: readonly string[];
       trackIds: readonly string[];
-      range: SequenceRange;
-      rate: SequenceClip['rate'];
-      audio?: 'speed' | 'mute';
-    }
+    })
   | { kind: 'background'; range: SequenceRange }
   | ({ trackId: string } & (
       | TrackCommand
@@ -161,6 +162,14 @@ export type SequenceCommand =
       | { kind: 'remove-position'; keyId: string }
     ));
 
+export function isFramingCommand(command: SequenceCommand): command is FramingCommand {
+  return (
+    command.kind === 'clip-framing' ||
+    command.kind === 'framing-default' ||
+    command.kind === 'canvas-layout'
+  );
+}
+
 function requireTrack(sequence: ReviewSequence, id: string) {
   const track = sequence.tracks.find((item) => item.id === id);
   if (!track) throw new RangeError('missing-track');
@@ -182,20 +191,35 @@ function replaceClip(track: SequenceTrack, updated: SequenceClip) {
   return { ...track, clips: track.clips.map((item) => (item.id === updated.id ? updated : item)) };
 }
 
+function withHolds(
+  clip: SequenceClip,
+  holds: SequenceHold[],
+  map: (time: number) => number
+): SequenceClip {
+  const followers = clip.followers?.map((link) => ({
+    ...link,
+    at: Math.max(0, map(clip.start + link.at) - clip.start),
+  }));
+  return { ...clip, holds, ...(followers && { followers }) };
+}
+
 function addHold(track: SequenceTrack, clip: SequenceClip, hold: SequenceHold) {
   if (hold.duration < 0.04) throw new RangeError('invalid-hold');
   const holds = [...clip.holds, hold].sort((a, b) => a.at - b.at);
-  const instant =
-    clip.start +
-    (hold.at - clip.sourceStart) / clip.rate +
-    clip.holds.filter((item) => item.at <= hold.at).reduce((sum, item) => sum + item.duration, 0);
-  const shifted = retimeTrack(track, (time, edge) =>
-    time > instant || (time === instant && edge === 'start') ? time + hold.duration : time
-  );
+  const instant = spanSegments({ ...clip, holds }).find(
+    (part) => part.freezeId === hold.id
+  )!.resultStart;
+  const project = (time: number, edge: 'start' | 'end' = 'start') =>
+    time > instant || (time === instant && edge === 'start') ? time + hold.duration : time;
+  const shifted = retimeTrack(track, project);
   const index = track.clips.indexOf(clip);
   return {
     ...shifted,
-    clips: [...track.clips.slice(0, index), { ...clip, holds }, ...shifted.clips.slice(index + 1)],
+    clips: [
+      ...track.clips.slice(0, index),
+      withHolds(clip, holds, project),
+      ...shifted.clips.slice(index + 1),
+    ],
   };
 }
 
@@ -217,13 +241,9 @@ function updateHold(track: SequenceTrack, command: Extract<TrackCommand, { kind:
   const duration = next && !moves ? next.duration : 0;
   const end = segment.resultStart + duration;
   const delta = duration - hold.duration;
-  const shifted =
-    delta === 0
-      ? track
-      : retimeTrack(track, (time) =>
-          time < segment.resultEnd ? Math.min(time, end) : time + delta
-        );
-  const updated = { ...clip, holds };
+  const project = (time: number) => (time < segment.resultEnd ? Math.min(time, end) : time + delta);
+  const shifted = delta === 0 ? track : retimeTrack(track, project);
+  const updated = withHolds(clip, holds, project);
   if (moves && next) return addHold(replaceClip(shifted, updated), updated, next);
   if (spanDuration(updated) > 0) return replaceClip(shifted, updated);
   // A cut inside a hold can leave a clip that contains no moving material.
@@ -272,11 +292,14 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
           command.partnerId,
           ids
         );
-        return replaceClip(replaceClip(track, changed), other);
+        const trimmed = applyTrim(track, changed, command.edge, ids);
+        return applyTrim(trimmed, other, command.edge === 'start' ? 'end' : 'start', ids);
       }
-      return replaceClip(
+      return applyTrim(
         track,
-        trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime, ids)
+        trimClip(requireClip(track, command.clipId), command.edge, command.sourceTime, ids),
+        command.edge,
+        ids
       );
     case 'remove':
       return removeSelectedClips(track, [requireClip(track, command.clipId)], command.ripple, ids);
@@ -329,6 +352,12 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
       }
       if (after) hidden.push(after);
       return { ...track, hidden: hidden.sort((a, b) => a.start - b.start) };
+    }
+    case 'layer-style': {
+      const replacement = { ...track };
+      if (command.value.mask || command.value.blend) replacement.layerStyle = command.value;
+      else delete replacement.layerStyle;
+      return replacement;
     }
     case 'decoration': {
       const replacement = { ...track };
@@ -423,7 +452,8 @@ function insert(
   const existing = command.newTrack ? undefined : editable(requireTrack(sequence, command.trackId));
   if (command.camera && existing) throw new RangeError('invalid-insert-camera');
   if (command.mute && existing) throw new RangeError('invalid-insert-mute');
-  const created = insertMaterial(existing, command.source, command, ids);
+  const defaultFit = command.camera || existing?.webcam?.enabled ? undefined : sequence.defaultFit;
+  const created = insertMaterial(existing, command.source, command, ids, defaultFit);
   const sources = source ? sequence.sources : [...sequence.sources, command.source];
   if (existing) return replaceTrack({ ...sequence, sources }, created);
   const layer = command.mute ? { ...created, audio: { ...created.audio, muted: true } } : created;
@@ -547,7 +577,7 @@ function replaceSource(
 
 function reduce(
   sequence: ReviewSequence,
-  command: SequenceCommand,
+  command: Exclude<SequenceCommand, FramingCommand>,
   ids: SequenceIds,
   lockedAudio: ReadonlySet<SequenceSound['lane']>
 ): ReviewSequence {
@@ -570,6 +600,10 @@ function reduce(
     const selected = new Set(command.trackIds);
     if (!selected.size) throw new RangeError('missing-track');
     for (const id of selected) editable(requireTrack(sequence, id));
+    const primary = requireTrack(sequence, command.trackIds[0]!);
+    let aligned = sequence;
+    for (const sourceId of new Set(command.microphoneSourceIds))
+      aligned = changeMicrophoneSpeed(aligned, primary, sourceId, command, ids, lockedAudio);
     const sound = command.audio && {
       mode: command.audio,
       sources: new Set(
@@ -577,20 +611,27 @@ function reduce(
       ),
     };
     return {
-      ...sequence,
-      tracks: sequence.tracks.map((track) =>
-        selected.has(track.id)
-          ? changeSpeed(
-              track,
-              command.range,
-              command.rate,
-              ids,
-              sound,
-              command.anchorEnd,
-              command.spacing
-            )
-          : track
-      ),
+      ...aligned,
+      tracks: aligned.tracks.map((track) => {
+        if (!selected.has(track.id)) return track;
+        const { range, ramp, recordingEdge } = recordingSpeedTarget(
+          sequence,
+          primary,
+          track,
+          command
+        );
+        return changeSpeed(
+          track,
+          range,
+          command.rate,
+          ids,
+          sound,
+          command.anchorEnd,
+          command.spacing,
+          ramp,
+          recordingEdge
+        );
+      }),
     };
   }
   if (command.kind === 'add-track')
@@ -703,6 +744,7 @@ function reduce(
     case 'clip-fade':
     case 'sync':
     case 'hidden':
+    case 'layer-style':
     case 'decoration':
     case 'appearance':
     case 'style':
@@ -728,13 +770,17 @@ function unique<T extends { id: string }>(items: readonly T[]) {
   return ids;
 }
 
-function checkSpan(span: SequenceMediaSpan, source: SequenceSource | undefined) {
+function checkSpan(
+  span: SequenceMediaSpan & Pick<SequenceClip, 'framing'>,
+  source: SequenceSource | undefined
+) {
   if (
     !source ||
     !(
       span.start >= 0 &&
       span.sourceStart >= 0 &&
       span.sourceEnd <= source.duration &&
+      (!span.ramp || span.ramp.sourceEnd <= source.duration) &&
       span.sourceStart <= span.sourceEnd &&
       spanDuration(span) > 0 &&
       Number.isFinite(span.start + spanDuration(span))
@@ -742,21 +788,21 @@ function checkSpan(span: SequenceMediaSpan, source: SequenceSource | undefined) 
     !isSequenceRate(span.rate)
   )
     throw new RangeError('invalid-span');
+  if (span.framing && !hasFramingPixels(span.framing, source))
+    throw new RangeError('invalid-clip-framing');
   unique(span.holds);
   let at = span.sourceStart;
   for (const hold of span.holds) {
-    if (
-      !(
-        hold.at >= at &&
-        hold.at <= span.sourceEnd &&
-        hold.duration > 0 &&
-        hold.duration <= 600 &&
-        hold.frameDuration > 0 &&
-        hold.frameDuration <= 172800 &&
-        hold.frameTime >= 0 &&
-        hold.frameTime < source.duration
-      )
-    )
+    if (!(
+      hold.at >= at &&
+      hold.at <= span.sourceEnd &&
+      hold.duration > 0 &&
+      hold.duration <= 600 &&
+      hold.frameDuration > 0 &&
+      hold.frameDuration <= 172800 &&
+      hold.frameTime >= 0 &&
+      hold.frameTime < source.duration
+    ))
       throw new RangeError('invalid-hold');
     at = hold.at;
   }
@@ -814,8 +860,16 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
       const source = sources.get(clip.sourceId);
       checkSpan(clip, source);
       if (
+        source &&
+        clip.bindings?.some((link) =>
+          link.anchor?.some((span) => span.ramp && span.ramp.sourceEnd > source.duration)
+        )
+      )
+        throw new RangeError('invalid-binding');
+      if (
         clip.still &&
-        (clip.rate !== 1 ||
+        (clip.ramp ||
+          clip.rate !== 1 ||
           clip.sourceStart !== 0 ||
           clip.sourceEnd !== 0 ||
           clip.syncOffset !== undefined ||
@@ -909,6 +963,12 @@ export function editSequence(
   ids: SequenceIds,
   lockedAudio: ReadonlySet<SequenceSound['lane']> = new Set()
 ): ReviewSequence {
+  if (isFramingCommand(command)) {
+    const next = editFraming(sequence, command);
+    if (sameReviewValue(next, sequence)) return sequence;
+    validateSequence(next, sequence);
+    return next;
+  }
   if (command.kind === 'detach' && lockedAudio.has(command.lane))
     throw new RangeError('track-locked');
   const next = reduce(sequence, command, ids, lockedAudio);

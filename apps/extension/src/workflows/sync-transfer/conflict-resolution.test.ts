@@ -16,6 +16,9 @@ import {
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
 import { projectSyncCatalog, syncCatalogRootKey, type CatalogAttempt } from './catalog-graph';
 import { dispatchPreparedOutgoing } from './outgoing';
+import { scanSyncCatalog } from './catalog';
+import { createSyncDownloadAllowance } from './native-residency';
+import { readVerifiedRemoteObjectBlob } from './remote-object-integrity';
 import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
 import { assertConflictResolutionCurrent } from '../../composition/persistence/sync-capture/conflict-resolution';
 import { loadPreparedOutgoingOperation } from '../../composition/persistence/sync-capture/outgoing';
@@ -49,7 +52,8 @@ type Catalog = Parameters<typeof resolveCatalogConflict>[0]['catalog'];
 async function attempt(
   id: string,
   kind: 'edit' | 'delete' = 'edit',
-  parents: string[] = []
+  parents: string[] = [],
+  attemptId: string = crypto.randomUUID()
 ): Promise<CatalogAttempt> {
   const envelope =
     kind === 'delete'
@@ -89,11 +93,11 @@ async function attempt(
     parents,
     dependencies: [],
     envelope,
-    objects: kind === 'delete' ? [] : [{ objectId: binary.objectId, sha256: 'a'.repeat(64) }],
+    objects: kind === 'delete' ? [] : [{ objectId: binary.objectId, sha256: hashSyncText('abc') }],
   });
   const operation = await parseSyncOperationText(operationText);
   return {
-    ...(await createSyncAttempt(operationText, crypto.randomUUID())),
+    ...(await createSyncAttempt(operationText, attemptId)),
     operationText,
     operation,
   };
@@ -119,13 +123,37 @@ async function setup(rightKind: 'edit' | 'delete' = 'edit') {
   };
   f.table('sync_capture').set(stateKey, state);
   const base = await attempt('base');
-  const left = await attempt('left', 'edit', ['base']);
+  const left = await attempt('left', 'edit', ['base'], '10000000-0000-4000-8000-000000000011');
   const right = await attempt('right', rightKind, ['base']);
   const records = [base, left, right];
   const graph = catalog(records);
+  const bodies = new Map<string, Blob>();
+  const get = (key: string) => {
+    const body = bodies.get(key);
+    if (!body) throw new SyncRemoteError('missing');
+    return body;
+  };
+  const remote = {
+    list: vi.fn<SyncRemoteStore['list']>(async (prefix) => ({
+      objects: [...bodies]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, body]) => ({ key, size: body.size })),
+      prefixes: [],
+      nextCursor: null,
+    })),
+    stat: vi.fn<SyncRemoteStore['stat']>(async (key) => ({ size: get(key).size })),
+    read: vi.fn<SyncRemoteStore['read']>(async (key) => get(key).stream()),
+    write: vi.fn<SyncRemoteStore['write']>(async (key, body) => {
+      if (key.startsWith('Files/') || bodies.has(key)) throw new Error('Unexpected file write.');
+      bodies.set(key, body);
+    }),
+  };
   function args(selected = left) {
     return {
       catalog: graph,
+      remote,
+      signal: new AbortController().signal,
+      downloadAllowance: createSyncDownloadAllowance(),
       scope,
       authorization,
       operationId: commandId,
@@ -138,8 +166,35 @@ async function setup(rightKind: 'edit' | 'delete' = 'edit') {
       },
     };
   }
-  return { ...f, state, records, graph, left, right, args };
+  return { ...f, state, records, graph, left, right, args, remote, bodies };
 }
+
+async function repairedConflict() {
+  const f = await setup('delete');
+  const repeated = await createSyncAttempt(
+    f.left.operationText,
+    '20000000-0000-4000-8000-000000000012',
+    f.left.objects
+  );
+  const repaired = await createSyncAttempt(
+    f.left.operationText,
+    '30000000-0000-4000-8000-000000000013'
+  );
+  for (const entry of f.records) {
+    const record = await createSyncAttempt(entry.operationText, entry.attemptId, entry.objects);
+    f.bodies.set(record.recordKey, new Blob([record.recordText]));
+  }
+  for (const record of [repaired, repeated])
+    f.bodies.set(record.recordKey, new Blob([record.recordText]));
+  const oldKey = f.left.objects[0]!.remoteKey;
+  const newKey = repaired.objects[0]!.remoteKey;
+  f.bodies.set(newKey, new Blob(['abc']));
+  const args = f.args();
+  args.catalog = await scanSyncCatalog(f.remote, scope.spaceId, args.signal);
+  f.remote.read.mockClear();
+  return { ...f, args, oldKey, newKey, repaired };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('IDBKeyRange', {
@@ -204,6 +259,205 @@ it.each(['edit', 'delete'] as const)(
     expect(resolvedGraph.operations.has('left')).toBe(true);
     expect(resolvedGraph.operations.has('right')).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
+    expect(f.remote.read).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['missing', 'short', 'long', 'corrupt'] as const)(
+  'publishes the repaired copy after a concurrent deletion when the earlier copy is %s',
+  async (kind) => {
+    const f = await repairedConflict();
+    const bodies = { short: 'ab', long: 'abcd', corrupt: 'xyz' };
+    if (kind !== 'missing') f.bodies.set(f.oldKey, new Blob([bodies[kind]]));
+    const { remote, args } = f;
+    args.downloadAllowance = createSyncDownloadAllowance({ maxBytes: 6, maxObjects: 2 });
+    const decision = await resolveCatalogConflict(args);
+    if (decision.phase !== 'prepared') throw new Error('Expected prepared resolution');
+    expect(decision.prepared.retainedObjects).toEqual(f.repaired.objects);
+    expect(remote.read.mock.calls.map(([key]) => key)).toEqual([f.oldKey, f.newKey]);
+    const prepared = await loadPreparedOutgoingOperation(scope.spaceId, commandId);
+    if (!prepared) throw new Error('Missing prepared resolution');
+    const published = await dispatchPreparedOutgoing(
+      scope.spaceId,
+      commandId,
+      remote,
+      args.signal,
+      {
+        catalog: args.catalog,
+        beforePublish: () => assertConflictResolutionCurrent(prepared),
+      }
+    );
+    expect(published.objects).toEqual(f.repaired.objects);
+    expect(remote.write.mock.calls.map(([key]) => key)).toEqual([published.recordKey]);
+    expect(remote.stat.mock.calls.map(([key]) => key)).toEqual([f.newKey]);
+    expect(io.readOriginal).not.toHaveBeenCalled();
+
+    const fresh = new AbortController().signal;
+    const scanned = await scanSyncCatalog(remote, scope.spaceId, fresh);
+    expect(scanned.invalid).toEqual([]);
+    expect(scanned.roots.get(syncCatalogRootKey('media', rootId))).toMatchObject({
+      heads: [commandId],
+      deleted: false,
+      conflict: false,
+    });
+    const received = scanned.operations.get(commandId)!;
+    expect(received.operation).toEqual({
+      ...f.left.operation,
+      kind: 'restore',
+      operationId: commandId,
+      parents: ['left', 'right'],
+    });
+    const object = received.operation.envelope!.objects[0]!;
+    const restored = await readVerifiedRemoteObjectBlob(
+      remote,
+      received.attempts[0]!.objects[0]!.remoteKey,
+      {
+        size: object.size,
+        sha256: received.operation.objects[0]!.sha256,
+        mimeType: object.mimeType,
+        maxBytes: binary.size,
+      },
+      fresh
+    );
+    expect(await restored.text()).toBe('abc');
+    expect(scanned.operations.get('left')?.attempts).toHaveLength(3);
+    expect(scanned.operations.has('right')).toBe(true);
+  }
+);
+
+it('retains shared file keys across duplicate manifests without spending a download', async () => {
+  const f = await repairedConflict();
+  f.bodies.delete(f.repaired.recordKey);
+  f.bodies.set(f.oldKey, new Blob(['abc']));
+  f.args.catalog = await scanSyncCatalog(f.remote, scope.spaceId, f.args.signal);
+  f.remote.read.mockClear();
+  const reserveObject = vi.fn();
+  const decision = await resolveCatalogConflict({
+    ...f.args,
+    downloadAllowance: { reserveObject },
+  });
+  expect(decision).toMatchObject({ prepared: { retainedObjects: f.left.objects } });
+  expect(f.remote.read).not.toHaveBeenCalled();
+  expect(reserveObject).not.toHaveBeenCalled();
+});
+
+it.each(['record-key', 'mapping', 'operation-text', 'foreign-space'] as const)(
+  'refuses a substituted %s before reading an alternative or committing a resolution',
+  async (change) => {
+    const f = await repairedConflict();
+    const before = structuredClone(f.rows);
+    const selected = f.args.catalog.operations.get('left')!;
+    const alternative = selected.attempts.at(-1)!;
+    if (change === 'record-key') alternative.recordKey += '-changed';
+    if (change === 'mapping') alternative.objects[0]!.remoteKey = f.oldKey;
+    if (change === 'operation-text') alternative.operationText = f.right.operationText;
+    if (change === 'foreign-space') selected.operation.spaceId = 'other';
+    await expect(resolveCatalogConflict(f.args)).rejects.toMatchObject({
+      code: 'selection-changed',
+    });
+    expect(f.remote.read).not.toHaveBeenCalled();
+    expect(f.rows).toEqual(before);
+  }
+);
+
+it('keeps resolution retryable when every distinct file is unavailable', async () => {
+  const f = await repairedConflict();
+  f.bodies.set(f.newKey, new Blob(['bad']));
+  const before = structuredClone(f.rows);
+  await expect(resolveCatalogConflict(f.args)).rejects.toMatchObject({ code: 'missing' });
+  expect(f.rows).toEqual(before);
+  expect(f.remote.read.mock.calls.map(([key]) => key)).toEqual([f.oldKey, f.newKey]);
+  f.bodies.set(f.newKey, new Blob(['abc']));
+  const retried = { ...f.args, downloadAllowance: createSyncDownloadAllowance() };
+  const decision = await resolveCatalogConflict(retried);
+  expect(decision).toMatchObject({ prepared: { retainedObjects: f.repaired.objects } });
+  f.remote.read.mockClear();
+  expect(await resolveCatalogConflict(retried)).toEqual(decision);
+  expect(f.remote.read).not.toHaveBeenCalled();
+  expect(f.remote.write).not.toHaveBeenCalled();
+});
+
+it.each(['temporary', 'transport', 'authentication', 'access-denied', 'cancelled'] as const)(
+  'preserves %s without trying a later physical copy or enqueuing a decision',
+  async (code) => {
+    const f = await repairedConflict();
+    const before = structuredClone(f.rows);
+    const failure = new SyncRemoteError(code);
+    f.remote.read.mockRejectedValueOnce(failure);
+    await expect(resolveCatalogConflict(f.args)).rejects.toBe(failure);
+    expect(f.remote.read.mock.calls.map(([key]) => key)).toEqual([f.oldKey]);
+    expect(f.rows).toEqual(before);
+  }
+);
+
+it('does not classify transport loss during a partial GET as a damaged file', async () => {
+  const f = await repairedConflict();
+  const before = structuredClone(f.rows);
+  const failure = new SyncRemoteError('transport');
+  let sent = false;
+  f.remote.read.mockResolvedValueOnce(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) controller.error(failure);
+        else {
+          controller.enqueue(new Uint8Array([97]));
+          sent = true;
+        }
+      },
+    })
+  );
+  await expect(resolveCatalogConflict(f.args)).rejects.toBe(failure);
+  expect(f.remote.read.mock.calls.map(([key]) => key)).toEqual([f.oldKey]);
+  expect(f.rows).toEqual(before);
+});
+
+it('charges failed reads to the shared allowance before requesting an alternative', async () => {
+  const f = await repairedConflict();
+  const before = structuredClone(f.rows);
+  f.args.downloadAllowance = createSyncDownloadAllowance({ maxBytes: 5, maxObjects: 2 });
+  await expect(resolveCatalogConflict(f.args)).rejects.toThrow('download allowance exceeded');
+  expect(f.remote.read.mock.calls.map(([key]) => key)).toEqual([f.oldKey]);
+  expect(f.rows).toEqual(before);
+});
+
+it.each(['deletion', 'restore', 'recreation', 'connection recreation', 'abort'] as const)(
+  'refuses a delayed copy check after local %s',
+  async (kind) => {
+    const f = await repairedConflict();
+    const controller = new AbortController();
+    const entered = deferred();
+    const release = deferred();
+    f.remote.read.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return new Blob(['abc']).stream();
+    });
+    const pending = resolveCatalogConflict({ ...f.args, signal: controller.signal });
+    const refusal = expect(pending).rejects.toThrow();
+    await Promise.race([entered.promise, refusal]);
+    expect(f.remote.read).toHaveBeenCalledOnce();
+    if (kind === 'abort') controller.abort();
+    else if (kind === 'connection recreation') {
+      f.table('sync_connection').set('connection', {
+        ...f.connection,
+        identity: { ...authorization, incarnation: '33333333-3333-4333-8333-333333333333' },
+      });
+    } else {
+      const current = f.table('sync_capture');
+      current.set(stateKey, { ...f.state, generation: 5, deleted: true, basis: ['deleted'] });
+      if (kind !== 'deletion') {
+        current.set(stateKey, {
+          ...f.state,
+          generation: 6,
+          basis: kind === 'restore' ? ['restored'] : f.state.basis,
+        });
+      }
+    }
+    const before = structuredClone(f.rows);
+    release.resolve();
+    await refusal;
+    expect(f.rows).toEqual(before);
+    expect(f.remote.write).not.toHaveBeenCalled();
   }
 );
 
@@ -245,30 +499,39 @@ it('replays one logical command after remote heads change without replacing its 
   expect(f.rows).toEqual(before);
 });
 
-it.each(['heads', 'digest', 'local-basis', 'blocked', 'invalid', 'duplicate-heads'] as const)(
-  'refuses %s turnover before creating a resolution or queue row',
-  async (kind) => {
-    const f = await setup();
-    const args = f.args();
-    if (kind === 'heads')
-      args.catalog = catalog([...f.records, await attempt('newer', 'edit', ['left'])]);
-    if (kind === 'digest') args.selection.sourceDigest = 'f'.repeat(64);
-    if (kind === 'local-basis')
-      f.table('sync_capture').set(stateKey, {
-        ...f.state,
-        generation: 5,
-        basis: ['unpublished-local'],
-      });
-    if (kind === 'blocked')
-      args.catalog.roots.get(syncCatalogRootKey('media', rootId))!.blocked = true;
-    if (kind === 'invalid')
-      args.catalog.invalid.push({ key: 'invalid-manifest', code: 'invalid-manifest' });
-    if (kind === 'duplicate-heads') args.expectedHeads = ['left', 'left'];
-    const before = structuredClone(f.rows);
-    await expect(resolveCatalogConflict(args)).rejects.toMatchObject({ code: 'selection-changed' });
-    expect(f.rows).toEqual(before);
-  }
-);
+it.each([
+  'heads',
+  'digest',
+  'local-basis',
+  'blocked',
+  'invalid',
+  'duplicate-heads',
+  'pending',
+  'quarantined',
+  'invalidOperations',
+] as const)('refuses %s turnover before creating a resolution or queue row', async (kind) => {
+  const f = await setup();
+  const args = f.args();
+  if (kind === 'heads')
+    args.catalog = catalog([...f.records, await attempt('newer', 'edit', ['left'])]);
+  if (kind === 'digest') args.selection.sourceDigest = 'f'.repeat(64);
+  if (kind === 'local-basis')
+    f.table('sync_capture').set(stateKey, {
+      ...f.state,
+      generation: 5,
+      basis: ['unpublished-local'],
+    });
+  if (kind === 'blocked')
+    args.catalog.roots.get(syncCatalogRootKey('media', rootId))!.blocked = true;
+  if (kind === 'invalid')
+    args.catalog.invalid.push({ key: 'invalid-manifest', code: 'invalid-manifest' });
+  if (kind === 'duplicate-heads') args.expectedHeads = ['left', 'left'];
+  if (kind === 'pending' || kind === 'quarantined' || kind === 'invalidOperations')
+    args.catalog[kind].push('left');
+  const before = structuredClone(f.rows);
+  await expect(resolveCatalogConflict(args)).rejects.toMatchObject({ code: 'selection-changed' });
+  expect(f.rows).toEqual(before);
+});
 
 it('preserves a native write accepted after decision observation and before queue admission', async () => {
   const f = await setup();

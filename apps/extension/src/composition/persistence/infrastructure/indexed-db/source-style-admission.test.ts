@@ -66,6 +66,7 @@ import { betaV97Fixture } from './fixtures/beta-v97';
 import { betaV98Fixture } from './fixtures/beta-v98';
 import { betaV100Fixture } from './fixtures/beta-v100';
 import { betaV101Fixture } from './fixtures/beta-v101';
+import { fontLibraryMigration } from './font-library-migration';
 import { betaV99Fixture } from './fixtures/beta-v99';
 import {
   CURRENT_SCHEMA_CONTRACTS,
@@ -87,6 +88,8 @@ const FREEZE_LANE_SETTINGS_ADMISSION_BYTES = 64 * 1024;
 const REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES = 64 * 1024;
 const INSERT_BATCH_ADMISSION_BYTES = 64 * 1024;
 const REVIEW_SEQUENCE_ADMISSION_BYTES = 64 * 1024;
+const FOLDERS_ADMISSION_BYTES = 64 * 1024;
+const FONT_LIBRARY_ADMISSION_BYTES = 64 * 1024;
 const REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES = 64 * 1024;
 const SOURCE_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const DRAFT_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
@@ -268,13 +271,18 @@ async function seedDatabaseVersion(
     | 97
     | 98
     | 99
-    | 100,
+    | 100
+    | 101,
   domainVersions: Readonly<Record<string, number>>,
   advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49
 ): Promise<void> {
   const db = await openDB(DB_NAME, version, {
     upgrade(database, oldVersion, newVersion, transaction) {
       handleDatabaseUpgrade(database, oldVersion, newVersion, transaction);
+      if (database.objectStoreNames.contains('font_library'))
+        database.deleteObjectStore('font_library');
+      for (const store of ['library_folders', 'library_placements', 'library_folder_state'])
+        database.deleteObjectStore(store);
       const media = transaction.objectStore(MEDIA_LIBRARY_STORE);
       if (version < 94 && database.objectStoreNames.contains(IMAGE_WORKSPACE_SUMMARIES_STORE))
         database.deleteObjectStore(IMAGE_WORKSPACE_SUMMARIES_STORE);
@@ -292,6 +300,8 @@ async function seedDatabaseVersion(
       if (version < 82)
         for (const name of Object.keys(MEDIA_SOURCE_INDEX_KEY_PATHS)) media.deleteIndex(name);
       const contracts = transaction.objectStore(SCHEMA_CONTRACTS_STORE);
+      void contracts.delete('fontLibrary');
+      void contracts.delete('libraryFolders');
       for (const [domainId, schemaVersion] of Object.entries(domainVersions)) {
         void contracts.put({ domainId, schemaVersion });
       }
@@ -371,11 +381,12 @@ interface AdmissionFenceCase {
     | 97
     | 98
     | 99
-    | 100;
+    | 100
+    | 101;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
-  abortedMediaLibraryVersion: number;
+  abortedMediaLibraryVersion: number | null;
   requiredBytesToCurrent: number;
   advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49;
 }
@@ -409,7 +420,9 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
       (config.sourceVersion < 98 ? REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES : 0) +
       (config.sourceVersion < 99 ? REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES : 0) +
       (config.sourceVersion < 100 ? INSERT_BATCH_ADMISSION_BYTES : 0) +
-      REVIEW_SEQUENCE_ADMISSION_BYTES,
+      (config.sourceVersion < 101 ? REVIEW_SEQUENCE_ADMISSION_BYTES : 0) +
+      FONT_LIBRARY_ADMISSION_BYTES +
+      FOLDERS_ADMISSION_BYTES,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -454,10 +467,14 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
     domainId: 'mediaLibrary',
     schemaVersion: config.sourceMediaLibraryVersion,
   });
-  expect(afterAbort.contracts).not.toContainEqual({
-    domainId: 'mediaLibrary',
-    schemaVersion: config.abortedMediaLibraryVersion,
-  });
+  expect(afterAbort.contracts).not.toContainEqual(
+    config.abortedMediaLibraryVersion === null
+      ? { domainId: 'fontLibrary', schemaVersion: 1 }
+      : {
+          domainId: 'mediaLibrary',
+          schemaVersion: config.abortedMediaLibraryVersion,
+        }
+  );
   expect(afterAbort.serialized).toBe(before.serialized);
 
   const readyCore = await loadFreshCore();
@@ -510,7 +527,8 @@ async function expectOlderReaderRefusesDatabase(
     | 97
     | 98
     | 99
-    | 100,
+    | 100
+    | 101,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -2267,7 +2285,9 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES +
         REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES +
         INSERT_BATCH_ADMISSION_BYTES +
-        REVIEW_SEQUENCE_ADMISSION_BYTES,
+        REVIEW_SEQUENCE_ADMISSION_BYTES +
+        FONT_LIBRARY_ADMISSION_BYTES +
+        FOLDERS_ADMISSION_BYTES,
       usage: 0,
     });
     const upgraded = await core.initDB();
@@ -2419,7 +2439,9 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES +
         REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES +
         INSERT_BATCH_ADMISSION_BYTES +
-        REVIEW_SEQUENCE_ADMISSION_BYTES,
+        REVIEW_SEQUENCE_ADMISSION_BYTES +
+        FONT_LIBRARY_ADMISSION_BYTES +
+        FOLDERS_ADMISSION_BYTES,
       status: 'insufficient-space',
       targetDatabaseVersion: DB_VERSION,
     });
@@ -2730,6 +2752,45 @@ it('preserves DB100 on refused sequence admission or abort, retries and fences D
   const upgraded = await readDatabaseSnapshot();
   await expectOlderReaderRefusesDatabase(
     100,
+    DB_VERSION,
+    CURRENT_MEDIA_LIBRARY_VERSION,
+    upgraded.serialized
+  );
+});
+
+it('preserves the catalog and its index on repeated font store setup', async () => {
+  const record = { key: 'mode:video', enabled: true };
+  const db = await openDB(DB_NAME, 1, {
+    upgrade(database, _old, _next, transaction) {
+      fontLibraryMigration.migrate(database, transaction);
+      void transaction.objectStore('font_library').put(record);
+      fontLibraryMigration.migrate(database, transaction);
+    },
+  });
+  try {
+    expect(await db.get('font_library', record.key)).toEqual(record);
+    expect([...db.transaction('font_library').store.indexNames]).toEqual([
+      'retentionReferenceKeys',
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it('retains DB101 on quota refusal or aborted font migration and fences DB101 writers after retry', async () => {
+  await runAdmissionFenceLifecycle({
+    sourceVersion: 101,
+    sourceDomainVersions: betaV101Fixture.domainVersions,
+    sourceMediaLibraryVersion: 73,
+    abortedTargetVersion: 102,
+    abortedMediaLibraryVersion: null,
+    requiredBytesToCurrent: 0,
+    advancedSchemaVersion: 49,
+  });
+  const upgraded = await readDatabaseSnapshot();
+  expect(upgraded.contracts).toContainEqual({ domainId: 'fontLibrary', schemaVersion: 1 });
+  await expectOlderReaderRefusesDatabase(
+    101,
     DB_VERSION,
     CURRENT_MEDIA_LIBRARY_VERSION,
     upgraded.serialized

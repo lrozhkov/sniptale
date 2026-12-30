@@ -3,7 +3,16 @@ import { expect, it } from 'vitest';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createAudioEffectInstance } from '../../audio/effects/catalog';
 import type { SequenceCommand } from './commands';
-import { applySequenceChange, planSequenceEdit } from './history';
+import { SpeedRamp } from '../speed-ramp';
+import {
+  anchorReviewVisual,
+  parseReviewVisualAnchor,
+  resolveReviewVisualAnchorTime,
+  type ReviewVisualPlacement,
+} from '../visual-anchor';
+import { readSpeedRamps } from '../speed-ramp-storage';
+import { spanDuration, spanSegments } from './clock';
+import { applySequenceChange, planSequenceEdit, differenceOfSequence } from './history';
 import type { ReviewSequence, SequenceStyle } from './model';
 import {
   isSequencePosition,
@@ -595,4 +604,100 @@ it('accepts only real author cells in a shared layout', () => {
   });
   expect(isSequencePosition(pose(1))).toBe(true);
   for (const index of [-1, 0.5, 2]) expect(isSequencePosition(pose(index))).toBe(false);
+});
+
+it('reconstructs the detached right window, a hold-only split and an independent sound', () => {
+  const ramp = {
+    version: 1,
+    mode: 'duration',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 1.15,
+    windowEnd: 2.45,
+  } as const;
+  const right = { ...first, sourceStart: 6, sourceEnd: 10, rate: 4, ramp };
+  const hold = {
+    id: 'h',
+    at: 6,
+    duration: 0.5,
+    frameDuration: 0.04,
+    frameTime: 6,
+    shiftAudio: true,
+    shiftCamera: true,
+  };
+  const pause = { ...right, sourceEnd: 6, holds: [hold], ramp: { ...ramp, windowEnd: 1.15 } };
+  const snapshot = (clip: typeof first) => ({ ...initial, tracks: [{ ...track, clips: [clip] }] });
+  for (const clip of [right, pause]) {
+    const saved = roundTrip(snapshot(clip));
+    expect(parseReviewSequence(saved)).toBeNull();
+    const restored = parseReviewSequence(saved, readSpeedRamps)!.tracks[0]!.clips[0]!;
+    expect(restored).toEqual(clip);
+    expect(spanDuration(restored)).toBeCloseTo(clip === right ? 1.3 : 0.5, 12);
+    expect(spanSegments(restored)[0]?.kind).toBe(clip === right ? 'speed' : 'freeze');
+  }
+  for (const bad of [
+    { ...pause, holds: [] },
+    { ...right, rate: 2 },
+    { ...right, still: true as const },
+    { ...right, ramp: { ...ramp, windowStart: 0 } },
+  ])
+    expect(parseReviewSequence(snapshot(bad), readSpeedRamps)).toBeNull();
+  expect(
+    parseReviewSequence(
+      { ...snapshot(pause), sources: [{ ...source, duration: 9 }] },
+      readSpeedRamps
+    )
+  ).toBeNull();
+  const detached = planSequenceEdit(
+    initial,
+    { kind: 'detach', trackId, clipId, lane: 'music' },
+    ids
+  )!.after;
+  const sound = { ...detached.sounds[0]!, sourceStart: 6, sourceEnd: 10, rate: 4, ramp };
+  const project = { ...detached, sounds: [sound] };
+  expect(parseReviewSequence(project)).toBeNull();
+  expect(parseReviewSequence(project, readSpeedRamps)).toEqual(project);
+  const delta = differenceOfSequence(detached, project);
+  expect(parseSequenceChange(delta)).toBeNull();
+  expect(parseSequenceChange(roundTrip(delta), readSpeedRamps)).toEqual(delta);
+  expect(applySequenceChange(project, delta, 'undo')).toEqual(detached);
+});
+
+it('keeps bounded recording phases in a detached clip and its anchor and rejects inconsistent coverage', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, inSeconds: 0.4, outSeconds: 0.8, curve: 'smooth' },
+    { mode: 'speed', rate: 4 }
+  );
+  const ramp = motion.forRecording(2.3125, 0, 7.0625).store();
+  const clip = { ...first, sourceEnd: 7.0625, rate: 4, ramp };
+  const snapshot = (entry: typeof clip) =>
+    roundTrip({
+      ...initial,
+      sources: [{ ...source, duration: 7.0625 }],
+      tracks: [{ ...track, clips: [entry] }],
+    });
+  expect(parseReviewSequence(snapshot(clip))).toBeNull();
+  const project = parseReviewSequence(snapshot(clip), readSpeedRamps)!;
+  const segments = spanSegments(project.tracks[0]!.clips[0]!);
+  const item = anchorReviewVisual<ReviewVisualPlacement>({ start: 0, end: 0.4 }, segments);
+  const anchor = parseReviewVisualAnchor(roundTrip(item.visualAnchor), 0.4, {
+    format: readSpeedRamps,
+  })!;
+  expect(anchor[0]?.ramp?.coverage).toEqual(ramp.coverage);
+  expect(resolveReviewVisualAnchorTime(anchor, spanSegments(first), 0.6875)).toBeCloseTo(0.2, 12);
+  for (const broken of [
+    { ...ramp, coverage: { offset: -1, length: 8 } },
+    { ...ramp, coverage: { offset: 1, length: 8 } },
+    { ...ramp, coverage: { offset: 0.5, length: 8 } },
+    { ...ramp, coverage: { offset: 0.3125, length: 9 } },
+    { ...ramp, windowStart: 0 },
+    { ...ramp, windowEnd: ramp.seconds },
+    { ...ramp, sourceEnd: 7.5 },
+    { ...ramp, sourceStart: 0.1 },
+  ])
+    expect(parseReviewSequence(snapshot({ ...clip, ramp: broken }), readSpeedRamps)).toBeNull();
 });

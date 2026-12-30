@@ -13,12 +13,9 @@ const mocks = vi.hoisted(() => ({
   recording: vi.fn(),
   metadata: vi.fn(),
 }));
-vi.mock('../infrastructure/indexed-db/core', () => ({
+vi.mock('../infrastructure/indexed-db/core', async (original) => ({
+  ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: mocks.database,
-  MEDIA_LIBRARY_STORE: 'media_library',
-  VIDEO_WORKSPACES_STORE: 'video_workspaces',
-  VIDEO_WORKSPACE_HISTORY_STORE: 'video_workspace_history',
-  VIDEO_WORKSPACE_DRAFTS_STORE: 'video_workspace_drafts',
 }));
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: async (operation: (db: unknown) => Promise<unknown>) =>
@@ -70,9 +67,13 @@ beforeEach(() => {
   });
 });
 
-it.each(['sniptale.video-edit.v1', 'sniptale.video-edit.v2'] as const)(
-  'opens and reopens baked bytes with %s metadata without replaying their source edits',
-  async (format) => {
+it.each([
+  ['sniptale.video-edit.v1', 'constant'],
+  ['sniptale.video-edit.v2', 'constant'],
+  ['sniptale.video-edit.v2', 'adaptive'],
+] as const)(
+  'opens and reopens baked bytes with %s metadata (%s) without replaying their source edits',
+  async (format, frameRateMode) => {
     const settings = createNeutralPresentationSettings();
     settings.fadeIn = { enabled: true, duration: 1 };
     const result = planReviewPresentationSequence({
@@ -111,7 +112,7 @@ it.each(['sniptale.video-edit.v1', 'sniptale.video-edit.v2'] as const)(
               videoCodec: 'vp9',
               width: 160,
               height: 90,
-              frameRateMode: 'constant',
+              frameRateMode,
             },
             includeBookends: true,
             watermarkBaked: true,

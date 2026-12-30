@@ -229,6 +229,34 @@ describe('window-only active lease lifecycle', () => {
     expect(other.getApplied(7)).not.toBeNull();
   });
 
+  it.each(['journal', 'window'])(
+    'recovers the closed tab after a %s failure interrupted release',
+    async (failure) => {
+      const service = new DefaultCaptureSurfaceService();
+      const entry = journalEntry({ owner: 'screenshot' });
+      mocks.readJournal.mockResolvedValueOnce([entry]);
+      await service.recover({ liveSessionIds: new Set([entry.sessionId]) });
+
+      const error = new Error('release interrupted');
+      if (failure === 'journal') mocks.writeJournal.mockRejectedValueOnce(error);
+      else mocks.getWindowSnapshot.mockRejectedValueOnce(error);
+      await expect(service.terminateClosedTab(7, ['screenshot'])).rejects.toBe(error);
+      expect(service.hasSessionLease(entry.sessionId)).toBe(true);
+      expect(mocks.restoreWindowSnapshot).not.toHaveBeenCalled();
+      expect(mocks.writeJournal).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ phase: 'releasing', prior, applied, tabId: 7 }),
+      ]);
+
+      const persisted = failure === 'journal' ? [entry] : mocks.writeJournal.mock.calls[0]![0];
+      mocks.readJournal.mockResolvedValueOnce(structuredClone(persisted));
+      const restarted = new DefaultCaptureSurfaceService();
+      await restarted.recover();
+      expect(mocks.restoreWindowSnapshot).toHaveBeenCalledExactlyOnceWith(3, prior);
+      expect(restarted.hasSessionLease(entry.sessionId)).toBe(false);
+      expect(mocks.writeJournal).toHaveBeenLastCalledWith([]);
+    }
+  );
+
   it('forgets a closed tab lease without changing manually adjusted window bounds', async () => {
     const service = new DefaultCaptureSurfaceService();
     await service.apply(request());

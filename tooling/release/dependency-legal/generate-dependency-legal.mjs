@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -9,9 +9,13 @@ import {
   releaseLegalArchivePath,
   sha256,
 } from '../policy/oss-release-policy.mjs';
-import { generateDependencyLegalClosure, writeDependencyLegalClosure } from './index.mjs';
+import { generateDependencyLegalClosure } from './index.mjs';
 import { validateBundledAssetNotices } from './validation.mjs';
-import { normalizeBundledAssetNotices } from './output.mjs';
+import {
+  normalizeBundledAssetNotices,
+  renderDependencyLegalClosure,
+  writeLegalFiles,
+} from './output.mjs';
 
 function interfaceFontMetadata(policy) {
   const interfaceFont = policy.bundledAssets.find((asset) => asset.id === 'golos-ui');
@@ -19,22 +23,24 @@ function interfaceFontMetadata(policy) {
   return { ...interfaceFont, licensePath: 'packages/ui/src/styles/golos-ui/LICENSE.txt' };
 }
 
-async function legalFileEntry(repoRoot, relativePath) {
+async function legalFileEntry(repoRoot, relativePath, files) {
+  const absolute = path.resolve(repoRoot, relativePath);
   return {
     archivePath: relativePath,
-    sha256: sha256(await readFile(path.resolve(repoRoot, relativePath))),
+    sha256: sha256(files.get(absolute) ?? (await readFile(absolute))),
     source: relativePath,
   };
 }
 
-/** Regenerates the exact production legal closure and updates only its policy-owned digest index. */
-export async function generateRepositoryDependencyLegal(repoRoot = process.cwd()) {
+/** Render legal text and its digest index together for a version change or a full regeneration. */
+export async function prepareRepositoryDependencyLegal(repoRoot) {
   const policy = JSON.parse(
     await readFile(path.resolve(repoRoot, OSS_RELEASE_POLICY_PATH), 'utf8')
   );
   const bundledAssets = normalizeBundledAssetNotices(policy.dependencyLegal.bundledAssets);
   const assetErrors = await validateBundledAssetNotices(repoRoot, bundledAssets);
   if (assetErrors.length) throw new Error(assetErrors.join('\n'));
+  const fonts = new Map();
   for (const asset of policy.bundledAssets) {
     if (!asset.licensePath || releaseLegalArchivePath(asset.licensePath) === asset.licensePath)
       continue;
@@ -42,8 +48,7 @@ export async function generateRepositoryDependencyLegal(repoRoot = process.cwd()
     if (sha256(contents) !== CANONICAL_LICENSE_DIGESTS.get(asset.licensePath))
       throw new Error('Canonical font license digest drift.');
     const target = path.resolve(repoRoot, releaseLegalArchivePath(asset.licensePath));
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, contents);
+    fonts.set(target, contents);
   }
   const closure = await generateDependencyLegalClosure({
     canonicalLicenseAliases: policy.dependencyLegal.canonicalLicenseAliases,
@@ -52,7 +57,7 @@ export async function generateRepositoryDependencyLegal(repoRoot = process.cwd()
     repoRoot,
     reviewedSelections: policy.dependencyLegal.reviewedSelections,
   });
-  await writeDependencyLegalClosure({
+  const files = await renderDependencyLegalClosure({
     closure,
     manifestPath: policy.dependencyLegal.manifestPath,
     interfaceFont: interfaceFontMetadata(policy),
@@ -61,6 +66,7 @@ export async function generateRepositoryDependencyLegal(repoRoot = process.cwd()
     bundledAssets,
     outputRoot: repoRoot,
   });
+  for (const [target, contents] of fonts) files.set(target, contents);
   const legalPaths = [
     ...new Set([
       ...REQUIRED_RELEASE_LEGAL_PATHS,
@@ -84,14 +90,21 @@ export async function generateRepositoryDependencyLegal(repoRoot = process.cwd()
   );
   policy.legalFiles = await Promise.all(
     legalPaths.map(async (entry) => ({
-      ...(await legalFileEntry(repoRoot, entry)),
+      ...(await legalFileEntry(repoRoot, entry, files)),
       ...(sourceOnly.has(entry) ? { distribution: 'source' } : {}),
     }))
   );
-  await writeFile(
+  files.set(
     path.resolve(repoRoot, OSS_RELEASE_POLICY_PATH),
     `${JSON.stringify(policy, null, 2)}\n`
   );
+  return { closure, files };
+}
+
+/** Regenerates the exact production legal closure and updates only its policy-owned digest index. */
+export async function generateRepositoryDependencyLegal(repoRoot = process.cwd()) {
+  const { closure, files } = await prepareRepositoryDependencyLegal(repoRoot);
+  await writeLegalFiles(repoRoot, files);
   return closure;
 }
 

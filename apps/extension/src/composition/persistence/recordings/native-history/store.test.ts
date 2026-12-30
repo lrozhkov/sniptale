@@ -134,6 +134,26 @@ async function seed(assetId = 'video-asset') {
       metadata: { width: 640, height: 360, openEditor: true },
     });
 }
+it('never gives a single-video caller the parent or receipt of a recording set', async () => {
+  const owner = store();
+  const intent = await owner.plan(offer());
+  const parent = await db.get(NATIVE_TRANSFER_SESSIONS_STORE, intent.recordingId);
+  await db.put(NATIVE_TRANSFER_SESSIONS_STORE, {
+    ...parent,
+    kind: 'recording-set-history',
+    binding: 'b'.repeat(64),
+    metadata: { ...parent.metadata, openEditor: false },
+  });
+  expect(await owner.read(intent.recordingId)).toBeNull();
+  await expect(owner.admit(intent)).rejects.toThrow();
+  await expect(owner.videoReceipt(intent.recordingId)).rejects.toThrow();
+  await expect(owner.rebind({ ...offer(), controllerLeaseId: 'other' })).rejects.toThrow();
+  await expect(owner.setParentLease()).rejects.toThrow();
+  const candidates = [];
+  for await (const id of owner.candidates(intent.controllerLeaseId, true)) candidates.push(id);
+  expect(candidates).toEqual([]);
+});
+
 it('serializes parallel offers into one intent and preserves planned writer identities on retry', async () => {
   const owner = store();
   const [first, second] = await Promise.all([owner.plan(offer()), owner.plan(offer())]);

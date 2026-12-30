@@ -7,6 +7,7 @@ import {
   parseVoiceProviderSelection,
   type VoiceProviderSelection,
 } from '@sniptale/runtime-contracts/voice-input';
+import { createSha256Digest } from '@sniptale/platform/security/digest';
 import { SHA256_DIGEST_PATTERN } from '@sniptale/runtime-contracts/protocol/digest';
 
 export const AUDIO_JOB_PORT_NAME = 'sniptale-gallery-audio-job';
@@ -51,6 +52,36 @@ export interface AudioTextJobScope {
   timeDomain: 'source' | 'result';
 }
 
+/** One unsaved line. Its text and approved settings stay out of staging metadata. */
+export interface AudioDraftJobScope {
+  workspaceId: string;
+  workspaceRevision: number;
+  workspaceGeneration: string | null;
+  target: { kind: 'voiceover-draft'; draftId: string };
+  basisHash: string;
+}
+
+/** Bind exact speech inputs in a fixed order independent of object property order. */
+export function draftSpeechHash(
+  text: string,
+  profile: AISpeechModelParameters,
+  approved: VoiceProviderSelection
+): Promise<string> {
+  return createSha256Digest(
+    JSON.stringify([
+      text,
+      profile.voiceId,
+      profile.responseFormat,
+      profile.speed,
+      profile.instructions,
+      approved.modelId,
+      approved.approvedProviderId,
+      approved.approvedModelCode,
+      approved.approvedDestination,
+    ])
+  );
+}
+
 /** Exact saved Scenario action admitted for one disposable speech operation. */
 export interface ScenarioSpeechScope {
   workspaceId: string;
@@ -82,6 +113,7 @@ export interface ProjectAudioTextJobScope {
 export type AudioJobScope =
   | AudioSourceJobScope
   | AudioTextJobScope
+  | AudioDraftJobScope
   | ProjectAudioSourceJobScope
   | ProjectAudioTextJobScope
   | ScenarioSpeechScope;
@@ -105,6 +137,11 @@ export function isProjectAudioSourceJobScope(
   scope: AudioJobScope
 ): scope is ProjectAudioSourceJobScope {
   return scope.target.kind === 'project-clip';
+}
+
+/** Draft input permits synthesis only and has no saved phrase or media source. */
+export function isAudioDraftJobScope(scope: AudioJobScope): scope is AudioDraftJobScope {
+  return scope.target.kind === 'voiceover-draft';
 }
 
 export function isScenarioSpeechScope(scope: AudioJobScope): scope is ScenarioSpeechScope {
@@ -176,13 +213,15 @@ export type AudioJobStart = AudioJobStartBase &
             profile: AISpeechModelParameters;
           }
       ))
-    | {
+    | ({
         operation: 'speech';
-        scope: ScenarioSpeechScope;
         approvedProviderId: string;
         text: string;
         profile: AISpeechModelParameters;
-      }
+      } & (
+        | { scope: ScenarioSpeechScope }
+        | { scope: AudioDraftJobScope; approvedSelection: VoiceProviderSelection }
+      ))
   );
 
 export type AudioJobClientMessage =
@@ -365,6 +404,28 @@ export function parseAudioJobScope(value: unknown): AudioJobScope | null {
     ['projectId', 'projectRevision', 'projectUpdatedAt'].some((key) => key in value)
   )
     return null;
+  if (record(value) && record(value['target']) && value['target']['kind'] === 'voiceover-draft') {
+    const target = value['target'];
+    const generation = value['workspaceGeneration'];
+    if (
+      Object.keys(value).length !== 5 ||
+      !identifier(value['workspaceId']) ||
+      !revision(value['workspaceRevision']) ||
+      (generation !== null && !identifier(generation)) ||
+      Object.keys(target).length !== 2 ||
+      !identifier(target['draftId']) ||
+      typeof value['basisHash'] !== 'string' ||
+      !SHA256_DIGEST_PATTERN.test(value['basisHash'])
+    )
+      return null;
+    return {
+      workspaceId: value['workspaceId'],
+      workspaceRevision: value['workspaceRevision'],
+      workspaceGeneration: generation,
+      target: { kind: 'voiceover-draft', draftId: target['draftId'] },
+      basisHash: value['basisHash'],
+    };
+  }
   if (record(value) && record(value['target']) && value['target']['kind'] === 'scenario-text') {
     const target = value['target'];
     if (
@@ -505,7 +566,7 @@ export function parseAudioJobClientMessage(value: unknown): AudioJobClientMessag
     return null;
   const config = { operation: 'speech', audio: { speech: value['profile'] } };
   if (!isValidAIModelOperationConfiguration(config) || !config.audio?.speech) return null;
-  if (isScenarioSpeechScope(scope)) {
+  if (isScenarioSpeechScope(scope) || isAudioDraftJobScope(scope)) {
     if (
       Object.keys(value).some(
         (key) =>
@@ -524,14 +585,18 @@ export function parseAudioJobClientMessage(value: unknown): AudioJobClientMessag
       typeof approvedProviderId !== 'string'
     )
       return null;
-    return {
+    const speech = {
       ...base,
-      operation: 'speech',
-      scope,
+      operation: 'speech' as const,
       approvedProviderId,
       text: value['text'],
-      profile: config.audio.speech,
+      profile: { ...config.audio.speech },
     };
+    if (isAudioDraftJobScope(scope)) {
+      if (!approvedSelection || /[\r\n]/u.test(speech.text)) return null;
+      return { ...speech, scope, approvedSelection };
+    }
+    return { ...speech, scope };
   }
   if (!identifier(value['phraseId']) || !revision(value['textRevision'])) return null;
   if (
@@ -577,6 +642,14 @@ export function sameAudioJobScope(left: AudioJobScope, right: AudioJobScope): bo
     );
   if (left.workspaceId !== right.workspaceId || left.workspaceRevision !== right.workspaceRevision)
     return false;
+  if (isAudioDraftJobScope(left) || isAudioDraftJobScope(right))
+    return (
+      isAudioDraftJobScope(left) &&
+      isAudioDraftJobScope(right) &&
+      left.workspaceGeneration === right.workspaceGeneration &&
+      left.target.draftId === right.target.draftId &&
+      left.basisHash === right.basisHash
+    );
   if (isScenarioSpeechScope(left))
     return (
       isScenarioSpeechScope(right) &&
@@ -664,7 +737,7 @@ export function parseAudioJobServerMessage(value: unknown): AudioJobServerMessag
   const requestId = value['requestId'];
   if (value['type'] === 'authorized') {
     const scope = parseAudioJobScope(value['scope']);
-    return scope && isAudioStagingId(value['ticket'])
+    return scope && !isAudioDraftJobScope(scope) && isAudioStagingId(value['ticket'])
       ? { type: 'authorized', requestId, scope, ticket: value['ticket'] }
       : null;
   }

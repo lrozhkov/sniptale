@@ -224,6 +224,50 @@ it('patches a filtered draft without recalculating the accepted projection', asy
   await canvas.dispose();
 });
 
+it('keeps difference and opacity on a brush and crop preview without affecting export', async () => {
+  const image = new FabricImage(bitmap('black'), {
+    left: 2,
+    top: 2,
+    opacity: 0.5,
+    globalCompositeOperation: 'difference',
+  });
+  image.sniptaleType = 'image';
+  const canvas = new Canvas(undefined, { width: 4, height: 4, renderOnAddRemove: false });
+  canvas.add(new FabricImage(bitmap('white'), { left: 2, top: 2 }), image);
+  const preview = createRasterPreview(canvas);
+  try {
+    const accepted = target(image);
+    const planes = {
+      width: 4,
+      height: 4,
+      color: new Uint8ClampedArray(64),
+      visibility: null,
+      key: null,
+    };
+    const bounds = { x: 0, y: 0, width: 4, height: 4 };
+    preview.pixels(accepted, planes, {
+      planes,
+      coverage: new Uint8Array(16),
+      strokeBounds: bounds,
+      dirtyBounds: bounds,
+      pixels: new Uint8ClampedArray(64).fill(255),
+    });
+    const sample = (ctx: CanvasRenderingContext2D) => ctx.getImageData(2, 2, 1, 1).data[0]!;
+    canvas.renderAll();
+    expect(sample(canvas.getContext())).toBeCloseTo(128, -1);
+    preview.expandSource(accepted);
+    canvas.renderAll();
+    expect(sample(canvas.getContext())).toBeCloseTo(128, -1);
+    expect(sample(canvas.toCanvasElement().getContext('2d')!)).toBe(255);
+    preview.clear();
+    canvas.renderAll();
+    expect(sample(canvas.getContext())).toBe(255);
+  } finally {
+    preview.dispose();
+    await canvas.dispose();
+  }
+});
+
 it('preserves filtered alpha at unchanged transparent pixels inside the dirty rectangle', async () => {
   const image = new FabricImage(bitmap('transparent'), {
     originX: 'left',

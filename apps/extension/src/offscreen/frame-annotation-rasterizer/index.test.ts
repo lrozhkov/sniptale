@@ -5,8 +5,12 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   blobToDataUrl: vi.fn(async () => 'data:image/png;base64,YmFzZQ=='),
   installFont: vi.fn(async () => undefined),
+  fontCss: vi.fn(
+    async () => '@font-face{font-family:"Sniptale-face-golos";src:url(data:font/ttf;base64,QQ==)}'
+  ),
   toCanvas: vi.fn(),
 }));
+vi.mock('../../workflows/fonts/embed', () => ({ rasterLibraryFontCss: mocks.fontCss }));
 vi.mock('@sniptale/platform/browser/runtime', () => ({
   runtimeInfo: { getURL: (path: string) => `chrome-extension://test/${path}` },
 }));
@@ -39,6 +43,7 @@ beforeEach(() => {
   mocks.blobToDataUrl.mockResolvedValue('data:image/png;base64,YmFzZQ==');
   mocks.toCanvas.mockReset();
   mocks.installFont.mockClear();
+  mocks.fontCss.mockClear();
   vi.stubGlobal('requestAnimationFrame', () => {
     throw new Error('requestAnimationFrame is suspended in chrome.offscreen');
   });
@@ -206,6 +211,57 @@ it('removes its host when bounded base-image conversion fails', async () => {
 
   expect(document.body.childElementCount).toBe(before);
   expect(mocks.toCanvas).not.toHaveBeenCalled();
+});
+
+it('embeds primary and additional callout faces during capture and releases the temporary stylesheet', async () => {
+  const load = vi.fn(async () => [{}]);
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { load } });
+  const primary = createDefaultFrameCallout();
+  primary.style.typography.fontFamily = 'face-golos';
+  primary.style.title.enabled = false;
+  primary.style.title.fontFamily = 'face-oswald';
+  const additional = createDefaultFrameCallout();
+  additional.style.title.enabled = true;
+  additional.style.title.fontFamily = 'face-literata';
+  additional.style.title.fontWeight = 'bold';
+  additional.content.titleText = 'Заголовок';
+  const input = {
+    baseImage: new Blob(['base'], { type: 'image/png' }),
+    width: 100,
+    height: 50,
+    snapshots: [
+      createFrameAnnotationSnapshot(
+        {
+          id: 'fr',
+          x: 1,
+          y: 1,
+          width: 20,
+          height: 20,
+          callout: primary,
+          additionalCallouts: [additional],
+        },
+        0
+      ),
+    ],
+  };
+  mocks.toCanvas.mockImplementationOnce(async () => {
+    expect(document.head.textContent).toContain('Sniptale-face-golos');
+    expect(load).toHaveBeenCalledWith('400 16px "Sniptale Text"', 'AaБб');
+    expect(load).toHaveBeenCalledWith(
+      'normal bold 16px "Sniptale-face-literata"',
+      expect.stringContaining('Заголовок')
+    );
+    return canvasWithBlob(new Blob(['output'], { type: 'image/png' }));
+  });
+  await new FrameAnnotationRasterizer().rasterize(input);
+  expect(mocks.fontCss).toHaveBeenCalledWith(['face-golos', 'face-literata']);
+  expect(document.head.textContent).not.toContain('Sniptale-face-golos');
+  load.mockResolvedValueOnce([]);
+  await expect(new FrameAnnotationRasterizer().rasterize(input)).rejects.toThrow(
+    'font unavailable'
+  );
+  expect(mocks.toCanvas).toHaveBeenCalledOnce();
+  expect(document.head.textContent).not.toContain('Sniptale-face-golos');
 });
 
 it('loads the exact handwritten face after render without awaiting global font readiness', async () => {

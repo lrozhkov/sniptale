@@ -1,3 +1,8 @@
+import {
+  generateDirectVoice,
+  DIRECT_VOICE_LINE_LIMIT,
+  DIRECT_VOICE_TAKE_LIMIT,
+} from '../../workflows/video-review/direct-voice';
 import { projectRecognition } from './project-recognition';
 import { z } from 'zod';
 import { recognizeEditorVoice } from '../../platform/runtime-messaging/standalone';
@@ -40,8 +45,25 @@ const ids = z
   .min(1)
   .max(128)
   .refine((items) => new Set(items).size === items.length);
+const placement = z.strictObject({
+  at: z.number().nonnegative(),
+  end: z.number().positive().optional(),
+  subtitles: z.boolean(),
+});
 const input = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('recognize'), job: z.uuid(), input: z.unknown() }),
+  z.strictObject({
+    action: z.literal('generate-direct'),
+    job: z.uuid(),
+    lines: z
+      .array(z.strictObject({ id: z.uuid(), text: z.string().min(1).max(DIRECT_VOICE_LINE_LIMIT) }))
+      .min(1)
+      .max(DIRECT_VOICE_TAKE_LIMIT),
+    profile: z.unknown(),
+    approved: z.unknown(),
+    direct: placement,
+    muteSource: z.boolean(),
+  }),
   z.strictObject({
     action: z.literal('generate'),
     job: z.uuid(),
@@ -57,7 +79,13 @@ const input = z.discriminatedUnion('action', [
     trim: z.number().nonnegative().optional(),
     muteSource: z.boolean().optional(),
   }),
-  z.strictObject({ action: z.literal('apply'), job: z.uuid(), ids, muteSource: z.boolean() }),
+  z.strictObject({
+    action: z.literal('apply'),
+    job: z.uuid(),
+    ids,
+    muteSource: z.boolean(),
+    direct: placement.optional(),
+  }),
   z.strictObject({ action: z.literal('stop-dictation'), job: z.uuid() }),
   z.strictObject({ action: z.literal('cancel'), job: z.uuid() }),
   z.strictObject({ action: z.literal('discard'), ids }),
@@ -185,6 +213,13 @@ export function projectVoice(
         textSnapshot,
         duration,
         accepted: accepted.has(clipId),
+        ...(take.draft
+          ? {
+              direct: true,
+              expiresAt: take.expiresAt,
+              pending: reviewTextTakeBatchPending(session, [take]),
+            }
+          : {}),
         ...('filename' in take ? { filename: take.filename, library: !!take.library } : {}),
         attachment: { reference: clipId, type: blob.type, size: blob.size },
       });
@@ -216,17 +251,29 @@ export function projectVoice(
       }
       return;
     }
+    const requestedIds =
+      request.action === 'generate-direct'
+        ? request.lines.map((line) => line.id)
+        : request.action === 'generate'
+          ? request.ids
+          : null;
     if (
-      request.action === 'generate' &&
+      requestedIds &&
       summary().previews.some(
         (t) =>
-          t.textSnapshot.kind === 'ai' && request.ids.includes(t.textSnapshot.textId) && !t.accepted
+          t.textSnapshot.kind === 'ai' &&
+          requestedIds.includes(t.textSnapshot.textId) &&
+          !t.accepted &&
+          !!t.direct === (request.action === 'generate-direct')
       )
     )
       throw Error('busy');
     if (!available(version)) throw Error('stale');
-    const total = 'ids' in request ? request.ids.length : 1;
-    if ((request.action === 'generate' || request.action === 'prepare') && takes.size + total > 128)
+    const total = 'ids' in request ? request.ids.length : (requestedIds?.length ?? 1);
+    if (
+      (requestedIds || request.action === 'prepare') &&
+      takes.size + total > DIRECT_VOICE_TAKE_LIMIT
+    )
       throw Error('busy');
     const controller = new AbortController();
     const { signal } = controller;
@@ -265,10 +312,24 @@ export function projectVoice(
           recognizing = undefined;
         }
       }
-      if (request.action === 'generate') {
+      if (request.action === 'generate' || request.action === 'generate-direct') {
         const profile = parseReviewSpeechProfile(request.profile);
         const approved = parseVoiceProviderSelection(request.approved);
         if (!profile || !approved || profile.modelId !== approved.modelId) throw Error('invalid');
+        if (request.action === 'generate-direct') {
+          return generateDirectVoice(
+            session,
+            request.lines,
+            profile,
+            approved,
+            signal,
+            (preview) => {
+              keep(preview);
+              job.completed++;
+            },
+            { direct: request.direct, muteSource: request.muteSource, sourceAudioAvailable }
+          );
+        }
         const bases = await prepareReviewTextVoiceBatch(session, request.ids, signal);
         await runSpeechQueue(
           bases,
@@ -319,7 +380,12 @@ export function projectVoice(
           })
           .filter((take) => !accepted.has(take.clipId));
         const generated = selected.filter((t): t is ReviewTextVoicePreview => 'staged' in t);
-        const options = { muteSource: request.muteSource, sourceAudioAvailable };
+        if (selected.some((item) => !!item.draft !== !!request.direct)) throw Error('invalid');
+        const options = {
+          muteSource: request.muteSource,
+          sourceAudioAvailable,
+          ...(request.direct ? { direct: request.direct } : {}),
+        };
         if (generated.length) {
           await applyReviewTextVoiceBatch(session, generated, signal, options);
           for (const take of generated) accepted.add(take.clipId);

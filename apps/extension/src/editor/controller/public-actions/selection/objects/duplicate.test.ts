@@ -13,8 +13,38 @@ import {
 } from '../../../../frame-annotation/proxy';
 import { createObjectLabel } from '../../../../document/model';
 import { parseEditorDrawingMetadata } from '../../../../document/import-boundary';
-import { duplicateEditorSelection } from './duplicate';
+import { duplicateEditorSelection, refreshEditorCloneIdentities } from './duplicate';
+import {
+  createCompoundObjectFixture,
+  createLayerMaskFixture,
+} from '../../../../../composition/persistence/document-assets/test-support';
+import { createCompoundPath } from '../../../../objects/compound-shape';
 import { publishPreparedRasterEffects } from '../../../layer-effects/raster-effects';
+
+it('assigns independent contour parts inside a cloned group', async () => {
+  const shape = createCompoundObjectFixture().sniptaleCompoundShape;
+  const path = createCompoundPath(shape, 'owner', 'Outline');
+  if (!path || path === 'empty') throw new Error('Missing contour');
+  const group = new Group([path]);
+  group.sniptaleType = 'group';
+  group.sniptaleId = 'group';
+  const copy = await group.clone([...CUSTOM_JSON_PROPS]);
+  refreshEditorCloneIdentities(copy);
+  const clone = copy.getObjects()[0]!;
+  const ids = new Set([
+    group.sniptaleId,
+    copy.sniptaleId,
+    path.sniptaleId,
+    clone.sniptaleId,
+    ...shape.parts.map((p) => p.id),
+    ...clone.sniptaleCompoundShape!.parts.map((p) => p.id),
+  ]);
+  expect(ids.size).toBe(8);
+  clone.sniptaleCompoundShape!.style.stroke = '#000000';
+  expect(shape.style.stroke).toBe('#002299');
+  group.dispose();
+  copy.dispose();
+});
 
 it('clones the selection, assigns new identity, and selects the clone', async () => {
   const randomUUID = vi
@@ -76,6 +106,85 @@ it('clones the selection, assigns new identity, and selects the clone', async ()
   expect(commitHistory).toHaveBeenCalledOnce();
   expect(syncRuntimeState).toHaveBeenCalledOnce();
   randomUUID.mockRestore();
+});
+
+it('refuses oversized duplicate coverage before cloning or changing history', async () => {
+  const canvas = new Canvas(undefined, { renderOnAddRemove: false });
+  const image = new FabricImage(document.createElement('canvas'));
+  image.sniptaleType = 'image';
+  image.sniptaleId = 'original';
+  image.sniptaleLayerMask = {
+    ...createLayerMaskFixture(),
+    kind: 'pixel',
+    shape: {
+      matrix: [1, 0, 0, 1, 0, 0],
+      bitmap: {
+        width: 10000,
+        height: 5001,
+        sniptaleLayerMaskData: 'data:image/png;base64,QUJDRA==',
+      },
+    },
+  };
+  canvas.add(image);
+  canvas.setActiveObject(image);
+  const commitHistory = vi.fn();
+  const clone = vi.spyOn(image, 'clone');
+  try {
+    await expect(
+      duplicateEditorSelection({
+        canvas,
+        commitHistory,
+        prepareObject: vi.fn(),
+        syncRuntimeState: vi.fn(),
+        nextLabelIndex: () => 1,
+      })
+    ).rejects.toThrow('pixel limit');
+    expect(clone).not.toHaveBeenCalled();
+    expect(commitHistory).not.toHaveBeenCalled();
+    expect(canvas.getActiveObject()).toBe(image);
+  } finally {
+    await canvas.dispose();
+  }
+});
+
+it('retains blend and frame on a duplicated image with independent identity', async () => {
+  const canvas = new Canvas(undefined, { renderOnAddRemove: false });
+  const bitmap = document.createElement('canvas');
+  const image = new FabricImage(bitmap, {
+    globalCompositeOperation: 'difference',
+    opacity: 0.4,
+  });
+  image.sniptaleType = 'image';
+  image.sniptaleId = 'original';
+  image.sniptaleImageStrokeWidth = 3;
+  image.sniptaleImageOpacity = 0.4;
+  // Keep Fabric's clone and property transfer, without waiting for jsdom to decode a PNG.
+  const src = vi.spyOn(image, 'getSrc').mockReturnValue('');
+  canvas.add(image);
+  canvas.setActiveObject(image);
+  try {
+    await duplicateEditorSelection({
+      canvas,
+      nextLabelIndex: () => 1,
+      prepareObject: (clone) => {
+        if (clone instanceof FabricImage) clone.setElement(bitmap);
+      },
+      commitHistory: vi.fn(),
+      syncRuntimeState: vi.fn(),
+    });
+    const duplicate = canvas.getActiveObject();
+    expect(duplicate?.sniptaleId).not.toBe(image.sniptaleId);
+    expect(duplicate).toMatchObject({
+      globalCompositeOperation: 'difference',
+      opacity: 0.4,
+      sniptaleImageStrokeWidth: 3,
+      sniptaleImageOpacity: 0.4,
+    });
+  } finally {
+    src.mockRestore();
+    canvas.cancelRequestedRender();
+    await canvas.dispose();
+  }
 });
 
 it('rechecks projection capacity when another layer is filtered during detached cloning', async () => {
@@ -301,5 +410,47 @@ it('duplicates a nested selected child in scene coordinates and preserves its pa
     expect(commitHistory).toHaveBeenCalledOnce();
   } finally {
     await canvas.dispose();
+  }
+});
+
+it('gives cloned photos independent masks, including every part of a compound outline', () => {
+  const simple = createLayerMaskFixture();
+  const compound = createCompoundObjectFixture().sniptaleCompoundShape;
+  const original = {
+    ...simple,
+    shape: { id: 'outline', name: 'Outline', matrix: simple.shape.matrix, compound },
+  };
+  const photos = [
+    new FabricImage(document.createElement('canvas')),
+    new FabricImage(document.createElement('canvas')),
+  ];
+  photos[0]!.sniptaleLayerMask = simple;
+  photos[1]!.sniptaleLayerMask = original;
+  photos[0]!.sniptaleFilterMask = original;
+  const group = new Group(photos);
+  group.sniptaleType = 'group';
+  try {
+    refreshEditorCloneIdentities(group);
+    const first = photos[0]!.sniptaleLayerMask!;
+    const second = photos[1]!.sniptaleLayerMask!;
+    if (first.kind !== 'vector' || second.kind !== 'vector')
+      throw new Error('Expected vector masks');
+    expect(first.shape.id).not.toBe(simple.shape.id);
+    expect(second.shape.id).not.toBe(original.shape.id);
+    if (!('compound' in second.shape)) throw new Error('Compound mask lost');
+    const parts = second.shape.compound.parts;
+    const ids = [...parts, ...compound.parts].map((p) => p.id);
+    expect(new Set(ids).size).toBe(4);
+    const copied = photos[0]!.sniptaleFilterMask!;
+    if (copied.kind !== 'vector' || !('compound' in copied.shape))
+      throw new Error('Missing filter mask');
+    expect(new Set([...ids, ...copied.shape.compound.parts.map((part) => part.id)]).size).toBe(6);
+    expect(copied.shape.id).not.toBe(second.shape.id);
+    parts[0]!.name = 'Renamed';
+    first.enabled = false;
+    expect(compound.parts[0]!.name).toBe('lower');
+    expect(simple.enabled).toBe(true);
+  } finally {
+    group.dispose();
   }
 });

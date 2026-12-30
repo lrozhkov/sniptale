@@ -339,3 +339,26 @@ ${operation.clip ? '@group(0) @binding(4) var operationPixels: texture_2d<f32>;'
 }`
   );
 }
+
+/** Premultiplied separable blending. Only the overlap uses the blend function. */
+export function blendShader(base: string, blend: number) {
+  if (blend < 6) return base;
+  const overlap =
+    blend === 6
+      ? 's.rgb*d.rgb'
+      : blend === 7
+        ? 'select(2.0*s.rgb*d.rgb,vec3f(s.a*d.a)-2.0*(vec3f(s.a)-s.rgb)*(vec3f(d.a)-d.rgb),2.0*d.rgb>vec3f(d.a))'
+        : 'abs(s.rgb*d.a-d.rgb*s.a)';
+  const signature = '@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0)';
+  return (
+    base.replace(signature, 'fn layerColor(position: vec4f) ->') +
+    `
+@group(0) @binding(5) var backdrop: texture_2d<f32>;
+${signature} vec4f {
+  let s = layerColor(position);
+  let d = textureLoad(backdrop, vec2i(position.xy), 0);
+  let overlap = ${overlap};
+  return vec4f(s.rgb*(1.0-d.a)+d.rgb*(1.0-s.a)+overlap, s.a+(1.0-s.a)*d.a);
+}`
+  );
+}

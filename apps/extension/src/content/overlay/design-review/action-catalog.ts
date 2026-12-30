@@ -28,7 +28,7 @@ export const DESIGN_REVIEW_ACTIONS: readonly DesignReviewActionOption[] = [
 ];
 
 const DESIGN_REVIEW_ACTION_TONES: Record<BrowserDesignReviewAction, string> = {
-  refine: 'text-[#8b5cf6]',
+  refine: 'text-[var(--sniptale-color-refine)]',
   fix: 'text-[var(--sniptale-color-danger)]',
   simplify: 'text-[var(--sniptale-color-success)]',
   verify: 'text-[var(--sniptale-color-info)]',

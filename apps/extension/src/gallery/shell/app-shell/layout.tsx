@@ -1,3 +1,6 @@
+import { GalleryFolderModal } from '../../library/folders/dialog';
+import { GalleryFolderContext, type FolderView } from '../../library/folders/navigation';
+import { useLayoutEffect } from 'react';
 import { LibraryLoadingPanel } from '../../../composition/library-loading';
 import { memo, useRef, useSyncExternalStore, type Ref, type RefObject } from 'react';
 import { useGalleryLibraryShortcuts } from '../../library/keyboard/use-library-shortcuts';
@@ -122,6 +125,11 @@ function GalleryMainSection(props: GalleryAppLayoutProps) {
       }}
       navigationContext={JSON.stringify([
         state.filters.trashMode,
+        state.folders?.active && [
+          state.folders.tree,
+          state.folders.folderId,
+          state.folders.everywhere,
+        ],
         state.filters.folderFilter,
         state.filters.scope,
         state.filters.appliedSearch,
@@ -132,7 +140,7 @@ function GalleryMainSection(props: GalleryAppLayoutProps) {
         props.viewMode,
       ])}
       keyboardEnabled={isGalleryListInteractionEnabled(state)}
-      previewOpen={Boolean(state.preview.session.item)}
+      previewOpen={Boolean(state.preview.session.item || state.storage.libraryPage)}
       trashMode={Boolean(state.filters.trashMode)}
       trashItemCount={state.derived.allItems.length}
       allTags={state.derived.allTags}
@@ -173,7 +181,48 @@ function GalleryMainSection(props: GalleryAppLayoutProps) {
   );
 }
 
+function useFolderScroll(props: GalleryAppLayoutProps) {
+  const { folders, filters } = props.state;
+  const positions = useRef(new Map<string, number>());
+  const location = filters.trashMode
+    ? 'trash'
+    : folders?.active
+      ? JSON.stringify([folders.tree, folders.folderId, Boolean(filters.appliedSearch.trim())])
+      : 'categories';
+  const mounted = props.state.storage.hasLoadedLibrarySnapshot;
+  useLayoutEffect(() => {
+    const grid = props.gridViewportRef.current;
+    if (!mounted || !grid) return;
+    // The grid focus controller owns scrolling when a search result opens its folder.
+    if (!grid.contains(document.activeElement))
+      grid.scrollTop = positions.current.get(location) ?? 0;
+    const save = () => positions.current.set(location, grid.scrollTop);
+    grid.addEventListener('scroll', save, { passive: true });
+    return () => grid.removeEventListener('scroll', save);
+  }, [location, props.gridViewportRef, mounted]);
+}
+
 export function GalleryAppLayout(props: GalleryAppLayoutProps) {
+  useFolderScroll(props);
+  const folders = props.state.filters.trashMode ? undefined : props.state.folders;
+  const view: FolderView | null = folders
+    ? {
+        folders,
+        allItems: props.state.derived.allItems,
+        query: props.state.filters.appliedSearch,
+        busy: props.state.storage.isBusy,
+        open(tree, id) {
+          if (!folders.active) folders.setMode(true);
+          props.onSearchCommit('');
+          folders.open(tree, id);
+        },
+        promote: props.onPreviewPromote,
+        backup(items, folder) {
+          const revision = folders.snapshot?.revision;
+          if (revision) props.onFolderBackup?.({ items, id: folder.id, revision });
+        },
+      }
+    : null;
   const searchRef = useRef<HTMLInputElement>(null);
   useGalleryLibraryShortcuts({
     enabled: isGalleryListInteractionEnabled(props.state),
@@ -188,13 +237,17 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
   }
   return (
     <GalleryImportDropTarget
-      disabled={props.state.storage.isBusy}
+      disabled={
+        props.state.storage.isBusy || !!folders?.dialog || !!props.state.storage.libraryPage
+      }
       {...(props.onImportFilesDrop ? { onFilesDrop: props.onImportFilesDrop } : {})}
     >
       <GalleryImportInput {...props} />
       <GalleryMediaImportInput {...props} />
       <GalleryWebSnapshotImportInput {...props} />
-      <GalleryOverlays {...props} />
+      <GalleryFolderContext.Provider value={view}>
+        <GalleryOverlays {...props} />
+      </GalleryFolderContext.Provider>
       {props.state.storage.activeImport ? (
         <GalleryImportProgressCard
           state={props.state.storage.activeImport}
@@ -202,7 +255,20 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
           onDismiss={props.onActiveImportDismiss}
         />
       ) : null}
-      <GalleryBrowser {...props} searchRef={searchRef} />
+      {folders?.dialog && (
+        <GalleryFolderModal
+          key={folders.dialog.kind}
+          folders={folders}
+          dialog={folders.dialog}
+          allItems={props.state.derived.allItems}
+          visible={props.state.derived.filteredItems}
+          refresh={props.onFolderRefresh ?? (async () => undefined)}
+          placed={props.onFolderPlaced ?? (() => undefined)}
+          cancelDownload={props.onCancelDownload}
+          download={props.onSelectionZip}
+        />
+      )}
+      <GalleryBrowser {...props} searchRef={searchRef} folderView={view} />
     </GalleryImportDropTarget>
   );
 }
@@ -210,56 +276,65 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
 // The modal owns input while open. Resume the browser with the latest props on close.
 const GalleryBrowser = memo(
   function GalleryBrowser(
-    props: GalleryAppLayoutProps & { searchRef: RefObject<HTMLInputElement | null> }
+    props: GalleryAppLayoutProps & {
+      searchRef: RefObject<HTMLInputElement | null>;
+      folderView: FolderView | null;
+    }
   ) {
     const { searchRef } = props;
     return (
-      <div
-        inert={Boolean(props.state.preview.session.item)}
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-clip [&>*:not(:last-child)]:mr-3"
-      >
-        <GalleryHeader
-          {...(props.onTrashModeChange ? { onTrashModeChange: props.onTrashModeChange } : {})}
-          {...(import.meta.env.MODE === 'standalone'
-            ? { titleAction: <EditorSettingsButton /> }
-            : {})}
-          searchNavigation={{
-            inputRef: searchRef,
-            onExit: () => props.gridViewportRef.current?.focus(),
-          }}
-          trashMode={Boolean(props.state.filters.trashMode)}
-          activeStorageBarClass={props.state.derived.activeStorageBarClass}
-          folderFilter={props.state.filters.folderFilter}
-          isBusy={props.state.storage.isBusy}
-          importTriggerRef={props.importTriggerRef}
-          mediaImportTriggerRef={props.mediaImportTriggerRef}
-          {...(props.webSnapshotImportTriggerRef
-            ? { webSnapshotImportTriggerRef: props.webSnapshotImportTriggerRef }
-            : {})}
-          onDeleteAll={(opening) => props.onDeleteMany(props.state.derived.allItems, opening)}
-          onExportBackup={props.onExportBackup}
-          onSearchChange={props.onSearchChange}
-          onSearchCommit={props.onSearchCommit}
-          onImportBackupClick={props.onImportBackupClick}
-          onImportMediaClick={props.onImportMediaClick}
-          {...(props.onImportWebSnapshotClick
-            ? { onImportWebSnapshotClick: props.onImportWebSnapshotClick }
-            : {})}
-          onSortModeChange={props.onSortModeChange}
-          onViewModeChange={props.onViewModeChange}
-          search={props.state.filters.search}
-          sortMode={props.state.filters.sortMode}
-          storageInfo={props.state.storage.storageInfo}
-          viewMode={props.viewMode}
-        />
-        {!Reflect.has(globalThis, 'sniptaleConnectedGallery') && (
-          <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
-        )}
-        <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden [&>:first-child]:mb-3">
-          <GallerySidebarSection {...props} />
-          <GalleryMainSection {...props} />
+      <GalleryFolderContext.Provider value={props.folderView}>
+        <div
+          inert={Boolean(
+            props.state.preview.session.item ||
+            props.state.storage.libraryPage ||
+            props.state.folders?.dialog
+          )}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-clip [&>*:not(:last-child)]:mr-3"
+        >
+          <GalleryHeader
+            {...(props.onTrashModeChange ? { onTrashModeChange: props.onTrashModeChange } : {})}
+            {...(import.meta.env.MODE === 'standalone'
+              ? { titleAction: <EditorSettingsButton /> }
+              : {})}
+            searchNavigation={{
+              inputRef: searchRef,
+              onExit: () => props.gridViewportRef.current?.focus(),
+            }}
+            trashMode={Boolean(props.state.filters.trashMode)}
+            activeStorageBarClass={props.state.derived.activeStorageBarClass}
+            folderFilter={props.state.filters.folderFilter}
+            isBusy={props.state.storage.isBusy}
+            importTriggerRef={props.importTriggerRef}
+            mediaImportTriggerRef={props.mediaImportTriggerRef}
+            {...(props.webSnapshotImportTriggerRef
+              ? { webSnapshotImportTriggerRef: props.webSnapshotImportTriggerRef }
+              : {})}
+            onDeleteAll={(opening) => props.onDeleteMany(props.state.derived.allItems, opening)}
+            onExportBackup={props.onExportBackup}
+            onSearchChange={props.onSearchChange}
+            onSearchCommit={props.onSearchCommit}
+            onImportBackupClick={props.onImportBackupClick}
+            onImportMediaClick={props.onImportMediaClick}
+            {...(props.onImportWebSnapshotClick
+              ? { onImportWebSnapshotClick: props.onImportWebSnapshotClick }
+              : {})}
+            onSortModeChange={props.onSortModeChange}
+            onViewModeChange={props.onViewModeChange}
+            search={props.state.filters.search}
+            sortMode={props.state.filters.sortMode}
+            storageInfo={props.state.storage.storageInfo}
+            viewMode={props.viewMode}
+          />
+          {!Reflect.has(globalThis, 'sniptaleConnectedGallery') && (
+            <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
+          )}
+          <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden [&>:first-child]:mb-3">
+            <GallerySidebarSection {...props} />
+            <GalleryMainSection {...props} />
+          </div>
         </div>
-      </div>
+      </GalleryFolderContext.Provider>
     );
   },
   (before, after) =>

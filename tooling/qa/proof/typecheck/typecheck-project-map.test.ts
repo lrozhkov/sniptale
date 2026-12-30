@@ -206,30 +206,23 @@ it('separates typecheck-control proof triggers from unrelated QA TypeScript test
   expect(requiresFullTypecheckControlProof(['tooling/qa/wrappers/checkpoint.test.ts'])).toBe(false);
 });
 
-it('checks the canonical reference browser entry with the existing design-system owner', () => {
+it('routes the live catalog and its tests to the design system', () => {
   expect(
     PRODUCTION_TYPECHECK_PROJECTS.find((project) => project.id === 'design-system')?.include
-  ).toContain('tooling/design-reference/pickers/entry.tsx');
+  ).toEqual(['apps/extension/src/design-system/**/*']);
   expect(
-    resolveAffectedTypecheckProjects(['tooling/design-reference/pickers/entry.tsx'], {
-      fileExists: () => true,
-    })
+    resolveAffectedTypecheckProjects(['apps/extension/src/design-system/index.tsx'])
   ).toMatchObject({
     mode: 'affected',
     projectIds: expect.arrayContaining(['design-system', 'design-system-tests']),
   });
 });
 
-it('routes reference build configuration to the Node owner before its browser owner prefix', () => {
-  for (const file of [
-    'tooling/design-reference/pickers/vite.config.ts',
-    'tooling/design-reference/pickers/shadow-properties.ts',
-  ]) {
-    expect(resolveAffectedTypecheckProjects([file], { fileExists: () => true })).toMatchObject({
-      mode: 'affected',
-      projectIds: ['design-reference-node'],
-    });
-  }
+it('reports only the two actual configs for full proof of the development surface', () => {
+  expect(resolveAffectedTypecheckProjects(['tooling/dev-surface/vite.config.ts'])).toMatchObject({
+    mode: 'full',
+    projectIds: ['workspace', 'node-config'],
+  });
 });
 
 it('selects full type proof when canonical JSON translation keys change', () => {
@@ -241,5 +234,14 @@ it('selects full type proof when canonical JSON translation keys change', () => 
 it('uses complete runtime declarations for the development surface page loader', () => {
   expect(resolveAffectedTypecheckProjects(['tooling/test/harness/dev-surface.ts'])).toMatchObject({
     mode: 'full',
+  });
+});
+
+it('selects the workspace and node config for the shared axe build adapter', () => {
+  const files = ['tooling/release/package/axe-static.mjs'];
+  expect(requiresFullTypecheckControlProof(files)).toBe(true);
+  expect(resolveAffectedTypecheckProjects(files)).toMatchObject({
+    mode: 'full',
+    projectIds: ['workspace', 'node-config'],
   });
 });

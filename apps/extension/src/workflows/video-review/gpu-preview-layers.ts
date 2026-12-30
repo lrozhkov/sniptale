@@ -1,4 +1,10 @@
 import {
+  figureBounds,
+  paintCombination,
+  paintMatte,
+} from '../../features/video/composition/draw/layer-mask';
+import type { LayerStyle } from '../../features/video/review/annotation-effects/layer-style';
+import {
   drawReviewGraphic,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
@@ -12,6 +18,7 @@ import { projectInteriorGpuLayer } from '../../features/video/composition/canvas
 import type { SceneSpotlightGpuMaterialSource } from '../../features/video/composition/draw/spotlight-material';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { GPU_PREVIEW_LIMITS } from '../../features/video/composition/canvas/gpu-preview-plan';
+import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { projectedOpening } from '../../features/video/composition/draw/spotlight';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import type { RetainedRasterMaterialLease } from '../../features/video/composition/canvas/retained-raster-material';
@@ -83,7 +90,11 @@ import { reviewSplitScreenAt, reviewSplitCameraStyle } from './camera-split-scre
 import type { WatermarkRenderer } from '../../features/video/composition/canvas/watermark';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
 import type { ReviewPresentedGeometry } from './gpu-preview-geometry';
-import { preparedReviewTextBatchBounds, preparedReviewTextLayer } from './prepared-annotation-text';
+import {
+  preparedReviewShapeLayer,
+  preparedReviewTextBatchBounds,
+  preparedReviewTextLayer,
+} from './prepared-annotation-text';
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Size = { width: number; height: number };
@@ -228,6 +239,7 @@ function clipCroppedContent(
 }
 
 function gpuAnnotationStack<T extends { instance: { order: number } }>(
+  attachment: 'viewport' | 'content',
   layers: ReturnType<typeof reviewAnnotationLayers<T>>,
   primitives: ReviewGpuPrimitives,
   time: number,
@@ -237,10 +249,13 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
   logicalTarget: Rect,
   packageLayer: (frame: T) => GpuPreviewLayer,
   segments?: readonly ReviewTimeSegment[],
-  preparedText?: { target: Rect; density: Size },
+  preparedText?: { target: Rect; density: Size; movingGraphics?: boolean | undefined },
   live?: GpuRegionSource
 ) {
   const stack: GpuPreviewLayer[] = [];
+  const denseGesture =
+    preparedText?.movingGraphics && layers.length > EFFECT_RUNTIME_RESOURCE_LIMITS.maxLiveCanvases;
+  let mattes: Map<string, ReturnType<ReviewGpuPrimitives['material']>> | undefined;
   const textRun: ReviewGraphic[] = [];
   const flushText = () => {
     if (!textRun.length) return;
@@ -283,6 +298,104 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
     textRun.length = 0;
   };
   for (const layer of layers) {
+    const owner: { order: number; layerStyle?: LayerStyle } =
+      layer.kind === 'package' ? layer.frame.instance : layer.clip;
+    const style = owner.layerStyle;
+    if (style) flushText();
+    const first = stack.length;
+    const finish = () => {
+      if (!style || stack.length === first) return;
+      const mask = style.mask;
+      if (mask && attachment === 'viewport') {
+        const children = stack.splice(first);
+        const role =
+          'preview-gpu-matte:' +
+          JSON.stringify([
+            mask.sourceId,
+            mask.feather,
+            plane.width,
+            plane.height,
+            backing.width,
+            backing.height,
+          ]);
+        mattes ??= new Map();
+        let material = mattes.get(role);
+        if (!material) {
+          material = primitives.material(
+            role,
+            JSON.stringify([plane, layer.matte, mask.feather]),
+            backing,
+            (ctx) => paintMatte(ctx, layer.matte, plane, backing, '#fff', mask.feather)
+          );
+          mattes.set(role, material);
+        }
+        children.push({
+          ...texture(material.source, logicalTarget),
+          blend: mask.inverted ? 'erase' : 'mask',
+          ...(material.revision ? { cache: { key: role, revision: material.revision } } : {}),
+        });
+        stack.push({
+          source: { kind: 'group', logical: plane, output: backing, layers: children },
+          rect: logicalTarget,
+          inverse: identity,
+        });
+      }
+      if (style.blend) {
+        for (let i = first; i < stack.length; i++) stack[i]!.blend = style.blend;
+      }
+    };
+    if (
+      style &&
+      layer.kind !== 'package' &&
+      'kind' in layer.clip &&
+      layer.clip.frame.sourceX === undefined
+    ) {
+      const shape = layer.clip;
+      const role = 'preview-gpu-figure:' + shape.id;
+      const bounds = figureBounds(shape, layer.matte, backing);
+      const sx = logicalTarget.width / backing.width,
+        sy = logicalTarget.height / backing.height;
+      const rect = {
+        x: logicalTarget.x + bounds.x * sx,
+        y: logicalTarget.y + bounds.y * sy,
+        width: bounds.width * sx,
+        height: bounds.height * sy,
+      };
+      const material = primitives.material(
+        role,
+        JSON.stringify([plane, backing, shape, layer.matte]),
+        bounds,
+        (ctx) => {
+          ctx.save();
+          try {
+            ctx.translate(-bounds.x, -bounds.y);
+
+            if (style.combine) paintCombination(ctx, shape, layer.matte, plane, backing);
+            else if (!style.mask || style.mask.inverted || layer.matte) {
+              drawReviewGraphic(ctx, shape, time, plane, textTarget, segments);
+              if (!style.mask) return;
+              ctx.save();
+              try {
+                ctx.globalCompositeOperation = style.mask.inverted
+                  ? 'destination-out'
+                  : 'destination-in';
+                paintMatte(ctx, layer.matte, plane, backing, '#fff', style.mask.feather);
+              } finally {
+                ctx.restore();
+              }
+            }
+          } finally {
+            ctx.restore();
+          }
+        }
+      );
+      stack.push({
+        ...texture(material.source, rect),
+        ...(style.blend ? { blend: style.blend } : {}),
+        ...(material.revision ? { cache: { key: role, revision: material.revision } } : {}),
+      });
+      continue;
+    }
     if (layer.kind !== 'package') {
       if ('kind' in layer.clip && layer.clip.frame.sourceX !== undefined) {
         if (!live) continue;
@@ -312,10 +425,19 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
             }
           )
         );
+        finish();
         continue;
       }
+      // Dense stacks stay in their ordered batch instead of displacing every material each tick.
+      const figure =
+        preparedText?.movingGraphics &&
+        !denseGesture &&
+        'kind' in layer.clip &&
+        !style &&
+        preparedReviewShapeLayer(layer.clip, plane, backing, time, primitives);
       const text =
         preparedText &&
+        !denseGesture &&
         layers.length <= GPU_PREVIEW_LIMITS.layersPerPass - 16 &&
         !('kind' in layer.clip) &&
         !layer.clip.parent &&
@@ -328,14 +450,19 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
           time,
           segments,
         });
-      if (text) {
+      const material = figure || text;
+      if (material) {
         flushText();
-        stack.push(text);
-      } else textRun.push(layer.clip);
+        stack.push(material);
+      } else {
+        textRun.push(layer.clip);
+        if (style) flushText();
+      }
     } else {
       flushText();
       stack.push(packageLayer(layer.frame));
     }
+    finish();
   }
   flushText();
   return stack;
@@ -353,11 +480,13 @@ export function reviewGpuViewportAnnotationLayers(args: {
   time: number;
   segments?: readonly ReviewTimeSegment[] | undefined;
   preparedDensity?: Size | undefined;
+  movingGraphics?: boolean | undefined;
   live?: GpuRegionSource | undefined;
 }) {
   const { packages = [], clips, primitives, dimensions, time, segments, preparedDensity } = args;
   const full = { x: 0, y: 0, ...dimensions.canonical };
-  return gpuAnnotationStack(
+  return gpuAnnotationStack<(typeof packages)[number]>(
+    'viewport',
     reviewAnnotationLayers(packages, clips, time, 'viewport', segments),
     primitives,
     time,
@@ -367,7 +496,9 @@ export function reviewGpuViewportAnnotationLayers(args: {
     full,
     (frame) => reviewGpuAnnotationLayer(frame, full, frame.source),
     segments,
-    preparedDensity ? { target: full, density: preparedDensity } : undefined,
+    preparedDensity
+      ? { target: full, density: preparedDensity, movingGraphics: args.movingGraphics }
+      : undefined,
     args.live
   );
 }
@@ -382,6 +513,7 @@ export async function reviewGpuContentLayers(args: {
   annotationTextTime?: number;
   includeAnnotationText?: boolean;
   preparedWindow?: boolean;
+  movingGraphics?: boolean;
   prepareViewportText?: boolean;
   sourceTime: number;
   fps: number;
@@ -606,7 +738,8 @@ export async function reviewGpuContentLayers(args: {
       annotationSegments
     );
     if (contentAnnotations.length) {
-      const stack = gpuAnnotationStack(
+      const stack = gpuAnnotationStack<(typeof content)[number]>(
+        'content',
         contentAnnotations,
         primitives,
         annotationTextTime,
@@ -659,12 +792,27 @@ export async function reviewGpuContentLayers(args: {
             : {}),
         };
         // Scene coverage applies before projection, as in the Canvas content overlay.
-        const layers = stack.map((layer) => ({ ...layer, operationClip }));
-        contentLayers.push({
-          source: group(layers, { canonical: dimensions.canonical, backing: dimensions.canonical }),
-          rect: full,
-          inverse: geometry.inverse,
-        });
+        // A blend needs the video as its destination, outside the transparent clip group.
+        let batch: GpuPreviewLayer[] = [];
+        const flush = (blend?: GpuPreviewLayer['blend']) => {
+          if (!batch.length) return;
+          contentLayers.push({
+            source: group(batch, {
+              canonical: dimensions.canonical,
+              backing: dimensions.canonical,
+            }),
+            rect: full,
+            inverse: geometry.inverse,
+            ...(blend ? { blend } : {}),
+          });
+          batch = [];
+        };
+        for (const { blend, ...layer } of stack) {
+          if (blend) flush();
+          batch.push({ ...layer, operationClip });
+          if (blend) flush(blend);
+        }
+        flush();
       }
     }
     const localComments =
@@ -759,6 +907,7 @@ export async function reviewGpuContentLayers(args: {
         segments: annotationSegments,
         preparedDensity:
           args.preparedWindow || args.prepareViewportText ? density.viewport : undefined,
+        movingGraphics: args.movingGraphics,
       })
     );
     const sourceClip = args.sourceClip;
@@ -1015,22 +1164,15 @@ export function reviewGpuFinishLayers(args: {
   const screen = reviewSplitScreenAt(scene.webcam, args.sourceTime, !!args.camera, args.resultTime);
   const split = hasCameraSplitScreenTransform(screen);
   const finalText = args.finalAnnotationText;
-  const finalTextLayer: GpuPreviewLayer | null = finalText?.length
-    ? texture(
-        primitives.raster('preview-gpu-annotation-text', dimensions.backing, (context) => {
-          for (const clip of finalText)
-            drawReviewGraphic(
-              context,
-              clip,
-              args.resultTime,
-              output,
-              dimensions.backing,
-              scene.annotationEffects?.segments
-            );
-        }),
-        full
-      )
-    : null;
+  const finalTextLayers = finalText?.length
+    ? reviewGpuViewportAnnotationLayers({
+        clips: finalText,
+        primitives,
+        dimensions,
+        time: args.resultTime,
+        segments: scene.annotationEffects?.segments,
+      })
+    : [];
   const layers: GpuPreviewLayer[] = [];
   if (split) {
     const splitInverse = cameraSplitScreenInverse(screen, output);
@@ -1069,7 +1211,7 @@ export function reviewGpuFinishLayers(args: {
     const preSplitExtras: GpuPreviewLayer[] = [];
     if (!args.styleFade && args.styleViewportLayers?.length)
       preSplitExtras.push(...args.styleViewportLayers);
-    if (finalTextLayer) preSplitExtras.push(finalTextLayer);
+    preSplitExtras.push(...finalTextLayers);
     const splitMain = preSplitExtras.length
       ? group([{ source: args.main, rect: full, inverse: identity }, ...preSplitExtras], dimensions)
       : args.main;
@@ -1109,7 +1251,7 @@ export function reviewGpuFinishLayers(args: {
     layers.push({ source: args.main, rect: full, inverse: identity });
     if (args.styleFade) layers.push(args.styleFade);
     if (args.styleViewportLayers?.length) layers.push(...args.styleViewportLayers);
-    if (finalTextLayer) layers.push(finalTextLayer);
+    layers.push(...finalTextLayers);
   }
   layers.push(
     ...webcamLayers(

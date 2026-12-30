@@ -1,3 +1,7 @@
+import {
+  DEFAULT_COLOR_CANVAS_HANDLE,
+  DEFAULT_COLOR_CANVAS_SELECTION,
+} from '@sniptale/ui/default-colors/constants';
 import React, { useEffect, useState, type CSSProperties } from 'react';
 import type { ResizeDirection } from '../../contracts';
 import type { FrameAnnotationRect } from '../model';
@@ -25,7 +29,7 @@ export function FrameAnnotationResizeHandleLayer(props: {
   position?: 'absolute' | 'fixed';
   onResizeStart: (event: React.PointerEvent, direction: ResizeDirection) => void;
 }) {
-  const resolvedBorderColor = 'var(--sniptale-color-canvas-selection, #2563eb)';
+  const resolvedBorderColor = `var(--sniptale-color-canvas-selection, ${DEFAULT_COLOR_CANVAS_SELECTION})`;
   const [pressed, setPressed] = useState<ResizeDirection | null>(null);
   useEffect(() => {
     if (!pressed) return;
@@ -45,7 +49,7 @@ export function FrameAnnotationResizeHandleLayer(props: {
     width: props.handleSize,
     height: props.handleSize,
     boxSizing: 'border-box',
-    backgroundColor: '#ffffff',
+    backgroundColor: DEFAULT_COLOR_CANVAS_HANDLE,
     border: `1.25px solid ${resolvedBorderColor}`,
     borderRadius: '2px',
     zIndex: FRAME_ANNOTATION_Z_INDEX.resizeHandles,
@@ -88,7 +92,8 @@ export function FrameAnnotationResizeHandleLayer(props: {
           }}
           style={{
             ...baseStyle,
-            backgroundColor: pressed === direction ? resolvedBorderColor : '#ffffff',
+            backgroundColor:
+              pressed === direction ? resolvedBorderColor : DEFAULT_COLOR_CANVAS_HANDLE,
             ...getFrameAnnotationResizeHandleStyle(
               direction,
               props.frameRect,

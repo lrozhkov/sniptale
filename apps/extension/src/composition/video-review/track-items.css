@@ -78,39 +78,68 @@
   box-sizing: border-box;
 }
 
-.review-graphic-layer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 4px;
-  border-radius: var(--sniptale-radius-sm);
-  color: var(--sniptale-color-text-secondary);
+.review-graphic-layer-stack {
+  min-width: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-disclosure-fill);
 }
 
-.review-graphic-layer > button:first-of-type {
+.review-graphic-layer .review-graphic-layer-open {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  text-align: start;
   color: var(--sniptale-color-text-primary);
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
-.review-graphic-layer [draggable='true'] {
+.review-graphic-layer [data-layer-grip] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 32px;
+  margin-inline-start: -4px;
+  color: var(--sniptale-color-text-secondary);
+  touch-action: none;
   cursor: grab;
 }
 
-.review-graphic-layer [draggable='true']:active {
+.review-graphic-layer [data-layer-grip]:disabled,
+.review-graphic-layer .review-graphic-layer-open:disabled {
+  cursor: default;
+}
+
+.review-graphic-layer-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .review-graphic-layer:not(:hover, :focus-within, [data-selected]) .review-graphic-layer-actions {
+    opacity: 0;
+  }
+}
+
+.review-graphic-layer-stack[data-dragging] {
   cursor: grabbing;
+  user-select: none;
 }
 
-.review-graphic-layer:is(:hover, :focus-within) {
-  background: var(--sniptale-color-surface-hover);
+.review-graphic-layer-stack[data-dragging] .review-graphic-layer {
+  pointer-events: none;
 }
 
-.review-graphic-layer[data-selected] {
-  background: var(--sniptale-color-surface-active);
+.review-graphic-layer-stack[data-dragging] .review-graphic-layer-actions {
+  opacity: 0;
 }
 
-.review-graphic-layer[data-insert='before'] {
-  box-shadow: inset 0 2px var(--sniptale-color-accent);
-}
-
-.review-graphic-layer[data-insert='after'] {
-  box-shadow: inset 0 -2px var(--sniptale-color-accent);
+.review-graphic-layer-stack .review-graphic-layer[data-moving] {
+  position: relative;
+  z-index: 1;
+  background: var(--sniptale-color-accent-soft);
 }

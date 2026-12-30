@@ -1,3 +1,4 @@
+import { reviewSegmentSourceTime } from './time-segment';
 import {
   reviewTrackEnabled,
   reviewTrackOutputVisible,
@@ -9,6 +10,7 @@ import {
   usesFocusSpeed,
 } from '../project/motion/focus-keyframes';
 import { planReviewCutTransitions, reviewStandaloneTransitionPlacements } from './cuts';
+import { usesGraphicPose } from '../project/motion/rectangle';
 import {
   CAMERA_SPLIT_FRAMING_PROJECT_VERSION,
   usesCameraSplitFraming,
@@ -29,6 +31,7 @@ import {
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
   SHAPE_PARENT_PROJECT_VERSION,
+  GRAPHIC_POSE_PROJECT_VERSION,
   FOCUS_SPEED_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
@@ -315,7 +318,10 @@ export function planReviewProjectConversion(args: {
         segments.find((part) => part.resultStart <= plan.seam && plan.seam < part.resultEnd) ??
         segments.findLast((part) => part.kind !== 'cut')!;
       const freezeId = hidden ? segment.freezeId : undefined;
-      const sourceTime = segment.sourceStart + (plan.seam - segment.resultStart) * segment.rate;
+      const sourceTime =
+        segment.kind === 'freeze'
+          ? segment.sourceStart
+          : reviewSegmentSourceTime(segment, plan.seam);
       const owner = hidden
         ? timeline.videoClips.find((clip) =>
             freezeId
@@ -629,7 +635,7 @@ export function planReviewProjectConversion(args: {
     compositionVersionWithPlaybackClock < 43
       ? 43
       : compositionVersionWithPlaybackClock;
-  const requiredVersion = authored.zoom.regions.some(usesFocusSpeed)
+  const previousVersion = authored.zoom.regions.some(usesFocusSpeed)
     ? FOCUS_SPEED_PROJECT_VERSION
     : annotations.clips.some((c) => c.type === 'TEXT' && (c.title?.parent || c.title?.clipToBox))
       ? SHAPE_PARENT_PROJECT_VERSION
@@ -663,6 +669,9 @@ export function planReviewProjectConversion(args: {
                           )
                         ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
                         : minimumVersion;
+  const requiredVersion = annotations.clips.some(usesGraphicPose)
+    ? GRAPHIC_POSE_PROJECT_VERSION
+    : previousVersion;
   let project: VideoProject = {
     ...structuredClone(args.seed),
     version: args.seed.version > requiredVersion ? args.seed.version : requiredVersion,

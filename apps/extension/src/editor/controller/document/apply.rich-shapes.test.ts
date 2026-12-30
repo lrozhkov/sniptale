@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { createDefaultRichShapeObject } from '../../../features/editor/document/rich-shape';
 
 const mocks = vi.hoisted(() => ({
   applyViewportZoomMock: vi.fn(),
@@ -9,7 +10,7 @@ const mocks = vi.hoisted(() => ({
     normalizedDocument: {
       canvasJson: '{"objects":[]}',
       frame: { backgroundMode: 'color' },
-      richShapes: [{ id: 'rich-1', objectType: 'rich-shape' }],
+      richShapes: [createDefaultRichShapeObject({ id: 'rich-1' })],
     },
     source: { displayHeight: 60, displayWidth: 100 },
   })),

@@ -25,6 +25,7 @@ import {
   findVisibleDisclosureControl,
   InspectorDisclosureView,
 } from '../compact-inspector-controls/disclosure';
+import { InspectorColumn } from '../compact-inspector-controls/layout';
 import { PreviewNumericRow } from '../compact-inspector-controls/numeric-preview';
 import {
   formatCompactEditNumber,
@@ -241,6 +242,8 @@ function CameraDetails(props: {
   hasChanged?: boolean | undefined;
   className?: string | undefined;
   groupId?: string | undefined;
+  keepMounted?: boolean;
+  actions?: ReactNode;
 }) {
   const [localOpen, setLocalOpen] = useState(false);
   const open = props.open ?? localOpen;
@@ -251,6 +254,7 @@ function CameraDetails(props: {
       {...(props.summary ? { summary: props.summary } : {})}
       {...(props.hasChanged ? { icon: Diamond } : {})}
       dataUi="focus.camera.details"
+      actions={props.actions}
       open={open}
       onOpenChange={setOpen}
       variant="structural"
@@ -258,7 +262,7 @@ function CameraDetails(props: {
       atomicToggle
       bodyClassName="sniptale-parameter-stack"
     >
-      {open ? props.children : null}
+      {open || props.keepMounted ? props.children : null}
     </InspectorDisclosureView>
   );
   if (!props.hasChanged && !props.className && !props.groupId) return view;
@@ -307,7 +311,15 @@ function isPositionSectionField(field: CameraPoseFieldId): boolean {
   );
 }
 
+type CameraSectionState = readonly [open: boolean, setOpen: (open: boolean) => void];
+
+function useCameraSection(controlled: CameraSectionState | undefined) {
+  const local = useState(true);
+  return controlled ?? local;
+}
+
 export function CameraFields(props: {
+  groups?: Record<'pose' | 'lens' | 'focus' | 'target' | 'eye' | 'motion', CameraSectionState>;
   value: CameraPerspective | undefined;
   preview: CameraPerspective | undefined;
   keyed: boolean;
@@ -318,7 +330,7 @@ export function CameraFields(props: {
   toolHeader?: ReactNode;
   previewSurface?: ReactNode;
   previewPlacement?: 'top' | 'middle' | undefined;
-  previewGroup?: 'pose' | 'lens' | 'focus' | undefined;
+  focusActions?: ReactNode;
   poseDiff?: CameraPoseDiff | undefined;
   showRowMarks?: boolean | undefined;
   showPoseSummary?: boolean | undefined;
@@ -343,12 +355,12 @@ export function CameraFields(props: {
   const [invalid, setInvalid] = useState(false);
   const [positionOpen, setPositionOpen] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
-  const [poseOpen, setPoseOpen] = useState(true);
-  const [lensOpen, setLensOpen] = useState(true);
-  const [focusGroupOpen, setFocusGroupOpen] = useState(true);
-  const [targetOpen, setTargetOpen] = useState(true);
-  const [eyePositionOpen, setEyePositionOpen] = useState(true);
-  const [motionOpen, setMotionOpen] = useState(true);
+  const [poseOpen, setPoseOpen] = useCameraSection(props.groups?.pose);
+  const [lensOpen, setLensOpen] = useCameraSection(props.groups?.lens);
+  const [focusGroupOpen, setFocusGroupOpen] = useCameraSection(props.groups?.focus);
+  const [targetOpen, setTargetOpen] = useCameraSection(props.groups?.target);
+  const [eyePositionOpen, setEyePositionOpen] = useCameraSection(props.groups?.eye);
+  const [motionOpen, setMotionOpen] = useCameraSection(props.groups?.motion);
   const [pendingFocus, setPendingFocus] = useState<{
     field: CameraPoseFieldId;
     seq: number;
@@ -414,7 +426,17 @@ export function CameraFields(props: {
         requestSeq: req.seq,
       }));
     }
-  }, [props.revealRequest, isGallery, section, onRevealHandled]);
+  }, [
+    props.revealRequest,
+    isGallery,
+    section,
+    onRevealHandled,
+    setPoseOpen,
+    setTargetOpen,
+    setFocusGroupOpen,
+    setLensOpen,
+    setEyePositionOpen,
+  ]);
 
   useEffect(() => {
     if (!pendingFocus || !containerRef.current) return;
@@ -615,36 +637,37 @@ export function CameraFields(props: {
   if (isGallery) {
     const showCamera = section === 'all' || section === 'camera';
     const showPosition = section === 'all' || section === 'position';
-    const previewInFocus =
-      (props.previewGroup === 'focus' || props.previewGroup === 'lens') && focusGroupOpen;
     return (
       <div ref={containerRef} className="sniptale-inspector-columns" data-ui="focus.camera">
         {props.header}
         {poseSummary}
         {showCamera ? (
           <>
-            <CameraDetails
-              label={translate('gallery.videoReview.cameraPoseGroup')}
-              open={poseOpen}
-              onOpenChange={setPoseOpen}
-              summary={props.orientationSummary}
-              className="review-camera-group"
-              groupId="pose"
-            >
-              {!previewInFocus ? props.previewSurface : null}
-              {props.orientationControls}
-            </CameraDetails>
-            <CameraDetails
-              label={translate('gallery.videoReview.cameraLensGroup')}
-              open={lensOpen}
-              onOpenChange={setLensOpen}
-              summary={focalLabel}
-              className="review-camera-group"
-              groupId="lens"
-            >
-              {props.opticsControls}
-              {lens('fov')}
-            </CameraDetails>
+            <InspectorColumn>
+              <CameraDetails
+                label={translate('gallery.videoReview.cameraPoseGroup')}
+                open={poseOpen}
+                onOpenChange={setPoseOpen}
+                summary={props.orientationSummary}
+                className="review-camera-group"
+                groupId="pose"
+                keepMounted={focusGroupOpen && !!props.previewSurface}
+              >
+                {props.previewSurface}
+                {poseOpen ? props.orientationControls : null}
+              </CameraDetails>
+              <CameraDetails
+                label={translate('gallery.videoReview.cameraLensGroup')}
+                open={lensOpen}
+                onOpenChange={setLensOpen}
+                summary={focalLabel}
+                className="review-camera-group"
+                groupId="lens"
+              >
+                {props.opticsControls}
+                {lens('fov')}
+              </CameraDetails>
+            </InspectorColumn>
             <CameraDetails
               label={translate('gallery.videoReview.cameraFocus')}
               open={focusGroupOpen}
@@ -652,8 +675,8 @@ export function CameraFields(props: {
               summary={props.lensSummary}
               className="review-camera-group"
               groupId="focus"
+              actions={props.focusActions}
             >
-              {previewInFocus ? props.previewSurface : null}
               {props.depthControls}
               {!props.manualFocus ? (
                 <>

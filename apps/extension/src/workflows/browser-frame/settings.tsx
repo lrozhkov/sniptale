@@ -210,7 +210,7 @@ function HeaderSegments<T extends string>({
   if (inspector)
     return (
       <SegmentedRow
-        label={hideLabel ? undefined : label}
+        label={label}
         columns={options.length === 2 ? 2 : 3}
         ariaLabel={label}
         value={value}

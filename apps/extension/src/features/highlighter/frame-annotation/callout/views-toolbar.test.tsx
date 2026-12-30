@@ -38,7 +38,12 @@ it('renders the themed floating toolbar at scale and dispatches formatting comma
   expect(wrapper.style.top).toBe('-12px');
   expect(wrapper.style.left).toBe('76px');
   expect(wrapper.style.zIndex).toBe('9');
+  expect(
+    [...portal.querySelectorAll('button')].map((button) => button.getAttribute('aria-keyshortcuts'))
+  ).toEqual(['Control+B', 'Control+I', 'Control+U']);
   for (const button of portal.querySelectorAll<HTMLButtonElement>('button')) {
+    expect(button.getAttribute('aria-label')).toBe(button.title);
+    expect(button.title).not.toContain('Ctrl+');
     await act(async () => button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
   }
   expect(applyFormatting.mock.calls.map(([command]) => command)).toEqual([

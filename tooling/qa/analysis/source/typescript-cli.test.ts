@@ -4,11 +4,32 @@ import { expect, it, vi } from 'vitest';
 
 import {
   TYPECHECK_CHECKERS,
+  resolveFullTypecheckResources,
   resolveCanonicalTypeScriptEntry,
   resolveDiagnosticTypeScript6Entry,
   resolveTypeScriptCliEntry,
   runCanonicalTypeScriptCli,
 } from './typescript-cli.mjs';
+
+it('caps full checker parallelism only within the constrained memory profile', () => {
+  for (const [cpuTokens, memoryMiB, reserved, checkerCount] of [
+    [1, 6144, 1, 1],
+    [2, 7168, 2, 1],
+    [3, 7167, 3, 1],
+    [4, 7168, 4, 1],
+    [8, 7168, 4, 1],
+    [1, 7169, 1, 1],
+    [3, 7169, 3, 3],
+    [8, 7169, 4, 4],
+    [8, 12288, 4, 4],
+  ]) {
+    expect(resolveFullTypecheckResources({ cpuTokens, memoryMiB })).toEqual({
+      checkerCount,
+      cpuTokens: reserved,
+      exclusive: memoryMiB <= 7168,
+    });
+  }
+});
 
 it('resolves the canonical TS7 package entry without a bare-bin authority', () => {
   const existsSync = vi.fn(() => true);

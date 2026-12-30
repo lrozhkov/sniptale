@@ -1,6 +1,12 @@
-import { withSyncConnectionAdmissionLock } from '../../composition/persistence/remote-connection/coordination';
+import {
+  withSyncConnectionAdmissionLock,
+  withSyncQueueDispatchLock,
+} from '../../composition/persistence/remote-connection/coordination';
 import {
   parseSyncConnectionIdentity,
+  sameConnectionAddress,
+  sameConnectionBinding,
+  type SyncConnectionMetadata,
   sameSyncConnectionIdentity,
   type SyncConnectionIdentity,
 } from '../../composition/persistence/remote-connection/model';
@@ -30,28 +36,45 @@ export function createSyncConnectionRequests(options: {
   if (!parsedIdentity) throw new SyncRemoteError('invalid-configuration');
   const identity: SyncConnectionIdentity = parsedIdentity;
   const hasOriginPermission = options.hasOriginPermission;
-  async function admit(check: () => void) {
-    const before = await current();
+  async function admit(check: () => void, expected?: SyncConnectionMetadata) {
+    const before = await current(expected);
     check();
     if (!(await hasOriginPermission(new URL(before.binding.rootUrl).origin)))
       throw new SyncRemoteError('access-denied');
-    await current();
+    await current(expected);
     if (options.checkProtection && !(await options.checkProtection()))
       throw new SyncRemoteError('secrets-locked');
     check();
   }
 
-  async function current() {
+  async function current(expected?: SyncConnectionMetadata) {
     const value = await loadSyncConnection();
-    if (!value || value.phase !== 'active' || !sameSyncConnectionIdentity(value.identity, identity))
+    if (
+      !value ||
+      value.phase !== 'active' ||
+      !sameSyncConnectionIdentity(value.identity, identity) ||
+      (!expected && value.binding.provider !== 'webdav') ||
+      (expected &&
+        (!sameConnectionBinding(value.binding, expected.binding) ||
+          value.credentialId !== expected.credentialId ||
+          !sameSyncConnectionIdentity(expected.identity, identity) ||
+          value.workspace?.fingerprint !== expected.workspace?.fingerprint))
+    )
       throw new SyncRemoteError('authentication');
     return value;
   }
 
   const tracker = createIssuedRequests();
   return {
-    request: (signal: AbortSignal, issue: (signal: AbortSignal) => Promise<Response>) =>
-      tracker.request(signal, issue, admit),
+    request: (
+      signal: AbortSignal,
+      issue: (signal: AbortSignal) => Promise<Response>,
+      connection?: SyncConnectionMetadata,
+      beforeIssue?: () => Promise<void>
+    ) => {
+      const expected = connection && structuredClone(connection);
+      return tracker.request(signal, issue, (check) => admit(check, expected), beforeIssue);
+    },
     close: tracker.close,
   };
 }
@@ -89,8 +112,7 @@ export function createSyncWorkspaceRequests(options: {
         !expected ||
         !value ||
         value.parentUrl !== allocation.parentUrl ||
-        value.rootUrl !== allocation.rootUrl ||
-        value.accountId !== allocation.accountId ||
+        !sameConnectionAddress(value, allocation) ||
         value.spaceId !== allocation.spaceId ||
         value.bootstrapId !== allocation.bootstrapId ||
         value.createdAt !== allocation.createdAt ||
@@ -145,9 +167,7 @@ export function createSyncWorkspaceJoinRequests(options: {
         value.version !== intent.version ||
         value.kind !== intent.kind ||
         value.key !== intent.key ||
-        value.provider !== intent.provider ||
-        value.rootUrl !== intent.rootUrl ||
-        value.accountId !== intent.accountId ||
+        !sameConnectionAddress(value, intent) ||
         value.createdAt !== intent.createdAt ||
         !sameSyncConnectionIdentity(expected, intent.identity) ||
         !sameSyncConnectionIdentity(value.identity, expected) ||
@@ -189,7 +209,8 @@ function createIssuedRequests() {
   async function request(
     signal: AbortSignal,
     issue: (signal: AbortSignal) => Promise<Response>,
-    admit: (check: () => void) => Promise<void>
+    admit: (check: () => void) => Promise<void>,
+    beforeIssue?: () => Promise<void>
   ): Promise<Response> {
     if (closed) throw new SyncRemoteError('cancelled');
     signal.throwIfAborted();
@@ -231,8 +252,14 @@ function createIssuedRequests() {
         check();
         await admit(check);
         check();
-        // Keep the promise nested. The admission lock ends after invocation, before headers or body.
-        return { response: issue(controller.signal) };
+        // Never hold either lock while waiting for headers or the response body.
+        if (!beforeIssue) return { response: issue(controller.signal) };
+        return withSyncQueueDispatchLock(async () => {
+          check();
+          await beforeIssue();
+          check();
+          return { response: issue(controller.signal) };
+        });
       });
       const response = await admitted.response;
       if (!response.body) {

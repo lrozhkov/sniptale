@@ -22,7 +22,8 @@ async function openFixture(
   page: Page,
   origin: string,
   size: { width: number; height: number },
-  grouped: boolean
+  grouped: boolean,
+  compare = false
 ) {
   await page.setViewportSize(size);
   const dataUrl = await page.evaluate(() => {
@@ -94,6 +95,18 @@ async function openFixture(
         objects: [image],
       }
     : image;
+  const layers = compare
+    ? [
+        {
+          ...image,
+          left: 300,
+          top: 200,
+          sniptaleId: 'reference',
+          sniptaleLabel: 'Reference image',
+        },
+        target,
+      ]
+    : [target];
   const document: EditorDocument = {
     version: 3,
     sourceImageData: dataUrl,
@@ -116,7 +129,7 @@ async function openFixture(
       backgroundColor: 'transparent',
       backgroundImageData: null,
     },
-    canvasJson: JSON.stringify({ objects: [hiddenSource, target] }),
+    canvasJson: JSON.stringify({ objects: [hiddenSource, ...layers] }),
   };
   await applyHarnessBootstrap(page, {
     storage: { 'sniptale-locale-preference': 'en' },
@@ -247,6 +260,59 @@ async function pngPixel(page: Page, dataUrl: string, x: number, y: number) {
     { dataUrl, point }
   );
 }
+
+test('compares a grouped image with its backdrop across preview, cancel, undo and reopen', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openFixture(page, hostOrigin, PRIMARY_BROWSER_VIEWPORTS[1].size, true, true);
+  const sample = () => nativePixel(page, 80, 85);
+  const blue = [37, 99, 235, 255];
+  const black = [0, 0, 0, 255];
+  await expect.poll(sample).toEqual(blue);
+  const historyIndex = () =>
+    page.evaluate(() => window.__sniptaleEditorHarness!.getInteractionState().historyIndex);
+  const before = await historyIndex();
+  const normal = await canonical(page);
+  await rasterControl(page, 'adjustments').click();
+  await page.getByLabel('Blend mode', { exact: true }).click();
+  await page.getByRole('option', { name: 'Difference', exact: true }).click();
+  await expect.poll(historyIndex).toBe(before + 1);
+  await expect.poll(sample).toEqual(black);
+  const accepted = await canonical(page);
+  const saved = await rasterDocument(page);
+  expect(await pngPixel(page, accepted, 80, 85)).toEqual(black);
+  await rasterControl(page, 'erase').click();
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ busy: false });
+  const a = await sourceClientPoint(page, 60, 85);
+  const b = await sourceClientPoint(page, 120, 85);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await expect.poll(sample).toEqual(blue);
+  expect(await nativePixel(page, 124, 120)).toEqual(black);
+  expect(await historyIndex()).toBe(before + 1);
+  expect((await rasterDocument(page)).canvasJson).toBe(saved.canvasJson);
+  expect(await canonical(page)).toBe(accepted);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect.poll(sample).toEqual(black);
+  await expect.poll(historyIndex).toBe(before + 1);
+  expect(await canonical(page)).toBe(accepted);
+  expect((await rasterDocument(page)).canvasJson).toBe(saved.canvasJson);
+  await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
+  await expect.poll(historyIndex).toBe(before);
+  await expect.poll(() => canonical(page)).toBe(normal);
+  await page.locator('[data-ui="editor.floating.tool-rail.history.redo"]').click();
+  await expect.poll(historyIndex).toBe(before + 1);
+  await expect.poll(() => canonical(page)).toBe(accepted);
+  await page.evaluate(async (document) => {
+    const harness = window.__sniptaleEditorHarness!;
+    await harness.loadDocument(document);
+    harness.clearSelection();
+  }, saved);
+  await expect.poll(() => canonical(page)).toBe(accepted);
+});
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   for (const grouped of [false, true]) {

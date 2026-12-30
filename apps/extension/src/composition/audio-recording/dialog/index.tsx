@@ -125,7 +125,7 @@ function MaterialRecordingDialog({
             </p>
           )}
           {saveError && (
-            <p role="alert" className="text-sm text-[var(--sniptale-color-danger-text)]">
+            <p role="alert" className="text-sm text-[var(--sniptale-color-text-danger)]">
               {saveError}
             </p>
           )}

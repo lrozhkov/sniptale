@@ -5,8 +5,25 @@ import {
   collectProductTestInventory,
   PRODUCT_TEST_GLOBS,
 } from '../../../test/harness/product-test-inventory.mjs';
+import { collectHarnessTestInventory } from '../../../test/harness/harness-test-inventory.mjs';
 import { collectProductionCoverageFiles } from '../coverage/coverage-audit-report.mjs';
 import { globSync } from 'tinyglobby';
+
+it('loads virtual translations without starting the browser catalog server', async () => {
+  const { default: config } = await importFresh<typeof import('../../../../vitest.config.ts')>(
+    '../../../../vitest.config.ts',
+    import.meta.url
+  );
+  const plugin = config.plugins?.find(
+    (item) =>
+      item && typeof item === 'object' && 'name' in item && item.name === 'sniptale:i18n-catalogs'
+  );
+  expect(plugin).toBeDefined();
+  expect(plugin).not.toHaveProperty('configureServer');
+
+  const { catalogs } = await import('sniptale:i18n/popup-shell');
+  expect(catalogs.en.popup.tabs.screenshots).toBeTruthy();
+});
 
 it('uses the wrapper coverage profile when the wrapper env is set', async () => {
   process.env.SNIPTALE_VITEST_SUITE = 'product';
@@ -188,6 +205,22 @@ it('uses harness includes when the harness suite is requested', async () => {
 
   expect(module.default.test?.include).toEqual(['tooling/**/*.{test,spec}.{ts,tsx}']);
   expect(module.default.test?.exclude).toContain('tooling/test/e2e/**/*.spec.ts');
+  expect(module.default.test?.exclude).toContain('**/node_modules/**');
+  const expectedFiles = globSync(module.default.test?.include ?? [], {
+    dot: true,
+    expandDirectories: false,
+    ignore: module.default.test?.exclude,
+  }).sort();
+  const inventory = collectHarnessTestInventory();
+  expect(inventory.files).toEqual(expectedFiles);
+  expect(
+    [
+      ...inventory.forkFiles,
+      ...inventory.jsdomVmThreadsFiles,
+      ...inventory.nodeVmThreadsFilesA,
+      ...inventory.nodeVmThreadsFilesB,
+    ].sort()
+  ).toEqual(expectedFiles);
   expect(module.default.test?.coverage).toMatchObject({
     provider: 'v8',
     reportsDirectory: './.tmp/coverage/tooling',

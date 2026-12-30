@@ -11,6 +11,8 @@ export interface SelectionModeDom {
   dragFrame: HTMLElement | null;
   dragOverlay: HTMLCanvasElement | null;
   dragMaskBackground: string | null;
+  paintedDragRect?: SelectionRect;
+  disposeTheme?: () => void;
   dragFrameRafId: number | null;
   pendingDragRect: SelectionRect | null;
   finalFrameRafId: number | null;

@@ -1,3 +1,4 @@
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
 import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { useVideoItems, videoItemOwner } from './sequence-rows';
@@ -29,19 +30,19 @@ import {
   type RefObject,
 } from 'react';
 import {
+  RefreshCw,
   ChevronRight,
   Clock3,
   MousePointer2,
   Palette,
   Trash2,
   Copy,
-  CirclePlus,
   CornerDownRight,
   Waypoints,
   Eye,
   EyeOff,
 } from 'lucide-react';
-import { appleCursorDataUrl } from '../../features/video/project/cursor-motion/paint';
+import { ReviewCursorAppearancePreview } from './cursor-appearance-editor';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import {
   cursorMotionSegment,
@@ -63,6 +64,7 @@ import {
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import {
+  ReviewAddButton,
   ReviewButton,
   ReviewDetails,
   ReviewInterval,
@@ -83,7 +85,12 @@ import {
   reviewTrackMetrics,
 } from './track-row';
 import type { ReviewTrackProjection } from './track-projection';
-import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+import {
+  ReviewInspectorColumns,
+  ReviewInspectorSections,
+  reviewInspectorActions,
+  useAllInspectorSections,
+} from './inspector-sections';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import {
@@ -101,15 +108,13 @@ import {
 } from './timeline-drag';
 import {
   ReviewKeyframeMarkers,
+  visibleCursorMotionClocks,
   resolveCursorMotionPhaseAtResultTime,
   resolveCursorMotionPointName,
   resolveCursorMotionPointPresentedTime,
 } from './keyframe-markers';
-import {
-  CursorCurveSchematic,
-  CursorPointSchematic,
-  projectCursorSchematicPoint,
-} from './cursor-path-editor';
+import { CursorCurveSchematic, CursorPointSchematic } from './cursor-path-editor';
+import { CursorPathField } from '../../ui/cursor-path-field';
 import { MIN_FOCUS_KEY_GAP } from '../../features/video/review/advanced/focus-keyframes';
 
 const EMPTY_CURSOR_MOTIONS: QuickEditCursorMotion[] = [];
@@ -136,9 +141,13 @@ function editableCursorMotions(
   motions: readonly QuickEditCursorMotion[] | undefined,
   segments: ReturnType<typeof buildReviewTimeMap>
 ) {
+  // Curved projection clocks belong to the renderer. Edit the unsliced source spline.
+  const curved = segments.some((part) => part.ramp);
   return (
     motions?.flatMap<QuickEditCursorMotion>((motion) =>
-      motion.visualAnchor ? [motion] : (projectReviewCursorMotions([motion], segments) ?? [])
+      motion.visualAnchor || curved
+        ? [motion]
+        : (projectReviewCursorMotions([motion], segments) ?? [])
     ) ?? EMPTY_CURSOR_MOTIONS
   );
 }
@@ -533,16 +542,12 @@ export function useReviewCursorMotions(args: {
     const time = resolveCursorMotionPointPresentedTime(selected, point.at, segments);
     if (time !== null) args.seek(time, false);
   };
-  const selectedSlice = selected?.visualAnchor
-    ? projectReviewCursorMotions([selected], args.segments)?.find(
-        (motion) => motion.start <= args.time && args.time < motion.end
-      )
-    : undefined;
+  const selectedPhase = selected?.visualAnchor
+    ? resolveCursorMotionPhaseAtResultTime(selected, args.time, segments)
+    : null;
   const overlayTime =
-    selectedSlice?.phaseClock && selected
-      ? selected.start +
-        ((args.time - selectedSlice.phaseClock.start) * (selected.end - selected.start)) /
-          (selectedSlice.phaseClock.end - selectedSlice.phaseClock.start)
+    selectedPhase !== null && selected
+      ? selected.start + selectedPhase * (selected.end - selected.start)
       : args.time;
   const insertPointInMotion = (
     accepted: ReviewCommandContext,
@@ -626,16 +631,11 @@ export function useReviewCursorMotions(args: {
     const minAt = motion.points[index - 1]!.at + MIN_FOCUS_KEY_GAP;
     const maxAt = motion.points[index + 1]!.at - MIN_FOCUS_KEY_GAP;
     if (minAt > maxAt) return null;
-    const slices = projectReviewCursorMotions([motion], args.segments) ?? [];
     let bestAt: number | null = null;
     let bestDistance = Infinity;
-    for (let i = 0; i < slices.length; i++) {
-      const slice = slices[i]!;
-      const clock = slice.phaseClock ?? slice;
-      const span = clock.end - clock.start;
-      if (!(span > 0) || !(slice.end > slice.start)) continue;
-      const low = Math.max(0, Math.min(1, (slice.start - clock.start) / span));
-      const rawHigh = Math.max(0, Math.min(1, (slice.end - clock.start) / span));
+    for (const { slice, phaseAt } of visibleCursorMotionClocks(motion, args.segments)) {
+      const low = phaseAt(slice.start);
+      const rawHigh = phaseAt(slice.end);
       const high = Math.max(low, rawHigh - 1e-6);
       const winLow = Math.max(low, minAt);
       const winHigh = Math.min(high, maxAt);
@@ -1468,89 +1468,6 @@ function CursorMotionPill({
     </div>
   );
 }
-function CursorMotionPathSchematic({
-  points,
-  easing,
-}: {
-  points: readonly QuickEditCursorMotion['points'][number][];
-  easing: QuickEditCursorMotion['easing'];
-}) {
-  if (points.length === 0) return null;
-  const coords = points.map((p) => projectCursorSchematicPoint(p));
-  let pathD = `M${coords[0]!.x} ${coords[0]!.y}`;
-  if (coords.length === 2 && easing === 'smooth') {
-    const [a, b] = coords;
-    const midX = (a!.x + b!.x) / 2;
-    const midY = Math.max(8, (a!.y + b!.y) / 2 - 14);
-    pathD = `M${a!.x} ${a!.y} Q${midX} ${midY} ${b!.x} ${b!.y}`;
-  } else if (easing === 'smooth' && coords.length > 2) {
-    for (let i = 1; i < coords.length; i++) {
-      const prev = coords[i - 1]!;
-      const curr = coords[i]!;
-      const midX = (prev.x + curr.x) / 2;
-      const midY = (prev.y + curr.y) / 2;
-      pathD += ` Q${prev.x} ${prev.y} ${midX} ${midY}`;
-    }
-    const last = coords[coords.length - 1]!;
-    pathD += ` L${last.x} ${last.y}`;
-  } else {
-    for (let i = 1; i < coords.length; i++) {
-      pathD += ` L${coords[i]!.x} ${coords[i]!.y}`;
-    }
-  }
-  const mid = coords[Math.floor(coords.length / 2)]!;
-  return (
-    <svg
-      viewBox="0 0 184 72"
-      aria-hidden="true"
-      data-ui="gallery.videoReview.cursorMotionPathSchematic"
-      className={[
-        'block h-[66px] w-full rounded-[var(--sniptale-editor-radius,6px)]',
-        'bg-[var(--sniptale-color-field)] text-[var(--sniptale-color-accent)]',
-      ].join(' ')}
-    >
-      <path d={pathD} stroke="currentColor" fill="none" strokeWidth="2" strokeDasharray="4 3" />
-      {coords.map((pt, index) => {
-        const isMid = coords.length === 2 ? false : index === Math.floor(coords.length / 2);
-        return (
-          <circle
-            key={points[index]!.id}
-            cx={pt.x}
-            cy={pt.y}
-            r={isMid ? 5.5 : 3.2}
-            fill="currentColor"
-            stroke={isMid ? 'var(--sniptale-color-surface-panel)' : 'none'}
-            strokeWidth={isMid ? 2 : 0}
-          />
-        );
-      })}
-      {coords.length === 2 ? (
-        <circle
-          cx={(coords[0]!.x + coords[1]!.x) / 2}
-          cy={
-            easing === 'smooth'
-              ? Math.max(8, (coords[0]!.y + coords[1]!.y) / 2 - 7)
-              : (coords[0]!.y + coords[1]!.y) / 2
-          }
-          r="5"
-          fill="currentColor"
-          stroke="var(--sniptale-color-surface-panel)"
-          strokeWidth="2"
-        />
-      ) : (
-        <circle
-          cx={mid.x}
-          cy={mid.y}
-          r="5.5"
-          fill="currentColor"
-          stroke="var(--sniptale-color-surface-panel)"
-          strokeWidth="2"
-        />
-      )}
-    </svg>
-  );
-}
-
 export function ReviewCursorMotionInspector({
   editor,
   busy,
@@ -1559,6 +1476,7 @@ export function ReviewCursorMotionInspector({
   busy: boolean;
 }) {
   const segments = useContext(ReviewIntervalMap) ?? undefined;
+  const showAll = useAllInspectorSections();
   const pointsListRef = useRef<HTMLDivElement>(null);
   const lastSelectedPointIdRef = useRef<string | null>(null);
   const m = editor.selected;
@@ -1582,17 +1500,66 @@ export function ReviewCursorMotionInspector({
   const showPathModeToggle = canUseRecorded || pathInherited;
   const inheritedDynamicShape =
     appearanceInherited && canUseRecorded && editor.trackAppearance.mode === 'dynamic';
-  const displayedStyle = appearanceInherited
-    ? editor.trackAppearance
-    : {
-        shape: m.shape,
-        size: m.size,
-        color: m.color,
-        outline: m.outline,
-        shadow: m.shadow,
-      };
-  const previewSize = Math.min(48, Math.max(18, Math.round(displayedStyle.size * 0.65)));
+  const displayedStyle = appearanceInherited ? editor.trackAppearance : m;
   const update = (patch: Partial<QuickEditCursorMotion>) => editor.update(m.id, patch);
+  const appearance = (
+    <div className="sniptale-parameter-stack">
+      <div
+        data-ui="gallery.videoReview.cursorMotionAppearanceMode"
+        data-cursor-inheritance="appearance"
+        className="min-w-0"
+      >
+        <SegmentedRow<'inherit' | 'custom'>
+          columns={2}
+          label={translate('gallery.videoReview.styleFamilyMode')}
+          ariaLabel={translate('gallery.videoReview.styleFamilyMode')}
+          value={appearanceInherited ? 'inherit' : 'custom'}
+          options={[
+            {
+              value: 'inherit',
+              label: translate('gallery.videoReview.styleModeTrackDefault'),
+              disabled: busy,
+            },
+            {
+              value: 'custom',
+              label: translate('gallery.videoReview.styleModeCustom'),
+              disabled: busy,
+            },
+          ]}
+          onChange={(mode) => {
+            if (!busy) editor.setAppearanceInherited(m.id, mode === 'inherit');
+          }}
+        />
+      </div>
+      {inheritedDynamicShape ? (
+        <p
+          data-ui="gallery.videoReview.cursorMotionDynamicShapeNotice"
+          className="review-inspector-notice"
+        >
+          {translate('gallery.videoReview.cursorAppearanceDynamicShapeHint')}
+        </p>
+      ) : null}
+      <fieldset
+        hidden={appearanceInherited}
+        disabled={busy || appearanceInherited}
+        className="m-0 min-w-0 border-0 p-0"
+      >
+        <CursorStyleFields
+          value={displayedStyle}
+          showShape={!inheritedDynamicShape}
+          disabled={busy || appearanceInherited}
+          onChange={(patch) => {
+            if (!busy && !appearanceInherited) update(patch);
+          }}
+        />
+      </fieldset>
+      <ReviewCursorAppearancePreview
+        dataUi="gallery.videoReview.cursorMotionAppearancePreview"
+        value={displayedStyle}
+        dynamic={inheritedDynamicShape}
+      />
+    </div>
+  );
   const updatePointPosition = (pointId: string, patch: { x?: number; y?: number }) =>
     update({
       points: m.points.map((point) =>
@@ -1611,12 +1578,86 @@ export function ReviewCursorMotionInspector({
     const presented = resolveCursorMotionPointPresentedTime(m, target.at, segments);
     editor.pickPoint(target.id, presented ?? m.start + target.at * (m.end - m.start));
   };
+  const pathControls = (
+    <div className="sniptale-parameter-stack">
+      {showPathModeToggle ? (
+        <div
+          data-ui="gallery.videoReview.cursorMotionPathMode"
+          data-cursor-inheritance="path"
+          className="min-w-0"
+        >
+          <SegmentedRow<'recorded' | 'manual'>
+            columns={2}
+            label={translate('gallery.videoReview.layerSource')}
+            ariaLabel={translate('gallery.videoReview.cursorMotionPathMode')}
+            value={pathInherited ? 'recorded' : 'manual'}
+            options={[
+              {
+                value: 'recorded',
+                label: translate('gallery.videoReview.cursorPathRecorded'),
+                description: translate('gallery.videoReview.cursorMotionRecordedPathHint'),
+                disabled: busy || !canUseRecorded,
+              },
+              {
+                value: 'manual',
+                label: translate('gallery.videoReview.cursorPathManual'),
+                disabled: busy,
+              },
+            ]}
+            onChange={(mode) => {
+              if (!busy) editor.setPathInherited(m.id, mode === 'recorded');
+            }}
+          />
+        </div>
+      ) : null}
+      {!pathInherited && (
+        <>
+          <CursorPathField
+            key={m.id}
+            motion={m}
+            disabled={busy}
+            label={translate('gallery.videoReview.cursorMotionPathTitle')}
+            name={(index) => resolveCursorMotionPointName(index, m.points.length).label}
+            onSelect={(index) => selectAdjacentPoint(m.points[index]!)}
+            onChange={updatePointPosition}
+          />
+          <SegmentedRow<QuickEditCursorMotion['easing']>
+            columns={2}
+            ariaLabel={translate('gallery.videoReview.cursorMotionEasing')}
+            label={translate('gallery.videoReview.cursorMotionEasing')}
+            value={m.easing}
+            options={[
+              {
+                value: 'linear',
+                label: translate('gallery.videoReview.cursorMotionLinear'),
+              },
+              {
+                value: 'smooth',
+                label: translate('gallery.videoReview.cursorMotionSmooth'),
+              },
+            ]}
+            onChange={(easing) => update({ easing })}
+          />
+          <ReviewAddButton
+            label={translate('gallery.videoReview.cursorMotionAddPoint')}
+            disabled={!editor.canAddPoint}
+            onClick={editor.addPoint}
+          />
+        </>
+      )}
+    </div>
+  );
   const startLabel = translate('gallery.videoReview.cursorMotionStart');
   const endLabel = translate('gallery.videoReview.cursorMotionEnd');
   const xLabel = translate('gallery.videoReview.cursorMotionPointX');
   const yLabel = translate('gallery.videoReview.cursorMotionPointY');
   const animationLabel = translate('videoEditor.sidebar.inspectorGroupAnimation');
-  const transitionLabel = translate('gallery.videoReview.focusKeyTransition');
+  const transitionLabel = nextPoint
+    ? translate('gallery.videoReview.focusKeyTransitionTo').replace(
+        '{target}',
+        resolveCursorMotionPointName(selectedIndex + 1, m.points.length).label
+      )
+    : undefined;
   const startPoint = m.points[0];
   const endPoint = m.points.length >= 2 ? m.points[m.points.length - 1] : undefined;
   const selectedPresented = selected
@@ -1635,6 +1676,64 @@ export function ReviewCursorMotionInspector({
     nextPoint !== undefined &&
     !m.visualAnchor &&
     !selectedUnreachable;
+  const timing = (
+    <div className="sniptale-parameter-stack">
+      <ReviewInterval start={m.start} end={m.end} timeBasis="result" />
+      {!m.visualAnchor ? (
+        <ReviewInspectorColumns>
+          <DraftNumericRow
+            label={translate('gallery.videoReview.rangeStart')}
+            value={m.start}
+            min={0}
+            max={Math.max(0, m.end - 0.1)}
+            step={0.1}
+            precision={2}
+            stepperPlacement="sides"
+            unit="s"
+            disabled={busy}
+            onChange={(nextStart) => editor.move(m.id, nextStart, m.end, false)}
+          />
+          <DraftNumericRow
+            label={translate('gallery.videoReview.zoomTransitionDuration')}
+            value={span}
+            min={0.1}
+            max={Math.max(0.1, editor.duration - m.start)}
+            step={0.1}
+            precision={2}
+            stepperPlacement="sides"
+            unit="s"
+            disabled={busy}
+            onChange={(nextDuration) => editor.move(m.id, m.start, m.start + nextDuration, false)}
+          />
+        </ReviewInspectorColumns>
+      ) : null}
+      {editor.setBinding ? (
+        <InspectorTimingBindingField
+          kind="cursor"
+          itemId={m.id}
+          value={m.binding ?? (m.timeDomain === 'result' ? 'timeline' : 'recording')}
+          disabled={busy}
+          onChange={editor.setBinding}
+        />
+      ) : null}
+    </div>
+  );
+  const timingSection = {
+    id: 'time',
+    label: translate('videoEditor.sidebar.inspectorGroupTiming'),
+    icon: Clock3,
+    content: timing,
+    allContent: (
+      <ReviewDetails
+        level="section"
+        preferenceId="gallery.videoReview.cursorMotionTiming"
+        label={translate('videoEditor.sidebar.inspectorGroupTiming')}
+        initiallyOpen
+      >
+        {timing}
+      </ReviewDetails>
+    ),
+  };
   return (
     <fieldset
       disabled={busy}
@@ -1651,190 +1750,72 @@ export function ReviewCursorMotionInspector({
             id: 'appearance',
             label: translate('gallery.videoReview.cursorAppearanceTitle'),
             icon: Palette,
-            content: (
+            content: appearance,
+            allContent: (
               <ReviewDetails
-                level="group"
+                level="section"
                 preferenceId="gallery.videoReview.cursorMotionAppearance"
                 label={translate('gallery.videoReview.cursorAppearanceTitle')}
                 initiallyOpen
               >
-                <div className="sniptale-parameter-stack">
-                  <div
-                    aria-hidden="true"
-                    data-ui="gallery.videoReview.cursorMotionAppearancePreview"
-                    className={[
-                      'flex h-[66px] w-full items-center justify-center',
-                      'rounded-[var(--sniptale-editor-radius,6px)] bg-[var(--sniptale-color-field)]',
-                    ].join(' ')}
-                  >
-                    <img
-                      alt=""
-                      src={appleCursorDataUrl(
-                        displayedStyle.shape,
-                        displayedStyle.color,
-                        displayedStyle.outline,
-                        displayedStyle.shadow
-                      )}
-                      width={previewSize}
-                      height={previewSize}
-                      className="object-contain"
-                      style={{ width: previewSize, height: previewSize }}
-                    />
-                  </div>
-                  <div
-                    data-ui="gallery.videoReview.cursorMotionAppearanceMode"
-                    data-cursor-inheritance="appearance"
-                    className="min-w-0"
-                  >
-                    <SegmentedRow<'inherit' | 'custom'>
-                      columns={2}
-                      ariaLabel={translate('gallery.videoReview.styleFamilyMode')}
-                      value={appearanceInherited ? 'inherit' : 'custom'}
-                      options={[
-                        {
-                          value: 'inherit',
-                          label: translate('gallery.videoReview.styleModeTrackDefault'),
-                          disabled: busy,
-                        },
-                        {
-                          value: 'custom',
-                          label: translate('gallery.videoReview.styleModeCustom'),
-                          disabled: busy,
-                        },
-                      ]}
-                      onChange={(mode) => {
-                        if (!busy) editor.setAppearanceInherited(m.id, mode === 'inherit');
-                      }}
-                    />
-                  </div>
-                  {inheritedDynamicShape ? (
-                    <p
-                      data-ui="gallery.videoReview.cursorMotionDynamicShapeNotice"
-                      className="review-inspector-notice"
-                    >
-                      {translate('gallery.videoReview.cursorAppearanceDynamicShapeHint')}
-                    </p>
-                  ) : null}
-                  <fieldset
-                    disabled={busy || appearanceInherited}
-                    className="m-0 min-w-0 border-0 p-0"
-                  >
-                    <CursorStyleFields
-                      value={displayedStyle}
-                      showShape={!inheritedDynamicShape}
-                      disabled={busy || appearanceInherited}
-                      onChange={(patch) => {
-                        if (!busy && !appearanceInherited) update(patch);
-                      }}
-                    />
-                  </fieldset>
-                </div>
+                {appearance}
               </ReviewDetails>
             ),
           },
+          ...(showAll ? [timingSection] : []),
           {
             id: 'path',
             label: translate('gallery.videoReview.cursorMotionPathTitle'),
             icon: Waypoints,
             content: (
-              <div className="sniptale-parameter-stack">
-                <ReviewDetails
-                  level="group"
-                  preferenceId="gallery.videoReview.cursorMotionPathGroup"
-                  label={translate('gallery.videoReview.cursorMotionPathTitle')}
-                  initiallyOpen
-                >
-                  <div className="sniptale-parameter-stack">
-                    {showPathModeToggle ? (
-                      <div
-                        data-ui="gallery.videoReview.cursorMotionPathMode"
-                        data-cursor-inheritance="path"
-                        className="min-w-0"
-                      >
-                        <SegmentedRow<'recorded' | 'manual'>
-                          columns={2}
-                          ariaLabel={translate('gallery.videoReview.cursorMotionPathMode')}
-                          value={pathInherited ? 'recorded' : 'manual'}
-                          options={[
-                            {
-                              value: 'recorded',
-                              label: translate('gallery.videoReview.cursorPathRecorded'),
-                              disabled: busy || !canUseRecorded,
-                            },
-                            {
-                              value: 'manual',
-                              label: translate('gallery.videoReview.cursorPathManual'),
-                              disabled: busy,
-                            },
-                          ]}
-                          onChange={(mode) => {
-                            if (!busy) editor.setPathInherited(m.id, mode === 'recorded');
-                          }}
-                        />
+              <div
+                className={
+                  showAll || pathInherited ? 'sniptale-parameter-stack' : 'review-inspector-columns'
+                }
+              >
+                {showAll ? (
+                  <ReviewDetails
+                    level="section"
+                    preferenceId="gallery.videoReview.cursorMotionPathGroup"
+                    label={translate('gallery.videoReview.cursorMotionPathTitle')}
+                    initiallyOpen
+                  >
+                    {pathControls}
+                  </ReviewDetails>
+                ) : (
+                  pathControls
+                )}
+                {pathInherited ? (
+                  <>
+                    {canUseRecorded && editor.historyCapability.status === 'loading' ? (
+                      <p role="status" className="review-inspector-notice">
+                        {translate('gallery.videoReview.cursorAppearanceHistoryLoading')}
+                      </p>
+                    ) : null}
+                    {canUseRecorded && editor.historyCapability.status === 'partial' ? (
+                      <p role="status" className="review-inspector-notice">
+                        {translate('gallery.videoReview.cursorAppearanceHistoryPartial')}
+                      </p>
+                    ) : null}
+                    {canUseRecorded && editor.historyCapability.status === 'unavailable' ? (
+                      <div role="alert" className="review-inspector-notice space-y-2">
+                        <p>{translate('gallery.videoReview.cursorAppearanceHistoryUnavailable')}</p>
+                        {editor.onRetryHistory ? (
+                          <ReviewButton
+                            leadingIcon={RefreshCw}
+                            label={translate('gallery.videoReview.retry')}
+                            className={[
+                              reviewTextButtonClassName,
+                              'review-inspector-parameter-command justify-start',
+                            ].join(' ')}
+                            disabled={busy}
+                            onClick={editor.onRetryHistory}
+                          />
+                        ) : null}
                       </div>
                     ) : null}
-                    {pathInherited ? (
-                      <>
-                        <p
-                          data-ui="gallery.videoReview.cursorMotionRecordedPathNotice"
-                          className="review-inspector-notice"
-                        >
-                          {translate('gallery.videoReview.cursorMotionRecordedPathHint')}
-                        </p>
-                        {canUseRecorded && editor.historyCapability.status === 'loading' ? (
-                          <p role="status" className="review-inspector-notice">
-                            {translate('gallery.videoReview.cursorAppearanceHistoryLoading')}
-                          </p>
-                        ) : null}
-                        {canUseRecorded && editor.historyCapability.status === 'partial' ? (
-                          <p role="status" className="review-inspector-notice">
-                            {translate('gallery.videoReview.cursorAppearanceHistoryPartial')}
-                          </p>
-                        ) : null}
-                        {canUseRecorded && editor.historyCapability.status === 'unavailable' ? (
-                          <div role="alert" className="review-inspector-notice space-y-2">
-                            <p>
-                              {translate('gallery.videoReview.cursorAppearanceHistoryUnavailable')}
-                            </p>
-                            {editor.onRetryHistory ? (
-                              <ReviewButton
-                                label={translate('gallery.videoReview.retry')}
-                                className={[
-                                  reviewTextButtonClassName,
-                                  'review-inspector-parameter-command justify-start',
-                                ].join(' ')}
-                                disabled={busy}
-                                onClick={editor.onRetryHistory}
-                              />
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </>
-                    ) : (
-                      <>
-                        <CursorMotionPathSchematic points={m.points} easing={m.easing} />
-                        <SegmentedRow
-                          ariaLabel={translate('gallery.videoReview.cursorMotionEasing')}
-                          label={translate('gallery.videoReview.cursorMotionEasing')}
-                          value={m.easing}
-                          options={[
-                            {
-                              value: 'linear',
-                              label: translate('gallery.videoReview.cursorMotionLinear'),
-                            },
-                            {
-                              value: 'smooth',
-                              label: translate('gallery.videoReview.cursorMotionSmooth'),
-                            },
-                          ]}
-                          onChange={(easing) =>
-                            update({ easing: easing as QuickEditCursorMotion['easing'] })
-                          }
-                        />
-                      </>
-                    )}
-                  </div>
-                </ReviewDetails>
+                  </>
+                ) : null}
                 {!pathInherited ? (
                   isKeyed ? (
                     <ReviewDetails
@@ -1843,77 +1824,66 @@ export function ReviewCursorMotionInspector({
                       label={translate('gallery.videoReview.cursorMotionPoints')}
                       initiallyOpen
                     >
-                      <div className="sniptale-parameter-stack">
-                        <ReviewButton
-                          label={translate('gallery.videoReview.cursorMotionAddPoint')}
-                          disabled={!editor.canAddPoint}
-                          onClick={editor.addPoint}
-                          className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
-                        >
-                          <CirclePlus size={15} aria-hidden="true" />
-                          <span>{translate('gallery.videoReview.cursorMotionAddPoint')}</span>
-                        </ReviewButton>
-                        <div
-                          ref={pointsListRef}
-                          className="sniptale-parameter-stack"
-                          role="group"
-                          aria-label={translate('gallery.videoReview.cursorMotionPoints')}
-                        >
-                          {m.points.map((point, index) => {
-                            const { label } = resolveCursorMotionPointName(index, m.points.length);
-                            const presented = resolveCursorMotionPointPresentedTime(
-                              m,
-                              point.at,
-                              segments
-                            );
-                            const unreachable = presented === null;
-                            return (
-                              <ReviewButton
-                                key={point.id}
-                                label={label}
-                                data-motion-point-row={point.id}
-                                data-keyframe-unreachable={unreachable ? 'true' : undefined}
-                                aria-pressed={selected?.id === point.id}
-                                className="review-cursor-point-row"
-                                onClick={() => {
-                                  editor.pickPoint(
-                                    point.id,
-                                    presented ?? m.start + point.at * (m.end - m.start)
-                                  );
-                                }}
-                              >
-                                <span className="review-cursor-point-body">
-                                  <span className="review-cursor-point-name">{label}</span>
-                                  <span className="review-cursor-point-values">
-                                    {unreachable ? (
-                                      translate('gallery.videoReview.focusKeyHidden')
-                                    ) : (
-                                      <>
-                                        {translate('gallery.videoReview.intervalSeconds').replace(
-                                          '{value}',
-                                          formatNumber(presented, {
-                                            maximumFractionDigits: 2,
-                                          })
-                                        )}
-                                        {' · '}
-                                        {translate('gallery.videoReview.cursorMotionPointX')}{' '}
-                                        {formatNumber(point.x * 100, { maximumFractionDigits: 1 })}%
-                                        {' · '}
-                                        {translate('gallery.videoReview.cursorMotionPointY')}{' '}
-                                        {formatNumber(point.y * 100, { maximumFractionDigits: 1 })}%
-                                      </>
-                                    )}
-                                  </span>
+                      <div
+                        ref={pointsListRef}
+                        className="sniptale-parameter-stack"
+                        role="group"
+                        aria-label={translate('gallery.videoReview.cursorMotionPoints')}
+                      >
+                        {m.points.map((point, index) => {
+                          const { label } = resolveCursorMotionPointName(index, m.points.length);
+                          const presented = resolveCursorMotionPointPresentedTime(
+                            m,
+                            point.at,
+                            segments
+                          );
+                          const unreachable = presented === null;
+                          return (
+                            <ReviewButton
+                              key={point.id}
+                              label={label}
+                              data-motion-point-row={point.id}
+                              data-keyframe-unreachable={unreachable ? 'true' : undefined}
+                              aria-pressed={selected?.id === point.id}
+                              className="review-cursor-point-row"
+                              onClick={() => {
+                                editor.pickPoint(
+                                  point.id,
+                                  presented ?? m.start + point.at * (m.end - m.start)
+                                );
+                              }}
+                            >
+                              <span className="review-cursor-point-body">
+                                <span className="review-cursor-point-name">{label}</span>
+                                <span className="review-cursor-point-values">
+                                  {unreachable ? (
+                                    translate('gallery.videoReview.focusKeyHidden')
+                                  ) : (
+                                    <>
+                                      {translate('gallery.videoReview.intervalSeconds').replace(
+                                        '{value}',
+                                        formatNumber(presented, {
+                                          maximumFractionDigits: 2,
+                                        })
+                                      )}
+                                      {' · '}
+                                      {translate('gallery.videoReview.cursorMotionPointX')}{' '}
+                                      {formatNumber(point.x * 100, { maximumFractionDigits: 1 })}%
+                                      {' · '}
+                                      {translate('gallery.videoReview.cursorMotionPointY')}{' '}
+                                      {formatNumber(point.y * 100, { maximumFractionDigits: 1 })}%
+                                    </>
+                                  )}
                                 </span>
-                                <ChevronRight
-                                  size={16}
-                                  aria-hidden="true"
-                                  className="review-cursor-point-chevron"
-                                />
-                              </ReviewButton>
-                            );
-                          })}
-                        </div>
+                              </span>
+                              <ChevronRight
+                                size={16}
+                                aria-hidden="true"
+                                className="review-cursor-point-chevron"
+                              />
+                            </ReviewButton>
+                          );
+                        })}
                       </div>
                     </ReviewDetails>
                   ) : (
@@ -2005,77 +1975,13 @@ export function ReviewCursorMotionInspector({
                           ) : null}
                         </div>
                       ) : null}
-                      <ReviewButton
-                        label={translate('gallery.videoReview.cursorMotionAddPoint')}
-                        disabled={!editor.canAddPoint}
-                        onClick={editor.addPoint}
-                        className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
-                      >
-                        <CirclePlus size={15} aria-hidden="true" />
-                        <span>{translate('gallery.videoReview.cursorMotionAddPoint')}</span>
-                      </ReviewButton>
                     </div>
                   )
                 ) : null}
               </div>
             ),
           },
-          {
-            id: 'time',
-            label: translate('videoEditor.sidebar.inspectorGroupTiming'),
-            icon: Clock3,
-            content: (
-              <ReviewDetails
-                level="group"
-                preferenceId="gallery.videoReview.cursorMotionTiming"
-                label={translate('gallery.videoReview.interval')}
-                initiallyOpen
-              >
-                <div className="sniptale-parameter-stack">
-                  <ReviewInterval start={m.start} end={m.end} timeBasis="result" />
-                  {!m.visualAnchor ? (
-                    <>
-                      <DraftNumericRow
-                        label={startLabel}
-                        value={m.start}
-                        min={0}
-                        max={Math.max(0, m.end - 0.1)}
-                        step={0.1}
-                        precision={2}
-                        stepperPlacement="sides"
-                        unit="s"
-                        disabled={busy}
-                        onChange={(nextStart) => editor.move(m.id, nextStart, m.end, false)}
-                      />
-                      <DraftNumericRow
-                        label={translate('gallery.videoReview.intervalDuration')}
-                        value={span}
-                        min={0.1}
-                        max={Math.max(0.1, editor.duration - m.start)}
-                        step={0.1}
-                        precision={2}
-                        stepperPlacement="sides"
-                        unit="s"
-                        disabled={busy}
-                        onChange={(nextDuration) =>
-                          editor.move(m.id, m.start, m.start + nextDuration, false)
-                        }
-                      />
-                    </>
-                  ) : null}
-                  {editor.setBinding ? (
-                    <InspectorTimingBindingField
-                      kind="cursor"
-                      itemId={m.id}
-                      value={m.binding ?? (m.timeDomain === 'result' ? 'timeline' : 'recording')}
-                      disabled={busy}
-                      onChange={editor.setBinding}
-                    />
-                  ) : null}
-                </div>
-              </ReviewDetails>
-            ),
-          },
+          ...(!showAll ? [timingSection] : []),
           reviewInspectorActions(
             <>
               <ReviewButton
@@ -2115,38 +2021,38 @@ export function ReviewCursorMotionInspector({
             data-ui="gallery.videoReview.cursorMotionPointEditor"
             className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0"
           >
+            {selectedUnreachable ? (
+              <div
+                role="status"
+                data-ui="gallery.videoReview.cursorMotionPointHiddenNotice"
+                className="review-inspector-notice space-y-2"
+              >
+                <p>{translate('gallery.videoReview.focusKeyHiddenNotice')}</p>
+                {canRecover ? (
+                  <ReviewButton
+                    data-ui="gallery.videoReview.cursorMotionPointRecover"
+                    label={translate('gallery.videoReview.focusKeyRecover')}
+                    className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
+                    onClick={() => editor.recoverPoint(m.id, selected.id)}
+                  >
+                    <CornerDownRight size={14} aria-hidden="true" />
+                    <span>{translate('gallery.videoReview.focusKeyRecover')}</span>
+                  </ReviewButton>
+                ) : null}
+              </div>
+            ) : null}
             <div className={nextPoint ? 'sniptale-inspector-columns' : 'sniptale-parameter-stack'}>
               <ReviewDetails
                 level="group"
                 preferenceId="gallery.videoReview.cursorMotionPointPosition"
-                label={resolveCursorMotionPointName(selectedIndex, m.points.length).label}
+                label={translate('gallery.videoReview.spatialToolPosition')}
                 initiallyOpen
               >
                 <div className="sniptale-parameter-stack">
-                  {selectedUnreachable ? (
-                    <div
-                      role="status"
-                      data-ui="gallery.videoReview.cursorMotionPointHiddenNotice"
-                      className="review-inspector-notice space-y-2"
-                    >
-                      <p>{translate('gallery.videoReview.focusKeyHiddenNotice')}</p>
-                      {canRecover ? (
-                        <ReviewButton
-                          data-ui="gallery.videoReview.cursorMotionPointRecover"
-                          label={translate('gallery.videoReview.focusKeyRecover')}
-                          className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
-                          onClick={() => editor.recoverPoint(m.id, selected.id)}
-                        >
-                          <CornerDownRight size={14} aria-hidden="true" />
-                          <span>{translate('gallery.videoReview.focusKeyRecover')}</span>
-                        </ReviewButton>
-                      ) : null}
-                    </div>
-                  ) : null}
                   <CursorPointSchematic
                     x={selected.x}
                     y={selected.y}
-                    prev={prevPoint ?? { x: 0.05, y: 6 / 7 }}
+                    prev={prevPoint}
                     next={nextPoint}
                     disabled={busy}
                     dataUi="gallery.videoReview.cursorMotionPointSchematic"
@@ -2200,13 +2106,14 @@ export function ReviewCursorMotionInspector({
                   initiallyOpen
                 >
                   <div
+                    role="group"
+                    aria-label={transitionLabel}
                     data-ui="gallery.videoReview.cursorMotionPointEasing"
                     className="sniptale-parameter-stack min-w-0"
                   >
                     <CursorCurveSchematic curve={selected.easing ?? m.easing} />
                     <SegmentedRow<CursorMotionPointEasing>
                       columns={3}
-                      layout="stacked"
                       ariaLabel={translate('gallery.videoReview.focusCurveType')}
                       label={translate('gallery.videoReview.focusCurveType')}
                       value={selected.easing ?? m.easing}
@@ -2284,7 +2191,7 @@ export function ReviewCursorMotionAddPoint({
       onClick={editor.addPoint}
       className={reviewIconButtonClassName}
     >
-      <CirclePlus size={16} aria-hidden="true" />
+      <InspectorAddIcon />
     </ReviewButton>
   );
 }

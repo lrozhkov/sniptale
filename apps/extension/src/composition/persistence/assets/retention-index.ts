@@ -19,6 +19,7 @@ import type {
 
 const CLAIM_STORES = [
   'editor_vector_library',
+  'font_library',
   'video_projects',
   'recordings',
   'project_assets',
@@ -34,7 +35,7 @@ const CLAIM_STORES = [
 ] as const;
 const HISTORY_STORES = ['recording_cursor_trajectories', 'recording_events'] as const;
 const UNKNOWN_REFERENCE_STORES = ['asset_refs', 'asset_owners', ...CLAIM_STORES] as const;
-const SNAPSHOT_STORES = [...UNKNOWN_REFERENCE_STORES, ...HISTORY_STORES];
+export const ASSET_RETENTION_STORES = [...UNKNOWN_REFERENCE_STORES, ...HISTORY_STORES];
 const ownerKey = (owner: AssetOwner) =>
   `${owner.ownerKind}\u0000${owner.ownerId}\u0000${owner.role}`;
 
@@ -229,7 +230,7 @@ export async function collectTargetAssetSnapshot(
   const ids = [...new Set(assetIds)];
   if (!ids.length) return emptySnapshot();
   signal?.throwIfAborted();
-  const tx = db.transaction(SNAPSHOT_STORES, 'readonly');
+  const tx = db.transaction(ASSET_RETENTION_STORES, 'readonly');
   void tx.done.catch(() => undefined);
   try {
     const snapshot = await collectTargetAssetSnapshotInTransaction(tx, ids, signal);

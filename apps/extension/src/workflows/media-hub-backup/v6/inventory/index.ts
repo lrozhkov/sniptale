@@ -1,6 +1,14 @@
 import { createRecordingCursorTrajectoryStore } from '../../../../composition/persistence/recordings/cursor-trajectory/store';
 import type { VideoProjectEntry } from '../../../../composition/persistence/projects/contracts';
-import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence/review-workspaces/contracts';
+import {
+  readSpeedRamps,
+  type RampFormat,
+} from '../../../../features/video/review/speed-ramp-storage';
+import {
+  isRampStorageVersion,
+  type RampWorkspaceSnapshot,
+  type VideoWorkspaceSnapshot,
+} from '../../../../composition/persistence/review-workspaces/contracts';
 import { parsePortableVideoProjectMetadata } from '../root-codecs/projects';
 import {
   initDB,
@@ -15,9 +23,12 @@ import { readUntilIndexedDbTransactionEnds } from '../../../../composition/persi
 import { createArchivePathAllocator } from '../../../../composition/archive-transfer';
 import { parseMediaLibraryEntry } from '../../../../composition/persistence/media-library/read-guards';
 import { listGallerySavedViews } from '../../../../composition/persistence/gallery-saved-views';
+import { readLibraryFolders } from '../../../../composition/persistence/library-folders/commands';
+import { planArchiveFolders } from '../folders';
 import { buildMediaHubBackupExportPlanV6 } from '../export';
 import type { MediaHubBackupExportOptions, MediaHubBackupRootPreparation } from '../contracts';
 import { buildEffectBundleRootInventory } from './effect-bundles';
+import { isRampSnapshot } from '../../../../composition/persistence/review-workspaces/backup-restore';
 import { buildMediaRootInventory, readArchivedReview } from './media';
 import { retainedSequenceSources } from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import { buildScenarioProjectRootInventory } from './scenario-projects';
@@ -41,6 +52,7 @@ import {
 } from '../../../../composition/persistence/assets';
 
 interface LibraryInventoryAdmission {
+  reader?: RampFormat;
   expectedReview?: VideoWorkspaceSnapshot | undefined;
   requireSelected?: boolean;
   prepareRoot?: MediaHubBackupRootPreparation;
@@ -199,12 +211,54 @@ async function collectNativeLibraryRoots(
         : {}),
       paths,
     });
+  const linkedOriginalIds = new Set(imageProjects.map((project) => project.sourceMediaId));
+  const rampProjects = new Map<string, RampWorkspaceSnapshot>();
+  if (admission.archive) {
+    for (const row of reviewWorkspaceHeads) {
+      if (
+        !isRecord(row) ||
+        typeof row['aggregateId'] !== 'string' ||
+        (selected && !selected.has(row['aggregateId']))
+      )
+        continue;
+      const id = row['aggregateId'];
+      const version = row['formatVersion'];
+      if (version === 8 || isRampStorageVersion(version)) {
+        const snapshot = await readArchivedReview(db, id, admission.reader);
+        if (isRampSnapshot(snapshot)) {
+          if (
+            !isRampStorageVersion(version) ||
+            admission.reader !== readSpeedRamps ||
+            snapshot.workspace.generation !== row['generation'] ||
+            snapshot.workspace.revision !== row['revision']
+          )
+            throw new Error('Review project changed before backup.');
+          rampProjects.set(id, snapshot);
+        } else if (isRampStorageVersion(version))
+          throw new Error('Review project changed before backup.');
+        const { workspace } = snapshot;
+        if (workspace.formatVersion === 6) {
+          if (!workspace.sourceMediaId)
+            throw new Error('Review original is unavailable for backup.');
+          linkedOriginalIds.add(workspace.sourceMediaId);
+        } else {
+          for (const source of retainedSequenceSources(workspace)) {
+            if (!source.mediaId) throw new Error('Review media is unavailable for backup.');
+            linkedOriginalIds.add(source.mediaId);
+          }
+        }
+      } else if (typeof row['sourceMediaId'] === 'string')
+        linkedOriginalIds.add(row['sourceMediaId']);
+    }
+  }
   const resolveDependencies = () =>
     resolveBackupDependencySelection(db, options, {
       ...(partialVideoProjects ? { admittedVideoProjects } : {}),
+      rampProjects,
       includeAllDependencies: Boolean(
         admission.archive &&
-        (missingScreenshots.size > 0 ||
+        (rampProjects.size > 0 ||
+          missingScreenshots.size > 0 ||
           mediaRows.some((raw) => isRecord(raw) && raw['savedIndependently'] === false))
       ),
       unavailableScenarioIds,
@@ -215,24 +269,7 @@ async function collectNativeLibraryRoots(
     : undefined;
   // Re-evaluate implicit media and Montage only when a selected Scenario failed admission.
   if (unavailableScenarioIds.size) dependencies = await resolveDependencies();
-  const linkedOriginalIds = new Set(imageProjects.map((project) => project.sourceMediaId));
   if (admission.archive) {
-    for (const row of reviewWorkspaceHeads) {
-      if (
-        !isRecord(row) ||
-        typeof row['aggregateId'] !== 'string' ||
-        (selected && !selected.has(row['aggregateId']))
-      )
-        continue;
-      if (row['formatVersion'] === 8) {
-        const { workspace } = await readArchivedReview(db, row['aggregateId']);
-        for (const source of retainedSequenceSources(workspace)) {
-          if (!source.mediaId) throw new Error('Review media is unavailable for backup.');
-          linkedOriginalIds.add(source.mediaId);
-        }
-      } else if (typeof row['sourceMediaId'] === 'string')
-        linkedOriginalIds.add(row['sourceMediaId']);
-    }
     for (const id of linkedOriginalIds) dependencies.media.required.add(id);
     if (selected !== null)
       dependencies.media.selected = [
@@ -266,6 +303,8 @@ async function collectNativeLibraryRoots(
     ...(admission.archive
       ? {
           imageProjects,
+          reader: admission.reader,
+          rampProjects,
           includeLibraryRelationships: true,
           requiredMediaIds: dependencies.media.required,
         }
@@ -313,6 +352,7 @@ async function collectNativeLibraryRoots(
       )
     : await buildScenarioProjects(effectiveOptions);
   await assertFailedMediaSourcesAreIndependent({
+    reader: admission.reader,
     failures: failedStoredMedia,
     media,
     scenarios: scenarioProjects,
@@ -390,15 +430,29 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
   const { db, paths, media, scenarioProjects, videoProjects, omittedRootCount } =
     await collectNativeLibraryRoots(options, { ...admission, archive: true });
   const effects = options.scope === 'all' ? await buildEffectBundleRootInventory(db, paths) : [];
+  const roots = [...media, ...effects, ...scenarioProjects, ...videoProjects];
+  const includeFolders =
+    options.includeFolders &&
+    (options.scope === 'all' || options.folderItems?.length || options.folderIds?.length);
+  const { libraryFolders, explicitBranches } = includeFolders
+    ? await planArchiveFolders(
+        await readLibraryFolders(),
+        options,
+        roots,
+        admission.signal,
+        admission.reader
+      )
+    : {};
   const plan = await buildMediaHubBackupExportPlanV6({
     layout: MEDIA_HUB_BACKUP_SHARED_LAYOUT,
+    ...(libraryFolders ? { libraryFolders } : {}),
     ...(options.scope === 'all' ? { galleryViews: await listGallerySavedViews() } : {}),
     privacy: {
       includeSourceMetadata: options.includeSourceMetadata,
       includeTelemetry: options.includeTelemetry,
       includeWebSnapshots: options.includeWebSnapshots,
     },
-    roots: [...media, ...effects, ...scenarioProjects, ...videoProjects],
+    roots,
   });
   const explicitRootKeys =
     options.scope === 'selected'
@@ -417,6 +471,7 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
   return {
     ...plan,
     ...(explicitRootKeys ? { explicitRootKeys } : {}),
+    ...(explicitBranches ? { explicitBranches } : {}),
     omittedRootCount,
   };
 }

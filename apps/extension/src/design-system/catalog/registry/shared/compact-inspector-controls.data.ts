@@ -213,6 +213,15 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
           ['Rendered via `PresetList`.', 'Empty groups are not rendered.']
         ),
         variant(
+          'curve',
+          'Кривая с точным вводом',
+          'Curve with numeric input',
+          'Переместите точку графика или задайте значение в поле.',
+          'Move the handle on the graph or enter an exact value.',
+          ['У графиков общая ось. Стрелки меняют значение, Shift увеличивает шаг.'],
+          ['Curves share an axis. Use arrow keys to adjust values and hold Shift for larger steps.']
+        ),
+        variant(
           'reference-panel',
           'Группа параметров',
           'Reference panel',
@@ -220,10 +229,12 @@ export const SHARED_DESIGN_SYSTEM_COMPACT_INSPECTOR_CONTROLS_REGISTRY: DesignSys
           'Live inspector parameter group built with collapsible disclosures, numeric rows, and color fields.',
           [
             'Собирает `InspectorDisclosureView`, `NumericRow` и `ColorField` в канонической сетке инспектора.',
+            'InspectorColumn разделяет группы на независимые колонки при достаточной ширине.',
             'Отображает живые сводки в заголовках секций при изменении значений.',
           ],
           [
             'Combines `InspectorDisclosureView`, `NumericRow`, and `ColorField` in the canonical inspector grid.',
+            'InspectorColumn keeps each stack independent when two columns fit.',
             'Updates live inline section summaries as values change.',
           ]
         ),

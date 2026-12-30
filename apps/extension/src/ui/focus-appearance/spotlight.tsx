@@ -19,6 +19,7 @@ export function SpotlightAppearanceFields(props: {
   onPreview?: ((patch: SpotlightAppearancePatch | null) => void) | undefined;
   Details: ComponentType<InspectorDisclosureProps>;
   preferenceId: string;
+  bindingControl?: ReactNode;
   framing?: {
     renderChoice(choice: ReactNode): ReactNode;
     lensPlacement?: ReactNode;
@@ -26,31 +27,30 @@ export function SpotlightAppearanceFields(props: {
 }) {
   const { value, onChange, Details } = props;
   const lensFraming = value.effect === 'magnify' ? props.framing : undefined;
+  const circle = value.effect === 'magnify' && value.lensShape === 'circle';
   const areaProps = {
     area: value.area,
     onPreview: (area: QuickEditSpotlight['area'] | null) =>
       props.onPreview?.(area === null ? null : { area }),
     onChange: (area: QuickEditSpotlight['area']) => onChange({ area }),
   };
+  const preciseArea = (
+    <>
+      {props.bindingControl}
+      <Details
+        preferenceId={props.preferenceId}
+        label={translate(
+          lensFraming ? 'gallery.videoReview.precisePosition' : 'gallery.videoReview.preciseArea'
+        )}
+      >
+        <FocusAreaFields {...areaProps} fields={lensFraming ? 'position' : undefined} />
+      </Details>
+    </>
+  );
   return (
     <div className="sniptale-parameter-stack">
       {value.effect === 'magnify' ? (
         <>
-          {lensFraming ? (
-            <>
-              {lensFraming.renderChoice(
-                <LensShapeChoice value={value} onChange={onChange} visual />
-              )}
-              {lensFraming.lensPlacement}
-            </>
-          ) : (
-            <LensShapeChoice value={value} onChange={onChange} />
-          )}
-          {value.lensShape === 'circle' ? (
-            <LensDiameterField value={value} onChange={onChange} onPreview={props.onPreview} />
-          ) : lensFraming ? (
-            <FocusAreaFields {...areaProps} fields="size" />
-          ) : null}
           <PreviewNumericRow
             label={translate('gallery.videoReview.focusLensMagnification')}
             rangePresentation="field"
@@ -65,6 +65,17 @@ export function SpotlightAppearanceFields(props: {
             }
             onChange={(magnification) => onChange({ magnification })}
           />
+          {lensFraming ? (
+            lensFraming.renderChoice(<LensShapeChoice value={value} onChange={onChange} visual />)
+          ) : (
+            <LensShapeChoice value={value} onChange={onChange} />
+          )}
+          {circle ? (
+            <LensDiameterField value={value} onChange={onChange} onPreview={props.onPreview} />
+          ) : lensFraming ? (
+            <FocusAreaFields {...areaProps} fields="size" />
+          ) : null}
+          {lensFraming?.lensPlacement}
           <SegmentedRow<'flat' | 'optical'>
             columns={2}
             label={translate('gallery.videoReview.clickLensOptics')}
@@ -129,25 +140,16 @@ export function SpotlightAppearanceFields(props: {
           onChange={(blur) => onChange({ blur })}
         />
       ) : null}
-      {value.effect !== 'magnify' || value.lensShape !== 'circle' ? (
+      {!circle ? (
         <>
           <FocusRoundnessField
             value={value.roundness}
             onPreview={(roundness) => props.onPreview?.(roundness === null ? null : { roundness })}
             onChange={(roundness) => onChange({ roundness })}
           />
-          <Details
-            preferenceId={props.preferenceId}
-            label={translate(
-              lensFraming
-                ? 'gallery.videoReview.precisePosition'
-                : 'gallery.videoReview.preciseArea'
-            )}
-          >
-            <FocusAreaFields {...areaProps} fields={lensFraming ? 'position' : undefined} />
-          </Details>
         </>
       ) : null}
+      {(lensFraming || !circle) && preciseArea}
     </div>
   );
 }
@@ -160,11 +162,10 @@ function SpotlightModeChoice(props: {
   const label = translate('gallery.videoReview.focusOutside');
   return (
     <SegmentedRow<'dim' | 'blur'>
+      showOptionLabels={props.visual ? 'auto' : undefined}
       columns={2}
-      layout={props.visual ? 'stacked' : 'inline'}
       label={label}
       ariaLabel={label}
-      showOptionLabels={props.visual}
       value={props.value}
       options={[
         {
@@ -196,11 +197,10 @@ function LensShapeChoice({
   const shape = value.lensShape ?? 'rounded';
   return (
     <SegmentedRow<'circle' | 'rounded'>
+      showOptionLabels={visual ? 'auto' : undefined}
       columns={2}
-      layout={visual ? 'stacked' : 'inline'}
       label={label}
       ariaLabel={label}
-      showOptionLabels={visual}
       value={shape}
       options={[
         {
@@ -247,6 +247,7 @@ function LensDiameterField(props: {
   return (
     <PreviewNumericRow
       label={translate('gallery.videoReview.focusLensDiameter')}
+      title={translate('gallery.videoReview.focusLensDiameterHint')}
       min={1}
       max={100}
       step={1}

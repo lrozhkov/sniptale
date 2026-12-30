@@ -1,3 +1,4 @@
+import { clipFramingSchema } from '../../features/video/review/montage/framing';
 import { MAX_AUDIO_FADE_SECONDS } from '../../features/video/audio/fades';
 import {
   importSequenceImage,
@@ -7,8 +8,12 @@ import { readLibraryBackground } from '../../composition/background-resources/ac
 import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
 import { getMediaLibraryEntry } from '../../composition/persistence/media-library';
 import { presentationLibraryEntry } from '../../composition/video-review/presentation-selection';
-import { importSequenceVideo } from '../../composition/video-review/sequence-import';
+import {
+  importSequenceVideo,
+  importSequenceAudio,
+} from '../../composition/video-review/sequence-import';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
+import { inspectEffectRasterHeader } from '../../features/video/composition/effect-runtime/media/raster-header';
 import { attachProjectAudio, audioCommand, type AudioAction } from './project-audio';
 import { reviewCommand, type projectReview } from './project-review';
 import {
@@ -20,7 +25,11 @@ import {
 import { getEffectBundle } from '../../composition/persistence/effect-bundles';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
 import { z } from 'zod';
-import { editingImageTargets } from '@sniptale/runtime-contracts/video/editing';
+import {
+  editingImageTargets,
+  montageEditSchema,
+  projectControlSchema,
+} from '@sniptale/runtime-contracts/video/editing';
 import {
   loadQuickEditAdvancedState,
   loadQuickEditAdvancedContentState,
@@ -34,8 +43,21 @@ import type {
   ReviewSequencePreview,
 } from '../../workflows/video-review/session-types';
 import type { LoadedReview } from '../../composition/video-review/use-session';
-import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { isSequenceWorkspace } from '../../composition/persistence/review-workspaces/contracts';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import { resolveSpeedSetting } from '../../features/video/review/track-editing';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import {
+  parseSpeedRamp,
+  readSpeedRamps,
+  storedSpeedRamp,
+} from '../../features/video/review/speed-ramp-storage';
+import { rangeSpeedMotion } from '../../features/video/review/montage/clips';
+import { clipEnd, endsAt, sequenceDuration } from '../../features/video/review/montage/clock';
 import { isSequenceRate } from '../../features/video/review/speed';
+import { isMatte } from '../../features/video/review/annotation-effects/layer-style';
+import { videoOutputLanes } from '../../features/video/review/montage/model';
+import type { ReviewDocument } from '../../features/video/review/types';
 import {
   isSequenceAppearance,
   isSequenceStyle,
@@ -45,13 +67,22 @@ import {
   isSequenceComposition,
   isWebcamLayout,
   isSequencePosition,
+  sequenceLayerStyleSchema,
+  sequenceStructureSchema,
 } from '../../features/video/review/montage/parser';
 import { audioClipFields } from '../../features/video/review/advanced/types';
 import { parseReviewTransitionSettings } from '../../features/video/review/transition-edit';
 import type { ClipTimingCommand } from '../../features/video/review/montage/clip-timing';
+import type { TemplateStyleCommand } from '../../composition/video-review/tool-template-sequence';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../features/video/review/montage/history';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import type {
   ReviewLibraryInsert,
+  ReviewLibraryBatch,
+  ReviewClipboardCommand,
   ReviewLibraryReplacement,
 } from '../../workflows/video-review/session-types';
 import type { projectEvents } from './project-events';
@@ -78,234 +109,27 @@ const tracks = {
 } satisfies Record<Track, true>;
 
 const id = z.string().min(1).max(512);
-const instant = z.number().nonnegative();
-const audioFade = instant.max(MAX_AUDIO_FADE_SECONDS);
-const range = z.strictObject({ start: instant, end: z.number().positive() });
-const selection = { trackId: id, clipId: id };
-const sync = z.array(id).exactOptional();
-const clipSelection = { ...selection, sync, group: z.array(id).min(2).exactOptional() };
-const sequenceSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('clip-timing'),
-    destination: id.exactOptional(),
-    clips: z.array(id).min(1),
-    follow: z.boolean(),
-    items: z
-      .array(
-        z.strictObject({
-          kind: z.enum([
-            'shape',
-            'effect',
-            'label',
-            'focus',
-            'cursor',
-            'press',
-            'music',
-            'voiceover',
-            'sound',
-            'caption',
-          ]),
-          itemId: id,
-        })
-      )
-      .min(1),
-  }),
-  z.strictObject({
-    kind: z.literal('replace-source'),
-    sourceId: id,
-    mediaId: id,
-    expected: z.strictObject({ id, duration: z.number().positive() }),
-  }),
-  z.strictObject({
-    kind: z.literal('appearance'),
-    trackId: id,
-    clipId: id.exactOptional(),
-    value: z.custom(isSequenceAppearance),
-  }),
-  z.strictObject({
-    kind: z.literal('style'),
-    trackId: id,
-    style: z.custom(isSequenceStyle),
-    replace: z.boolean(),
-  }),
-  z.strictObject({ kind: z.literal('remove-style'), trackId: id, styleId: id }),
-  z.strictObject({
-    kind: z.literal('target'),
-    family: z.enum(['focus', 'shape', 'label', 'effect']),
-    itemId: id,
-    toTrackId: id.nullable(),
-  }),
-  z.strictObject({ kind: z.literal('split-style'), trackId: id, styleId: id, time: instant }),
-  z.strictObject({
-    kind: z.literal('join'),
-    trackId: id,
-    leftId: id,
-    rightId: id,
-    settings: z.custom((value) => !!parseReviewTransitionSettings(value)).nullable(),
-  }),
-  z.strictObject({ kind: z.literal('split'), ...selection, time: instant }),
-  z.strictObject({
-    kind: z.literal('insert'),
-    sync,
-    overwrite: z.literal(true).exactOptional(),
-    still: z.literal(true).exactOptional(),
-    insertRange: range.exactOptional(),
-    trackId: id,
-    mediaId: id,
-    mute: z.boolean(),
-    camera: z.boolean().exactOptional(),
-    expected: z.strictObject({ id, duration: z.number().positive() }),
-    time: instant,
-    newTrack: z.boolean(),
-    ripple: z.boolean(),
-  }),
-  z.strictObject({
-    kind: z.literal('trim'),
-    partnerId: id.exactOptional(),
-    ...selection,
-    edge: z.enum(['start', 'end']),
-    sourceTime: instant,
-  }),
-  z.strictObject({ kind: z.literal('remove'), ...clipSelection, ripple: z.boolean() }),
-  z.strictObject({
-    kind: z.enum(['move', 'duplicate']),
-    solo: z.literal(true).exactOptional(),
-    ...clipSelection,
-    toTrackId: id,
-    time: instant,
-    ripple: z.boolean(),
-    closeGap: z.boolean().optional(),
-    overwrite: z.literal(true).exactOptional(),
-  }),
-  z.strictObject({ kind: z.literal('lock'), trackId: id, locked: z.boolean() }),
-  z.strictObject({ kind: z.literal('visibility'), trackId: id, visible: z.boolean() }),
-  z.strictObject({ kind: z.literal('order'), trackId: id, index: z.int().nonnegative() }),
-  z.strictObject({ kind: z.literal('shift'), trackId: id, seconds: z.number() }),
-  z.strictObject({ kind: z.literal('composition'), value: z.custom(isSequenceComposition) }),
-  z.strictObject({ kind: z.literal('position'), trackId: id, value: z.custom(isSequencePosition) }),
-  z.strictObject({ kind: z.literal('remove-position'), trackId: id, keyId: id }),
-  z.strictObject({
-    kind: z.literal('clip-fade'),
-    ...selection,
-    edge: z.enum(['start', 'end']),
-    seconds: z.number().min(0).max(172800),
-  }),
-  z.strictObject({
-    kind: z.literal('sync'),
-    ...selection,
-    seconds: z.number().min(-86400).max(86400),
-  }),
-  z.strictObject({
-    kind: z.literal('decoration'),
-    trackId: id,
-    value: z.custom(isSequenceDecoration).nullable(),
-  }),
-  z.strictObject({
-    kind: z.literal('hidden'),
-    trackId: id,
-    before: range.nullable(),
-    after: range.nullable(),
-  }),
-  z.strictObject({ kind: z.literal('add-track'), trackId: id }),
-  z.strictObject({
-    kind: z.literal('webcam-layout'),
-    trackId: id,
-    value: z.custom(isWebcamLayout),
-  }),
-  z.strictObject({ kind: z.literal('rename-track'), trackId: id, name: z.string().max(256) }),
-  z.strictObject({ kind: z.literal('delete-track'), trackId: id }),
-  z.strictObject({
-    kind: z.literal('clip-audio'),
-    ...selection,
-    patch: z
-      .strictObject({
-        muted: z.boolean().exactOptional(),
-        offset: z
-          .number()
-          .min(-audioClipFields.sourceOffset.max)
-          .max(audioClipFields.sourceOffset.max)
-          .exactOptional(),
-        volume: z
-          .number()
-          .min(audioClipFields.volume.min)
-          .max(audioClipFields.volume.max)
-          .nullable()
-          .exactOptional(),
-        fadeIn: audioFade.exactOptional(),
-        fadeOut: audioFade.exactOptional(),
-        speedMode: z.enum(['speed', 'mute']).exactOptional(),
-      })
-      .refine((value) => Object.keys(value).length > 0),
-  }),
-  z.strictObject({
-    kind: z.literal('track-audio'),
-    trackId: id,
-    audio: z.custom(isSequenceAudioSettings),
-  }),
-  z.strictObject({ kind: z.literal('gain'), trackId: id, gain: z.custom(isSequenceGain) }),
-  z.strictObject({ kind: z.literal('remove-gain'), trackId: id, gainId: id }),
-  z.strictObject({ kind: z.literal('detach'), ...selection, lane: z.enum(['voiceover', 'music']) }),
-  z.strictObject({
-    kind: z.literal('sound'),
-    soundId: id,
-    edit: z.discriminatedUnion('kind', [
-      z.strictObject({ kind: z.literal('remove') }),
-      z.strictObject({
-        kind: z.literal('fade'),
-        edge: z.enum(['fadeIn', 'fadeOut']),
-        seconds: audioFade,
-      }),
-      z.strictObject({ kind: z.enum(['move', 'split', 'trim-start', 'trim-end']), time: instant }),
-      z.strictObject({ kind: z.literal('settings'), audio: z.custom(isSequenceAudioSettings) }),
-    ]),
-  }),
-  z.strictObject({
-    kind: z.literal('cut'),
-    sync,
-    discard: z.boolean().exactOptional(),
-    trackId: id,
-    range,
-    mode: z.enum(['ripple', 'background']),
-    requested: range.optional(),
-    cutId: id.optional(),
-  }),
-  z.strictObject({ kind: z.literal('restore'), trackId: id, cutId: id }),
-  z.strictObject({
-    kind: z.literal('speed'),
-    anchorEnd: z.literal(true).exactOptional(),
-    spacing: z.enum(['free', 'shift', 'overwrite']).exactOptional(),
-    trackIds: z.array(id).nonempty(),
-    range,
-    rate: z.number().refine(isSequenceRate),
-    audio: z.enum(['speed', 'mute']).optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('hold'),
-    ...selection,
-    hold: z.strictObject({
-      id,
-      at: instant,
-      frameTime: instant,
-      frameDuration: z.number().positive(),
-      duration: z.number().positive(),
-      shiftCamera: z.boolean(),
-      shiftAudio: z.boolean(),
-    }),
-  }),
-  z.strictObject({
-    kind: z.literal('update-hold'),
-    ...selection,
-    holdId: id,
-    patch: z
-      .strictObject({
-        at: instant.optional(),
-        duration: z.number().positive().optional(),
-        shiftCamera: z.boolean().optional(),
-        shiftAudio: z.boolean().optional(),
-      })
-      .nullable(),
-  }),
-]);
+const sequenceSchema = montageEditSchema({
+  framing: clipFramingSchema,
+  structure: sequenceStructureSchema,
+  layerStyle: sequenceLayerStyleSchema,
+  lane: z.enum(videoOutputLanes),
+  rate: z.number().refine(isSequenceRate),
+  maxFade: MAX_AUDIO_FADE_SECONDS,
+  maxOffset: audioClipFields.sourceOffset.max,
+  minVolume: audioClipFields.volume.min,
+  maxVolume: audioClipFields.volume.max,
+  appearance: z.custom(isSequenceAppearance),
+  style: z.custom(isSequenceStyle),
+  composition: z.custom((value) => isSequenceComposition(value, readSpeedRamps)),
+  position: z.custom(isSequencePosition),
+  decoration: z.custom(isSequenceDecoration),
+  webcamLayout: z.custom(isWebcamLayout),
+  gain: z.custom(isSequenceGain),
+  audio: z.custom(isSequenceAudioSettings),
+  settings: z.custom((value) => !!parseReviewTransitionSettings(value)),
+});
+/** Connected commands identify library media by ID. The session resolves the source facts. */
 type ApprovedSequenceCommand =
   | ClipTimingCommand
   | Extract<
@@ -313,22 +137,131 @@ type ApprovedSequenceCommand =
       { kind: Exclude<z.infer<typeof sequenceSchema>['kind'], 'insert' | 'replace-source'> }
     >
   | ReviewLibraryReplacement
-  | ReviewLibraryInsert;
+  | ReviewLibraryInsert
+  | ReviewLibraryBatch
+  | ReviewClipboardCommand;
+type Sequence = NonNullable<ReviewDocument['sequence']>;
+type IncomingSequence =
+  | Exclude<ApprovedSequenceCommand, { kind: 'speed' }>
+  | Extract<z.infer<typeof sequenceSchema>, { kind: 'speed' }>;
+
+const publicCommand = z.custom<IncomingSequence>(
+  (input) => sequenceSchema.safeParse(input).success
+);
+
+/** The connected editor may retain a cropped parent window or requested handles. The
+ * public protocol always provides a goal and never chooses the parent clock. */
+const connectedSpeed = z.strictObject({
+  kind: z.literal('speed'),
+  rate: z.number().refine(isSequenceRate),
+  ramp: storedSpeedRamp.exactOptional(),
+  trackIds: z.array(id).nonempty().readonly(),
+  microphoneSourceIds: z.array(id).nonempty().readonly().exactOptional(),
+  range: z.strictObject({ start: z.number().nonnegative(), end: z.number().positive() }),
+  anchorEnd: z.literal(true).exactOptional(),
+  spacing: z.enum(['ripple', 'shift', 'free', 'overwrite']).exactOptional(),
+  audio: z.enum(['speed', 'mute']).exactOptional(),
+});
+const approvedSequenceCommand = z.union([publicCommand, connectedSpeed]);
+
+function primarySpeedTrack(sequence: Sequence, trackIds: readonly string[]) {
+  const track = sequence.tracks.find((track) => track.id === trackIds[0]);
+  if (!track || new Set(trackIds).size !== trackIds.length) throw Error('invalid-track');
+  return track;
+}
+
+function connectedCommand(input: unknown, sequence: Sequence): ApprovedSequenceCommand {
+  const result = connectedSpeed.safeParse(input);
+  if (!result.success) return parseSequenceCommand(input, sequence);
+  const command = result.data;
+  const { trackIds, microphoneSourceIds, range, ramp, rate } = command;
+  const primary = primarySpeedTrack(sequence, trackIds);
+  if (
+    range.start >= range.end ||
+    (microphoneSourceIds && new Set(microphoneSourceIds).size !== microphoneSourceIds.length)
+  )
+    throw Error('invalid-range');
+  if (ramp) {
+    const bounds = rangeSpeedMotion(primary, range);
+    const source = sequence.sources.find((source) => source.id === bounds?.sourceId);
+    if (
+      !bounds ||
+      !source ||
+      !parseSpeedRamp(ramp, rate, bounds.sourceStart, bounds.sourceEnd, source.duration)
+    )
+      throw Error('invalid-speed-ramp');
+  }
+  return command;
+}
+
+/** Resolve one admitted goal on the addressed track before the shared layout runs. */
+export function parseSequenceCommand(input: unknown, sequence: Sequence): ApprovedSequenceCommand {
+  const edit = publicCommand.parse(input);
+  if (edit.kind !== 'speed') return edit;
+  const { trackIds, microphoneSoundIds, range, ramp, rate, audio, ...other } = edit;
+  const primary = primarySpeedTrack(sequence, trackIds);
+  const microphoneSourceIds = microphoneSoundIds?.map((id) => {
+    const sound = sequence.sounds.find((s) => s.id === id);
+    if (
+      !sound ||
+      sound.start >= range.end ||
+      clipEnd(sound) <= range.start ||
+      endsAt(sound, range.start)
+    )
+      throw Error('recording-member');
+    return sound.sourceId;
+  });
+  if (microphoneSourceIds && new Set(microphoneSourceIds).size !== microphoneSourceIds.length)
+    throw Error('recording-member');
+  const target = {
+    ...other,
+    trackIds,
+    range,
+    ...(audio && { audio }),
+    ...(microphoneSourceIds && { microphoneSourceIds }),
+  };
+  if (!ramp) {
+    if (!isSequenceRate(rate)) throw Error('unsupported-rate');
+    return { ...target, rate };
+  }
+  const bounds = rangeSpeedMotion(primary, range);
+  if (!bounds) throw Error('discontinuous-motion');
+  const first = primary.clips.find((clip) => clip.start === range.start && !clip.cut);
+  const previous =
+    first?.ramp &&
+    first.ramp.sourceStart === bounds.sourceStart &&
+    first.ramp.sourceEnd === bounds.sourceEnd
+      ? SpeedRamp.restore(first.ramp, first.rate, first.sourceStart, first.sourceEnd)
+      : undefined;
+  return { ...target, ...resolveSpeedSetting(bounds, { ramp, rate }, false, previous) };
+}
+
+const templateStyle = z.custom<TemplateStyleCommand>((input) => {
+  const result = sequenceSchema.safeParse(input);
+  return (
+    result.success &&
+    (result.data.kind === 'appearance' || (result.data.kind === 'style' && !result.data.replace))
+  );
+});
+
 const target = z.strictObject({
   kind: z.literal('text'),
   fragmentId: id,
   field: z.literal('text'),
 });
-const schema = z.discriminatedUnion('kind', [
+type ProjectControl = z.infer<typeof projectControlSchema>;
+const editorSchema = z.discriminatedUnion('kind', [
   reviewCommand,
   z.strictObject({ kind: z.literal('sequence-preview'), mediaId: id }),
+  z.strictObject({ kind: z.literal('sequence-styles'), commands: z.array(templateStyle).min(2) }),
   z.strictObject({
     kind: z.literal('sequence'),
-    command: z.custom<ApprovedSequenceCommand>((input) => sequenceSchema.safeParse(input).success),
+    command: approvedSequenceCommand,
   }),
   z.strictObject({
     kind: z.literal('content'),
     content: z.unknown(),
+    videoTrackId: id.exactOptional(),
     typing: z
       .strictObject({
         actionId: id,
@@ -341,10 +274,7 @@ const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('advanced'), advanced: z.unknown() }),
   z.strictObject({ kind: z.literal('draft'), annotation: z.unknown(), before: z.unknown() }),
   z.strictObject({ kind: z.literal('commit'), operation: z.unknown(), consumeDraft: z.boolean() }),
-  z.strictObject({
-    kind: z.literal('history'),
-    direction: z.union([z.enum(['start', 'undo', 'redo']), z.strictObject({ entryId: id })]),
-  }),
+  z.strictObject({ kind: z.literal('history'), direction: z.enum(['undo', 'redo']) }),
   z.strictObject({
     kind: z.literal('tracks'),
     changes: z
@@ -364,6 +294,7 @@ const schema = z.discriminatedUnion('kind', [
   audioCommand,
   z.strictObject({
     kind: z.literal('sequence-video'),
+    audio: z.literal(true).optional(),
     upload: z.uuid().optional(),
     libraryId: id.optional(),
     still: z.literal(true).optional(),
@@ -400,34 +331,23 @@ const schema = z.discriminatedUnion('kind', [
     attachment: z.enum(['content', 'viewport']).optional(),
     plane: z.strictObject({ width: z.number().positive(), height: z.number().positive() }),
   }),
-  z.strictObject({
-    kind: z.literal('project-cover'),
-    url: z
-      .string()
-      .max(512 * 1024)
-      .regex(/^data:image\/(webp|png);base64,[A-Za-z0-9+/]+=*$/),
-  }),
-  z.strictObject({ kind: z.literal('rename'), name: z.string().trim().min(1).max(256) }),
-  z.strictObject({ kind: z.literal('reset'), sourceId: id.optional() }),
   z.strictObject({ kind: z.literal('save') }),
   z.strictObject({ kind: z.literal('flush') }),
-  z.strictObject({ kind: z.literal('autosave'), enabled: z.boolean() }),
 ]);
+const schema = z.union([editorSchema, projectControlSchema]);
 type Command = z.infer<typeof schema>;
 export type EditorAction =
   | z.infer<typeof reviewCommand>
   | AudioAction
   | ({ kind: 'sequence-video'; still: true; copy: false; signal: AbortSignal } & StillInput)
-  | { kind: 'sequence-video'; file: File; signal: AbortSignal; copy: boolean }
+  | { kind: 'sequence-video'; audio?: true; file: File; signal: AbortSignal; copy: boolean }
   | ImageAction
   | PresentationAction
-  | Extract<Command, { kind: 'annotation' | 'sequence' | 'reset' | 'sequence-preview' }>
+  | Extract<Command, { kind: 'annotation' | 'sequence' | 'sequence-preview' | 'sequence-styles' }>
+  | ProjectControl
   | ReviewEditorChange
   | { kind: 'advanced'; advanced: unknown }
   | { kind: 'tracks'; changes: Parameters<Session['setTrackControls']>[0] }
-  | { kind: 'project-cover'; url: string }
-  | { kind: 'rename'; name: string }
-  | { kind: 'autosave'; enabled: boolean }
   | { kind: 'save' | 'flush' };
 export type EditorReceipt = {
   sequence: number;
@@ -440,21 +360,25 @@ export type EditorReceipt = {
 };
 
 function parseField(
-  change: Extract<Command, { kind: ReviewEditorChange['kind'] }>,
-  duration: number
+  change: Extract<Command, { kind: Exclude<ReviewEditorChange['kind'], 'history'> }>,
+  duration: number,
+  document: ReviewDocument
 ): ReviewEditorChange {
   switch (change.kind) {
     case 'advanced': {
-      const advanced = loadQuickEditAdvancedState(change.advanced);
+      const advanced = loadQuickEditAdvancedState(change.advanced, undefined, readSpeedRamps);
       if (!advanced) throw new Error('invalid');
       return { kind: 'advanced', advanced };
     }
-    case 'history':
-      return change;
     case 'content': {
-      const content = loadQuickEditAdvancedContentState(change.content);
+      const content = loadQuickEditAdvancedContentState(change.content, readSpeedRamps);
       if (!content) throw new Error('invalid');
-      return { kind: 'content', content, ...(change.typing ? { typing: change.typing } : {}) };
+      return {
+        kind: 'content',
+        content,
+        ...(change.videoTrackId && { videoTrackId: change.videoTrackId }),
+        ...(change.typing && { typing: change.typing }),
+      };
     }
     case 'draft': {
       const annotation = parseReviewAnnotation(change.annotation, duration, true);
@@ -464,9 +388,203 @@ function parseField(
       return { kind: 'draft', annotation, before };
     }
     case 'commit': {
-      const operation = parseReviewOperation(change.operation, duration);
+      const operation = parseReviewOperation(
+        change.operation,
+        duration,
+        'retained',
+        readSpeedRamps
+      );
+      if (operation?.target === 'edit' && operation.before) {
+        const current = document.edits.find((item) => item.id === operation.before?.id);
+        if (
+          (current?.kind === 'speed' || operation.before.kind === 'speed') &&
+          !sameReviewValue(current, operation.before)
+        )
+          throw Error('stale');
+      }
       if (!operation || operation.target === 'sequence') throw new Error('invalid');
       return { kind: 'commit', operation, consumeDraft: change.consumeDraft };
+    }
+  }
+}
+
+/** Only reference assets, canvas masks and clips admitted by this project. */
+export function checkSequenceReferences(
+  document: ReviewDocument,
+  command: ApprovedSequenceCommand
+): void {
+  const { sequence, advancedContent } = document;
+  if (!sequence) throw new Error('invalid');
+  if (command.kind === 'structure' && 'value' in command) {
+    const clips = new Set(sequence.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+    if (command.value.markers.some((marker) => marker.clipId && !clips.has(marker.clipId)))
+      throw new Error('invalid');
+    return;
+  }
+  if (command.kind === 'layer-style') {
+    const mask = command.value.mask;
+    if (!mask) return;
+    const track = sequence.tracks.find((track) => track.id === command.trackId);
+    // The inspector keeps an existing mask editable while its source is unavailable.
+    if (track?.layerStyle?.mask?.sourceId === mask.sourceId) return;
+    const source = advancedContent.annotationEffects?.shapeClips?.find(
+      (shape) => shape.id === mask.sourceId
+    );
+    if (
+      !source ||
+      source.id === command.trackId ||
+      source.graphicTrack !== null ||
+      !isMatte(source)
+    )
+      throw new Error('invalid');
+    return;
+  }
+  if (command.kind !== 'style' && command.kind !== 'appearance' && command.kind !== 'composition')
+    return;
+  const references = (background: typeof advancedContent.background | undefined) => [
+    background?.enabled && background.type === 'image' ? background.assetId : undefined,
+    background?.rememberedImage?.assetId,
+  ];
+  const known = new Set(
+    sequence.tracks.flatMap((track) => [
+      ...references(track.appearance.background),
+      ...track.clips.flatMap((clip) => references(clip.appearance?.background)),
+      ...track.styles.flatMap((style) => references(style.appearance.background)),
+    ])
+  );
+  if (command.kind === 'composition') {
+    const previous = sequence.composition;
+    for (const id of references(advancedContent.background)) if (id) known.add(id);
+    if (previous) {
+      for (const scene of [previous.initial, ...previous.points])
+        for (const id of references(scene.background)) if (id) known.add(id);
+    }
+    const points = new Map(previous?.points.map((point) => [point.id, point]));
+    for (const scene of [command.value.initial, ...command.value.points]) {
+      const current =
+        'id' in scene && typeof scene.id === 'string' ? points.get(scene.id) : previous?.initial;
+      const fragments = new Map(current?.items.map((item) => [item.id, item.fragment]));
+      for (const item of scene.items) {
+        if (!item.fragment) continue;
+        const captured = item.fragment.montage;
+        const original = fragments.get(item.id);
+        if (
+          captured?.clips.some((clip) => clip.ramp) ||
+          original?.montage?.clips.some((clip) => clip.ramp)
+        ) {
+          if (
+            item.fragment?.sourceId !== original?.sourceId ||
+            !sameReviewValue(captured, original?.montage)
+          )
+            throw Error('invalid-speed-ramp');
+        }
+      }
+      if (references(scene.background).some((id) => id && !known.has(id)))
+        throw new Error('invalid');
+    }
+  } else {
+    const appearance = command.kind === 'style' ? command.style.appearance : command.value;
+    if (references(appearance.background).some((id) => id && !known.has(id)))
+      throw new Error('invalid');
+  }
+}
+
+// Only the host can create a sequence difference. A template can edit several existing targets.
+function planConnectedStyles(document: ReviewDocument, commands: TemplateStyleCommand[]) {
+  const { sequence } = document;
+  if (!sequence) throw Error('invalid');
+  let next = sequence;
+  const seen = new Set<string>();
+  const action = commands[0]!.kind;
+  for (const command of commands) {
+    if (command.kind !== action) throw Error('invalid');
+    const track = sequence.tracks.find((entry) => entry.id === command.trackId);
+    if (!track) throw Error('track-unavailable');
+    const target = command.kind === 'style' ? command.style.id : command.clipId;
+    if (!target || seen.has(target)) throw Error('invalid');
+    seen.add(target);
+    if (command.kind === 'style') {
+      const current = track.styles.find((item) => item.id === target);
+      if (!current || current.start !== command.style.start || current.end !== command.style.end)
+        throw Error('invalid');
+    }
+    checkSequenceReferences(document, command);
+    const plan = planSequenceEdit(next, command, () => crypto.randomUUID());
+    if (!plan) throw Error('invalid');
+    next = plan.after;
+  }
+  return {
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    target: 'sequence' as const,
+    action,
+    change: differenceOfSequence(sequence, next),
+  };
+}
+
+export async function applyProjectControl(
+  session: Session,
+  edit: ProjectControl,
+  available: () => boolean
+) {
+  return runProjectControl(session, projectControlSchema.parse(edit), available);
+}
+
+async function runProjectControl(
+  session: Session,
+  edit: ProjectControl | Extract<ReviewEditorChange, { kind: 'history' }>,
+  available: () => boolean
+) {
+  function check() {
+    if (!available()) throw new Error('stale');
+    if (session.getSnapshot().pending) throw new Error('busy');
+  }
+  check();
+  switch (edit.kind) {
+    case 'history':
+      return session.applyEditorChange(edit, available);
+    case 'rename':
+      return session.rename(edit.name);
+    case 'reset':
+      return session.reset(edit.sourceId);
+    case 'mode': {
+      const { advanced } = session.getSnapshot().snapshot.workspace;
+      const { ui } = advanced;
+      // The managed editor completes first entry, including zoom initialization, on mount.
+      if (ui.modeSelectionPending || (ui.mode === 'basic' && !ui.advancedTracksInitialized))
+        throw Error('advanced-required');
+      if (edit.mode === ui.mode) return;
+      return session.applyEditorChange(
+        {
+          kind: 'advanced',
+          advanced: {
+            ...advanced,
+            ui: { ...ui, mode: edit.mode, advancedTracksInitialized: true },
+          },
+        },
+        available
+      );
+    }
+    case 'autosave':
+      session.setAutosaveEnabled(edit.enabled);
+      return;
+    case 'project-cover': {
+      const cover = await dataUrlToBlob(edit.url);
+      check();
+      if (cover.type !== 'image/png' && cover.type !== 'image/webp') throw new Error('invalid');
+      const bytes = new Uint8Array(await cover.arrayBuffer());
+      check();
+      const header = inspectEffectRasterHeader(bytes, cover.type);
+      if (header.width !== 320 || header.height !== 180) throw new Error('invalid');
+      const bitmap = await createImageBitmap(cover);
+      try {
+        if (bitmap.width !== header.width || bitmap.height !== header.height)
+          throw new Error('invalid');
+      } finally {
+        bitmap.close();
+      }
+      check();
+      return session.setProjectCover(cover);
     }
   }
 }
@@ -491,7 +609,10 @@ export function projectCommands(
   events: ReturnType<typeof projectEvents>,
   active: (owner?: string, content?: boolean) => boolean,
   tasks?: ReturnType<typeof projectReview>,
-  media?: () => Pick<NonNullable<LoadedReview['sequenceMedia']>, 'prepareInsert'> | undefined
+  media?: () =>
+    | (Pick<NonNullable<LoadedReview['sequenceMedia']>, 'prepareInsert'> &
+        Partial<Pick<NonNullable<LoadedReview['sequenceMedia']>, 'bind'>>)
+    | undefined
 ) {
   async function apply(
     version: string,
@@ -533,6 +654,22 @@ export function projectCommands(
           Boolean(file) !== Boolean(change.upload)
         )
           throw Error('invalid');
+        if (change.audio) {
+          if (
+            !file ||
+            change.libraryId ||
+            change.still ||
+            before.snapshot.workspace.advanced.ui.mode !== 'advanced'
+          )
+            throw Error('invalid');
+          const result = await importSequenceAudio(file, change.copy, new AbortController().signal);
+          if (!available()) throw Error('stale');
+          return {
+            ...events.capture(),
+            checkpoint: null,
+            importedVideo: result.kind === 'duplicate' ? 'duplicate' : result.mediaId,
+          };
+        }
         if (change.still) {
           const input = file ? { file } : change.libraryId ? { libraryId: change.libraryId } : null;
           if (!input || change.copy) throw Error('invalid');
@@ -547,60 +684,40 @@ export function projectCommands(
         );
         return { ...events.capture(), checkpoint: null, importedVideo };
       }
+      case 'sequence-styles': {
+        if (file || !isSequenceWorkspace(workspace) || before.snapshot.draft)
+          throw Error('invalid');
+        const { ui } = workspace.advanced;
+        if (ui.mode !== 'advanced') throw Error('advanced-required');
+        if (ui.lockedTracks?.source || ui.lockedTracks?.style) throw Error('track-locked');
+        const operation = planConnectedStyles(before.document, change.commands);
+        accepted = await session.applyEditorChange(
+          { kind: 'commit', operation, consumeDraft: false },
+          available
+        );
+        break;
+      }
       case 'sequence-preview':
       case 'sequence': {
         if (file || !before.document.sequence) throw new Error('invalid');
         const ownerMedia = media?.();
         const admission = {
           available: () => available() && ownerMedia === media?.(),
-          ...(ownerMedia ? { prepareInsert: ownerMedia.prepareInsert } : {}),
+          ...(ownerMedia
+            ? {
+                prepareInsert: ownerMedia.prepareInsert,
+                ...(ownerMedia.bind && { bind: ownerMedia.bind }),
+              }
+            : {}),
         };
         if (change.kind === 'sequence-preview') {
           const preview = await session.previewSequenceInsert(change.mediaId, admission);
           if (!admission.available()) throw new Error('stale');
           return { ...events.capture(), checkpoint: null, preview };
         }
-        if (
-          change.command.kind === 'style' ||
-          change.command.kind === 'appearance' ||
-          change.command.kind === 'composition'
-        ) {
-          const references = (
-            background: typeof before.document.advancedContent.background | undefined
-          ) => [
-            background?.enabled && background.type === 'image' ? background.assetId : undefined,
-            background?.rememberedImage?.assetId,
-          ];
-          const known = new Set(
-            before.document.sequence.tracks.flatMap((track) => [
-              ...references(track.appearance.background),
-              ...track.clips.flatMap((clip) => references(clip.appearance?.background)),
-              ...track.styles.flatMap((style) => references(style.appearance.background)),
-            ])
-          );
-          const command = change.command;
-          if (command.kind === 'composition') {
-            const previous = before.document.sequence.composition;
-            for (const id of references(before.document.advancedContent.background))
-              if (id) known.add(id);
-            if (previous) {
-              for (const scene of [previous.initial, ...previous.points])
-                for (const id of references(scene.background)) if (id) known.add(id);
-            }
-            for (const scene of [command.value.initial, ...command.value.points]) {
-              if (references(scene.background).some((id) => id && !known.has(id)))
-                throw new Error('invalid');
-            }
-          } else if (
-            references(
-              command.kind === 'style'
-                ? command.style.appearance.background
-                : command.value.background
-            ).some((id) => id && !known.has(id))
-          )
-            throw new Error('invalid');
-        }
-        accepted = await session.commitSequence(change.command, admission);
+        const command = connectedCommand(change.command, before.document.sequence);
+        checkSequenceReferences(before.document, command);
+        accepted = await session.commitSequence(command, admission);
         break;
       }
       case 'audio': {
@@ -708,25 +825,13 @@ export function projectCommands(
         });
         break;
       }
-      case 'project-cover': {
-        const cover = await dataUrlToBlob(change.url);
-        const bitmap = await createImageBitmap(cover);
-        try {
-          if (bitmap.width !== 320 || bitmap.height !== 180 || !available()) throw Error('invalid');
-        } finally {
-          bitmap.close();
-        }
-        accepted = await session.setProjectCover(cover);
-        break;
-      }
+      case 'history':
+      case 'project-cover':
       case 'rename':
-        accepted = await session.rename(change.name);
-        break;
       case 'reset':
-        accepted = await session.reset(change.sourceId);
-        break;
+      case 'mode':
       case 'autosave':
-        session.setAutosaveEnabled(change.enabled);
+        accepted = await runProjectControl(session, change, available);
         break;
       case 'save':
         accepted = await session.saveBuffered();
@@ -738,12 +843,19 @@ export function projectCommands(
         accepted = await session.setTrackControls(change.changes, available);
         break;
       default:
+        if (
+          change.kind === 'content' &&
+          change.videoTrackId &&
+          !basis?.document.sequence?.tracks.some((track) => track.id === change.videoTrackId)
+        )
+          throw new Error('track-unavailable');
         accepted = await session.applyEditorChange(
           parseField(
             change,
             before.document.sequence
               ? sequenceDuration(before.document.sequence, before.document.advancedContent.audio)
-              : workspace.source.duration
+              : workspace.source.duration,
+            before.document
           ),
           available,
           basis

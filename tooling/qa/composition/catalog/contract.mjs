@@ -17,6 +17,11 @@ import { createCiProductControlOccurrences } from '../../../ci/product-control-p
 
 export const QA_EXECUTION_CONTRACT_WRAPPERS = CANONICAL_WRAPPER_IDS;
 
+// A blocked step denies proof even when the complete population is still required.
+export function isBlockingQaStep(step) {
+  return step?.status === 'failed' || step?.status === 'blocked';
+}
+
 function createNoTargetsStep() {
   return {
     label: 'No applicable targets',
@@ -124,7 +129,7 @@ function resolveContract({ wrapperId, mode, hasFailure, formatBarrierFailure }) 
     return { required: tupleLabels(STRUCTURAL_AUDIT_STEPS) };
   }
   if (wrapperId === 'qa:release-harness') {
-    if (mode === 'no-targets') return { required: ['QA release harness'] };
+    if (mode === 'no-targets') return { required: ['QA release harness'], optional: ['Format'] };
     const labels = tupleLabels(HARNESS_STEPS);
     return formatBarrierFailure
       ? { required: ['Format'], optional: labels.filter((label) => label !== 'Format') }
@@ -139,6 +144,65 @@ function resolveContract({ wrapperId, mode, hasFailure, formatBarrierFailure }) 
   throw new Error(`No QA execution contract for ${wrapperId}`);
 }
 
+export const DIAGNOSTIC_QUALITY_LABELS = Object.freeze([
+  'Changed-line readability',
+  'Dead commented code',
+  'Structural risk',
+]);
+
+export const DIAGNOSTIC_LINT_LABELS = Object.freeze(['Oxlint', 'Logging policy']);
+export const DIAGNOSTIC_GUARDRAIL_LABELS = Object.freeze([
+  ...FOCUSED_CODE_VIOLATION_LABELS.filter((label) => label !== 'Logging policy'),
+  'Messaging',
+]);
+export const PRODUCT_DIAGNOSTIC_LABELS = Object.freeze([
+  ...DIAGNOSTIC_QUALITY_LABELS,
+  ...DIAGNOSTIC_LINT_LABELS,
+  'HTML sanitizer ownership',
+  ...DIAGNOSTIC_GUARDRAIL_LABELS,
+]);
+
+function productDiagnosticContract(wrapperId, mode, steps, skipped) {
+  const harness = wrapperId === 'qa:release-harness' && mode === 'product-diagnostics';
+  const checkpoint = wrapperId === 'qa:checkpoint' && mode === 'product-diagnostics';
+  const embedded =
+    wrapperId === 'qa:closeout' && mode === 'executed-product-diagnostics-checkpoint-only';
+  const required = harness ? tupleLabels(HARNESS_STEPS) : ['Format', 'Harness QA'];
+  // Oxlint occurs once for the admitted harness and once for the product. Only
+  // a refusal in the original group can admit a diagnostic continuation.
+  const primary = steps.slice(0, required.length);
+  const hasRefusal = primary.some(
+    (step) => required.includes(step.label) && step.label !== 'Format' && isBlockingQaStep(step)
+  );
+  const format = steps.find((step) => step.label === 'Format');
+  if (
+    skipped ||
+    !(harness || checkpoint || embedded) ||
+    !hasRefusal ||
+    !['ok', 'skipped'].includes(format?.status)
+  ) {
+    throw new Error('Product diagnostics require a local harness refusal after formatting.');
+  }
+  const missing = required.filter((label) => !primary.some((step) => step.label === label));
+  if (missing.length)
+    throw new Error('Invalid diagnostic prerequisite, missing=[' + missing.join(', ') + ']');
+  return { required: [...required, ...PRODUCT_DIAGNOSTIC_LABELS] };
+}
+
+function allowsInputBlocker(wrapperId, mode, steps) {
+  if (mode === 'help') return false;
+  const localVerification =
+    wrapperId === 'qa:checkpoint' ||
+    wrapperId === 'qa:release-harness' ||
+    (wrapperId === 'qa:closeout' &&
+      mode.startsWith('executed-') &&
+      mode.endsWith('-checkpoint-only'));
+  return (
+    localVerification &&
+    steps.some((step) => step.label === 'Wrapper lifecycle' && step.status === 'blocked')
+  );
+}
+
 function countLabels(labels) {
   const counts = new Map();
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
@@ -147,17 +211,28 @@ function countLabels(labels) {
 
 /** Reject both emitted-but-unregistered and registered-but-unemitted wrapper steps. */
 export function assertQaExecutionContract({ wrapperId, mode = 'default', steps, skipped = false }) {
-  const hasFailure = steps.some((step) => step.status === 'failed');
+  const hasFailure = steps.some(
+    (step) => step.label !== 'Selected browser cases' && step.status === 'failed'
+  );
   const formatBarrierFailure =
     wrapperId === 'qa:release-harness' &&
     steps.length === 1 &&
     steps[0]?.label === 'Format' &&
     steps[0]?.status === 'failed';
-  const contract = resolveContract({ wrapperId, mode, hasFailure, formatBarrierFailure });
+  const contract = mode.includes('product-diagnostics')
+    ? productDiagnosticContract(wrapperId, mode, steps, skipped)
+    : resolveContract({ wrapperId, mode, hasFailure, formatBarrierFailure });
   const required = [...contract.required, ...(skipped ? ['No applicable targets'] : [])];
   const actualCounts = countLabels(steps.map(({ label }) => label));
   const requiredCounts = countLabels(required);
   const optionalCounts = countLabels(contract.optional ?? []);
+  if (
+    mode !== 'help' &&
+    (wrapperId === 'qa:checkpoint' || (wrapperId === 'qa:closeout' && mode.startsWith('executed-')))
+  ) {
+    optionalCounts.set('Selected browser cases', 1);
+  }
+  if (allowsInputBlocker(wrapperId, mode, steps)) optionalCounts.set('Wrapper lifecycle', 1);
   const missing = required.filter(
     (label) => (actualCounts.get(label) ?? 0) < requiredCounts.get(label)
   );

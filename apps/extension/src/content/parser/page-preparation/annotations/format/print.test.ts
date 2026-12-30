@@ -30,7 +30,7 @@ beforeEach(() => {
     return privateRoot;
   });
   printDocument = document.implementation.createHTMLDocument();
-  // jsdom does not create browsing contexts for shadow-tree frames. Only the test owns these refs.
+  // Control the browsing context and load result independently of jsdom’s about:blank frame.
   vi.spyOn(HTMLIFrameElement.prototype, 'contentDocument', 'get').mockReturnValue(printDocument);
   vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue(window);
 });
@@ -43,8 +43,11 @@ afterEach(() => {
 
 function mountPrintHost(event: 'load' | 'error' = 'load') {
   append.mockImplementation((host) => {
+    const frame = privateRoot.querySelector('iframe')!;
+    // jsdom can fire a successful about:blank load synchronously on insertion.
+    if (event === 'error') frame.onload = null;
     document.body.append(host);
-    privateRoot.querySelector('iframe')!.dispatchEvent(new Event(event));
+    frame.dispatchEvent(new Event(event));
   });
 }
 

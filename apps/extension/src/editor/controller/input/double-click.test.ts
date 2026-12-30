@@ -15,11 +15,44 @@ vi.mock('../events/text-target', async (importOriginal) => ({
 }));
 
 import { handleEditorDoubleClick } from './double-click';
+import { createCompoundPath } from '../../objects/compound-shape';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
 import { createEditorDrawingFabricObject } from '../../drawing/object/vector';
 import { readEditorDrawingObject } from '../../drawing/object/metadata';
 import { applyEditorDrawingInteractionControls } from '../../drawing/object/controls/apply';
 
 beforeEach(() => vi.clearAllMocks());
+
+it('enters the upper part of a compound without changing the saved selection', async () => {
+  isTextbox.mockReturnValue(false);
+  const canvas = new Canvas(document.createElement('canvas'));
+  try {
+    const owner = createCompoundPath(
+      createCompoundObjectFixture().sniptaleCompoundShape,
+      'owner',
+      'Outline'
+    );
+    if (!owner || owner === 'empty') throw new Error('Expected compound');
+    canvas.add(owner);
+    canvas.setActiveObject(owner);
+    const commitHistory = vi.fn(),
+      syncRuntimeState = vi.fn();
+    handleEditorDoubleClick({
+      canvas,
+      target: owner,
+      activeTool: 'select',
+      commitHistory,
+      syncRuntimeState,
+      event: new MouseEvent('dblclick', { clientX: 12, clientY: 2 }),
+    });
+    expect(canvas.getActiveObject()?.sniptaleId).toBe('upper');
+    expect(canvas.getObjects()).toEqual([owner]);
+    expect(commitHistory).not.toHaveBeenCalled();
+    expect(syncRuntimeState).toHaveBeenCalledOnce();
+  } finally {
+    await canvas.dispose();
+  }
+});
 
 function createBendDeletionFixture(zoom = 1) {
   isTextbox.mockReturnValue(false);

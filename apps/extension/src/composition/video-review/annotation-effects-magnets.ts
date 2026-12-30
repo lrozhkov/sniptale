@@ -1,10 +1,8 @@
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
-import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import {
-  resolveReviewMagnetAxisLock,
-  reviewAnnotationBodyGeometry,
-  reviewAnnotationPlanePoint,
+  reviewAnnotationMagnetAnchors,
+  reviewMagnetAlignment,
   type ReviewAnnotationGeometry,
   type ReviewMagnetAxisLock,
 } from './annotation-effects-geometry';
@@ -16,23 +14,6 @@ export type AnnotationMagnetLocks = Partial<Record<Axis, Lock>>;
 export type AnnotationMagnetGuide = { start: Point; end: Point };
 type Targets = Record<Axis, number[]>;
 type Body = { instance: ReviewAnnotationEffect; document: AnimationTemplate };
-
-function bounds(body: Body, geometry: ReviewAnnotationGeometry) {
-  const shape = reviewAnnotationBodyGeometry(body.instance, body.document, geometry);
-  if (!shape) return null;
-  const points = shape.corners.map((point) =>
-    reviewAnnotationPlanePoint(geometry, body.instance.attachment, point)
-  );
-  if (points.some((point) => !point)) return null;
-  const valid = points.filter((point): point is Point => point !== null);
-  const x = valid.map((point) => point.x),
-    y = valid.map((point) => point.y);
-  const minX = Math.min(...x),
-    maxX = Math.max(...x);
-  const minY = Math.min(...y),
-    maxY = Math.max(...y);
-  return { x: [minX, (minX + maxX) / 2, maxX], y: [minY, (minY + maxY) / 2, maxY] };
-}
 
 /** Freeze alignment candidates once per gesture; the caller supplies temporally active peers. */
 export function reviewAnnotationMagnetTargets(
@@ -49,7 +30,7 @@ export function reviewAnnotationMagnetTargets(
       peer.instance.attachment !== selected.attachment
     )
       continue;
-    const box = bounds(peer, geometry);
+    const box = reviewAnnotationMagnetAnchors(peer.instance, peer.document, geometry);
     if (box) {
       targets.x.push(...box.x);
       targets.y.push(...box.y);
@@ -76,52 +57,21 @@ export function snapReviewAnnotation(
     bypass?: boolean;
   }
 ) {
-  const { instance, document, geometry, size, targets } = args;
+  const { instance, document, geometry, size } = args;
   const transform = { ...instance.transform };
   const locks: AnnotationMagnetLocks = {};
   const guides: AnnotationMagnetGuide[] = [];
-  const box = bounds({ instance, document }, geometry);
-  const plane = geometry[instance.attachment];
-  const project = (point: Point) =>
-    instance.attachment === 'content'
-      ? projectQuickEditPoint(geometry.contentToViewport, point)
-      : point;
+  const box = reviewAnnotationMagnetAnchors(instance, document, geometry);
   const active = isReviewAnnotationMagnetActive(args.enabled ?? true, Boolean(args.bypass));
   if (!active || !box || !(size.width > 0 && size.height > 0)) return { transform, locks, guides };
   for (const axis of ['x', 'y'] as const) {
-    const other = axis === 'x' ? 'y' : 'x';
-    const center = box[other][1];
-    if (center === undefined) continue;
-    const distance = (anchor: number, target: number) => {
-      const start = project(axis === 'x' ? { x: anchor, y: center } : { x: center, y: anchor });
-      const end = project(axis === 'x' ? { x: target, y: center } : { x: center, y: target });
-      return start && end
-        ? Math.hypot(
-            ((end.x - start.x) * size.width) / geometry.viewport.width,
-            ((end.y - start.y) * size.height) / geometry.viewport.height
-          )
-        : Infinity;
-    };
-    const best = resolveReviewMagnetAxisLock({
-      anchors: box[axis],
-      targets: targets[axis],
-      previous: args.locks[axis],
-      distance,
-    });
-    if (!best) continue;
-    const value = box[axis][best.anchor];
-    if (value === undefined) continue;
-    const length = axis === 'x' ? plane.width : plane.height;
-    const next = transform[axis] + (best.target - value) / length;
+    const snap = reviewMagnetAlignment(args, instance.attachment, box, axis);
+    if (!snap) continue;
+    const next = transform[axis] + snap.shift;
     if (!Number.isFinite(next) || Math.abs(next) > 16) continue;
-    const start = project(axis === 'x' ? { x: best.target, y: 0 } : { x: 0, y: best.target });
-    const end = project(
-      axis === 'x' ? { x: best.target, y: plane.height } : { x: plane.width, y: best.target }
-    );
-    if (!start || !end) continue;
     transform[axis] = next;
-    locks[axis] = best;
-    guides.push({ start, end });
+    locks[axis] = snap.lock;
+    guides.push(snap.guide);
   }
   return { transform, locks, guides };
 }

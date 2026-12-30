@@ -1,6 +1,10 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { Download, LoaderCircle, ShieldCheck } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { estimateArchiveFolderCount } from '../../../workflows/media-hub-backup/v6/folders';
+import { folderItemKey, folderTree } from '../../../features/media-hub/folders/model';
+import { galleryFolderTarget } from '../folders/items';
+import { folderPath, GalleryFolderContext } from '../folders/navigation';
+import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
   SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS,
   createMediaHubBackupExportOptions,
@@ -146,6 +150,9 @@ function BackupDataClassesPanel({
         className="mt-2 grid gap-x-6 gap-y-1 text-[12px] leading-[18px] font-medium
         text-[var(--sniptale-color-text-secondary)] sm:grid-cols-2"
       >
+        {summary.folderCount !== undefined && (
+          <DataClassRow count={summary.folderCount} label={translate('gallery.folders.folders')} />
+        )}
         <DataClassRow
           count={summary.assetCount}
           label={translate('gallery.backupExportModal.classMedia')}
@@ -220,13 +227,22 @@ function BackupPrivacyOptionsGrid(props: {
 
 function BackupExportActions(props: {
   isExporting: boolean;
+  staleFolder: boolean;
   requiresPreparation: boolean;
   options: MediaHubBackupExportOptions;
   onClose: () => void;
   onExport: (options: MediaHubBackupExportOptions) => void;
   onOptionsChange: (options: MediaHubBackupExportOptions) => void;
 }) {
+  const { selected, folderIds } = props.options;
+  const emptyFolder =
+    folderIds &&
+    selected &&
+    selected.mediaAssetIds.length === 0 &&
+    selected.scenarioProjectIds.length === 0 &&
+    selected.videoProjectIds.length === 0;
   const hasOptionalData =
+    props.options.includeFolders === true ||
     props.options.includeDrafts ||
     props.options.includeTelemetry ||
     props.options.includeSourceMetadata ||
@@ -237,7 +253,7 @@ function BackupExportActions(props: {
       className="sticky bottom-0 z-10 -mx-4 mt-4 flex shrink-0 flex-wrap items-center justify-end gap-2
       bg-[var(--sniptale-color-surface-panel)] px-4 py-3"
     >
-      {hasOptionalData ? (
+      {hasOptionalData && !emptyFolder ? (
         <ProductActionButton
           compact
           type="button"
@@ -247,6 +263,7 @@ function BackupExportActions(props: {
             props.onOptionsChange(
               createMediaHubBackupExportOptions({
                 ...SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS,
+                includeFolders: false,
                 scope: props.options.scope,
                 ...(props.options.selected === undefined
                   ? {}
@@ -265,7 +282,7 @@ function BackupExportActions(props: {
       <ProductActionButton
         compact
         type="button"
-        disabled={props.isExporting}
+        disabled={props.isExporting || props.staleFolder}
         {...(props.isExporting ? { 'aria-busy': true } : {})}
         onClick={() => props.onExport(props.options)}
       >
@@ -315,6 +332,43 @@ function useBackupExportDraft({
   }, [draftOptions, onInspect, summary]);
 
   return { currentSummary, draftOptions, setDraftOptions };
+}
+
+function SelectedFolderPaths({ options }: { options: MediaHubBackupExportOptions }) {
+  const view = useContext(GalleryFolderContext);
+  if (!view?.folders.snapshot || options.scope !== 'selected' || !options.includeFolders)
+    return null;
+  const { folders } = view;
+  const selected = new Set(options.folderItems?.map(folderItemKey));
+  const paths = new Map<string, string>();
+  const branch = new Set(options.folderIds);
+  for (const id of branch) {
+    const node = folders.index.byId.get(id);
+    if (!node) continue;
+    paths.set('folder:' + id, folderPath(folders, node.tree, id));
+    for (const child of folders.index.children(node.tree, id)) branch.add(child.id);
+  }
+  for (const item of view.allItems) {
+    const target = galleryFolderTarget(item);
+    const key = folderItemKey(target);
+    if (!selected.has(key) || (!options.includeWebSnapshots && item.kind === 'web-archive'))
+      continue;
+    const path = folderPath(folders, folderTree(target.kind), folders.index.location(target));
+    paths.set('item:' + key, path + ' › ' + item.filename);
+  }
+  if (!paths.size) return null;
+  return (
+    <details className="mt-2 text-[13px]" open={paths.size <= 8}>
+      <summary className="cursor-pointer py-1">{translate('gallery.folders.selected')}</summary>
+      <ul className="sniptale-scroll-compact max-h-36 overflow-y-auto">
+        {Array.from(paths, ([id, path]) => (
+          <li className="break-all py-1" key={id}>
+            {path}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function BackupExportCompletion(props: {
@@ -402,6 +456,12 @@ export function BackupExportModalContent({
     options,
     summary,
   });
+  const folderSnapshot = useContext(GalleryFolderContext)?.folders.snapshot;
+  const staleFolder = !!(
+    draftOptions.includeFolders &&
+    draftOptions.folderRevision &&
+    draftOptions.folderRevision !== folderSnapshot?.revision
+  );
   const omitted = omittedRootCount ?? currentSummary?.omittedRootCount ?? 0;
   const omittedMessage = translate('gallery.backupExportModal.omittedRoots').replace(
     '{count}',
@@ -409,7 +469,7 @@ export function BackupExportModalContent({
   );
 
   const handleExport = async (nextOptions: MediaHubBackupExportOptions) => {
-    if (exporting || submittingRef.current) return;
+    if (exporting || submittingRef.current || staleFolder) return;
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
@@ -437,6 +497,7 @@ export function BackupExportModalContent({
       maxWidth="42rem"
       onClose={onClose}
     >
+      {staleFolder && <p role="alert">{translate('gallery.folders.changed')}</p>}
       {currentSummary ? (
         <>
           <BackupExportSummaryGrid options={draftOptions} summary={currentSummary} />
@@ -467,10 +528,23 @@ export function BackupExportModalContent({
               )}
             </span>
           </p>
+          {folderSnapshot && draftOptions.includeFolders && !staleFolder && (
+            <DataClassRow
+              label={translate('gallery.folders.folders')}
+              count={estimateArchiveFolderCount(folderSnapshot, draftOptions)}
+            />
+          )}
+          {preparation.remoteBytesUpperBound > 0 && draftOptions === options && (
+            <p>
+              {translate('gallery.folders.downloadSize')} ·{' '}
+              {formatBytes(preparation.remoteBytesUpperBound, 1)}
+            </p>
+          )}
           <p>{translate('gallery.backupExportModal.remotePreparation')}</p>
           <p>{translate('gallery.backupExportModal.nativePreparation')}</p>
         </div>
       ) : null}
+      {!staleFolder && <SelectedFolderPaths options={draftOptions} />}
       <BackupPrivacyOptionsGrid
         disabled={exporting}
         options={draftOptions}
@@ -478,6 +552,7 @@ export function BackupExportModalContent({
       />
       <BackupExportActions
         isExporting={exporting}
+        staleFolder={staleFolder}
         requiresPreparation={currentSummary === null}
         options={draftOptions}
         onClose={onClose}

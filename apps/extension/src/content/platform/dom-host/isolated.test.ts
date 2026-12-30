@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { applyIsolatedContentRootStyle } from './isolated';
 
 describe('applyIsolatedContentRootStyle', () => {
   it('resets host-page visual bleed before applying root-specific layout styles', () => {
     const element = document.createElement('div');
+    const declaration = vi.spyOn(element.style, 'cssText', 'set');
 
     applyIsolatedContentRootStyle(
       element,
@@ -18,7 +19,10 @@ describe('applyIsolatedContentRootStyle', () => {
       `
     );
 
-    expect(element.style.all).toBe('initial');
+    // The following layout overrides prevent the CSSOM from serializing the all shorthand.
+    expect(declaration).toHaveBeenCalledWith(expect.stringMatching(/^\s*all:\s*initial;/u));
+    declaration.mockRestore();
+    expect(element.style.color).toBe('initial');
     expect(element.style.display).toBe('block');
     document.body.append(element);
     expect(getComputedStyle(element).backgroundColor).toBe('rgba(0, 0, 0, 0)');

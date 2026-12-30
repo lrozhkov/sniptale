@@ -33,13 +33,22 @@ type Props<T extends ReviewPresetOption> = {
   layout?: 'list' | undefined;
   canApply: boolean;
   applyLabel?: string | undefined;
+  searchLabel?: string;
+  emptyLabel?: string;
   backCloses?: boolean | undefined;
   headerActions?: ReactNode;
+  /** A transfer with editable recipients requires explicit confirmation. */
+  confirmation?: ReactNode;
   onChoose(value: string): void;
   onApply(value: string | null): void;
   onCancel(): void;
   renderPreview(option: T, playing: boolean): ReactNode;
-  accessories?: { render(option: T): ReactNode; notice?: string | null; footerStart?: ReactNode };
+  accessories?: {
+    render(option: T): ReactNode;
+    notice?: string | null;
+    footerStart?: ReactNode;
+    stop?(): void;
+  };
   favorites: ReadonlySet<string>;
   onFavorite(value: string): void;
 };
@@ -159,16 +168,18 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
   const locale = useAppLocale();
   const applyLabel = props.applyLabel ?? translate('gallery.videoReview.presetDrawerApply');
   const backLabel = translate('common.actions.cancel');
+  const searchLabel = props.searchLabel ?? translate('gallery.videoReview.presetDrawerSearch');
   const titleId = useId();
   const categoriesId = useId();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('');
+  const [selectedCategory, setCategory] = useState('');
   const [showCategories, setShowCategories] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const motion = usePreviewTarget();
   const categories = [...new Set(props.options.flatMap((option) => option.categories ?? []))];
   const hasCategories = categories.length > 1;
+  const category = hasCategories && categories.includes(selectedCategory) ? selectedCategory : '';
   const terms = comparable(query, locale).split(/\s+/).filter(Boolean);
   const results = props.options.filter((option) => {
     if (favoritesOnly && !props.favorites.has(option.value)) return false;
@@ -193,7 +204,10 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
     (option) => option.value,
     (option) => !!option.disabled
   );
+  const canApply =
+    props.canApply && results.some((option) => option.value === props.draft && !option.disabled);
   const refresh = () => {
+    props.accessories?.stop?.();
     motion.stop();
     reset();
   };
@@ -244,7 +258,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
             className="review-preset-apply"
             aria-label={applyLabel}
             title={applyLabel}
-            disabled={!props.canApply}
+            disabled={!canApply}
             onClick={() => props.onApply(props.draft)}
           >
             <Check size={16} aria-hidden="true" />
@@ -255,8 +269,8 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
       <div className="review-preset-chrome">
         <div className="review-preset-tools">
           <SearchField
-            label={translate('gallery.videoReview.presetDrawerSearch')}
-            placeholder={translate('gallery.videoReview.presetDrawerSearch')}
+            label={searchLabel}
+            placeholder={searchLabel}
             disableTextAssistance
             value={query}
             inputRef={input}
@@ -336,19 +350,25 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
                 accessory={props.accessories?.render(option)}
                 motion={motion}
                 choose={() => props.onChoose(option.value)}
-                apply={() => props.onApply(option.value)}
+                apply={() =>
+                  props.confirmation ? props.onChoose(option.value) : props.onApply(option.value)
+                }
                 toggleFavorite={() => {
                   props.onFavorite(option.value);
-                  if (favoritesOnly) input.current?.focus();
+                  if (favoritesOnly) {
+                    props.accessories?.stop?.();
+                    input.current?.focus();
+                  }
                 }}
               />
             ))}
           </div>
         ) : (
-          <p>{translate('gallery.videoReview.presetDrawerNoResults')}</p>
+          <p>{props.emptyLabel ?? translate('gallery.videoReview.presetDrawerNoResults')}</p>
         )}
         {hasMore ? <div ref={tail} className="review-preset-tail" aria-hidden /> : null}
       </div>
+      {props.confirmation}
       <footer className="review-preset-footer">
         {props.accessories?.footerStart}
         <button type="button" onClick={props.onCancel}>
@@ -357,7 +377,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
         <button
           type="button"
           className="review-preset-footer-apply"
-          disabled={!props.canApply}
+          disabled={!canApply}
           onClick={() => props.onApply(props.draft)}
         >
           {applyLabel}

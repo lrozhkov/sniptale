@@ -191,14 +191,21 @@ it('keeps the pointer stable while an internal stop is settling', async () => {
 
   const button = container.querySelector('button');
   expect(button?.disabled).toBe(true);
-  expect(button?.className).toContain('disabled:cursor-pointer');
+  expect(button?.className).toContain('disabled:cursor-default');
   expect(button?.className).toContain('disabled:opacity-100');
 });
 
 it('renders error and disabled states and stops an active pointer session', async () => {
   const active = await renderButton(true);
   act(() =>
-    active.button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    active.button.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: 'mouse',
+      })
+    )
   );
   expect(active.onStop).toHaveBeenCalledOnce();
 
@@ -298,16 +305,28 @@ it('keeps dictation hidden when the saved preference cannot be read', async () =
 it('resets an unfinished pointer press when dictation is disabled and enabled again', async () => {
   const control = await renderButton(false);
   act(() =>
-    control.button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    control.button.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: 'mouse',
+      })
+    )
   );
   expect(control.onStart).toHaveBeenCalledOnce();
   const notify = preferenceMocks.subscribe.mock.calls[0]?.[0];
   act(() => notify({ enabled: false }));
   act(() => notify({ enabled: true }));
   act(() =>
-    container
-      ?.querySelector('button')
-      ?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    container?.querySelector('button')?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: 'mouse',
+      })
+    )
   );
   expect(control.onStart).toHaveBeenCalledTimes(2);
 });

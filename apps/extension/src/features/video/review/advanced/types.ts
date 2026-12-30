@@ -1,5 +1,6 @@
-import type { ReviewVisualPlacement } from '../visual-anchor';
+import type { ProjectedVisualClock, ReviewVisualPlacement } from '../visual-anchor';
 import type { CursorCompositionSettings } from '../../project/motion/spatial';
+import type { SpeechLevel } from '../../audio/speech-levels';
 import type { SourceAudioGainRange } from '../../audio/source-envelope';
 import type { AudioMixMode, VideoSceneBackgroundMotion } from '../../project/types/layout';
 import type {
@@ -45,7 +46,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 63;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 69;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -142,6 +143,15 @@ export type QuickEditCameraSceneInput = {
   windowHeader?: QuickEditWindowHeader | undefined;
 };
 
+type FocusClock = Pick<ProjectedVisualClock, 'offset' | 'motion'> & {
+  rate: number;
+  duration: number;
+};
+type FocusTransitionClock = FocusClock & {
+  enter: QuickEditZoomTransition;
+  exit: QuickEditZoomTransition;
+};
+
 /** Camera target normalized over the whole window (video plus optional header), excluding background. */
 /**
  * Zoom interval on the quick-editor timeline. `start`/`end` are timeline seconds,
@@ -153,15 +163,9 @@ export interface QuickEditZoomRegion extends ReviewVisualPlacement {
   /** Independent spatial effect; it never occupies or moves the zoom camera. */
   effect?: '3d';
   /** Derived source clock for a cut/rate slice; storage admission drops this field. */
-  spatialClock?: { offset: number; rate: number; duration: number };
+  spatialClock?: FocusClock;
   /** Derived phase clock for inserted time; storage admission drops this field. */
-  phaseClock?: {
-    offset: number;
-    rate: number;
-    duration: number;
-    enter: QuickEditZoomTransition;
-    exit: QuickEditZoomTransition;
-  };
+  phaseClock?: FocusTransitionClock;
   spatialMotion?: import('../../project/motion/spatial').CameraSpatialMotion;
 
   cameraFollow?: import('../../project/camera/cursor-policy').CameraFollowSettings;
@@ -183,13 +187,7 @@ export interface QuickEditZoomRegion extends ReviewVisualPlacement {
   motionBlur?: MotionBlurPhases;
   border?: import('../../project/scene/focus-appearance').QuickEditBorder;
   /** Derived only; parser drops this projection clock before persistence admission. */
-  borderClock?: {
-    offset: number;
-    rate: number;
-    duration: number;
-    enter: QuickEditZoomTransition;
-    exit: QuickEditZoomTransition;
-  };
+  borderClock?: FocusTransitionClock;
   spotlight?: import('../../project/scene/focus-appearance').QuickEditSpotlight;
   id: string;
   start: number;
@@ -334,7 +332,25 @@ export interface QuickEditCanvasSize {
   crop?: QuickEditRect;
 }
 
+/** File times follow trims and speed edits. Repeated insertions have separate occurrence IDs. */
+export interface ReviewSpeechEnhancement {
+  kind: 'original' | 'voiceover' | 'occurrence' | 'sound';
+  id: string;
+  phrases: SpeechLevel[];
+  denoise: boolean;
+}
+
 export interface QuickEditAudioState {
+  /** Approved local reductions in 48 kHz editor time, valid only for the measured mix. */
+  peakReduction?: {
+    signal: string;
+    count: number;
+    dips: import('../../audio/peak-reduction').ReviewPeakDip[];
+  };
+  /** Optional non-destructive source-time corrections, separate from the authored effects. */
+  speechEnhancement?: ReviewSpeechEnhancement[];
+  /** One master correction per output. Measurements belong to the current editor only. */
+  normalization?: 'tutorial-v1';
   /** Admitted alpha metadata; playback uses ordinary voiceover clips only. */
   originalSpeech?: import('../speech-transcript').ReviewOriginalSpeech;
   /** Current video mapping used only to project anchored voiceover into playback slices. */
@@ -496,6 +512,14 @@ export type QuickEditCursorMotion = import('../../project/cursor-motion').Cursor
     /** Gallery-only inheritance flags; absent on legacy clips means explicit custom style and path. */
     inherit?: QuickEditCursorMotionInherit;
   };
+
+/** Transient sample clock and untouched authored spline for camera and pointer. */
+export type ProjectedCursorMotion = QuickEditCursorMotion & {
+  projection?: {
+    clock: ProjectedVisualClock;
+    source: import('../../project/cursor-focus-path/types').CursorFocusSegment;
+  };
+};
 
 export type QuickEditSourceStyleFamily = 'background' | 'windowHeader' | 'sourceFilters';
 

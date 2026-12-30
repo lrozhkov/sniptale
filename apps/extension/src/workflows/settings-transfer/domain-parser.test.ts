@@ -6,15 +6,77 @@ import {
   createRecommendedContextMenuTree,
 } from '../../contracts/settings/context-menu-layout';
 import { parseSettingsTransferDomains } from './domain-parser';
+import { fingerprintSettingsTransferDomains } from './fingerprint';
 import type { SettingsTransferDomainPayload } from '../../contracts/settings-transfer';
 
 function domains(contextMenu: SettingsTransferDomainPayload['data']) {
   return { 'interface.preferences': { schemaVersion: 1, data: { contextMenu } } };
 }
 
+it('validates both interface palettes and dormant colors before accepting any preferences', async () => {
+  const profile = { selected: 'warm', overrides: {} };
+  const pair = {
+    schemaVersion: 1,
+    light: profile,
+    dark: { selected: 'neutral', overrides: { nature: { accent: '#8deec2' } } },
+  };
+  const wrap = (palettes: SettingsTransferDomainPayload['data']) => ({
+    'interface.preferences': { schemaVersion: 1, data: { theme: 'dark', palettes } },
+  });
+  const parsed = parseSettingsTransferDomains(wrap(pair));
+  const canonical = wrap({
+    ...pair,
+    schemaVersion: 2,
+    dark: { ...pair.dark, overrides: { nature: { accent: '#8DEEC2', legacy: true } } },
+  });
+  expect(parsed).toEqual(canonical);
+  const roundTrip = parseSettingsTransferDomains(canonical);
+  expect(roundTrip).toEqual(canonical);
+  const fingerprint = await fingerprintSettingsTransferDomains(parsed, 'generation:1');
+  expect(await fingerprintSettingsTransferDomains(roundTrip, 'generation:1')).toBe(fingerprint);
+  expect(await fingerprintSettingsTransferDomains(roundTrip, 'generation:2')).not.toBe(fingerprint);
+  for (const invalid of [
+    null,
+    [],
+    { ...pair, revision: 1 },
+    { ...pair, schemaVersion: 3 },
+    { light: profile },
+    { ...pair, light: { ...profile, overrides: { nature: { accent: '#FFFFFF' } } } },
+  ]) {
+    expect(() => parseSettingsTransferDomains(wrap(invalid))).toThrow();
+  }
+});
+
 it.each(SUPPORTED_LOCALES)('round trips registered interface locale %s', (locale) => {
   const payload = { 'interface.preferences': { schemaVersion: 1, data: { locale } } };
   expect(parseSettingsTransferDomains(payload)).toEqual(payload);
+});
+
+it('round trips dormant reduced contrast only in v2 without importing acceptance', () => {
+  const pair = {
+    schemaVersion: 2,
+    light: { selected: 'neutral', overrides: { nature: { secondary: '#737373' } } },
+    dark: { selected: 'warm', overrides: {} },
+  };
+  const preferences = (data: SettingsTransferDomainPayload['data']) => ({
+    'interface.preferences': { schemaVersion: 1, data },
+  });
+  const valid = preferences({ palettes: pair });
+  expect(parseSettingsTransferDomains(valid)).toEqual(valid);
+  const contrastAcceptance = 'a'.repeat(64);
+  for (const data of [
+    { palettes: { ...pair, schemaVersion: 1 } },
+    { palettes: { ...pair, contrastAcceptance } },
+    { palettes: pair, contrastAcceptance },
+    {
+      palettes: {
+        ...pair,
+        dark: { ...pair.dark, overrides: { sniptale: { secondary: '#232323' } } },
+      },
+    },
+  ]) {
+    expect(() => parseSettingsTransferDomains(preferences(data))).toThrow();
+  }
 });
 
 it.each(['__unsupported__', 'EN', null, 1])('refuses unsupported interface locale %j', (locale) => {
@@ -190,6 +252,29 @@ it('refuses embedded quick-action artwork before the storage parser can admit it
         schemaVersion: 1,
         data: JSON.parse(JSON.stringify({ items: [action] })),
       },
+    })
+  ).toThrow();
+});
+
+const interactionFlags = { hand: true, details: false, keys: true };
+
+it.each([
+  null,
+  [],
+  { hand: false },
+  { ...interactionFlags, details: 1 },
+  { ...interactionFlags, hand: null },
+  { ...interactionFlags, keys: 'true' },
+  { ...interactionFlags, privateData: 'excluded' },
+  { ...interactionFlags, video: { hand: false } },
+  { ...interactionFlags, scenario: { keys: true, extra: false } },
+  { ...interactionFlags, image: null },
+  { ...interactionFlags, image: {} },
+  { ...interactionFlags, image: { keys: 1 } },
+])('rejects malformed or partial interaction transfers %#', (interaction) => {
+  expect(() =>
+    parseSettingsTransferDomains({
+      'interface.preferences': { schemaVersion: 1, data: { interaction } },
     })
   ).toThrow();
 });

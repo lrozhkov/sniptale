@@ -13,8 +13,7 @@ import {
   type KnownLibrarySourceClaim,
 } from './asset-publication-payload';
 import { admitKnownLibraryPublication } from './known-library-source';
-import { readWorkspaceStorage } from '../review-workspaces/storage';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { readWorkspaceStorage, inspectStoredWorkspace } from '../review-workspaces/storage';
 export type {
   ProjectAssetPublicationOptions,
   ProjectAssetPublicationPayload,
@@ -186,7 +185,7 @@ async function publishProjectMediaAsset(args: {
       if (args.requiredReviewAnnotationEffect) {
         const claim = args.requiredReviewAnnotationEffect;
         const stored = await readWorkspaceStorage(tx, claim.aggregateId);
-        const workspace = parseVideoWorkspace(stored.logical);
+        const workspace = inspectStoredWorkspace(stored).workspace;
         if (
           !workspace ||
           !reviewWorkspaceHasAnnotationEffectResource(workspace, claim, {

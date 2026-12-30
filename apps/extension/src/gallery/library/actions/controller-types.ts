@@ -1,14 +1,16 @@
-import type { RetainedLibraryPlan } from '../../../workflows/sync-transfer/retained-library';
 import type { GalleryDeletionRequest } from '../deletion/types';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type {
-  MediaHubBackupExportOptions,
   MediaHubBackupSummary,
   MediaHubImportConflictStrategy,
-  MediaHubLocalBackupSummary,
 } from '../../../workflows/media-hub-backup/index';
 import type { GalleryItem } from '../items';
-import type { GalleryPreviewSessionState, GalleryRefresh } from '../types';
+import type {
+  GalleryFolders,
+  GalleryPreviewSessionState,
+  GalleryRefresh,
+  PendingExportState,
+} from '../types';
 import type { ActiveImportState } from '../import-types';
 import type { PendingMediaFileImportState } from '../import-types';
 import type { PendingWebSnapshotImportState } from '../import-types';
@@ -18,13 +20,6 @@ interface PendingImportState {
   resumeOperationId?: string;
   resumeStrategy?: MediaHubImportConflictStrategy;
   summary: MediaHubBackupSummary;
-}
-
-interface PendingExportState {
-  omittedRootCount?: number;
-  options: MediaHubBackupExportOptions;
-  summary: MediaHubLocalBackupSummary | null;
-  preparation?: RetainedLibraryPlan;
 }
 
 interface GalleryConfirmDialogState {
@@ -61,6 +56,7 @@ interface GalleryPreviewActionState {
 }
 
 interface GalleryImportActionState {
+  folders?: Pick<GalleryFolders, 'offerImport'>;
   derived: {
     allItems: GalleryItem[];
   };
@@ -82,6 +78,11 @@ interface GalleryBackupExportActionState {
   };
 }
 
+export type GalleryDownloadSurface = Pick<
+  GalleryBackupExportControllerActions['surface'],
+  'replaceActiveBackupExport' | 'releaseActiveBackupExport'
+>;
+
 interface GallerySelectionControllerActions {
   selection: {
     setSelectedIds: Dispatch<SetStateAction<Set<string>>>;
@@ -90,7 +91,7 @@ interface GallerySelectionControllerActions {
   preview: {
     setPreview: Dispatch<SetStateAction<GalleryPreviewSessionState>>;
   };
-  surface: {
+  surface: GalleryDownloadSurface & {
     setDeletionRequest: Dispatch<SetStateAction<GalleryDeletionRequest | null>>;
     setConfirmDialog: Dispatch<SetStateAction<GalleryConfirmDialogState | null>>;
   };
@@ -109,7 +110,7 @@ interface GalleryPreviewControllerActions {
   storage: {
     refresh: GalleryRefresh;
   };
-  surface: {
+  surface: GalleryDownloadSurface & {
     setConfirmDialog: Dispatch<SetStateAction<GalleryConfirmDialogState | null>>;
   };
 }
@@ -174,6 +175,7 @@ export interface GalleryBackupExportController {
 export interface GallerySurfaceController {
   actions: {
     surface: {
+      setLibraryPage?: Dispatch<SetStateAction<import('./library-page').LibraryPage | null>>;
       beginBlockingOperation: () => () => void;
       setBanner: Dispatch<SetStateAction<string | null>>;
       setConfirmDialog: Dispatch<SetStateAction<GalleryConfirmDialogState | null>>;

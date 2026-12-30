@@ -4,7 +4,9 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { readReviewAnnotationEffectDocument } from '../../../features/video/review/annotation-effects/validation';
+import { createReviewPrivacy } from '../../../features/video/review/annotation-effects/shape';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { createReviewCaptionSettings } from '../../../features/video/review/text-document';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import {
   replayReviewHistory,
@@ -4125,7 +4127,7 @@ it('invalidates format 7 head on proxied ordinal -2 mutation and refuses narrow 
   ]);
 });
 
-function usePreviousRows(version = 49) {
+function installPreviousRows(version = 49) {
   const head = rows.get('video_workspaces')!.get(id);
   const history = rows.get('video_workspace_history')!;
   const current = history.get(JSON.stringify([id, -1]));
@@ -4148,7 +4150,7 @@ it('compacts schema 49 on the first overflow without losing retained history', a
   const seeded = seedFormat6Workspace({
     history: buildAnnotationHistory(EDITOR_HISTORY_LIMITS.maxActions),
   });
-  usePreviousRows();
+  installPreviousRows();
   resetCounters();
   const ack = await publishVideoWorkspaceDelta({
     aggregateId: id,
@@ -4166,7 +4168,7 @@ it('compacts schema 49 on the first overflow without losing retained history', a
   expect(reopened?.workspace.history.at(-1)?.id).toBe('extra-0');
 });
 
-it.each([49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62])(
+it.each([49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68])(
   'admits schema %i without rewriting evidence and reopens after undo and redo',
   async (version) => {
     const advanced = createQuickEditAdvancedState();
@@ -4182,12 +4184,12 @@ it.each([49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62])(
         },
       ],
     });
-    const head = usePreviousRows(version);
+    const head = installPreviousRows(version);
     const digest = head['currentDocumentDigest'];
     head['currentDocumentDigest'] = '0'.repeat(64);
     await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
     head['currentDocumentDigest'] = digest;
-    head['baselineSchemaVersion'] = 63;
+    head['baselineSchemaVersion'] = advanced.schemaVersion;
     await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
     head['baselineSchemaVersion'] = version;
     const evidence = structuredClone(rows);
@@ -4221,6 +4223,225 @@ it.each([49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62])(
   }
 );
 
+async function expectFirstChangeAtCurrentSchema(
+  version: number,
+  operation: Extract<ReviewOperation, { target: 'advancedContent' }>
+) {
+  const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
+  const seeded = seedFormat6Workspace({
+    history: [{ target: 'advancedContent', id: 'legacy', at: 1, before, after: operation.before }],
+  });
+  installPreviousRows(version);
+  const evidence = structuredClone(rows);
+  expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
+  expect(rows).toEqual(evidence);
+  const commands = [
+    { kind: 'append', operation },
+    { kind: 'cursor', direction: 'undo' },
+    { kind: 'cursor', direction: 'redo' },
+  ] as const;
+  for (const [index, delta] of commands.entries()) {
+    const request = {
+      aggregateId: id,
+      expectedRevision: seeded.revision + index,
+      expectedSourceAssetId: assetId,
+      expectedDraftRevision: null,
+      expectedGeneration: seeded.generation,
+      requestToken: operation.id + '-' + index,
+      delta,
+    };
+    const ack = await publishVideoWorkspaceDelta(request);
+    expect((await publishVideoWorkspaceDelta(request)).revision).toBe(ack.revision);
+    const { workspace } = (await readVideoWorkspace(id))!;
+    expect(workspace.history).toHaveLength(2);
+    expect(workspace.cursor).toBe(index === 1 ? 1 : 2);
+    const current = replayReviewHistory(
+      workspace.history,
+      workspace.cursor,
+      source,
+      workspace.baseline
+    );
+    expect(current.advancedContent).toEqual(index === 1 ? operation.before : operation.after);
+  }
+}
+
+it('retains the first font change over a schema 63 baseline through retries and undo/redo', async () => {
+  const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
+  const content = { ...before, actionsEnabled: false };
+  const captions = createReviewCaptionSettings();
+  captions.style.font = `face-file-${'d'.repeat(64)}`;
+  await expectFirstChangeAtCurrentSchema(63, {
+    target: 'advancedContent',
+    id: 'selected-font',
+    at: 2,
+    before: content,
+    after: { ...content, captions },
+  });
+});
+
+it.each(['normalization', 'speech'] as const)(
+  'preserves schema 64 fonts across the first audio change, retry, undo and redo (%s)',
+  async (kind) => {
+    const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
+    const captions = createReviewCaptionSettings();
+    captions.style.font = `face-file-${'d'.repeat(64)}`;
+    const content = { ...before, captions };
+    const audio: typeof before.audio =
+      kind === 'normalization'
+        ? { ...content.audio, normalization: 'tutorial-v1' }
+        : {
+            ...content.audio,
+            speechEnhancement: [
+              {
+                kind: 'original',
+                id: 'original',
+                denoise: false,
+                phrases: [{ start: 0, end: 1, gain: 1.2, clarity: false }],
+              },
+            ],
+          };
+    await expectFirstChangeAtCurrentSchema(64, {
+      target: 'advancedContent',
+      id: 'first-audio',
+      at: 2,
+      before: content,
+      after: { ...content, audio },
+    });
+  }
+);
+
+function legacyArrow(id = 'pointer', order = 0) {
+  return {
+    id,
+    kind: 'arrow' as const,
+    strokeWidth: 4,
+    start: 1,
+    end: 3,
+    order,
+    enabled: true,
+    fullFrame: false,
+    x: 0.25,
+    y: 0.375,
+    width: 0.5,
+    height: 0.25,
+    rotation: 0,
+    radius: 0,
+    opacity: 1,
+    fill: '#17191fff',
+  };
+}
+
+it('preserves schema 65 audio through the first graphic group, retry, undo and redo', async () => {
+  const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
+  const lane = {
+    enabled: true,
+    instances: [],
+    shapeClips: [legacyArrow(), { ...legacyArrow('second', 1), y: 0.625 }],
+  };
+  const content = {
+    ...before,
+    annotationEffects: lane,
+    audio: { ...before.audio, normalization: 'tutorial-v1' as const },
+  };
+  const group = {
+    id: 'group',
+    name: 'Group',
+    members: ['pointer', 'second'],
+    x: 0.5,
+    y: 0.625,
+    width: 0.5,
+    height: 0.5,
+    rotation: 0,
+    scale: 1,
+  };
+  await expectFirstChangeAtCurrentSchema(65, {
+    target: 'advancedContent',
+    id: 'first-group',
+    at: 2,
+    before: content,
+    after: { ...content, annotationEffects: { ...lane, graphicGroups: [group] } },
+  });
+});
+
+it('preserves schema 66 groups and library fonts through peak correction, retry, undo and redo', async () => {
+  const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
+  const captions = createReviewCaptionSettings();
+  captions.style.font = `face-file-${'d'.repeat(64)}`;
+  const content = {
+    ...before,
+    captions,
+    audio: { ...before.audio, normalization: 'tutorial-v1' as const },
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [legacyArrow(), { ...legacyArrow('second', 1), y: 0.625 }],
+      graphicGroups: [
+        {
+          id: 'group',
+          name: 'Group',
+          members: ['pointer', 'second'],
+          x: 0.5,
+          y: 0.625,
+          width: 0.5,
+          height: 0.5,
+          rotation: 0,
+          scale: 1,
+        },
+      ],
+    },
+  };
+  const peakReduction = {
+    count: 1,
+    signal: 'c'.repeat(64),
+    dips: [
+      { start: 12000, end: 12480, db: 5 },
+      { start: 16800, end: 17040, db: 4.5 },
+    ],
+  };
+  await expectFirstChangeAtCurrentSchema(66, {
+    target: 'advancedContent',
+    id: 'first-peak-reduction',
+    at: 2,
+    before: content,
+    after: { ...content, audio: { ...content.audio, peakReduction } },
+  });
+});
+
+it('adds privacy over schema 67 through publication, retry, undo and redo', async () => {
+  const before = {
+    ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+    actionsEnabled: false,
+  };
+  const shapeClips = [createReviewPrivacy(0, 1, 0, 'cover'), createReviewPrivacy(0, 2, 1, 'blur')];
+  await expectFirstChangeAtCurrentSchema(67, {
+    target: 'advancedContent',
+    id: 'first-privacy',
+    at: 2,
+    before,
+    after: { ...before, annotationEffects: { enabled: true, instances: [], shapeClips } },
+  });
+});
+
+it('preserves schema 68 privacy across the first caption margin, retry, undo and redo', async () => {
+  const captions = createReviewCaptionSettings();
+  const before = {
+    ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+    captions,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [createReviewPrivacy(0, 1, 0, 'cover')],
+    },
+  };
+  await expectFirstChangeAtCurrentSchema(68, {
+    target: 'advancedContent',
+    id: 'first-caption-margin',
+    at: 2,
+    before,
+    after: { ...before, captions: { ...captions, style: { ...captions.style, margin: 0 } } },
+  });
+});
+
 it('reopens a schema 57 arrow over an older baseline without changing its digest', async () => {
   const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
   const after = {
@@ -4228,32 +4449,13 @@ it('reopens a schema 57 arrow over an older baseline without changing its digest
     annotationEffects: {
       enabled: true,
       instances: [],
-      shapeClips: [
-        {
-          id: 'pointer',
-          kind: 'arrow' as const,
-          strokeWidth: 4,
-          start: 1,
-          end: 3,
-          order: 0,
-          enabled: true,
-          fullFrame: false,
-          x: 0.25,
-          y: 0.375,
-          width: 0.5,
-          height: 0.25,
-          rotation: 0,
-          radius: 0,
-          opacity: 1,
-          fill: '#17191fff',
-        },
-      ],
+      shapeClips: [legacyArrow()],
     },
   };
   seedFormat6Workspace({
     history: [{ target: 'advancedContent', id: 'legacy', at: 1, before, after }],
   });
-  const head = usePreviousRows(57);
+  const head = installPreviousRows(57);
   const baseline = rows.get('video_workspace_history')!.get(JSON.stringify([id, 0]));
   Object.assign(
     baseline!,

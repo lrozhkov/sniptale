@@ -158,10 +158,10 @@
   --guide-callout-color: var(--sniptale-color-info);
 }
 .guide-note-callout[data-tone='warning'] {
-  --guide-callout-color: var(--sniptale-color-warning);
+  --guide-callout-color: var(--sniptale-color-signal-warning);
 }
 .guide-note-callout[data-tone='error'] {
-  --guide-callout-color: var(--sniptale-color-danger);
+  --guide-callout-color: var(--sniptale-color-signal-danger);
 }
 .guide-document article > header > span:not(.guide-voice-field) {
   max-width: 40%;
@@ -234,7 +234,7 @@
   > textarea:not(:disabled) {
   border-color: transparent;
   background: transparent;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-scenario-workspace
   .guide-page
@@ -242,7 +242,7 @@
   .guide-block[data-selected='false']
   .guide-voice-field
   > textarea:not(:disabled) {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-scenario-workspace
   .guide-page

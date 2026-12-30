@@ -114,6 +114,19 @@ it('outside dismissal keeps the destination focus', async () => {
   expect(document.activeElement).toBe(other);
   other.remove();
 });
+it('does not switch the document after dismissing a pending remote selection', async () => {
+  const gate = Promise.withResolvers<string>();
+  const prepare = vi.fn(() => gate.promise);
+  mocks.list.mockResolvedValue([
+    { id: 'remote', title: 'Image', detail: 'Details', updatedAt: 2, prepare },
+  ]);
+  await open();
+  await act(async () => query('editor.recent-images.item').click());
+  expect(prepare).toHaveBeenCalledTimes(1);
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await act(async () => gate.resolve('target'));
+  expect(mocks.open).not.toHaveBeenCalled();
+});
 it('shows empty and retryable loading error states', async () => {
   mocks.list.mockRejectedValueOnce(new Error('read refused'));
   await open();
@@ -142,6 +155,11 @@ it('navigates the menu by keyboard, returns focus on Tab, and respects dialog ow
             label: 'Save',
             icon: <span />,
             onSelect: onOrdinary,
+            after: (
+              <button type="button" role="menuitemcheckbox" aria-checked="false">
+                Hints
+              </button>
+            ),
           },
           {
             id: 'close',
@@ -160,14 +178,19 @@ it('navigates the menu by keyboard, returns focus on Tab, and respects dialog ow
 
   const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
   expect(menu).not.toBeNull();
-  const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
-  expect(items.length).toBe(14); // 2 actions + 12 recent rows
+  const items = Array.from(
+    menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"], [role="menuitemcheckbox"]')
+  );
+  expect(items.length).toBe(15); // 2 actions, 1 setting and 12 recent rows
+  expect(items[1]?.getAttribute('role')).toBe('menuitemcheckbox');
   expect(document.activeElement).toBe(items[0]);
 
   act(() => {
     items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   });
   expect(document.activeElement).toBe(items[1]);
+  act(() => items[1]!.click());
+  expect(query('editor.recent-images.panel')).not.toBeNull();
 
   act(() => {
     items[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));

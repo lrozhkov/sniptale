@@ -17,6 +17,33 @@ export function formatKeyboardCommandLines(commands: readonly KeyboardCommand[])
   return commands.map(([label, keys]) => `${label} — ${keys}`).join('\n');
 }
 
+/** Render the command column only. Clipboard text retains its original separators. */
+export function KeyboardShortcutKeys({ keys }: { keys: string }) {
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-center gap-[3px]">
+      {keys.split(' / ').map((part, index) => (
+        <span key={index} className="inline-flex max-w-full flex-wrap items-center gap-[3px]">
+          {index > 0 && <span className="text-[var(--sniptale-color-text-muted)]"> / </span>}
+          {part
+            .split(/(\s*\+\s*|[⌘⇧⌥]| (?=[←↑↓→]))/)
+            .filter(Boolean)
+            .map((key, position) =>
+              (key.trim() === '+' && part !== '+') || key === ' ' ? (
+                <span key={position} className="sr-only">
+                  {key}
+                </span>
+              ) : (
+                <kbd className="sniptale-shortcut-key" key={position}>
+                  {key}
+                </kbd>
+              )
+            )}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function KeyboardCommandList({ commands }: { commands: readonly KeyboardCommand[] }) {
   return (
     <dl className="space-y-1.5">
@@ -28,22 +55,8 @@ export function KeyboardCommandList({ commands }: { commands: readonly KeyboardC
           <dt className="min-w-[min(100%,9rem)] flex-1 text-[var(--sniptale-color-text-secondary)]">
             {label}
           </dt>
-          <dd className="flex max-w-full flex-wrap items-center gap-1">
-            {keys.split(' / ').map((part, index) => (
-              <span key={part} className="inline-flex items-center gap-1">
-                {index > 0 ? (
-                  <span className="text-[var(--sniptale-color-text-muted)]"> / </span>
-                ) : null}
-                <kbd
-                  className="inline-flex min-w-6 justify-center whitespace-nowrap
-                    rounded-[var(--sniptale-control-radius)] border border-[var(--sniptale-color-border-soft)]
-                    bg-[var(--sniptale-color-surface-hover)] px-1.5 font-sans text-[12px] font-medium
-                    leading-5 tabular-nums text-[var(--sniptale-color-text-primary)]"
-                >
-                  {part}
-                </kbd>
-              </span>
-            ))}
+          <dd className="max-w-full">
+            <KeyboardShortcutKeys keys={keys} />
           </dd>
         </div>
       ))}
@@ -96,6 +109,7 @@ export function KeyboardShortcutsDialog({
   copiedLabel,
   copyFailedLabel,
   showCopyFallback = false,
+  preferences,
   onClose,
   children,
 }: {
@@ -108,6 +122,7 @@ export function KeyboardShortcutsDialog({
   copiedLabel: string;
   copyFailedLabel: string;
   showCopyFallback?: boolean;
+  preferences?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -220,6 +235,7 @@ export function KeyboardShortcutsDialog({
               >
                 {children}
               </div>
+              {preferences && <div className="mt-4">{preferences}</div>}
             </ProductModalBody>
             {showCopyFallback && status === 'failed' && (
               <textarea

@@ -1,0 +1,46 @@
+.settings-font-library {
+  color: var(--sniptale-color-text-primary);
+  font: 400 13px/18px var(--sniptale-font-interface);
+}
+.settings-font-library .settings-font-item,
+.settings-font-library .settings-font-access,
+.settings-font-library .settings-font-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.settings-font-library .settings-font-item {
+  min-height: 40px;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+.settings-font-library .font-sample-caption {
+  flex: 1;
+  max-width: none;
+}
+.settings-font-library .settings-font-status,
+.settings-font-library .settings-font-access,
+.settings-font-library .settings-font-result {
+  font-size: 12px;
+  color: var(--sniptale-color-text-secondary);
+}
+.settings-font-library .settings-font-access {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.settings-font-library .settings-font-result {
+  overflow-wrap: anywhere;
+}
+.settings-font-library [role='alert'],
+.settings-font-library [data-error='true'] {
+  color: var(--sniptale-color-danger);
+}
+.settings-font-library .settings-font-item > button {
+  flex: none;
+}
+.settings-font-library .settings-font-item > .font-sample {
+  min-width: 48px;
+  flex: 1.4;
+  font-size: 19px;
+  line-height: 30px;
+}

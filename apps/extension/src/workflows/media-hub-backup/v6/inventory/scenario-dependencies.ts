@@ -1,4 +1,10 @@
 import { getAllScenarioStoredProjects } from '../../../../composition/persistence/scenario/storage';
+import type { RampFormat } from '../../../../features/video/review/speed-ramp-storage';
+import type {
+  RampWorkspaceSnapshot,
+  RampWorkspace,
+  VideoWorkspace,
+} from '../../../../composition/persistence/review-workspaces/contracts';
 import { readAllWorkspaceStorage } from '../../../../composition/persistence/review-workspaces/storage';
 import { parseMediaLibraryEntry } from '../../../../composition/persistence/media-library/read-guards';
 import {
@@ -126,6 +132,7 @@ export async function resolveBackupDependencySelection(
   options: MediaHubBackupExportOptions,
   admission: {
     includeAllDependencies?: boolean;
+    rampProjects?: ReadonlyMap<string, RampWorkspaceSnapshot>;
     admittedVideoProjects?: readonly VideoProjectEntry[];
     unavailableScenarioIds?: ReadonlySet<string>;
   } = {}
@@ -203,7 +210,7 @@ export async function resolveBackupDependencySelection(
       }
     }
   }
-  const reviews = (
+  const reviews: (VideoWorkspace | RampWorkspace)[] = (
     await readAllWorkspaceStorage(
       db.transaction([VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE], 'readonly')
     )
@@ -211,9 +218,11 @@ export async function resolveBackupDependencySelection(
     const workspace = parseVideoWorkspace(raw);
     return workspace ? [workspace] : [];
   });
+  for (const { workspace } of admission.rampProjects?.values() ?? []) reviews.push(workspace);
   if (options.scope === 'all') {
     for (const workspace of reviews)
-      if (workspace.sourceMediaId) reviewOwners.add(workspace.aggregateId);
+      if (workspace.sourceMediaId || workspace.formatVersion === 7)
+        reviewOwners.add(workspace.aggregateId);
   }
   const origins = new Map<string, string>(
     (await db.getAll(PROJECT_ASSETS_STORE)).flatMap((raw) => {
@@ -259,6 +268,7 @@ export async function resolveBackupDependencySelection(
 
 /** Check the frozen export roots before an unavailable Library source can be omitted. */
 export async function assertFailedMediaSourcesAreIndependent(args: {
+  reader?: RampFormat | undefined;
   failures: ReadonlyMap<string, unknown>;
   media: readonly MediaHubBackupRootInventoryItem[];
   scenarios: readonly MediaHubBackupRootInventoryItem[];
@@ -271,8 +281,12 @@ export async function assertFailedMediaSourcesAreIndependent(args: {
   };
   for (const root of args.media) {
     const { metadata } = await root.load();
-    const item = parsePortableMediaMetadata(metadata, { allowLibraryRelationships: true });
+    const item = parsePortableMediaMetadata(metadata, {
+      allowLibraryRelationships: true,
+      reader: args.reader,
+    });
     check(item.linkedSourceMediaId);
+    for (const source of item.reviewSources ?? []) check(source.libraryMediaId);
     check(item.projectAsset?.originMediaId);
     for (const asset of item.reviewAssets ?? []) {
       check(asset.libraryMediaId);

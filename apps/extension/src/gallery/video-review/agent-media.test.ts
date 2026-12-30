@@ -1,12 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { FONT_FILE_LIMIT } from '../../features/fonts/types';
+import * as fontImport from '../../workflows/fonts/import';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
+import { importGrantedFont } from './agent-media';
 import { createGalleryAgentSession } from './agent-session';
 import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
 import type { OutputContext } from './agent-output';
 
+type PrepareSpeech =
+  typeof import('../../workflows/video-review/text-voice').prepareReviewSpeechTake;
+
 const io = vi.hoisted(() => ({
   generate: vi.fn(),
+  speech: vi.fn<PrepareSpeech>(),
+  cleanup: vi.fn(),
   catalog: vi.fn(),
   prepare: vi.fn(),
   audio: vi.fn(),
@@ -18,7 +26,8 @@ vi.mock('../../workflows/ai-settings/query', () => ({
 }));
 vi.mock('../../workflows/video-review/text-voice', () => ({
   generateReviewTextVoice: io.generate,
-  cleanupReviewTextVoicePreview: vi.fn(async () => {}),
+  prepareReviewSpeechTake: io.speech,
+  cleanupReviewTextVoicePreview: async (...args: unknown[]) => io.cleanup(...args),
 }));
 vi.mock('../../workflows/video-review/text-voice-local', () => ({
   prepareReviewLocalTextVoice: io.prepare,
@@ -72,11 +81,8 @@ function mount(timelineAudio = false, seconds = 8.69) {
     resource: { session },
     exporter: { index: { boundaries: [0, 10], audioCodec: 'opus' } },
   } as unknown as OutputContext;
-  const agent = createGalleryAgentSession(
-    session,
-    () => true,
-    () => context
-  );
+  const available = vi.fn(() => true);
+  const agent = createGalleryAgentSession(session, available, () => context);
   const send = async (type: string, args: object) => {
     const { version } = await agent.execute({ type: 'project.inspect' });
     return agent.execute({ type, version, requestId: crypto.randomUUID(), ...args });
@@ -84,6 +90,7 @@ function mount(timelineAudio = false, seconds = 8.69) {
   return {
     session,
     agent,
+    available,
     send,
     edit: (edit: object) => send('timeline.edit', { edit }),
     close: async () => {
@@ -302,6 +309,161 @@ it('projects visual intervals through cut, speed and freeze', async () => {
   }
 });
 
+it('opens a font publication before reading the grant and preserves each successful status', async () => {
+  const upload = vi.fn<ReturnType<typeof fontImport.beginFontImport>>();
+  const begin = vi.spyOn(fontImport, 'beginFontImport').mockReturnValue(upload);
+  const download = Promise.withResolvers<Response>();
+  const fetcher = vi.fn().mockReturnValueOnce(download.promise);
+  vi.stubGlobal('fetch', fetcher);
+  const { signal } = new AbortController();
+  const load = () => importGrantedFont('My Face.WOFF2', signal, () => {});
+  upload.mockResolvedValueOnce('added');
+  const pending = load();
+  expect(begin).toHaveBeenCalledOnce();
+  expect(begin.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[0]!);
+  expect(fetcher).toHaveBeenCalledWith(
+    '/media/My%20Face.WOFF2',
+    expect.objectContaining({ signal })
+  );
+  expect(upload).not.toHaveBeenCalled();
+  download.resolve(new Response('data'));
+  await expect(pending).resolves.toBe('added');
+  expect(upload.mock.calls[0]![0]).toMatchObject({ name: 'My Face.WOFF2', size: 4 });
+  for (const status of ['duplicate', 'restored'] as const) {
+    fetcher.mockResolvedValueOnce(new Response('data'));
+    upload.mockResolvedValueOnce(status);
+    await expect(load()).resolves.toBe(status);
+  }
+});
+
+it('refuses missing, mismatched and oversized font grants before publication', async () => {
+  const upload = vi.fn<ReturnType<typeof fontImport.beginFontImport>>();
+  vi.spyOn(fontImport, 'beginFontImport').mockReturnValue(upload);
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const { signal } = new AbortController();
+  const load = (name = 'face.ttf') => importGrantedFont(name, signal, () => {});
+  await expect(load('bad.png')).rejects.toThrow('invalid-font');
+  await expect(load('../other.ttf')).rejects.toThrow('invalid-font');
+  expect(fetcher).not.toHaveBeenCalled();
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(load()).rejects.toThrow('font-unavailable');
+  const large = new Response('body', {
+    headers: { 'content-length': String(FONT_FILE_LIMIT + 1) },
+  });
+  fetcher.mockResolvedValueOnce(large);
+  await expect(load()).rejects.toThrow('font-too-large');
+  expect(large.bodyUsed).toBe(false);
+  fetcher.mockResolvedValueOnce(new Response(new Uint8Array(FONT_FILE_LIMIT + 1)));
+  await expect(load()).rejects.toThrow('font-too-large');
+  expect(upload).not.toHaveBeenCalled();
+  for (const [status, code] of [
+    ['invalid', 'invalid-font'],
+    ['cancelled', 'stale'],
+    ['failed', 'font-import-failed'],
+  ] as const) {
+    fetcher.mockResolvedValueOnce(new Response('data'));
+    upload.mockResolvedValueOnce(status);
+    await expect(load()).rejects.toThrow(code);
+  }
+});
+
+it('rejects a stale font grant and disallows selecting a font as an image', async () => {
+  const editor = mount();
+  const upload = vi.fn<ReturnType<typeof fontImport.beginFontImport>>();
+  vi.spyOn(fontImport, 'beginFontImport').mockReturnValue(upload);
+  const download = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => download.promise);
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await expect(
+      editor.send('media.import', { file: 'face.ttf', target: 'background' })
+    ).rejects.toThrow('invalid-request');
+    await expect(editor.send('media.import', { file: 'face.png', target: 'font' })).rejects.toThrow(
+      'invalid-request'
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const { version } = await editor.agent.execute({ type: 'project.inspect' });
+    const pending = editor.agent.execute({
+      type: 'media.import',
+      target: 'font',
+      file: 'face.ttf',
+      requestId: crypto.randomUUID(),
+      version,
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+    editor.agent.close();
+    download.resolve(new Response('data'));
+    await expect(pending).rejects.toThrow('closed');
+    expect(upload).not.toHaveBeenCalled();
+  } finally {
+    await editor.close();
+  }
+});
+
+it('checks font access before a write or duplicate and keeps accepted writes', async () => {
+  const editor = mount();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('data'))
+  );
+  const upload = vi.fn<ReturnType<typeof fontImport.beginFontImport>>();
+  vi.spyOn(fontImport, 'beginFontImport').mockReturnValue(upload);
+  const write = vi.fn();
+  const load = () => editor.send('media.import', { file: 'Book.otf', target: 'font' });
+  try {
+    upload.mockImplementationOnce(async (_file, check) => {
+      editor.available.mockReturnValue(false);
+      check?.();
+      write();
+      return 'added';
+    });
+    await expect(load()).rejects.toThrow('stale');
+    expect(write).not.toHaveBeenCalled();
+
+    editor.available.mockReturnValue(true);
+    upload.mockImplementationOnce(async () => {
+      editor.available.mockReturnValue(false);
+      return 'duplicate';
+    });
+    await expect(load()).rejects.toThrow('stale');
+
+    editor.available.mockReturnValue(true);
+    upload.mockImplementationOnce(async (_file, check) => {
+      check?.();
+      write();
+      editor.available.mockReturnValue(false);
+      return 'added';
+    });
+    await expect(load()).resolves.toMatchObject({ font: 'added' });
+    expect(write).toHaveBeenCalledOnce();
+  } finally {
+    await editor.close();
+  }
+});
+
+it('returns only the font status and keeps project history unchanged', async () => {
+  const editor = mount();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('data'))
+  );
+  vi.spyOn(fontImport, 'beginFontImport').mockReturnValue(async () => 'added');
+  try {
+    const before = await editor.agent.execute({ type: 'project.inspect' });
+    await expect(
+      editor.send('media.import', { file: 'Book.otf', target: 'font' })
+    ).resolves.toEqual({
+      version: before.version,
+      dirty: false,
+      font: 'added',
+    });
+    expect(await editor.agent.execute({ type: 'project.inspect' })).toEqual(before);
+  } finally {
+    await editor.close();
+  }
+});
+
 it('rejects stale image preparation', async () => {
   const editor = mount();
   const download = Promise.withResolvers<Response>();
@@ -326,6 +488,326 @@ it('rejects stale image preparation', async () => {
   await expect(reopened.agent.execute(request)).rejects.toThrow('stale');
   await reopened.close();
   await editor.close();
+});
+
+async function directSpeechSession() {
+  const { session, stored, replaceStored, commit } = createTextTakeBatchFixture(0);
+  const initial = stored();
+  initial.workspace.advanced.ui.mode = 'advanced';
+  replaceStored(initial);
+  session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'advanced';
+  const context = {
+    resource: { session },
+    exporter: { index: { boundaries: [0, 40], audioCodec: 'opus' } },
+  } as unknown as OutputContext;
+  let loaded = context;
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => loaded
+  );
+  const batch = await vi.importActual<
+    typeof import('../../workflows/video-review/text-take-batch')
+  >('../../workflows/video-review/text-take-batch');
+  io.apply.mockImplementation(batch.applyReviewTextTakeBatch);
+  const selection = {
+    modelId: crypto.randomUUID(),
+    approvedProviderId: crypto.randomUUID(),
+    approvedModelCode: 'test',
+    approvedDestination: 'sha256:' + '1'.repeat(64),
+  };
+  const speech = { voiceId: 'default', responseFormat: 'mp3', speed: 1.2 };
+  io.catalog.mockResolvedValue({
+    resolution: { modelId: selection.modelId },
+    models: [
+      {
+        id: selection.modelId,
+        modelCode: 'test',
+        providerId: selection.approvedProviderId,
+        audio: { speech },
+      },
+    ],
+    providers: [
+      { id: selection.approvedProviderId, destinationBinding: selection.approvedDestination },
+    ],
+  });
+  io.speech.mockImplementation(async (_session, _signal, start, basis) => {
+    const clipId = 'take-' + io.speech.mock.calls.length;
+    return {
+      ...basis,
+      scope: start.scope,
+      textSnapshot: { ...basis.textSnapshot, end: 1 },
+      clipId,
+      duration: 1,
+      blob: new Blob(['audio'], { type: 'audio/mpeg' }),
+      url: 'blob:' + clipId,
+      staged: { id: 'staged-' + clipId, mimeType: 'audio/mpeg', size: 5 },
+    };
+  });
+  io.audio.mockImplementation(async (_file, _signal, { clipId }) => ({
+    assetId: 'project-asset:' + clipId,
+    duration: 1,
+    protect: vi.fn(),
+    publish: vi.fn(),
+    cancel: vi.fn(),
+  }));
+  const inspect = () => agent.execute({ type: 'project.inspect' });
+  const request = {
+    type: 'voice.generate',
+    requestId: crypto.randomUUID(),
+    version: (await inspect()).version,
+    selection,
+    draft: { text: ' First \r\n\nSecond  ', at: 2 },
+  };
+  return {
+    session,
+    agent,
+    inspect,
+    request,
+    replaceSession: (replacement: typeof session) => {
+      loaded = { ...context, resource: { ...context.resource, session: replacement } };
+    },
+    speech,
+    commit,
+    close: async () => {
+      agent.close();
+      await session.dispose();
+    },
+  };
+}
+
+it('attaches direct speech with defaults without creating or exposing a cue', async () => {
+  const { agent, inspect, request, speech, close } = await directSpeechSession();
+  try {
+    await expect(agent.execute({ type: 'voice.profile' })).resolves.toMatchObject({
+      version: request.version,
+      profile: { selection: request.selection, voiceId: speech.voiceId },
+    });
+    await expect(agent.execute(request)).resolves.toMatchObject({ ids: ['take-1', 'take-2'] });
+    expect(io.speech.mock.calls.map(([, , start]) => start.text)).toEqual(['First', 'Second']);
+    expect(io.speech.mock.calls[0]![2]).toMatchObject({
+      profile: speech,
+      approvedSelection: request.selection,
+    });
+    expect(io.generate).not.toHaveBeenCalled();
+    const after = await inspect();
+    expect(after).toMatchObject({
+      undo: 1,
+      voiceover: [
+        { id: 'take-1', start: 2, duration: 1, muteSource: false, volume: 1 },
+        { id: 'take-2', start: 3, duration: 1, muteSource: false, volume: 1 },
+      ],
+      text: [],
+    });
+    expect(JSON.stringify(after)).not.toMatch(/textId|First|Second/);
+  } finally {
+    await close();
+  }
+});
+
+it('moves the complete direct speech batch with captions without another paid request', async () => {
+  const { agent, inspect, request, commit, close } = await directSpeechSession();
+  try {
+    const profile = {
+      voiceId: 'narrator',
+      speed: 0.8,
+      responseFormat: 'wav',
+      instructions: 'Softly.',
+    };
+    const draft = { ...request.draft, ...profile, subtitles: true, end: 3 };
+    const initial = { ...request, draft, muteSource: true, volume: 0.6 };
+    await expect(agent.execute(initial)).rejects.toThrow('retry-attachment');
+    expect(commit).not.toHaveBeenCalled();
+    expect(await inspect()).toMatchObject({ voiceover: [], text: [], undo: 0 });
+    const moved = { ...draft, at: 6, end: 8, reuseRequestId: request.requestId };
+    for (const change of [
+      { reuseRequestId: crypto.randomUUID() },
+      { text: 'Different' },
+      { speed: 1.1 },
+      { subtitles: false },
+    ]) {
+      await expect(
+        agent.execute({
+          ...initial,
+          requestId: crypto.randomUUID(),
+          draft: { ...moved, ...change },
+        })
+      ).rejects.toThrow('take-unavailable');
+    }
+    const result = await agent.execute({
+      ...initial,
+      requestId: crypto.randomUUID(),
+      draft: moved,
+    });
+    expect(result).toMatchObject({ ids: ['take-1', 'take-2'] });
+    expect(commit).toHaveBeenCalledOnce();
+    expect(io.speech).toHaveBeenCalledTimes(2);
+    const ids = io.speech.mock.calls.map(([, , start, basis]) => {
+      expect(start.profile).toEqual(profile);
+      return basis.textSnapshot.textId;
+    });
+    const expected = {
+      voiceover: ids.map((textId, i) => ({
+        textId,
+        start: 6 + i,
+        duration: 1,
+        volume: 0.6,
+        muteSource: true,
+        resultSlices: [{ start: 6 + i, end: 7 + i }],
+      })),
+      text: ids.map((id, i) => ({ id, text: i ? 'Second' : 'First', start: 6 + i, end: 7 + i })),
+    };
+    expect(await inspect()).toMatchObject(expected);
+    const undone = await agent.execute({
+      type: 'history.undo',
+      version: result.version,
+      requestId: crypto.randomUUID(),
+    });
+    expect(await inspect()).toMatchObject({ text: [], voiceover: [] });
+    await agent.execute({
+      type: 'history.redo',
+      version: undone.version,
+      requestId: crypto.randomUUID(),
+    });
+    expect(await inspect()).toMatchObject(expected);
+    expect(io.speech).toHaveBeenCalledTimes(2);
+  } finally {
+    await close();
+  }
+});
+
+it('refuses stale, unapproved, unavailable and locked direct requests before synthesis', async () => {
+  const { session, agent, request, close } = await directSpeechSession();
+  try {
+    await expect(agent.execute({ ...request, version: crypto.randomUUID() })).rejects.toThrow(
+      'stale'
+    );
+    await expect(
+      agent.execute({
+        ...request,
+        selection: { ...request.selection, approvedModelCode: 'other' },
+      })
+    ).rejects.toThrow('model-unavailable');
+    // The failed selection consumed its request ID. A new edit needs a fresh identity.
+    await expect(agent.execute(request)).rejects.toThrow('take-unavailable');
+    for (const [changes, reason] of [
+      [{ text: 'x'.repeat(4097) }, 'invalid-request'],
+      [{ text: 'line\n'.repeat(129) }, 'invalid-request'],
+      [{ at: 41 }, 'duration'],
+      [{ reuseRequestId: crypto.randomUUID() }, 'take-unavailable'],
+    ] as const)
+      await expect(
+        agent.execute({
+          ...request,
+          requestId: crypto.randomUUID(),
+          draft: { ...request.draft, ...changes },
+        })
+      ).rejects.toThrow(reason);
+    session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks = { text: true };
+    await expect(
+      agent.execute({
+        ...request,
+        requestId: crypto.randomUUID(),
+        version: (await agent.execute({ type: 'project.inspect' })).version,
+        draft: { ...request.draft, subtitles: true },
+      })
+    ).rejects.toThrow('track-locked');
+    expect(io.speech).not.toHaveBeenCalled();
+    expect(io.apply).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+});
+
+it('requires explicit payment for only missing lines and never attaches partial speech', async () => {
+  const { agent, inspect, request, close } = await directSpeechSession();
+  try {
+    io.speech
+      .mockImplementationOnce(io.speech.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error('speech:refused'));
+    const input = { ...request, draft: { ...request.draft, text: 'one\ntwo\nthree' } };
+    await expect(agent.execute(input)).rejects.toThrow('speech-incomplete:1:2');
+    await expect(agent.execute(input)).rejects.toThrow('take-unavailable');
+    const reuse = { ...input.draft, reuseRequestId: input.requestId };
+    for (const change of [
+      {},
+      { generateRemaining: 1 },
+      { generateRemaining: 3 },
+      { generateRemaining: 2, voiceId: 'other' },
+    ])
+      await expect(
+        agent.execute({ ...input, requestId: crypto.randomUUID(), draft: { ...reuse, ...change } })
+      ).rejects.toThrow('take-unavailable');
+    expect(io.speech).toHaveBeenCalledTimes(2);
+    expect(io.cleanup).not.toHaveBeenCalled();
+    expect(io.apply).not.toHaveBeenCalled();
+    expect(await inspect()).toMatchObject({ text: [], voiceover: [], undo: 0 });
+    const resume = {
+      ...input,
+      requestId: crypto.randomUUID(),
+      draft: { ...reuse, generateRemaining: 2 },
+    };
+    await expect(agent.execute(resume)).resolves.toMatchObject({
+      ids: ['take-1', 'take-3', 'take-4'],
+    });
+    expect(io.speech.mock.calls.map(([, , start]) => start.text)).toEqual([
+      'one',
+      'two',
+      'two',
+      'three',
+    ]);
+    expect(io.cleanup).toHaveBeenCalledTimes(3);
+    expect(io.apply).toHaveBeenCalledOnce();
+    expect(await inspect()).toMatchObject({ text: [], undo: 1 });
+  } finally {
+    await close();
+  }
+});
+
+it('does not replace expired direct takes with paid generation', async () => {
+  const { agent, request, close } = await directSpeechSession();
+  try {
+    io.audio.mockRejectedValueOnce(new Error('storage'));
+    await expect(agent.execute(request)).rejects.toThrow('retry-attachment');
+    const expiresAt = io.speech.mock.calls[0]![3].expiresAt;
+    vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+    await expect(
+      agent.execute({
+        ...request,
+        requestId: crypto.randomUUID(),
+        draft: { ...request.draft, at: 5, reuseRequestId: request.requestId },
+      })
+    ).rejects.toThrow('take-unavailable');
+    await expect(agent.execute(request)).rejects.toThrow('take-unavailable');
+    expect(io.speech).toHaveBeenCalledTimes(2);
+    expect(io.cleanup).toHaveBeenCalledTimes(2);
+    expect(io.apply).toHaveBeenCalledOnce();
+  } finally {
+    await close();
+  }
+});
+
+it('stops direct synthesis when the loaded project changes during a response', async () => {
+  const { agent, request, replaceSession, close } = await directSpeechSession();
+  const replacement = createTextTakeBatchFixture(0);
+  try {
+    const speak = io.speech.getMockImplementation()!;
+    io.speech.mockImplementationOnce(async (...args) => {
+      const result = await speak(...args);
+      replaceSession(replacement.session);
+      return result;
+    });
+    await expect(agent.execute(request)).rejects.toThrow('stale');
+    await expect(agent.execute({ ...request, requestId: crypto.randomUUID() })).rejects.toThrow(
+      'stale'
+    );
+    expect(io.speech).toHaveBeenCalledOnce();
+    expect(io.cleanup).toHaveBeenCalledOnce();
+    expect(io.apply).not.toHaveBeenCalled();
+  } finally {
+    await replacement.session.dispose();
+    await close();
+  }
 });
 
 it.each([
@@ -804,6 +1286,62 @@ it('reports the original batch index for overlapping copies and unchanged revisi
       );
       expect(editor.session.getSnapshot().document).toBe(original);
     }
+  } finally {
+    await editor.close();
+  }
+});
+
+it('keeps holds outside the ramp clock and removes smooth motion without moving the endpoint', async () => {
+  const editor = mount();
+  io.decode.mockResolvedValue({ frameTime: 4, frameDuration: 0.04 });
+  const read = () => editor.agent.execute({ type: 'project.inspect' });
+  try {
+    await editor.edit({ kind: 'freeze', at: 4, duration: 0.5 });
+    const ramp = {
+      mode: 'duration',
+      duration: 2.5,
+      curve: 'linear',
+      inSeconds: 0.3,
+      outSeconds: 0.5,
+    };
+    const first = await editor.edit({ kind: 'speed', start: 2, end: 6, audio: 'speed', ramp });
+    if (!('id' in first)) throw Error('missing-speed');
+    const id = first.id;
+    expect(first).toMatchObject({
+      speed: { profiles: [{ rate: 2.25, movingSeconds: 2, holdSeconds: 0.5, ramp }] },
+    });
+    const update = (changes: object[]) => editor.edit({ kind: 'update', id, changes });
+    const initial = await read();
+    await expect(
+      update([{ action: 'set', path: ['ramp', 'windowEnd'], value: 1 }])
+    ).rejects.toThrow('invalid-speed-ramp');
+    expect(await read()).toEqual(initial);
+    await update([{ action: 'set', path: ['audio'], value: 'mute' }]);
+    const copy = await editor.edit({
+      kind: 'duplicate',
+      id,
+      changes: [
+        { action: 'set', path: ['start'], value: 6 },
+        { action: 'set', path: ['end'], value: 10 },
+      ],
+    });
+    if (!('id' in copy)) throw Error('missing-copy');
+    const edits = async () => editor.agent.execute({ type: 'tracks.read', path: ['edits'] });
+    expect(await edits()).toMatchObject({
+      value: expect.arrayContaining([
+        expect.objectContaining({ id, ramp, audio: 'mute' }),
+        expect.objectContaining({ id: copy.id, ramp: { ...ramp, duration: 2 } }),
+      ]),
+    });
+    const before = await read();
+    if (!('resultDuration' in before)) throw Error('missing-duration');
+    await update([{ action: 'remove', path: ['ramp'] }]);
+    expect(await read()).toMatchObject({ resultDuration: before.resultDuration });
+    const constant = editor.session.getSnapshot().document.edits.find((edit) => edit.id === id);
+    expect(constant).toMatchObject({ rate: 2, audio: 'mute' });
+    expect(constant).not.toHaveProperty('ramp');
+    await editor.edit({ kind: 'delete', id });
+    expect(editor.session.getSnapshot().document.edits.map((edit) => edit.id)).not.toContain(id);
   } finally {
     await editor.close();
   }

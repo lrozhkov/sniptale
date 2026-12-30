@@ -131,6 +131,7 @@ export function TourDocumentSettings({
       {section !== 'appearance' && (
         <TourTextPresentation
           inherit={false}
+          text={tourTextSample(tour, section === 'hotspots' ? 'hotspot' : 'annotation')}
           kind={section === 'hotspots' ? 'hotspot' : 'annotation'}
           value={tourTextDefaults(tour.style, section === 'hotspots' ? 'hotspot' : 'annotation')}
           defaults={tourTextDefaults(tour.style, section === 'hotspots' ? 'hotspot' : 'annotation')}
@@ -151,6 +152,17 @@ export function TourDocumentSettings({
       )}
     </GuideInspectorGroup>
   );
+}
+
+function tourTextSample(tour: TourDocument, kind: 'hotspot' | 'annotation') {
+  for (const slide of tour.slides) {
+    if (slide.kind === 'image') {
+      const sample = slide.actions.find(({ type, object }) => type === kind && object.text);
+      if (sample) return sample.object.text;
+    } else if (kind === 'annotation' && (slide.title || slide.description))
+      return slide.title || slide.description;
+  }
+  return '';
 }
 
 /** Stage paint and image binding share one background, independently of slide content. */

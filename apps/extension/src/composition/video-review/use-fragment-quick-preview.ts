@@ -1,3 +1,4 @@
+import type { PreviewComparison, ReviewPreviewSample } from './export-contract';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { subscribeToDbDeletion } from '../persistence/infrastructure/indexed-db/core';
@@ -6,10 +7,7 @@ import type { VideoProjectExportTimeEstimate } from '../../features/video/projec
 import type { QuickEditExportReason } from '../../features/video/review/advanced/effective';
 import type { QuickEditCameraConflict } from '../../features/video/review/advanced/scene';
 import type { ReviewFragmentSelection } from '../../features/video/review/fragment';
-import {
-  QuickEditExportUnavailable,
-  type ReviewExportReceipt,
-} from '../../workflows/video-review/export-lifecycle';
+import { QuickEditExportUnavailable } from '../../workflows/video-review/export-lifecycle';
 import { downloadGalleryBlob } from '../../platform/media-utils/blob-download';
 import {
   readEnhancementFailure,
@@ -23,6 +21,12 @@ type ActiveQuickPreviewSurface = { pause(): void; closeDialog(): void };
 /** Admitted output size used only as the initial layout hint for the ready preview. */
 export type QuickPreviewDimensions = { width: number; height: number };
 
+type PlayableSample = ReviewPreviewSample & {
+  url: string;
+  downloadState: QuickPreviewDownloadState;
+};
+type Comparison = { profiles: PreviewComparison; active: 'A' | 'B'; other: PlayableSample };
+
 export type FragmentQuickPreviewState =
   | { status: 'closed' }
   | {
@@ -33,17 +37,13 @@ export type FragmentQuickPreviewState =
       progress: number;
       timeEstimate: VideoProjectExportTimeEstimate | null;
     }
-  | {
+  | (PlayableSample & {
       status: 'ready';
       selection: ReviewFragmentSelection;
       displayRange: QuickPreviewRange;
       anchor: HTMLElement | null;
-      file: File;
-      receipt: ReviewExportReceipt;
-      url: string;
-      downloadState: QuickPreviewDownloadState;
-      outputDimensions?: QuickPreviewDimensions;
-    }
+      comparison?: Comparison;
+    })
   | {
       status: 'cancelled';
       selection: ReviewFragmentSelection;
@@ -133,7 +133,8 @@ export function useFragmentQuickPreview(args: {
   const closeDrainRef = useRef<{ attempt: number; pending: Promise<void> } | null>(null);
   const cancelFocusRestoreRef = useRef<(() => void) | null>(null);
   const userCancelledRef = useRef(false);
-  const urlRef = useRef<string | null>(null);
+  const urls = useRef<string[]>([]);
+  const compare = useRef<PreviewComparison | undefined>(undefined);
   const mountedRef = useRef(true);
 
   const isSourceInvalidated = useCallback(
@@ -155,10 +156,7 @@ export function useFragmentQuickPreview(args: {
   }, []);
 
   const revokePreviewUrl = useCallback(() => {
-    const current = urlRef.current;
-    if (!current) return;
-    urlRef.current = null;
-    URL.revokeObjectURL(current);
+    for (const url of urls.current.splice(0)) URL.revokeObjectURL(url);
   }, []);
 
   const launchRender = useCallback(
@@ -175,6 +173,7 @@ export function useFragmentQuickPreview(args: {
       try {
         renderPromise = latestRef.current.render(selection, {
           signal: controller.signal,
+          ...(compare.current ? { compare: compare.current } : {}),
           onProgress: (progress) => {
             if (
               attemptRef.current !== attempt ||
@@ -205,7 +204,7 @@ export function useFragmentQuickPreview(args: {
       }
 
       const tracked: Promise<void> = renderPromise.then(
-        ({ file, receipt, outputDimensions }) => {
+        ({ comparison, ...result }) => {
           if (inFlightRef.current === tracked) inFlightRef.current = null;
           if (controllerRef.current === controller) controllerRef.current = null;
           if (
@@ -216,20 +215,25 @@ export function useFragmentQuickPreview(args: {
           )
             return;
           try {
-            const url = URL.createObjectURL(file);
-            urlRef.current = url;
+            const playable = (sample: ReviewPreviewSample): PlayableSample => {
+              const url = URL.createObjectURL(sample.file);
+              urls.current.push(url);
+              return { ...sample, url, downloadState: 'idle' };
+            };
+            const first = playable(result);
+            const pair: Comparison | undefined = comparison
+              ? { profiles: comparison.profiles, active: 'A', other: playable(comparison.second) }
+              : undefined;
             setState({
               status: 'ready',
               selection,
               displayRange,
               anchor,
-              file,
-              receipt,
-              url,
-              downloadState: 'idle',
-              ...(outputDimensions ? { outputDimensions } : {}),
+              ...first,
+              ...(pair ? { comparison: pair } : {}),
             });
           } catch {
+            revokePreviewUrl();
             setState({
               status: 'failed',
               selection,
@@ -275,7 +279,7 @@ export function useFragmentQuickPreview(args: {
       );
       inFlightRef.current = tracked;
     },
-    [isSourceInvalidated]
+    [isSourceInvalidated, revokePreviewUrl]
   );
 
   const waitAndLaunch = useCallback(
@@ -330,8 +334,10 @@ export function useFragmentQuickPreview(args: {
     (
       selection: ReviewFragmentSelection,
       anchor: HTMLElement | null = null,
-      displayRange: QuickPreviewRange = { start: selection.start, end: selection.end }
+      displayRange: QuickPreviewRange = { start: selection.start, end: selection.end },
+      profiles?: PreviewComparison
     ) => {
+      compare.current = profiles;
       startAttempt(selection, displayRange, anchor);
     },
     [startAttempt]
@@ -366,6 +372,7 @@ export function useFragmentQuickPreview(args: {
       controllerRef.current?.abort(new DOMException(reason, 'AbortError'));
       controllerRef.current = null;
       revokePreviewUrl();
+      compare.current = undefined;
       const closed: FragmentQuickPreviewState = { status: 'closed' };
       stateRef.current = closed;
       setState(closed);
@@ -494,33 +501,50 @@ export function useFragmentQuickPreview(args: {
     resetPreview('Preview disposed.');
   }, [resetPreview]);
 
+  const switchSample = useCallback(
+    (side: 'A' | 'B') => {
+      if (isSourceInvalidated()) return;
+      setState((current) => {
+        if (current.status !== 'ready' || !current.comparison || current.comparison.active === side)
+          return current;
+        const { status, selection, displayRange, anchor, comparison, ...previous } = current;
+        return {
+          status,
+          selection,
+          displayRange,
+          anchor,
+          ...comparison.other,
+          comparison: { profiles: comparison.profiles, active: side, other: previous },
+        };
+      });
+    },
+    [isSourceInvalidated]
+  );
+
   const triggerDownload = useCallback(() => {
     if (isSourceInvalidated()) return;
     const current = stateRef.current;
     if (current.status !== 'ready') return;
     const attempt = attemptRef.current;
-    const { file, receipt } = current;
-    setState((value) =>
-      value.status === 'ready' ? { ...value, downloadState: 'started' } : value
-    );
+    const { file, receipt, url } = current;
+    const update = (downloadState: QuickPreviewDownloadState) => {
+      if (attemptRef.current !== attempt || !mountedRef.current || isSourceInvalidated()) return;
+      setState((value) => {
+        if (value.status !== 'ready') return value;
+        if (value.url === url) return { ...value, downloadState };
+        const pair = value.comparison;
+        if (pair?.other.url !== url) return value;
+        return { ...value, comparison: { ...pair, other: { ...pair.other, downloadState } } };
+      });
+    };
+    update('started');
     try {
       latestRef.current.download(file, receipt.filename, undefined, undefined, (outcome) => {
-        if (attemptRef.current !== attempt || !mountedRef.current || isSourceInvalidated()) return;
-        if (outcome === 'interrupted') {
-          setState((value) =>
-            value.status === 'ready' ? { ...value, downloadState: 'failed' } : value
-          );
-        } else if (outcome === 'complete') {
-          setState((value) =>
-            value.status === 'ready' ? { ...value, downloadState: 'complete' } : value
-          );
-        }
+        if (outcome === 'interrupted') update('failed');
+        else if (outcome === 'complete') update('complete');
       });
     } catch {
-      if (attemptRef.current !== attempt || !mountedRef.current || isSourceInvalidated()) return;
-      setState((value) =>
-        value.status === 'ready' ? { ...value, downloadState: 'failed' } : value
-      );
+      update('failed');
     }
   }, [isSourceInvalidated]);
 
@@ -539,6 +563,7 @@ export function useFragmentQuickPreview(args: {
     retry,
     close,
     download: triggerDownload,
+    switchSample,
     deferFocusRestore,
     registerSurface,
     shouldRestoreFocus,

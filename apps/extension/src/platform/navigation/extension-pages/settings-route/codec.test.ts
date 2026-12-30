@@ -47,8 +47,9 @@ describe('settings route codec', () => {
   });
 
   it('exposes the canonical leaf and view inventory', () => {
-    expect(SETTINGS_SECTION_IDS).toHaveLength(16);
+    expect(SETTINGS_SECTION_IDS).toHaveLength(17);
     expect(SETTINGS_SECTION_VIEWS).toMatchObject({
+      fonts: [],
       'interface-browser': ['interface', 'context-menu'],
       annotations: ['borders', 'callouts', 'numbering', 'tags'],
       'video-effects': ['animation', 'transition', 'audio'],

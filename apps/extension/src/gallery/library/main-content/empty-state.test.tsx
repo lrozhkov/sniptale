@@ -24,12 +24,14 @@ it('renders the default media empty copy for non-scenario folders', () => {
     <GalleryEmptyState folderFilter="all" libraryEmpty={false} />
   );
 
+  expect(markup).not.toContain('data-application-mark');
   expect(markup).toContain('gallery.app.emptyTitle');
   expect(markup).toContain('gallery.app.emptyDescription');
 });
 
 it('uses a first-run message only when the Library itself is empty', () => {
   const markup = renderToStaticMarkup(<GalleryEmptyState folderFilter="all" libraryEmpty />);
+  expect(markup).toContain('data-application-mark="library"');
   expect(markup).toContain('gallery.app.emptyLibraryTitle');
   expect(markup).toContain('gallery.app.emptyLibraryDescription');
   expect(markup).not.toContain('gallery.app.emptyTitle');

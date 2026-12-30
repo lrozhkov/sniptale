@@ -4,7 +4,7 @@
 interface BrowserScriptingAdapter {
   executeScript<Args extends unknown[], Result>(
     injection: chrome.scripting.ScriptInjection<Args, Result>
-  ): Promise<Array<chrome.scripting.InjectionResult<chrome.scripting.Awaited<Result>>>>;
+  ): Promise<Array<chrome.scripting.InjectionResult<Awaited<Result>>>>;
   getRegisteredContentScripts(
     filter?: chrome.scripting.ContentScriptFilter
   ): Promise<chrome.scripting.RegisteredContentScript[]>;

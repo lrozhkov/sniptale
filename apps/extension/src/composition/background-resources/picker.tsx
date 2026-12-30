@@ -165,7 +165,8 @@ export function BackgroundImagePicker(props: {
           setLibrary(active instanceof HTMLElement && anchor?.contains(active) ? active : anchor);
         }}
       />
-      {(failed || catalog.status === 'failed') && (
+      {((failed && !props.onError) ||
+        (props.showPresets !== false && catalog.status === 'failed')) && (
         <p role="alert" className="text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('settings.editor.backgrounds.failed')}
         </p>

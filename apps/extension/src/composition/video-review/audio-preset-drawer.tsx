@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -16,10 +18,10 @@ import {
   Mic,
   Minimize2,
   Phone,
-  Pause,
   Play,
   Repeat2,
   SlidersHorizontal,
+  Square,
   Waves,
   type LucideIcon,
 } from 'lucide-react';
@@ -35,18 +37,48 @@ import type { useAudioPresets } from '../audio-preset-resources/use-audio-preset
 import type { ReviewPresetOption } from '../../ui/preset-drawer/list';
 import { ReviewPresetField } from './preset-drawer';
 
+import type { ReviewOriginal } from '../../workflows/video-review/original-source';
 import { openReviewAudioClipSource } from '../../workflows/video-review/audio-clip-source';
 import { createReviewAudioClipCanonicalSource } from '../../workflows/video-review/audio-clip-processing';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 
-type ReviewAudioAuditionSource = {
-  asset: Blob | string;
+export const AudioTemplateHeader = createContext<{
+  setOriginal(value: ReviewAudioAuditionSource | undefined): void;
+  setRole(role: import('../../features/video/review/advanced/types').ReviewAudioRole): void;
+} | null>(null);
+
+export type ReviewAudioAuditionSource = {
+  asset: ReviewOriginal<Blob> | string | ((signal: AbortSignal) => Promise<ReviewOriginal<Blob>>);
   start(): number;
   end?: number;
+  windowId?: string;
 };
 
+/** The speech panel owns the chosen insertion and translates project time to its source. */
+export function useTemplateOriginal(
+  audition: ReviewAudioAuditionSource | undefined,
+  windowId: string
+) {
+  const header = useContext(AudioTemplateHeader);
+  const latest = useRef(audition);
+  useLayoutEffect(() => {
+    latest.current = audition;
+  });
+  const asset = audition?.asset;
+  const end = audition?.end;
+  useLayoutEffect(() => {
+    if (!header || !latest.current) return;
+    header.setOriginal({
+      ...latest.current,
+      windowId,
+      start: () => latest.current!.start(),
+    });
+    return () => header.setOriginal(undefined);
+  }, [header, asset, end, windowId]);
+}
+
 type AudioExample = {
-  asset: Blob | string;
+  asset: ReviewAudioAuditionSource['asset'];
   requested: number;
   end: number | undefined;
   channels: 1 | 2;
@@ -60,9 +92,11 @@ async function prepareAudioExample(
   signal: AbortSignal
 ): Promise<AudioExample> {
   const asset =
-    typeof audition.asset === 'string'
-      ? await resolveReviewAssetBytes(audition.asset)
-      : audition.asset;
+    typeof audition.asset === 'function'
+      ? await audition.asset(signal)
+      : typeof audition.asset === 'string'
+        ? await resolveReviewAssetBytes(audition.asset)
+        : audition.asset;
   signal.throwIfAborted();
   if (!asset) throw new Error('Audio example unavailable.');
   const clip = await openReviewAudioClipSource(asset, signal);
@@ -173,6 +207,50 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
   icon(option: T): LucideIcon;
   audition?: ReviewAudioAuditionSource | undefined;
 }) {
+  const accessories = useReviewAudioExamples<T>(props);
+  return (
+    <ReviewPresetField
+      label={props.label}
+      emptyLabel={props.emptyLabel}
+      emptyIcon={props.emptyIcon}
+      disabled={props.disabled}
+      value={props.value}
+      options={props.options}
+      layout="list"
+      action={props.action ?? false}
+      reapply={props.reapply ?? false}
+      onChange={props.choose}
+      renderPreview={(option) => {
+        const Icon = props.icon(option);
+        return <Icon className="review-preset-audio-icon" size={16} aria-hidden />;
+      }}
+      renderTriggerPreview={(option) => {
+        const Icon = option ? props.icon(option) : AudioLines;
+        return (
+          <span
+            className="review-preset-audio-sample"
+            data-audio-sample={option ? 'selected' : 'empty'}
+          >
+            <span className="review-preset-audio-bars">
+              {audioSampleBars.map((height, index) => (
+                <span key={index} style={{ blockSize: `${height}%` }} />
+              ))}
+            </span>
+            <span className="review-preset-audio-badge">
+              <Icon size={22} aria-hidden />
+            </span>
+          </span>
+        );
+      }}
+      accessories={accessories}
+    />
+  );
+}
+
+export function useReviewAudioExamples<T extends ReviewPresetOption>(props: {
+  audition?: ReviewAudioAuditionSource | undefined;
+  prepare(option: T): AudioProcessing | null;
+}) {
   const session = useRef<{ id: string; controller: AbortController; playing: boolean } | null>(
     null
   );
@@ -201,7 +279,12 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
     stop();
     closeContext();
   }, [closeContext, stop]);
-  useLayoutEffect(release, [props.audition?.asset, props.audition?.end, release]);
+  useLayoutEffect(release, [
+    props.audition?.asset,
+    props.audition?.end,
+    props.audition?.windowId,
+    release,
+  ]);
 
   useLayoutEffect(
     () => () => {
@@ -280,112 +363,80 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
             ? 'gallery.videoReview.presetDrawerStopReference'
             : 'gallery.videoReview.presetDrawerReference'
         );
-  return (
-    <ReviewPresetField
-      label={props.label}
-      emptyLabel={props.emptyLabel}
-      emptyIcon={props.emptyIcon}
-      disabled={props.disabled}
-      value={props.value}
-      options={props.options}
-      layout="list"
-      action={props.action ?? false}
-      reapply={props.reapply ?? false}
-      onChange={props.choose}
-      renderPreview={(option) => {
-        const Icon = props.icon(option);
-        return <Icon className="review-preset-audio-icon" size={16} aria-hidden />;
-      }}
-      renderTriggerPreview={(option) => {
-        const Icon = option ? props.icon(option) : AudioLines;
-        return (
-          <span
-            className="review-preset-audio-sample"
-            data-audio-sample={option ? 'selected' : 'empty'}
-          >
-            <span className="review-preset-audio-bars">
-              {audioSampleBars.map((height, index) => (
-                <span key={index} style={{ blockSize: `${height}%` }} />
-              ))}
-            </span>
-            <span className="review-preset-audio-badge">
-              <Icon size={22} aria-hidden />
-            </span>
-          </span>
-        );
-      }}
-      accessories={{
-        stop,
-        release,
-        footerStart: (
-          <button
-            type="button"
-            className={[
-              'review-preset-audio-reference',
-              active === '' && ready
-                ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
-                : '',
-            ]
-              .filter(Boolean)
-              .join(' ')}
-            aria-label={referenceLabel}
-            data-popup-hint={referenceLabel}
-            aria-busy={active === '' && !ready}
-            onClick={() => listen()}
-            data-audio-preview={active === '' ? (ready ? 'playing' : 'loading') : undefined}
-          >
-            {active === '' && !ready ? (
-              <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
-            ) : active === '' ? (
-              <Pause size={13} aria-hidden />
-            ) : (
-              <Play size={13} aria-hidden />
-            )}
-            <span className="review-preset-audio-reference-label">{referenceLabel}</span>
-          </button>
-        ),
-        notice: failed ? translate('gallery.videoReview.presetDrawerAudioUnavailable') : null,
-        render: (option) => {
-          if (option.disabled) return null;
-          const playing = active === option.value;
-          const label =
-            playing && !ready
-              ? preparing
-              : translate(
-                  playing
-                    ? 'gallery.videoReview.presetDrawerStopListening'
-                    : 'gallery.videoReview.presetDrawerListen'
-                ).replace('{name}', () => option.label);
-          return (
-            <button
-              aria-label={label}
-              title={label}
-              type="button"
-              className={[
-                'review-preset-listen',
-                playing && ready
-                  ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              data-audio-preview={playing ? (ready ? 'playing' : 'loading') : undefined}
-              aria-busy={playing && !ready}
-              onClick={() => listen(option)}
-            >
-              {playing && !ready ? (
-                <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
-              ) : playing ? (
-                <Pause size={13} aria-hidden />
-              ) : (
-                <Play size={13} aria-hidden />
-              )}
-            </button>
-          );
-        },
-      }}
-    />
-  );
+  return {
+    stop,
+    release,
+    footerStart: (
+      <button
+        type="button"
+        className={[
+          'review-preset-audio-reference',
+          active === '' && ready
+            ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        disabled={!props.audition}
+        aria-label={referenceLabel}
+        data-popup-hint={referenceLabel}
+        aria-busy={active === '' && !ready}
+        aria-disabled={(active === '' && !ready) || undefined}
+        onClick={() => listen()}
+        data-audio-preview={active === '' ? (ready ? 'playing' : 'loading') : undefined}
+      >
+        {active === '' && !ready ? (
+          <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
+        ) : active === '' ? (
+          <Square size={13} aria-hidden />
+        ) : (
+          <Play size={13} aria-hidden />
+        )}
+        <span className="review-preset-audio-reference-label">{referenceLabel}</span>
+      </button>
+    ),
+    notice: failed ? translate('gallery.videoReview.presetDrawerAudioUnavailable') : null,
+    render: (option: T) => {
+      if (option.disabled) return null;
+      const playing = active === option.value;
+      const label =
+        playing && !ready
+          ? preparing
+          : translate(
+              playing
+                ? 'gallery.videoReview.presetDrawerStopListening'
+                : 'gallery.videoReview.presetDrawerListen'
+            ).replace('{name}', () => option.label);
+      return (
+        <button
+          aria-label={label}
+          title={label}
+          type="button"
+          className={[
+            'review-preset-listen',
+            playing && ready
+              ? '!bg-[var(--sniptale-color-accent-soft)] !text-[var(--sniptale-color-accent)]'
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          data-audio-preview={playing ? (ready ? 'playing' : 'loading') : undefined}
+          disabled={!props.audition}
+          aria-busy={playing && !ready}
+          aria-disabled={(playing && !ready) || undefined}
+          onClick={() => listen(option)}
+        >
+          {playing && !ready ? (
+            <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
+          ) : playing ? (
+            <Square size={13} aria-hidden />
+          ) : (
+            <Play size={13} aria-hidden />
+          )}
+        </button>
+      );
+    },
+  };
 }
 
 const audioSampleBars = [35, 65, 95, 55, 85, 45, 75, 40] as const;
@@ -466,6 +517,7 @@ export function ReviewAudioPresetControls(
   return (
     <AudioPresetControls
       {...props}
+      filesOnly={!!useContext(AudioTemplateHeader)}
       renderSelect={({ options, value, disabled, choose }) => (
         <AudioPresetField
           audition={props.audition}

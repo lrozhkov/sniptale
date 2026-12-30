@@ -70,6 +70,7 @@ const OBJECT_TYPE_TO_TOOL = {
   'meta-stamp': 'text',
   'rich-shape': 'shape',
   'vector-element': 'select',
+  'compound-shape': 'shape',
   group: 'select',
 } satisfies Partial<Record<EditorObjectType, EditorTool>>;
 
@@ -82,6 +83,7 @@ const LAYER_ICON_COMPONENTS = {
   'meta-stamp': Type,
   group: Folder,
   'vector-element': Shapes,
+  'compound-shape': Shapes,
 } satisfies Partial<Record<EditorObjectType, ToolIconComponent>>;
 
 function renderToolIcon(tool: EditorTool, size = 18): React.ReactNode {

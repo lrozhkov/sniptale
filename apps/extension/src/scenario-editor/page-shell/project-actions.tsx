@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useRef, useState, type Ref } from 'react';
 import { GUIDE_LIMITS, type GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
+import { InteractionSwitches } from '../../ui/native-hints/preferences';
 import type { Translate } from '../../platform/i18n';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { GuideActionMenu } from './action-menu';
@@ -132,6 +133,7 @@ export function GuideProjectActions({
             icon: <Keyboard size={16} aria-hidden="true" />,
             opensDialog: true,
             onSelect: () => setShortcutsOpen(true),
+            after: <InteractionSwitches mode="scenario" menu />,
           },
           {
             section: t('scenario.editor.projectMenuManage'),

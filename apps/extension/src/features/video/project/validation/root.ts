@@ -1,4 +1,5 @@
 import { usesCameraLens, usesFocusSpeed } from '../motion/focus-keyframes';
+import { nativeRectanglePoseFits, usesGraphicPose } from '../motion/rectangle';
 import { videoSourceStyleImageIds } from '../scene/source-styles';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION } from '../camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../camera/visibility';
@@ -31,6 +32,7 @@ import {
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
   SHAPE_PARENT_PROJECT_VERSION,
+  GRAPHIC_POSE_PROJECT_VERSION,
   FOCUS_SPEED_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
@@ -164,6 +166,7 @@ function isTransition(value: unknown): boolean {
 /** Minimum schema for present clip fields, independent of later shape admission. */
 function minimumClipSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
+  if (usesGraphicPose(value)) return GRAPHIC_POSE_PROJECT_VERSION;
   if (
     isRecord(value['title']) &&
     (value['title']['parent'] !== undefined || value['title']['clipToBox'] !== undefined)
@@ -301,7 +304,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, FOCUS_SPEED_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, GRAPHIC_POSE_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
       !Array.isArray(clips) ||
@@ -576,6 +579,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       typeof value['version'] === 'number' &&
         value['version'] >= CAMERA_SPLIT_FRAMING_PROJECT_VERSION
     ) &&
+    nativeGraphicPosesFit(value['clips'], { width: value['width'], height: value['height'] }) &&
     disabledFreezesFitSources(
       value['clips'] as readonly VideoProjectClip[],
       value['assets'] as VideoProject['assets']
@@ -609,7 +613,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       (isBoundedNumber(
         value['version'],
         DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
-        FOCUS_SPEED_PROJECT_VERSION
+        GRAPHIC_POSE_PROJECT_VERSION
       ) &&
         isBoundedArray(value['inactiveTransitions'], isTransition) &&
         hasValidInactiveTransitions(value as unknown as VideoProject))) &&
@@ -622,6 +626,13 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       isUtilityLanes(value['utilityLanes'], value['version'])) &&
     (value['motionRegions'] === undefined || isBoundedArray(value['motionRegions'], isMotionRegion))
   );
+}
+
+function nativeGraphicPosesFit(
+  clips: readonly VideoProjectClip[],
+  plane: { width: number; height: number }
+) {
+  return clips.every((clip) => clip.type !== 'SHAPE' || nativeRectanglePoseFits(clip, plane));
 }
 
 function disabledFreezesFitSources(

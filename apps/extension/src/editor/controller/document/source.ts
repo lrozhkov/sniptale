@@ -1,8 +1,9 @@
-import { FabricImage, type Canvas, type FabricObject } from 'fabric';
+import { ActiveSelection, FabricImage, type Canvas, type FabricObject } from 'fabric';
 import { translate } from '../../../platform/i18n';
 import { logEditorSourceTrace } from '../core/debug';
 import type { SourceState } from '../../document/model/source-state';
 import { getSourceObject } from './layers';
+import { projectSelectionMember } from './serialization';
 import { getFabricImageIntrinsicSize, isSourceObject } from '../../document/model';
 
 export function syncSourceStateFromObject(
@@ -13,11 +14,12 @@ export function syncSourceStateFromObject(
     return source;
   }
 
-  const displayWidth = object.getScaledWidth();
-  const displayHeight = object.getScaledHeight();
+  const pose = object.group instanceof ActiveSelection ? projectSelectionMember(object) : object;
+  const displayWidth = pose.getScaledWidth();
+  const displayHeight = pose.getScaledHeight();
   const id = object.sniptaleId ?? source.id;
-  const left = object.left ?? source.left;
-  const top = object.top ?? source.top;
+  const left = pose.left ?? source.left;
+  const top = pose.top ?? source.top;
   const visible = object.visible !== false;
   const locked = Boolean(object.sniptaleLocked);
   if (

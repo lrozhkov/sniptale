@@ -233,9 +233,14 @@ export async function resolveEditorPageRestoreSource(
   let targetId = aggregateId;
   if (mediaId === aggregateId && !locationState.originalId) {
     const migratedId = legacyImageProjectId(aggregateId);
-    const migrated = await recoverAndGetStoredImageWorkspace(migratedId);
-    if (migrated?.aggregateId === migratedId && migrated.sourceMediaId === aggregateId)
+    const migrated = await recoverAndGetStoredImageWorkspace(migratedId, {
+      throwOnUnreadable: true,
+    });
+    if (migrated) {
+      if (migrated.sourceMediaId !== aggregateId)
+        throw new Error('Image project metadata is invalid.');
       targetId = migratedId;
+    }
   }
   let draftEntry: Awaited<ReturnType<EditorSessionAutosaveService['restoreDraft']>>;
   let recovery: EditorImageRecovery | undefined;
@@ -256,7 +261,7 @@ export async function resolveEditorPageRestoreSource(
         await ensureNativeEditingRootAvailable({ rootKind: 'image-project', rootId: targetId });
       } catch (error) {
         // Check the local document so a failed cache request alone does not classify it as damaged.
-        const local = await readImageWorkspace(targetId);
+        const local = await readImageWorkspace(targetId, { throwOnUnreadable: true });
         local?.releaseDocumentAssets?.();
         throw error;
       }
@@ -273,12 +278,16 @@ export async function resolveEditorPageRestoreSource(
       throw new MissingEditorDraftAssetError(recovery);
     throw error;
   }
-  if (
-    targetId !== aggregateId &&
-    (draftEntry?.aggregateId !== targetId || draftEntry.sourceMediaId !== aggregateId)
-  )
-    throw new MissingEditorDraftAssetError(recovery);
+  if (targetId !== aggregateId && !draftEntry) throw new MissingEditorDraftAssetError(recovery);
   if (draftEntry) {
+    const expectedSource = targetId !== aggregateId ? aggregateId : locationState.originalId;
+    if (
+      expectedSource !== undefined &&
+      (draftEntry.aggregateId !== targetId || draftEntry.sourceMediaId !== expectedSource)
+    ) {
+      draftEntry.releaseDocumentAssets?.();
+      throw new Error('Image project metadata is invalid.');
+    }
     return {
       kind: 'draft',
       entry: draftEntry,

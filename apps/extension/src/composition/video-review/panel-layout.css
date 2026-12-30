@@ -33,6 +33,11 @@
   z-index: 48;
   outline: none;
 }
+/* The grip projects outside its panel and can otherwise cover modal actions. */
+[data-ui='gallery.videoReview.workspace']:has([role='alertdialog'][aria-modal='true'])
+  .review-panel-resize {
+  visibility: hidden;
+}
 .review-panel-resize[aria-orientation='vertical'] {
   grid-column: 2;
   grid-row: 1 / 2;

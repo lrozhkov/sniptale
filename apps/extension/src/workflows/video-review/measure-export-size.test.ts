@@ -193,3 +193,30 @@ it('preserves abort before dimension check and dimension check before window che
     })
   ).rejects.toThrow('Sample dimensions changed');
 });
+
+it('measures AV1 with the selected WebM encoder, rate and quality', async () => {
+  const args = fixture();
+  await measureReviewExportSize({
+    ...args,
+    profile: { ...args.profile, codec: 'av1', quality: 'MEDIUM' },
+  });
+  expect(io.settings).toHaveBeenCalledWith({
+    codec: 'av1',
+    fullCodecString: 'av01.0.00M.08',
+    frameRate: 2,
+    bitrate: 200000,
+    quality: 'MEDIUM',
+  });
+  expect(io.finalize).toHaveBeenCalledTimes(2);
+});
+
+it('measures all sample windows with the requested VBR mode', async () => {
+  const input = fixture();
+  await measureReviewExportSize({
+    ...input,
+    profile: { ...input.profile, codec: 'vp9', variableOnly: true },
+  });
+  expect(io.settings).toHaveBeenCalledTimes(input.windows.length);
+  for (const [settings] of io.settings.mock.calls)
+    expect(settings).toMatchObject({ variableOnly: true, bitrate: 200000, codec: 'vp9' });
+});

@@ -1,18 +1,20 @@
 import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { compileSourceImageFilters } from '../../features/image-filters/plan';
+import { planSourceImageFilterReadback } from '../../features/image-filters/reference';
+import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
+import { planEnhancedRegion } from '../../features/video/composition/export-enhancement/region-plan';
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
-import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createBundledAnimationReader } from '../../features/video/review/annotation-effects/bundled-animation.test-support';
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import type {
   EffectRuntimeFrameResult,
   EffectRuntimeRenderCommand,
 } from '../../contracts/effect-runtime/types';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { createNewWorkspacePresentationSettings } from '../../features/video/review/advanced/presentation';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
@@ -35,11 +37,13 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createCanvasComment } from '../../features/video/review/comments';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import { reviewPresentedGeometry } from './gpu-preview-geometry';
+import { protectPreviewInputs } from './privacy';
 import { ReviewGpuPreviewOverlapError } from './gpu-preview';
 import { createReviewExportDiagnostics } from './export-diagnostics';
 import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import {
+  createReviewPrivacy,
   createReviewRectangle,
   switchReviewShape,
 } from '../../features/video/review/annotation-effects/shape';
@@ -199,20 +203,16 @@ function setup() {
   return { resources, leases, reservations };
 }
 
+const readAnimation = createBundledAnimationReader();
 async function annotationsFixture() {
   const input = scene();
-  const source = readFileSync(
-    'apps/extension/public/video-effects/animations/title.sniptale-animation.json',
-    'utf8'
-  );
-  const document = readReviewAnnotationEffectDocument(source)!;
-  const sha256 = createHash('sha256').update(source).digest('hex');
+  const { document, snapshot } = readAnimation('title');
   input.annotationEffects = {
     lane: {
       enabled: true,
       instances: ['content', 'viewport'].map((attachment, order) => ({
         id: `annotation-${attachment}`,
-        snapshotId: `effect:${sha256}`,
+        snapshotId: snapshot.id,
         start: 0,
         end: 12,
         enabled: true,
@@ -227,18 +227,7 @@ async function annotationsFixture() {
         ),
       })),
     },
-    snapshots: [
-      {
-        id: `effect:${sha256}`,
-        sha256,
-        source,
-        documentId: document.id,
-        schemaVersion: 'sniptale.animation.v1',
-        kind: 'standalone',
-        retainedByteLength: new TextEncoder().encode(source).byteLength,
-        assets: [],
-      },
-    ],
+    snapshots: [snapshot],
     segments: buildReviewTimeMap(12, []),
   };
   const bitmaps: { width: number; height: number; close: ReturnType<typeof vi.fn> }[] = [];
@@ -3076,6 +3065,128 @@ it.each(['legacy', 'gpu'] as const)(
   }
 );
 
+it('paints camera and repeated samples only from the covered raster and retries a failed input', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const input = scene();
+  input.annotationEffects = {
+    lane: { enabled: true, instances: [], shapeClips: [createReviewPrivacy(1, 3, 0, 'cover')] },
+    snapshots: [],
+    segments: [],
+  };
+  const prepared = await renderer.prepare(input, dimensions, signal);
+  const target = frame();
+  const draw = vi.fn().mockImplementationOnce(() => {
+    throw Error('source unavailable');
+  });
+  target.source.draw = draw;
+  target.source.pausedSampleIdentity = {};
+  io.frame.mockClear();
+  io.frame.mockImplementation((ctx, request) => {
+    request.sample.draw(ctx, 0, 0, 20, 20);
+    request.sample.draw(ctx, 30, 30, 40, 40);
+  });
+  await expect(renderer.render(prepared, target, signal)).rejects.toThrow('source unavailable');
+  expect(io.frame).not.toHaveBeenCalled();
+  expect(leases.every((lease) => lease.release.mock.calls.length)).toBe(true);
+  for (const playback of [false, true]) {
+    const output = await renderer.render(prepared, { ...target, playback }, signal);
+    const painted = draw.mock.calls.at(-1)![0] as CanvasRenderingContext2D;
+    expect(painted.fill).toHaveBeenCalledOnce();
+    expect(painted.fillStyle).toBe('#17191fff');
+    expect(leases.find((lease) => lease.context === painted)?.release).toHaveBeenCalledOnce();
+    output.release();
+  }
+  expect(draw).toHaveBeenCalledTimes(3);
+  renderer.dispose();
+});
+
+it('protects GPU uploads and both retained sides at their own cut clocks', async () => {
+  const { resources, leases } = setup();
+  const input = scene();
+  const left = createReviewPrivacy(1, 2, 0, 'cover');
+  const right = { ...createReviewPrivacy(2, 3, 1, 'cover'), fill: '#aa4422ff' };
+  input.annotationEffects = {
+    lane: { enabled: true, instances: [], shapeClips: [left, right] },
+    snapshots: [],
+    segments: [],
+  };
+  const upload = vi.fn();
+  const close = vi.fn();
+  vi.stubGlobal(
+    'VideoFrame',
+    class {
+      constructor(canvas: HTMLCanvasElement) {
+        upload(canvas);
+      }
+      close = close;
+    }
+  );
+  const sample = (timestamp: number) => ({
+    timestamp,
+    draw: vi.fn(),
+    toVideoFrame: vi.fn(),
+    close: vi.fn(),
+  });
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'cut',
+      type: 'dissolve',
+      seam: 2,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 6 },
+    },
+  ])!;
+  const source = { ...frame().source, videoFrame: vi.fn(), prepare: vi.fn(async () => {}) };
+  const frames = { left: sample(1.99), right: sample(4) };
+  const protectedInput = await protectPreviewInputs(
+    input,
+    { source, resultTime: 1.8, transition: { blend, frames } },
+    resources,
+    new AbortController().signal
+  );
+  expect(source.prepare).toHaveBeenCalledOnce();
+  const borrowed = protectedInput!.source.videoFrame!();
+  expect(protectedInput!.source.videoFrame!()).toBe(borrowed);
+  protectedInput!.transition!.frames.left.toVideoFrame!().close();
+  protectedInput!.transition!.frames.right.toVideoFrame!().close();
+  expect(source.videoFrame).not.toHaveBeenCalled();
+  expect(frames.left.toVideoFrame).not.toHaveBeenCalled();
+  expect(frames.right.toVideoFrame).not.toHaveBeenCalled();
+  expect(
+    upload.mock.calls.map(
+      ([canvas]) => leases.find((item) => item.context.canvas === canvas)?.context.fillStyle
+    )
+  ).toEqual([left.fill, left.fill, right.fill]);
+  protectedInput!.release();
+  expect(close).toHaveBeenCalledTimes(3);
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+
+  // The standalone transition keeps both camera clocks moving but borrows a fixed media frame.
+  for (const before of [true, false]) {
+    const time = before ? 1.8 : 2.2;
+    const split = reviewCutTransitionAt(time, [
+      { ...blend.plan, sourceSplit: 2, right: { start: 2, end: 6 } },
+    ])!;
+    input.annotationEffects.lane.shapeClips = [before ? right : left];
+    const sides = { left: sample(1.99), right: sample(2) };
+    const safe = await protectPreviewInputs(
+      input,
+      { source, resultTime: time, transition: { blend: split, frames: sides } },
+      resources,
+      new AbortController().signal
+    );
+    const side = before ? 'right' : 'left';
+    safe!.transition!.frames[side].toVideoFrame!().close();
+    expect(sides[side].toVideoFrame).not.toHaveBeenCalled();
+    safe!.release();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
 it('renders draw-only RGB with unknown PTS and reports an unknown represented time', async () => {
   const { resources } = setup();
   const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
@@ -3194,6 +3305,113 @@ it('preserves enhancement preparation estimates but refuses an unknown source PT
   );
   expect(enhancer.withEnhancedRegion).not.toHaveBeenCalled();
   renderer.dispose();
+});
+
+it('admits the enlarged source for each blur radius in a Canvas export dissolve', async () => {
+  vi.stubGlobal('navigator', {});
+  const backing = dimensions.backing;
+  const output = { backing, canonical: backing };
+  const time = 2.25;
+  const blur = (radius: number) => {
+    const filter = createSourceImageFilter('blur', 'soft-' + radius);
+    if (filter.kind !== 'blur') throw new Error('Expected blur');
+    filter.parameters.radius = radius;
+    return { version: 1 as const, filters: [filter] };
+  };
+  const input = scene();
+  input.source = backing;
+  input.sourceFilters = blur(64);
+  input.zoomRegions = [
+    {
+      ...createQuickEditZoomRegion({ id: 'zoom', at: 0, duration: 6, endMax: 6 }),
+      transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+    },
+  ];
+  const style = createQuickEditSourceStyle({
+    id: 'softer',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: { background: input.background, sourceFilters: blur(8) },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+  input.sourceStyles = projectQuickEditSourceStyles([style], buildReviewTimeMap(6, []), {
+    background: input.background,
+    sourceFilters: input.sourceFilters,
+  });
+  vi.stubGlobal('document', {
+    fonts: document.fonts,
+    createElement() {
+      const { canvas, context } = setup().resources.canvas('test', backing);
+      return Object.assign(canvas, { getContext: () => context });
+    },
+  });
+  const resources = createPreviewRenderResources({ maximumManagedBytes: 1, maximumCanvases: 1 });
+  const withEnhancedRegion = vi.fn<ExportEnhancer['withEnhancedRegion']>(
+    async (request, consume) => {
+      const plan = planEnhancedRegion({ ...request, mode: 'bicubic-sharpen' });
+      for (const { destination } of plan.tiles) {
+        await consume({
+          image: document.createElement('canvas'),
+          sourceRect: destination,
+          destination,
+        });
+      }
+      return { applied: true, tileCount: plan.tiles.length };
+    }
+  );
+  const exportEnhancer = { mode: 'bicubic-sharpen' as const, withEnhancedRegion, dispose: vi.fn() };
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'legacy',
+    exportEnhancer,
+    allocation: {
+      describe: () =>
+        resolvePreviewRenderAllocation({
+          scene: input,
+          dimensions: output,
+          resultTime: time,
+          sourceTime: time,
+          sourceAllocationBytes: null,
+          sourceBacking: backing,
+          camera: { retainedBytes: null, activeBytes: null },
+          transitionBytes: null,
+          previousFront: null,
+          assets: allocationInput().assets,
+        }),
+      replaceLimits: (limits) => resources.replaceLimits(limits),
+    },
+  });
+  const sides: string[] = [];
+  io.frame.mockImplementation((_context, request) => {
+    expect(request.exportSampling).toBeDefined();
+    const raster = withEnhancedRegion.mock.lastCall![0].targetSize;
+    expect(raster).toEqual({ width: 1280, height: 720 });
+    const program = compileSourceImageFilters(request.sourceFilters, backing, time);
+    const { bytes } = planSourceImageFilterReadback(program, raster);
+    const scratch = resources.bytes('source-image-filter-working', bytes);
+    try {
+      resources.canvas('source-image-filter', raster).release();
+      sides.push(request.sourceFilters.filters[0].id);
+    } finally {
+      scratch.release();
+    }
+  });
+  try {
+    const prepared = await renderer.prepare(input, output, new AbortController().signal);
+    const result = await renderer.render(prepared, {
+      ...frame(),
+      sourceTime: time,
+      resultTime: time,
+      exportEnhancer,
+      source: { ...frame().source, timestamp: time },
+    });
+    result.release();
+    expect(sides).toEqual(['soft-64', 'soft-8']);
+  } finally {
+    renderer.dispose();
+    resources.dispose();
+  }
 });
 
 it('admits the GPU resource ledger for an enhanced export before submitting its frame', async () => {
@@ -3841,12 +4059,17 @@ it('submits declared programs in the scene lifetime without delaying ready foreg
     variant: 'masked-raster-effects' as const,
   };
   const distant = { kind: 'source-filter' as const, key: {}, firstUse: 9, includeBloom: false };
-  const draw = (sourceProgram = dependency, resultTime = 1) =>
+  const draw = (
+    sourceProgram: typeof dependency & { playbackPlane?: true } = dependency,
+    resultTime = 1,
+    playback = false
+  ) =>
     renderer.renderPresentation(
       prepared,
       {
         ...frame(),
         resultTime,
+        playback,
         source: { ...frame().source, videoFrame: () => ({}) as VideoFrame },
         scenePreparationSignal: lifetime.signal,
         sceneResources: {
@@ -3910,11 +4133,21 @@ it('submits declared programs in the scene lifetime without delaying ready foreg
     turns.shift()?.();
     expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(2);
     await flushCutExecution();
+    const plane = { ...dependency, key: {}, firstUse: 0, playbackPlane: true as const };
+    (await draw(plane, 8, true)).release();
+    expect(turns).toHaveLength(0);
+    (await draw(plane, 8)).release();
+    expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(2);
+    turns.shift()?.();
+    expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(3);
+    await flushCutExecution();
+    (await draw(plane, 8)).release();
+    expect(turns).toHaveLength(0);
     (await draw({ ...dependency, key: {}, firstUse: 10.08 }, 8)).release();
     expect(turns).toHaveLength(1);
     lifetime.abort();
     turns.shift()?.();
-    expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(2);
+    expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(3);
     expect(prepareGlTransition).toHaveBeenCalledOnce();
     expect(prepareRasterProgram).toHaveBeenCalledTimes(3);
   } finally {
@@ -4106,7 +4339,7 @@ it('keeps the previous ready scene intact when source filter admission fails', a
   const f = await annotationsFixture();
   const { resources } = setup();
   const replaceLimits = vi.fn();
-  let activeFilter: { raster: typeof size; scratchCount: number } | undefined;
+  let activeFilter: ReturnType<typeof allocationInput>['scene']['sourceFilter'];
   const describe = () => ({
     ...allocationInput(),
     scene: {
@@ -4131,7 +4364,10 @@ it('keeps the previous ready scene intact when source filter admission fails', a
       ...f.input,
       sourceFilters: { version: 1 as const, filters: [createSourceImageFilter('blur', 'blur-1')] },
     };
-    activeFilter = { raster: size, scratchCount: 2 };
+    activeFilter = {
+      raster: size,
+      programs: [compileSourceImageFilters(filtered.sourceFilters, size)],
+    };
     let refused = false;
     replaceLimits.mockImplementation((limits) => {
       if (!refused && limits.maximumManagedBytes > baseBytes) {

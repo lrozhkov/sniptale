@@ -42,7 +42,7 @@ export function ClipOwnerField({
   const targets = timingTargets(sequence, item);
   if (!owners.length && !targets.length) return fallback;
   const label = (trackId: string, start: number) =>
-    trackName(controls, trackId) + ' · ' + formatPreciseTime(start);
+    trackName(controls, trackId) + ' · ' + formatPreciseTime(start).replace(/\.000$/, '');
   const current = sequence.tracks.flatMap((t) =>
     t.clips.filter((c) => owners.includes(c.id)).map((c) => label(t.id, c.start))
   );

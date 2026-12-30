@@ -1,11 +1,12 @@
 import type { StepBadgeAnchor } from './step-badge';
+import type { LibraryFont } from '../validation/text';
 import type { Paint } from '@sniptale/foundation/paint';
 import type { AnnotationTemplateTagId } from './annotation-template-tags';
 import type { AnnotationSessionDefaults } from './border-preset';
 
 export type CalloutAnchor = StepBadgeAnchor;
 export type CalloutSide = 'top' | 'bottom' | 'left' | 'right' | 'auto';
-export type CalloutFontFamily = 'sans' | 'serif' | 'mono' | 'cursive';
+export type CalloutFontFamily = 'sans' | 'serif' | 'mono' | 'cursive' | LibraryFont;
 export type CalloutConnectorKind = 'none' | 'wedge' | 'line';
 export type CalloutConnectorRouting = 'straight' | 'elbow' | 'polyline' | 'curve';
 export type CalloutLineStyle = 'solid' | 'dashed' | 'dotted';

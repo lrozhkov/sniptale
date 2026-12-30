@@ -11,9 +11,15 @@ import {
 import { formatPreciseTime } from '../library-preview/time-format';
 import { PreviewVideo, type PreviewVideoHandle } from '../library-preview/video-player';
 import { translate, useAppLocale } from '../../platform/i18n';
+import { SegmentedRow } from '../../ui/compact-inspector-controls';
+import { formatBytes } from '../../platform/i18n/format-bytes';
 import { VideoExportTimeHint } from '../../ui/video-export/time-estimate';
 import { reviewTimeLabel } from './controls';
-import { REVIEW_CAMERA_REASON_LABEL, REVIEW_EXPORT_REASON_LABEL } from './edit-actions';
+import {
+  REVIEW_CAMERA_REASON_LABEL,
+  REVIEW_EXPORT_REASON_LABEL,
+  trialDescription,
+} from './edit-actions';
 import { enhancementFailureDetail } from './use-export';
 import type {
   FragmentQuickPreviewState,
@@ -130,16 +136,13 @@ function useQuickPreviewLayout(args: {
     const videoNode = video.current;
     const modal = bodyNode?.parentElement;
     if (!bodyNode || !videoNode || !modal) return;
-    if (
-      videoNode.closest<HTMLElement>('[data-ui="gallery.preview.player.viewport"]')?.dataset[
-        'scale'
-      ] === 'original'
-    )
-      return;
+    const viewportNode = videoViewport(videoNode);
+    const original = viewportNode.dataset['scale'] === 'original';
     const style = getComputedStyle(bodyNode);
     const paddingX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
     const modalBox = modal.getBoundingClientRect();
-    const videoBox = videoNode.getBoundingClientRect();
+    // At 1:1, only the visible scroll viewport contributes to the modal height.
+    const videoBox = (original ? viewportNode : videoNode).getBoundingClientRect();
     const next = {
       x: Math.max(0, Math.ceil(modalBox.width - bodyNode.clientWidth + paddingX)),
       y: Math.max(
@@ -181,6 +184,7 @@ type DialogProps = {
   onCancel(): void;
   onRetry(): void;
   onDownload(): void;
+  onSwitch?: ((side: 'A' | 'B') => void) | undefined;
   onClose(): void;
   onDeferFocusRestore?: ((target: HTMLElement, baselineActive: Element | null) => void) | undefined;
   onRegisterSurface?: ((surface: ActiveQuickPreviewSurface | null) => void) | undefined;
@@ -200,12 +204,65 @@ export function ReviewFragmentQuickPreviewDialog({
       onCancel={preview.cancel}
       onRetry={preview.retry}
       onDownload={preview.download}
+      onSwitch={preview.switchSample}
       onClose={preview.close}
       onDeferFocusRestore={preview.deferFocusRestore}
       onRegisterSurface={preview.registerSurface}
       shouldRestoreFocus={preview.shouldRestoreFocus}
     />
   );
+}
+
+function videoViewport(video: HTMLVideoElement) {
+  return video.closest<HTMLElement>('[data-ui="gallery.preview.player.viewport"]') ?? video;
+}
+
+/** Carry the comparison point across disposable media elements. Never resume playback automatically. */
+function useComparisonPosition(video: RefObject<HTMLVideoElement | null>, url: string | null) {
+  const [fit, setFit] = useState(false);
+  const position = useRef<{
+    time: number;
+    volume: number;
+    muted: boolean;
+    rate: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const capture = () => {
+    const element = video.current;
+    if (!element || element.readyState < 1) return;
+    element.pause();
+    const viewport = videoViewport(element);
+    position.current = {
+      time: element.currentTime,
+      volume: element.volume,
+      muted: element.muted,
+      rate: element.playbackRate,
+      left: viewport.scrollLeft / Math.max(1, viewport.scrollWidth - viewport.clientWidth),
+      top: viewport.scrollTop / Math.max(1, viewport.scrollHeight - viewport.clientHeight),
+    };
+  };
+  const restore = useCallback(
+    (duration: number) => {
+      const target = position.current;
+      const element = video.current;
+      if (!target || !element || element.getAttribute('src') !== url) return;
+      position.current = null;
+      element.volume = target.volume;
+      element.muted = target.muted;
+      element.playbackRate = target.rate;
+      element.currentTime = Math.min(target.time, duration);
+      const viewport = videoViewport(element);
+      viewport.scrollLeft = target.left * Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+      viewport.scrollTop = target.top * Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    },
+    [url, video]
+  );
+  const reset = () => {
+    position.current = null;
+    setFit(false);
+  };
+  return { fit, setFit, capture, restore, reset };
 }
 
 /** Playable top-layer dialog for a rendered fragment; owns modal lifecycle and keyboard isolation. */
@@ -229,12 +286,14 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const theme = useResolvedPortalTheme(state.anchor);
   const activeUrl = state.status === 'ready' ? state.url : null;
+  const pair = state.status === 'ready' ? state.comparison : undefined;
+  const position = useComparisonPosition(video, activeUrl);
   const playbackFailed = activeUrl !== null && playbackFailureUrl === activeUrl;
   const { layout, onIntrinsicSize } = useQuickPreviewLayout({
     url: activeUrl,
     hint: state.status === 'ready' ? state.outputDimensions : undefined,
     fullscreen: isFullscreen,
-    contentKey: `${locale}:${playbackFailed}:${
+    contentKey: `${locale}:${position.fit}:${playbackFailed}:${
       state.status === 'ready' ? state.downloadState : state.status
     }`,
     body,
@@ -275,7 +334,9 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
   const rangeLabel = `${reviewTimeLabel(state.displayRange.start)} – ${reviewTimeLabel(
     state.displayRange.end
   )}`;
-  const titleText = translate('gallery.videoReview.quickPreviewTitle');
+  const titleText = translate(
+    pair ? 'gallery.videoReview.renderProfile.comparison' : 'gallery.videoReview.quickPreviewTitle'
+  );
   const title = `${titleText} · ${rangeLabel}`;
   const headerTitle = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -295,15 +356,23 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
   const canRetryBlocked =
     state.status === 'blocked' &&
     !state.reasons.some(
-      (reason) => reason !== 'action-audio-resource' && reason !== 'asset-missing'
+      (reason) =>
+        reason !== 'action-audio-resource' &&
+        reason !== 'asset-missing' &&
+        reason !== 'font-unavailable'
     );
   const showRetry = state.status === 'cancelled' || state.status === 'failed' || canRetryBlocked;
   const showFooter = state.status === 'pending' || state.status === 'ready' || showRetry;
   const sourceSize = layout?.source ?? null;
   const scalePercent =
-    layout && layout.video.scale < 1 ? Math.floor(layout.video.scale * 100) : null;
+    pair && !position.fit
+      ? 100
+      : layout && layout.video.scale < 1
+        ? Math.floor(layout.video.scale * 100)
+        : null;
 
   const handleRetry = () => {
+    position.reset();
     setPlaybackFailureUrl(null);
     onRetry();
   };
@@ -344,8 +413,36 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
           }`}
           aria-busy={state.status === 'pending'}
         >
+          {pair && state.status === 'ready' && (
+            <div
+              data-ui="gallery.videoReview.comparison"
+              className="flex flex-wrap items-center gap-2 pb-2 text-xs"
+            >
+              <div className="min-w-0 flex-1 basis-44">
+                <SegmentedRow<'A' | 'B'>
+                  ariaLabel={titleText}
+                  value={pair.active}
+                  columns={2}
+                  options={(['A', 'B'] as const).map((value) => ({
+                    value,
+                    label:
+                      value +
+                      ' · ' +
+                      formatBytes((value === pair.active ? state.file : pair.other.file).size),
+                  }))}
+                  onChange={(value) => {
+                    if (value === pair.active) return;
+                    position.capture();
+                    props.onSwitch?.(value);
+                  }}
+                />
+              </div>
+              <span className="min-w-0">{trialDescription(pair.profiles)}</span>
+            </div>
+          )}
           <QuickPreviewBody
             state={state}
+            position={pair ? position : undefined}
             video={video}
             videoSize={layout?.video ?? null}
             playbackFailed={playbackFailed}
@@ -414,6 +511,7 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
 
 function QuickPreviewBody({
   state,
+  position,
   video,
   videoSize,
   playbackFailed,
@@ -424,6 +522,7 @@ function QuickPreviewBody({
   onRetry,
 }: {
   state: OpenQuickPreviewState;
+  position: ReturnType<typeof useComparisonPosition> | undefined;
   video: RefObject<HTMLVideoElement | null>;
   videoSize: QuickPreviewDimensions | null;
   playbackFailed: boolean;
@@ -519,6 +618,9 @@ function QuickPreviewBody({
           videoSize={videoSize}
           videoDataUi="gallery.videoReview.quickPreviewVideo"
           videoRef={video}
+          initialFit={position?.fit}
+          onFitChange={position?.setFit}
+          onDuration={position?.restore}
           onMediaError={onPlaybackError}
           onIntrinsicSize={onIntrinsicSize}
           onFullscreenChange={onFullscreenChange}

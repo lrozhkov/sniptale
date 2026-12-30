@@ -466,6 +466,68 @@ it.each([null, 'consumed-bootstrap'])(
   }
 );
 
+it('rejects a project bound to another original before using any fallback', async () => {
+  const { resolveEditorPageRestoreSource } = await import('./');
+  const assetId = 'image';
+  const route = { assetId, bootstrapId: 'old' };
+  const service = { restoreDraft: mocks.restore };
+  mocks.restore.mockResolvedValue(undefined);
+  mocks.getBlob.mockResolvedValue(new Blob(['original'], { type: 'image/png' }));
+  mocks.getEntry.mockResolvedValue({ filename: 'original.png', workspaceRevision: 0 });
+  mocks.toDataUrl.mockResolvedValue('data:image/png;base64,b3JpZ2luYWw=');
+  mocks.stored.mockResolvedValue({
+    aggregateId: legacyImageProjectId(assetId),
+    sourceMediaId: 'other',
+  });
+  await expect(resolveEditorPageRestoreSource(route, assetId, service)).rejects.toThrow(
+    'Image project metadata is invalid'
+  );
+  expect(mocks.restore).not.toHaveBeenCalled();
+  const releaseDocumentAssets = vi.fn();
+  mocks.stored.mockResolvedValue({
+    aggregateId: legacyImageProjectId(assetId),
+    sourceMediaId: assetId,
+  });
+  mocks.restore.mockResolvedValue({
+    aggregateId: legacyImageProjectId(assetId),
+    sourceMediaId: 'other',
+    releaseDocumentAssets,
+  });
+  await expect(resolveEditorPageRestoreSource(route, assetId, service)).rejects.toThrow(
+    'Image project metadata is invalid'
+  );
+  expect(releaseDocumentAssets).toHaveBeenCalledOnce();
+  mocks.restore.mockResolvedValue({ aggregateId: assetId, sourceMediaId: 'other' });
+  await expect(
+    resolveEditorPageRestoreSource({ ...route, originalId: 'original' }, assetId, service)
+  ).rejects.toThrow('Image project metadata is invalid');
+  expect(mocks.getBlob).not.toHaveBeenCalled();
+  expect(mocks.bootstrap).not.toHaveBeenCalled();
+});
+
+it('stops at an unreadable migrated project and retries the same address once repaired', async () => {
+  const { resolveEditorPageRestoreSource } = await import('./');
+  const assetId = 'image';
+  const route = { assetId, bootstrapId: 'old' };
+  const id = legacyImageProjectId(assetId);
+  const entry = { aggregateId: id, sourceMediaId: assetId };
+  const open = () =>
+    resolveEditorPageRestoreSource(route, assetId, { restoreDraft: mocks.restore });
+  const invalid = new Error('Image project metadata is invalid.');
+  mocks.stored.mockRejectedValueOnce(invalid).mockResolvedValue(entry);
+  await expect(open()).rejects.toBe(invalid);
+  expect(mocks.stored).toHaveBeenCalledExactlyOnceWith(id, { throwOnUnreadable: true });
+  expect(mocks.restore).not.toHaveBeenCalled();
+  mocks.ensureNative.mockRejectedValueOnce(new MissingAssetObjectError('cache'));
+  mocks.readLocalDraft.mockRejectedValueOnce(invalid);
+  await expect(open()).rejects.toBe(invalid);
+  expect(mocks.readLocalDraft).toHaveBeenCalledExactlyOnceWith(id, { throwOnUnreadable: true });
+  expect(mocks.getBlob).not.toHaveBeenCalled();
+  expect(mocks.bootstrap).not.toHaveBeenCalled();
+  mocks.restore.mockResolvedValueOnce(entry);
+  await expect(open()).resolves.toMatchObject({ kind: 'draft', entry });
+});
+
 it('offers original recovery when migrated project admission finds a missing document file', async () => {
   const sourceMediaId = 'legacy-image';
   const id = legacyImageProjectId(sourceMediaId);
@@ -499,6 +561,6 @@ it('offers original recovery when migrated project admission finds a missing doc
     rootKind: 'image-project',
     rootId: id,
   });
-  expect(mocks.readLocalDraft).toHaveBeenCalledExactlyOnceWith(id);
+  expect(mocks.readLocalDraft).toHaveBeenCalledExactlyOnceWith(id, { throwOnUnreadable: true });
   expect(mocks.restore).not.toHaveBeenCalled();
 });

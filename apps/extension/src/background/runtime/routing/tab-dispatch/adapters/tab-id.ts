@@ -1,6 +1,8 @@
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 import { isOwnedSnapshotViewerPage } from '../../../../../features/tab-capabilities/url';
+import { isLibraryToolSender } from '../../../../../platform/navigation/extension-pages/library-frame';
+import { isGallerySenderUrl } from '../../../../../platform/navigation/extension-pages/sender-url';
 import { createRouteErrorResponse } from '../../../../routing-contracts/response';
 import { isPopupExportViewerMessage, isTabModeMessage } from '../../message-guards/guards/tab';
 import { authorizeIPCMessage } from '../../authorization/index';
@@ -51,6 +53,13 @@ export async function resolveTabIdPromise(
     assertPopupExportTabRouteCapability({ message, sender })
   ) {
     return tabId;
+  }
+
+  if (
+    (sender.frameId || isGallerySenderUrl(sender.tab?.url)) &&
+    isOwnedSnapshotViewerPage(sender.url)
+  ) {
+    return (await isLibraryToolSender(sender, 'archive')) ? sender.tab?.id : undefined;
   }
 
   if (typeof sender.tab?.id === 'number') {

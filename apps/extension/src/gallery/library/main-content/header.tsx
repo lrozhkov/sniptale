@@ -1,4 +1,5 @@
 import { useCommandPress } from '@sniptale/ui/control-language/press';
+import { ApplicationMark } from '../../../ui/application-mark';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { GalleryKeyboardHelpDialog } from './keyboard-help';
 import type { GalleryDeletionOpening } from '../deletion/types';
@@ -20,7 +21,6 @@ import {
   Trash,
   ImagePlus,
   ArrowLeft,
-  Library,
   LayoutGrid,
   ShieldAlert,
   Trash2,
@@ -572,7 +572,7 @@ export function GalleryHeader(
             {props.trashMode ? (
               <Trash2 className="h-[22px] w-[22px]" aria-hidden="true" />
             ) : (
-              <Library className="h-[22px] w-[22px]" aria-hidden="true" />
+              <ApplicationMark name="library" size={22} />
             )}
           </span>
           <h1 className="truncate text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">

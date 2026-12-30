@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { selectedBrowserAdmission } from '../../../test/e2e/selected-proof.mjs';
 import fs from 'node:fs';
 
 import { fromRelativePath } from '../../analysis/repository/shared-paths.mjs';
@@ -11,7 +13,7 @@ import {
 } from '../../proof/contracts/qa-proof-runtime-identity.mjs';
 
 export const CHECKPOINT_STATE_PATH = '.tmp/qa/checkpoint-state.json';
-const CHECKPOINT_WRAPPER_VERSION = 'qa-checkpoint-v3';
+const CHECKPOINT_WRAPPER_VERSION = 'qa-checkpoint-v4';
 
 export function createCheckpointState({
   context,
@@ -19,11 +21,13 @@ export function createCheckpointState({
   skipped = false,
   errorMessage = '',
   producerRunId,
+  selectedBrowser,
 }) {
   const allTargetFiles = [...(context.allTargetFiles ?? context.targetFiles)];
   return {
     version: CHECKPOINT_WRAPPER_VERSION,
     generatedAt: new Date().toISOString(),
+    ...(selectedBrowser ? { selectedBrowser } : {}),
     success,
     skipped,
     allDiffFingerprint: context.allFingerprint ?? context.fingerprint,
@@ -113,5 +117,12 @@ function resolveCheckpointMismatchReason(state, context) {
     return 'checkpoint state full-diff targets do not match the current repo diff';
   }
 
+  const selected = selectedBrowserAdmission(context);
+  if (
+    selected?.step.status === 'failed' ||
+    !isDeepStrictEqual(state.selectedBrowser, selected?.evidence)
+  ) {
+    return 'explicit browser results changed or failed';
+  }
   return null;
 }

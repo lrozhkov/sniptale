@@ -214,10 +214,12 @@ describe('useGalleryAppActions', () => {
     );
     expect(actionMocks.openSnapshotScreenshotInEditorMock).toHaveBeenCalledWith(
       controller,
-      runBusyAction
+      runBusyAction,
+      expect.any(Function)
     );
     expect(actionMocks.openInEditorMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'asset-3' })
+      expect.objectContaining({ id: 'asset-3' }),
+      expect.any(Function)
     );
   });
 
@@ -235,7 +237,10 @@ describe('useGalleryAppActions', () => {
     actions.preview.openInEditor(item);
 
     expect(runner).toHaveBeenCalledOnce();
-    expect(actionMocks.openInEditorMock).toHaveBeenCalledExactlyOnceWith(item);
+    expect(actionMocks.openInEditorMock).toHaveBeenCalledExactlyOnceWith(
+      item,
+      expect.any(Function)
+    );
     const complete = vi.fn();
     const action = runner.mock.results[0]?.value;
     void action?.then(complete);

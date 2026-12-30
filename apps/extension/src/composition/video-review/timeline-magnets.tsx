@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { SNAP_THRESHOLD_PX, snapTimelineTime } from '../../features/video/review/snap';
 import type { createReviewDisplayMap } from '../../features/video/review/timeline';
+import { listenForReviewDragKeys } from './timeline-drag';
 
 const LANE_PREFERENCE_PX = 3;
 // Keep the accepted edge through small reversals, without enlarging initial capture.
@@ -510,15 +511,7 @@ export function ReviewTimelineMagnets({
       if (owner.current.snapshot) showTarget(owner.current.snapshot, null);
       owner.current.snapshot = null;
     };
-    window.addEventListener('keydown', key, true);
-    window.addEventListener('keyup', key, true);
-    window.addEventListener('blur', cancel);
-    return () => {
-      window.removeEventListener('keydown', key, true);
-      window.removeEventListener('keyup', key, true);
-      window.removeEventListener('blur', cancel);
-      cancel();
-    };
+    return listenForReviewDragKeys(key, cancel);
   }, []);
 
   const toSource = display?.displayToSource ?? sourceTime;

@@ -90,6 +90,49 @@ beforeEach(() => {
   mocks.resolveEditorKeyboardAction.mockReturnValue('noop');
 });
 
+it('allows arrows and Escape from the active part row without borrowing other controls', () => {
+  const row = document.createElement('button');
+  row.dataset['editorLayerId'] = 'part';
+  const part = { sniptaleType: 'compound-shape', sniptaleId: 'part' };
+  const canvas = { getActiveObject: () => part, getActiveObjects: () => [part] };
+  mocks.isEditableObject.mockReturnValue(false);
+  mocks.isInteractiveShortcutTarget.mockReturnValue(true);
+  function resolve(key: string, target: HTMLElement) {
+    handleEditorWindowKeyDown(
+      createKeyDownOptions({ canvas, key, code: key, target, ctrlKey: false }) as never
+    );
+    return (mocks.resolveEditorKeyboardAction.mock.lastCall as unknown[] | undefined)?.[0];
+  }
+  expect(resolve('ArrowRight', row)).toMatchObject({
+    hasSelection: true,
+    targetIsInteractive: false,
+  });
+  expect(resolve('Escape', row)).toMatchObject({ targetIsInteractive: false });
+  const mask = document.createElement('button');
+  mask.dataset['editorMaskId'] = 'part';
+  expect(resolve('ArrowDown', mask)).toMatchObject({
+    hasSelection: true,
+    targetIsInteractive: false,
+  });
+  expect(resolve('Delete', mask)).toMatchObject({ hasSelection: false, targetIsInteractive: true });
+  expect(resolve('Escape', mask)).toMatchObject({ targetIsInteractive: false });
+  mask.dataset['editorMaskId'] = 'another';
+  expect(resolve('ArrowDown', mask)).toMatchObject({ targetIsInteractive: true });
+  expect(resolve('Delete', row)).toMatchObject({ hasSelection: false, targetIsInteractive: true });
+  for (const other of [
+    document.createElement('textarea'),
+    document.createElement('input'),
+    document.createElement('button'),
+  ]) {
+    expect(resolve('ArrowRight', other)).toMatchObject({ targetIsInteractive: true });
+    expect(resolve('Escape', other)).toMatchObject({ targetIsInteractive: true });
+  }
+  part.sniptaleType = 'shape';
+  mocks.isEditableObject.mockReturnValue(true);
+  expect(resolve('ArrowRight', row)).toMatchObject({ targetIsInteractive: true });
+  expect(resolve('Escape', row)).toMatchObject({ targetIsInteractive: true });
+});
+
 it('keeps select all local to an expanded popup trigger or an input', () => {
   const trigger = document.createElement('button');
   trigger.setAttribute('aria-haspopup', 'dialog');

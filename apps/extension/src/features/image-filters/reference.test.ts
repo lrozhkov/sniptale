@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createSourceImageFilter } from './contract';
-import { applySourceImageFilters } from './reference';
+import { applySourceImageFilters, prepareSourceImageFilterReadback } from './reference';
 const stack = (filters: ReturnType<typeof createSourceImageFilter>[]) => ({ version: 1, filters });
 it('preserves exact straight RGBA for neutral and disabled stacks without taking ownership', () => {
   const source = new Uint8ClampedArray([17, 43, 91, 0, 64, 128, 192, 128]),
@@ -64,6 +64,27 @@ it('refuses wrong dimensions and unsupported formats before allocating working p
   expect(() =>
     applySourceImageFilters(new Uint8ClampedArray(4), 1, 1, { version: 9, filters: [] })
   ).toThrow();
+});
+
+it('preserves partial alpha and the original source across overlapping filter bands', () => {
+  const width = 9;
+  const height = 385;
+  const raster = { width, height };
+  const logical = { width: 14, height: 631 };
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 41 + (i >> 3)) % 256;
+  const original = pixels.slice();
+  const blur = createSourceImageFilter('blur', 'soften');
+  blur.intensity = 0.6;
+  const filters = stack([blur, createSourceImageFilter('sharpen', 'edges')]);
+  const readback = prepareSourceImageFilterReadback(filters, raster, logical, 0);
+  const fullBytes = pixels.length * (2 + 3 * Float32Array.BYTES_PER_ELEMENT);
+  expect(readback.bytes).toBeLessThan(fullBytes);
+  expect(() => readback.apply(pixels.subarray(4))).toThrow();
+  expect(readback.apply(pixels)).toEqual(
+    applySourceImageFilters(pixels, width, height, filters, logical)
+  );
+  expect(pixels).toEqual(original);
 });
 
 it.each(['blur', 'bloom'] as const)(

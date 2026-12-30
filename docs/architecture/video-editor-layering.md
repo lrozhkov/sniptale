@@ -1,91 +1,119 @@
 # Video editor layering
 
-The extension uses one Review editor. The standalone page and the Gallery overlay mount the same controls.
+The [extension page](../../apps/extension/src/video-editor/review-page.tsx), [Gallery](../../apps/extension/src/gallery/shell/standalone.tsx) and [connected editor](../../apps/extension/src/gallery/shell/connected-review.tsx) mount the same `VideoReview` controls. The host selects the workspace and restores focus on exit. The npm server can run without a visible window. The editor-only option omits the Gallery UI.
 
-- `video-editor/` starts the extension page and resolves its initial selection.
-- `gallery/video-review/` connects the editor to the Gallery selection and restores focus on exit.
-- `composition/video-review/` owns the start page, timeline, preview, inspector and editor session.
-- `workflows/video-review/` coordinates media access, preview and export.
-- `features/video/review/` owns serializable edit rules and timeline projection.
-- `composition/persistence/review-workspaces/` owns saved versions and concurrent writes.
+## Agent access
 
-The npm server can run without a visible window. The editor-only option omits the Gallery UI.
+A user must be able to request the same edit through the UI, CLI and MCP. Map gestures to coordinates, times or ranges. Each client owns its preview position. Preserve file grants, task permissions and provider consent.
+
+1. Identify the UI action, session method, accepted result and recovery path.
+2. Check local and connected editors. Include optional fields, defaults and applicable modes.
+3. Check the [public schema](../../packages/runtime-contracts/src/video/editing.ts). Both clients derive their action list from it. Check how a user finds the command.
+4. Read the target through `project.inspect` or `tracks.read`. Use public identifiers. Keep private storage identifiers out of results.
+5. Apply the edit with the current version. Use `montage.edit` for individual tracks and clips. Check nested values and project references before acceptance.
+6. Read the result again. Save and reopen it in the other client. Test undo and redo for history changes.
+7. For visible or audible changes, inspect the affected times. Include the exported file when applicable.
+8. Exercise each applicable refusal. Keep valid edits and source files. Record required user actions, missing coverage and the responsible owner.
+9. Update CLI help, the MCP guide, examples and the [editor skill](../../apps/editor/skills/sniptale-editor/SKILL.md).
+10. Check the installed package and skill. Use a fresh project and an agent without prior instructions for a new workflow.
+
+For a source frame, check all uses of the same file against the protection rules. Include offsets, held frames, other tracks and crops. Refuse uncertain access. For imports, check access after preparation and before publication. Report the result of an accepted write.
+
+### Export commands
+
+The CLI and MCP share `export.start`, `export.status` and `export.cancel`. Keep the saved version and job ID. A timeout ends only the wait. Preserve the first failure. Never discard sound or effects to satisfy a container request.
+
+Use the video and material workflows for rendering. Use the existing subtitle, structure and report writers for text. The accepted profile determines the file extension. Only the local CLI accepts a copy path. Test refusal, retry, cancellation and competing writes. Gallery returns the published media ID.
+
+For a managed MP4 size target, include `container: "mp4"` and `render` in `export.capabilities`. Set `provider` to `server`, `codec` to `avc`, `preset` to `size` and `targetBytes` to a positive integer. Require an available server profile with AVC and AAC in MP4. Use the same fields and saved version for `export.start`. Request a full video download. The check grants no write access.
+
+Use one complete 1920×1080 AVC SDR MP4 at 30 frames per second for up to 30 seconds. Keep the original mono AAC-LC track at 48 kHz. Use a solid opaque background. A full track covers the background. The sequence uses the track position for the visible frame. Canvas padding, corners and shadow do not change this position.
+
+Allow one static `window` on a track with the original timing and audio. Keep the rectangle on the canvas. Require at least one pixel on each axis. Reject crops, position keys, clip framing, track effects and other edits. Check the saved position and the exported frame. Use the default position only for the audio copy check after verification.
+
+Keep the recipe within 4096 bytes. Input and recipe together must fit in 16 MiB. The result has a separate 16 MiB limit. The target includes audio and container overhead. Reject an insufficient budget before upload. The actual size can differ from the target.
+
+For server export from Gallery, first connect in Settings or in the export dialog. Choose a local port or a trusted HTTPS address. Check the address, comparison code and server connection before you approve a transfer. The [paired server](runtime-contexts.md#local-server-for-extension-video-export) receives the full original and the supported recipe only after explicit submission. The operator can read them. A different address requires a new pairing. The managed CLI and MCP never accept pairing credentials or a server address in project operations.
+
+In a paired Gallery, select **Target size** and **Check MP4 size target**. The [shared planner](../../apps/extension/src/composition/video-review/size-export.ts) uses the same source, timing and audio requirements as the managed editor. The check sends only numeric settings. After approval, **Export MP4 on server** sends the complete original and the layout recipe. The CLI and MCP cannot authorize this transfer. Gallery checks the returned file and stores the result once in the library.
+
+For balanced [local rendering](../../packages/runtime-contracts/src/video/render-jobs/index.ts), use one complete 12-second AVC/AAC recording at 160×90 and 10 frames per second. Use a solid background as the only effect. Keep the balanced preset and source resolution. Limit the recipe to 4096 bytes. The source and recipe together must fit in 16 MiB.
+
+| Client | Admission and result |
+| --- | --- |
+| Managed CLI or MCP | Call `export.capabilities` for the saved version. Require `mp4`, `avc` and `aac` in one server profile. Set `container` to `mp4`, `render.provider` to `server` and `render.codec` to `avc`. Keep the source rate. |
+| Paired Gallery | The user selects **Check MP4 support**. This sends no project data. After success, **Export MP4 on server** authorizes a separate transfer. Neither the CLI nor MCP can approve it for Gallery. |
+
+For balanced MP4, the server encodes AVC at 10 frames per second and copies the original AAC audio. Keep a pending job on its approved profile when dialog settings change. Before publication, compare video timestamps and AAC packets with the approved job. Follow the [paired transfer rules](../security/data-handling.md#paired-mp4-export).
+
+A failed encoder check or incompatible peer prevents MP4. Never substitute WebM for an explicit MP4 request. The [ordinary WebM offer](../../packages/runtime-contracts/src/video/render-jobs/local-server.ts) remains available to compatible older peers. It uses VP9 and Opus at 10 or 30 frames per second without FFmpeg.
 
 ## Recording telemetry
 
-Controlled-tab and native capture produce `RecordingTelemetryEntry` values and commit them through `saveRecordingTelemetrySafely`. The `recording_telemetry` store owns compact telemetry and source descriptors. The [cursor trajectory and event stores](persistence-contracts.md#cursor-trajectory-blocks) own the archived source facts. Parse entries before writes, after reads, and during backup restore.
+Controlled-tab and native capture commit `RecordingTelemetryEntry` values through [saveRecordingTelemetrySafely](../../apps/extension/src/workflows/media-hub/store.ts). Keep compact telemetry and source descriptors in `recording_telemetry`. Keep archived facts in [trajectory and event stores](storage-state-authority.md#cursor-trajectory-blocks).
 
-Treat missing, malformed, metadata-only, and stale telemetry as unavailable. Do not synthesize fallback telemetry. Delete telemetry through the recording and media-hub lifecycle owners. Export telemetry through those same owners.
+Parse entries before writes, after reads and during restore. Treat missing, malformed, metadata-only or stale entries as unavailable. Never synthesize replacements. Use the recording and media lifecycle owners for removal and export.
 
 ## Export lifecycle
 
-Review exports the selected workspace. The background rejects requests to start the retired Montage exporter. At startup, the background checks for an interrupted export and releases its temporary input after terminal confirmation. Saved results remain available for download.
+Review exports the selected workspace. The background rejects new requests for the retired Montage exporter. At startup it checks for interrupted jobs. Release temporary input only after a terminal result. Keep saved results available for download.
 
 ## Quick-review source crop
 
-The advanced canvas owner stores an optional normalized source rectangle. The scene owner derives its aspect from the selected canvas and preserves its center within source bounds. Resolution changes with the same aspect retain the rectangle. The derived rectangle contains at least one source pixel where the aspect permits this.
+The advanced canvas stores a normalized source rectangle. The scene keeps its center within source bounds and derives the aspect from the canvas. Preserve the rectangle across resolution changes with the same aspect. Include at least one source pixel where possible.
 
-`videoRect` and `videoTransform` retain original source coordinates. They can extend beyond the visible cropped window. `visibleVideoRect` describes the cropped video before camera motion. `windowRect` includes that rectangle and the window header. The original decorated window remains the coordinate basis for authored focus objects and manual camera targets.
+- `videoRect` and `videoTransform` retain original source coordinates outside the crop.
+- `visibleVideoRect` describes the cropped video before camera motion. `windowRect` includes the header.
+- Authored focus objects and manual camera targets use the original decorated window.
 
-The existing scene renderer clips source pixels before camera, perspective, blur, and magnification passes. Content objects use the source projection and crop boundary. Viewport objects and separate webcam frames retain their existing geometry. Camera planning clips disposable observations at crop entry and exit. It preserves separate visible visits and never changes stored events or paths.
+Clip source pixels before camera, perspective, blur and magnification. Clip content objects to the projected crop. Preserve viewport and separate webcam geometry. Clip temporary camera observations at crop boundaries. Keep separate visits and original events and paths.
 
-The crop editor keeps a local draft and commits once on Apply. Cancel and Escape discard that draft. The editor uses the existing frame decoder at the time selected when the editor opens. Crop changes use the existing workspace queue and history.
+Use the frame decoder at the opening time. Keep a local draft. Apply commits once through the workspace queue and history. Cancel and Escape discard the draft.
 
 ## Review ownership
 
-Paths in the following table are relative to `apps/extension/src/`.
+Paths are relative to `apps/extension/src/`.
 
-| Behavior | Shared owner | Gallery adapter |
-| --- | --- | --- |
-| Text documents and accepted snapshots | `features/video/review/text-document.ts`, `text-validation.ts`, `speech-validation.ts` | `composition/video-review/use-review-text.ts` and the review history writer |
-| Recognition, rewrite, and voice requests | `workflows/audio-jobs/`, `workflows/video-review/speech-audio.ts`, `recognition-text.ts`, `text-rewrite-client.ts` | `workflows/video-review/recognition.ts`, `text-rewrite.ts`, `text-voice.ts`, `speech-publication.ts` |
-| Scene, motion, and spatial rendering | `features/video/composition/` and `features/video/project/scene/` | `features/video/review/advanced/` and review timeline projection |
-| Lottie annotation sources, resources, and execution | `features/video/project/effect-bundle/`, `effect-instance/`, `features/video/composition/effect-runtime/` | `features/video/review/annotation-effects/` |
-| GL transitions and composition joins | `features/video/project/transition/` and `features/video/composition/canvas/gl-transition.ts` | Review join settings and source timeline projection |
-| Portable resource restoration | `workflows/media-hub-backup/v6/` and `composition/persistence/` | Review workspace roots |
-| Tags and saved views | `features/media-hub/`, `workflows/media-hub/`, `composition/persistence/media-library/` | Gallery library selection |
+| Owner | Responsibility |
+| --- | --- |
+| `composition/video-review/` | Start page, timeline, preview, inspector and session |
+| `features/video/review/` | Serializable edits, text, validation, accepted snapshots and timeline projection through cuts and speed changes |
+| `workflows/video-review/` and `workflows/audio-jobs/` | Media access, recognition, rewrite, speech publication, preview and export |
+| `features/video/composition/` and `features/video/project/` | Scenes, motion, effects, GL transitions and joins. See [effect bundles](video-effect-bundles.md). |
+| `composition/persistence/review-workspaces/` and `workflows/media-hub-backup/v6/` | Saved versions, concurrent writes and portable resources |
+| `features/media-hub/`, `workflows/media-hub/` and `composition/persistence/media-library/` | Tags, saved views and resource references |
 
-Text edits change the current document. An accepted take retains its captured text, timing, and resource identity. Material names do not identify resources.
-
-The timeline maps source intervals through cuts and speed changes. Each group keeps all original recordings. The selected screen supplies the main video.
-
-Effect catalog entries supply verified documents and resources when the user applies an effect. The accepted project retains snapshots and resource references. Catalog replacement must not rewrite accepted project instances. Theme and style classify effects. Media tags remain library metadata.
+Editing text cannot change a previously accepted take's text, timing or resource identity. Material names cannot identify resources. Keep all original recordings in each group. The selected screen supplies the main video. Changing the catalog cannot replace accepted effect snapshots or resource references.
 
 ### Live preview
 
-The scheduler uses the same preparation and publication contracts for both entry points.
+Both entry points use the same contracts.
 
-| Responsibility | Owner |
+| Owner | Decision |
 | --- | --- |
-| Source sample identity, decode reuse and leases | `workflows/video/preview-source.ts` |
-| Future resource admission by first use | `workflows/video/preview-frame-preparation.ts` |
-| Bounded execution and GPU submission leases | `workflows/video/preview-frame-execution.ts` |
-| Ready output selection, clock and publication | `workflows/video/preview-presentation.ts` |
-| Gallery scene and dependency projection | `workflows/video-review/preview-frame-inputs.ts`, `prepared-gpu-scene.ts`, `gpu-preview.ts` |
-| Gallery playback and hover adapters | `composition/video-review/preview-presentation-session.ts`, `use-live-seek.ts` |
+| `workflows/video/preview-source.ts` | Sample identity, decode reuse and leases |
+| `workflows/video/preview-frame-preparation.ts` | Admission by first use |
+| `workflows/video/preview-frame-execution.ts` | Execution budget and GPU leases |
+| `workflows/video/preview-presentation.ts` | Ready output, clock and publication |
+| `workflows/video-review/` | Scene and dependencies in `preview-frame-inputs.ts`, `prepared-gpu-scene.ts` and `gpu-preview.ts` |
+| `composition/video-review/` | Playback in `preview-presentation-session.ts` and hover in `use-live-seek.ts` |
 
-The composer specifies frame inputs at exact output times. It announces resource identity, lifetime, first use and preparation readiness through the common admission contract. Keep effect semantics, source mapping, layer order and shader choice in the composer. Do not add scheduler rules for individual effects, presets or projects.
+The composer specifies inputs at each output time. It declares resource identity, lifetime, first use and readiness. It owns source mapping, effects, shaders and layer order. Apply source filters only to the selected source. Keep effect and preset decisions out of the scheduler. Diagnostic overrides cannot define a second production path.
 
-Separate preparation, source acquisition, drawing and ready output publication. A blocked future dependency must not prevent publication of a ready current frame. Admit advisory pixel producers only within the existing execution budget. Transport and isolated plan preparation do not require a pixel producer slot. Cancellation releases the resource leases when their owners finish. A stale revision cannot publish over the current scene.
+Separate preparation, acquisition, drawing and publication. A future dependency cannot block a ready current frame. Admit optional pixel producers within the execution budget. Transport and isolated plan preparation use no producer slot. After cancellation, release leases when owners finish. Reject stale publication.
 
-Gallery enables prepared scenes and ready images by default. Its hover adapter uses the shared presentation contract without driving the playback clock. Coalesce obsolete pointer demands and retain valid intermediate images during movement. Resolve the exact position on settlement. Keep the click handoff consistent with the accepted playback frame. Diagnostic overrides do not establish a second production architecture.
+Gallery uses prepared scenes and ready images by default. Hover uses the same presentation contract without advancing playback. Combine obsolete pointer requests. Retain valid intermediate images during movement. Resolve the exact position at rest. Hand off clicks to the accepted playback frame.
 
-Source filters affect the selected source layer, not unrelated decoration, camera or text layers. The scene owns the order of source filters, camera transforms, decoration and overlays. Keep fixed materials and GPU programs for their valid resource lifetime. Change only the time-dependent inputs on ordinary output ticks.
+Reuse stable materials and GPU programs. Read recording history in the temporary visual owner. Reuse valid cursor and event windows for the source and project version. Keep prepared camera facts until their inputs change. Do not reload complete recordings on each tick.
 
-Preview raster and export resolution are separate. Gallery can limit the working pixels of scalable live passes while it preserves the selected output raster. Detailed paused rendering and final export do not acquire a reduced-quality playback result as their source.
+Limit working pixels only for scalable live passes. Preserve the selected output raster. Never use reduced playback output for detailed paused rendering or export.
 
-The mounted clock advances without a React update of the complete editor on each frame. Move the playhead independently of unrelated inspector and lane state. Publish the image, its exact time and its render geometry together. Current accepted render facts support display and hit testing. Editing and saving continue to use the authored project.
-
-Read recording history within the disposable visual owner. Reuse valid cursor and event windows for the current source and project version. Reuse prepared camera facts until their inputs change. Do not rehydrate the complete recording for each output tick. Inspector readers for distinct tasks do not acquire stage authority.
-
-Use the [preview proof protocol](../tooling/preview-performance.md#acceptance-for-preview-changes) for changes to these contracts.
+Advance the clock and playhead independently of unrelated React controls. Publish the picture, exact time and geometry together for display and hit testing. Use the authored project for editing and saving. Inspector readers cannot control the stage. Use [preview proof](../tooling/preview-performance.md#acceptance-for-preview-changes) for changes to these rules.
 
 ### Project selection and publication
 
-Open the saved workspace by its identity. Do not copy it when the user changes the entry point. The editor keeps its mutation, history and save authority during asynchronous proposals. If the source changes, keep the current edits until the user resolves the conflict. The library retains project resources according to its reference and deletion rules.
+Open the same saved workspace by identity from each entry point. The editor retains mutation, history and save authority during asynchronous proposals. Preserve current edits until the user resolves source conflicts. Apply [library retention rules](storage-state-authority.md#deletion) to project resources.
 
 ### Proof discovery
 
-`tooling/qa/proof/focused-coverage/maps/local.mjs` supplies the existing focused consumer map. Transitive affected-test discovery remains applicable where that map does not cover the changed behavior.
-
-Browser acceptance must exercise the actual editor operation. A prepared bitmap proves projection only. Owner tests prove controlled admission and concurrency. Real resource transfer and encoding require their own connected proof. Production MV3 dispatch requires a separate runtime witness when host harness tests bypass that boundary.
+Use the [consumer map](../../tooling/qa/proof/focused-coverage/maps/local.mjs) and transitive discovery for uncovered consumers. Exercise the actual editor operation. A prepared bitmap establishes projection only. Use controlled owner tests for admission and concurrency. Check transfer and encoding with connected clients. Exercise production MV3 dispatch separately when a test host bypasses it.

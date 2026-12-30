@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
 import { expect, test } from '../support/extension-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
-import { openDesignReview } from './extension-critical-page-toolbar.helpers';
+import { createRecorderProject, openDesignReview } from './extension-critical-page-toolbar.helpers';
 import type { Page } from '@playwright/test';
 
 async function readCaptureDefaults(popup: Page) {
@@ -678,11 +678,8 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(restore).toHaveCount(0);
       await toggle.click();
       await expect(sidebar).toBeVisible();
-      await page.locator('[data-ui="content.scenario.sidebar.project-button"]').click();
-      const picker = page.locator('[data-ui="content.scenario.sidebar.project-picker"]');
       const projectName = `Close and reopen ${name}`;
-      await picker.getByRole('textbox').fill(projectName);
-      await picker.getByRole('button', { name: /Create project|Создать проект/u }).click();
+      await createRecorderProject(page, projectName);
       await expect(sidebar).toContainText(projectName);
       await page.locator('[data-ui="content.scenario.sidebar.capture-visible"]').click();
       const steps = sidebar.locator('[data-ui="content.scenario.sidebar.step"]');

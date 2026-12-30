@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { createNewWorkspacePresentationSettings } from '../../features/video/review/advanced/presentation';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import { createHash } from 'node:crypto';
@@ -21,6 +22,11 @@ import {
   type PreviewRenderAllocationInput,
 } from './preview-render-allocation';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from './sequence-frames';
+import * as sequenceDrawing from './sequence-draw';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import * as gpu from '../../features/video/composition/canvas/gpu-preview';
 
 const FRAME_SOURCE = readFileSync(
   'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
@@ -56,9 +62,12 @@ const io = vi.hoisted(() => ({
   rendererOptions: vi.fn(),
   maximumInFlight: vi.fn((_scene: unknown, _resultTime?: number): 1 | 2 => 2),
   preparedReleases: [] as ReturnType<typeof vi.fn>[],
+  prepareDevice: vi.fn(),
   prepare: vi.fn(),
   prepareFrameInputs: vi.fn(),
+  previewOptions: vi.fn(),
   previewAcquire: vi.fn(),
+  readingSource: vi.fn(() => false),
   previewDispose: vi.fn(),
   render: vi.fn(),
   renderPresentation: vi.fn(),
@@ -78,11 +87,17 @@ const io = vi.hoisted(() => ({
 
 vi.mock('../video/preview-source', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../video/preview-source')>()),
-  createPreviewSourceProvider: () => ({
-    acquire: io.previewAcquire,
-    retainSources: vi.fn(),
-    dispose: io.previewDispose,
-  }),
+  createPreviewSourceProvider: (options: unknown) => {
+    io.previewOptions(options);
+    return {
+      get readingInteractiveSample() {
+        return io.readingSource();
+      },
+      acquire: io.previewAcquire,
+      retainSources: vi.fn(),
+      dispose: io.previewDispose,
+    };
+  },
 }));
 
 it('forwards the borrowed export enhancer without transferring its job ownership', async () => {
@@ -156,6 +171,7 @@ vi.mock('./render-preview', async (importOriginal) => {
       return io.realRenderer
         ? actual.createReviewPreviewRenderer(args)
         : {
+            prepareDevice: io.prepareDevice,
             prepare: async (...input: unknown[]) => {
               await io.prepare(...input);
               if (io.retainedSpatialBytes) {
@@ -321,6 +337,58 @@ beforeEach(() => {
   });
 });
 
+it.each([
+  ['gpu', true, true],
+  ['legacy', true, false],
+  ['gpu', false, false],
+] as const)(
+  'uses the montage filter prepass for %s with advisory reader=%s',
+  async (renderer, advisory, useGpu) => {
+    const drawing = vi.spyOn(sequenceDrawing, 'createSequenceDrawing');
+    try {
+      const args = fixture();
+      const sequence = sequenceFixture(3);
+      await open({
+        ...args,
+        fragmentOffset: 0,
+        montage: prepareSequenceExecution(sequence, args.dimensions.canonical, { read: vi.fn() }),
+        renderer,
+        ...(advisory ? { advisorySourceUrl: 'blob:recording' } : {}),
+      });
+      expect(drawing.mock.calls[0]?.[0].useGpu?.()).toBe(useGpu);
+      expect(io.prepareDevice).toHaveBeenCalledTimes(useGpu ? 1 : 0);
+    } finally {
+      drawing.mockRestore();
+    }
+  }
+);
+
+it('binds the isolated montage to the file while ordinary playback keeps the default opener', async () => {
+  const args = fixture();
+  const montage = prepareSequenceExecution(sequenceFixture(3), args.dimensions.canonical, {
+    read: vi.fn(),
+  });
+  await open({ ...args, montage, fragmentOffset: 0 });
+  expect(io.previewOptions).toHaveBeenLastCalledWith({
+    preparedPlayback: true,
+    bidirectional: true,
+  });
+  await open({
+    ...args,
+    montage: { ...montage, isolatedSource: { key: 'input', file: new Blob(['verified']) } },
+    fragmentOffset: 0,
+  });
+  expect(io.previewOptions).toHaveBeenLastCalledWith({
+    preparedPlayback: true,
+    bidirectional: true,
+    open: expect.any(Function),
+  });
+  const options = io.previewOptions.mock.calls.at(-1)![0] as {
+    open: (key: string, signal: AbortSignal) => Promise<unknown>;
+  };
+  await expect(options.open('other', args.signal)).rejects.toThrow('unavailable');
+});
+
 it('publishes advisory surfaces through the live renderer and retains the previous result until release', async () => {
   const owner = await open({
     ...fixture(),
@@ -345,14 +413,124 @@ it('publishes advisory surfaces through the live renderer and retains the previo
   expect(io.inputs[0]?.dispose).toHaveBeenCalledOnce();
 });
 
+it('publishes an unfiltered hover while a later style is still opening its filter device', async () => {
+  const sequence = sequenceFixture(3);
+  sequence.tracks[0]!.styles = [
+    {
+      id: 'later',
+      start: 2,
+      end: 3,
+      appearance: {
+        sourceFilters: { version: 1, filters: [createSourceImageFilter('monochrome', 'gray')] },
+      },
+    },
+  ];
+  const { backend } = createGpuPresentationBackend();
+  const device = Promise.withResolvers<gpu.GpuPreviewRenderer>();
+  const create = vi.spyOn(gpu, 'createGpuPreviewRenderer').mockReturnValueOnce(device.promise);
+  const canonical = { width: 1920, height: 1080 };
+  io.previewAcquire.mockImplementation(async ([demand]) => ({
+    bindings: new Map([
+      [
+        demand.id,
+        {
+          timestamp: demand.time,
+          source: { sourceWidth: 1920, sourceHeight: 1080, draw: vi.fn() },
+        },
+      ],
+    ]),
+    release: vi.fn(),
+  }));
+  try {
+    const owner = await open({
+      ...fixture(),
+      fragmentOffset: 0,
+      renderer: 'gpu',
+      advisorySourceUrl: 'blob:recording',
+      dimensions: { canonical, backing: { width: 64, height: 36 } },
+      montage: prepareSequenceExecution(sequence, canonical, {
+        read: vi.fn().mockResolvedValue({ url: 'blob:recording' }),
+      }),
+    });
+    expect(create).toHaveBeenCalledOnce();
+    const hover = await owner.renderAdvisoryAtTime(1, new AbortController().signal, vi.fn());
+    expect(io.renderPresentation).toHaveBeenCalledOnce();
+    hover.release();
+    owner.dispose();
+    device.resolve(backend);
+    await device.promise;
+    expect(backend.render).not.toHaveBeenCalled();
+    expect(backend.dispose).toHaveBeenCalledOnce();
+  } finally {
+    device.resolve(backend);
+    create.mockRestore();
+  }
+});
+
+it('lets each montage hover cursor continue at its mapped source time and retains the direct sample', async () => {
+  const sequence = sequenceFixture(3);
+  sequence.tracks[0]!.clips[0]!.rate = 2;
+  const sampleIdentity = {};
+  const release = vi.fn();
+  const canonical = { width: 1920, height: 1080 };
+  io.previewAcquire.mockImplementation(async ([demand]) => ({
+    bindings: new Map([
+      [
+        demand.id,
+        {
+          sampleIdentity,
+          timestamp: demand.time,
+          source: { sourceWidth: 1920, sourceHeight: 1080, draw: vi.fn() },
+        },
+      ],
+    ]),
+    release,
+  }));
+  const owner = await open({
+    ...fixture(),
+    fragmentOffset: 0,
+    dimensions: { canonical, backing: { width: 64, height: 36 } },
+    montage: prepareSequenceExecution(sequence, canonical, {
+      read: vi.fn().mockResolvedValue({ url: 'blob:recording' }),
+    }),
+    advisorySourceUrl: 'blob:recording',
+  });
+  const signal = new AbortController().signal;
+  for (const time of [0.5, 0.55, 0.55, 0.4]) {
+    const hover = await owner.renderAdvisoryAtTime(time, signal, vi.fn());
+    hover.release();
+    const [[demand], , options] = io.previewAcquire.mock.calls.at(-1)!;
+    expect(demand.time).toBeCloseTo(time * 2);
+    expect(demand.cursor).toBe(io.previewAcquire.mock.calls[0]![0][0].cursor);
+    expect(options).toMatchObject({
+      interactiveSeek: true,
+      sampleIdentity: true,
+      outputTime: time,
+    });
+    expect(options.discontinuity).toBeFalsy();
+    expect(io.renderPresentation.mock.calls.at(-1)![0].source.pausedSampleIdentity).toBe(
+      sampleIdentity
+    );
+  }
+  expect(release).toHaveBeenCalledTimes(4);
+});
+
 it('declares an exact advisory frame before capture and reuses the shared source provider', async () => {
+  const sampleIdentity = {};
   const scope = { ready: Promise.resolve(), release: vi.fn() };
   io.prepareFrameInputs.mockReturnValue(scope);
   const release = vi.fn(),
     draw = vi.fn();
   io.previewAcquire.mockImplementation(async ([demand]) => ({
     bindings: new Map([
-      ['source', { timestamp: demand.time, source: { sourceWidth: 64, sourceHeight: 36, draw } }],
+      [
+        'source',
+        {
+          sampleIdentity,
+          timestamp: demand.time,
+          source: { sourceWidth: 64, sourceHeight: 36, draw },
+        },
+      ],
     ]),
     release,
   }));
@@ -374,7 +552,7 @@ it('declares an exact advisory frame before capture and reuses the shared source
       }),
     ],
     expect.any(AbortSignal),
-    expect.objectContaining({ discontinuity: true })
+    expect.objectContaining({ discontinuity: true, sampleIdentity: true })
   );
   expect(io.prepareFrameInputs).toHaveBeenCalledWith(
     expect.anything(),
@@ -388,7 +566,7 @@ it('declares an exact advisory frame before capture and reuses the shared source
   expect(io.render).toHaveBeenCalledWith(
     expect.objectContaining({
       resultTime: 1.25,
-      source: expect.objectContaining({ timestamp: 1.25 }),
+      source: expect.objectContaining({ timestamp: 1.25, pausedSampleIdentity: sampleIdentity }),
       annotationInputs: scope,
     })
   );
@@ -403,6 +581,12 @@ it('declares an exact advisory frame before capture and reuses the shared source
     true,
   ]);
   expect(release).toHaveBeenCalledTimes(3);
+  const hover = await owner.renderAdvisoryAtTime(0.75, new AbortController().signal, vi.fn());
+  expect(io.renderPresentation.mock.calls.at(-1)![0].source.pausedSampleIdentity).toBe(
+    sampleIdentity
+  );
+  hover.release();
+  expect(release).toHaveBeenCalledTimes(4);
   owner.dispose();
   expect(io.previewDispose).toHaveBeenCalledOnce();
 });
@@ -464,6 +648,8 @@ it('starts the declared independent camera sample while the advisory primary dec
   io.previewAcquire.mockReturnValueOnce(blocked.promise);
   const pending = owner.renderAtTime(1.25);
   await cameraStarted.promise;
+  io.readingSource.mockReturnValueOnce(true);
+  expect(owner.readingAdvisorySource).toBe(true);
   expect(io.render).not.toHaveBeenCalled();
   blocked.resolve({
     bindings: new Map([
@@ -472,6 +658,7 @@ it('starts the declared independent camera sample while the advisory primary dec
     release: vi.fn(),
   });
   const output = await pending;
+  expect(owner.readingAdvisorySource).toBe(false);
   expect(io.render).toHaveBeenCalledWith(
     expect.objectContaining({ camera: expect.objectContaining({ representedMediaTime: 0.75 }) })
   );
@@ -3411,9 +3598,8 @@ it('drains active ordinary gpu render before active-annotation decode, lease, an
 
   const annotationScopeRelease = vi.fn();
   const annotationScope = { ready: Promise.resolve(), release: annotationScopeRelease };
-  io.prepareFrameInputs.mockImplementation(
-    (_prepared: unknown, request: { resultTime?: number }) =>
-      request?.resultTime === 8 ? annotationScope : undefined
+  io.prepareFrameInputs.mockImplementation((_prepared: unknown, request: { resultTime?: number }) =>
+    request?.resultTime === 8 ? annotationScope : undefined
   );
   io.maximumInFlight.mockImplementation((_scene: unknown, resultTime?: number): 1 | 2 =>
     resultTime === undefined || (resultTime >= 8 && resultTime < 8.5) ? 1 : 2
@@ -3599,4 +3785,33 @@ it('refuses a sub-tick gap across a cut without a covering freeze', async () => 
   ];
   const owner = await open(args);
   await expect(owner.renderAtTime(0.503)).rejects.toThrow('no representable tick');
+});
+
+it('renders the physical frame inside a smooth speed ramp at global effect time', async () => {
+  io.resolution = 80000;
+  const args = fixture();
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, inSeconds: 1, outSeconds: 0, curve: 'smooth' },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  args.edits = [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 0,
+      end: 3,
+      requestedStart: 0,
+      requestedEnd: 3,
+      rate: 2,
+      audio: 'speed',
+      ramp,
+    },
+  ];
+  const owner = await open(args);
+  const frame = await owner.render(candidate(0.5));
+  expect(io.times).toEqual([0.59375]);
+  expect(io.render).toHaveBeenCalledWith(
+    expect.objectContaining({ sourceTime: 0.59375, resultTime: 7.5 })
+  );
+  frame.release();
 });

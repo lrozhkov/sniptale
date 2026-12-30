@@ -1,11 +1,27 @@
-import { Link2 } from 'lucide-react';
+import { timelineDragScroll, useTimelineDragScroll } from './timeline-geometry';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from 'react';
+import {
+  clearInternalDrag,
+  getInternalDrag,
+  hasBatchFilePayload,
+  type BatchSourceInput,
+  type TimelineDropRequest,
+} from './batch-import';
+import { Ban, Link2, Upload } from 'lucide-react';
 import { previewSync } from './sequence-sync';
 import { closingSteps, type RippleStep } from '../../features/video/review/montage/sequence-sync';
 import type { SpeedLayout } from '../../features/video/review/montage/speed-layout';
 import { translate } from '../../platform/i18n';
 import { formatPreciseTime } from '../library-preview/time-format';
 import { followerItems } from '../../features/video/review/montage/clip-followers';
-import { useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { indexSequenceOwners, projectBinding } from '../../features/video/review/montage/anchors';
 import { clipEnd, spanDuration, spanSegments } from '../../features/video/review/montage/clock';
@@ -839,4 +855,193 @@ export function SequenceDragPreview({
       ),
     ];
   }
+}
+
+interface BatchDropPreviewState {
+  time: number;
+  duration: number;
+  spanDuration?: number | undefined;
+  label: string;
+  blocked?: string | undefined;
+}
+
+type MediaDropPoint = Pick<DragEvent<HTMLDivElement>, 'currentTarget' | 'clientX' | 'altKey'>;
+type MediaDropHover = Omit<BatchDropPreviewState, 'duration'>;
+
+function fileDropLabel(files: FileList) {
+  if (files.length === 1 && files[0]) return files[0].name;
+  return files.length > 1
+    ? translate('gallery.videoReview.batchSelectedCount').replace('{count}', String(files.length))
+    : translate('gallery.videoReview.batchDropFilesTitle');
+}
+
+/** Each lane owns its clock, compatible items and destination. Hover is local to the drop target. */
+export function useTimelineMediaDrop(lane: {
+  duration: number;
+  blocked: boolean;
+  computeTime(point: MediaDropPoint): number;
+  inspect(items: readonly BatchSourceInput[]): Pick<MediaDropHover, 'spanDuration' | 'blocked'>;
+  onDrop(request: TimelineDropRequest & { time: number }): void;
+}) {
+  const [hover, setHover] = useState<MediaDropHover | null>(null);
+  const depth = useRef(0);
+  const reset = useCallback(() => {
+    depth.current = 0;
+    setHover(null);
+  }, []);
+
+  const hovering = hover !== null;
+  useEffect(() => {
+    if (!hovering) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') reset();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', reset);
+    window.addEventListener('dragend', reset);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', reset);
+      window.removeEventListener('dragend', reset);
+    };
+  }, [hovering, reset]);
+
+  const scrollDrop = useMediaDropScroll(hovering, (point) => {
+    const time = lane.computeTime(point);
+    setHover((value) => (value && value.time !== time ? { ...value, time } : value));
+  });
+  const evaluate = (event: DragEvent<HTMLDivElement>): MediaDropHover | null => {
+    const internal = getInternalDrag();
+    if (!internal && !hasBatchFilePayload(event.dataTransfer)) return null;
+    const time = lane.computeTime(event);
+    if (lane.blocked) {
+      return {
+        time,
+        label: internal?.label ?? translate('gallery.videoReview.batchDropFilesTitle'),
+        blocked: translate('gallery.videoReview.trackEditBlocked'),
+      };
+    }
+    return internal
+      ? { time, label: internal.label, ...lane.inspect(internal.items) }
+      : { time, label: fileDropLabel(event.dataTransfer.files) };
+  };
+  const updateHover = (event: DragEvent<HTMLDivElement>, entering: boolean) => {
+    const state = evaluate(event);
+    if (!state) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (entering) depth.current += 1;
+    else event.dataTransfer.dropEffect = state.blocked ? 'none' : 'copy';
+    scrollDrop(event);
+    setHover(state);
+  };
+  const handlers = {
+    'data-review-drop-scope': '',
+    onDragEnter: (event: DragEvent<HTMLDivElement>) => updateHover(event, true),
+    onDragOver: (event: DragEvent<HTMLDivElement>) => updateHover(event, false),
+    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+      if (depth.current === 0) return;
+      event.preventDefault();
+      depth.current -= 1;
+      if (depth.current === 0) setHover(null);
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>) => {
+      const state = evaluate(event);
+      if (!state) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const internal = getInternalDrag();
+      const files = Array.from(event.dataTransfer.files);
+      reset();
+      if (internal) clearInternalDrag();
+      if (state.blocked) return;
+      if (internal) lane.onDrop({ kind: 'inspector', items: internal.items, time: state.time });
+      else if (files.length) lane.onDrop({ kind: 'files', files, time: state.time });
+    },
+  };
+  const overlay = hover ? <BatchDropOverlay {...hover} duration={lane.duration} /> : null;
+  return { handlers, overlay, reset, active: hovering && !hover.blocked };
+}
+
+/** Visual drop feedback for OS files and inspector drags on a timeline lane. */
+function BatchDropOverlay(props: BatchDropPreviewState) {
+  const { time, duration, spanDuration, label, blocked } = props;
+  const ratio = duration > 0 ? Math.max(0, Math.min(1, time / duration)) : 0;
+  const spanPct =
+    !blocked && spanDuration && spanDuration > 0 && duration > 0
+      ? Math.max(0.5, Math.min(100 - ratio * 100, (spanDuration / duration) * 100))
+      : null;
+
+  return (
+    <div
+      data-ui="gallery.videoReview.batchDropOverlay"
+      data-drop-blocked={blocked ? 'true' : undefined}
+      role="status"
+      aria-live="polite"
+      className={
+        'pointer-events-none absolute inset-0 z-30 rounded-[var(--sniptale-radius-sm)] border-2 border-dashed ' +
+        (blocked
+          ? 'border-[var(--sniptale-color-danger)] ' +
+            'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_10%,transparent)]'
+          : 'border-[var(--sniptale-color-border-accent-strong)] ' +
+            'bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_10%,transparent)]')
+      }
+    >
+      {spanPct !== null && (
+        <span
+          aria-hidden="true"
+          data-review-batch-footprint=""
+          className="absolute inset-y-0.5 rounded-[2px] border border-[var(--sniptale-color-accent)]
+            bg-[color:color-mix(in_srgb,var(--sniptale-color-accent)_22%,transparent)]"
+          style={{ left: `${ratio * 100}%`, width: `${spanPct}%` }}
+        />
+      )}
+      {!blocked && duration > 0 && (
+        <span
+          aria-hidden="true"
+          data-review-batch-line=""
+          className="absolute inset-y-0 w-0.5 bg-[var(--sniptale-color-accent)]"
+          style={{ left: `${ratio * 100}%` }}
+        />
+      )}
+      <span
+        className={
+          'absolute top-0.5 left-1.5 inline-flex max-w-[calc(100%-12px)] items-center gap-1 ' +
+          'rounded px-1.5 py-0.5 text-[11px] font-medium shadow-sm ' +
+          (blocked
+            ? 'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-danger)]'
+            : 'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]')
+        }
+      >
+        {blocked ? <Ban size={12} aria-hidden /> : <Upload size={12} aria-hidden />}
+        <span className="truncate">{blocked ?? label}</span>
+        {!blocked && (
+          <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)]">
+            · {formatPreciseTime(time)}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** Dragover can be infrequent at a viewport edge. Refresh against the scrolled lane. */
+function useMediaDropScroll(active: boolean, update: (point: MediaDropPoint) => void) {
+  const drag = useRef<{
+    scroll: ReturnType<typeof timelineDragScroll>;
+    currentTarget: HTMLDivElement;
+    clientX: number;
+    altKey: boolean;
+  } | null>(null);
+  useTimelineDragScroll(active ? drag.current?.scroll : undefined, () => {
+    if (drag.current) update(drag.current);
+  });
+  useLayoutEffect(() => {
+    if (!active) drag.current = null;
+  }, [active]);
+  return ({ currentTarget, clientX, altKey }: DragEvent<HTMLDivElement>) => {
+    const scroll = drag.current?.scroll ?? timelineDragScroll(currentTarget, clientX);
+    if (scroll) scroll.clientX = clientX;
+    drag.current = { scroll, currentTarget, clientX, altKey };
+  };
 }

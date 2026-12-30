@@ -15,6 +15,7 @@ import {
   getRegistryCoverageFailures,
   getRegistryReferenceFailures,
 } from './design-system/design-system-verifier.mjs';
+import { getThemeSourceFailures } from './design-system/theme-sources.mjs';
 import { isExecutedAsScript } from '../../runtime/process/shared-cli.mjs';
 import { projectAstGrepReceipt } from '../../audits/ast-grep/ast-grep.mjs';
 
@@ -51,6 +52,7 @@ export function runDesignSystemCheck({
     }),
     ...getCanonicalOwnershipFailures(registryEntries),
     ...getDesignSystemThemeFailures(designSystemRootOverride),
+    ...getThemeSourceFailures(repoRootOverride),
   ];
 }
 

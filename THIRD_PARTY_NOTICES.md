@@ -157,7 +157,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/src/editor/raster-editing/brush.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts | `9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007` | `006cff216f6b04b4653345ccb066c06975fb08b7c14876953ac5400b5f55fa75` |
+| `apps/extension/src/editor/raster-editing/brush.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts | `9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007` | `f402dc7762f062da7e1be170ca047aa9342b599c8c319c622b39d3e100afed28` |
 | `apps/extension/src/editor/raster-editing/vendor/flood-fill.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/image-operations/flood-fill.ts | `c571c4fbc0ff4f4f1df1aedd01af02aadabc7226af187d1001fd26487875a5c0` | `c6ddb53f4aaee036d8395d948db7f66ad1d0b12c614270aa2fc625dceaa8941c` |
 
 ## cormorantgaramond renamed static Lottie fonts
@@ -240,12 +240,12 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643` |
+| `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `db54d9f32cf0ab9746f22c27b775a360cf9f669520f9319b7de417d01335d178` |
 | `apps/extension/src/features/image-filters/shader.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `dfce4d19182b2868ecc847067ae72d9b3bbf48333fcf24e1b9936f34c92d2205` |
 
 ## Production dependency licenses
 
-### `@ai-sdk/alibaba` 2.0.69
+### `@ai-sdk/alibaba` 2.0.110
 
 - Installed path: `node_modules/@ai-sdk/alibaba`
 - Declared license expression: `Apache-2.0`
@@ -253,11 +253,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/alibaba/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__alibaba-2.0.69.txt`](LICENSES/dependencies/@ai-sdk__alibaba-2.0.69.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__alibaba-2.0.110.txt`](LICENSES/dependencies/@ai-sdk__alibaba-2.0.110.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/anthropic` 4.0.82
+### `@ai-sdk/anthropic` 4.0.127
 
 - Installed path: `node_modules/@ai-sdk/anthropic`
 - Declared license expression: `Apache-2.0`
@@ -265,11 +265,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/anthropic/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__anthropic-4.0.82.txt`](LICENSES/dependencies/@ai-sdk__anthropic-4.0.82.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__anthropic-4.0.127.txt`](LICENSES/dependencies/@ai-sdk__anthropic-4.0.127.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/cohere` 4.0.63
+### `@ai-sdk/cohere` 4.0.103
 
 - Installed path: `node_modules/@ai-sdk/cohere`
 - Declared license expression: `Apache-2.0`
@@ -277,11 +277,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/cohere/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__cohere-4.0.63.txt`](LICENSES/dependencies/@ai-sdk__cohere-4.0.63.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__cohere-4.0.103.txt`](LICENSES/dependencies/@ai-sdk__cohere-4.0.103.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/deepgram` 3.1.33
+### `@ai-sdk/deepgram` 3.1.72
 
 - Installed path: `node_modules/@ai-sdk/deepgram`
 - Declared license expression: `Apache-2.0`
@@ -289,11 +289,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/deepgram/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__deepgram-3.1.33.txt`](LICENSES/dependencies/@ai-sdk__deepgram-3.1.33.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__deepgram-3.1.72.txt`](LICENSES/dependencies/@ai-sdk__deepgram-3.1.72.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/deepseek` 3.0.67
+### `@ai-sdk/deepseek` 3.0.104
 
 - Installed path: `node_modules/@ai-sdk/deepseek`
 - Declared license expression: `Apache-2.0`
@@ -301,11 +301,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/deepseek/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__deepseek-3.0.67.txt`](LICENSES/dependencies/@ai-sdk__deepseek-3.0.67.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__deepseek-3.0.104.txt`](LICENSES/dependencies/@ai-sdk__deepseek-3.0.104.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/elevenlabs` 3.0.63
+### `@ai-sdk/elevenlabs` 3.0.103
 
 - Installed path: `node_modules/@ai-sdk/elevenlabs`
 - Declared license expression: `Apache-2.0`
@@ -313,11 +313,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/elevenlabs/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.63.txt`](LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.63.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.103.txt`](LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.103.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/gateway` 4.0.116
+### `@ai-sdk/gateway` 4.0.179
 
 - Installed path: `node_modules/@ai-sdk/gateway`
 - Declared license expression: `Apache-2.0`
@@ -325,11 +325,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/gateway/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__gateway-4.0.116.txt`](LICENSES/dependencies/@ai-sdk__gateway-4.0.116.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__gateway-4.0.179.txt`](LICENSES/dependencies/@ai-sdk__gateway-4.0.179.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/google` 4.0.99
+### `@ai-sdk/google` 4.0.148
 
 - Installed path: `node_modules/@ai-sdk/google`
 - Declared license expression: `Apache-2.0`
@@ -337,11 +337,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/google/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__google-4.0.99.txt`](LICENSES/dependencies/@ai-sdk__google-4.0.99.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__google-4.0.148.txt`](LICENSES/dependencies/@ai-sdk__google-4.0.148.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/minimax` 3.0.59
+### `@ai-sdk/minimax` 3.0.104
 
 - Installed path: `node_modules/@ai-sdk/minimax`
 - Declared license expression: `Apache-2.0`
@@ -349,11 +349,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/minimax/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__minimax-3.0.59.txt`](LICENSES/dependencies/@ai-sdk__minimax-3.0.59.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__minimax-3.0.104.txt`](LICENSES/dependencies/@ai-sdk__minimax-3.0.104.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/mistral` 4.0.66
+### `@ai-sdk/mistral` 4.0.106
 
 - Installed path: `node_modules/@ai-sdk/mistral`
 - Declared license expression: `Apache-2.0`
@@ -361,11 +361,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/mistral/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__mistral-4.0.66.txt`](LICENSES/dependencies/@ai-sdk__mistral-4.0.66.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__mistral-4.0.106.txt`](LICENSES/dependencies/@ai-sdk__mistral-4.0.106.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/moonshotai` 3.0.71
+### `@ai-sdk/moonshotai` 3.0.110
 
 - Installed path: `node_modules/@ai-sdk/moonshotai`
 - Declared license expression: `Apache-2.0`
@@ -373,11 +373,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/moonshotai/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__moonshotai-3.0.71.txt`](LICENSES/dependencies/@ai-sdk__moonshotai-3.0.71.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__moonshotai-3.0.110.txt`](LICENSES/dependencies/@ai-sdk__moonshotai-3.0.110.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/openai` 4.0.96
+### `@ai-sdk/openai` 4.0.143
 
 - Installed path: `node_modules/@ai-sdk/openai`
 - Declared license expression: `Apache-2.0`
@@ -385,11 +385,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/openai/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__openai-4.0.96.txt`](LICENSES/dependencies/@ai-sdk__openai-4.0.96.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__openai-4.0.143.txt`](LICENSES/dependencies/@ai-sdk__openai-4.0.143.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/openai-compatible` 3.0.71
+### `@ai-sdk/openai-compatible` 3.0.111
 
 - Installed path: `node_modules/@ai-sdk/openai-compatible`
 - Declared license expression: `Apache-2.0`
@@ -397,11 +397,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/openai-compatible/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.71.txt`](LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.71.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.111.txt`](LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.111.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/provider` 4.0.29
+### `@ai-sdk/provider` 4.0.43
 
 - Installed path: `node_modules/@ai-sdk/provider`
 - Declared license expression: `Apache-2.0`
@@ -409,26 +409,26 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/provider/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__provider-4.0.29.txt`](LICENSES/dependencies/@ai-sdk__provider-4.0.29.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__provider-4.0.43.txt`](LICENSES/dependencies/@ai-sdk__provider-4.0.43.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/provider-utils` 5.0.62
+### `@ai-sdk/provider-utils` 5.0.98
 
 - Installed path: `node_modules/@ai-sdk/provider-utils`
 - Declared license expression: `Apache-2.0`
 - Selected license: `Apache-2.0`
 - License source class: `pinned-upstream`
-- License source: `tooling/release/dependency-legal/sources/ai-provider-utils-5.0.62.LICENSE`
+- License source: `tooling/release/dependency-legal/sources/ai-provider-utils-5.0.98.LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__provider-utils-5.0.62.txt`](LICENSES/dependencies/@ai-sdk__provider-utils-5.0.62.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__provider-utils-5.0.98.txt`](LICENSES/dependencies/@ai-sdk__provider-utils-5.0.98.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
-- Immutable license origin: https://raw.githubusercontent.com/vercel/ai/%40ai-sdk%2Fprovider-utils%405.0.62/LICENSE
-- Upstream license version: `@ai-sdk/provider-utils@5.0.62`
+- Immutable license origin: https://raw.githubusercontent.com/vercel/ai/%40ai-sdk%2Fprovider-utils%405.0.98/LICENSE
+- Upstream license version: `@ai-sdk/provider-utils@5.0.98`
 - Pinned source SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 
-### `@ai-sdk/xai` 5.0.24
+### `@ai-sdk/xai` 5.0.69
 
 - Installed path: `node_modules/@ai-sdk/xai`
 - Declared license expression: `Apache-2.0`
@@ -436,11 +436,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/xai/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__xai-5.0.24.txt`](LICENSES/dependencies/@ai-sdk__xai-5.0.24.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__xai-5.0.69.txt`](LICENSES/dependencies/@ai-sdk__xai-5.0.69.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
-### `@ai-sdk/zai` 3.0.33
+### `@ai-sdk/zai` 3.0.75
 
 - Installed path: `node_modules/@ai-sdk/zai`
 - Declared license expression: `Apache-2.0`
@@ -448,7 +448,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@ai-sdk/zai/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__zai-3.0.33.txt`](LICENSES/dependencies/@ai-sdk__zai-3.0.33.txt)
+- Redistributed license text: [`LICENSES/dependencies/@ai-sdk__zai-3.0.75.txt`](LICENSES/dependencies/@ai-sdk__zai-3.0.75.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
@@ -464,7 +464,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `67cd5e903c1f908edfa27c25606fa806ce629d9a8ddb7d83019d9fd1f83f7fde`
 - Repository/source: https://github.com/antfu-collective/install-pkg.git
 
-### `@fontsource/marck-script` 5.3.0
+### `@fontsource/marck-script` 5.3.1
 
 - Installed path: `node_modules/@fontsource/marck-script`
 - Declared license expression: `OFL-1.1`
@@ -472,26 +472,26 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@fontsource/marck-script/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@fontsource__marck-script-5.3.0.txt`](LICENSES/dependencies/@fontsource__marck-script-5.3.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/@fontsource__marck-script-5.3.1.txt`](LICENSES/dependencies/@fontsource__marck-script-5.3.1.txt)
 - License text SHA-256: `bc79b2867a4357a57c3aaf112545723516083d022d2675d5af22b3e06090b07c`
 - Repository/source: https://github.com/fontsource/font-files.git
 
-### `@iconify-icons/tabler` 2.0.4
+### `@iconify-icons/tabler` 2.0.17
 
 - Installed path: `node_modules/@iconify-icons/tabler`
 - Declared license expression: `MIT`
 - Selected license: `MIT`
 - License source class: `pinned-upstream`
-- License source: `tooling/release/dependency-legal/sources/tabler-icons-3.49.0.LICENSE`
+- License source: `tooling/release/dependency-legal/sources/tabler-icons-3.61.0.LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@iconify-icons__tabler-2.0.4.txt`](LICENSES/dependencies/@iconify-icons__tabler-2.0.4.txt)
+- Redistributed license text: [`LICENSES/dependencies/@iconify-icons__tabler-2.0.17.txt`](LICENSES/dependencies/@iconify-icons__tabler-2.0.17.txt)
 - License text SHA-256: `b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db`
-- Repository/source: https://registry.npmjs.org/@iconify-icons/tabler/-/tabler-2.0.4.tgz
-- Immutable license origin: https://raw.githubusercontent.com/tabler/tabler-icons/v3.49.0/LICENSE
-- Upstream license version: `3.49.0`
+- Repository/source: https://registry.npmjs.org/@iconify-icons/tabler/-/tabler-2.0.17.tgz
+- Immutable license origin: https://raw.githubusercontent.com/tabler/tabler-icons/v3.61.0/LICENSE
+- Upstream license version: `3.61.0`
 - Pinned source SHA-256: `b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db`
 
-### `@iconify/react` 6.0.2
+### `@iconify/react` 6.0.5
 
 - Installed path: `node_modules/@iconify/react`
 - Declared license expression: `MIT`
@@ -499,7 +499,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@iconify/react/license.txt`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@iconify__react-6.0.2.txt`](LICENSES/dependencies/@iconify__react-6.0.2.txt)
+- Redistributed license text: [`LICENSES/dependencies/@iconify__react-6.0.5.txt`](LICENSES/dependencies/@iconify__react-6.0.5.txt)
 - License text SHA-256: `e1bae97794b9ccc31efbe671ca4dd03a0d3b6ea5cb496ce1b2c6e3531e36fdfd`
 - Repository/source: https://github.com/iconify/iconify.git
 
@@ -515,7 +515,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `045ce74712fc613fdd74d1c55f5140a08d623836ff2aca44132b38d68fbc67ad`
 - Repository/source: https://github.com/iconify/iconify.git
 
-### `@iconify/utils` 3.1.7
+### `@iconify/utils` 3.1.8
 
 - Installed path: `node_modules/@iconify/utils`
 - Declared license expression: `MIT`
@@ -523,11 +523,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@iconify/utils/license.txt`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@iconify__utils-3.1.7.txt`](LICENSES/dependencies/@iconify__utils-3.1.7.txt)
+- Redistributed license text: [`LICENSES/dependencies/@iconify__utils-3.1.8.txt`](LICENSES/dependencies/@iconify__utils-3.1.8.txt)
 - License text SHA-256: `a86793ac023162ce98b91899601c15f6712f44943163c4f92a0a4bf89152b3bf`
 - Repository/source: https://github.com/iconify/iconify.git
 
-### `@lottiefiles/dotlottie-web` 0.82.1
+### `@lottiefiles/dotlottie-web` 0.85.0
 
 - Installed path: `node_modules/@lottiefiles/dotlottie-web`
 - Declared license expression: `MIT`
@@ -535,11 +535,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@lottiefiles/dotlottie-web/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@lottiefiles__dotlottie-web-0.82.1.txt`](LICENSES/dependencies/@lottiefiles__dotlottie-web-0.82.1.txt)
+- Redistributed license text: [`LICENSES/dependencies/@lottiefiles__dotlottie-web-0.85.0.txt`](LICENSES/dependencies/@lottiefiles__dotlottie-web-0.85.0.txt)
 - License text SHA-256: `779cec663b3c6590082566f2a000170d7a4d1a4bfc6f954e61efa4adddc652a8`
 - Repository/source: https://github.com/LottieFiles/dotlottie-web.git
 
-### `@noble/hashes` 2.4.0
+### `@noble/hashes` 2.5.1
 
 - Installed path: `node_modules/@noble/hashes`
 - Declared license expression: `MIT`
@@ -547,7 +547,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@noble/hashes/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@noble__hashes-2.4.0.txt`](LICENSES/dependencies/@noble__hashes-2.4.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/@noble__hashes-2.5.1.txt`](LICENSES/dependencies/@noble__hashes-2.5.1.txt)
 - License text SHA-256: `4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec`
 - Repository/source: https://github.com/paulmillr/noble-hashes.git
 
@@ -575,7 +575,31 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `653b779005a3a4d64a7288c940f7b9a0e8f0b1e0375f6aa6af9473caf131e564`
 - Repository/source: https://github.com/standard-schema/standard-schema
 
-### `@vercel/oidc` 3.2.0
+### `@vercel/cli-config` 0.6.1
+
+- Installed path: `node_modules/@vercel/cli-config`
+- Declared license expression: `Apache-2.0`
+- Selected license: `Apache-2.0`
+- License source class: `installed-file`
+- License source: `node_modules/@vercel/cli-config/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/@vercel__cli-config-0.6.1.txt`](LICENSES/dependencies/@vercel__cli-config-0.6.1.txt)
+- License text SHA-256: `b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2`
+- Repository/source: https://github.com/vercel/vercel.git
+
+### `@vercel/cli-exec` 2.0.2
+
+- Installed path: `node_modules/@vercel/cli-exec`
+- Declared license expression: `Apache-2.0`
+- Selected license: `Apache-2.0`
+- License source class: `installed-file`
+- License source: `node_modules/@vercel/cli-exec/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/@vercel__cli-exec-2.0.2.txt`](LICENSES/dependencies/@vercel__cli-exec-2.0.2.txt)
+- License text SHA-256: `b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2`
+- Repository/source: https://github.com/vercel/vercel.git
+
+### `@vercel/oidc` 6.0.4
 
 - Installed path: `node_modules/@vercel/oidc`
 - Declared license expression: `Apache-2.0`
@@ -583,21 +607,9 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@vercel/oidc/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@vercel__oidc-3.2.0.txt`](LICENSES/dependencies/@vercel__oidc-3.2.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/@vercel__oidc-6.0.4.txt`](LICENSES/dependencies/@vercel__oidc-6.0.4.txt)
 - License text SHA-256: `b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2`
 - Repository/source: https://github.com/vercel/vercel.git
-
-### `@webav/mp4box.js` 0.5.7
-
-- Installed path: `node_modules/@webav/mp4box.js`
-- Declared license expression: `BSD-3-Clause`
-- Selected license: `BSD-3-Clause`
-- License source class: `installed-file`
-- License source: `node_modules/@webav/mp4box.js/LICENSE`
-- License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@webav__mp4box.js-0.5.7.txt`](LICENSES/dependencies/@webav__mp4box.js-0.5.7.txt)
-- License text SHA-256: `ebad0332150a08f37389158289d93ab2f70b0ee8717d1db9b3d002febc6c5047`
-- Repository/source: https://github.com/gpac/mp4box.js.git
 
 ### `@workflow/serde` 4.1.0
 
@@ -623,7 +635,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `1b7ebc8d7889ed25491484ab2b102370742ca6c0b26650a0c62cc2269b579b84`
 - Repository/source: https://github.com/gildas-lormeau/zip.js.git
 
-### `@zumer/snapdom` 3.3.5
+### `@zumer/snapdom` 3.11.0
 
 - Installed path: `node_modules/@zumer/snapdom`
 - Declared license expression: `MIT`
@@ -631,11 +643,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/@zumer/snapdom/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/@zumer__snapdom-3.3.5.txt`](LICENSES/dependencies/@zumer__snapdom-3.3.5.txt)
+- Redistributed license text: [`LICENSES/dependencies/@zumer__snapdom-3.11.0.txt`](LICENSES/dependencies/@zumer__snapdom-3.11.0.txt)
 - License text SHA-256: `c5fbd8d2221c17ff18fc7f3fee7ecf3346fb5a3f5bb2dbd3eb08f1c0397ed1a2`
 - Repository/source: https://github.com/zumerlab/snapdom.git
 
-### `ai` 7.0.143
+### `ai` 7.1.18
 
 - Installed path: `node_modules/ai`
 - Declared license expression: `Apache-2.0`
@@ -643,9 +655,21 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/ai/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/ai-7.0.143.txt`](LICENSES/dependencies/ai-7.0.143.txt)
+- Redistributed license text: [`LICENSES/dependencies/ai-7.1.18.txt`](LICENSES/dependencies/ai-7.1.18.txt)
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
+
+### `aws4fetch` 1.0.20
+
+- Installed path: `node_modules/aws4fetch`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/aws4fetch/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/aws4fetch-1.0.20.txt`](LICENSES/dependencies/aws4fetch-1.0.20.txt)
+- License text SHA-256: `a9455541e8a4e4766d146a7552ac547c04bfb7a8718f5af516f1b9e346e82a77`
+- Repository/source: https://github.com/mhart/aws4fetch.git
 
 ### `axe-core` 4.14.1
 
@@ -659,8 +683,28 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e`
 - Repository/source: https://github.com/dequelabs/axe-core.git
 - MPL-2.0 corresponding source: https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz
+- Modified source archive: [sniptale-dependency-source-0.6.0.zip](https://github.com/lrozhkov/sniptale/releases/download/v0.6.0/sniptale-dependency-source-0.6.0.zip)
+- Files inside that source archive (combine with upstream source above):
+  - `LICENSES/dependencies/axe-core-4.14.1-modified/patch-payload.json.gz` (SHA-256: 957ec66001dfc4617019c1a36948442b6155724df745f9d8504a1bea17d2c23f)
+  - `LICENSES/dependencies/axe-core-4.14.1-modified/patch-manifest.json` (SHA-256: 1be5bad61f0657983e56fb3468d42e39136ce66c856e6c206cf3ca1e6a901b9c)
+  - `LICENSES/dependencies/axe-core-4.14.1-modified/source.patch` (SHA-256: f58fe28e5d4cb01aba01fa48aadacfa52d1e66ea52a2a394f15978b6f1f609a4)
+  - `LICENSES/dependencies/axe-core-4.14.1-modified/LICENSE` (SHA-256: 60dbeebcfd7b2d0d008caf10826c7d49fd3799dc0368f2b82529d360c415cc2a)
+  - `LICENSES/dependencies/axe-core-4.14.1-modified/README.md` (SHA-256: 740f4a0c84f3c4afab4c0d1279168e24fc66b92ce0b9bf25084d4bcd83b3e41d)
+- Original package integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==
 
-### `color-name` 1.1.4
+### `brotli-dec-wasm` 2.3.2
+
+- Installed path: `node_modules/brotli-dec-wasm`
+- Declared license expression: `MIT OR Apache-2.0`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/brotli-dec-wasm/LICENSE-MIT.txt`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/brotli-dec-wasm-2.3.2.txt`](LICENSES/dependencies/brotli-dec-wasm-2.3.2.txt)
+- License text SHA-256: `e896322d037d6154296c5b3d1876a90977770704dd74799751f52f27e0483905`
+- Repository/source: https://github.com/ustclug-dev/brotli-dec-wasm.git
+
+### `color-name` 2.1.1
 
 - Installed path: `node_modules/color-name`
 - Declared license expression: `MIT`
@@ -668,11 +712,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/color-name/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/color-name-1.1.4.txt`](LICENSES/dependencies/color-name-1.1.4.txt)
-- License text SHA-256: `c064f7a3e353bc1bc977f3c897941c75ef763f44f41677e0a15370ca0853d6e2`
-- Repository/source: git@github.com:colorjs/color-name.git
+- Redistributed license text: [`LICENSES/dependencies/color-name-2.1.1.txt`](LICENSES/dependencies/color-name-2.1.1.txt)
+- License text SHA-256: `7357445bac398c76c0aef75a587009fe406d40de6a79789eb5b7ecbbad317ef2`
+- Repository/source: https://github.com/colorjs/color-name.git
 
-### `color-name-list` 14.72.0
+### `color-name-list` 14.89.0
 
 - Installed path: `node_modules/color-name-list`
 - Declared license expression: `MIT`
@@ -680,7 +724,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/color-name-list/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/color-name-list-14.72.0.txt`](LICENSES/dependencies/color-name-list-14.72.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/color-name-list-14.89.0.txt`](LICENSES/dependencies/color-name-list-14.89.0.txt)
 - License text SHA-256: `c5bc9b96e07b83b190604b21d0e03f2f95c551986ffd05ab3c613a23d5b0c5a5`
 - Repository/source: https://github.com/meodai/color-names.git
 
@@ -696,6 +740,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `33b734d60042d0fe0c92dd1fc1e874193a1c899ec3e276a2eb935d2d0bf5b710`
 - Repository/source: https://github.com/isaacs/core-util-is
 
+### `cross-spawn` 7.1.2
+
+- Installed path: `node_modules/cross-spawn`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/cross-spawn/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/cross-spawn-7.1.2.txt`](LICENSES/dependencies/cross-spawn-7.1.2.txt)
+- License text SHA-256: `aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1`
+- Repository/source: git@github.com:moxystudio/node-cross-spawn.git
+
 ### `debug` 4.4.3
 
 - Installed path: `node_modules/debug`
@@ -708,7 +764,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95`
 - Repository/source: https://github.com/debug-js/debug.git
 
-### `dompurify` 3.5.1
+### `dompurify` 3.5.2
 
 - Installed path: `node_modules/dompurify`
 - Declared license expression: `(MPL-2.0 OR Apache-2.0)`
@@ -716,7 +772,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/dompurify/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/dompurify-3.5.1.txt`](LICENSES/dependencies/dompurify-3.5.1.txt)
+- Redistributed license text: [`LICENSES/dependencies/dompurify-3.5.2.txt`](LICENSES/dependencies/dompurify-3.5.2.txt)
 - License text SHA-256: `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`
 - Repository/source: https://github.com/cure53/DOMPurify.git
 
@@ -732,6 +788,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `835eb611a23301b27115ca1be9f754c876e643ceb7fe63049c6b50609a1cafeb`
 - Repository/source: https://github.com/rexxars/eventsource-parser.git
 
+### `execa` 5.1.1
+
+- Installed path: `node_modules/execa`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/execa/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/execa-5.1.1.txt`](LICENSES/dependencies/execa-5.1.1.txt)
+- License text SHA-256: `5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3`
+- Repository/source: sindresorhus/execa
+
 ### `fabric` 7.4.0
 
 - Installed path: `node_modules/fabric`
@@ -744,6 +812,30 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `eda412692b7398293a049ecf913319da26eb8f7fe27f10709821dd187b517e0b`
 - Repository/source: https://github.com/fabricjs/fabric.js.git
 
+### `get-stream` 6.0.1
+
+- Installed path: `node_modules/get-stream`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/get-stream/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/get-stream-6.0.1.txt`](LICENSES/dependencies/get-stream-6.0.1.txt)
+- License text SHA-256: `5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3`
+- Repository/source: sindresorhus/get-stream
+
+### `gl-transitions` 3.9.0
+
+- Installed path: `node_modules/gl-transitions`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/gl-transitions/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/gl-transitions-3.9.0.txt`](LICENSES/dependencies/gl-transitions-3.9.0.txt)
+- License text SHA-256: `0db684e0150546743ae96d8ecf083be716786d834af7dbf8170ee8b6c247978d`
+- Repository/source: https://github.com/gl-transitions/gl-transitions.git
+
 ### `hachure-fill` 0.5.2
 
 - Installed path: `node_modules/hachure-fill`
@@ -755,6 +847,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Redistributed license text: [`LICENSES/dependencies/hachure-fill-0.5.2.txt`](LICENSES/dependencies/hachure-fill-0.5.2.txt)
 - License text SHA-256: `5e807b516a9be9229ed459880bf353a336e2d947867247290680d437017be391`
 - Repository/source: https://github.com/pshihn/hachure-fill.git
+
+### `human-signals` 2.1.0
+
+- Installed path: `node_modules/human-signals`
+- Declared license expression: `Apache-2.0`
+- Selected license: `Apache-2.0`
+- License source class: `installed-file`
+- License source: `node_modules/human-signals/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/human-signals-2.1.0.txt`](LICENSES/dependencies/human-signals-2.1.0.txt)
+- License text SHA-256: `0f2c1c521a08ca2e202316a29c57cba39077ebe2618cf10f23df410f4047f60a`
+- Repository/source: ehmicky/human-signals
 
 ### `idb` 8.0.4
 
@@ -804,6 +908,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `5ffe28e7ade7d8f10d85d5337a73fd793dac5c462fb9a28fbf8c5046c7fbca3b`
 - Repository/source: https://github.com/isaacs/inherits
 
+### `is-stream` 2.0.1
+
+- Installed path: `node_modules/is-stream`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/is-stream/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/is-stream-2.0.1.txt`](LICENSES/dependencies/is-stream-2.0.1.txt)
+- License text SHA-256: `5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3`
+- Repository/source: sindresorhus/is-stream
+
 ### `isarray` 1.0.0
 
 - Installed path: `node_modules/isarray`
@@ -815,6 +931,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Redistributed license text: [`LICENSES/dependencies/isarray-1.0.0.txt`](LICENSES/dependencies/isarray-1.0.0.txt)
 - License text SHA-256: `a1bd5deadb6a06dd74efa852c1b8b23f63b67f2214fbe9c8bd591da51da69268`
 - Repository/source: https://github.com/juliangruber/isarray.git
+
+### `isexe` 2.0.0
+
+- Installed path: `node_modules/isexe`
+- Declared license expression: `ISC`
+- Selected license: `ISC`
+- License source class: `installed-file`
+- License source: `node_modules/isexe/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/isexe-2.0.0.txt`](LICENSES/dependencies/isexe-2.0.0.txt)
+- License text SHA-256: `4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b`
+- Repository/source: https://github.com/isaacs/isexe.git
 
 ### `json-schema` 0.4.0
 
@@ -852,7 +980,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `5c81b0caa98593408b03125efa25efe622341ed87ae55561968828cd887d64a4`
 - Repository/source: https://github.com/calvinmetcalf/lie.git
 
-### `lucide` 1.59.0
+### `lucide` 1.95.0
 
 - Installed path: `node_modules/lucide`
 - Declared license expression: `ISC`
@@ -860,11 +988,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/lucide/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/lucide-1.59.0.txt`](LICENSES/dependencies/lucide-1.59.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/lucide-1.95.0.txt`](LICENSES/dependencies/lucide-1.95.0.txt)
 - License text SHA-256: `b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57`
 - Repository/source: https://github.com/lucide-icons/lucide.git
 
-### `lucide-react` 1.59.0
+### `lucide-react` 1.95.0
 
 - Installed path: `node_modules/lucide-react`
 - Declared license expression: `ISC`
@@ -872,11 +1000,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/lucide-react/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/lucide-react-1.59.0.txt`](LICENSES/dependencies/lucide-react-1.59.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/lucide-react-1.95.0.txt`](LICENSES/dependencies/lucide-react-1.95.0.txt)
 - License text SHA-256: `b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57`
 - Repository/source: https://github.com/lucide-icons/lucide.git
 
-### `mediabunny` 1.61.6
+### `mediabunny` 1.66.8
 
 - Installed path: `node_modules/mediabunny`
 - Declared license expression: `MPL-2.0`
@@ -884,18 +1012,42 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/mediabunny/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/mediabunny-1.61.6.txt`](LICENSES/dependencies/mediabunny-1.61.6.txt)
+- Redistributed license text: [`LICENSES/dependencies/mediabunny-1.66.8.txt`](LICENSES/dependencies/mediabunny-1.66.8.txt)
 - License text SHA-256: `3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04`
 - Repository/source: https://github.com/Vanilagy/mediabunny.git
-- MPL-2.0 corresponding source: https://registry.npmjs.org/mediabunny/-/mediabunny-1.61.6.tgz
-- Modified source archive: [sniptale-dependency-source-0.5.3.zip](https://github.com/lrozhkov/sniptale/releases/download/v0.5.3/sniptale-dependency-source-0.5.3.zip)
+- MPL-2.0 corresponding source: https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz
+- Modified source archive: [sniptale-dependency-source-0.6.0.zip](https://github.com/lrozhkov/sniptale/releases/download/v0.6.0/sniptale-dependency-source-0.6.0.zip)
 - Files inside that source archive (combine with upstream source above):
-  - `LICENSES/dependencies/mediabunny-1.61.6-modified/patch-payload.json.gz` (SHA-256: 48b03a105e7e78cc1554f77e13edcdd53af7fbf558c014982c59a4442146aed4)
-  - `LICENSES/dependencies/mediabunny-1.61.6-modified/patch-manifest.json` (SHA-256: ac5a954e5ea148e5a9efd33914e55e3c4cbd7a22f6177aeaac241e46f9733a02)
-  - `LICENSES/dependencies/mediabunny-1.61.6-modified/source.patch` (SHA-256: e58d26e5b06cb842932a7fe64b2d74fb79d1eaa7b0f2c609539a4694c3201dbd)
-  - `LICENSES/dependencies/mediabunny-1.61.6-modified/LICENSE` (SHA-256: 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04)
-  - `LICENSES/dependencies/mediabunny-1.61.6-modified/README.md` (SHA-256: 4029c62b72cbc09167fec9c15bb7cc8a207e737c81627a787eb021209d8900d0)
-- Original package integrity: sha512-VHEZ53/7jGl4dQ+uOdndsZufFYwEUFWv9UXgvrGun3OapyzoqI9iaPOD7z3xxY/nAttLZBNwswgJzMtGJAquOQ==
+  - `LICENSES/dependencies/mediabunny-1.66.8-modified/patch-payload.json.gz` (SHA-256: 28c6386df7add16b1313a2fa004ee25b694736e7dc29a59537e7d9d24d44d98f)
+  - `LICENSES/dependencies/mediabunny-1.66.8-modified/patch-manifest.json` (SHA-256: 10e80fab6fdd0405edbdf32b773b9064b5939d60bea0fc6f4340bd782feb1d0e)
+  - `LICENSES/dependencies/mediabunny-1.66.8-modified/source.patch` (SHA-256: 54e30452e1a06057d3a85fba0d6d7abeaf5be0bc093c21f4b1028a2127ffad93)
+  - `LICENSES/dependencies/mediabunny-1.66.8-modified/LICENSE` (SHA-256: 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04)
+  - `LICENSES/dependencies/mediabunny-1.66.8-modified/README.md` (SHA-256: efa466d120473bdc4b2bdd02ae7c44074a84feb65bbf6928404de585c416ad32)
+- Original package integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==
+
+### `merge-stream` 2.0.0
+
+- Installed path: `node_modules/merge-stream`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/merge-stream/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/merge-stream-2.0.0.txt`](LICENSES/dependencies/merge-stream-2.0.0.txt)
+- License text SHA-256: `2cee71bf4612fc2efe1c6261e3f2b21f3c7259ef8a4f3593b095ae7a7bd65ad9`
+- Repository/source: grncdr/merge-stream
+
+### `mimic-fn` 2.1.0
+
+- Installed path: `node_modules/mimic-fn`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/mimic-fn/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/mimic-fn-2.1.0.txt`](LICENSES/dependencies/mimic-fn-2.1.0.txt)
+- License text SHA-256: `48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0`
+- Repository/source: sindresorhus/mimic-fn
 
 ### `ms` 2.1.3
 
@@ -909,7 +1061,19 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `1662fae9b5314d11cf51284e2dcd1f006a354f7343f08712a730fcff9a359801`
 - Repository/source: vercel/ms
 
-### `ollama-ai-provider-v2` 4.0.1
+### `npm-run-path` 4.0.1
+
+- Installed path: `node_modules/npm-run-path`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/npm-run-path/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/npm-run-path-4.0.1.txt`](LICENSES/dependencies/npm-run-path-4.0.1.txt)
+- License text SHA-256: `48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0`
+- Repository/source: sindresorhus/npm-run-path
+
+### `ollama-ai-provider-v2` 4.1.0
 
 - Installed path: `node_modules/ollama-ai-provider-v2`
 - Declared license expression: `Apache-2.0`
@@ -917,9 +1081,33 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/ollama-ai-provider-v2/LICENSE.md`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/ollama-ai-provider-v2-4.0.1.txt`](LICENSES/dependencies/ollama-ai-provider-v2-4.0.1.txt)
+- Redistributed license text: [`LICENSES/dependencies/ollama-ai-provider-v2-4.1.0.txt`](LICENSES/dependencies/ollama-ai-provider-v2-4.1.0.txt)
 - License text SHA-256: `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`
 - Repository/source: https://github.com/nordwestt/ollama-ai-provider-v2.git
+
+### `onetime` 5.1.2
+
+- Installed path: `node_modules/onetime`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/onetime/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/onetime-5.1.2.txt`](LICENSES/dependencies/onetime-5.1.2.txt)
+- License text SHA-256: `5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3`
+- Repository/source: sindresorhus/onetime
+
+### `os-paths` 4.4.0
+
+- Installed path: `node_modules/os-paths`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/os-paths/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/os-paths-4.4.0.txt`](LICENSES/dependencies/os-paths-4.4.0.txt)
+- License text SHA-256: `284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455`
+- Repository/source: rivy/js.os-paths
 
 ### `package-manager-detector` 1.9.0
 
@@ -956,6 +1144,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Redistributed license text: [`LICENSES/dependencies/path-data-parser-0.1.0.txt`](LICENSES/dependencies/path-data-parser-0.1.0.txt)
 - License text SHA-256: `e9754a00aebde654e80f40bcf41dab667d6a41dfbbd2912bcf14fb07d468bf71`
 - Repository/source: https://github.com/pshihn/path-data-parser.git
+
+### `path-key` 3.1.1
+
+- Installed path: `node_modules/path-key`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/path-key/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/path-key-3.1.1.txt`](LICENSES/dependencies/path-key-3.1.1.txt)
+- License text SHA-256: `48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0`
+- Repository/source: sindresorhus/path-key
 
 ### `points-on-curve` 0.2.0
 
@@ -1053,7 +1253,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `c7cc929b57080f4b9d0c6cf57669f0463fc5b39906344dfc8d3bc43426b30eac`
 - Repository/source: https://github.com/feross/safe-buffer.git
 
-### `sax` 1.6.1
+### `sax` 2.0.0
 
 - Installed path: `node_modules/sax`
 - Declared license expression: `BlueOak-1.0.0`
@@ -1061,7 +1261,19 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/sax/LICENSE.md`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/sax-1.6.1.txt`](LICENSES/dependencies/sax-1.6.1.txt)
+- Redistributed license text: [`LICENSES/dependencies/sax-2.0.0.txt`](LICENSES/dependencies/sax-2.0.0.txt)
+- License text SHA-256: `8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004`
+- Repository/source: https://github.com/isaacs/sax-js.git
+
+### `sax` 1.6.1
+
+- Installed path: `node_modules/xml-js/node_modules/sax`
+- Declared license expression: `BlueOak-1.0.0`
+- Selected license: `BlueOak-1.0.0`
+- License source class: `installed-file`
+- License source: `node_modules/xml-js/node_modules/sax/LICENSE.md`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/xml-js__nested__sax-1.6.1.txt`](LICENSES/dependencies/xml-js__nested__sax-1.6.1.txt)
 - License text SHA-256: `8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004`
 - Repository/source: https://github.com/isaacs/sax-js.git
 
@@ -1089,6 +1301,42 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `c4b4ad3a5746f1f5249a6dd90396ec519264e1bb02e01e48a6522c48a3a97cb4`
 - Repository/source: YuzuJS/setImmediate
 
+### `shebang-command` 2.0.0
+
+- Installed path: `node_modules/shebang-command`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/shebang-command/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/shebang-command-2.0.0.txt`](LICENSES/dependencies/shebang-command-2.0.0.txt)
+- License text SHA-256: `69dee148a2cc470554dfa7142e830662062394d0fe67cddd379aba90dc60d6b3`
+- Repository/source: kevva/shebang-command
+
+### `shebang-regex` 3.0.0
+
+- Installed path: `node_modules/shebang-regex`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/shebang-regex/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/shebang-regex-3.0.0.txt`](LICENSES/dependencies/shebang-regex-3.0.0.txt)
+- License text SHA-256: `48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0`
+- Repository/source: sindresorhus/shebang-regex
+
+### `signal-exit` 3.0.7
+
+- Installed path: `node_modules/signal-exit`
+- Declared license expression: `ISC`
+- Selected license: `ISC`
+- License source class: `installed-file`
+- License source: `node_modules/signal-exit/LICENSE.txt`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/signal-exit-3.0.7.txt`](LICENSES/dependencies/signal-exit-3.0.7.txt)
+- License text SHA-256: `e05b1eaf5b5f99b7ad75cd1f38858ff9a311780b97715ead67936d60bf96aa7e`
+- Repository/source: https://github.com/tapjs/signal-exit.git
+
 ### `string_decoder` 1.1.1
 
 - Installed path: `node_modules/string_decoder`
@@ -1100,6 +1348,18 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Redistributed license text: [`LICENSES/dependencies/string_decoder-1.1.1.txt`](LICENSES/dependencies/string_decoder-1.1.1.txt)
 - License text SHA-256: `11f2aafb37d06b3ee5bdaf06e9811141d0da05263c316f3d627f45c20d43261b`
 - Repository/source: https://github.com/nodejs/string_decoder.git
+
+### `strip-final-newline` 2.0.0
+
+- Installed path: `node_modules/strip-final-newline`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/strip-final-newline/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/strip-final-newline-2.0.0.txt`](LICENSES/dependencies/strip-final-newline-2.0.0.txt)
+- License text SHA-256: `48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0`
+- Repository/source: sindresorhus/strip-final-newline
 
 ### `tinyexec` 1.3.1
 
@@ -1113,7 +1373,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `f95f668fe64081ddb4153b322e34fdd719b991285ed08177d5ad7133b7988d92`
 - Repository/source: https://github.com/tinylibs/tinyexec.git
 
-### `tsdav` 2.5.0
+### `tsdav` 2.5.3
 
 - Installed path: `node_modules/tsdav`
 - Declared license expression: `MIT`
@@ -1121,21 +1381,9 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/tsdav/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/tsdav-2.5.0.txt`](LICENSES/dependencies/tsdav-2.5.0.txt)
+- Redistributed license text: [`LICENSES/dependencies/tsdav-2.5.3.txt`](LICENSES/dependencies/tsdav-2.5.3.txt)
 - License text SHA-256: `2595fc934bdb521ec42681a25f9c75977da1640cebbbf8e69b3a046c431874c0`
 - Repository/source: https://github.com/natelindev/tsdav
-
-### `undici` 7.30.1
-
-- Installed path: `node_modules/undici`
-- Declared license expression: `MIT`
-- Selected license: `MIT`
-- License source class: `installed-file`
-- License source: `node_modules/undici/LICENSE`
-- License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/undici-7.30.1.txt`](LICENSES/dependencies/undici-7.30.1.txt)
-- License text SHA-256: `a6db8096b2707bc0102d256917d4d33f298ba36d8c3f25de067a2b5bb379db27`
-- Repository/source: https://github.com/nodejs/undici.git
 
 ### `util-deprecate` 1.0.2
 
@@ -1148,6 +1396,42 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Redistributed license text: [`LICENSES/dependencies/util-deprecate-1.0.2.txt`](LICENSES/dependencies/util-deprecate-1.0.2.txt)
 - License text SHA-256: `0154425673db15cdfa80ecba2c9b1f1a867f7197a006764712849bfc3a93cbb7`
 - Repository/source: https://github.com/TooTallNate/util-deprecate.git
+
+### `which` 2.0.2
+
+- Installed path: `node_modules/which`
+- Declared license expression: `ISC`
+- Selected license: `ISC`
+- License source class: `installed-file`
+- License source: `node_modules/which/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/which-2.0.2.txt`](LICENSES/dependencies/which-2.0.2.txt)
+- License text SHA-256: `4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b`
+- Repository/source: https://github.com/isaacs/node-which.git
+
+### `xdg-app-paths` 5.1.0
+
+- Installed path: `node_modules/xdg-app-paths`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/xdg-app-paths/license`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/xdg-app-paths-5.1.0.txt`](LICENSES/dependencies/xdg-app-paths-5.1.0.txt)
+- License text SHA-256: `284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455`
+- Repository/source: rivy/js.xdg-app-paths
+
+### `xdg-portable` 7.3.0
+
+- Installed path: `node_modules/xdg-portable`
+- Declared license expression: `MIT`
+- Selected license: `MIT`
+- License source class: `installed-file`
+- License source: `node_modules/xdg-portable/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/xdg-portable-7.3.0.txt`](LICENSES/dependencies/xdg-portable-7.3.0.txt)
+- License text SHA-256: `284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455`
+- Repository/source: rivy/js.xdg-portable
 
 ### `xml-js` 1.6.11
 
@@ -1173,7 +1457,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8`
 - Repository/source: https://github.com/colinhacks/zod.git
 
-### `zustand` 5.0.15
+### `zustand` 5.1.1
 
 - Installed path: `node_modules/zustand`
 - Declared license expression: `MIT`
@@ -1181,6 +1465,6 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/zustand/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/zustand-5.0.15.txt`](LICENSES/dependencies/zustand-5.0.15.txt)
+- Redistributed license text: [`LICENSES/dependencies/zustand-5.1.1.txt`](LICENSES/dependencies/zustand-5.1.1.txt)
 - License text SHA-256: `c1e6e266563517467b1bf874817d23e426f3149252bd7d42758cd697514b8417`
 - Repository/source: https://github.com/pmndrs/zustand.git

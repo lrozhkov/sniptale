@@ -1,5 +1,9 @@
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
-import { compileSourceImageFilters } from '../../features/image-filters/plan';
+import {
+  compileSourceImageFilters,
+  type SourceImageFilterProgram,
+} from '../../features/image-filters/plan';
+import { planSourceImageFilterReadback } from '../../features/image-filters/reference';
 import { reviewSpatialOverlayBounds } from './spatial-overlay-bounds';
 import { calculateSpatialRenderAllocations } from './spatial-render-allocation';
 import { hasSceneBackgroundMotion } from '../../features/video/project/scene/background-motion';
@@ -74,6 +78,8 @@ export interface PreviewRenderAllocationInput {
     };
     previousWatermarkCache: Size | null;
     annotationSourceBytes?: number;
+    /** One clean Canvas frame while the editor moves independent viewport graphics. */
+    graphicsBackdrop?: Size;
   };
   background: null | {
     cache: Size;
@@ -82,7 +88,11 @@ export interface PreviewRenderAllocationInput {
     denseGradient: boolean;
   };
   scene: {
-    sourceFilter?: { raster: Size; scratchCount: number; preparedRaster?: Size };
+    sourceFilter?: {
+      raster: Size;
+      programs: readonly SourceImageFilterProgram[];
+      preparedRaster?: Size;
+    };
     transitionRaster: Size | null;
     transitionInputRaster?: Size;
     splitRaster?: Size | null;
@@ -327,6 +337,7 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
     ...(input.assets.extraBackgroundBitmaps?.flatMap((size) => bitmap('background-bitmap', size)) ??
       []),
     ...optionalCanvas('watermark-cache', input.assets.watermark?.cache ?? null),
+    ...optionalCanvas('graphics-backdrop', input.assets.graphicsBackdrop ?? null),
     ...annotationSources(input.assets.annotationSourceBytes),
   ];
   const capacity = input.publication.maximumQueuedFrames ?? input.publication.maximumInFlight ?? 1;
@@ -365,7 +376,13 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
         canvas(`source-image-filter-${index}`, raster),
         bytes(
           `source-image-filter-working-${index}`,
-          pixels(raster) * 4 * (4 * (integer(sourceFilter.scratchCount, true) + 1) + 2)
+          // Transition sides run one at a time. Their sampling radii can differ
+          // even when both programs need the same number of scratch targets.
+          Math.max(
+            ...sourceFilter.programs.map(
+              (program) => planSourceImageFilterReadback(program, raster).bytes
+            )
+          )
         ),
       ])
     : [];
@@ -738,8 +755,7 @@ export function resolvePreviewRenderAllocation(
         ? {
             sourceFilter: {
               raster: scene.source,
-              scratchCount: compileSourceImageFilters(scene.sourceFilters, scene.source)
-                .scratchCount,
+              programs: [compileSourceImageFilters(scene.sourceFilters, scene.source)],
             },
           }
         : {}),

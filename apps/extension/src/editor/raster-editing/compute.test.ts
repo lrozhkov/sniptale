@@ -29,6 +29,18 @@ function worker() {
     },
   };
 }
+it('admits fractional fragment coverage only at the size of the crop', () => {
+  const query = {
+    kind: 'fragment',
+    pixels: source,
+    selection: null,
+    bounds: { x: 1, y: 0, width: 1, height: 1 },
+  };
+  for (const coverage of [[45], new Uint8Array(2), null])
+    expect(() => parseRasterComputeCommand({ ...query, coverage })).toThrow();
+  const coverage = new Uint8Array([128]);
+  expect(parseRasterComputeCommand({ ...query, coverage })).toEqual({ ...query, coverage });
+});
 describe('raster compute boundary', () => {
   it('refuses invalid dimensions and masks before allocation', () => {
     expect(() =>

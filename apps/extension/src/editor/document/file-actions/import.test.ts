@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
 import { createDefaultRichShapeObject } from '../../../features/editor/document/rich-shape';
 import {
   DEFAULT_BROWSER_FRAME_STATE,
@@ -88,6 +89,34 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   waitForEditorDocumentCanvasMock.mockResolvedValue(undefined);
+});
+
+it('keeps the active document on invalid contours and accepts a valid retry', async () => {
+  const setImageData = vi.fn();
+  const valid = {
+    ...createEditorDocument(),
+    version: 5,
+    canvasJson: JSON.stringify({ objects: [createCompoundObjectFixture()] }),
+  };
+  const invalid = { ...valid, canvasJson: valid.canvasJson.replace('"union"', '"other"') };
+  await expect(
+    editorFileActions.importEditorSessionFromFile(
+      controller,
+      createSessionFile(invalid),
+      setImageData
+    )
+  ).rejects.toThrow();
+  expect(controller.loadDocument).not.toHaveBeenCalled();
+  expect(setImageData).not.toHaveBeenCalled();
+  await editorFileActions.importEditorSessionFromFile(
+    controller,
+    createSessionFile(valid),
+    setImageData
+  );
+  expect(controller.loadDocument).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ version: 5, canvasJson: valid.canvasJson })
+  );
+  expect(setImageData).toHaveBeenCalledExactlyOnceWith(valid.sourceImageData);
 });
 
 it('ignores empty file selection when importing an editor session', async () => {

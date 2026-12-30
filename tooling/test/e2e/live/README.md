@@ -1,75 +1,71 @@
 # Live AI integration E2E
 
-This manual suite uses the actual extension UI and a selected provider account. Inference can incur provider charges. Ordinary CI and ordinary Playwright discovery exclude this directory. Local error tests need no account or key.
+**Live tests send synthetic content to a provider and can incur charges.** Use only an authorized account. Ordinary CI and the default Playwright configuration exclude this suite. To check failures without an account or a key, use [local errors](#deterministic-local-errors).
 
 ## Preparation
 
-Install the repository dependencies and Playwright browser through the existing repository instructions. Build the test extension once for the current source:
+Install the [repository dependencies and Playwright browser](../../../../docs/tooling/wsl-setup.md). From the repository root, build the test extension once for the current inputs.
 
 ```sh
 npm run qa:e2e:build
+export SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test
 ```
 
-Set `SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test` for the following commands. Use `PLAYWRIGHT_BROWSERS_PATH` if the browser installation uses a different directory. The default viewport is 1920×900. Set `SNIPTALE_E2E_VIEWPORT=1280x560` for the short primary viewport. Each scenario uses its own temporary browser profile. Tests remove their registered connections through Settings.
-
-## Explicit provider selection
-
-Select one provider for each invocation. Workers receive the same validated profile snapshot, even if the external file changes. The suite never substitutes another provider or retries paid inference. A failed selected operation fails visibly. Operations absent from a profile appear as explicit skipped tests.
-
-Pass exactly one credential source: `SNIPTALE_LIVE_API_KEY` or `SNIPTALE_LIVE_KEY_FILE`. The file contains only the key, with optional surrounding whitespace. It is not a dotenv file. Keep the file outside the repository. Do not put the key in a command argument, configuration JSON, or committed file.
-
-```sh
-SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test \
-SNIPTALE_LIVE_KEY_FILE=/absolute/external/neuraldeep.key \
-npm run qa:e2e:live -- --profile neuraldeep
-```
-
-The NeuralDeep profile selects text, recognition, and speech models explicitly. Provider availability and account permissions can change. Its `whisper-1` model previously returned rate-limit errors. A declared operation is a test target, not an availability guarantee.
-
-RouterAI is a separate explicit run:
-
-```sh
-SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test \
-SNIPTALE_LIVE_KEY_FILE=/absolute/external/routerai.key \
-npm run qa:e2e:live -- --profile routerai
-```
-
-The RouterAI profile declares recognition through audio-chat with JSON Object. It does not declare text generation or speech generation. During task verification, prefer NeuralDeep. Use RouterAI only after NeuralDeep unavailability or a service limit, and retain both results. `profiles.ts` owns the small built-in profiles. Shared scenario code has no provider-specific branches.
-
-For another compatible account, copy `config.example.json` outside the repository. Replace its endpoint and exact Model IDs. Remove operations that the account does not support. Set audio parameters and voice identifiers explicitly. The example contains placeholders and cannot establish a usable account connection.
-
-```sh
-SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test \
-SNIPTALE_LIVE_KEY_FILE=/absolute/external/provider.key \
-npm run qa:e2e:live -- --config /absolute/external/provider.json
-```
-
-Use `--grep 'Scenario text'` to select a scenario. This filter does not change the selected provider. Use `--list` to inspect profile-specific tests without credentials or browser launch. Profile parsing occurs before browser launch. Unknown fields, secret-bearing URLs, invalid operation parameters, and ambiguous key sources fail with fixed messages.
-
-## Scenarios and results
-
-- Scenario text: choose a model, receive a proposal, Apply, autosave, reload, and restore the contextual choice.
-- Gallery speech: play the preview, Apply, reload the accepted audio, and preserve playback after provider disable.
-- Gallery recognition: recognize original and imported voiceover sources, Apply, reload, and preserve content and media.
-
-The selected profile and declared operations appear in the terminal. Results distinguish passed, failed, and skipped scenarios. A provider success proves only the tested operation, model, endpoint, account, and time. Catalog access does not prove generation access. Traces, video, and automatic screenshots are disabled. Tests clear credential fields before cleanup and do not export storage or provider payloads. The suite uses synthetic source content. Results remain under `.tmp/live-e2e/` and must not contain secrets.
+Set `PLAYWRIGHT_BROWSERS_PATH` if you use a different browser directory. The default viewport is 1920×900 CSS pixels. Use `SNIPTALE_E2E_VIEWPORT=1280x560` for the shorter primary viewport.
 
 ## Deterministic local errors
 
 ```sh
-SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test \
 npm run qa:e2e:live -- --local-errors
 ```
 
-This mode removes live credential variables from the child process. It selects only the local error spec. The local endpoint supplies authorization, permission, unavailable-model, quota, rate-limit, and service failures. Tests preserve authored source and reopen the exact project. These tests do not depend on vendor error behavior.
+The [launcher](run-live.mjs) removes both live credential variables from the child process. It rejects `--profile` and `--config` in this mode. The [local tests](local-errors.spec.ts) use a synthetic endpoint for credential, permission, model, quota, rate and service failures. They check that the source survives the failure and the same project reopens. These results cover local error handling only.
+
+## Explicit provider selection
+
+List the tests for one profile without a key or starting the browser.
+
+```sh
+npm run qa:e2e:live -- --profile neuraldeep --list
+npm run qa:e2e:live -- --profile routerai --list
+```
+
+[Built-in profiles](profiles.ts) specify the endpoint, models and operations. NeuralDeep covers text, recognition and speech. RouterAI covers recognition through audio chat with JSON object output. For task verification, use NeuralDeep first. If service availability or limits prevent the check, select RouterAI separately for recognition. Keep both results.
+
+For each live run, select either `--profile` or `--config`. Provide exactly one of `SNIPTALE_LIVE_API_KEY` and `SNIPTALE_LIVE_KEY_FILE`. Keep the key outside the repository. Never put a key in command arguments, configuration JSON, logs or commits. The key file must contain only one nonempty key on one line. The reader trims surrounding whitespace.
+
+```sh
+SNIPTALE_LIVE_KEY_FILE=/absolute/external/neuraldeep.key npm run qa:e2e:live -- --profile neuraldeep --grep 'Scenario text'
+SNIPTALE_LIVE_KEY_FILE=/absolute/external/routerai.key npm run qa:e2e:live -- --profile routerai
+```
+
+To use another compatible account, copy [config.example.json](config.example.json) outside the repository. Specify the endpoint and exact model IDs. Remove unsupported operations. Set the required audio parameters and voice IDs. Keep at least one operation.
+
+```sh
+SNIPTALE_LIVE_KEY_FILE=/absolute/external/provider.key npm run qa:e2e:live -- --config /absolute/external/provider.json
+```
+
+[Configuration checks](configuration.ts) reject unknown fields, unsupported operations and invalid model settings before the browser starts. Omit credentials, query and fragment from the endpoint. Use HTTPS except for HTTP on `localhost` or `127.0.0.1`. Workers use the same checked profile even if the file changes.
+
+## Scenarios and results
+
+| Scenario | Expected result |
+| --- | --- |
+| [Scenario text](scenario-text.spec.ts) | Apply a proposal. After autosave and reload, check the text and contextual selection. |
+| [Gallery speech](gallery-speech.spec.ts) | Preview and apply speech. Check playback after reload and after you disable the provider. |
+| [Gallery recognition](gallery-recognition.spec.ts) | Use the original and imported voiceover sources. Check the accepted text, media and selection after reload. |
+
+`--grep` selects tests within the chosen profile. Undeclared operations skip. A failed operation does not trigger a retry or a provider change. Catalog access alone gives no evidence that inference works. Record the operation, model, endpoint, account scope and time without exposing credentials.
+
+The [suite](playwright.config.ts) uses one worker and disables traces, video and automatic screenshots. Each test uses a temporary browser profile. [Cleanup](live-fixture.ts) clears password fields, removes test connections through Settings and removes the profile. Keep `.tmp/live-e2e/<run-id>/results/` free of secrets.
 
 ## Committed spoken fixtures
 
-The fixtures contain synthetic Russian speech created for this integration task. They contain no user recording or credential. The source text was: “Проверка распознавания речи в редакторе Sniptale. Этот текст создан специально для теста.” The task generated the source once with NeuralDeep `qwen3-tts`, voice `vivian`, on 2026-10-27. A one-time local conversion produced the WebM video and WAV upload. Test execution reads these committed bytes directly. No runtime fixture generation, ffmpeg installation, or extra provider request is necessary.
+The recognition tests read synthetic Russian speech from the files below. The source text is “Проверка распознавания речи в редакторе Sniptale. Этот текст создан специально для теста.” NeuralDeep `qwen3-tts` generated the speech with voice `vivian` on 2026-10-27. The fixtures need no additional provider call or local FFmpeg conversion.
 
 | File | MIME | Duration | SHA-256 |
 | --- | --- | --- | --- |
 | `fixtures/speaking-source.webm` | `video/webm` | 12.008 seconds | `c532c7e850ba70cb994c10638566a61d433f1cdd419db6f58e358bb323186b03` |
 | `fixtures/speaking-upload.wav` | `audio/wav` | 12 seconds | `81badddd5b0dfb0c488c26c3dab25d7a44781a8d9aeb9ae390b02fac28aa4cc7` |
 
-The ordinary tracked media fixture supports local failure tests. Recognition tests use the spoken fixtures above.
+Local error tests use the ordinary media fixture.

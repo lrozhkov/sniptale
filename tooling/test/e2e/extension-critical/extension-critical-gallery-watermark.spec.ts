@@ -1,3 +1,4 @@
+import { chooseInspectorValue } from '../support/inspector-utilities';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { startHostServer } from '../support/host-server';
@@ -293,6 +294,8 @@ for (const variant of variants) {
         .getByRole('button', { name: label('gallery.videoReview.backgroundNone'), exact: true })
         .click();
       const mode = (key: Message) => fields.getByRole('button', { name: label(key), exact: true });
+      const setType = (key: Message) =>
+        chooseInspectorValue(page, fields, label('gallery.videoReview.watermark'), label(key));
       const text = fields.getByRole('textbox', {
         name: label('gallery.videoReview.watermarkText'),
         exact: true,
@@ -310,7 +313,7 @@ for (const variant of variants) {
       };
       expect((await persistedWatermark(page)).watermark).toBeUndefined();
       await expect(text).toHaveCount(0);
-      await mode('gallery.videoReview.watermarkText').click();
+      await setType('gallery.videoReview.watermarkText');
       await expect(text).toHaveValue(label('gallery.videoReview.watermarkSeed'));
       await expect.poll(() => captionPixels(canvas)).toBe(true);
       await expect.poll(async () => (await persistedWatermark(page)).watermark?.mode).toBe('text');
@@ -346,21 +349,54 @@ for (const variant of variants) {
       await expect(text).toHaveValue(authored);
       await expect(video).toHaveAttribute('data-watermark-proof-identity', 'retained');
       expect(await video.getAttribute('src')).toBe(sourceBefore);
-      await mode('gallery.videoReview.watermarkNone').click();
+      await setType('gallery.videoReview.watermarkNone');
       await settled();
       await expect(text).toHaveCount(0);
       await expect.poll(() => captionPixels(canvas)).toBe(false);
-      await mode('gallery.videoReview.watermarkText').click();
+      await setType('gallery.videoReview.watermarkText');
       await expect(text).toHaveValue(authored);
-      await mode('gallery.videoReview.watermarkFontMono').click();
+      await chooseInspectorValue(
+        page,
+        fields,
+        label('gallery.videoReview.watermarkFont'),
+        label('gallery.videoReview.watermarkFontMono')
+      );
+      await expect
+        .poll(async () => (await persistedWatermark(page)).watermark?.text.font)
+        .toBe('mono');
+      const style = fields.getByRole('group', {
+        name: label('gallery.videoReview.watermarkStyle'),
+        exact: true,
+      });
+      const alignment = fields.getByRole('group', {
+        name: label('gallery.videoReview.watermarkAlign'),
+        exact: true,
+      });
+      const size = fields.getByRole('textbox', {
+        name: label('gallery.videoReview.watermarkSize'),
+        exact: true,
+      });
+      const fontBox = (await fields.locator('.sniptale-font-field').boundingBox())!;
+      const styleBox = (await style.boundingBox())!;
+      const alignBox = (await alignment.boundingBox())!;
+      expect(styleBox.x).toBe(fontBox.x);
+      expect(alignBox.x).toBe(fontBox.x);
+      expect(styleBox.width).toBe(alignBox.width);
+      expect(styleBox.height).toBe(alignBox.height);
+      expect(styleBox.width).toBeLessThan(fontBox.width);
+      expect(styleBox.y + styleBox.height).toBeLessThanOrEqual(alignBox.y);
+      const sizeLeft = await size.evaluate(
+        (node) => node.closest('.sniptale-numeric-value')?.getBoundingClientRect().left
+      );
+      const colorFrame = fields.locator('[data-ui="shared.ui.color-selector.trigger"]');
+      expect(sizeLeft).toBe(fontBox.x);
+      expect((await colorFrame.boundingBox())!.x).toBe(fontBox.x);
       for (const key of [
         'gallery.videoReview.watermarkAlignLeft',
         'gallery.videoReview.watermarkAlignCenter',
         'gallery.videoReview.watermarkAlignRight',
       ] as const) {
-        const control = fields
-          .getByRole('group', { name: label('gallery.videoReview.watermarkAlign'), exact: true })
-          .getByRole('button', { name: label(key), exact: true });
+        const control = alignment.getByRole('button', { name: label(key), exact: true });
         await control.scrollIntoViewIfNeeded();
         const box = (await control.boundingBox())!;
         const glyph = (await control.locator('svg').boundingBox())!;
@@ -371,6 +407,15 @@ for (const variant of variants) {
           .soft(Math.abs(box.y + box.height / 2 - glyph.y - glyph.height / 2))
           .toBeLessThanOrEqual(1);
       }
+      const right = alignment.getByRole('button', {
+        name: label('gallery.videoReview.watermarkAlignRight'),
+        exact: true,
+      });
+      await right.press('Enter');
+      await expect(right).toHaveAttribute('aria-pressed', 'true');
+      await expect(alignment.getByRole('button', { pressed: true })).toHaveCount(1);
+      await expect(right).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const selectedFill = await right.evaluate((node) => getComputedStyle(node).backgroundColor);
       await mode('gallery.videoReview.watermarkBold').click();
       await mode('gallery.videoReview.watermarkItalic').click();
       await expect(mode('gallery.videoReview.watermarkItalic')).toHaveAttribute(
@@ -386,7 +431,7 @@ for (const variant of variants) {
         'gallery.videoReview.watermarkItalic',
         'gallery.videoReview.watermarkStrike',
       ] as const) {
-        const control = mode(key);
+        const control = style.getByRole('button', { name: label(key), exact: true });
         await expect(control).toHaveAttribute('aria-pressed', 'true');
         const colors = await control.locator('svg').evaluate((svg) => {
           const probe = document.createElement('span');
@@ -397,15 +442,12 @@ for (const variant of variants) {
           return { stroke: getComputedStyle(svg).stroke, accent };
         });
         expect.soft(colors.stroke).toBe(colors.accent);
-        await expect(control).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(control).toHaveCSS('background-color', selectedFill);
       }
+      expect((await persistedWatermark(page)).watermark?.text.align).toBe('right');
       await page.screenshot({
         path: info.outputPath('watermark-format-icons.png'),
         fullPage: false,
-      });
-      const size = fields.getByRole('textbox', {
-        name: label('gallery.videoReview.watermarkSize'),
-        exact: true,
       });
       await size.fill('6');
       await size.press('Enter');
@@ -523,7 +565,7 @@ for (const variant of variants) {
       });
       if (variant.width === 1920) await proveInspectorBreakpoints(page, inspector, fields, info);
       const countBefore = await libraryCount(page);
-      await mode('gallery.videoReview.watermarkImage').click();
+      await setType('gallery.videoReview.watermarkImage');
       await settled();
       const upload = fields.locator('input[type="file"]');
       await upload.setInputFiles({
@@ -600,9 +642,9 @@ for (const variant of variants) {
             })
         )
         .toEqual([0, 0, 255, 255]);
-      await mode('gallery.videoReview.watermarkText').click();
+      await setType('gallery.videoReview.watermarkText');
       await expect(text).toHaveValue(authored);
-      await mode('gallery.videoReview.watermarkImage').click();
+      await setType('gallery.videoReview.watermarkImage');
       await settled();
       expect((await persistedWatermark(page)).watermark?.image?.assetId).toBe(libraryLogo.assetId);
       const reset = mode('gallery.videoReview.watermarkReset');
@@ -661,7 +703,7 @@ for (const variant of variants) {
         .toBe(libraryLogo.assetId);
       await expect.poll(() => captionPixels(canvas)).toBe(true);
       expect(await libraryCount(page)).toBe(countBefore);
-      await mode('gallery.videoReview.watermarkText').click();
+      await setType('gallery.videoReview.watermarkText');
       await expect(text).toHaveValue(authored);
       await text.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('watermark-reopened.png'), fullPage: false });

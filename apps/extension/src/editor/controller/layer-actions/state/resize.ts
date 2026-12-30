@@ -1,3 +1,4 @@
+import { beginImageMove } from '../../../document/canvas-surface/layer-mask-transform';
 import type { Canvas, FabricObject } from 'fabric';
 
 import { normalizeScaledRectangleTarget } from '../../../objects/shape-style';
@@ -47,6 +48,7 @@ export function resizeLayerObject(
     return object;
   }
 
+  const finishMove = beginImageMove([object]);
   object.set({
     scaleX: (object.scaleX ?? 1) * (nextWidth / currentWidth),
     scaleY: (object.scaleY ?? 1) * (nextHeight / currentHeight),
@@ -58,6 +60,7 @@ export function resizeLayerObject(
   synchronizeEditorDrawingObjectFromFabric(object);
   object.setCoords();
   ensureObjectReachable(object);
+  if (!finishMove()) return null;
   canvas?.requestRenderAll();
   return object;
 }

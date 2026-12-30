@@ -16,7 +16,8 @@ import { parseRecordingEntry } from '../recordings/index.guards';
 import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
 import { parseWorkspaceProject } from './project-metadata';
 import { parseWorkspaceUiState } from './storage-format';
-import type { VideoWorkspaceProject } from './contracts';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
+import { isRampStorageVersion, type VideoWorkspaceProject } from './contracts';
 import { USAGE_REFERENCE_INDEX, usageReferenceKey } from '../media-library/usage-index-keys';
 
 const identity = z.string().min(1).max(256);
@@ -47,6 +48,8 @@ export interface VideoWorkspaceSummary {
   createdAt: number;
   updatedAt: number;
   revision: number;
+  generation?: string;
+  hasRampFormat?: true;
   source: ReviewSource | null;
   unavailableReason:
     | 'invalid-workspace'
@@ -61,26 +64,22 @@ const timestamp = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 function summaryHistoryCount(raw: Record<string, unknown>): number | null {
+  const version = raw['formatVersion'];
   if (!('historyLength' in raw)) {
     return !('historyStart' in raw) && Array.isArray(raw['history']) ? raw['history'].length : null;
   }
   if (
     ['history', 'advanced', 'effectSnapshots', 'baseline', 'document'].some((key) => key in raw) ||
-    (raw['formatVersion'] === 6 || raw['formatVersion'] === 7 || raw['formatVersion'] === 8
+    (version === 6 || version === 7 || version === 8 || isRampStorageVersion(version)
       ? !parseWorkspaceUiState(raw['ui'])
       : 'ui' in raw) ||
-    (raw['formatVersion'] === 7 || raw['formatVersion'] === 8
+    (version === 7 || version === 8 || isRampStorageVersion(version)
       ? typeof raw['hasEffectSnapshotsRow'] !== 'boolean'
       : 'hasEffectSnapshotsRow' in raw)
   )
     return null;
   const count = raw['historyLength'];
-  const complete =
-    raw['formatVersion'] === 3 ||
-    raw['formatVersion'] === 5 ||
-    raw['formatVersion'] === 6 ||
-    raw['formatVersion'] === 7 ||
-    raw['formatVersion'] === 8;
+  const complete = version === 3 || (typeof version === 'number' && version >= 5);
   const start = complete ? raw['historyStart'] : 0;
   return typeof count === 'number' &&
     Number.isSafeInteger(count) &&
@@ -95,12 +94,21 @@ function summaryHistoryCount(raw: Record<string, unknown>): number | null {
 
 function isSummaryEnvelope(
   raw: Record<string, unknown>,
-  project: VideoWorkspaceProject | null
+  project: VideoWorkspaceProject | null,
+  reader?: RampFormat
 ): boolean {
   const version = raw['formatVersion'];
   const physical = 'historyLength' in raw;
   const versions = physical ? [2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4];
-  if (typeof version !== 'number' || !versions.includes(version)) return false;
+  if (isRampStorageVersion(version)) {
+    if (
+      !physical ||
+      reader !== readSpeedRamps ||
+      (version === 9 && 'sequenceSummary' in raw) ||
+      (raw['generation'] !== undefined && !identity.safeParse(raw['generation']).success)
+    )
+      return false;
+  } else if (typeof version !== 'number' || !versions.includes(version)) return false;
   const requiresProject = physical ? version >= 4 : version >= 3;
   if (requiresProject ? !project : 'project' in raw) return false;
   const count = summaryHistoryCount(raw);
@@ -152,7 +160,15 @@ async function readSummarySource(
   }
 }
 
-async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorkspaceSummary | null> {
+function isSequenceHead(version: unknown, reader?: RampFormat) {
+  return version === 8 || (version === 10 && reader === readSpeedRamps);
+}
+
+async function summarizeHead(
+  tx: Transaction,
+  raw: unknown,
+  reader?: RampFormat
+): Promise<VideoWorkspaceSummary | null> {
   if (
     !isRecord(raw) ||
     typeof raw['aggregateId'] !== 'string' ||
@@ -161,7 +177,7 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
   )
     return null;
   const aggregateId = raw['aggregateId'];
-  const montage = raw['formatVersion'] === 8;
+  const montage = isSequenceHead(raw['formatVersion'], reader);
   const summary = montage ? sequenceSummary.safeParse(raw['sequenceSummary']).data : undefined;
   const origin = typeof raw['sourceMediaId'] === 'string' ? raw['sourceMediaId'] : undefined;
   const entries = summary?.media ?? [
@@ -203,7 +219,7 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
     raw['revision'] > 0
       ? raw['revision']
       : 0;
-  const validEnvelope = isSummaryEnvelope(raw, project) && (!montage || !!summary);
+  const validEnvelope = isSummaryEnvelope(raw, project, reader) && (!montage || !!summary);
   const reason =
     !validEnvelope || !source
       ? 'invalid-workspace'
@@ -226,6 +242,7 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
         }
       : {}),
     ...(reason === 'unsupported-version' &&
+    !isRampStorageVersion(raw['formatVersion']) &&
     original &&
     original.savedIndependently !== false &&
     original.lifecycle?.trashedAt === undefined &&
@@ -237,6 +254,10 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
     createdAt,
     updatedAt,
     revision,
+    ...(validEnvelope && isRampStorageVersion(raw['formatVersion'])
+      ? { hasRampFormat: true as const }
+      : {}),
+    ...(typeof raw['generation'] === 'string' ? { generation: raw['generation'] } : {}),
     source: source && summary ? { ...source, duration: summary.duration } : source,
     unavailableReason: reason,
   };
@@ -244,7 +265,8 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
 
 /** Read project metadata and source locators without history, bytes, recovery or mutation. */
 export async function listVideoWorkspaceSummaries(
-  ids?: readonly string[]
+  ids?: readonly string[],
+  reader: RampFormat = readSpeedRamps
 ): Promise<VideoWorkspaceSummary[]> {
   const db = await initDB();
   const tx = db.transaction(
@@ -262,14 +284,15 @@ export async function listVideoWorkspaceSummaries(
     const heads = ids
       ? await Promise.all([...new Set(ids)].map((id) => store.get(id)))
       : await store.getAll();
-    const summaries = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
+    const summaries = await Promise.all(heads.map((head) => summarizeHead(tx, head, reader)));
     return summaries.filter((summary) => summary !== null);
   });
 }
 
 /** Read only trashed Quick Edit project summaries via the sparse project.lifecycle.trashedAt index. */
 export async function listTrashedVideoWorkspaceSummaries(
-  options: { maxTrashedAt?: number; signal?: AbortSignal } = {}
+  options: { maxTrashedAt?: number; signal?: AbortSignal } = {},
+  reader: RampFormat = readSpeedRamps
 ): Promise<VideoWorkspaceSummary[]> {
   options.signal?.throwIfAborted();
   const range = getTrashIndexRange(options.maxTrashedAt);
@@ -292,7 +315,7 @@ export async function listTrashedVideoWorkspaceSummaries(
       .index(TRASHED_AT_INDEX)
       .getAll(range);
     options.signal?.throwIfAborted();
-    const summarized = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
+    const summarized = await Promise.all(heads.map((head) => summarizeHead(tx, head, reader)));
     return summarized.filter((summary): summary is VideoWorkspaceSummary => {
       const trashedAt = summary?.lifecycle.trashedAt;
       return (
@@ -309,7 +332,8 @@ export async function listTrashedVideoWorkspaceSummaries(
 
 /** Finds saved, active projects with an active placement of the selected original. */
 export async function listVideoProjectsForEditing(
-  mediaId: string
+  mediaId: string,
+  reader: RampFormat = readSpeedRamps
 ): Promise<VideoWorkspaceSummary[]> {
   const db = await initDB();
   const tx = db.transaction(
@@ -333,7 +357,7 @@ export async function listVideoProjectsForEditing(
     if (
       isRecord(row) &&
       typeof row['aggregateId'] === 'string' &&
-      (row['formatVersion'] === 8
+      (isSequenceHead(row['formatVersion'], reader)
         ? sequenceSummary
             .safeParse(row['sequenceSummary'])
             .data?.media.some((item) => item.mediaId === mediaId)
@@ -341,7 +365,9 @@ export async function listVideoProjectsForEditing(
     )
       primary.set(row['aggregateId'], row);
   }
-  const summaries = await Promise.all([...primary.values()].map((row) => summarizeHead(tx, row)));
+  const summaries = await Promise.all(
+    [...primary.values()].map((row) => summarizeHead(tx, row, reader))
+  );
   await tx.done;
   return summaries
     .filter((project): project is VideoWorkspaceSummary =>

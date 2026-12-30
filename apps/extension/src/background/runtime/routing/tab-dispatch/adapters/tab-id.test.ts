@@ -12,8 +12,12 @@ import {
 const POPUP_URL = 'chrome-extension://test/apps/extension/src/popup/index.html';
 const browserTabsQueryMock = vi.hoisted(() => vi.fn());
 const authorizeMock = vi.hoisted(() => vi.fn());
+const isLibraryToolSenderMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../authorization/index', () => ({ authorizeIPCMessage: authorizeMock }));
+vi.mock('../../../../../platform/navigation/extension-pages/library-frame', () => ({
+  isLibraryToolSender: isLibraryToolSenderMock,
+}));
 
 vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/platform/browser/runtime')>()),
@@ -88,6 +92,30 @@ it('resolves an owned snapshot viewer from its actual browser document', async (
   browserTabsQueryMock.mockResolvedValueOnce([{ id: 29 }]);
   await expect(resolveTabIdPromise({}, createSender({ url }))).resolves.toBe(29);
   expect(browserTabsQueryMock).toHaveBeenCalledWith({ url });
+});
+
+it('requires a current Library viewer document for child-frame tab actions', async () => {
+  const sender = {
+    ...createSender({
+      tabId: 17,
+      url: 'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one',
+    }),
+    documentId: 'current',
+    frameId: 4,
+  };
+  isLibraryToolSenderMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  const message = { type: 'SCENARIO_GET_SESSION', tabId: 99 };
+  await expect(resolveTabIdPromise(message, sender)).resolves.toBe(17);
+  await expect(resolveTabIdPromise(message, sender)).resolves.toBeUndefined();
+  await expect(
+    resolveTabIdPromise(message, {
+      ...sender,
+      frameId: 0,
+      tab: { ...sender.tab!, url: 'chrome-extension://test/apps/extension/src/gallery/index.html' },
+    })
+  ).resolves.toBeUndefined();
+  expect(isLibraryToolSenderMock).toHaveBeenCalledWith(sender, 'archive');
+  expect(browserTabsQueryMock).not.toHaveBeenCalled();
 });
 
 it.each([null, {}, 'invalid'])(

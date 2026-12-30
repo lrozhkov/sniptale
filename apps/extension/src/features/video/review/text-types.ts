@@ -1,3 +1,4 @@
+import type { LibraryFont } from '@sniptale/runtime-contracts/validation/text';
 import type {
   ReviewSpeechPhrase,
   ReviewSpeechProfile,
@@ -25,7 +26,11 @@ export interface ReviewTextOrigin {
 
 /** Caption sizes are fractions of the final frame height, independent of camera zoom. */
 export interface ReviewCaptionStyle {
+  /** Older projects use the original bundled Golos Text stack. */
+  font?: LibraryFont;
   position: 'top' | 'bottom';
+  /** Distance from the selected edge as a fraction of frame height. Older styles use 5%. */
+  margin?: number;
   fontSize: number;
   color: string;
   background: string;

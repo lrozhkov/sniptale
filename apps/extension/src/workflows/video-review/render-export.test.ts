@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
@@ -19,7 +20,6 @@ import {
   writeReviewFrames,
 } from './render-export';
 import * as mediaOutput from './media-output';
-import { createAdaptiveComparisonBudget } from '../../features/video/project/export/adaptive-frames';
 import type { VideoSample } from 'mediabunny';
 import { renderRenderWindowFrames } from './render-export-composition.test-support';
 import { createNewWorkspacePresentationSettings } from '../../features/video/review/advanced/presentation';
@@ -121,8 +121,14 @@ it('uses the shared compositor for a frame export without annotations', async ()
     dispose: vi.fn(),
   };
   annotationMain.open.mockReset().mockResolvedValue(main);
+  // Load after render-export.test-support installs the shared media doubles.
+  const checkpoints = await import('./export-checkpoints');
+  const ranges = vi.spyOn(checkpoints, 'reviewRetainedTimeRanges');
+  const chunks = vi.spyOn(checkpoints, 'reviewCheckpointFrameCount');
   try {
     await writeReviewFrames(args);
+    expect(ranges).not.toHaveBeenCalled();
+    expect(chunks).not.toHaveBeenCalled();
     expect(annotationMain.open).toHaveBeenCalledOnce();
     expect(main.renderAtTime.mock.calls).toEqual([
       [0, expect.any(AbortSignal), { output: 'gpu-surface' }],
@@ -140,6 +146,8 @@ it('uses the shared compositor for a frame export without annotations', async ()
     expect(release).toHaveBeenCalledTimes(4);
     expect(main.dispose).toHaveBeenCalledOnce();
   } finally {
+    chunks.mockRestore();
+    ranges.mockRestore();
     annotationMain.open.mockReset();
   }
 });
@@ -613,6 +621,12 @@ it('uses the selected render frame rate and rejects an unprobed codec', async ()
   await writeReviewFrames({ ...args, renderSettings: { quality: 'MEDIUM', frameRate: 24 } });
   expect(state.encoded).toHaveLength(48);
   expect(state.encoded[1]!.timestamp).toBeCloseTo(1 / 24);
+  expect(state.configurations.at(-1)).toMatchObject({
+    codec: 'vp9',
+    quality: expect.objectContaining({ _quantizer: 40 }),
+    keyFrameInterval: 2,
+    onEncoderConfig: expect.any(Function),
+  });
   await expect(
     writeReviewFrames({ ...args, renderSettings: { quality: 'HIGH', frameRate: 30, codec: 'avc' } })
   ).rejects.toMatchObject({ name: 'QuickEditExportUnavailable' });
@@ -1194,7 +1208,7 @@ it('continues CFR export when mid-export GPU device loss falls back from gpu-sur
   annotationMain.open.mockReset().mockResolvedValue(main);
   const receipt = await writeReviewFrames(args);
   expect(annotationMain.open).toHaveBeenCalledWith(
-    expect.objectContaining({ renderer: 'gpu', preparedScene: true })
+    expect.objectContaining({ renderer: 'gpu', preparedScene: true, cacheExportShadow: true })
   );
   expect(main.renderAtTime.mock.calls.map(([, , options]) => options)).toEqual([
     { output: 'gpu-surface' },
@@ -1326,9 +1340,7 @@ describe('bounded two-frame CFR export pipeline', () => {
       main: main as unknown as Parameters<typeof renderSharedCompositionWindow>[0]['main'],
       videoOut,
       fps: 2,
-      adaptive: false,
       allowDirectGpuOutput: true,
-      adaptiveBudget: createAdaptiveComparisonBudget(),
       resultDuration: 2,
       onProgress: (fraction) => progress.push(fraction),
       signal: new AbortController().signal,
@@ -1425,9 +1437,7 @@ describe('bounded two-frame CFR export pipeline', () => {
         main: main as unknown as Parameters<typeof renderSharedCompositionWindow>[0]['main'],
         videoOut,
         fps: 2,
-        adaptive: false,
         allowDirectGpuOutput: true,
-        adaptiveBudget: createAdaptiveComparisonBudget(),
         resultDuration: 2,
         onProgress: undefined,
         signal: new AbortController().signal,
@@ -1509,9 +1519,7 @@ describe('bounded two-frame CFR export pipeline', () => {
       main: main as unknown as Parameters<typeof renderSharedCompositionWindow>[0]['main'],
       videoOut,
       fps: 2,
-      adaptive: false,
       allowDirectGpuOutput: true,
-      adaptiveBudget: createAdaptiveComparisonBudget(),
       resultDuration: 2,
       onProgress: undefined,
       signal: new AbortController().signal,
@@ -1676,7 +1684,7 @@ describe('bounded two-frame CFR export pipeline', () => {
     expect(peakRenders).toBe(2);
   });
 
-  it.each(['adaptive', 'frameProbe', 'detailEnhancement'] as const)(
+  it.each(['frameProbe', 'detailEnhancement'] as const)(
     'keeps %s ordinary export at single-flight maximumInFlight',
     async (mode) => {
       const render0Entered = Promise.withResolvers<void>();
@@ -1684,26 +1692,6 @@ describe('bounded two-frame CFR export pipeline', () => {
       const renderedTimes: number[] = [];
       let activeRenders = 0;
       let peakRenders = 0;
-
-      const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
-      if (mode === 'adaptive') {
-        vi.stubGlobal(
-          'VideoFrame',
-          class FakeAdaptiveFrame {
-            readonly pixels: Uint8Array;
-            close = vi.fn();
-            constructor(source: { pixels: Uint8Array }) {
-              this.pixels = source.pixels.slice();
-            }
-            async copyTo(target: Uint8Array) {
-              target.set(this.pixels);
-            }
-            clone() {
-              return new FakeAdaptiveFrame(this);
-            }
-          }
-        );
-      }
 
       const main = {
         renderAtTime: vi.fn(async (time: number) => {
@@ -1714,13 +1702,6 @@ describe('bounded two-frame CFR export pipeline', () => {
             if (renderedTimes.length === 1) {
               render0Entered.resolve();
               await render0Gate.promise;
-            }
-            if (mode === 'adaptive') {
-              return {
-                canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
-                context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
-                release: vi.fn(),
-              };
             }
             return {
               canvas: { width: 320, height: 180 } as HTMLCanvasElement,
@@ -1739,21 +1720,16 @@ describe('bounded two-frame CFR export pipeline', () => {
       try {
         const base = argsFixture({ frameRate: 2 });
         const running = writeReviewFrames(
-          mode === 'adaptive'
-            ? {
+          mode === 'frameProbe'
+            ? { ...base, frameProbe: { add: vi.fn(async () => undefined) } }
+            : {
                 ...base,
-                renderSettings: { quality: 'HIGH', frameRate: 60, frameRateMode: 'adaptive' },
+                renderSettings: {
+                  quality: 'HIGH',
+                  frameRate: 0,
+                  detailEnhancement: 'bicubic-sharpen',
+                },
               }
-            : mode === 'frameProbe'
-              ? { ...base, frameProbe: { add: vi.fn(async () => undefined) } }
-              : {
-                  ...base,
-                  renderSettings: {
-                    quality: 'HIGH',
-                    frameRate: 0,
-                    detailEnhancement: 'bicubic-sharpen',
-                  },
-                }
         );
         await render0Entered.promise;
         await flushPipelineMicrotasks(32);
@@ -1762,7 +1738,6 @@ describe('bounded two-frame CFR export pipeline', () => {
         await running;
       } finally {
         render0Gate.resolve();
-        if (mode === 'adaptive') vi.unstubAllGlobals();
       }
 
       const openInput = annotationMain.open.mock.calls[0]?.[0] as PipelineMainOpenInput;
@@ -1772,3 +1747,48 @@ describe('bounded two-frame CFR export pipeline', () => {
     }
   );
 });
+
+it('encodes the exact VBR target without applying a quality quantizer', async () => {
+  const args = argsFixture();
+  await writeReviewFrames({ ...args, renderSettings: { frameRate: 24, videoBitrate: 321000 } });
+  expect(state.configurations.at(-1)).toMatchObject({
+    codec: 'vp9',
+    bitrateMode: 'variable',
+    quality: expect.objectContaining({ _bitrate: 321000 }),
+  });
+  expect(state.configurations.at(-1)).not.toMatchObject({
+    quality: { _quantizer: expect.any(Number) },
+  });
+});
+
+it.each([
+  ['smooth', [0, 0.453, 0.75, 1, 1.25, 1.547]],
+  ['linear', [0, 0.438, 0.75, 1, 1.25, 1.563]],
+] as const)(
+  'renders %s slow motion on the same output clock with distinct source frames',
+  async (curve, samples) => {
+    const args = argsFixture({ frameRate: 2 });
+    const ramp = SpeedRamp.create(
+      { sourceStart: 0, sourceEnd: 2, curve, inSeconds: 1, outSeconds: 1 },
+      { mode: 'speed', rate: 0.5 }
+    ).store();
+    args.edits = [
+      {
+        id: 'slow',
+        kind: 'speed',
+        start: 0,
+        end: 2,
+        requestedStart: 0,
+        requestedEnd: 2,
+        rate: 0.5,
+        audio: 'speed',
+        ramp,
+      },
+    ];
+    const receipt = await writeReviewFrames(args);
+    expect(receipt).toMatchObject({ resultDuration: 3, videoPackets: 6, audioPackets: 0 });
+    expect(state.encoded.map((sample) => sample.timestamp)).toEqual([0, 0.5, 1, 1.5, 2, 2.5]);
+    expect(state.sampleTimes).toEqual(samples);
+    for (const sample of state.drawn) expect(sample.close).toHaveBeenCalledOnce();
+  }
+);

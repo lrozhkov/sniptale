@@ -1,4 +1,6 @@
+import { readSpeedRamps, type RampFormat } from '../speed-ramp-storage';
 import { editScenes } from './scene-edit';
+import { transferSpeechPlacements, type SpeechPlacement } from '../speech-enhancement';
 import { followMarkers } from './structure';
 import { syncSequence } from './sequence-sync';
 import { planClipGroup } from './clip-group';
@@ -10,7 +12,7 @@ import type { QuickEditAdvancedContent, QuickEditUiState } from '../advanced/typ
 import { captureGapClocks, preserveGapVisuals } from './materials';
 import { differenceOfSequence, replaySequenceChange, type SequenceChange } from './change';
 export { differenceOfSequence, type SequenceChange } from './change';
-import { editSequence, validateSequence, type SequenceCommand } from './commands';
+import { editSequence, isFramingCommand, validateSequence, type SequenceCommand } from './commands';
 import { insertRecordingGroup, type RecordingChoice } from './recording-group';
 import type { ReviewSequence, SequenceIds, SequenceSound } from './model';
 
@@ -25,6 +27,19 @@ export function planRecordingGroup(
   return { after, change: differenceOfSequence(sequence, after) };
 }
 
+function speechCopySource(
+  before: ReviewSequence,
+  command: SequenceCommand
+): SpeechPlacement | undefined {
+  if (command.kind === 'sound' && command.edit.kind === 'split')
+    return { kind: 'sound', id: command.soundId };
+  if (command.kind !== 'detach') return undefined;
+  const clip = before.tracks
+    .find(({ id }) => id === command.trackId)
+    ?.clips.find(({ id }) => id === command.clipId);
+  return clip && { kind: 'occurrence', id: clip.occurrenceId };
+}
+
 /** Prepare a whole gesture against one immutable snapshot. No-op gestures have no history entry. */
 export function planSequenceEdit(
   sequence: ReviewSequence,
@@ -32,8 +47,17 @@ export function planSequenceEdit(
   ids: SequenceIds,
   lockedAudio?: ReadonlySet<SequenceSound['lane']>,
   content?: QuickEditAdvancedContent,
-  locks?: QuickEditUiState['lockedTracks']
+  locks?: QuickEditUiState['lockedTracks'],
+  reader?: RampFormat
 ) {
+  if (
+    command.kind === 'speed' &&
+    (command.ramp || command.microphoneSourceIds?.length) &&
+    reader !== readSpeedRamps
+  )
+    throw new RangeError('unsupported-speed-ramp');
+  if (command.kind === 'speed' && command.microphoneSourceIds?.length && locks?.voiceover)
+    throw new RangeError('track-locked');
   if (command.kind === 'structure') {
     if (
       'operation' in command &&
@@ -120,9 +144,13 @@ export function planSequenceEdit(
   const sync = syncSequence(basis, command, ids, content, locks);
   const after = editSequence(sync?.basis ?? basis, command, ids, lockedAudio);
   if (after === sequence) return null;
+  if (command.kind === 'canvas-layout' && content?.canvas?.crop)
+    throw new RangeError('canvas-crop-active');
+  // Framing leaves all clocks and bindings unchanged, including those on locked audio lanes.
+  const framing = isFramingCommand(command);
   // Duplication needs the unshifted originals and the new occurrence IDs together.
   const moved =
-    content && command.kind !== 'duplicate'
+    content && !framing && command.kind !== 'duplicate'
       ? transportFollowers(
           sequence,
           after,
@@ -138,16 +166,28 @@ export function planSequenceEdit(
             : undefined
         )
       : undefined;
-  const result = followMarkers(sequence, moved?.sequence ?? after);
+  const result = framing ? after : followMarkers(sequence, moved?.sequence ?? after);
   if (result !== after) validateSequence(result, sequence);
+  const corrected =
+    moved &&
+    transferSpeechPlacements(
+      sequence,
+      result,
+      moved.content.audio,
+      speechCopySource(sequence, command)
+    );
+  const projected =
+    moved && corrected && corrected !== moved.content.audio
+      ? { ...moved.content, audio: corrected }
+      : moved?.content;
   return {
     after: result,
     independent: sync?.independent,
     change: differenceOfSequence(sequence, result),
     ...(content &&
-      moved &&
-      !sameReviewValue(content, moved.content) && {
-        content: { before: content, after: moved.content },
+      projected &&
+      !sameReviewValue(content, projected) && {
+        content: { before: content, after: projected },
       }),
   };
 }

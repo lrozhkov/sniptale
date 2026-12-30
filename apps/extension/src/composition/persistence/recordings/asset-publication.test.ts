@@ -19,7 +19,11 @@ vi.mock('../assets', async (importOriginal) => ({
 }));
 
 import { buildRecordingMediaEntry } from '../media-library/entry-mapping';
-import { publishRecordingAssetJournal } from './asset-publication';
+import {
+  addRecordingSetOriginal,
+  publishDesktopRecording,
+  publishRecordingAssetJournal,
+} from './asset-publication';
 import type { AssetReadyJournal } from '../assets';
 
 const previous = {
@@ -200,6 +204,20 @@ it('preserves an adopted recording identity instead of replacing its source byte
   expect(transaction.abort).toHaveBeenCalledOnce();
   expect(writes).toEqual([]);
   expect(mocks.completeDelete).not.toHaveBeenCalled();
+});
+
+it('refuses an ungrouped recording before a recording set can add any rows', async () => {
+  const writes: Array<[string, 'add' | 'delete' | 'put', unknown]> = [];
+  const tx = createTransaction(writes, Promise.resolve());
+  await expect(
+    addRecordingSetOriginal(
+      tx as unknown as Parameters<typeof addRecordingSetOriginal>[0],
+      entry,
+      ref,
+      'publication'
+    )
+  ).rejects.toThrow('Invalid recording set original');
+  expect(writes).toEqual([]);
 });
 
 function createTransaction(
@@ -411,4 +429,71 @@ it('marks a restored source saved only in the successful canonical publication t
     'put',
     expect.objectContaining({ id: 'source', published: true }),
   ]);
+});
+
+it('refuses an existing recording even if its asset matches a prepared Desktop result', async () => {
+  const writes: Array<[string, 'add' | 'delete' | 'put', unknown]> = [];
+  const tx = createTransaction(writes, Promise.resolve());
+  const transaction = vi.fn(() => tx);
+  mocks.runMutation.mockImplementation(async (operation) => operation({ transaction }));
+  const markPublished = vi.fn(async () => undefined);
+  const lifecycle = { storageClass: 'library', savedAt: 1, updatedAt: 1 } as const;
+  const mimeType = 'video/mp4';
+  await expect(
+    publishDesktopRecording(
+      { ...previous, lifecycle, mimeType },
+      {
+        ...ref,
+        assetId: previous.assetId,
+        size: previous.size,
+        location: { kind: 'opfs', objectKey: 'objects/asset-old' },
+        mimeType,
+      },
+      { provider: 'desktop', publicationId: 'live-confirmation', markPublished }
+    )
+  ).rejects.toThrow('already in use');
+  expect(transaction).toHaveBeenCalledWith(
+    expect.arrayContaining([
+      'video_review_identities',
+      'state_manager',
+      'media_library',
+      'recordings',
+    ]),
+    'readwrite',
+    { durability: 'strict' }
+  );
+  expect(tx.abort).toHaveBeenCalledOnce();
+  expect(markPublished).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
+  expect(mocks.completeDelete).not.toHaveBeenCalled();
+});
+
+it('refuses a delivery whose container belongs to the other provider', async () => {
+  const lifecycle = { storageClass: 'library', savedAt: 1, updatedAt: 1 } as const;
+  const markPublished = vi.fn(async () => undefined);
+  for (const provider of ['desktop', 'server'] as const) {
+    const mimeType = provider === 'desktop' ? 'video/webm' : 'video/mp4';
+    await expect(
+      publishDesktopRecording(
+        { ...entry, lifecycle, mimeType },
+        { ...ref, mimeType },
+        { provider, publicationId: 'refused', markPublished }
+      )
+    ).rejects.toThrow('Invalid Desktop recording');
+  }
+  expect(markPublished).not.toHaveBeenCalled();
+});
+
+it('does not publish WebM under server MP4 authority', async () => {
+  const mimeType = 'video/webm';
+  const markPublished = vi.fn();
+  const lifecycle = { storageClass: 'library', savedAt: 1, updatedAt: 1 } as const;
+  await expect(
+    publishDesktopRecording(
+      { ...entry, lifecycle, mimeType },
+      { ...ref, mimeType },
+      { provider: 'server', mp4: true, publicationId: 'mp4', markPublished }
+    )
+  ).rejects.toThrow('Invalid Desktop recording');
+  expect(markPublished).not.toHaveBeenCalled();
 });

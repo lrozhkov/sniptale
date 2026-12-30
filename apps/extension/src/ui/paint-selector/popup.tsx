@@ -299,7 +299,7 @@ export function PaintSelectorPopup(
       className={[
         'sniptale-picker-root flex max-h-[inherit] min-h-0 flex-col overflow-hidden rounded-[4px]',
         'bg-[var(--sniptale-color-surface-panel)] p-2.5 text-[13px] leading-[18px]',
-        'text-[var(--sniptale-color-text-primary)] shadow-[0_8px_32px_#0002] outline-none',
+        'text-[var(--sniptale-color-text-primary)] outline-none',
         '[font-family:var(--sniptale-font-interface)]',
       ].join(' ')}
       data-ui="shared.ui.paint-selector.popup"

@@ -19,7 +19,11 @@ import { receiveSelectedCatalogRoot } from './incoming-selected';
 import { indexCatalogCopies } from './residency-copy';
 import { projectSyncCatalog, type CatalogAttempt } from './catalog-graph';
 import { attempt, mediaEnvelope, projectEnvelope, object } from './incoming.test-support';
-import { hashSyncText } from './wire-record';
+import { createSyncAttempt, hashSyncText, parseSyncAttemptText } from './wire-record';
+import { createPagePackageArchiveFixture } from '../../features/web-snapshot/package.test-support';
+import { hashWebSnapshotAssetBlob } from '../../features/web-snapshot/asset-manifest';
+import { repairNativeEditingRoot } from './native-repair';
+import { scanSyncCatalog } from './catalog';
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
 import { encodePortableScenarioProjectEntry } from '../media-hub-backup/v6/root-codecs/projects';
 import {
@@ -87,24 +91,36 @@ import {
   prepareNativeEditingRoot,
   prepareNativeScenarioExport,
   isNativeScenarioExportReady,
+  inspectSelectedScenarioExport,
 } from './native-residency';
 import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
 
 const io = vi.hoisted(() => ({
   db: vi.fn(),
   preparePublication: vi.fn(),
+  prepareOriginal: vi.fn(),
   preparedRoot: null as { rootKind: string; rootId: string } | null,
+  originalUsage: undefined as { bytes: number; objects: number } | undefined,
 }));
 vi.mock('../../platform/runtime-messaging/sync-product-client', () => ({
   createSyncProductClient: () => ({
+    prepareMediaOriginal: async (rootId: string, usage: { bytes: number; objects: number }) => {
+      const allowance = createSyncDownloadAllowance();
+      allowance.resume(usage);
+      await io.prepareOriginal(rootId, allowance);
+      io.originalUsage = allowance.usage();
+      io.preparedRoot = { rootKind: 'media', rootId };
+      return { kind: 'accepted', requestId: 'original-prepare' };
+    },
     prepareNativeBackup: async (root: { rootKind: string; rootId: string }) => {
+      io.originalUsage = undefined;
       await io.preparePublication(root);
       io.preparedRoot = root;
       return { kind: 'accepted', requestId: 'publication-prepare' };
     },
     waitForOperation: async () => ({
       job: { state: 'ready' },
-      completion: { kind: 'native', root: io.preparedRoot },
+      completion: { kind: 'native', root: io.preparedRoot, originalUsage: io.originalUsage },
     }),
   }),
 }));
@@ -331,7 +347,11 @@ async function fixture(inline = false) {
     },
   });
   const remote = {
-    list: vi.fn<SyncRemoteStore['list']>(),
+    list: vi.fn<SyncRemoteStore['list']>().mockResolvedValue({
+      objects: [],
+      prefixes: [],
+      nextCursor: null,
+    }),
     stat: vi.fn<SyncRemoteStore['stat']>(),
     write: vi.fn<SyncRemoteStore['write']>(),
     read: vi.fn<SyncRemoteStore['read']>().mockImplementation(
@@ -781,6 +801,96 @@ it.each([false, true])(
     expect(await isNativeEditingRootReady(f.args.root)).toBe(true);
   }
 );
+
+it.each([false, true])(
+  'reads an actually released original for file and ZIP after an offline refusal, inline: %s',
+  async (inline) => {
+    const f = await fixture(inline);
+    await prepareNativeEditingRoot(f.args);
+    await expect(
+      releaseNativeEditingRoot({ ...f.args, index: cacheIndex(f) })
+    ).resolves.toMatchObject({ released: 1 });
+    f.remote.read.mockClear();
+    f.remote.read.mockRejectedValueOnce(new SyncRemoteError('temporary', 423));
+    io.prepareOriginal
+      .mockReset()
+      .mockImplementation(
+        async (id: string, downloadAllowance: ReturnType<typeof createSyncDownloadAllowance>) => {
+          expect(id).toBe(f.media.id);
+          return prepareNativeEditingRoot({ ...f.args, purpose: 'original', downloadAllowance });
+        }
+      );
+    const { createMediaOriginalReader } = await import('./editing-admission');
+    const read = () => createMediaOriginalReader(f.args.signal)(f.media.id);
+    await expect(read()).rejects.toMatchObject({ status: 423 });
+    expect(f.table('asset_residency').get(f.copy.id)).toMatchObject({ phase: 'unloaded' });
+    const restored = await read();
+    expect(await restored?.text()).toBe('abc');
+    expect(f.table('asset_residency').get(f.copy.id)).toMatchObject({ phase: 'resident' });
+    expect(await (await read())?.text()).toBe('abc');
+    expect(io.prepareOriginal).toHaveBeenCalledTimes(2);
+    expect(f.remote.read.mock.calls).toEqual([
+      [f.copy.remote.key, f.args.signal],
+      [f.copy.remote.key, f.args.signal],
+    ]);
+    await expect(
+      releaseNativeEditingRoot({ ...f.args, index: cacheIndex(f) })
+    ).resolves.toMatchObject({ released: 1 });
+    const { createArchiveMemorySink } =
+      await import('../../composition/archive-transfer/test-support');
+    const { createArchiveWriter, openArchiveReader } =
+      await import('../../composition/archive-transfer');
+    const output = createArchiveMemorySink();
+    const writer = createArchiveWriter(output.sink);
+    f.remote.read.mockClear();
+    await writer.addBlob('selected.png', (await read())!);
+    await writer.addBlob('second.png', new Blob(['resident']));
+    await writer.close();
+    const archive = await openArchiveReader(output.blob());
+    try {
+      expect(await archive.entry('selected.png')?.text()).toBe('abc');
+    } finally {
+      await archive.close();
+    }
+    expect(f.remote.read).toHaveBeenCalledExactlyOnceWith(f.copy.remote.key, f.args.signal);
+  }
+);
+
+it('refuses a replaced selection during its original GET before installing stale bytes', async () => {
+  const f = await fixture();
+  const replacement = createMediaLibraryEntry({
+    id: f.media.id,
+    createdAt: f.media.createdAt + 1,
+    kind: 'screenshot',
+    size: 3,
+    workspaceRevision: 0,
+    source: { kind: 'screenshot' },
+    blob: new Blob(['new'], { type: f.media.mimeType }),
+  });
+  f.remote.read.mockImplementationOnce(async () => {
+    f.table('media_library').set(f.media.id, replacement);
+    return new Blob(['abc']).stream();
+  });
+  await expect(prepareNativeEditingRoot({ ...f.args, purpose: 'original' })).rejects.toThrow(
+    'source changed'
+  );
+  expect(f.table('media_library').get(f.media.id)).toEqual(replacement);
+  expect(f.objects.entriesByName.size).toBe(0);
+  expect(f.table('asset_residency').get(f.copy.id)).toEqual(f.copy);
+});
+
+it('checks the selected remote amount against one allowance before calling the executor', async () => {
+  const f = await fixture();
+  const allowance = createSyncDownloadAllowance({ maxBytes: f.media.size - 1, maxObjects: 1 });
+  await expect(needsNativeEditingPreparation(f.args.root, 'original', allowance)).rejects.toThrow(
+    'allowance'
+  );
+  f.table('asset_residency').clear();
+  await expect(needsNativeEditingPreparation(f.args.root, 'original', allowance)).resolves.toBe(
+    false
+  );
+  expect(f.remote.read).not.toHaveBeenCalled();
+});
 
 it.each(['missing', 'corrupt', 'temporary'] as const)(
   'keeps local originals after %s remote verification',
@@ -1742,6 +1852,264 @@ async function receiveFixture() {
   return { ...f, catalog, receive };
 }
 
+it('restores a web archive from complementary attempts after a bounded and clean refusal', async () => {
+  const f = await receiveFixture();
+  const { manifest, packageBlob, screenshotBlob } = await createPagePackageArchiveFixture({
+    manifest: { source: { faviconUrl: null, title: null, url: null } },
+  });
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close: vi.fn() }));
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      getContext() {
+        return { drawImage: vi.fn() };
+      }
+      async convertToBlob() {
+        return screenshotBlob;
+      }
+    }
+  );
+  const entry = createMediaLibraryEntry({
+    id: manifest.id,
+    kind: 'web-archive',
+    source: { kind: 'web-snapshot', snapshotId: manifest.id },
+    size: packageBlob.size,
+    mimeType: packageBlob.type,
+    filename: 'page.sniptale-page-package.zip',
+    originalFilename: 'page.sniptale-page-package.zip',
+    workspaceRevision: 0,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+  });
+  const totalBytes = packageBlob.size + screenshotBlob.size;
+  const envelope = parseRootEnvelope({
+    descriptor: {
+      rootKind: 'media',
+      rootId: entry.id,
+      mediaSubtype: 'library-item',
+      metadataPath: 'Metadata/root.json',
+      objectCount: 2,
+      totalBytes,
+    },
+    metadata: {
+      entry,
+      originalObjectId: 'package',
+      webSnapshot: {
+        entry: {
+          id: manifest.id,
+          createdAt: 1,
+          updatedAt: 1,
+          manifest,
+          size: packageBlob.size,
+          screenshotMimeType: screenshotBlob.type,
+          screenshotSize: screenshotBlob.size,
+        },
+        packageObjectId: 'package',
+        screenshotObjectId: 'image',
+      },
+    },
+    objects: [
+      { ...object('package', entry.filename), size: packageBlob.size, mimeType: packageBlob.type },
+      { ...object('image', 'screenshot.png'), size: screenshotBlob.size },
+    ],
+  });
+  const base = await attempt(envelope, 'page-op');
+  const operationText = JSON.stringify({
+    ...base.operation,
+    objects: [
+      { objectId: 'package', sha256: await hashWebSnapshotAssetBlob(packageBlob) },
+      { objectId: 'image', sha256: await hashWebSnapshotAssetBlob(screenshotBlob) },
+    ],
+  });
+  async function copy(attemptId: string) {
+    const physical = await createSyncAttempt(operationText, attemptId);
+    return { ...(await parseSyncAttemptText(physical.recordText)), operationText };
+  }
+  const first = await copy('00000000-0000-0000-0000-000000000001');
+  const second = await copy('00000000-0000-0000-0000-000000000002');
+  const packageKey = first.objects[0]!.remoteKey;
+  const damagedKey = first.objects[1]!.remoteKey;
+  const screenshotKey = second.objects[1]!.remoteKey;
+  let screenshotAvailable = false;
+  f.remote.read.mockImplementation(async (key) => {
+    if (key === packageKey) return packageBlob.stream();
+    if (key === damagedKey) return new Blob([new Uint8Array(screenshotBlob.size)]).stream();
+    if (key === screenshotKey && screenshotAvailable) return screenshotBlob.stream();
+    throw new SyncRemoteError('missing');
+  });
+  const receive = (downloadAllowance: ReturnType<typeof createSyncDownloadAllowance>) =>
+    receiveSelectedCatalogRoot({
+      remote: f.remote,
+      catalog: f.catalog([first, second]),
+      scope: f.args.binding,
+      authorization: f.args.authorization,
+      signal: f.args.signal,
+      selection: {
+        rootKind: 'media',
+        rootId: entry.id,
+        operationId: 'page-op',
+        sourceDigest: hashSyncText(operationText),
+      },
+      downloadAllowance,
+    });
+  const before = structuredClone(f.table('sync_capture'));
+  const limited = createSyncDownloadAllowance({ maxBytes: totalBytes, maxObjects: 3 });
+  await expect(receive(limited)).rejects.toThrow('Sync download allowance exceeded');
+  expect(limited.usage()).toEqual({ bytes: totalBytes, objects: 2 });
+  expect(f.remote.read.mock.calls.map(([key]) => key)).toEqual([packageKey, damagedKey]);
+  expect(f.objects.entriesByName.size).toBe(0);
+  expect(f.table('asset_refs').size).toBe(0);
+  expect(f.table('media_library').size).toBe(0);
+  expect(f.table('sync_capture')).toEqual(before);
+  f.remote.read.mockClear();
+  const maxBytes = totalBytes + screenshotBlob.size;
+  const unavailable = createSyncDownloadAllowance({ maxBytes, maxObjects: 3 });
+  await expect(receive(unavailable)).rejects.toMatchObject({ code: 'missing' });
+  expect(unavailable.usage()).toEqual({ bytes: maxBytes, objects: 3 });
+  expect(f.objects.entriesByName.size).toBe(0);
+  expect(f.table('sync_capture')).toEqual(before);
+  expect(f.table('media_library').size).toBe(0);
+  f.remote.read.mockClear();
+  screenshotAvailable = true;
+  const retry = createSyncDownloadAllowance({ maxBytes, maxObjects: 3 });
+  await expect(receive(retry)).resolves.toMatchObject({ operationId: 'page-op' });
+  expect(retry.usage()).toEqual({ bytes: maxBytes, objects: 3 });
+  expect(f.remote.read.mock.calls.map(([key]) => key)).toEqual([
+    packageKey,
+    damagedKey,
+    screenshotKey,
+  ]);
+  expect(f.table('media_library').has(entry.id)).toBe(true);
+  const refs = [...f.table('asset_refs').values()].map((row) => parseAssetRef(row));
+  for (const body of [packageBlob, screenshotBlob]) {
+    const ref = refs.find((candidate) => candidate?.mimeType === body.type);
+    if (!ref) throw new Error('Missing restored web archive object.');
+    const saved = await readAssetFile(ref, entry.filename);
+    expect(await hashWebSnapshotAssetBlob(saved)).toBe(await hashWebSnapshotAssetBlob(body));
+  }
+});
+
+it.each(['pending edit', 'deletion', 'recreation'] as const)(
+  'refuses stale repair before any PUT after a native %s',
+  async (change) => {
+    const f = await receiveFixture();
+    const selected = await attempt(mediaEnvelope().envelope, 'media-op');
+    const root = { rootKind: 'media' as const, rootId: selected.operation.rootId };
+    await f.receive(selected, [selected]);
+    const captures = f.table('sync_capture');
+    const key = JSON.stringify(['root-state', captureRootKey('space', root.rootKind, root.rootId)]);
+    f.remote.read.mockImplementationOnce(async () => {
+      const state = parseSyncCaptureRecord(captures.get(key));
+      if (state?.kind !== 'root-state') throw new Error('Expected the native source state.');
+      if (change === 'pending edit') markCachePending(f, root);
+      if (change === 'deletion') captures.delete(key);
+      if (change === 'recreation')
+        captures.set(key, { ...state, generation: state.generation + 1 });
+      return new Blob(['bad']).stream();
+    });
+    await expect(
+      repairNativeEditingRoot({
+        ...f.args,
+        root,
+        expected: f.args.authorization,
+        operationId: selected.operation.operationId,
+        catalog: f.catalog([selected]),
+        refreshCatalog: async () => f.catalog([selected]),
+        assertCurrent: async () => undefined,
+      })
+    ).rejects.toMatchObject({ code: 'selection-changed' });
+    expect(f.remote.write).not.toHaveBeenCalled();
+    expect(await isNativeEditingRootReady(root)).toBe(true);
+  }
+);
+
+it.each(['missing', 'wrong-size', 'same-size'] as const)(
+  'checks a selected server original, repairs %s and restores a cold native copy by digest',
+  async (damage) => {
+    const f = await receiveFixture();
+    const selected = await attempt(mediaEnvelope().envelope, 'media-op');
+    const root = { rootKind: 'media' as const, rootId: selected.operation.rootId };
+    await f.receive(selected, [selected]);
+    const status = await readNativeCacheRootStatus(root);
+    expect(status.repair).toEqual({ operationId: 'media-op', expected: f.args.authorization });
+    const before = structuredClone(f.table('sync_capture'));
+    const initial = await createSyncAttempt(selected.operationText, selected.attemptId);
+    const originalKey = initial.objects[0]!.remoteKey;
+    const bodies = new Map<string, Blob>([[initial.recordKey, new Blob([initial.recordText])]]);
+    if (damage !== 'missing')
+      bodies.set(originalKey, new Blob([damage === 'same-size' ? 'bad' : 'short']));
+    f.remote.list.mockImplementation(async (prefix) => ({
+      objects: [...bodies]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, blob]) => ({ key, size: blob.size })),
+      prefixes: [],
+      nextCursor: null,
+    }));
+    f.remote.read.mockImplementation(async (key) => {
+      const body = bodies.get(key);
+      if (!body) throw new SyncRemoteError('missing');
+      return body.stream();
+    });
+    f.remote.write.mockImplementation(async (key, body) => {
+      expect(bodies.has(key)).toBe(false);
+      bodies.set(key, body);
+    });
+    const refreshCatalog = () => scanSyncCatalog(f.remote, 'space', f.args.signal);
+    const repair = async () =>
+      repairNativeEditingRoot({
+        ...f.args,
+        root,
+        expected: f.args.authorization,
+        operationId: selected.operation.operationId,
+        catalog: await refreshCatalog(),
+        refreshCatalog,
+        assertCurrent: async () => undefined,
+      });
+    await expect(repair()).resolves.toEqual({
+      checked: 1,
+      restored: 1,
+      unavailable: 0,
+      firstUnavailable: null,
+    });
+    const replacementKey = f.remote.write.mock.calls[0]![0];
+    expect(replacementKey).not.toBe(originalKey);
+    expect((await refreshCatalog()).operations.get('media-op')?.attempts).toHaveLength(2);
+    await expect(repair()).resolves.toMatchObject({ restored: 0, unavailable: 0 });
+    expect(f.remote.write).toHaveBeenCalledTimes(2);
+    // Another device unloaded the same original before the damaged key was discovered.
+    const repaired = bodies.get(replacementKey)!;
+    const damaged = bodies.get(originalKey);
+    bodies.set(originalKey, repaired);
+    await expect(
+      releaseNativeEditingRoot({
+        ...f.args,
+        root,
+        index: indexCatalogCopies(f.catalog([selected]), 'space'),
+      })
+    ).resolves.toMatchObject({ released: 1 });
+    if (damaged) bodies.set(originalKey, damaged);
+    else bodies.delete(originalKey);
+    f.remote.read.mockClear();
+    const allowance = createSyncDownloadAllowance({ maxBytes: 3, maxObjects: 1 });
+    await expect(
+      prepareNativeEditingRoot({ ...f.args, root, downloadAllowance: allowance })
+    ).rejects.toThrow('allowance');
+    expect(await isNativeEditingRootReady(root)).toBe(false);
+    expect(f.remote.read.mock.calls.map(([key]) => key)).not.toContain(replacementKey);
+    const retry = createSyncDownloadAllowance({ maxBytes: 6, maxObjects: 2 });
+    await expect(
+      prepareNativeEditingRoot({ ...f.args, root, purpose: 'original', downloadAllowance: retry })
+    ).resolves.toEqual({ downloaded: 1 });
+    expect(retry.usage()).toEqual({ bytes: 6, objects: 2 });
+    const next = createSyncDownloadAllowance({ maxBytes: 6, maxObjects: 2 });
+    next.resume(retry.usage());
+    expect(() => next.reserveObject(3)).toThrow('allowance exceeded');
+    expect(f.remote.read.mock.calls.map(([key]) => key)).toContain(replacementKey);
+    expect(await isNativeEditingRootReady(root)).toBe(true);
+    expect(f.table('sync_capture')).toEqual(before);
+    expect(f.remote.write).toHaveBeenCalledTimes(2);
+  }
+);
+
 it.each(['normal', 'temporary-refusal'] as const)(
   'receives a new Montage after a completed media dependency is unloaded: %s',
   async (mode) => {
@@ -2614,6 +2982,83 @@ async function scenarioHtmlFixture() {
   };
   return { ...f, project, entry, ref, copy, siblingRef, siblingCopy, args };
 }
+it('charges a missing selected HTML file to the shared budget and preserves its export identity', async () => {
+  const f = await scenarioHtmlFixture();
+  const allowance = createSyncDownloadAllowance({ maxBytes: f.ref.size, maxObjects: 1 });
+  const stamp = await inspectSelectedScenarioExport(f.args, allowance);
+  expect(allowance.usage()).toEqual({ objects: 0, bytes: 0 });
+  await expect(
+    inspectSelectedScenarioExport(f.args, {
+      checkObject() {
+        throw new Error('Insufficient download allowance');
+      },
+    })
+  ).rejects.toThrow('Insufficient download allowance');
+  expect(f.remote.read).not.toHaveBeenCalled();
+  await prepareNativeScenarioExport({ ...f.args, downloadAllowance: allowance });
+  expect(await inspectSelectedScenarioExport(f.args, allowance)).toBe(stamp);
+  expect(allowance.usage()).toEqual({ objects: 1, bytes: f.ref.size });
+  f.table('scenario_exports').set(f.entry.id, { ...f.entry, createdAt: f.entry.createdAt + 1 });
+  expect(await inspectSelectedScenarioExport(f.args)).not.toBe(stamp);
+});
+
+it('counts both GETs when a repaired server copy restores unloaded saved HTML', async () => {
+  const f = await scenarioHtmlFixture();
+  const project = createGuideProject('Saved guide', f.project.id, 10);
+  const envelope = parseRootEnvelope({
+    descriptor: {
+      rootKind: 'scenario-project',
+      rootId: project.id,
+      metadataPath: 'Metadata/root.json',
+      objectCount: 1,
+      totalBytes: f.entry.size,
+    },
+    metadata: {
+      entry: encodePortableScenarioProjectEntry(
+        createScenarioProjectEntry({ project, existing: undefined, updatedAt: 10 })
+      ),
+      assets: [],
+      stepDocuments: [],
+      exports: [{ ...f.entry, html: { mode: 'guide', objectId: 'body' } }],
+      exportThumbnails: [],
+    },
+    objects: [{ ...object('body', 'saved.html'), mimeType: 'text/html' }],
+  });
+  const selected = await attempt(
+    envelope,
+    'repair-html',
+    2,
+    [],
+    1,
+    new Map([['body', f.copy.remote.sha256]])
+  );
+  const repaired = await createSyncAttempt(selected.operationText, selected.attemptId);
+  const manifest = new Blob([repaired.recordText]);
+  const key = repaired.objects[0]!.remoteKey;
+  f.remote.list.mockResolvedValue({
+    objects: [{ key: repaired.recordKey, size: manifest.size }],
+    prefixes: [],
+    nextCursor: null,
+  });
+  f.remote.read.mockImplementation(async (path) => {
+    if (path === repaired.recordKey) return manifest.stream();
+    if (path === key) return new Blob(['abc']).stream();
+    throw new SyncRemoteError('missing');
+  });
+  const allowance = createSyncDownloadAllowance({ maxBytes: 9, maxObjects: 3 });
+  allowance.resume({ bytes: 3, objects: 1 });
+  expect(await prepareNativeScenarioExport({ ...f.args, downloadAllowance: allowance })).toEqual({
+    downloaded: 1,
+  });
+  expect(f.remote.read.mock.calls.map(([path]) => path)).toEqual([
+    f.copy.remote.key,
+    repaired.recordKey,
+    key,
+  ]);
+  expect(allowance.usage()).toEqual({ bytes: 9, objects: 3 });
+  expect(await isNativeScenarioExportReady(f.args)).toBe(true);
+});
+
 it('hydrates only the selected historical Scenario HTML body with the real owner and current copy', async () => {
   const f = await scenarioHtmlFixture();
   expect(await isNativeScenarioExportReady(f.args)).toBe(false);
@@ -2681,11 +3126,24 @@ it('checks resident saved HTML without any GET, connection requirement or metada
   expect(f.rows).toEqual(before);
   expect(f.remote.read).not.toHaveBeenCalled();
 });
+it('prepares active saved HTML while its project stays in Trash', async () => {
+  const f = await scenarioHtmlFixture();
+  const project = {
+    ...createScenarioProjectEntry({ project: f.project, existing: undefined, updatedAt: 10 }),
+    lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 20, trashedAt: 20 },
+  };
+  f.table('scenario_projects').set(f.project.id, project);
+  const stamp = await inspectSelectedScenarioExport(f.args);
+  expect(await prepareNativeScenarioExport(f.args)).toEqual({ downloaded: 1 });
+  expect(await isNativeScenarioExportReady(f.args)).toBe(true);
+  expect(await inspectSelectedScenarioExport(f.args)).toBe(stamp);
+  expect(f.table('scenario_projects').get(f.project.id)).toEqual(project);
+  expect(f.remote.read).toHaveBeenCalledExactlyOnceWith(f.copy.remote.key, f.args.signal);
+});
 it.each([
   'deleted-export',
   'deleted-parent',
   'trashed-export',
-  'trashed-parent',
   'wrong-parent',
   'non-html-mode',
   'wrong-owner',
@@ -2699,11 +3157,6 @@ it.each([
     f.table('scenario_exports').set(f.entry.id, {
       ...f.entry,
       trashState: { trashedAt: 20, updatedAt: 20 },
-    });
-  if (change === 'trashed-parent')
-    f.table('scenario_projects').set(f.project.id, {
-      ...createScenarioProjectEntry({ project: f.project, existing: undefined, updatedAt: 10 }),
-      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 20, trashedAt: 20 },
     });
   if (change === 'wrong-parent')
     f.table('scenario_exports').set(f.entry.id, { ...f.entry, projectId: 'other' });
@@ -2914,4 +3367,26 @@ it('lets parallel selected HTML writers reuse one completed native identity afte
     f.table('asset_owners').get(JSON.stringify(['scenario-export', f.entry.id, 'body']))
   ).toMatchObject({ assetId: f.ref.assetId });
   expect(f.objects.entriesByName.has(f.siblingRef.assetId)).toBe(false);
+});
+
+it('does not renew a selection allowance from a stale or oversized receipt', () => {
+  const allowance = createSyncDownloadAllowance({ maxBytes: 9, maxObjects: 3 });
+  allowance.reserveObject(3);
+  const before = allowance.usage();
+  for (const invalid of [
+    { bytes: 2, objects: 2 },
+    { bytes: 3, objects: 0 },
+    { bytes: 10, objects: 3 },
+    { bytes: 3, objects: 4 },
+    { bytes: 3.5, objects: 2 },
+    { bytes: 3, objects: Number.NaN },
+    { bytes: 4, objects: 1 },
+  ]) {
+    expect(() => allowance.resume(invalid)).toThrow('allowance');
+    expect(allowance.usage()).toEqual(before);
+  }
+  allowance.resume({ bytes: 9, objects: 2 });
+  expect(() => allowance.checkObject(1)).toThrow('allowance');
+  allowance.reserveObject(0);
+  expect(allowance.usage()).toEqual({ bytes: 9, objects: 3 });
 });

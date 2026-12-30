@@ -1,3 +1,4 @@
+import { DEFAULT_COLOR_CANVAS_HANDLE } from '@sniptale/ui/default-colors/constants';
 import { Heading, Move, Plus, Settings2, Trash2 } from 'lucide-react';
 import type {
   CSSProperties,
@@ -111,7 +112,7 @@ function renderCalloutWidthHandle(
         boxSizing: 'border-box',
         borderRadius: '50%',
         border: '2px solid var(--sniptale-color-border-soft)',
-        background: '#ffffff',
+        background: DEFAULT_COLOR_CANVAS_HANDLE,
         cursor: 'ew-resize',
         opacity: props.isHandleVisible ? 1 : 0,
         pointerEvents: props.isHandleVisible ? 'auto' : 'none',
@@ -149,7 +150,7 @@ const calloutActionButtonStyle: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  cursor: 'pointer',
+  cursor: 'var(--sniptale-action-cursor, pointer)',
 };
 
 function renderCalloutSettingsHandle(props: CalloutInteractionHandleProps) {
@@ -260,7 +261,7 @@ function renderCalloutTitleToggleHandle(props: CalloutInteractionHandleProps) {
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        cursor: 'pointer',
+        cursor: 'var(--sniptale-action-cursor, pointer)',
         opacity: props.isHandleVisible ? 1 : 0,
         pointerEvents: props.isHandleVisible ? 'auto' : 'none',
         boxShadow: props.isTitleEnabled
@@ -423,7 +424,7 @@ function renderCalloutTailHandle(
         boxSizing: 'border-box',
         borderRadius: '50%',
         border: '2px solid var(--sniptale-color-border-soft)',
-        background: '#ffffff',
+        background: DEFAULT_COLOR_CANVAS_HANDLE,
         cursor: control.isDragging ? 'grabbing' : props.tailHandleCursor,
         opacity: props.isHandleVisible ? 1 : 0,
         pointerEvents: props.isHandleVisible ? 'auto' : 'none',
@@ -481,7 +482,7 @@ function getWaypointHandleStyle(props: CalloutInteractionHandleProps) {
     boxSizing: 'border-box',
     borderRadius: props.isPolylineWaypoint ? 2 : '50%',
     border: '2px solid var(--sniptale-color-accent)',
-    background: props.hasWaypoint ? 'var(--sniptale-color-accent)' : '#ffffff',
+    background: props.hasWaypoint ? 'var(--sniptale-color-accent)' : DEFAULT_COLOR_CANVAS_HANDLE,
     color: 'var(--sniptale-color-accent)',
     display: 'inline-flex',
     alignItems: 'center',

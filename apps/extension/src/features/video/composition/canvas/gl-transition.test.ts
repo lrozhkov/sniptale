@@ -486,17 +486,17 @@ it('executes every pinned fallback program and releases owned programs, textures
     const selection = createGlTransitionSelection(descriptor.name)!;
     await f.canvas.render({ ...f.request, selection });
   }
-  expect(f.gl.drawArrays).toHaveBeenCalledTimes(214);
-  expect(f.context.drawImage).toHaveBeenCalledTimes(214);
-  expect(f.gl.getProgramParameter).toHaveBeenCalledTimes(214);
+  expect(f.gl.drawArrays).toHaveBeenCalledTimes(GL_TRANSITIONS.length);
+  expect(f.context.drawImage).toHaveBeenCalledTimes(GL_TRANSITIONS.length);
+  expect(f.gl.getProgramParameter).toHaveBeenCalledTimes(GL_TRANSITIONS.length);
   await f.canvas.render({ ...f.request, width: 128, height: 72 });
-  expect(f.gl.getProgramParameter).toHaveBeenCalledTimes(214);
+  expect(f.gl.getProgramParameter).toHaveBeenCalledTimes(GL_TRANSITIONS.length);
   expect(f.release).toHaveBeenCalledOnce();
   f.canvas.dispose();
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
-  expect(f.gl.deleteProgram).toHaveBeenCalledTimes(214);
+  expect(f.gl.deleteProgram).toHaveBeenCalledTimes(GL_TRANSITIONS.length);
   expect(f.gl.deleteTexture.mock.calls.length).toBe(f.gl.createTexture.mock.calls.length);
   await expect(f.canvas.render(f.request)).rejects.toThrow('disposed');
 });

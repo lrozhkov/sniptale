@@ -1,3 +1,4 @@
+import type { S3Location } from '../../../contracts/sync-s3';
 import { initDB } from '../infrastructure/indexed-db/core';
 import { SYNC_CONNECTION_STORE } from '../infrastructure/indexed-db/core.stores';
 import type { SyncWorkspaceSource } from './model';
@@ -9,6 +10,7 @@ export interface SyncWorkspaceSelection {
   source: SyncWorkspaceSource;
   /** Immutable native binding consistency token; this grants no authorization. */
   bindingKey: string;
+  s3?: S3Location;
   rootUrl: string;
   accountId: string;
   createdAt: number;
@@ -34,7 +36,9 @@ export async function loadSyncWorkspaceSelection(): Promise<SyncWorkspaceSelecti
           join.accountId,
           join.createdAt,
           join.provider,
+          ...(join.s3 ? [join.s3] : []),
         ]),
+        ...(join.s3 ? { s3: join.s3 } : {}),
         rootUrl: join.rootUrl,
         accountId: join.accountId,
         createdAt: join.createdAt,
@@ -52,7 +56,9 @@ export async function loadSyncWorkspaceSelection(): Promise<SyncWorkspaceSelecti
           allocation.bootstrapId,
           allocation.createdAt,
           allocation.provider,
+          ...(allocation.s3 ? [allocation.s3] : []),
         ]),
+        ...(allocation.s3 ? { s3: allocation.s3 } : {}),
         rootUrl: allocation.rootUrl,
         accountId: allocation.accountId,
         createdAt: allocation.createdAt,

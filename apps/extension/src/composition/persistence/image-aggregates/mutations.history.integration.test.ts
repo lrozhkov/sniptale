@@ -38,6 +38,7 @@ import {
   copyImageAggregate,
   deleteImageWorkspaceProject,
 } from './mutations';
+import { StaleImageWorkspaceError } from './errors';
 import { readImageAggregateOriginalDocument } from './original-document';
 import {
   readImageOriginalSource,
@@ -62,6 +63,7 @@ const io = vi.hoisted(() => ({
   journals: new Map<string, AssetReadyJournal>(),
   beforePublish: null as ((journal: AssetReadyJournal) => Promise<void>) | null,
   loseAck: false,
+  failRelease: false,
   completePhysicalDelete: vi.fn(async () => undefined),
   write: vi.fn(),
   read: vi.fn(),
@@ -92,6 +94,10 @@ vi.mock('../infrastructure/indexed-db/core', async (original) => ({
 
 vi.mock('../assets', async (original) => {
   const module = await original<typeof import('../assets')>();
+  const cancelAssetPublication = async (journal: AssetReadyJournal) => {
+    for (const ref of journal.assetRefs) io.files.delete(ref.assetId);
+    io.journals.delete(journal.journalId);
+  };
   return {
     ...module,
     writeBlobToAsset: io.write,
@@ -103,10 +109,7 @@ vi.mock('../assets', async (original) => {
       for (const id of ids) io.files.delete(id);
       return [];
     },
-    cancelAssetPublication: async (journal: AssetReadyJournal) => {
-      for (const ref of journal.assetRefs) io.files.delete(ref.assetId);
-      io.journals.delete(journal.journalId);
-    },
+    cancelAssetPublication,
     createAssetPublicationJournal: async (
       input: Parameters<typeof module.createAssetPublicationJournal>[0]
     ) => {
@@ -124,7 +127,18 @@ vi.mock('../assets', async (original) => {
       publish: (journal: AssetReadyJournal) => Promise<void>
     ) => {
       await io.beforePublish?.(journal);
-      await publish(journal);
+      try {
+        await publish(journal);
+      } catch (error) {
+        if (error instanceof module.SupersededAssetPublicationError) {
+          await cancelAssetPublication(journal);
+          if (io.failRelease)
+            throw new AggregateError([error, new Error('Release failed')], 'Cleanup', {
+              cause: error,
+            });
+        }
+        throw error;
+      }
       if (io.loseAck) {
         io.loseAck = false;
         throw new Error('Lost acknowledgement');
@@ -222,6 +236,7 @@ beforeEach(async () => {
   io.journals.clear();
   io.beforePublish = null;
   io.loseAck = false;
+  io.failRelease = false;
   databaseName = `image-history-${crypto.randomUUID()}`;
   raw = await openDB(databaseName, 1, {
     upgrade(db) {
@@ -1736,7 +1751,7 @@ async function upgradeLegacyImageFixture() {
   raw.close();
   raw = await openDB(databaseName, 2, {
     upgrade(db, _oldVersion, _newVersion, tx) {
-      for (const name of [...REFERENCE_INDEX_STORES, 'editor_vector_library']) {
+      for (const name of [...REFERENCE_INDEX_STORES, 'editor_vector_library', 'font_library']) {
         const store = db.objectStoreNames.contains(name)
           ? tx.objectStore(name)
           : db.createObjectStore(name);
@@ -1973,6 +1988,135 @@ it.each(['pending', 'source replaced', 'lost acknowledgement'] as const)(
     ).toMatchObject({ revision: 1 });
   }
 );
+
+async function migrateEditedImage() {
+  await commitImageWorkspace({
+    aggregateId: 'image',
+    document: document('First'),
+    history: history(),
+    expectedRevision: 0,
+    requireExistingRoot: true,
+  });
+  await upgradeLegacyImageFixture();
+  const id = legacyImageProjectId('image');
+  const project = await readStoredImageWorkspace(id);
+  if (!project?.history) throw new Error('Missing migrated project history.');
+  const original = await readImageOriginalSource('image');
+  const lateInput = {
+    aggregateId: 'image',
+    expectedGeneration: original.sourceGeneration,
+    expectedRevision: 0,
+    requireExistingRoot: true,
+    document: document('Late edit'),
+  };
+  return { id, project, lateInput };
+}
+
+it('refuses late saves at the original ID when its migrated project reappears', async () => {
+  const { id, project, lateInput } = await migrateEditedImage();
+  const save = () => commitImageWorkspace(lateInput);
+  const snapshot = () =>
+    Promise.all(
+      [
+        'media_library',
+        'image_workspaces',
+        'image_workspace_identities',
+        'image_workspace_summaries',
+        'aggregate_presentations',
+        'asset_owners',
+        'asset_refs',
+      ].map((store) => raw.getAll(store))
+    );
+  const unreadable = { ...project, document: { ...project.document, version: 7 } };
+  await database().put('image_workspaces', unreadable);
+  const before = await snapshot();
+  const files = [...io.files.keys()];
+  await database().delete('image_workspaces', id);
+  io.beforePublish = async () => {
+    await database().put('image_workspaces', unreadable);
+  };
+  await expect(save()).rejects.toBeInstanceOf(StaleImageWorkspaceError);
+  io.beforePublish = null;
+  await expect(save()).rejects.toBeInstanceOf(StaleImageWorkspaceError);
+  expect(await snapshot()).toEqual(before);
+  expect([...io.files.keys()]).toEqual(files);
+  expect(io.journals.size).toBe(0);
+  expect(await raw.getAllKeys('image_workspaces')).toEqual([id]);
+  expect(await (await readImageOriginalSource('image')).blob?.text()).toBe('original');
+
+  await database().put('image_workspaces', project);
+  await expect(save()).rejects.toBeInstanceOf(StaleImageWorkspaceError);
+  const restored = await readImageWorkspace(id);
+  expect(restored?.history).toMatchObject({ cursor: 1 });
+  await expect(
+    commitImageWorkspace({
+      aggregateId: id,
+      expectedGeneration: restored?.sourceGeneration ?? null,
+      expectedRevision: project.revision,
+      requireExistingRoot: true,
+      document: document('Resumed'),
+    })
+  ).resolves.toMatchObject({ revision: project.revision + 1 });
+  restored?.releaseDocumentAssets?.();
+  expect(await raw.getAllKeys('image_workspaces')).toEqual([id]);
+});
+
+it('cancels a pending original save on recovery and keeps the migrated files', async () => {
+  const { id, project, lateInput } = await migrateEditedImage();
+  const files = [...io.files.keys()];
+  io.beforePublish = async () => {
+    throw new Error('Interrupted');
+  };
+  await expect(commitImageWorkspace(lateInput)).rejects.toThrow('Interrupted');
+  io.beforePublish = null;
+  const [journal] = io.journals.values();
+  if (!journal?.assetRefs.length) throw new Error('Missing staged assets.');
+  await expect(imageWorkspacePublicationAdapter.publish(journal)).resolves.toBeUndefined();
+  expect(io.journals.size).toBe(0);
+  expect([...io.files.keys()]).toEqual(files);
+  expect(await readStoredImageWorkspace(id)).toEqual(project);
+  expect(await raw.getAllKeys('image_workspaces')).toEqual([id]);
+});
+
+it('keeps a cancelled save closed after deletion but lets a new editor use the original', async () => {
+  const { id, project, lateInput } = await migrateEditedImage();
+  const pending = createImageWorkspaceCommit(lateInput);
+  await moveStoredItemsToTrash(
+    [
+      {
+        kind: 'image-project',
+        id,
+        expectedRevision: project.revision,
+        expectedLifecycleUpdatedAt: project.lifecycle!.updatedAt,
+      },
+    ],
+    10
+  );
+  await expect(readImageWorkspace(id)).rejects.toThrow('unavailable');
+  io.failRelease = true;
+  const cancelled = pending();
+  await expect(cancelled).rejects.toBeInstanceOf(StaleImageWorkspaceError);
+  await expect(cancelled).rejects.toMatchObject({ aggregateId: 'image' });
+  io.failRelease = false;
+  const trashed = await readStoredImageWorkspace(id);
+  if (!trashed?.lifecycle?.trashedAt) throw new Error('Project was not moved to Trash.');
+  await deleteImageWorkspaceProject(id, trashed.revision, trashed.lifecycle.updatedAt);
+  const writes = io.write.mock.calls.length;
+  const reason = await cancelled.catch((error: unknown) => error);
+  await expect(pending()).rejects.toBe(reason);
+  expect(io.write).toHaveBeenCalledTimes(writes);
+  expect(io.journals.size).toBe(0);
+  expect(await raw.getAllKeys('image_workspaces')).toEqual([]);
+  const original = await readImageOriginalSource('image');
+  expect(await original.blob?.text()).toBe('original');
+  await expect(
+    commitImageWorkspace({
+      ...lateInput,
+      document: document('New work'),
+      expectedGeneration: original.sourceGeneration,
+    })
+  ).resolves.toMatchObject({ revision: 1 });
+});
 
 it('resets a damaged migrated Image workspace to its original without changing the original', async () => {
   await commitImageWorkspace({

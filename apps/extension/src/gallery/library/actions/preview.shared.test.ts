@@ -7,6 +7,7 @@ import {
   createSaveImageCopyAction,
   downloadOriginalPreviewItem,
   downloadPreviewItem,
+  previewMediaFile,
   openInEditor,
 } from './preview';
 import { createBusyActionRunner } from './shared';
@@ -22,6 +23,7 @@ import {
 
 const {
   preparePublicationMock,
+  readOriginalMock,
   ensureHtmlMock,
   readHtmlMock,
   renameHtmlMock,
@@ -39,6 +41,7 @@ const {
   openVideoEditorPageMock,
 } = vi.hoisted(() => ({
   preparePublicationMock: vi.fn(),
+  readOriginalMock: vi.fn(),
   ensureHtmlMock: vi.fn(),
   readHtmlMock: vi.fn(),
   renameHtmlMock: vi.fn(),
@@ -66,6 +69,12 @@ const {
 }));
 
 vi.mock('../../../workflows/sync-transfer/editing-admission', () => ({
+  createLibraryFileReader:
+    () =>
+    ({ id, kind }: { id: string; kind: string }) => {
+      expect(kind).toBe('media');
+      return readOriginalMock(id);
+    },
   ensureScenarioHtmlArtifactAvailable: ensureHtmlMock,
   runWithNativePublicationResources: preparePublicationMock,
 }));
@@ -148,6 +157,7 @@ beforeEach(() => {
     sourceGeneration: 'preview-lifetime',
   });
   anchorClickSpy = vi.fn();
+  readOriginalMock.mockReset().mockImplementation((id: string) => getMediaAssetBlobMock(id));
   readHtmlMock.mockReset();
   ensureHtmlMock.mockReset();
   ensureHtmlMock.mockResolvedValue(undefined);
@@ -572,28 +582,32 @@ it('reports unavailable saved HTML without regenerating or downloading the curre
   expect(getMediaAssetBlobMock).not.toHaveBeenCalled();
 });
 
-it('opens the saved quick-edit identity and refuses unavailable or trashed cards', async () => {
-  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
-  const item = createQuickEditProjectGalleryItem({
-    aggregateId: 'source',
-    name: 'Saved edit',
-    revision: 1,
-    createdAt: 1,
-    updatedAt: 1,
-    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
-    source: null,
-    unavailableReason: null,
-  });
-  openInEditor(item);
-  expect(openVideoEditorPageMock).toHaveBeenCalledExactlyOnceWith({
-    kind: 'workspace',
-    id: 'source',
-  });
-  openInEditor({ ...item, unavailableReason: 'missing-source' as const });
-  openInEditor({ ...item, lifecycle: { ...item.lifecycle!, trashedAt: 2 } });
-  expect(openVideoEditorPageMock).toHaveBeenCalledTimes(1);
-  expect(openGalleryPageMock).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  'opens the saved quick-edit identity and rejects unavailable or trashed cards (ramp %s)',
+  async (ramp) => {
+    const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+    const item = createQuickEditProjectGalleryItem({
+      aggregateId: ramp ? 'recording:quick-project:motion' : 'source',
+      ...(ramp && { hasRampFormat: true as const, generation: 'motion-generation' }),
+      name: 'Saved edit',
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+      source: null,
+      unavailableReason: null,
+    });
+    openInEditor(item);
+    expect(openVideoEditorPageMock).toHaveBeenCalledExactlyOnceWith({
+      kind: 'workspace',
+      id: ramp ? 'recording:quick-project:motion' : 'source',
+    });
+    openInEditor({ ...item, unavailableReason: 'missing-source' as const });
+    openInEditor({ ...item, lifecycle: { ...item.lifecycle!, trashedAt: 2 } });
+    expect(openVideoEditorPageMock).toHaveBeenCalledTimes(1);
+    expect(openGalleryPageMock).not.toHaveBeenCalled();
+  }
+);
 
 it('opens a saved image project by project ID and refuses unavailable or trashed cards', () => {
   const item = createImageProjectItem();
@@ -689,6 +703,104 @@ it('renames and downloads a chosen saved HTML without preparing the entire Scena
   expect(preparePublicationMock).not.toHaveBeenCalled();
 });
 
+it('requests a released preview file only on explicit download and preserves its current filename', async () => {
+  const item = createMediaItem({
+    entityId: 'native-recording',
+    id: 'preview-row',
+    kind: 'recording',
+    source: { kind: 'recording', recordingId: 'source' },
+    filename: 'renamed.webm',
+    originalFilename: 'original.webm',
+  });
+  const { controller } = createController({ previewItem: item });
+  getMediaAssetBlobMock.mockRejectedValueOnce(new DOMException('Missing', 'NotFoundError'));
+  await expect(previewMediaFile(item)).rejects.toMatchObject({ name: 'NotFoundError' });
+  expect(readOriginalMock).not.toHaveBeenCalled();
+  const file = new Blob(['recording'], { type: 'video/webm' });
+  readOriginalMock.mockResolvedValueOnce(file);
+  await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+  expect(readOriginalMock).toHaveBeenCalledExactlyOnceWith('native-recording');
+  expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(file);
+  expect(clickedFilename).toBe('renamed.webm');
+  expect(getMediaAssetBlobMock).toHaveBeenCalledOnce();
+});
+
+it('keeps an edited presentation separate from its released original and honours explicit retry', async () => {
+  const item = createMediaItem({
+    entityId: 'edited',
+    imageContentState: 'edited',
+    filename: 'rendered.png',
+    originalFilename: 'capture.png',
+  });
+  const { controller } = createController({ previewItem: item });
+  const edited = new Blob(['edited'], { type: 'image/png' });
+  const original = new Blob(['original'], { type: 'image/png' });
+  getAggregatePreviewBlobMock.mockResolvedValueOnce(edited).mockResolvedValueOnce(undefined);
+  await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+  expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(edited);
+  expect(clickedFilename).toBe('rendered.png');
+  await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(false);
+  expect(readOriginalMock).not.toHaveBeenCalled();
+  readOriginalMock
+    .mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'))
+    .mockResolvedValueOnce(original);
+  await expect(downloadOriginalPreviewItem(controller, createRunBusy())).resolves.toBe(false);
+  expect(anchorClickSpy).toHaveBeenCalledOnce();
+  await expect(downloadOriginalPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+  expect(readOriginalMock.mock.calls).toEqual([['edited'], ['edited']]);
+  expect(URL.createObjectURL).toHaveBeenLastCalledWith(original);
+  expect(clickedFilename).toBe('capture.png');
+  expect(anchorClickSpy).toHaveBeenCalledTimes(2);
+});
+
+it('uses a ready unchanged image presentation before requesting a missing original', async () => {
+  const item = createMediaItem({ id: 'inline', imageContentState: 'original' });
+  const { controller } = createController({ previewItem: item });
+  const local = new Blob(['ready'], { type: 'image/png' });
+  const restored = new Blob(['restored'], { type: 'image/png' });
+  getAggregatePreviewBlobMock.mockResolvedValueOnce(local).mockResolvedValueOnce(undefined);
+  readOriginalMock.mockResolvedValueOnce(restored);
+  await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+  expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(local);
+  expect(readOriginalMock).not.toHaveBeenCalled();
+  await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+  expect(URL.createObjectURL).toHaveBeenLastCalledWith(restored);
+  expect(readOriginalMock).toHaveBeenCalledExactlyOnceWith('inline');
+});
+
+it('keeps connected preview download on its revision-bound server path', async () => {
+  const previewItem = {
+    ...createMediaItem({ id: 'selected', imageContentState: 'edited' }),
+    libraryRevision: 'version',
+  };
+  const { controller } = createController({ previewItem });
+  const read = vi.fn().mockResolvedValue({ id: 'ticket' });
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  try {
+    await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+    await expect(downloadOriginalPreviewItem(controller, createRunBusy())).resolves.toBe(true);
+    expect(read.mock.calls.map(([request]) => request)).toEqual([
+      {
+        kind: 'library-download',
+        target: { id: 'selected', revision: 'version' },
+        original: false,
+        ticket: expect.any(String),
+      },
+      {
+        kind: 'library-download',
+        target: { id: 'selected', revision: 'version' },
+        original: true,
+        ticket: expect.any(String),
+      },
+    ]);
+    expect(read.mock.calls[0]![0].ticket).not.toBe(read.mock.calls[1]![0].ticket);
+    expect(readOriginalMock).not.toHaveBeenCalled();
+    expect(getMediaAssetBlobMock).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('downloads and copies the exact inline original when no aggregate preview exists', async () => {
   const previewItem = createMediaItem({
     id: 'inline-original',
@@ -703,7 +815,7 @@ it('downloads and copies the exact inline original when no aggregate preview exi
   await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
   await expect(copyPreviewItem(controller, createRunBusy())).resolves.toBe(true);
   expect(getMediaAssetBlobMock.mock.calls).toEqual([
-    ['inline-original', undefined],
+    ['inline-original'],
     ['inline-original', undefined],
   ]);
   expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(original);

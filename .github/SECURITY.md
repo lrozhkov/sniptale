@@ -1,13 +1,18 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
-Sniptale is currently an alpha project. Security fixes are provided only for the latest published release and the current `main` branch. Older alpha releases are not supported.
+During alpha, Sniptale provides security fixes only for the latest published release and the current `main` branch.
 
-## Reporting a vulnerability
+## Report a vulnerability
 
-Please do not open a public issue for a suspected vulnerability. Use GitHub's private **Report a vulnerability** form in the repository's Security tab so that the report becomes a confidential draft security advisory visible only to the reporter and maintainers.
+Do not open a public issue for a suspected vulnerability.
 
-Include the affected version or commit, impact, reproduction steps, and any suggested mitigation when available. Do not include real user secrets or unrelated personal data in the report.
+1. Open the **Security** tab of this repository on GitHub.
+2. Select **Report a vulnerability** to create a private report for the maintainers.
+3. Include the affected version or commit, impact and steps to reproduce the problem.
+4. Include a suggested mitigation if you have one.
 
-You should receive an initial acknowledgement within seven calendar days. Validation, remediation, disclosure timing, and credit will then be coordinated through the private advisory. This response target is not a promise of a complete fix within seven days.
+Do not include real credentials or unrelated personal data.
+
+Expect an initial acknowledgement within seven calendar days. This target applies to the response. A fix can take longer. Use the private advisory to coordinate validation, remediation, disclosure and credit.

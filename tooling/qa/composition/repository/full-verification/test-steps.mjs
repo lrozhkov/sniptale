@@ -1,13 +1,12 @@
 import { runDependencyGraphCheck } from '../../../analysis/dependency-graph/dependency-graph-runner.mjs';
-import { createFailureStep, createOkStep } from '../../checkpoint/focused-qa-results.mjs';
 import {
-  recordSuccessfulBoundaryCheck,
-  recordSuccessfulCycleCheck,
-  resolveReusableBoundaryCheck,
-  resolveReusableCycleCheck,
-} from '../../../analysis/dependency-graph/dependency-graph-cache.mjs';
+  createFailureStep,
+  createOkStep,
+  createProcessStep,
+} from '../../checkpoint/focused-qa-results.mjs';
 import { FULL_TYPECHECK_PROJECT_IDS } from '../../../proof/typecheck/typecheck-project-map.mjs';
 import {
+  createTypecheckStateFingerprint,
   recordSuccessfulTypecheck,
   resolveReusableTypecheckState,
 } from '../../../proof/typecheck/verify-typecheck-cache.mjs';
@@ -49,55 +48,16 @@ function createCycleStepResult(cycles, durationMs) {
   };
 }
 
-function createReusableGraphStepResults({
-  reusableBoundaryState,
-  reusableCycleState,
-  startedAtMs,
-}) {
-  return [
-    {
-      ...createOkStep(
-        'Dependency boundaries',
-        `reused ${reusableBoundaryState.source} repo-wide graph state`
-      ),
-      durationMs: Date.now() - startedAtMs,
-    },
-    {
-      ...createOkStep('Cycles', `reused ${reusableCycleState.source} repo-wide graph state`),
-      durationMs: Date.now() - startedAtMs,
-    },
-  ];
-}
-
 export async function collectDependencyGraphStepResults({
-  targetFiles,
   graphRunner = runDependencyGraphCheck,
-  cacheSource = 'full-verify',
 } = {}) {
-  const startedAtMs = Date.now();
-  const reusableBoundaryState = resolveReusableBoundaryCheck({ targetFiles });
-  const reusableCycleState = resolveReusableCycleCheck({ targetFiles });
-
-  if (reusableBoundaryState.matched && reusableCycleState.matched) {
-    return createReusableGraphStepResults({
-      reusableBoundaryState,
-      reusableCycleState,
-      startedAtMs,
-    });
-  }
-
   const { durationMs, value: graphResult } = await measureAsyncStep(() => graphRunner());
   const boundaryStep = createBoundaryStepResult(graphResult.boundary, durationMs);
-  const cycleStep = createCycleStepResult(graphResult.cycles, durationMs);
-
-  if (boundaryStep.status === 'ok') {
-    recordSuccessfulBoundaryCheck({ targetFiles, source: cacheSource });
+  if (graphResult.extraction) {
+    const { parsed, reused } = graphResult.extraction;
+    boundaryStep.detail = `graph syntax: parsed=${parsed}; reused=${reused}`;
   }
-  if (cycleStep.status === 'ok') {
-    recordSuccessfulCycleCheck({ targetFiles, source: cacheSource });
-  }
-
-  return [boundaryStep, cycleStep];
+  return [boundaryStep, createCycleStepResult(graphResult.cycles, durationMs)];
 }
 
 export async function collectBoundaryCheckStepResult({ targetFiles }) {
@@ -125,18 +85,15 @@ export function collectTypecheckStepResult({ checkerCount, targetFiles }) {
     };
   }
 
+  const snapshot = createTypecheckStateFingerprint({ targetFiles });
   const { durationMs, value: typecheckResult } = measureSyncStep(() =>
     runTypecheck({ checkerCount, mode: 'full', targetFiles })
   );
-  if (typecheckResult.status !== 0) {
-    return createFailureStep('Typecheck', 'failed', {
-      stdout: typecheckResult.stdout,
-      stderr: typecheckResult.stderr,
-      durationMs,
-    });
-  }
+  const step = createProcessStep('Typecheck', typecheckResult);
+  if (step.status === 'failed') return { ...step, durationMs };
 
   recordSuccessfulTypecheck({
+    snapshot,
     checkedProjectIds: typecheckResult.checkedProjectIds,
     mode: typecheckResult.typecheckMode,
     targetFiles,

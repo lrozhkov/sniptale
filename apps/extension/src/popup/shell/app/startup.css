@@ -84,7 +84,7 @@ body {
   background: transparent;
   color: var(--sniptale-color-text-secondary);
   font: 550 9px/1.1 var(--sniptale-font-sans);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   z-index: 1;
   transition:
     color 160ms ease,
@@ -574,7 +574,7 @@ body {
   border-radius: var(--sniptale-radius-sm);
   background: var(--sniptale-color-surface-canvas);
   color: inherit;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 /* Wrapped labels must clear the thumb even before the hover track appears. */

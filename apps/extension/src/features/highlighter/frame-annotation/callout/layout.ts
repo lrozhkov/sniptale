@@ -315,7 +315,7 @@ function getCalloutCloudStyle(settings: CalloutSettings, isEditing: boolean): CS
     textDecoration: 'none',
     lineHeight: typography.lineHeight,
     letterSpacing: typography.letterSpacing,
-    cursor: isEditing ? 'text' : 'pointer',
+    cursor: isEditing ? 'text' : 'var(--sniptale-action-cursor, pointer)',
     isolation: 'isolate',
     zIndex: 1,
     overflow: 'visible',

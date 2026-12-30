@@ -1,12 +1,19 @@
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
 import { useState, type ReactNode } from 'react';
-import { DiamondPlus } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { Carousel, SequenceComposition } from '../../features/video/review/montage/model';
 import { defaultCompositionDuration } from '../../features/video/review/montage/composition';
 import { carouselCard, carouselSequence } from '../../features/video/review/montage/carousel';
 import { translate } from '../../platform/i18n';
-import { SelectField, ToggleField, ToggleGrid } from '../../ui/compact-inspector-controls';
+import {
+  SegmentedRow,
+  SelectField,
+  ToggleField,
+  ToggleGrid,
+} from '../../ui/compact-inspector-controls';
 import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { DraftNumericRow as NumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import {
   ReviewButton,
   reviewDeleteButtonClassName,
@@ -17,25 +24,22 @@ import { trackName } from './sequence-position';
 import type { Controls } from './sequence-controls';
 import { useSequenceExecution } from './use-sequence';
 
-export type SchemePanel = 'order' | 'appearance' | 'spacing' | 'generation';
-export type SchemePanels = { active: SchemePanel | null; toggle(panel: SchemePanel): void };
+type SchemePanel = 'order' | 'appearance';
 
 function SchemeGroup({
-  panels,
   id,
   label,
   children,
   action,
   summary,
 }: {
-  panels: SchemePanels;
   id: SchemePanel;
   label: string;
   children: ReactNode;
   action?: ReactNode;
   summary?: string;
 }) {
-  const open = panels.active === id;
+  const [open, setOpen] = useInspectorDisclosure('composition.carousel.' + id, false);
   return (
     <InspectorDisclosureView
       dataUi="gallery.videoReview.disclosure"
@@ -45,9 +49,7 @@ function SchemeGroup({
       atomicToggle
       actions={action}
       open={open}
-      onOpenChange={(next) => {
-        if (next !== open) panels.toggle(id);
-      }}
+      onOpenChange={setOpen}
       bodyClassName="review-inspector-section-body sniptale-parameter-stack"
     >
       {children}
@@ -56,7 +58,6 @@ function SchemeGroup({
 }
 
 type Props = {
-  panels: SchemePanels;
   controls: Controls;
   value: Carousel;
   change(value: Carousel): void;
@@ -65,7 +66,7 @@ type Props = {
 const button = reviewTextButtonClassName + ' review-inspector-parameter-command !w-full';
 const removeButton = reviewDeleteButtonClassName + ' review-inspector-parameter-command !w-full';
 
-export function CarouselFields({ controls, value, change, disabled, panels }: Props) {
+export function CarouselFields({ controls, value, change, disabled }: Props) {
   const canvas = useSequenceExecution()?.canvas ?? controls.sequence.sources[0];
   const [picked, setPicked] = useState<string>();
   const ordered = picked && value.ids.includes(picked) ? picked : value.centerId;
@@ -83,6 +84,7 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
     unit: '%' | 'px' | 'deg' = '%'
   ) => (
     <NumberRow
+      disabled={disabled}
       enterBehavior="blur"
       rangePresentation="field"
       label={translate(`gallery.videoReview.carousel_${key}`)}
@@ -98,9 +100,11 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
   );
   return (
     <fieldset disabled={disabled} className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0">
-      <SelectField
-        className={reviewSelectFieldClassName}
+      <SegmentedRow
+        ariaLabel={translate('gallery.videoReview.carouselMode')}
         label={translate('gallery.videoReview.carouselMode')}
+        columns={3}
+        showOptionLabels
         value={value.mode}
         options={(['strip', 'fan', 'orbit'] as const).map((mode) => ({
           value: mode,
@@ -173,9 +177,11 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
       {value.ids.length > 1 && (
         <>
           {value.ids.length > 4 && (
-            <SelectField
-              className={reviewSelectFieldClassName}
+            <SegmentedRow
+              ariaLabel={translate('gallery.videoReview.carouselVisible')}
               label={translate('gallery.videoReview.carouselVisible')}
+              columns={value.ids.length >= 7 ? 3 : 2}
+              showOptionLabels
               options={[3, 5, 7]
                 .filter((n) => n <= value.ids.length)
                 .map((n) => ({ label: String(n), value: String(n) }))}
@@ -217,7 +223,7 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
         </>
       )}
       {options.length > 1 && (
-        <SchemeGroup panels={panels} id="order" label={extra} summary={String(value.ids.length)}>
+        <SchemeGroup id="order" label={extra} summary={String(value.ids.length)}>
           <SelectField
             className={reviewSelectFieldClassName}
             label={translate('gallery.videoReview.sequenceElement')}
@@ -231,6 +237,7 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
           {value.ids.length > 1 && (
             <>
               <NumberRow
+                disabled={disabled}
                 enterBehavior="blur"
                 stepperPlacement="sides"
                 label={translate('gallery.videoReview.carouselPlace')}
@@ -246,15 +253,14 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
                 }}
               />
               <ReviewButton
+                leadingIcon={Trash2}
                 className={removeButton}
                 label={translate('gallery.videoReview.carouselRemove')}
                 onClick={() => {
                   const ids = value.ids.filter((id) => id !== ordered);
                   patch({ ids, centerId: ordered === value.centerId ? ids[0]! : value.centerId });
                 }}
-              >
-                {translate('gallery.videoReview.carouselRemove')}
-              </ReviewButton>
+              />
             </>
           )}
           {value.ids.length < options.length && (
@@ -272,11 +278,7 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
         </SchemeGroup>
       )}
       {spatial && value.ids.length > 1 && (
-        <SchemeGroup
-          panels={panels}
-          id="appearance"
-          label={translate('gallery.videoReview.sequenceVideoStyle')}
-        >
+        <SchemeGroup id="appearance" label={translate('gallery.videoReview.sequenceVideoStyle')}>
           {field('angle', 0, 70, 'deg')}
           {field('scale', 30)}
           {field('dim')}
@@ -290,7 +292,6 @@ export function CarouselFields({ controls, value, change, disabled, panels }: Pr
 
 export function CarouselGenerator({
   composition,
-  panels,
   index,
   controls,
   disabled,
@@ -301,6 +302,7 @@ export function CarouselGenerator({
   index: number;
   save(value: SequenceComposition): void;
 }) {
+  const [open, setOpen] = useInspectorDisclosure('gallery.videoReview.carouselSequence', false);
   const [interval, setIntervalSeconds] = useState(3);
   const [cycles, setCycles] = useState(1);
   const [transition, setTransition] = useState<number>(defaultCompositionDuration.carousel);
@@ -319,8 +321,19 @@ export function CarouselGenerator({
   const header = translate('gallery.videoReview.carouselSequence');
   return (
     <fieldset disabled={disabled} className="sniptale-parameter-stack m-0 min-w-0 border-0 p-0">
-      <SchemeGroup panels={panels} id="generation" label={header}>
+      <InspectorDisclosureView
+        dataUi="gallery.videoReview.disclosure"
+        variant="structural"
+        label={header}
+        summary={String(keys.length)}
+        summaryLayout="inline"
+        atomicToggle
+        open={open}
+        onOpenChange={setOpen}
+        bodyClassName="review-inspector-section-body sniptale-parameter-stack"
+      >
         <NumberRow
+          disabled={disabled}
           enterBehavior="blur"
           stepperPlacement="sides"
           label={translate('gallery.videoReview.carouselInterval')}
@@ -333,6 +346,7 @@ export function CarouselGenerator({
           onChange={setIntervalSeconds}
         />
         <NumberRow
+          disabled={disabled}
           enterBehavior="blur"
           stepperPlacement="sides"
           label={translate('gallery.videoReview.webcamTransitionDuration')}
@@ -346,6 +360,7 @@ export function CarouselGenerator({
         />
         {value.loop && (
           <NumberRow
+            disabled={disabled}
             enterBehavior="blur"
             stepperPlacement="sides"
             label={translate('gallery.videoReview.carouselCycles')}
@@ -378,15 +393,15 @@ export function CarouselGenerator({
             save({ ...composition, points });
           }}
         >
-          <DiamondPlus size={14} aria-hidden="true" />
+          <InspectorAddIcon keyframe />
           {label} ({keys.length})
         </ReviewButton>
-        <p className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
+        <p role="status" className="review-inspector-notice">
           {translate(
             keys.length ? 'gallery.videoReview.carouselLimit' : 'gallery.videoReview.carouselEmpty'
           )}
         </p>
-      </SchemeGroup>
+      </InspectorDisclosureView>
     </fieldset>
   );
 }

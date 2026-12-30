@@ -3,11 +3,13 @@ import type { VideoProjectExportSettings } from '../../../../features/video/proj
 export function createProjectExportSettingsFingerprint(
   settings: VideoProjectExportSettings
 ): string {
+  if (settings.frameRateMode !== undefined && settings.frameRateMode !== 'constant')
+    throw new Error('Unsupported frame rate mode');
   return JSON.stringify([
     ['width', settings.width],
     ['height', settings.height],
     ['fps', settings.fps],
-    ['frameRateMode', settings.frameRateMode ?? 'constant'],
+    ['frameRateMode', 'constant'],
     ['quality', settings.quality],
     ['format', settings.format],
     ['mp4VideoCodec', settings.mp4VideoCodec ?? null],

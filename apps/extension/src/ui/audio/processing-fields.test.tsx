@@ -3,7 +3,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
-import { createAudioEffectInstance } from '../../features/video/audio/effects/catalog';
+import {
+  createAudioEffectInstance,
+  expandAudioProcessing,
+} from '../../features/video/audio/effects/catalog';
+import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
+import { createInspectorDisclosureStore } from '../../composition/persistence/inspector-disclosures/store';
 import { AudioProcessingFields } from './processing-fields';
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -98,9 +103,24 @@ it('does not mutate a disabled target', () => {
 });
 
 it('clears processing through one explicit controlled command', () => {
-  const { click, onChange } = render({ version: 1, bypassed: false, effects: [first] });
+  const { host, click, onChange } = render({ version: 1, bypassed: false, effects: [first] });
+  const row = host
+    .querySelector('[role="switch"][aria-label="audioProcessing.title"]')!
+    .closest('.sniptale-parameter-row')!;
+  expect(
+    row.querySelector('[aria-label="audioProcessing.resetAll"] .lucide-eraser')
+  ).not.toBeNull();
+  expect(
+    host.querySelector('[aria-label="audioProcessing.reset"] .lucide-rotate-ccw')
+  ).not.toBeNull();
   click('audioProcessing.resetAll');
   expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
+});
+it('reports an unavailable default without replacing the current processing', () => {
+  const { host, click, onChange } = render(undefined, false, () => null);
+  click('audioProcessing.title');
+  expect(onChange).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('audioProcessing.invalid');
 });
 it.each(['pointerup', 'pointercancel'] as const)(
   'keeps repeated numeric drafts local until %s',
@@ -194,6 +214,53 @@ it('keeps deliberate master bypass when disabling a retained local effect', () =
   click('audioProcessing.effects.eq');
   expect(onChange.mock.calls[0]![0].bypassed).toBe(true);
   expect(onChange.mock.calls[0]![0].effects[0].enabled).toBe(false);
+});
+
+it('keeps exact pitch entry beside the slider and commits one keyboard step on release', () => {
+  const { host, onChange } = render(expandAudioProcessing({ pitch: 0 }));
+  const slider = host.querySelector('[aria-label="audioProcessing.pitch range"]')!;
+  expect(host.querySelector('input[aria-label="audioProcessing.pitch"]')).not.toBeNull();
+  const step = (type: string) => {
+    slider.dispatchEvent(new KeyboardEvent(type, { key: 'ArrowUp', bubbles: true }));
+  };
+  act(() => step('keydown'));
+  expect(onChange).not.toHaveBeenCalled();
+  act(() => step('keyup'));
+  expect(onChange).toHaveBeenCalledOnce();
+  expect(onChange.mock.calls[0]![0].pitch.semitones).toBeCloseTo(0.1);
+});
+
+it('restores separate disclosure choices for repeated effects without changing the mix', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  cleanup = () => act(() => root.unmount());
+  const onChange = vi.fn();
+  const store = createInspectorDisclosureStore({
+    get: async () => ({}),
+    set: async () => undefined,
+  });
+  const show = (effects: AudioProcessing['effects']) =>
+    root.render(
+      <InspectorDisclosurePreferences scope="gallery:originalAudio" store={store}>
+        <AudioProcessingFields
+          value={{ version: 1, bypassed: false, effects }}
+          onChange={onChange}
+        />
+      </InspectorDisclosurePreferences>
+    );
+  const disclosures = () => [
+    ...host.querySelectorAll<HTMLButtonElement>('[data-audio-effect] button[aria-expanded]'),
+  ];
+  const repeat = { ...first, id: '42c25d23-f49a-42b8-8cd2-ad1a81ff3f35' };
+  await act(async () => show([first, second, repeat]));
+  await act(async () => disclosures()[2]!.click());
+  const expanded = () => disclosures().map((button) => button.getAttribute('aria-expanded'));
+  expect(expanded()).toEqual(['false', 'false', 'true']);
+  await act(async () => root.render(null));
+  await act(async () => show([repeat, first, second]));
+  expect(expanded()).toEqual(['false', 'true', 'false']);
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 it('keeps Add above effect disclosures and exposes commands while their parameters are collapsed', () => {

@@ -62,6 +62,7 @@ export function useReviewVoiceoverRecording(args: {
   const opener = useRef<HTMLElement | null>(null);
   const take = useRef<{
     insertion: ReviewAudioInsertion;
+    direct?: { at: number; end: number; duration: number };
     playbackStart: number;
     session: typeof args.session;
     audio: typeof args.audio;
@@ -84,6 +85,7 @@ export function useReviewVoiceoverRecording(args: {
     opener,
     recording,
     requestClose,
+    direct: take.current?.direct,
     takeStart: insertion?.sourceStart ?? null,
     takeEnd: insertion?.sourceEnd,
     takeDuration:
@@ -97,12 +99,13 @@ export function useReviewVoiceoverRecording(args: {
               1,
               insertion.segments
             ),
-    open: () => {
+    open: (mode?: 'ai') => {
       const active = current.current;
       if (!active.guard()) return;
       const captured = active.captureInsertion();
       if (
         !captured ||
+        (mode === 'ai' && captured.resultStart === undefined) ||
         (captured.resultStart !== undefined
           ? captured.resultStart >= (captured.resultEnd ?? captured.resultDuration)
           : captured.sourceEnd !== undefined && captured.sourceStart >= captured.sourceEnd)
@@ -114,6 +117,15 @@ export function useReviewVoiceoverRecording(args: {
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
         take.current = {
           insertion: voiceoverInsertion(captured),
+          ...(mode === 'ai' && captured.resultStart !== undefined
+            ? {
+                direct: {
+                  at: captured.resultStart,
+                  end: captured.resultEnd ?? captured.resultDuration,
+                  duration: captured.resultDuration,
+                },
+              }
+            : {}),
           playbackStart: captured.resultStart ?? captured.sourceStart,
           session: active.session,
           audio: active.audio,

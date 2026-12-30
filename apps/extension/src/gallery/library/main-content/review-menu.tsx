@@ -13,7 +13,8 @@ import {
   ProductDropdownMenu,
   ProductDropdownSectionLabel,
 } from '@sniptale/ui/product-menus/dropdown';
-import { ArrowUpRight, ChevronLeft, Clapperboard, Ellipsis, Plus, RotateCw } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, Ellipsis, Plus, RotateCw } from 'lucide-react';
+import { IrisVideoEditor } from '../../../ui/application-icons';
 import {
   createContext,
   useContext,
@@ -284,7 +285,7 @@ function ReviewMenu({
       return (
         <>
           <MenuItem emphasized onClick={() => choose(false)}>
-            <Clapperboard size={16} className="shrink-0" aria-hidden="true" />
+            <IrisVideoEditor size={16} className="shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1">
               {translate(
                 canOpenReview(item) ? 'gallery.preview.openReview' : 'gallery.videoReview.enter'
@@ -377,7 +378,7 @@ function ReviewMenu({
           {step.tab ? (
             <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
           ) : (
-            <Clapperboard size={12} className="shrink-0" aria-hidden="true" />
+            <IrisVideoEditor size={12} className="shrink-0" aria-hidden="true" />
           )}
           <span>
             {translate(step.tab ? 'gallery.preview.reviewNewTab' : 'gallery.videoReview.enter')}
@@ -390,7 +391,7 @@ function ReviewMenu({
               {step.tab ? (
                 <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
               ) : (
-                <Clapperboard size={16} className="shrink-0" aria-hidden="true" />
+                <IrisVideoEditor size={16} className="shrink-0" aria-hidden="true" />
               )}
               <span className="min-w-0 flex-1" title={project.name}>
                 <span className="block truncate">{project.name}</span>

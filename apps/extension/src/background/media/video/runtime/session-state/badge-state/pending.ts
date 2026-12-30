@@ -1,8 +1,11 @@
-import { browserAction } from '@sniptale/platform/browser/action';
 import { DEFAULT_COLOR_PENDING } from '@sniptale/ui/default-colors/constants';
+import { badgePalette } from './colors';
 
-export function applyPendingBadgeState(title: string) {
-  void browserAction.setBadgeBackgroundColor({ color: DEFAULT_COLOR_PENDING });
-  void browserAction.setBadgeText({ text: '...' });
-  void browserAction.setTitle({ title });
+export function pendingCaption(title: string) {
+  return {
+    text: '...',
+    title,
+    background: DEFAULT_COLOR_PENDING,
+    foreground: badgePalette.onAccent,
+  };
 }

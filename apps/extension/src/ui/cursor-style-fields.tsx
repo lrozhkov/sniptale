@@ -45,11 +45,13 @@ export function CursorStyleFields({
   onChange(patch: CursorStylePatch): void;
 }) {
   return (
-    <div data-ui="gallery.videoReview.cursorStyleFields" className="sniptale-parameter-stack">
+    <div
+      data-ui="gallery.videoReview.cursorStyleFields"
+      className="sniptale-parameter-stack sniptale-icon-palette"
+    >
       {showShape ? (
         <SegmentedRow
           columns={5}
-          layout="stacked"
           ariaLabel={translate('gallery.videoReview.cursorMotionShape')}
           label={translate('gallery.videoReview.cursorMotionShape')}
           value={value.shape}
@@ -63,7 +65,7 @@ export function CursorStyleFields({
                 className="size-6 shrink-0 object-contain"
                 width={24}
                 height={24}
-                src={appleCursorDataUrl(shape, value.color, value.outline, false)}
+                src={appleCursorDataUrl(shape, '#111111', '#ffffff', false)}
               />
             ),
           }))}
@@ -89,6 +91,8 @@ export function CursorStyleFields({
         title={translate('gallery.videoReview.cursorMotionColor')}
         label={translate('gallery.videoReview.cursorMotionColor')}
         value={value.color}
+        allowAlpha={false}
+        allowTransparent={false}
         onChange={(color) => {
           if (!disabled) onChange({ color });
         }}
@@ -97,6 +101,8 @@ export function CursorStyleFields({
         title={translate('gallery.videoReview.cursorMotionOutline')}
         label={translate('gallery.videoReview.cursorMotionOutline')}
         value={value.outline}
+        allowAlpha={false}
+        allowTransparent={false}
         onChange={(outline) => {
           if (!disabled) onChange({ outline });
         }}
@@ -157,7 +163,6 @@ export function CursorAppearanceFields({
         >
           <SegmentedRow<QuickEditCursorAppearanceMode>
             columns={3}
-            layout="stacked"
             ariaLabel={translate('gallery.videoReview.cursorAppearanceMode')}
             label={translate('gallery.videoReview.cursorAppearanceMode')}
             value={activeMode}

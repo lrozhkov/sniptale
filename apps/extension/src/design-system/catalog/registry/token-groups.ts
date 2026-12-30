@@ -39,6 +39,9 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
       '--sniptale-color-text-muted',
       '--sniptale-color-text-muted-strong',
       '--sniptale-color-text-dim',
+      '--sniptale-color-text-danger',
+      '--sniptale-color-text-warning',
+      '--sniptale-color-text-on-accent',
     ],
   },
   {
@@ -48,6 +51,7 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
     source: '@sniptale/ui/styles/design-tokens',
     items: [
       '--sniptale-color-accent',
+      '--sniptale-color-accent-fill',
       '--sniptale-color-accent-emphasis',
       '--sniptale-color-accent-glow',
       '--sniptale-color-accent-soft',
@@ -118,6 +122,9 @@ export const DESIGN_TOKEN_GROUPS: DesignTokenGroup[] = [
       '--sniptale-control-focus-edge',
       '--sniptale-control-value-font',
       '--sniptale-color-field',
+      '--sniptale-color-field-hover',
+      '--sniptale-color-field-selected',
+      '--sniptale-color-field-focus',
       '--sniptale-color-toggle-thumb',
     ],
   },

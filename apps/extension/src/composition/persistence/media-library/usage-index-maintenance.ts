@@ -1,4 +1,7 @@
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { readWorkspaceStorage } from '../review-workspaces/storage';
+import { materializeAndInspectWorkspaceStorage } from '../review-workspaces/storage-format';
+import { isRampStorageVersion } from '../review-workspaces/contracts';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
@@ -12,12 +15,15 @@ import { isProjectUsageIndexReady } from './usage-index';
 import {
   USAGE_INDEX_MARKER,
   USAGE_REFERENCE_INDEX,
-  withReviewWorkspaceUsage,
+  reviewWorkspaceUsageKeys,
   withVideoProjectUsage,
 } from './usage-index-keys';
 
 /** Rebuild only absent derived keys; current-row reads protect edits and deletes during a yield. */
-export async function maintainProjectUsageIndex(signal: AbortSignal): Promise<boolean> {
+export async function maintainProjectUsageIndex(
+  signal: AbortSignal,
+  reader: RampFormat = readSpeedRamps
+): Promise<boolean> {
   if (signal.aborted) return false;
   const db = await initDB();
   if (await isProjectUsageIndexReady(db)) return false;
@@ -48,16 +54,14 @@ export async function maintainProjectUsageIndex(signal: AbortSignal): Promise<bo
               isRecord(raw) &&
               !(Array.isArray(existingKeys) && existingKeys.includes(USAGE_INDEX_MARKER))
             ) {
-              const workspace =
-                name === VIDEO_WORKSPACES_STORE && typeof key === 'string'
-                  ? parseVideoWorkspace((await readWorkspaceStorage(tx, key)).logical)
-                  : null;
-              if (name === VIDEO_PROJECTS_STORE || workspace) {
-                const indexed =
-                  name === VIDEO_PROJECTS_STORE
-                    ? withVideoProjectUsage(raw)
-                    : withReviewWorkspaceUsage(workspace!);
-                await store.put({ ...raw, usageReferenceKeys: indexed.usageReferenceKeys });
+              const usageReferenceKeys =
+                name === VIDEO_PROJECTS_STORE
+                  ? withVideoProjectUsage(raw).usageReferenceKeys
+                  : typeof key === 'string'
+                    ? recoveredReviewKeys(await readWorkspaceStorage(tx, key), reader)
+                    : null;
+              if (usageReferenceKeys) {
+                await store.put({ ...raw, usageReferenceKeys });
                 changed = true;
               }
             }
@@ -77,4 +81,19 @@ export async function maintainProjectUsageIndex(signal: AbortSignal): Promise<bo
     }
   }
   return !signal.aborted && changed;
+}
+
+function recoveredReviewKeys(
+  storage: Awaited<ReturnType<typeof readWorkspaceStorage>>,
+  reader?: RampFormat
+) {
+  const { head, rows, logical } = storage;
+  if (reader === readSpeedRamps && isRecord(head) && isRampStorageVersion(head['formatVersion'])) {
+    const { inspected } = materializeAndInspectWorkspaceStorage(head, rows, reader);
+    return inspected?.workspace
+      ? reviewWorkspaceUsageKeys(inspected.workspace, inspected.document)
+      : null;
+  }
+  const workspace = parseVideoWorkspace(logical);
+  return workspace ? reviewWorkspaceUsageKeys(workspace) : null;
 }

@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../../features/video/review/speed-ramp-storage';
 import {
   readAssetFile,
   writeBlobToAsset,
@@ -11,11 +12,11 @@ import { isWebSnapshotManifest } from '../../../../features/web-snapshot/manifes
 import { validateRetainedWebSnapshotScreenshot } from '../../../../features/web-snapshot/screenshot-validation';
 import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
 import type { WebSnapshotManifest } from '@sniptale/runtime-contracts/web-snapshot';
-import { parsePortableMediaMetadata } from '../root-codecs/media';
+import { parsePortableMediaMetadata, type ArchiveMediaMetadata } from '../root-codecs/media';
 import { assertPortableJson } from '../codec';
 import type { StagedArchiveObject } from '../staging';
 import type { MediaHubBackupRootEnvelope } from '../contracts';
-type PortableMedia = ReturnType<typeof parsePortableMediaMetadata>;
+type PortableMedia = ArchiveMediaMetadata;
 
 function requireObject(
   objects: ReadonlyMap<string, StagedArchiveObject>,
@@ -73,11 +74,13 @@ async function validateRestoredWebSnapshotScreenshot(args: {
 }
 
 export async function replaceSanitizedSnapshotPackage(args: {
+  reviewReader?: RampFormat;
   envelope: MediaHubBackupRootEnvelope;
   staged: StagedArchiveObject[];
 }): Promise<{ envelope: MediaHubBackupRootEnvelope; staged: StagedArchiveObject[] }> {
   const metadata = parsePortableMediaMetadata(args.envelope.metadata, {
     allowLibraryRelationships: true,
+    reader: args.reviewReader,
   });
   if (!metadata.webSnapshot) return args;
   if (!isWebSnapshotManifest(metadata.webSnapshot.entry.manifest)) {

@@ -42,7 +42,7 @@ export function SpeechSynthesisProfileFields(props: {
   };
   return (
     <div className="sniptale-parameter-stack" data-ui="video.speech.profile">
-      <InspectorParameterRow stacked label={translate('gallery.videoReview.speechSynthesisModel')}>
+      <InspectorParameterRow label={translate('gallery.videoReview.speechSynthesisModel')}>
         <AIModelSelector
           loading={props.loading ?? false}
           models={catalog?.models ?? []}

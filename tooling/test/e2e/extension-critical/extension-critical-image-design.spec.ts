@@ -214,36 +214,37 @@ async function chooseMode(page: Page, mode: string) {
 }
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  test(`image raster filter catalog stays visible ${viewport.name}`, async ({
-    page,
-    extensionId,
-  }, info) => {
-    await page.setViewportSize(viewport.size);
-    await openImage(page, extensionId, 'en', 'light');
-    await chooseMode(page, 'layers');
-    const layers = ui(page, 'editor.layers.panel-frame');
-    await layers.getByRole('button', { name: 'Unlock layer', exact: true }).click();
-    await layers.getByRole('button', { name: 'Image design proof.png', exact: true }).hover();
-    await ui(page, 'editor.layers.image-settings').click();
+  test(
+    `image raster filter catalog stays visible ${viewport.name}`,
+    { tag: `@release-filter-${viewport.name}` },
+    async ({ page, extensionId }, info) => {
+      await page.setViewportSize(viewport.size);
+      await openImage(page, extensionId, 'en', 'light');
+      await chooseMode(page, 'layers');
+      const layers = ui(page, 'editor.layers.panel-frame');
+      await layers.getByRole('button', { name: 'Unlock layer', exact: true }).click();
+      await layers.getByRole('button', { name: 'Image design proof.png', exact: true }).hover();
+      await ui(page, 'editor.layers.image-settings').click();
 
-    const effects = ui(page, 'editor.floating.layer-effects-panel');
-    await effects.getByRole('button', { name: 'Filters', exact: true }).click();
-    const addFilter = effects.getByRole('button', { name: 'Add filter', exact: true });
-    await addFilter.click();
-    const catalog = ui(page, 'gallery.videoReview.presetDrawer');
-    const search = catalog.getByRole('searchbox');
-    await inViewport(search);
-    await search.fill('Sepia');
-    const option = catalog.getByRole('button', { name: 'Sepia', exact: true });
-    await inViewport(option);
-    await option.click();
-    const apply = catalog.locator('footer').getByRole('button', { name: 'Add', exact: true });
-    await inViewport(apply);
-    await screenshot(page, info, 'raster-filter-catalog');
-    await apply.click();
-    await expect(effects.locator('[data-layer-filter="sepia"]')).toBeVisible();
-    await expect(catalog).toHaveCount(0);
-  });
+      const effects = ui(page, 'editor.floating.layer-effects-panel');
+      await effects.getByRole('button', { name: 'Filters', exact: true }).click();
+      const addFilter = effects.getByRole('button', { name: 'Add filter', exact: true });
+      await addFilter.click();
+      const catalog = ui(page, 'gallery.videoReview.presetDrawer');
+      const search = catalog.getByRole('searchbox');
+      await inViewport(search);
+      await search.fill('Sepia');
+      const option = catalog.getByRole('button', { name: 'Sepia', exact: true });
+      await inViewport(option);
+      await option.click();
+      const apply = catalog.locator('footer').getByRole('button', { name: 'Add', exact: true });
+      await inViewport(apply);
+      await screenshot(page, info, 'raster-filter-catalog');
+      await apply.click();
+      await expect(effects.locator('[data-layer-filter="sepia"]')).toBeVisible();
+      await expect(catalog).toHaveCount(0);
+    }
+  );
 }
 
 async function chooseProperty(page: Page, scope: Locator, name: string) {
@@ -730,7 +731,9 @@ for (const theme of ['light', 'dark'] as const) {
       const center = (box: NonNullable<(typeof boxes)[number]>) => box.y + box.height / 2;
       for (const box of boxes)
         expect(Math.abs(center(box!) - center(boxes[0]!))).toBeLessThanOrEqual(1);
-      expect(boxes[1]!.x + boxes[1]!.width).toBeLessThanOrEqual(boxes[2]!.x + 1);
+      const [, valueBox, swatchBox] = boxes;
+      expect(swatchBox!.x + swatchBox!.width).toBeLessThanOrEqual(valueBox!.x + 1);
+      const anchor = (await row.locator('[data-ui="shared.ui.color-selector"]').boundingBox())!;
       const truncatedLabels = await popover.evaluate((panel) =>
         [...panel.querySelectorAll<HTMLElement>('.sniptale-parameter-name > span:first-child')]
           .filter((node) => node.scrollWidth > node.clientWidth + 1)
@@ -742,9 +745,8 @@ for (const theme of ['light', 'dark'] as const) {
       await inViewport(pickerLayer);
       await expect(pickerLayer.locator('[data-ui="shared.ui.color-selector.reset"]')).toBeVisible();
       const pickerBox = (await pickerLayer.boundingBox())!;
-      const swatchBox = boxes[2]!;
       expect(
-        Math.abs(pickerBox.x + pickerBox.width - (swatchBox.x + swatchBox.width))
+        Math.abs(pickerBox.x + pickerBox.width - (anchor.x + anchor.width))
       ).toBeLessThanOrEqual(24);
       await page.keyboard.press('Escape');
       await screenshot(page, info, 'workspace-background-row');
@@ -841,10 +843,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.soft(navigate).toHaveCSS('border-color', 'rgba(0, 0, 0, 0)');
       await layer.hover();
       await screenshot(page, info, 'layer-miniature-commands');
-      const rowWidth = await list
-        .locator(':scope > div')
-        .first()
-        .evaluate((node) => node.clientWidth);
+      const measureRow = () =>
+        list.evaluate((node) => ({
+          listWidth: node.offsetWidth,
+          rowWidth: node.querySelector<HTMLElement>(':scope > div')!.clientWidth,
+          gutter: node.offsetWidth - node.clientWidth,
+        }));
+      await expect(list).toHaveCSS('scrollbar-gutter', 'auto');
+      const initial = await measureRow();
+      expect(initial.gutter).toBe(0);
       await inspectLayers(page, 'ru', info);
       const panel = ui(page, 'editor.floating.layers-panel');
       const panelBox = (await panel.boundingBox())!;
@@ -874,14 +881,12 @@ for (const theme of ['light', 'dark'] as const) {
       });
       expect(scrolling.total).toBeGreaterThan(scrolling.height);
       expect(scrolling.top).toBeGreaterThan(0);
-      expect(
-        Math.abs(
-          (await list
-            .locator(':scope > div')
-            .first()
-            .evaluate((node) => node.clientWidth)) - rowWidth
-        )
-      ).toBeLessThanOrEqual(1);
+      await expect(list).toHaveCSS('scrollbar-gutter', 'stable');
+      const scrolled = await measureRow();
+      expect(scrolled.listWidth).toBe(initial.listWidth);
+      expect(Math.abs(scrolled.rowWidth + scrolled.gutter - initial.rowWidth)).toBeLessThanOrEqual(
+        1
+      );
       await expect(list.locator(':scope > div').last()).toBeInViewport();
       await screenshot(page, info, 'layer-list-scrolled');
     });

@@ -404,7 +404,7 @@
   min-height: 40px;
   padding: 4px 6px;
   border-radius: var(--sniptale-radius-sm);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .guide-ai-selection-row:is(:hover, [data-selected='true']) {
   background: var(--sniptale-color-surface-hover);

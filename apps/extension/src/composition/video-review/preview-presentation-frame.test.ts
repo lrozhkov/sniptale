@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as captures from './preview-presentation-frame';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { captureReviewPreviewFrame } from './preview-presentation-frame';
 import { VideoSample } from 'mediabunny';
 import type { Description } from './preview-presentation-state';
@@ -543,8 +544,13 @@ it.each([true, false])(
     const base = vi.fn(() => new VideoFrame(f.raw));
     const top = vi.fn(() => new VideoFrame(f.raw));
     const inverse = [1, 0, 3, 0, 1, 7, 0, 0, 1] as const;
+    const imageFilters = {
+      logical: size,
+      projectTime: 2,
+      stack: { version: 1 as const, filters: [createSourceImageFilter('vignette', 'edge')] },
+    };
     const planes = [base, top].map((toVideoFrame, i) => ({
-      ...(i ? { inverse, clip: { rect: { x: 0, y: 0, ...size }, radius: 0 } } : {}),
+      ...(i ? { inverse, clip: { rect: { x: 0, y: 0, ...size }, radius: 0 } } : { imageFilters }),
       source: { ...f.source, toVideoFrame },
       rect: { x: 0, y: 0, ...size },
       opacity: 1,
@@ -566,6 +572,8 @@ it.each([true, false])(
         top.mock.results[0]!.value,
       ]);
       expect(group?.group.layers[1]).toMatchObject({ inverse, clip: { radius: 0 } });
+      expect(group?.group.layers[0]?.imageFilters).toBe(imageFilters);
+      expect(group?.group.layers[1]?.imageFilters).toBeUndefined();
       expect(group?.primary).toBe(base.mock.results[0]!.value);
       expect(f.source.toVideoFrame).not.toHaveBeenCalled();
       expect(f.releaseSource).not.toHaveBeenCalled();

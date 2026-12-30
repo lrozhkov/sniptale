@@ -9,13 +9,21 @@ import {
 import type { NativeAppRuntimeStatus } from '../../../../contracts/native-app/runtime';
 import { NativeAppSection } from '.';
 
-const mocks = vi.hoisted(() => ({ contains: vi.fn(), request: vi.fn(), send: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  contains: vi.fn(),
+  request: vi.fn(),
+  send: vi.fn(),
+  removed: vi.fn(),
+}));
 vi.mock('@sniptale/platform/browser/permissions', () => ({
   browserPermissions: {
     contains: mocks.contains,
     request: mocks.request,
     subscribeToAdded: () => vi.fn(),
-    subscribeToRemoved: () => vi.fn(),
+    subscribeToRemoved: (onRemoved: () => void) => {
+      mocks.removed(onRemoved);
+      return vi.fn();
+    },
   },
 }));
 vi.mock('../../../runtime/messaging', () => ({
@@ -31,7 +39,23 @@ function status(
     appStatus: null,
     capabilities: null,
     connectionState,
-    controllerLease: null,
+    controllerLease:
+      connectionState === 'connected'
+        ? {
+            type: 'app.controller.lease',
+            protocolVersion: 2,
+            controllerLeaseId: 'test-lease',
+            controller: {
+              extensionId: 'ext',
+              browserFamily: 'chrome',
+              connectionId: 'connection',
+              profileKey: 'profile',
+            },
+            status: 'granted',
+            selectionStatus: 'selected',
+            expiresAtEpochMs: Date.now() + 60_000,
+          }
+        : null,
     effectiveSettings: null,
     error: null,
     hostName: 'com.sniptale.native_host',
@@ -98,7 +122,8 @@ it('exposes connection only and explains Desktop ownership for retired deep link
   expect(button('Применить настройки')).toBeUndefined();
   expect(button('Сделать этот браузер активным')).toBeUndefined();
   expect(container.textContent).toContain('настраиваются в Desktop');
-  expect(button('Проверить подключение')).toBeDefined();
+  expect(container.textContent).toContain('Подключено');
+  expect(button('Проверить подключение')).toBeUndefined();
 });
 
 it('binds explicit consent to the displayed Desktop installation identity', async () => {
@@ -134,7 +159,7 @@ it('keeps connection actions hidden until the initial permission query settles',
   await act(async () => {
     permission.resolve(true);
   });
-  expect(button('Проверить подключение')).toBeDefined();
+  expect(button('Отозвать доверие')).toBeDefined();
 });
 
 it('shows connection deadline feedback and the recovery action', async () => {
@@ -162,6 +187,7 @@ it('observes connection changes while Settings stays open', async () => {
 
 it('does not apply an older status observation after a newer action', async () => {
   vi.useFakeTimers();
+  mocks.send.mockResolvedValueOnce(response('not-connected'));
   await render();
   const pending = deferred<ReturnType<typeof response>>();
   mocks.send.mockReturnValueOnce(pending.promise);
@@ -176,21 +202,65 @@ it('does not apply an older status observation after a newer action', async () =
   expect(container.textContent).toContain('Нет подключения');
 });
 
-it('does not apply an older action failure after a newer action', async () => {
+it('blocks duplicate attempts and ignores a late failure after permission removal', async () => {
+  mocks.send.mockResolvedValueOnce(response('not-connected'));
   await render();
   const pending = deferred<ReturnType<typeof response>>();
-  mocks.send.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(response('missing-host'));
+  mocks.send.mockReturnValueOnce(pending.promise);
   await click('Проверить подключение');
+  expect(button('Проверить подключение')?.disabled).toBe(true);
   await click('Проверить подключение');
-  await act(async () => {
-    pending.reject(new Error('stale failure'));
-  });
-  expect(container.textContent).toContain('Нет подключения');
+  expect(mocks.send).toHaveBeenCalledTimes(2);
+  mocks.contains.mockResolvedValue(false);
+  await act(async () => mocks.removed.mock.calls[0]?.[0]({ permissions: ['nativeMessaging'] }));
+  await act(async () => pending.reject(new Error('stale failure')));
+  expect(button('Разрешить доступ')).toBeDefined();
   expect(container.textContent).not.toContain('Не удалось выполнить действие');
+});
+
+it('stops showing a live profile at expiry even during a slow observation', async () => {
+  vi.useFakeTimers();
+  const current = status();
+  if (!current.controllerLease) throw new Error('Missing fixture');
+  current.controllerLease.expiresAtEpochMs = Date.now() + 1500;
+  mocks.send.mockResolvedValueOnce({ success: true, status: current });
+  await render();
+  expect(container.textContent).toContain('Подключено');
+  const pending = deferred<ReturnType<typeof response>>();
+  mocks.send.mockReturnValueOnce(pending.promise);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500);
+  });
+  expect(container.textContent).toContain('Подключение прервано');
+  expect(button('Проверить подключение')).toBeDefined();
+  await act(async () => pending.resolve(response('connected')));
+  expect(container.textContent).toContain('Подключено');
+});
+
+it('allows a new permission check without initiating a connection after a read failure', async () => {
+  mocks.contains.mockRejectedValueOnce(new Error('access check unavailable'));
+  await render();
+  expect(container.textContent).toContain('Не удалось загрузить состояние');
+  expect(mocks.send).not.toHaveBeenCalled();
+  await click('Проверить подключение');
+  expect(mocks.contains).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain('Подключено');
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps access when connecting after the permission grant fails', async () => {
+  mocks.contains.mockResolvedValueOnce(false);
+  mocks.send.mockRejectedValueOnce(new Error('offline'));
+  await render();
+  await click('Разрешить доступ');
+  expect(button('Разрешить доступ')).toBeUndefined();
+  expect(button('Проверить подключение')).toBeDefined();
+  expect(container.textContent).toContain('Не удалось выполнить действие');
 });
 
 it('shows a translated error after a current action failure', async () => {
   vi.useFakeTimers();
+  mocks.send.mockResolvedValueOnce(response('not-connected'));
   await render();
   mocks.send.mockRejectedValueOnce(new Error('failed'));
   await click('Проверить подключение');
@@ -259,12 +329,13 @@ it('shows status observation failures and recovers on the next observation', asy
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000);
   });
-  expect(container.textContent).toContain('Не удалось выполнить действие приложения Sniptale.');
+  expect(container.textContent).toContain('Не удалось загрузить состояние приложения Sniptale.');
   mocks.send.mockRejectedValueOnce(new Error('port unavailable'));
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
   });
-  expect(button('Проверить подключение')).toBeDefined();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.textContent).toContain('Подключено');
 });
 
 it('checks a disconnected host without a previously observed installation identity', async () => {
@@ -283,3 +354,28 @@ vi.mock('../../../../platform/i18n/catalog-transport', () => ({
 }));
 
 beforeAll(() => prepareSettingsTranslations('ru'));
+
+it.each([
+  ['connected', 'selected', true, true],
+  ['connected', 'selected', false, false],
+  ['connected', 'unselected', true, false],
+  ['not-connected', 'selected', true, false],
+] as const)(
+  'reports background export for %s / %s / profile=%s',
+  async (state, selectionStatus, offered, visible) => {
+    mocks.send.mockResolvedValue({
+      success: true,
+      status: {
+        ...status(state),
+        controllerLease: {
+          status: 'granted',
+          selectionStatus,
+          expiresAtEpochMs: Date.now() + 60_000,
+        },
+        capabilities: offered ? { renderJobs: { protocol: 'render-jobs-v1' } } : {},
+      },
+    });
+    await render();
+    expect(container.textContent?.includes('поддерживает фоновый экспорт')).toBe(visible);
+  }
+);

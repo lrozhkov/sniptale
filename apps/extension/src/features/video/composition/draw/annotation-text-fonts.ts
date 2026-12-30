@@ -1,3 +1,8 @@
+import {
+  isLibraryFont,
+  libraryFontFamily,
+  type LibraryFont,
+} from '@sniptale/runtime-contracts/validation/text';
 import type { ReviewTextAppearance } from '../../review/annotation-effects/text-appearance';
 import type { ReviewAnnotationTextClip } from '../../review/annotation-effects/types';
 
@@ -7,8 +12,8 @@ const families = {
   literata: '"Literata Variable", Georgia, serif',
   'jetbrains-mono': '"JetBrains Mono Variable", "Courier New", monospace',
   oswald: '"Oswald Variable", Arial, sans-serif',
-} satisfies Record<ReviewTextAppearance['family'], string>;
-type Family = keyof typeof families;
+} satisfies Record<Exclude<ReviewTextAppearance['family'], LibraryFont>, string>;
+type Family = ReviewTextAppearance['family'];
 type ResolvedFont = { ready: Promise<void>; available: boolean };
 const loaded = new WeakMap<FontFaceSet, Map<string, ResolvedFont>>();
 
@@ -22,14 +27,18 @@ function fontKey(family: Family, weight: number) {
 
 /** CSS and Canvas use the same locally registered face. */
 export function reviewTextPreferredFont(family: Family) {
-  return families[family];
+  return isLibraryFont(family)
+    ? `${libraryFontFamily(family)}, ${families.golos}`
+    : families[family];
 }
 
 /** Starts any missing faces once per document and settles their fallback before painting. */
 export async function prepareReviewAnnotationTextFonts(
   clips: readonly Pick<ReviewAnnotationTextClip, 'enabled' | 'text' | 'appearance'>[] | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  registered?: (font: LibraryFont) => boolean
 ) {
+  signal.throwIfAborted();
   const fonts = fontSet();
   if (!fonts || !clips?.length) return;
   let entries = loaded.get(fonts);
@@ -44,6 +53,11 @@ export async function prepareReviewAnnotationTextFonts(
       continue;
     const { family, weight } = appearance;
     const key = fontKey(family, weight);
+    if (isLibraryFont(family)) {
+      // Registration is owned by the document workflow. Keep fallback and loaded layout keys apart.
+      if (registered?.(family)) entries.set(key, { ready: Promise.resolve(), available: true });
+      continue;
+    }
     let entry = entries.get(key);
     if (!entry) {
       entry = { ready: Promise.resolve(), available: false };
@@ -53,8 +67,7 @@ export async function prepareReviewAnnotationTextFonts(
         .then(
           (faces) => {
             resolved.available =
-              faces.length === (family === 'golos' ? 1 : 2) &&
-              faces.every((face) => face.status === 'loaded');
+              faces.length > 0 && faces.every((face) => face.status === 'loaded');
           },
           () => undefined
         );
@@ -71,5 +84,6 @@ export function reviewAnnotationTextFont(appearance: ReviewTextAppearance, size:
   const { family, weight } = appearance;
   const fonts = fontSet();
   const available = fonts && loaded.get(fonts)?.get(fontKey(family, weight))?.available;
-  return `${weight} ${size}px ${available ? families[family] : families.legacy}`;
+  const fallback = isLibraryFont(family) ? families.golos : families.legacy;
+  return `${weight} ${size}px ${available ? reviewTextPreferredFont(family) : fallback}`;
 }

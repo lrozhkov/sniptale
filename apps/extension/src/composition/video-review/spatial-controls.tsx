@@ -29,6 +29,8 @@ export const ReviewSpatialToolContext = createContext<{
   onTool(tool: SpatialTool): void;
   resetTarget: HTMLElement | null;
   contextualToolbar?: boolean | undefined;
+  focusTarget?: HTMLDivElement | null;
+  setFocusTarget?(node: HTMLDivElement | null): void;
 } | null>(null);
 
 function SpatialAxisSwitch({
@@ -65,6 +67,7 @@ export function ReviewSpatialToolbar(props: {
   axis: SpatialAxis;
   disabled: boolean;
   contextual?: boolean | undefined;
+  separateFocus?: boolean;
   onTool(tool: SpatialTool): void;
   onAxis(axis: SpatialAxis): void;
   onReset(): void;
@@ -90,6 +93,7 @@ export function ReviewSpatialToolbar(props: {
         aria-label={translate('gallery.videoReview.spatialTools')}
       >
         {(['tilt', 'rotation', 'focus'] as const).map((tool) => {
+          if (tool === 'focus' && props.separateFocus) return null;
           const Icon = toolIcons[tool];
           const active = props.tool === tool;
           const label = translate(toolLabels[tool]);
@@ -154,7 +158,8 @@ export function ReviewSpatialToolbar(props: {
     <div className="review-spatial-reset">
       <ReviewButton
         type="button"
-        className={reviewTextButtonClassName}
+        leadingIcon={RotateCcw}
+        className={reviewTextButtonClassName + ' min-w-0'}
         label={resetLabel}
         disabled={props.disabled}
         onClick={props.onReset}

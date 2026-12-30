@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { browserAction } from '@sniptale/platform/browser/action';
 
 const browserActionMocks = vi.hoisted(() => ({
+  setBadgeText: vi.fn().mockResolvedValue(undefined),
   openPopup: vi.fn().mockResolvedValue(undefined),
   setIcon: vi.fn().mockResolvedValue(undefined),
   setTitle: vi.fn().mockResolvedValue(undefined),
@@ -16,6 +18,17 @@ import {
 } from './action-indicator';
 import type { ActivePopupExportJob } from './runtime-state';
 import { translate } from '../../../../platform/i18n';
+import { createActionIndicator, idleIcon } from '../../../application/action-indicator';
+
+function withIndicator<T extends Pick<typeof browserAction, 'setIcon' | 'setTitle'>>(deps: T) {
+  const owner = createActionIndicator({
+    ...deps,
+    setBadgeBackgroundColor: vi.fn(),
+    setBadgeTextColor: vi.fn(),
+    setBadgeText: vi.fn(),
+  });
+  return { ...deps, startExport: owner.startExport };
+}
 
 function createJob(tabCount: number): ActivePopupExportJob {
   return {
@@ -45,7 +58,7 @@ it('animates the main browser action icon and restores it before reopening multi
     setIcon: vi.fn().mockResolvedValue(undefined),
     setTitle: vi.fn().mockResolvedValue(undefined),
   };
-  const finish = startPagePackageActionIndicator(job, deps);
+  const finish = startPagePackageActionIndicator(job, withIndicator(deps));
   await vi.advanceTimersByTimeAsync(840);
 
   expect(deps.renderFrame).toHaveBeenCalledTimes(6);
@@ -60,9 +73,7 @@ it('animates the main browser action icon and restores it before reopening multi
   expect(deps.openPopup).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(120);
   await completion;
-  expect(deps.setIcon).toHaveBeenLastCalledWith({
-    path: { 16: 'icons/icon-16.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },
-  });
+  expect(deps.setIcon).toHaveBeenLastCalledWith(idleIcon);
   expect(deps.openPopup).toHaveBeenCalledOnce();
   expect(deps.openPopup).toHaveBeenCalledWith({ windowId: 9 });
 });
@@ -75,12 +86,12 @@ it('keeps a current-tab single page quiet but reopens a single temporary URL res
     setIcon: vi.fn().mockResolvedValue(undefined),
     setTitle: vi.fn().mockResolvedValue(undefined),
   };
-  await startPagePackageActionIndicator(createJob(1), deps)();
+  await startPagePackageActionIndicator(createJob(1), withIndicator(deps))();
   expect(deps.setIcon).not.toHaveBeenCalled();
 
   const temporaryUrlJob = createJob(1);
   temporaryUrlJob.temporaryTabIds = [1];
-  const completion = startPagePackageActionIndicator(temporaryUrlJob, deps)();
+  const completion = startPagePackageActionIndicator(temporaryUrlJob, withIndicator(deps))();
   await vi.advanceTimersByTimeAsync(120);
   await completion;
   expect(deps.openPopup).toHaveBeenCalledOnce();
@@ -89,7 +100,7 @@ it('keeps a current-tab single page quiet but reopens a single temporary URL res
   const cancelled = createJob(2);
   cancelled.cancelled = true;
   await restorePagePackageProgressPopup(cancelled, 3);
-  await startPagePackageActionIndicator(cancelled, deps)();
+  await startPagePackageActionIndicator(cancelled, withIndicator(deps))();
   expect(browserActionMocks.openPopup).not.toHaveBeenCalled();
   expect(deps.openPopup).not.toHaveBeenCalled();
 });
@@ -127,7 +138,7 @@ it('keeps capture authority independent from action presentation failures', asyn
     setTitle: vi.fn().mockRejectedValue(new Error('Title unavailable')),
   };
 
-  const finish = startPagePackageActionIndicator(job, deps);
+  const finish = startPagePackageActionIndicator(job, withIndicator(deps));
   await vi.advanceTimersByTimeAsync(420);
   const completion = finish();
   await vi.advanceTimersByTimeAsync(240);

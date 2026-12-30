@@ -46,7 +46,7 @@ function getVoiceButtonClassName(props: VoiceInputButtonProps): string {
     'border transition-colors focus:outline-none',
     props.disabled
       ? 'disabled:cursor-not-allowed disabled:opacity-45'
-      : 'disabled:cursor-pointer disabled:opacity-100',
+      : 'disabled:cursor-default disabled:opacity-100',
     contrast
       ? [
           'border-[color:color-mix(in_srgb,var(--sniptale-color-text-inverse)_26%,transparent)]',

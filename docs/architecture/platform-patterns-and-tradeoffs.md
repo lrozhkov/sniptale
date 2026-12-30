@@ -1,34 +1,27 @@
 # Platform patterns and tradeoffs
 
-This document records intentional exceptions to shared platform patterns. Treat an exception as remediation only under either condition:
-
-- Its stated assumption fails.
-- Current behavior violates a product, security, or ownership requirement.
+Update each exception when its use or assumptions change. Remove it when the shared pattern meets the same requirements.
 
 ## Page bootstrap and state
 
-Use `renderPageShell` for extension-page root lookup, theme bootstrap, locale binding, and fatal errors. Keep routing, persistence, transport orchestration, and domain behavior outside entrypoints. Keep a startup hook local to its page until a second runtime needs the same policy.
+Use [`renderPageShell`](../../apps/extension/src/ui/page-bootstrap/page-bootstrap.tsx) for the page root, theme, locale and fatal errors. Keep routing, storage, transport and feature behavior outside entry points. Keep startup hooks local until another runtime needs the same policy. Give each state, effect and lifetime one owner. Combine separate hooks, stores or controllers only for overlapping ownership, duplicate behavior or measured cost.
 
-Page-local hooks, stores, and editor controllers may coexist only if their state, effect, and lifecycle authorities do not overlap. If an authority overlaps, use one owner. Otherwise, unify them only to fix demonstrated behavior duplication or measured runtime cost.
-
-`apps/extension/src/platform/runtime-messaging/default-transport.ts` may create the injectable default transport lazily under the [factory and facade rule](../engineering/implementation-rules.md#ownership-selection). It must not own retries specific to a caller or state that depends on context.
+The [default transport](../../apps/extension/src/platform/runtime-messaging/default-transport.ts) creates one transport on first use for existing callers such as [Image save](../../apps/extension/src/editor/document/file-actions/save.ts). Inject `RuntimeMessagingTransport` into new callers. Keep retries and runtime state with the caller. Remove the wrappers when the last permitted caller uses injection.
 
 ## Security tradeoffs
 
-If passphrase protection is off, `@sniptale/platform/security/local-secret-crypto` stores ciphertext and its AES key in the same browser profile. This protects against accidental plaintext disclosure, not profile compromise. [Data handling](../security/data-handling.md) owns secret and retention policy.
+Without passphrase protection, the same browser profile holds encrypted secrets and their key. This reduces accidental disclosure of plain text. Anyone with the full profile can recover the secrets. Use [data handling](../security/data-handling.md) for protection and retention decisions.
 
-The offscreen `capabilityToken` field is a compatibility name for a payload binding. Its expiry, generation, and unkeyed hash supply inputs for freshness, consistency, and idempotency. They do not authenticate the sender. Exact checks of the background sender, derived from the browser, form the authorization boundary.
+Offscreen commands retain `capabilityToken` for compatibility. Expiry, generation and an unkeyed hash help detect stale, inconsistent or repeated payloads. Only the [browser's background sender identity](../../apps/extension/src/offscreen/runtime/sender-policy.ts) establishes the caller. Keep the sender check even if the payload format changes.
 
-`packages/platform/src/browser/shadow-dom/index.ts` uses open Shadow DOM for inspection and style isolation. It is not a security boundary.
+The [content UI](../../apps/extension/src/content/runtime/entrypoint/bootstrap.tsx) uses [open Shadow DOM](../../packages/platform/src/browser/shadow-dom/index.ts) for style isolation and inspection. The host page can inspect the tree. Move sensitive work to an isolated runtime if it requires protection from the page.
 
 ## History tradeoff
 
-`packages/foundation/src/history/snapshot-history.ts` is generic, but current production consumers store strings. Before you store mutable objects, define cloning and equality.
-
-Update this document with any change that adds, removes, or changes an exception.
+[`SnapshotHistory`](../../packages/foundation/src/history/snapshot-history.ts) stores strings for the Image editor and objects for [crop drawings](../../apps/extension/src/content/selection/selection-mode/ui/drawing-history.ts). It clones objects on entry and read. Each object can create a separate step. The drawing owner compares serialized documents before adding a step. Define equality and check cloning for each new snapshot type.
 
 ## Event history
 
-The advisory Events and logs history uses the dedicated `sniptale-event-history` IndexedDB database. It cannot participate in product publication transactions. It must remain available without admission or scans of `sniptale-db`. This isolates diagnostic writes from the failing or slow storage that they describe.
+The [event archive](../../apps/extension/src/composition/persistence/diagnostics/event-history.ts) must work when `sniptale-db` cannot open. Keep `sniptale-event-history` independent of product transactions and scans. The first successful append takes recent events from the bounded browser journals. A cross-runtime lock serializes appends and rotation. Reads do not repair the archive.
 
-The existing browser-storage journals are bounded recent UI views, not archive authority. The history owner seeds them once on the first successful archive admission. Failure loses advisory history. It never authorizes or blocks product work. Local-data erasure has a required, checked participant for all four history stores.
+Loss of advisory history cannot authorize or block product work. [Local erasure](../../apps/extension/src/composition/persistence/privacy-erasure/participants.ts) must clear and check the history stores. Keep that check if the storage owner changes.

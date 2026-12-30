@@ -11,6 +11,8 @@ import {
 } from '../gl-transition-presets/catalog.test-support';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { act, useState } from 'react';
+import { Clapperboard, Info } from 'lucide-react';
+import { ReviewInspectorPresentation, ReviewInspectorSections } from './inspector-sections';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../platform/i18n/catalog-transport', () => ({
@@ -325,6 +327,11 @@ it.each([
     expect(host.textContent).toContain(fade);
     expect(section(intro)).not.toBeNull();
     expect(button(none, section(intro))).toBeDefined();
+    expect(
+      button(reset)
+        .closest('.sniptale-parameter-row')
+        ?.contains(button(none, section(intro)))
+    ).toBe(true);
     act(() => button(reset).click());
     expect(vi.mocked(props.onChange).mock.calls.at(-1)![0].introControl?.mode).toBe('none');
     expect(host.textContent).not.toContain('gallery.videoReview.');
@@ -664,6 +671,40 @@ it.each([
   }
 );
 
+it('retains the selected edge and library target across project views and tabs', async () => {
+  props.settings.outroControl = {
+    ...presentationEdgeControl(props.settings, 'outro'),
+    mode: 'media',
+  };
+  const sections = [
+    {
+      id: 'presentation',
+      label: 'Beginning and ending',
+      icon: Clapperboard,
+      content: <ReviewPresentationInspector {...props} />,
+    },
+    { id: 'information', label: 'Information', icon: Info, content: <div /> },
+  ];
+  const show = (value: 'sections' | 'all') =>
+    root.render(
+      <ReviewInspectorPresentation value={value} section="project">
+        <ReviewInspectorSections sections={sections} />
+      </ReviewInspectorPresentation>
+    );
+  await act(async () => show('sections'));
+  await act(async () => slotTab('Ending').click());
+  await act(async () => show('all'));
+  expect(slotTab('Ending').getAttribute('aria-selected')).toBe('true');
+  await act(async () => show('sections'));
+  expect(slotTab('Ending').getAttribute('aria-selected')).toBe('true');
+  await act(async () => button('Information').click());
+  expect(section('Ending')).toBeNull();
+  await act(async () => button('Beginning and ending').click());
+  expectNoWrites();
+  act(() => button('From Library', section('Ending')).click());
+  expect(props.onChoose).toHaveBeenCalledExactlyOnceWith('outro', 'media', 'library');
+});
+
 it('moves keyboard selection and focus across tabs without authored writes', async () => {
   await render();
   act(() => slotTab('Beginning').focus());
@@ -843,4 +884,51 @@ it('lays out media bookend cards in shared two-column grid and keeps local error
   });
   expect(props.onChoose).toHaveBeenCalledExactlyOnceWith('intro', 'media', 'computer');
   expect(props.onJoinPreview).toHaveBeenCalledExactlyOnceWith('intro', 'join');
+});
+
+it('keeps acquisition errors and retry available when the media group is closed', async () => {
+  retained();
+  const retry = vi.fn();
+  props.error = 'File unreadable';
+  props.errorActions = (
+    <button type="button" onClick={retry}>
+      Retry media
+    </button>
+  );
+  await render();
+  const media = button('From computer').closest('details')!;
+  expect(media.querySelector('summary')!.textContent).toContain('Image');
+  act(() => {
+    media.querySelector('summary')!.click();
+    media.dispatchEvent(new Event('toggle'));
+  });
+  expect(media.open).toBe(false);
+  expect(section().querySelectorAll('[role="alert"]')).toHaveLength(1);
+  const alert = section().querySelector('[role="alert"]')!;
+  expect(alert.closest('details:not([open])')).toBeNull();
+  expect(alert.textContent).toContain(props.error);
+  act(() => button('Retry media', alert).click());
+  expect(retry).toHaveBeenCalledOnce();
+  expectNoWrites();
+});
+
+it('shows the media fade state on each edge and initially opens an enabled fade', async () => {
+  retained('video');
+  props.settings.outro = props.settings.intro;
+  props.slotModes.outro = 'video';
+  const outro = presentationEdgeControl(props.settings, 'outro');
+  props.settings.outroControl = {
+    ...outro,
+    mode: 'media',
+    media: { ...outro.media, enabled: true },
+  };
+  await render();
+  const fade = () =>
+    host.querySelector('[data-ui="shared.ui.presentation-fade-fields"]')!.closest('details')!;
+  expect(fade().querySelector('summary')!.textContent).toBe('Fade in · Off');
+  expect(fade().open).toBe(false);
+  act(() => slotTab('Ending').click());
+  expect(fade().querySelector('summary')!.textContent).toBe('Fade out · On');
+  expect(fade().open).toBe(true);
+  expectNoWrites();
 });

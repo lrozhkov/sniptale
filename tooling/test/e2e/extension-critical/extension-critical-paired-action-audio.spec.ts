@@ -283,26 +283,23 @@ for (const width of [1280, 1920]) {
         .getByRole('button')
         .first()
         .click();
-      const appearance = page
-        .getByRole('group', {
-          name: label('gallery.videoReview.gestureAppearance'),
-          exact: true,
-        })
-        .or(
-          page.getByRole('button', {
-            name: label('gallery.videoReview.gestureAppearance'),
-            exact: true,
-          })
-        );
-      if (!(await appearance.isVisible()))
+      const feedback = { name: label('gallery.videoReview.gestureFeedback'), exact: true };
+      const segments = page.getByRole('radiogroup', feedback);
+      const compact = page.getByRole('switch', feedback);
+      if (!(await segments.or(compact).isVisible()))
         await page
           .getByRole('button', { name: label('gallery.videoReview.clickEffect'), exact: true })
           .click();
-      const display = page.getByRole('switch', {
-        name: label('gallery.videoReview.gestureFeedback'),
-        exact: true,
-      });
-      if ((await display.getAttribute('aria-checked')) !== 'true') await display.click();
+      if (await compact.isVisible()) {
+        if ((await compact.getAttribute('aria-checked')) !== 'true') await compact.click();
+      } else {
+        const enable = segments.getByRole('radio', {
+          name: label('shared.ui.stateChoice.on'),
+          exact: true,
+        });
+        await enable.click();
+        await expect(enable).toBeChecked();
+      }
       await chooseInspectorValue(
         page,
         page.locator('body'),

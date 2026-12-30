@@ -3,7 +3,7 @@ import { observeNavigation } from '../../composition/video-review/standalone-nav
 import { StandaloneSettings } from '../video-review/standalone-settings';
 import { GalleryApp } from './app-shell';
 import { translate } from '../../platform/i18n';
-import { ReviewFeedback } from '../../composition/video-review/feedback';
+import { ReviewIssue } from '../../composition/video-review/feedback';
 import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
 import {
   ReviewAudioContext,
@@ -47,6 +47,7 @@ export interface GalleryConnection extends Pick<
   read(query: { kind: 'audio-assets' }): ReturnType<ReviewAudioSource['assets']>;
   read(query: { kind: 'audio-preview'; id: string }): ReturnType<ReviewAudioSource['preview']>;
   newProject(generation: string, version: string, sourceId?: string): Promise<void>;
+  duplicateProject?(generation: string, version: string): Promise<void>;
   create(id: string): Promise<unknown>;
   navigate(id: string | null): Promise<unknown>;
   settingsMessage(message: unknown, frame: Window): Promise<unknown>;
@@ -64,15 +65,17 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
   const current = useSyncExternalStore(connection.subscribe, connection.current);
   const start = useMemo(() => connectedStart(connection), [connection]);
   const importVideo = current?.importVideo;
+  const importAudio = current?.importAudio;
   const presentation = useMemo<ReviewPresentationSource>(
     () => ({
       ...(importVideo && { importVideo }),
+      ...(importAudio && { importAudio }),
       list: (sequence) =>
         connection.read({ kind: 'presentation-library', ...(sequence ? { sequence } : {}) }),
       thumbnail: (id, sequence) =>
         connection.read({ kind: 'presentation-thumbnail', id, ...(sequence ? { sequence } : {}) }),
     }),
-    [connection, importVideo]
+    [connection, importVideo, importAudio]
   );
   const audio = useMemo<ReviewAudioSource | null>(
     () =>
@@ -119,9 +122,9 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
       anchor.href = '/download/' + id;
       anchor.click();
     } catch {
-      setMessage(translate('common.states.error'));
+      if (connection.current() === current) setMessage(translate('common.states.error'));
     }
-    setBackup(null);
+    setBackup((value) => (value === backup ? null : value));
   };
   const navigate = useCallback(
     (id: string | null, create = false) => {
@@ -179,34 +182,45 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
     };
   }, [navigate, current]);
   const close = useCallback(() => navigate(null), [navigate]);
+  const feedback = (
+    <>
+      {backup && (
+        <ReviewIssue
+          id="archive"
+          tone="warning"
+          onDismiss={() => setBackup(null)}
+          actions={
+            <ProductActionButton
+              type="button"
+              tone="secondary"
+              compact
+              onClick={() => void download()}
+            >
+              {translate('gallery.preview.download')}
+            </ProductActionButton>
+          }
+        >
+          {backup.name}
+        </ReviewIssue>
+      )}
+      {message && (
+        <ReviewIssue
+          id="navigation"
+          tone="error"
+          priority="save"
+          onDismiss={() => setMessage(null)}
+        >
+          {message}
+        </ReviewIssue>
+      )}
+    </>
+  );
   return (
     <>
       <StandaloneSettings />
-      {backup && (
-        <div
-          role="status"
-          className="fixed left-1/2 top-2 z-[9998] flex max-w-[90vw]
-            -translate-x-1/2 items-center gap-2 rounded-md border
-            border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] p-2 text-sm
-            text-[var(--sniptale-color-text-primary)] shadow-md"
-        >
-          <span className="truncate">{backup.name}</span>
-          <ProductActionButton
-            type="button"
-            tone="secondary"
-            compact
-            onClick={() => void download()}
-          >
-            {translate('gallery.preview.download')}
-          </ProductActionButton>
-          <ProductActionButton
-            type="button"
-            tone="secondary"
-            compact
-            onClick={() => setBackup(null)}
-          >
-            {translate('common.actions.close')}
-          </ProductActionButton>
+      {!current && (backup || message) && (
+        <div className="fixed inset-x-0 top-2 z-[9999] mx-auto flex w-fit max-w-[90vw] flex-col gap-2">
+          {feedback}
         </div>
       )}
       {current ? (
@@ -218,8 +232,14 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
                   key={current.generation}
                   aggregateId={current.projectId}
                   connected={current.resource}
+                  feedback={feedback}
                   onNewProject={(sourceId) =>
                     connection.newProject(current.generation, current.version(), sourceId)
+                  }
+                  onDuplicateProject={
+                    connection.duplicateProject
+                      ? () => connection.duplicateProject!(current.generation, current.version())
+                      : undefined
                   }
                   onBack={close}
                 />
@@ -231,15 +251,6 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
         <ReviewStart source={start} />
       ) : (
         <GalleryApp />
-      )}
-      {message && (
-        <div className="fixed inset-x-0 top-0 z-[9999]">
-          <ReviewFeedback
-            message={message}
-            originalFeedback={null}
-            onDismiss={() => setMessage(null)}
-          />
-        </div>
       )}
     </>
   );

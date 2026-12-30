@@ -1,3 +1,4 @@
+import { FabricObject } from 'fabric';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -176,7 +177,8 @@ it('logs browser-frame and editor trace events through the shared logger', () =>
 
 it('keeps browser chrome attached to the source without placing it above every annotation', () => {
   const header = { set: vi.fn(), setCoords: vi.fn(), getScaledHeight: () => 32 };
-  const source = { dirty: false };
+  const source = new FabricObject();
+  source.dirty = false;
   const canvas = createProjectCanvas();
 
   ensureEditorBrowserFrameOnTop(null);
@@ -193,12 +195,16 @@ it('keeps browser chrome attached to the source without placing it above every a
 
   expect(canvas.bringObjectToFront).not.toHaveBeenCalled();
   expect(canvas.moveObjectTo).toHaveBeenCalledWith(header, 1);
+  expect(source.dirty).toBe(true);
   expect(header.set).toHaveBeenCalledWith({ visible: false, selectable: false, evented: false });
   expect(header.setCoords).toHaveBeenCalledOnce();
 });
 
 it('detaches browser chrome from the source after the frame is removed', () => {
-  const source = { dirty: false, sniptaleBrowserHeader: { image: {}, displayHeight: 86 } };
+  const source = Object.assign(new FabricObject(), {
+    dirty: false,
+    sniptaleBrowserHeader: { image: {}, displayHeight: 86 },
+  });
   const canvas = createProjectCanvas();
   mocks.findBrowserFrameHeaderMock.mockReturnValueOnce(null);
   mocks.getSourceObjectMock.mockReturnValueOnce(source);

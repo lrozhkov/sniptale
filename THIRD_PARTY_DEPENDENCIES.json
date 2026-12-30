@@ -1,7 +1,7 @@
 {
   "entries": [
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__alibaba-2.0.69.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__alibaba-2.0.110.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/alibaba/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -11,10 +11,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "2.0.69"
+      "version": "2.0.110"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__anthropic-4.0.82.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__anthropic-4.0.127.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/anthropic/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -24,10 +24,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.82"
+      "version": "4.0.127"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__cohere-4.0.63.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__cohere-4.0.103.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/cohere/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -37,10 +37,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.63"
+      "version": "4.0.103"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__deepgram-3.1.33.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__deepgram-3.1.72.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/deepgram/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -50,10 +50,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.1.33"
+      "version": "3.1.72"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__deepseek-3.0.67.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__deepseek-3.0.104.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/deepseek/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -63,10 +63,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.0.67"
+      "version": "3.0.104"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.63.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.103.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/elevenlabs/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -76,10 +76,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.0.63"
+      "version": "3.0.103"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__gateway-4.0.116.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__gateway-4.0.179.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/gateway/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -89,10 +89,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.116"
+      "version": "4.0.179"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__google-4.0.99.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__google-4.0.148.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/google/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -102,10 +102,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.99"
+      "version": "4.0.148"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__minimax-3.0.59.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__minimax-3.0.104.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/minimax/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -115,10 +115,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.0.59"
+      "version": "3.0.104"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__mistral-4.0.66.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__mistral-4.0.106.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/mistral/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -128,10 +128,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.66"
+      "version": "4.0.106"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__moonshotai-3.0.71.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__moonshotai-3.0.110.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/moonshotai/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -141,10 +141,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.0.71"
+      "version": "3.0.110"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-4.0.96.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-4.0.143.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/openai/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -154,10 +154,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.96"
+      "version": "4.0.143"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.71.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.111.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/openai-compatible/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -167,10 +167,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.0.71"
+      "version": "3.0.111"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-4.0.29.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-4.0.43.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/provider/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -180,19 +180,19 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "4.0.29"
+      "version": "4.0.43"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-utils-5.0.62.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-utils-5.0.98.txt",
       "licenseExpression": "Apache-2.0",
       "licenseProvenance": {
         "kind": "pinned-upstream",
-        "originUrl": "https://raw.githubusercontent.com/vercel/ai/%40ai-sdk%2Fprovider-utils%405.0.62/LICENSE",
+        "originUrl": "https://raw.githubusercontent.com/vercel/ai/%40ai-sdk%2Fprovider-utils%405.0.98/LICENSE",
         "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-        "sourcePath": "tooling/release/dependency-legal/sources/ai-provider-utils-5.0.62.LICENSE",
-        "upstreamVersion": "@ai-sdk/provider-utils@5.0.62"
+        "sourcePath": "tooling/release/dependency-legal/sources/ai-provider-utils-5.0.98.LICENSE",
+        "upstreamVersion": "@ai-sdk/provider-utils@5.0.98"
       },
-      "licenseSource": "tooling/release/dependency-legal/sources/ai-provider-utils-5.0.62.LICENSE",
+      "licenseSource": "tooling/release/dependency-legal/sources/ai-provider-utils-5.0.98.LICENSE",
       "licenseSourceKind": "pinned-upstream",
       "licenseStorageKind": "generated-copy",
       "packageName": "@ai-sdk/provider-utils",
@@ -200,10 +200,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "5.0.62"
+      "version": "5.0.98"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__xai-5.0.24.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__xai-5.0.69.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/xai/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -213,10 +213,10 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "5.0.24"
+      "version": "5.0.69"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__zai-3.0.33.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__zai-3.0.75.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@ai-sdk/zai/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -226,7 +226,7 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "3.0.33"
+      "version": "3.0.75"
     },
     {
       "archivePath": "LICENSES/dependencies/@antfu__install-pkg-2.1.0.txt",
@@ -242,7 +242,7 @@
       "version": "2.1.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/@fontsource__marck-script-5.3.0.txt",
+      "archivePath": "LICENSES/dependencies/@fontsource__marck-script-5.3.1.txt",
       "licenseExpression": "OFL-1.1",
       "licenseSource": "node_modules/@fontsource/marck-script/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -252,30 +252,30 @@
       "selectedLicense": "OFL-1.1",
       "sha256": "bc79b2867a4357a57c3aaf112545723516083d022d2675d5af22b3e06090b07c",
       "sourceUrl": "https://github.com/fontsource/font-files.git",
-      "version": "5.3.0"
+      "version": "5.3.1"
     },
     {
-      "archivePath": "LICENSES/dependencies/@iconify-icons__tabler-2.0.4.txt",
+      "archivePath": "LICENSES/dependencies/@iconify-icons__tabler-2.0.17.txt",
       "licenseExpression": "MIT",
       "licenseProvenance": {
         "kind": "pinned-upstream",
-        "originUrl": "https://raw.githubusercontent.com/tabler/tabler-icons/v3.49.0/LICENSE",
+        "originUrl": "https://raw.githubusercontent.com/tabler/tabler-icons/v3.61.0/LICENSE",
         "sha256": "b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db",
-        "sourcePath": "tooling/release/dependency-legal/sources/tabler-icons-3.49.0.LICENSE",
-        "upstreamVersion": "3.49.0"
+        "sourcePath": "tooling/release/dependency-legal/sources/tabler-icons-3.61.0.LICENSE",
+        "upstreamVersion": "3.61.0"
       },
-      "licenseSource": "tooling/release/dependency-legal/sources/tabler-icons-3.49.0.LICENSE",
+      "licenseSource": "tooling/release/dependency-legal/sources/tabler-icons-3.61.0.LICENSE",
       "licenseSourceKind": "pinned-upstream",
       "licenseStorageKind": "generated-copy",
       "packageName": "@iconify-icons/tabler",
       "packagePath": "node_modules/@iconify-icons/tabler",
       "selectedLicense": "MIT",
       "sha256": "b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db",
-      "sourceUrl": "https://registry.npmjs.org/@iconify-icons/tabler/-/tabler-2.0.4.tgz",
-      "version": "2.0.4"
+      "sourceUrl": "https://registry.npmjs.org/@iconify-icons/tabler/-/tabler-2.0.17.tgz",
+      "version": "2.0.17"
     },
     {
-      "archivePath": "LICENSES/dependencies/@iconify__react-6.0.2.txt",
+      "archivePath": "LICENSES/dependencies/@iconify__react-6.0.5.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/@iconify/react/license.txt",
       "licenseSourceKind": "installed-file",
@@ -285,7 +285,7 @@
       "selectedLicense": "MIT",
       "sha256": "e1bae97794b9ccc31efbe671ca4dd03a0d3b6ea5cb496ce1b2c6e3531e36fdfd",
       "sourceUrl": "https://github.com/iconify/iconify.git",
-      "version": "6.0.2"
+      "version": "6.0.5"
     },
     {
       "archivePath": "LICENSES/dependencies/@iconify__types-2.0.0.txt",
@@ -301,7 +301,7 @@
       "version": "2.0.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/@iconify__utils-3.1.7.txt",
+      "archivePath": "LICENSES/dependencies/@iconify__utils-3.1.8.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/@iconify/utils/license.txt",
       "licenseSourceKind": "installed-file",
@@ -311,10 +311,10 @@
       "selectedLicense": "MIT",
       "sha256": "a86793ac023162ce98b91899601c15f6712f44943163c4f92a0a4bf89152b3bf",
       "sourceUrl": "https://github.com/iconify/iconify.git",
-      "version": "3.1.7"
+      "version": "3.1.8"
     },
     {
-      "archivePath": "LICENSES/dependencies/@lottiefiles__dotlottie-web-0.82.1.txt",
+      "archivePath": "LICENSES/dependencies/@lottiefiles__dotlottie-web-0.85.0.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/@lottiefiles/dotlottie-web/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -324,10 +324,10 @@
       "selectedLicense": "MIT",
       "sha256": "779cec663b3c6590082566f2a000170d7a4d1a4bfc6f954e61efa4adddc652a8",
       "sourceUrl": "https://github.com/LottieFiles/dotlottie-web.git",
-      "version": "0.82.1"
+      "version": "0.85.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/@noble__hashes-2.4.0.txt",
+      "archivePath": "LICENSES/dependencies/@noble__hashes-2.5.1.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/@noble/hashes/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -337,7 +337,7 @@
       "selectedLicense": "MIT",
       "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec",
       "sourceUrl": "https://github.com/paulmillr/noble-hashes.git",
-      "version": "2.4.0"
+      "version": "2.5.1"
     },
     {
       "archivePath": "LICENSES/dependencies/@openrouter__ai-sdk-provider-3.1.0.txt",
@@ -366,7 +366,33 @@
       "version": "1.1.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/@vercel__oidc-3.2.0.txt",
+      "archivePath": "LICENSES/dependencies/@vercel__cli-config-0.6.1.txt",
+      "licenseExpression": "Apache-2.0",
+      "licenseSource": "node_modules/@vercel/cli-config/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "@vercel/cli-config",
+      "packagePath": "node_modules/@vercel/cli-config",
+      "selectedLicense": "Apache-2.0",
+      "sha256": "b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2",
+      "sourceUrl": "https://github.com/vercel/vercel.git",
+      "version": "0.6.1"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/@vercel__cli-exec-2.0.2.txt",
+      "licenseExpression": "Apache-2.0",
+      "licenseSource": "node_modules/@vercel/cli-exec/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "@vercel/cli-exec",
+      "packagePath": "node_modules/@vercel/cli-exec",
+      "selectedLicense": "Apache-2.0",
+      "sha256": "b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2",
+      "sourceUrl": "https://github.com/vercel/vercel.git",
+      "version": "2.0.2"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/@vercel__oidc-6.0.4.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/@vercel/oidc/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -376,20 +402,7 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2",
       "sourceUrl": "https://github.com/vercel/vercel.git",
-      "version": "3.2.0"
-    },
-    {
-      "archivePath": "LICENSES/dependencies/@webav__mp4box.js-0.5.7.txt",
-      "licenseExpression": "BSD-3-Clause",
-      "licenseSource": "node_modules/@webav/mp4box.js/LICENSE",
-      "licenseSourceKind": "installed-file",
-      "licenseStorageKind": "generated-copy",
-      "packageName": "@webav/mp4box.js",
-      "packagePath": "node_modules/@webav/mp4box.js",
-      "selectedLicense": "BSD-3-Clause",
-      "sha256": "ebad0332150a08f37389158289d93ab2f70b0ee8717d1db9b3d002febc6c5047",
-      "sourceUrl": "https://github.com/gpac/mp4box.js.git",
-      "version": "0.5.7"
+      "version": "6.0.4"
     },
     {
       "archivePath": "LICENSES/dependencies/@workflow__serde-4.1.0.txt",
@@ -418,7 +431,7 @@
       "version": "2.24.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/@zumer__snapdom-3.3.5.txt",
+      "archivePath": "LICENSES/dependencies/@zumer__snapdom-3.11.0.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/@zumer/snapdom/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -428,10 +441,10 @@
       "selectedLicense": "MIT",
       "sha256": "c5fbd8d2221c17ff18fc7f3fee7ecf3346fb5a3f5bb2dbd3eb08f1c0397ed1a2",
       "sourceUrl": "https://github.com/zumerlab/snapdom.git",
-      "version": "3.3.5"
+      "version": "3.11.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/ai-7.0.143.txt",
+      "archivePath": "LICENSES/dependencies/ai-7.1.18.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/ai/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -441,11 +454,53 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
       "sourceUrl": "https://github.com/vercel/ai",
-      "version": "7.0.143"
+      "version": "7.1.18"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/aws4fetch-1.0.20.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/aws4fetch/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "aws4fetch",
+      "packagePath": "node_modules/aws4fetch",
+      "selectedLicense": "MIT",
+      "sha256": "a9455541e8a4e4766d146a7552ac547c04bfb7a8718f5af516f1b9e346e82a77",
+      "sourceUrl": "https://github.com/mhart/aws4fetch.git",
+      "version": "1.0.20"
     },
     {
       "archivePath": "LICENSES/dependencies/axe-core-4.14.1.txt",
       "correspondingSourceUrl": "https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz",
+      "modifiedSource": {
+        "archive": {
+          "file": "sniptale-dependency-source-0.6.0.zip",
+          "url": "https://github.com/lrozhkov/sniptale/releases/download/v0.6.0/sniptale-dependency-source-0.6.0.zip"
+        },
+        "upstreamIntegrity": "sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==",
+        "files": [
+          {
+            "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/patch-payload.json.gz",
+            "sha256": "957ec66001dfc4617019c1a36948442b6155724df745f9d8504a1bea17d2c23f"
+          },
+          {
+            "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/patch-manifest.json",
+            "sha256": "1be5bad61f0657983e56fb3468d42e39136ce66c856e6c206cf3ca1e6a901b9c"
+          },
+          {
+            "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/source.patch",
+            "sha256": "f58fe28e5d4cb01aba01fa48aadacfa52d1e66ea52a2a394f15978b6f1f609a4"
+          },
+          {
+            "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/LICENSE",
+            "sha256": "60dbeebcfd7b2d0d008caf10826c7d49fd3799dc0368f2b82529d360c415cc2a"
+          },
+          {
+            "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/README.md",
+            "sha256": "740f4a0c84f3c4afab4c0d1279168e24fc66b92ce0b9bf25084d4bcd83b3e41d"
+          }
+        ]
+      },
       "licenseExpression": "MPL-2.0",
       "licenseSource": "node_modules/axe-core/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -458,7 +513,20 @@
       "version": "4.14.1"
     },
     {
-      "archivePath": "LICENSES/dependencies/color-name-1.1.4.txt",
+      "archivePath": "LICENSES/dependencies/brotli-dec-wasm-2.3.2.txt",
+      "licenseExpression": "MIT OR Apache-2.0",
+      "licenseSource": "node_modules/brotli-dec-wasm/LICENSE-MIT.txt",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "brotli-dec-wasm",
+      "packagePath": "node_modules/brotli-dec-wasm",
+      "selectedLicense": "MIT",
+      "sha256": "e896322d037d6154296c5b3d1876a90977770704dd74799751f52f27e0483905",
+      "sourceUrl": "https://github.com/ustclug-dev/brotli-dec-wasm.git",
+      "version": "2.3.2"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/color-name-2.1.1.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/color-name/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -466,12 +534,12 @@
       "packageName": "color-name",
       "packagePath": "node_modules/color-name",
       "selectedLicense": "MIT",
-      "sha256": "c064f7a3e353bc1bc977f3c897941c75ef763f44f41677e0a15370ca0853d6e2",
-      "sourceUrl": "git@github.com:colorjs/color-name.git",
-      "version": "1.1.4"
+      "sha256": "7357445bac398c76c0aef75a587009fe406d40de6a79789eb5b7ecbbad317ef2",
+      "sourceUrl": "https://github.com/colorjs/color-name.git",
+      "version": "2.1.1"
     },
     {
-      "archivePath": "LICENSES/dependencies/color-name-list-14.72.0.txt",
+      "archivePath": "LICENSES/dependencies/color-name-list-14.89.0.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/color-name-list/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -481,7 +549,7 @@
       "selectedLicense": "MIT",
       "sha256": "c5bc9b96e07b83b190604b21d0e03f2f95c551986ffd05ab3c613a23d5b0c5a5",
       "sourceUrl": "https://github.com/meodai/color-names.git",
-      "version": "14.72.0"
+      "version": "14.89.0"
     },
     {
       "archivePath": "LICENSES/dependencies/core-util-is-1.0.3.txt",
@@ -497,6 +565,19 @@
       "version": "1.0.3"
     },
     {
+      "archivePath": "LICENSES/dependencies/cross-spawn-7.1.2.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/cross-spawn/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "cross-spawn",
+      "packagePath": "node_modules/cross-spawn",
+      "selectedLicense": "MIT",
+      "sha256": "aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1",
+      "sourceUrl": "git@github.com:moxystudio/node-cross-spawn.git",
+      "version": "7.1.2"
+    },
+    {
       "archivePath": "LICENSES/dependencies/debug-4.4.3.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/debug/LICENSE",
@@ -510,7 +591,7 @@
       "version": "4.4.3"
     },
     {
-      "archivePath": "LICENSES/dependencies/dompurify-3.5.1.txt",
+      "archivePath": "LICENSES/dependencies/dompurify-3.5.2.txt",
       "licenseExpression": "(MPL-2.0 OR Apache-2.0)",
       "licenseSource": "node_modules/dompurify/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -520,7 +601,7 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "sourceUrl": "https://github.com/cure53/DOMPurify.git",
-      "version": "3.5.1"
+      "version": "3.5.2"
     },
     {
       "archivePath": "LICENSES/dependencies/eventsource-parser-3.1.1.txt",
@@ -536,6 +617,19 @@
       "version": "3.1.1"
     },
     {
+      "archivePath": "LICENSES/dependencies/execa-5.1.1.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/execa/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "execa",
+      "packagePath": "node_modules/execa",
+      "selectedLicense": "MIT",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "sourceUrl": "sindresorhus/execa",
+      "version": "5.1.1"
+    },
+    {
       "archivePath": "LICENSES/dependencies/fabric-7.4.0.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/fabric/LICENSE",
@@ -549,6 +643,32 @@
       "version": "7.4.0"
     },
     {
+      "archivePath": "LICENSES/dependencies/get-stream-6.0.1.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/get-stream/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "get-stream",
+      "packagePath": "node_modules/get-stream",
+      "selectedLicense": "MIT",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "sourceUrl": "sindresorhus/get-stream",
+      "version": "6.0.1"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/gl-transitions-3.9.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/gl-transitions/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "gl-transitions",
+      "packagePath": "node_modules/gl-transitions",
+      "selectedLicense": "MIT",
+      "sha256": "0db684e0150546743ae96d8ecf083be716786d834af7dbf8170ee8b6c247978d",
+      "sourceUrl": "https://github.com/gl-transitions/gl-transitions.git",
+      "version": "3.9.0"
+    },
+    {
       "archivePath": "LICENSES/dependencies/hachure-fill-0.5.2.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/hachure-fill/LICENSE",
@@ -560,6 +680,19 @@
       "sha256": "5e807b516a9be9229ed459880bf353a336e2d947867247290680d437017be391",
       "sourceUrl": "https://github.com/pshihn/hachure-fill.git",
       "version": "0.5.2"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/human-signals-2.1.0.txt",
+      "licenseExpression": "Apache-2.0",
+      "licenseSource": "node_modules/human-signals/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "human-signals",
+      "packagePath": "node_modules/human-signals",
+      "selectedLicense": "Apache-2.0",
+      "sha256": "0f2c1c521a08ca2e202316a29c57cba39077ebe2618cf10f23df410f4047f60a",
+      "sourceUrl": "ehmicky/human-signals",
+      "version": "2.1.0"
     },
     {
       "archivePath": "LICENSES/dependencies/idb-8.0.4.txt",
@@ -614,6 +747,19 @@
       "version": "2.0.4"
     },
     {
+      "archivePath": "LICENSES/dependencies/is-stream-2.0.1.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/is-stream/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "is-stream",
+      "packagePath": "node_modules/is-stream",
+      "selectedLicense": "MIT",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "sourceUrl": "sindresorhus/is-stream",
+      "version": "2.0.1"
+    },
+    {
       "archivePath": "LICENSES/dependencies/isarray-1.0.0.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/isarray/README.md#license",
@@ -625,6 +771,19 @@
       "sha256": "a1bd5deadb6a06dd74efa852c1b8b23f63b67f2214fbe9c8bd591da51da69268",
       "sourceUrl": "https://github.com/juliangruber/isarray.git",
       "version": "1.0.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/isexe-2.0.0.txt",
+      "licenseExpression": "ISC",
+      "licenseSource": "node_modules/isexe/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "isexe",
+      "packagePath": "node_modules/isexe",
+      "selectedLicense": "ISC",
+      "sha256": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
+      "sourceUrl": "https://github.com/isaacs/isexe.git",
+      "version": "2.0.0"
     },
     {
       "archivePath": "LICENSES/dependencies/json-schema-0.4.0.txt",
@@ -666,7 +825,7 @@
       "version": "3.3.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/lucide-1.59.0.txt",
+      "archivePath": "LICENSES/dependencies/lucide-1.95.0.txt",
       "licenseExpression": "ISC",
       "licenseSource": "node_modules/lucide/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -676,10 +835,10 @@
       "selectedLicense": "ISC",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
       "sourceUrl": "https://github.com/lucide-icons/lucide.git",
-      "version": "1.59.0"
+      "version": "1.95.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/lucide-react-1.59.0.txt",
+      "archivePath": "LICENSES/dependencies/lucide-react-1.95.0.txt",
       "licenseExpression": "ISC",
       "licenseSource": "node_modules/lucide-react/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -689,37 +848,37 @@
       "selectedLicense": "ISC",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
       "sourceUrl": "https://github.com/lucide-icons/lucide.git",
-      "version": "1.59.0"
+      "version": "1.95.0"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6.txt",
-      "correspondingSourceUrl": "https://registry.npmjs.org/mediabunny/-/mediabunny-1.61.6.tgz",
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8.txt",
+      "correspondingSourceUrl": "https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz",
       "modifiedSource": {
         "archive": {
-          "file": "sniptale-dependency-source-0.5.3.zip",
-          "url": "https://github.com/lrozhkov/sniptale/releases/download/v0.5.3/sniptale-dependency-source-0.5.3.zip"
+          "file": "sniptale-dependency-source-0.6.0.zip",
+          "url": "https://github.com/lrozhkov/sniptale/releases/download/v0.6.0/sniptale-dependency-source-0.6.0.zip"
         },
-        "upstreamIntegrity": "sha512-VHEZ53/7jGl4dQ+uOdndsZufFYwEUFWv9UXgvrGun3OapyzoqI9iaPOD7z3xxY/nAttLZBNwswgJzMtGJAquOQ==",
+        "upstreamIntegrity": "sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==",
         "files": [
           {
-            "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/patch-payload.json.gz",
-            "sha256": "48b03a105e7e78cc1554f77e13edcdd53af7fbf558c014982c59a4442146aed4"
+            "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/patch-payload.json.gz",
+            "sha256": "28c6386df7add16b1313a2fa004ee25b694736e7dc29a59537e7d9d24d44d98f"
           },
           {
-            "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/patch-manifest.json",
-            "sha256": "ac5a954e5ea148e5a9efd33914e55e3c4cbd7a22f6177aeaac241e46f9733a02"
+            "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/patch-manifest.json",
+            "sha256": "10e80fab6fdd0405edbdf32b773b9064b5939d60bea0fc6f4340bd782feb1d0e"
           },
           {
-            "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/source.patch",
-            "sha256": "e58d26e5b06cb842932a7fe64b2d74fb79d1eaa7b0f2c609539a4694c3201dbd"
+            "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/source.patch",
+            "sha256": "54e30452e1a06057d3a85fba0d6d7abeaf5be0bc093c21f4b1028a2127ffad93"
           },
           {
-            "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/LICENSE",
+            "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/LICENSE",
             "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
           },
           {
-            "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/README.md",
-            "sha256": "4029c62b72cbc09167fec9c15bb7cc8a207e737c81627a787eb021209d8900d0"
+            "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/README.md",
+            "sha256": "efa466d120473bdc4b2bdd02ae7c44074a84feb65bbf6928404de585c416ad32"
           }
         ]
       },
@@ -732,7 +891,33 @@
       "selectedLicense": "MPL-2.0",
       "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
       "sourceUrl": "https://github.com/Vanilagy/mediabunny.git",
-      "version": "1.61.6"
+      "version": "1.66.8"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/merge-stream-2.0.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/merge-stream/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "merge-stream",
+      "packagePath": "node_modules/merge-stream",
+      "selectedLicense": "MIT",
+      "sha256": "2cee71bf4612fc2efe1c6261e3f2b21f3c7259ef8a4f3593b095ae7a7bd65ad9",
+      "sourceUrl": "grncdr/merge-stream",
+      "version": "2.0.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/mimic-fn-2.1.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/mimic-fn/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "mimic-fn",
+      "packagePath": "node_modules/mimic-fn",
+      "selectedLicense": "MIT",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "sourceUrl": "sindresorhus/mimic-fn",
+      "version": "2.1.0"
     },
     {
       "archivePath": "LICENSES/dependencies/ms-2.1.3.txt",
@@ -748,7 +933,20 @@
       "version": "2.1.3"
     },
     {
-      "archivePath": "LICENSES/dependencies/ollama-ai-provider-v2-4.0.1.txt",
+      "archivePath": "LICENSES/dependencies/npm-run-path-4.0.1.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/npm-run-path/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "npm-run-path",
+      "packagePath": "node_modules/npm-run-path",
+      "selectedLicense": "MIT",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "sourceUrl": "sindresorhus/npm-run-path",
+      "version": "4.0.1"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/ollama-ai-provider-v2-4.1.0.txt",
       "licenseExpression": "Apache-2.0",
       "licenseSource": "node_modules/ollama-ai-provider-v2/LICENSE.md",
       "licenseSourceKind": "installed-file",
@@ -758,7 +956,33 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "sourceUrl": "https://github.com/nordwestt/ollama-ai-provider-v2.git",
-      "version": "4.0.1"
+      "version": "4.1.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/onetime-5.1.2.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/onetime/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "onetime",
+      "packagePath": "node_modules/onetime",
+      "selectedLicense": "MIT",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "sourceUrl": "sindresorhus/onetime",
+      "version": "5.1.2"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/os-paths-4.4.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/os-paths/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "os-paths",
+      "packagePath": "node_modules/os-paths",
+      "selectedLicense": "MIT",
+      "sha256": "284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455",
+      "sourceUrl": "rivy/js.os-paths",
+      "version": "4.4.0"
     },
     {
       "archivePath": "LICENSES/dependencies/package-manager-detector-1.9.0.txt",
@@ -798,6 +1022,19 @@
       "sha256": "e9754a00aebde654e80f40bcf41dab667d6a41dfbbd2912bcf14fb07d468bf71",
       "sourceUrl": "https://github.com/pshihn/path-data-parser.git",
       "version": "0.1.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/path-key-3.1.1.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/path-key/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "path-key",
+      "packagePath": "node_modules/path-key",
+      "selectedLicense": "MIT",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "sourceUrl": "sindresorhus/path-key",
+      "version": "3.1.1"
     },
     {
       "archivePath": "LICENSES/dependencies/points-on-curve-0.2.0.txt",
@@ -904,13 +1141,26 @@
       "version": "5.1.2"
     },
     {
-      "archivePath": "LICENSES/dependencies/sax-1.6.1.txt",
+      "archivePath": "LICENSES/dependencies/sax-2.0.0.txt",
       "licenseExpression": "BlueOak-1.0.0",
       "licenseSource": "node_modules/sax/LICENSE.md",
       "licenseSourceKind": "installed-file",
       "licenseStorageKind": "generated-copy",
       "packageName": "sax",
       "packagePath": "node_modules/sax",
+      "selectedLicense": "BlueOak-1.0.0",
+      "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
+      "sourceUrl": "https://github.com/isaacs/sax-js.git",
+      "version": "2.0.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/xml-js__nested__sax-1.6.1.txt",
+      "licenseExpression": "BlueOak-1.0.0",
+      "licenseSource": "node_modules/xml-js/node_modules/sax/LICENSE.md",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "sax",
+      "packagePath": "node_modules/xml-js/node_modules/sax",
       "selectedLicense": "BlueOak-1.0.0",
       "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
       "sourceUrl": "https://github.com/isaacs/sax-js.git",
@@ -943,6 +1193,45 @@
       "version": "1.0.5"
     },
     {
+      "archivePath": "LICENSES/dependencies/shebang-command-2.0.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/shebang-command/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "shebang-command",
+      "packagePath": "node_modules/shebang-command",
+      "selectedLicense": "MIT",
+      "sha256": "69dee148a2cc470554dfa7142e830662062394d0fe67cddd379aba90dc60d6b3",
+      "sourceUrl": "kevva/shebang-command",
+      "version": "2.0.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/shebang-regex-3.0.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/shebang-regex/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "shebang-regex",
+      "packagePath": "node_modules/shebang-regex",
+      "selectedLicense": "MIT",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "sourceUrl": "sindresorhus/shebang-regex",
+      "version": "3.0.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/signal-exit-3.0.7.txt",
+      "licenseExpression": "ISC",
+      "licenseSource": "node_modules/signal-exit/LICENSE.txt",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "signal-exit",
+      "packagePath": "node_modules/signal-exit",
+      "selectedLicense": "ISC",
+      "sha256": "e05b1eaf5b5f99b7ad75cd1f38858ff9a311780b97715ead67936d60bf96aa7e",
+      "sourceUrl": "https://github.com/tapjs/signal-exit.git",
+      "version": "3.0.7"
+    },
+    {
       "archivePath": "LICENSES/dependencies/string_decoder-1.1.1.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/string_decoder/LICENSE",
@@ -954,6 +1243,19 @@
       "sha256": "11f2aafb37d06b3ee5bdaf06e9811141d0da05263c316f3d627f45c20d43261b",
       "sourceUrl": "https://github.com/nodejs/string_decoder.git",
       "version": "1.1.1"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/strip-final-newline-2.0.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/strip-final-newline/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "strip-final-newline",
+      "packagePath": "node_modules/strip-final-newline",
+      "selectedLicense": "MIT",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "sourceUrl": "sindresorhus/strip-final-newline",
+      "version": "2.0.0"
     },
     {
       "archivePath": "LICENSES/dependencies/tinyexec-1.3.1.txt",
@@ -969,7 +1271,7 @@
       "version": "1.3.1"
     },
     {
-      "archivePath": "LICENSES/dependencies/tsdav-2.5.0.txt",
+      "archivePath": "LICENSES/dependencies/tsdav-2.5.3.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/tsdav/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -979,20 +1281,7 @@
       "selectedLicense": "MIT",
       "sha256": "2595fc934bdb521ec42681a25f9c75977da1640cebbbf8e69b3a046c431874c0",
       "sourceUrl": "https://github.com/natelindev/tsdav",
-      "version": "2.5.0"
-    },
-    {
-      "archivePath": "LICENSES/dependencies/undici-7.30.1.txt",
-      "licenseExpression": "MIT",
-      "licenseSource": "node_modules/undici/LICENSE",
-      "licenseSourceKind": "installed-file",
-      "licenseStorageKind": "generated-copy",
-      "packageName": "undici",
-      "packagePath": "node_modules/undici",
-      "selectedLicense": "MIT",
-      "sha256": "a6db8096b2707bc0102d256917d4d33f298ba36d8c3f25de067a2b5bb379db27",
-      "sourceUrl": "https://github.com/nodejs/undici.git",
-      "version": "7.30.1"
+      "version": "2.5.3"
     },
     {
       "archivePath": "LICENSES/dependencies/util-deprecate-1.0.2.txt",
@@ -1006,6 +1295,45 @@
       "sha256": "0154425673db15cdfa80ecba2c9b1f1a867f7197a006764712849bfc3a93cbb7",
       "sourceUrl": "https://github.com/TooTallNate/util-deprecate.git",
       "version": "1.0.2"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/which-2.0.2.txt",
+      "licenseExpression": "ISC",
+      "licenseSource": "node_modules/which/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "which",
+      "packagePath": "node_modules/which",
+      "selectedLicense": "ISC",
+      "sha256": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
+      "sourceUrl": "https://github.com/isaacs/node-which.git",
+      "version": "2.0.2"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/xdg-app-paths-5.1.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/xdg-app-paths/license",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "xdg-app-paths",
+      "packagePath": "node_modules/xdg-app-paths",
+      "selectedLicense": "MIT",
+      "sha256": "284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455",
+      "sourceUrl": "rivy/js.xdg-app-paths",
+      "version": "5.1.0"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/xdg-portable-7.3.0.txt",
+      "licenseExpression": "MIT",
+      "licenseSource": "node_modules/xdg-portable/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "xdg-portable",
+      "packagePath": "node_modules/xdg-portable",
+      "selectedLicense": "MIT",
+      "sha256": "284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455",
+      "sourceUrl": "rivy/js.xdg-portable",
+      "version": "7.3.0"
     },
     {
       "archivePath": "LICENSES/dependencies/xml-js-1.6.11.txt",
@@ -1034,7 +1362,7 @@
       "version": "4.6.7"
     },
     {
-      "archivePath": "LICENSES/dependencies/zustand-5.0.15.txt",
+      "archivePath": "LICENSES/dependencies/zustand-5.1.1.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/zustand/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -1044,7 +1372,7 @@
       "selectedLicense": "MIT",
       "sha256": "c1e6e266563517467b1bf874817d23e426f3149252bd7d42758cd697514b8417",
       "sourceUrl": "https://github.com/pmndrs/zustand.git",
-      "version": "5.0.15"
+      "version": "5.1.1"
     }
   ],
   "schemaVersion": 1

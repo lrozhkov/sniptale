@@ -1,6 +1,15 @@
 import type { Textbox } from 'fabric';
 import { translate } from '../../../../platform/i18n';
 import { synchronizeEditorDrawingTextLayout } from '../../../drawing/object/vector';
+import {
+  resolveDrawingTextFontFamily,
+  type DrawingFontFamily,
+} from '../../../../features/drawing/public';
+import {
+  readEditorDrawingObject,
+  syncEditorDrawingTextObject,
+  writeEditorDrawingObject,
+} from '../../../drawing/object/metadata';
 
 type TextboxWithLifecycle = Textbox & {
   sniptaleDrawingTextChangedHandler?: (() => void) | undefined;
@@ -10,7 +19,7 @@ type TextboxWithLifecycle = Textbox & {
 
 type TextboxEditSnapshot = Pick<
   Textbox,
-  'height' | 'left' | 'text' | 'top' | 'width' | 'selectionStart' | 'selectionEnd'
+  'height' | 'left' | 'text' | 'top' | 'width' | 'selectionStart' | 'selectionEnd' | 'fontFamily'
 > & {
   drawingJson: string | undefined;
   automaticWidth: boolean | undefined;
@@ -29,6 +38,7 @@ export function beginEditorTextboxEditing(textbox: Textbox): void {
     maxWidth: textbox.sniptaleDrawingTextMaxWidth,
     selectionStart: textbox.selectionStart,
     selectionEnd: textbox.selectionEnd,
+    fontFamily: textbox.fontFamily,
     height: textbox.height,
     left: textbox.left,
     text: textbox.text,
@@ -36,6 +46,22 @@ export function beginEditorTextboxEditing(textbox: Textbox): void {
     width: textbox.width,
     ...(textbox.group ? { scenePosition: textbox.getXY() } : {}),
   });
+}
+
+/** Keep the same native textarea, selection and live text during a font change. */
+export function setEditingTextboxFont(textbox: Textbox, fontFamily: DrawingFontFamily): boolean {
+  const drawing = readEditorDrawingObject(textbox);
+  if (!textbox.isEditing || drawing?.kind !== 'text') return false;
+  textbox.set({ fontFamily: resolveDrawingTextFontFamily(fontFamily) });
+  writeEditorDrawingObject(textbox, { ...drawing, fontFamily });
+  synchronizeEditorDrawingTextLayout(textbox);
+  textbox.updateTextareaPosition();
+  syncEditorDrawingTextObject(textbox);
+  if (!textbox.text.trim()) return false;
+  // Escape can cancel subsequent typing, leaving the explicit style edit intact.
+  editSnapshots.delete(textbox);
+  beginEditorTextboxEditing(textbox);
+  return true;
 }
 
 function restoreTextboxLayoutMode(textbox: Textbox, snapshot: TextboxEditSnapshot): void {
@@ -49,6 +75,7 @@ export function cancelEditorTextboxEditing(textbox: Textbox): void {
   const snapshot = editSnapshots.get(textbox);
   if (snapshot) {
     textbox.set({
+      fontFamily: snapshot.fontFamily,
       height: snapshot.height,
       left: snapshot.left,
       text: snapshot.text,

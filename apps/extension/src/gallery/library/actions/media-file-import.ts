@@ -1,3 +1,7 @@
+import {
+  createProjectAssetMediaId,
+  createRecordingMediaId,
+} from '../../../features/media-hub/media-id';
 import { importLocalMediaFile } from '../../../workflows/media-hub/import-file';
 import type { GalleryImportController } from './controller-types';
 import { registerGalleryImportAbortController } from './backup';
@@ -26,6 +30,7 @@ export async function importMediaFile(
 }
 
 interface MediaFileOutcome {
+  mediaId?: string;
   failed: boolean;
   imported: boolean;
 }
@@ -38,8 +43,14 @@ async function processMediaFile(args: {
   if (args.isConflict) return { failed: false, imported: false };
   if (!resolveMediaImportMimeType(args.file)) return { failed: true, imported: false };
   try {
-    await importMediaFile(args.file, args.signal);
-    return { failed: false, imported: true };
+    const id = await importMediaFile(args.file, args.signal);
+    if (!id) return { failed: false, imported: true };
+    const video = resolveMediaImportMimeType(args.file)?.startsWith('video/');
+    return {
+      failed: false,
+      imported: true,
+      mediaId: video ? createRecordingMediaId(id) : createProjectAssetMediaId(id),
+    };
   } catch {
     if (args.signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
     return { failed: true, imported: false };
@@ -65,6 +76,7 @@ async function runMediaFileImport(args: {
     totalRoots: args.files.length,
   });
 
+  const ids: string[] = [];
   let imported = 0;
   const failedFilenames: string[] = [];
   let processedBytes = 0;
@@ -85,6 +97,7 @@ async function runMediaFileImport(args: {
       if (!outcome) break;
       if (outcome.imported) imported += 1;
       else skipped += 1;
+      if (outcome.mediaId) ids.push(outcome.mediaId);
       if (outcome.failed) failedFilenames.push(file.name);
       processedBytes += file.size;
       args.controller.actions.surface.setActiveImport((current) =>
@@ -120,7 +133,13 @@ async function runMediaFileImport(args: {
           }
         : current
     );
-    if (imported > 0) await args.controller.actions.storage.refresh();
+    if (imported > 0) {
+      try {
+        await args.controller.actions.storage.refresh();
+      } finally {
+        if (ids.length > 0) args.controller.state.folders?.offerImport(ids);
+      }
+    }
   } finally {
     releaseAbortController();
   }

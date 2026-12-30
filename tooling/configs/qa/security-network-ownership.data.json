@@ -17,6 +17,18 @@
   ],
   "secretHeaderOwners": [
     {
+      "file": "apps/extension/src/background/runtime/native-app/render-transfer.ts",
+      "owner": "native-render-capabilities",
+      "justification": "A selected Windows controller grants a single block transfer over IPv4 loopback after explicit user consent.",
+      "reviewNote": "Use a fresh ticket for one PUT or GET. Require current native and loopback permissions. Check the connection, block size, offset, digest and lifetime. Reject redirects and ranges. Keep headers, tickets and response data out of diagnostics."
+    },
+    {
+      "file": "apps/extension/src/workflows/sync-transfer/s3-transport.ts",
+      "owner": "sync-s3-provider",
+      "justification": "The S3 transport signs each HTTPS request for the selected bucket and prefix.",
+      "reviewNote": "Use a fresh signature for the exact method, host, path, query and payload. Check the current connection and origin permission after signing. Omit cookies and reject redirects. Limit XML before use. Drain requests and response bodies. Keep headers, keys, URLs and provider errors out of diagnostics."
+    },
+    {
       "file": "apps/extension/src/background/ai/llm/transport/request.ts",
       "owner": "background-llm-transport",
       "justification": "The background LLM transport passes resolved model credentials to the canonical SDK provider runtime with the guarded network transport.",

@@ -11,19 +11,28 @@ import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
 vi.mock('../../composition/persistence/sync-catalog/catalog-cache', () => ({
   loadSyncCatalogCache: vi.fn(),
   replaceSyncCatalogCache: vi.fn(),
+  markSyncCatalogIncomplete: vi.fn(async () => {
+    incomplete = true;
+    return true;
+  }),
 }));
 let snapshot: CachedSyncManifest[];
+let incomplete: boolean;
 beforeEach(() => {
   snapshot = [];
+  incomplete = false;
   vi.mocked(loadSyncCatalogCache)
     .mockReset()
     .mockImplementation(async () => ({
       profileCreatedAt: 123,
       manifests: snapshot,
+      ...(incomplete ? { incomplete: true as const } : {}),
     }));
   vi.mocked(replaceSyncCatalogCache)
     .mockReset()
-    .mockImplementation(async (_, __, ___, rows) => {
+    .mockImplementation(async (_, __, ___, rows, expected) => {
+      if (expected && expected.manifests !== snapshot) return false;
+      incomplete = false;
       snapshot = [...rows];
       return true;
     });
@@ -102,7 +111,10 @@ it('lists fully for cold, warm and bypass refreshes and GETs only one added mani
   expect(await refresh(io.remote)).toEqual(cold);
   expect(io.reads).toEqual([]);
   expect(loadSyncCatalogCache).toHaveBeenLastCalledWith('space', 7);
-  expect(replaceSyncCatalogCache).toHaveBeenLastCalledWith('space', 7, 123, snapshot);
+  expect(replaceSyncCatalogCache).toHaveBeenLastCalledWith('space', 7, 123, snapshot, {
+    profileCreatedAt: 123,
+    manifests: snapshot,
+  });
   const child = await fixture('child', ['parent'], 2);
   io.data.set(child.recordKey, new Blob([child.recordText]));
   expect((await refresh(io.remote)).operations.size).toBe(2);
@@ -111,6 +123,28 @@ it('lists fully for cold, warm and bypass refreshes and GETs only one added mani
   expect((await refresh(io.remote, true)).operations.size).toBe(2);
   expect(io.reads).toEqual([first.recordKey, child.recordKey]);
   expect(io.listings).toEqual(Array(4).fill(`.sniptale/${hashSyncText('space')}/records/`));
+});
+
+it('reports only the digest committed by this bypass listing', async () => {
+  const first = await fixture();
+  const io = remoteStore([first]);
+  const digest = 'b'.repeat(64);
+  vi.mocked(replaceSyncCatalogCache).mockImplementationOnce(
+    async (_, __, ___, rows, _previous, committed) => {
+      expect(rows.map((item) => item.manifestKey)).toEqual([first.recordKey]);
+      committed?.(digest);
+      snapshot = [];
+      return true;
+    }
+  );
+  const checked = await refresh(io.remote, true);
+  expect(checked).toMatchObject({ cacheUpdated: true, snapshotDigest: digest });
+  expect(io.reads).toEqual([first.recordKey]);
+  expect(snapshot).toEqual([]);
+  vi.mocked(replaceSyncCatalogCache).mockResolvedValueOnce(false);
+  const rejected = await refresh(io.remote, true);
+  expect(rejected.cacheUpdated).toBe(false);
+  expect(rejected).not.toHaveProperty('snapshotDigest');
 });
 
 it('falls back for wrong cached size, exact bytes, key hash and wire parser refusal', async () => {
@@ -142,21 +176,21 @@ it('falls back for wrong cached size, exact bytes, key hash and wire parser refu
     { key: invalidKey, code: 'invalid-manifest' },
   ]);
   expect(io.reads).toEqual([invalidKey]);
-  expect(snapshot).toEqual([]);
+  expect(snapshot[0]?.manifestKey).toBe(invalidKey);
+  expect(incomplete).toBe(true);
 });
 
-it('omits deleted cached ancestors and quarantines contradictions in either order', async () => {
+it('preserves missing cached ancestors and quarantines contradictions in either order', async () => {
   const parent = await fixture();
   const child = await fixture('child', ['parent'], 2);
   const io = remoteStore([parent, child]);
   await refresh(io.remote);
   io.data.delete(parent.recordKey);
   io.reads.length = 0;
-  const missing = await refresh(io.remote);
-  expect(missing.pending).toEqual(['child']);
-  expect(missing.operations.size).toBe(0);
-  expect(io.reads).toEqual([]);
-  expect(snapshot.map((entry) => entry.manifestKey)).toEqual([child.recordKey]);
+  await expect(refresh(io.remote)).rejects.toMatchObject({ code: 'unavailable' });
+  expect(io.reads).toEqual([child.recordKey]);
+  expect(snapshot.map((entry) => entry.manifestKey)).toEqual([parent.recordKey, child.recordKey]);
+  expect(incomplete).toBe(true);
   const contradictory = await fixture('parent', [], 3, 'different-root');
   for (const records of [
     [child, parent, contradictory],
@@ -260,7 +294,8 @@ it('preserves page and item limits when a warm cache exists', async () => {
     { key: first.recordKey, code: 'invalid-manifest' },
   ]);
   expect(io.reads).toEqual([]);
-  expect(snapshot).toEqual([]);
+  expect(snapshot).toBe(previous);
+  expect(incomplete).toBe(true);
 });
 
 it('does not list or replace after cancellation while loading the cache', async () => {
@@ -360,10 +395,12 @@ it('keeps overlapping refresh results bound to their own complete listings', asy
   expect(snapshot.map((entry) => entry.manifestKey)).toEqual([parent.recordKey, child.recordKey]);
   releaseOlder();
   const oldResult = await pendingOlder;
+  expect(oldResult.cacheUpdated).toBe(false);
   expect([...oldResult.operations.keys()]).toEqual(['parent']);
   expect([...newResult.operations.keys()]).toEqual(['child', 'parent']);
-  expect(snapshot.map((entry) => entry.manifestKey)).toEqual([parent.recordKey]);
-  expect(older.reads).toEqual([parent.recordKey]);
+  expect(snapshot.map((entry) => entry.manifestKey)).toEqual([parent.recordKey, child.recordKey]);
+  expect(older.reads).toEqual([parent.recordKey, parent.recordKey]);
+  expect(older.listings).toHaveLength(2);
   expect(newer.reads).toEqual([parent.recordKey, child.recordKey]);
   expect(replaceSyncCatalogCache).toHaveBeenCalledTimes(2);
 });
@@ -382,4 +419,102 @@ it('bypass detects a same-size remote rewrite that normal immutable cache hits c
   expect(io.reads).toEqual([first.recordKey]);
   expect(checked.operations.size).toBe(0);
   expect(checked.invalid).toEqual([{ key: first.recordKey, code: 'invalid-manifest' }]);
+});
+
+it('keeps the last complete snapshot when an established namespace disappears', async () => {
+  const io = remoteStore([await fixture()]);
+  await refresh(io.remote);
+  const old = snapshot;
+  const list = io.remote.list;
+  io.remote.list = async () => {
+    throw new SyncRemoteError('missing', 404);
+  };
+  await expect(refresh(io.remote, true)).rejects.toMatchObject({ code: 'unavailable' });
+  expect(snapshot).toEqual(old);
+  io.remote.list = list;
+  expect((await refresh(io.remote, true)).invalid).toEqual([]);
+  expect(snapshot).toEqual(old);
+});
+
+it('does not replace a complete snapshot when a new manifest is damaged', async () => {
+  const io = remoteStore([await fixture()]);
+  await refresh(io.remote);
+  const old = snapshot;
+  const extra = await fixture('next', ['parent'], 2);
+  io.data.set(extra.recordKey, new Blob(['bad']));
+  expect((await refresh(io.remote)).invalid).toHaveLength(1);
+  expect(snapshot).toEqual(old);
+  expect(incomplete).toBe(true);
+  io.data.set(extra.recordKey, new Blob([extra.recordText]));
+  expect((await refresh(io.remote)).operations.size).toBe(2);
+  expect(snapshot).toHaveLength(2);
+});
+
+it('refuses missing keys after part damage and retries the full checked inventory', async () => {
+  const parent = await fixture();
+  const child = await fixture('child', ['parent'], 2);
+  const remote = remoteStore([parent]);
+  const damaged = {
+    profileCreatedAt: 123,
+    manifests: [],
+    damaged: true as const,
+    incomplete: true as const,
+    damagedKeys: [parent.recordKey, child.recordKey],
+  };
+  vi.mocked(loadSyncCatalogCache).mockResolvedValueOnce(damaged);
+  await expect(refresh(remote.remote)).rejects.toMatchObject({ code: 'unavailable' });
+  expect(replaceSyncCatalogCache).not.toHaveBeenCalled();
+  expect(remote.listings).toHaveLength(2);
+  remote.data.set(child.recordKey, new Blob([child.recordText]));
+  vi.mocked(loadSyncCatalogCache).mockResolvedValueOnce({ ...damaged, manifests: snapshot });
+  expect((await refresh(remote.remote)).operations.size).toBe(2);
+  expect(snapshot.map((row) => row.manifestKey)).toEqual([parent.recordKey, child.recordKey]);
+});
+it('requires a second consistent nonempty inventory after damage to the index itself', async () => {
+  const parent = await fixture();
+  const remote = remoteStore([parent]);
+  const damaged = {
+    profileCreatedAt: 123,
+    manifests: snapshot,
+    damaged: true as const,
+    incomplete: true as const,
+  };
+  vi.mocked(loadSyncCatalogCache).mockResolvedValueOnce(damaged);
+  const list = remote.remote.list;
+  remote.remote.list = async (prefix, options) => {
+    const value = await list(prefix, options);
+    remote.data.clear();
+    return value;
+  };
+  const read = remote.remote.read;
+  remote.remote.read = async (key, signal) =>
+    key === parent.recordKey ? new Blob([parent.recordText]).stream() : read(key, signal);
+  await expect(refresh(remote.remote)).rejects.toMatchObject({ code: 'unavailable' });
+  expect(replaceSyncCatalogCache).not.toHaveBeenCalled();
+});
+
+it('requires a single listing covering both the cached and the newly verified roots', async () => {
+  const a = await fixture('a', [], 1, 'root-a');
+  const b = await fixture('b', [], 2, 'root-b');
+  const io = remoteStore([a]);
+  await refresh(io.remote);
+  const old = snapshot;
+  io.data.set(b.recordKey, new Blob([b.recordText]));
+  const list = io.remote.list;
+  const visibility = [b.recordKey, a.recordKey];
+  io.remote.list = async (prefix, options) => {
+    const page = await list(prefix, options);
+    const key = visibility.shift();
+    return key ? { ...page, objects: page.objects.filter((entry) => entry.key === key) } : page;
+  };
+  await expect(refresh(io.remote, true)).rejects.toMatchObject({ code: 'unavailable' });
+  expect(io.reads).toEqual([a.recordKey, b.recordKey, a.recordKey]);
+  expect(incomplete).toBe(true);
+  expect(snapshot).toBe(old);
+  expect(replaceSyncCatalogCache).toHaveBeenCalledOnce();
+  const recovered = await refresh(io.remote, true);
+  expect(recovered.cacheUpdated).toBe(true);
+  expect(recovered.roots.size).toBe(2);
+  expect(incomplete).toBe(false);
+  expect(snapshot.map((row) => row.manifestKey)).toEqual([a.recordKey, b.recordKey]);
 });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { hideAllToasts } from '@sniptale/ui/product-feedback/toast-service';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -39,11 +40,33 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => {
     root.unmount();
+    // Palette load failures mount notifications outside the inspector root.
+    hideAllToasts();
   });
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  const toasts = document.querySelectorAll('[data-ui="shared.toast.host"]');
+  expect([...toasts].map((toast) => toast.textContent)).toEqual([]);
 });
+
+async function changeDisclosure(details: HTMLDetailsElement, change: () => void) {
+  const toggles = vi.fn();
+  details.addEventListener('toggle', toggles);
+  try {
+    await act(async () => {
+      const toggled = new Promise<void>((resolve) => {
+        details.addEventListener('toggle', () => resolve(), { once: true });
+      });
+      change();
+      await toggled;
+    });
+    expect(toggles).toHaveBeenCalledOnce();
+    expect(toggles.mock.calls[0]![0]).toBeInstanceOf(ToggleEvent);
+  } finally {
+    details.removeEventListener('toggle', toggles);
+  }
+}
 
 function styleTabs(container: ParentNode) {
   const inspector = container.querySelector('[data-ui="gallery.videoReview.sourceStyleInspector"]');
@@ -61,7 +84,7 @@ function findButton(container: ParentNode, label: string): HTMLButtonElement {
   return match;
 }
 
-it('keeps the background on Canvas and groups Header and Filter in Style in both presentations', async () => {
+it('keeps Canvas, Header and Filter at the same level in both presentations', async () => {
   const advanced = createQuickEditAdvancedState();
   const renderScene = (presentation: 'sections' | 'all') => (
     <ReviewInspectorPresentation value={presentation} section="scene">
@@ -98,50 +121,48 @@ it('keeps the background on Canvas and groups Header and Filter in Style in both
   const topTabs = [...host.querySelectorAll<HTMLButtonElement>(topTabSelector)];
   expect(topTabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
     'gallery.videoReview.canvas',
-    'videoEditor.sidebar.inspectorGroupStyle',
-  ]);
-  expect(host.querySelector('[role="tab"][aria-controls$="-background"]')).toBeNull();
-  expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
-  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
-
-  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
-  await act(async () => topTabs[1]!.click());
-  const nestedTabs = styleTabs(host);
-  expect(nestedTabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
     'gallery.videoReview.styleHeader',
     'videoEditor.sidebar.sourceFiltersEnabled',
   ]);
+  expect(host.querySelector('[role="tab"][aria-controls$="-background"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-style"]')).toBeNull();
+
+  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
+  await act(async () => topTabs[1]!.click());
+  expect(host.querySelectorAll('[role="tablist"]')).toHaveLength(1);
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).not.toBeNull();
   expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).toBeNull();
 
-  const tablist = nestedTabs[0]!.closest<HTMLElement>('[role="tablist"]')!;
-  nestedTabs[0]!.focus();
+  topTabs[1]!.focus();
   for (const [key, index] of [
-    ['ArrowRight', 1],
+    ['ArrowRight', 2],
+    ['ArrowLeft', 1],
     ['Home', 0],
-    ['End', 1],
+    ['End', 2],
   ] as const) {
     await act(async () => {
-      tablist.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     });
-    expect(nestedTabs[index]!.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(nestedTabs[index]);
+    const active = topTabs[index]!;
+    expect(active.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(active);
+    expect(host.querySelector('[role="tabpanel"]')?.id).toBe(active.getAttribute('aria-controls'));
   }
   expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).not.toBeNull();
 
   await act(async () => root.render(renderScene('all')));
-  const disclosures = [
-    ...host.querySelectorAll<HTMLElement>(
-      '[data-ui="gallery.videoReview.inspectorSections"] > [data-ui="gallery.videoReview.disclosure"]'
-    ),
-  ];
-  expect(disclosures.map((node) => node.querySelector('summary')?.textContent)).toEqual([
-    'gallery.videoReview.canvas',
-    'videoEditor.sidebar.inspectorGroupStyle',
-  ]);
-  expect(styleTabs(host)).toHaveLength(2);
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  for (const id of ['header', 'filter']) {
+    const group = host.querySelector(`[data-style-tab="${id}"] > details`)!;
+    expect(group.getAttribute('data-level')).toBe('section');
+    expect(group.parentElement?.closest('.sniptale-disclosure')).toBeNull();
+  }
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
+  await act(async () => root.render(renderScene('sections')));
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('aria-label')).toBe(
+    'videoEditor.sidebar.sourceFiltersEnabled'
+  );
 });
 
 it('routes two simultaneously mounted Style inspectors independently to their own callbacks', async () => {
@@ -233,7 +254,12 @@ it('routes two simultaneously mounted Style inspectors independently to their ow
     overrideRoot.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')
   ).not.toBeNull();
 
+  const headerSummary = baseRoot.querySelector('[data-style-tab="header"] summary')!;
+  expect(headerSummary.textContent).toContain('windowHeader.none');
   await act(async () => findButton(baseRoot, 'windowHeader.browser').click());
+  expect(headerSummary.textContent).toContain('windowHeader.browser');
+  const scale = findButton(baseRoot, 'windowHeader.scale');
+  expect(scale.textContent).toContain('windowHeader.scaleAuto');
   expect(baseHeaderChange).toHaveBeenCalledOnce();
   expect(overrideHeaderChange).not.toHaveBeenCalled();
 
@@ -357,6 +383,7 @@ it('keeps tabs and filter inspection usable while disabled or pending without mu
   const stageDetails = stage.querySelector<HTMLDetailsElement>('details')!;
   const stageSummary = stageDetails.querySelector<HTMLElement>('summary')!;
   const stageBody = document.getElementById(stageSummary.getAttribute('aria-controls')!)!;
+  expect(stageSummary.closest('[aria-disabled="true"]')).toBeNull();
   expect(stageDetails.open).toBe(false);
   expect(stageBody.hidden).toBe(true);
   await act(async () => stageSummary.click());
@@ -400,9 +427,8 @@ it('keeps navigation and group disclosures usable while inherited or disabled wi
   );
 
   const toggleDetails = async (details: HTMLDetailsElement, open: boolean) => {
-    await act(async () => {
+    await changeDisclosure(details, () => {
       details.open = open;
-      details.dispatchEvent(new Event('toggle'));
     });
   };
 
@@ -418,6 +444,9 @@ it('keeps navigation and group disclosures usable while inherited or disabled wi
     '[data-style-tab="background"] details.sniptale-disclosure'
   )!;
   expect(backgroundDetails.open).toBe(true);
+  const modeControl = backgroundDetails.querySelector('[data-style-family-mode="background"]');
+  expect(modeControl).not.toBeNull();
+  expect(modeControl?.closest('fieldset:disabled')).toBeNull();
   await toggleDetails(backgroundDetails, false);
   expect(backgroundDetails.open).toBe(false);
   await toggleDetails(backgroundDetails, true);
@@ -429,7 +458,8 @@ it('keeps navigation and group disclosures usable while inherited or disabled wi
     '[data-style-tab="header"] details[data-ui="gallery.videoReview.styleGroup"]'
   )!;
   const headerSummary = headerDetails.querySelector<HTMLElement>('summary')!;
-  expect(headerSummary.closest('fieldset:disabled')).toBeNull();
+  expect(headerSummary.closest('fieldset:disabled, [aria-disabled="true"]')).toBeNull();
+  expect(headerDetails.querySelector('[data-style-family-mode="windowHeader"]')).not.toBeNull();
   expect(headerDetails.open).toBe(true);
   await toggleDetails(headerDetails, false);
   expect(headerDetails.open).toBe(false);
@@ -447,12 +477,16 @@ it('keeps navigation and group disclosures usable while inherited or disabled wi
   const filterDetails = host.querySelector<HTMLDetailsElement>(
     '[data-style-tab="filter"] details[data-ui="gallery.videoReview.styleGroup"]'
   )!;
-  expect(
-    filterDetails.querySelector<HTMLElement>('summary')!.closest('fieldset:disabled')
-  ).toBeNull();
+  const filterSummary = filterDetails.querySelector<HTMLElement>('summary')!;
+  expect(filterSummary.closest('fieldset:disabled, [aria-disabled="true"]')).toBeNull();
+  const mode = filterDetails.querySelector('[data-style-family-mode="sourceFilters"]')!;
+  expect(mode).not.toBeNull();
+  expect(mode.textContent).toContain('gallery.videoReview.styleFamilyMode');
+  expect(findButton(mode, 'gallery.videoReview.styleModeCustom').matches(':disabled')).toBe(false);
   expect(filterDetails.open).toBe(true);
   await toggleDetails(filterDetails, false);
   expect(filterDetails.open).toBe(false);
+  expect(filterSummary.textContent).toContain('gallery.videoReview.styleModeTrackDefault');
   await toggleDetails(filterDetails, true);
   expect(filterDetails.open).toBe(true);
   expect(findButton(host, 'videoEditor.sidebar.sourceFiltersAdd').disabled).toBe(true);
@@ -594,9 +628,8 @@ it('exposes family modes and both transitions for selected Style intervals', asy
   ).toBeNull();
 
   // Choosing Dissolve on Entry commits only enter with default 0.5s duration.
-  await act(async () =>
-    findButton(enterSection, 'gallery.videoReview.styleTransitionEnter').click()
-  );
+  const trigger = findButton(enterSection, 'gallery.videoReview.styleTransitionEnter');
+  await act(async () => trigger.click());
   const dissolveOption = host.querySelector<HTMLButtonElement>(
     '[data-ui="gallery.videoReview.presetDrawer"] [data-preset-value="dissolve"]'
   )!;
@@ -609,14 +642,12 @@ it('exposes family modes and both transitions for selected Style intervals', asy
   });
 
   // Active Entry + Exit render independent duration/parameters and clearing Entry preserves Exit.
-  await act(async () =>
-    root.render(
-      renderSelected({
-        enter: { type: 'fade-black', duration: 0.5, color: '#112233' },
-        exit: { type: 'gl', duration: 0.8, selection: glSelection, easing: 'LINEAR' },
-      })
-    )
-  );
+  const transitions = {
+    enter: { type: 'fade-black', duration: 0.5, color: '#112233' },
+    exit: { type: 'gl', duration: 0.8, selection: glSelection, easing: 'LINEAR' },
+  } as const;
+  await act(async () => root.render(renderSelected(transitions)));
+  expect(document.activeElement).toBe(trigger);
   const activeEnter = host.querySelector('[data-ui="gallery.videoReview.styleTransition.enter"]')!;
   const activeExit = host.querySelector('[data-ui="gallery.videoReview.styleTransition.exit"]')!;
   expect(
@@ -636,13 +667,68 @@ it('exposes family modes and both transitions for selected Style intervals', asy
   await act(async () => noneOption.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   expect(onTransitionChange).toHaveBeenLastCalledWith('enter', null);
 
-  // Show All presentation renders all 4 top-level sections as disclosures.
-  await act(async () => root.render(renderSelected({ presentation: 'all' })));
+  // Collapsing Exit keeps its duration visible and does not collapse Entry in either view.
+  const exitDetails = activeExit.closest('details')!;
+  await changeDisclosure(exitDetails, () => exitDetails.querySelector('summary')!.click());
+  const calls = onTransitionChange.mock.calls.length;
+  const edgeDetails = (edge: 'enter' | 'exit') =>
+    host
+      .querySelector(`[data-ui="gallery.videoReview.styleTransition.${edge}"]`)!
+      .closest('details')!;
+  for (const presentation of ['all', 'sections', 'all'] as const) {
+    await act(async () => root.render(renderSelected({ ...transitions, presentation })));
+    expect(edgeDetails('enter').open).toBe(true);
+    expect(edgeDetails('exit').open).toBe(false);
+    expect(edgeDetails('exit').querySelector('summary')!.textContent).toContain('0:00.800');
+  }
+  expect(onTransitionChange).toHaveBeenCalledTimes(calls);
   expect(
     host.querySelectorAll(
       '[data-section="background"], [data-section="header"], [data-section="filter"], [data-section="transitions"]'
     )
   ).toHaveLength(4);
+});
+
+it('keeps only the editable binding with transitions and no duplicate interval', async () => {
+  const renderTiming = (presentation: 'all' | 'sections', edges = true) => (
+    <ReviewInspectorPresentation value={presentation} section="selected" selectionScope="style">
+      <ReviewSourceStyleInspector
+        videoOnly
+        actions={<button type="button">Delete</button>}
+        background={createQuickEditAdvancedState().background}
+        windowHeader={undefined}
+        sourceFilters={undefined}
+        transitions={edges ? { enter: undefined, exit: undefined, onChange: vi.fn() } : undefined}
+        binding={edges ? <button type="button">Binding</button> : null}
+      />
+    </ReviewInspectorPresentation>
+  );
+  await act(async () => root.render(renderTiming('sections')));
+  expect(styleTabs(host)).toHaveLength(3);
+  expect(host.querySelector('[aria-controls$="-time"]')).toBeNull();
+  await act(async () => styleTabs(host).at(-1)!.click());
+  const transitions = () => host.querySelector('[data-style-tab="transitions"]')!;
+  expect(
+    transitions().querySelector(
+      '[data-style-interval], output[aria-label="gallery.videoReview.rangeStart"]'
+    )
+  ).toBeNull();
+  const binding = findButton(transitions(), 'Binding');
+  await act(async () => root.render(renderTiming('sections')));
+  expect(findButton(transitions(), 'Binding')).toBe(binding);
+  await act(async () => root.render(renderTiming('all')));
+  expect(transitions().textContent).toContain('Binding');
+  expect(host.querySelector('[data-style-interval]')).toBeNull();
+  for (const section of ['header', 'filter']) {
+    const group = host.querySelector(`[data-section="${section}"] details`)!;
+    expect(group.getAttribute('data-ui')).toBe('gallery.videoReview.styleGroup');
+    expect(group.getAttribute('data-level')).toBe('section');
+    expect(group.parentElement?.closest('details')).toBeNull();
+  }
+  await act(async () => root.render(renderTiming('sections', false)));
+  expect(styleTabs(host)).toHaveLength(2);
+  expect(host.querySelector('[data-style-interval]')).toBeNull();
+  expect(host.textContent).not.toContain('Binding');
 });
 
 it('allows only partial style replacement and applies the confirmed overlap', async () => {

@@ -1,6 +1,7 @@
 import { runtimeInfo } from '@sniptale/platform/browser/runtime';
 import {
-  MIN_SUPPORTED_NATIVE_APP_VERSION,
+  isNativeProductVersion,
+  NATIVE_REQUIRED_CAPABILITIES,
   NATIVE_APP_CACHE_SCHEMA_VERSION,
   NATIVE_APP_PROTOCOL_VERSION,
   NATIVE_APP_SETTINGS_SCHEMA_VERSION,
@@ -9,34 +10,74 @@ import {
 import type { AppHelloMessage } from '../../../contracts/native-app';
 import type { NativeAppConnectionState } from '../../../contracts/native-app/runtime';
 import { resolveNativeAppChannel } from './host';
+import { nativeHelloOffer } from './outbound';
 
-function compareSemver(left: string, right: string): number {
-  const leftParts = left.split('.').map((part) => Number.parseInt(part, 10) || 0);
-  const rightParts = right.split('.').map((part) => Number.parseInt(part, 10) || 0);
-  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
-    const delta = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
-    if (delta !== 0) {
-      return delta;
-    }
+type NativePair = readonly [protocol: number, settings: number];
+
+/** Independent version lists cannot authorize their Cartesian product. V2 pins the hello pair. */
+export function selectNativePair(
+  extension: readonly NativePair[],
+  app: readonly NativePair[],
+  explicit: boolean
+): NativePair | 'incompatible-protocol' | 'incompatible-settings' {
+  let selected: NativePair | undefined;
+  let commonProtocol = false;
+  for (const pair of extension) {
+    const [protocol, settings] = pair;
+    if (!explicit && protocol !== NATIVE_APP_PROTOCOL_VERSION) continue;
+    if (!app.some(([p]) => p === protocol)) continue;
+    commonProtocol = true;
+    if (!explicit && settings !== NATIVE_APP_SETTINGS_SCHEMA_VERSION) continue;
+    if (!app.some(([p, s]) => p === protocol && s === settings)) continue;
+    if (!selected || protocol > selected[0] || (protocol === selected[0] && settings > selected[1]))
+      selected = pair;
   }
-  return 0;
+  return selected ?? (commonProtocol ? 'incompatible-settings' : 'incompatible-protocol');
 }
 
+function belowMinimum(value: string, minimum: string): boolean {
+  const floor = minimum.split('.').map(Number);
+  for (const [index, part] of value.split('.').entries()) {
+    const delta = Number(part) - floor[index]!;
+    if (delta !== 0) return delta < 0;
+  }
+  return false;
+}
+
+type ExtensionOffer = Omit<ReturnType<typeof nativeHelloOffer>, 'capabilities'> & {
+  capabilities: readonly string[];
+};
+
+/** Verify the selected values as well as both declarations before granting any authority. */
 export function resolveNativeHandshakeFailure(
-  message: AppHelloMessage
+  message: AppHelloMessage,
+  extension: ExtensionOffer = nativeHelloOffer(runtimeInfo.getManifest().version)
 ): NativeAppConnectionState | null {
-  if (!message.supportedProtocolVersions.includes(NATIVE_APP_PROTOCOL_VERSION)) {
+  if (!NATIVE_REQUIRED_CAPABILITIES.every((item) => extension.capabilities.includes(item))) {
     return 'incompatible-protocol';
   }
-  if (!message.supportedSettingsSchemaVersions.includes(NATIVE_APP_SETTINGS_SCHEMA_VERSION)) {
-    return 'incompatible-settings';
+  for (const hello of [extension, message]) {
+    if (!hello.supportedProtocolVersions.includes(hello.protocolVersion))
+      return 'incompatible-protocol';
+    if (!hello.supportedSettingsSchemaVersions.includes(hello.settingsSchemaVersion))
+      return 'incompatible-settings';
   }
-  if (compareSemver(message.install.appVersion, MIN_SUPPORTED_NATIVE_APP_VERSION) < 0) {
-    return 'app-upgrade-required';
-  }
+  const pair = selectNativePair(
+    [[extension.protocolVersion, extension.settingsSchemaVersion]],
+    [[message.protocolVersion, message.settingsSchemaVersion]],
+    false
+  );
+  if (typeof pair === 'string') return pair;
+  const { appVersion } = message.install;
+  const { extensionVersion, minAppVersion } = extension;
   if (
-    compareSemver(runtimeInfo.getManifest().version ?? '0.0.0', message.minExtensionVersion) < 0
-  ) {
+    ![appVersion, extensionVersion, minAppVersion, message.minExtensionVersion].every(
+      isNativeProductVersion
+    )
+  )
+    return 'error';
+  if (belowMinimum(appVersion, minAppVersion)) return 'app-upgrade-required';
+  if (belowMinimum(extensionVersion, message.minExtensionVersion)) {
     return 'extension-upgrade-required';
   }
   const channel = resolveNativeAppChannel();

@@ -11,6 +11,7 @@ import {
   type NativeRecordingHistoryIntent,
   type NativeHistoryPublicationGrant,
   type NativeRecordingHistoryParent,
+  type NativeSetHistoryScope,
 } from './contracts';
 import { SupersededAssetPublicationError } from '../../assets/publication';
 import { parseAssetRef, parseAssetOwner } from '../../assets/guards';
@@ -271,11 +272,12 @@ export async function publishNativeHistoryInTransaction(
   tx: IndexedDbWriteTransaction,
   grant: NativeHistoryPublicationGrant,
   entry: RecordingTelemetryEntry,
-  current: RecordingTelemetryEntry | null
+  current: RecordingTelemetryEntry | null,
+  scope?: NativeSetHistoryScope
 ): Promise<NativeHistoryPublicationResult> {
   let admitted: Awaited<ReturnType<typeof admitNativeHistoryPublicationInTransaction>>;
   try {
-    admitted = await admitNativeHistoryPublicationInTransaction(tx, grant);
+    admitted = await admitNativeHistoryPublicationInTransaction(tx, grant, scope);
   } catch (error) {
     if (error instanceof NativeRecordingHistoryError) throw new SupersededAssetPublicationError();
     throw error;
@@ -369,8 +371,12 @@ export async function publishNativeHistoryInTransaction(
 }
 
 /** Reconstructs receipt facts from the committed source, head, byte owner and metadata ledger. */
-export async function readPublishedNativeHistory(recordingId: string, kind: 'cursor' | 'events') {
-  const intent = await createNativeRecordingHistoryStore().read(recordingId);
+export async function readPublishedNativeHistory(
+  recordingId: string,
+  kind: 'cursor' | 'events',
+  scope?: NativeSetHistoryScope
+) {
+  const intent = await createNativeRecordingHistoryStore(undefined, scope).read(recordingId);
   if (!intent) throw new SupersededAssetPublicationError();
   const grant = createNativeHistoryPublicationGrant(intent, kind);
   return runWithIndexedDbMutation(async (db) => {
@@ -383,11 +389,12 @@ export async function readPublishedNativeHistory(recordingId: string, kind: 'cur
         RECORDING_CURSOR_TRAJECTORIES_STORE,
         RECORDING_EVENTS_STORE,
         RECORDING_TELEMETRY_STORE,
+        ...(scope?.stores ?? []),
       ],
       'readwrite'
     );
     try {
-      const admitted = await admitNativeHistoryPublicationInTransaction(tx, grant);
+      const admitted = await admitNativeHistoryPublicationInTransaction(tx, grant, scope);
       const slot = kind === 'cursor' ? admitted.intent.cursor : admitted.intent.events;
       if (slot?.pull?.kind !== 'published') throw new SupersededAssetPublicationError();
       const entry = parseRecordingTelemetryEntry(
@@ -406,6 +413,7 @@ export async function readPublishedNativeHistory(recordingId: string, kind: 'cur
       )
         throw new SupersededAssetPublicationError();
       await tx.done;
+      scope?.assertCurrent();
       if (grant.descriptor.totalBlocks === 0) return null;
       return grant.kind === 'cursor'
         ? { kind: 'cursor' as const, descriptor: grant.descriptor }

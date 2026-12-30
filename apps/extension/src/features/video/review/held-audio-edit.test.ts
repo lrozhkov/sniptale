@@ -1,3 +1,5 @@
+import { parseReviewAudioClip } from './audio-clip-validation';
+import { readSpeedRamps } from './speed-ramp-storage';
 import { expect, it } from 'vitest';
 import { buildReviewAudioTimeMap, buildReviewTimeMap, createReviewDisplayMap } from './timeline';
 import { anchorReviewVisual, type ReviewVisualPlacement } from './visual-anchor';
@@ -139,4 +141,52 @@ it('authors the move using the Speed hidden beneath a Cut so removal restores th
   const audible = projectReviewVoiceover([moved], buildReviewTimeMap(14, [freeze, fast]), 'fill');
   expect(audible.every((slice) => slice.playbackRate === 1)).toBe(true);
   expect(audible.reduce((total, slice) => total + slice.duration, 0)).toBeCloseTo(8.5, 8);
+});
+
+it('trims held narration by the phase of a retained speed ramp without speeding up the take', () => {
+  const speed = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: {
+      version: 1,
+      mode: 'speed',
+      curve: 'smooth',
+      sourceStart: 2,
+      sourceEnd: 10,
+      seconds: 2.45,
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+      windowStart: 0,
+      windowEnd: 2.45,
+    },
+  } as const;
+  const display = createReviewDisplayMap(12, [speed, freeze]);
+  const map = buildReviewTimeMap(12, [speed, freeze]);
+  const clip = {
+    ...fixture().clip,
+    timelineStart: 2,
+    duration: 4.45,
+    freezePlacement: anchorReviewVisual<ReviewVisualPlacement>({ start: 2, end: 6.45 }, map)
+      .visualAnchor!,
+  };
+  const target = display.sourceToDisplay(2.3125);
+  expect(heldAudioPhaseAtDisplay(clip.freezePlacement, display, target)).toBeCloseTo(0.2, 12);
+  const trimmed = editHeldAudioPlacement({ clip, display, edge: 'start', target });
+  expect(trimmed.sourceOffset).toBeCloseTo(0.45, 12);
+  expect(trimmed.duration).toBeCloseTo(4.25, 12);
+  expect(trimmed.freezePlacement![0]!.ramp!.windowStart).toBeCloseTo(0.2, 12);
+  const played = projectReviewVoiceover([trimmed], map);
+  expect(played).toHaveLength(1);
+  expect(played[0]!.playbackRate).toBe(1);
+  expect(played[0]!.timelineStart).toBeCloseTo(2.2, 12);
+  expect(
+    parseReviewAudioClip(trimmed, { maxFreezePlacementSpans: 8, format: readSpeedRamps })
+  ).toEqual(trimmed);
+  expect(parseReviewAudioClip(trimmed, { maxFreezePlacementSpans: 8 })).toBeNull();
 });

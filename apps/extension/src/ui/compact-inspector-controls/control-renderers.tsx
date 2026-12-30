@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { resolveCompactGridClassName } from '@sniptale/ui/compact-inspector-controls/grid';
@@ -13,20 +13,27 @@ import {
 import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import { CompactSelect } from './select';
 
-export function CompactSegmentedSelector<T extends string>(props: {
+type SegmentedChoiceOption<T extends string> = {
+  disabled?: boolean;
+  description?: string;
+  icon?: React.ReactNode;
+  label: string;
+  value: T;
+};
+
+/** The selector and its labelled row use the same choice values and presentation. */
+export interface SegmentedChoiceProps<T extends string> {
   ariaLabel: string;
-  columns: 1 | 2 | 3 | 4 | 5;
-  showOptionLabels?: boolean | undefined;
-  options: Array<{
-    disabled?: boolean;
-    description?: string;
-    icon?: React.ReactNode;
-    label: string;
-    value: T;
-  }>;
+  placeholder?: string | undefined;
+  showOptionLabels?: boolean | 'auto' | undefined;
+  options: SegmentedChoiceOption<T>[];
   value: T;
   onChange: (value: T) => void;
-}) {
+}
+
+export function CompactSegmentedSelector<T extends string>(
+  props: SegmentedChoiceProps<T> & { columns: 1 | 2 | 3 | 4 | 5 }
+) {
   const inspector = useInspectorLayout();
   if (inspector) return <InspectorSegments {...props} />;
   return (
@@ -43,7 +50,7 @@ export function CompactSegmentedSelector<T extends string>(props: {
           active={option.value === props.value}
           onChange={props.onChange}
           option={option}
-          showLabel={props.showOptionLabels}
+          showLabel={props.showOptionLabels === true}
         />
       ))}
     </div>
@@ -55,11 +62,15 @@ function InspectorSegments<T extends string>(
   props: Parameters<typeof CompactSegmentedSelector<T>>[0]
 ) {
   const host = useRef<HTMLDivElement>(null);
-  const [dropdown, setDropdown] = useState(false);
+  const hintId = useId();
+  const [tooNarrow, setTooNarrow] = useState(false);
   const fitting = useInspectorFitting();
   const lifetime = useRef(0);
-  const iconOnly =
-    !props.showOptionLabels && props.options.every((option) => option.icon !== undefined);
+  const hasIcons = props.options.every((option) => option.icon != null);
+  const adaptive = props.showOptionLabels === 'auto' && hasIcons;
+  const iconOnly = !props.showOptionLabels && hasIcons;
+  const dropdown = tooNarrow && !adaptive;
+  const segmentMin = iconOnly || (adaptive && tooNarrow) ? '0' : 'max-content';
   const labelKey = JSON.stringify(
     props.options.map((option) => (!props.showOptionLabels && option.icon ? '' : option.label))
   );
@@ -73,7 +84,7 @@ function InspectorSegments<T extends string>(
     const measure = () => {
       if (
         !current() ||
-        element.matches(':focus-within') ||
+        (!adaptive && element.matches(':focus-within')) ||
         element.querySelector('[aria-expanded="true"]')
       )
         return null;
@@ -92,10 +103,12 @@ function InspectorSegments<T extends string>(
           !labels.every((value): value is string => typeof value === 'string')
         )
           return null;
-        next = measureSegmentWidth(context, labels) > available;
+        // A 16px icon, a 4px gap and the frame share the width with the text.
+        const icons = adaptive ? labels.length * 20 + 6 : 0;
+        next = measureSegmentWidth(context, labels) + icons > available;
       }
       return () => {
-        if (current()) setDropdown(next);
+        if (current()) setTooNarrow(next);
       };
     };
     const fit = () => {
@@ -121,14 +134,23 @@ function InspectorSegments<T extends string>(
       observer?.disconnect();
       element.removeEventListener('focusout', afterBlur);
     };
-  }, [fitting, iconOnly, labelKey]);
+  }, [adaptive, fitting, iconOnly, labelKey]);
   const useOverflow = useOverflowHintScope();
+  const hints = props.options.map(({ description, label }) =>
+    description && description.trim() !== label.trim() ? description : undefined
+  );
+  const selectedIndex = props.options.findIndex((option) => option.value === props.value);
+  const selectedHint = hints[selectedIndex];
   return (
     <div ref={host} className="sniptale-property-choice">
       {dropdown ? (
         <CompactSelect
           aria-label={props.ariaLabel}
+          aria-describedby={selectedHint ? hintId + '-' + selectedIndex : undefined}
+          title={selectedHint}
           value={props.value}
+          {...(props.placeholder !== undefined && { placeholder: props.placeholder })}
+          disabled={props.options.every((option) => option.disabled)}
           options={props.options}
           appearance="plain"
           onChange={props.onChange}
@@ -140,20 +162,21 @@ function InspectorSegments<T extends string>(
           data-ui="shared.ui.compact-inspector.segmented-row"
           data-property-segments=""
           data-icon-only={iconOnly ? 'true' : undefined}
+          data-adaptive-icons={adaptive ? '' : undefined}
           data-visible-icons={
-            props.showOptionLabels && props.options.some((option) => option.icon) ? '' : undefined
+            props.showOptionLabels === true && props.options.some((option) => option.icon)
+              ? ''
+              : undefined
           }
           className={'sniptale-property-segments sniptale-framed-segments'}
           style={{
-            gridTemplateColumns: `repeat(${props.options.length}, minmax(${iconOnly ? '0' : 'max-content'}, 1fr))`,
+            gridTemplateColumns: `repeat(${props.options.length}, minmax(${segmentMin}, 1fr))`,
           }}
         >
-          {props.options.map((option) => {
-            const showsLabel = !option.icon || Boolean(props.showOptionLabels);
-            const extraDescription =
-              option.description && option.description.trim() !== option.label.trim()
-                ? option.description
-                : undefined;
+          {props.options.map((option, index) => {
+            const showsLabel =
+              !option.icon || (adaptive ? !tooNarrow : Boolean(props.showOptionLabels));
+            const extraDescription = hints[index];
             const buttonTitle =
               !useOverflow || !showsLabel || extraDescription
                 ? (extraDescription ?? option.label)
@@ -164,6 +187,7 @@ function InspectorSegments<T extends string>(
                 type="button"
                 data-segment-face=""
                 aria-label={option.label}
+                aria-describedby={extraDescription ? hintId + '-' + index : undefined}
                 title={buttonTitle}
                 aria-pressed={option.value === props.value}
                 disabled={option.disabled}
@@ -184,6 +208,13 @@ function InspectorSegments<T extends string>(
           })}
         </div>
       )}
+      {hints.map((hint, index) =>
+        hint ? (
+          <span key={props.options[index]!.value} hidden id={hintId + '-' + index}>
+            {hint}
+          </span>
+        ) : null
+      )}
     </div>
   );
 }
@@ -191,13 +222,7 @@ function InspectorSegments<T extends string>(
 function SegmentedOption<T extends string>(props: {
   active: boolean;
   showLabel?: boolean | undefined;
-  option: {
-    disabled?: boolean;
-    description?: string;
-    icon?: React.ReactNode;
-    label: string;
-    value: T;
-  };
+  option: SegmentedChoiceOption<T>;
   onChange: (value: T) => void;
 }) {
   const useOverflow = useOverflowHintScope();
@@ -221,6 +246,7 @@ function SegmentedOption<T extends string>(props: {
         '!text-[length:var(--sniptale-compact-font-size,11px)] !leading-tight',
       ].join(' ')}
       aria-label={props.option.label}
+      aria-description={extraDescription}
       aria-pressed={props.active}
       disabled={props.option.disabled === true}
       title={buttonTitle}

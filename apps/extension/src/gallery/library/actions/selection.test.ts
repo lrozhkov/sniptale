@@ -18,6 +18,7 @@ import {
 import { createSelectionBackupAction, createSelectionZipAction } from './selection-export';
 import type { MediaAssetProjectUsage } from '../../../composition/persistence/media-library/usage';
 
+const readSelected = vi.hoisted(() => vi.fn());
 const deleteExportMock = vi.hoisted(() => vi.fn());
 const deleteQuickEditMock = vi.hoisted(() => vi.fn());
 
@@ -47,6 +48,7 @@ const {
 }));
 
 vi.mock('../../../workflows/sync-transfer/editing-admission', () => ({
+  createLibraryFileReader: () => readSelected,
   runWithNativePublicationResources: async (_roots: unknown, operation: () => Promise<unknown>) =>
     operation(),
 }));
@@ -476,7 +478,7 @@ it.each([false, true])('routes quick-edit commands independently (mixed=%s)', as
   ]);
 });
 
-it('refuses direct local delete, restore, tag and zip commands for remote-only roots', async () => {
+it('refuses local mutations and reads only the selected remote file without a local fallback', async () => {
   vi.clearAllMocks();
   const remote = createRemoteRootGalleryItem({
     source: 'remote',
@@ -504,7 +506,15 @@ it('refuses direct local delete, restore, tag and zip commands for remote-only r
   await createDeleteManyAction(controller)([remote], runBusyAction);
   await createRestoreTrashAction(controller)([remote], runBusyAction);
   await createApplySelectionTagAction(controller)(runBusyAction, 'new-tag');
-  await createSelectionZipAction(controller)(runBusyAction);
+  readSelected.mockRejectedValueOnce(new Error('Version unavailable'));
+  await expect(createSelectionZipAction(controller)(runBusyAction)).rejects.toThrow(
+    'Version unavailable'
+  );
+  expect(readSelected).toHaveBeenCalledExactlyOnceWith({
+    id: 'remote-root',
+    kind: 'media',
+    remote: remote.remote.selection,
+  });
   expect(moveLibraryItemsToTrashMock).not.toHaveBeenCalled();
   expect(restoreLibraryTrashItemsMock).not.toHaveBeenCalled();
   expect(deleteMediaLibraryAssetsBatchSafelyMock).not.toHaveBeenCalled();

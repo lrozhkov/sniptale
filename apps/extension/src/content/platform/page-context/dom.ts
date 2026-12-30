@@ -3,7 +3,6 @@ import {
   isContentUiBootstrapFallbackAllowed,
   resolveContentShadowRoot,
 } from '../dom-host';
-import { resolvePortalTheme } from '@sniptale/ui/theme/safe-portal';
 
 const DEFAULT_CONTENT_RUNTIME_TREE_CLASSES = [
   'sniptale-toolbar',
@@ -86,15 +85,8 @@ export function createContentRuntimeUiGuard(options: ContentRuntimeUiOptions) {
 }
 
 export function applyContentRuntimeTheme(container: HTMLElement): void {
-  const themeOwner = resolveContentShadowRoot()?.host ?? null;
-  const theme = themeOwner ? resolvePortalTheme(themeOwner) : null;
-
-  if (!theme) {
-    container.removeAttribute('data-theme');
-    container.style.removeProperty('color-scheme');
-    return;
-  }
-
-  container.setAttribute('data-theme', theme);
-  container.style.colorScheme = theme;
+  // Overlay roots reset native properties with all: initial. Custom properties already inherit.
+  container.removeAttribute('data-theme');
+  if (resolveContentShadowRoot()) container.style.colorScheme = 'inherit';
+  else container.style.removeProperty('color-scheme');
 }

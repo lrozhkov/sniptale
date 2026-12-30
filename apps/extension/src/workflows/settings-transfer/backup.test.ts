@@ -25,6 +25,19 @@ it('requires every canonical domain and every current transfer surface for exact
   expect(isCompleteSettingsTransferBackup({ imported: partialViewport, current })).toBe(false);
 });
 
+it('accepts a legacy backup only when the missing field is interface palettes', () => {
+  const current = domainsFixture();
+  const imported = domainsFixture();
+  current['interface.preferences'] = { schemaVersion: 1, data: { theme: 'dark', palettes: {} } };
+  imported['interface.preferences'] = { schemaVersion: 1, data: { theme: 'light' } };
+  expect(isCompleteSettingsTransferBackup({ imported, current })).toBe(true);
+  current['capture.image'] = { schemaVersion: 1, data: { palettes: {} } };
+  expect(isCompleteSettingsTransferBackup({ imported, current })).toBe(false);
+  current['capture.image'] = imported['capture.image']!;
+  imported['interface.preferences'] = { schemaVersion: 1, data: { palettes: {} } };
+  expect(isCompleteSettingsTransferBackup({ imported, current })).toBe(false);
+});
+
 function domainsFixture(): Record<string, SettingsTransferDomainPayload> {
   return Object.fromEntries(
     SETTINGS_TRANSFER_DOMAIN_IDS.map((domainId) => [

@@ -200,7 +200,7 @@
   border-radius: calc(var(--sniptale-control-radius, 6px) - 1px) 0 0
     calc(var(--sniptale-control-radius, 6px) - 1px);
   background: transparent;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition: background-color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 
@@ -279,7 +279,7 @@
 ):not(:disabled) {
   opacity: 1;
   pointer-events: auto;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-inline-color-copy:hover {
   color: var(--sniptale-color-text-primary);
@@ -303,7 +303,7 @@
   );
   text-align: start;
   outline: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-gradient-value.sniptale-paint-value:disabled {
   opacity: 0.4;
@@ -348,7 +348,7 @@
   border: 1px solid var(--sniptale-control-edge, var(--sniptale-color-field-border));
   border-radius: var(--sniptale-control-radius, 6px);
   background: var(--sniptale-color-field);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition: border-color var(--sniptale-control-hover-duration, 120ms) ease;
 }
 

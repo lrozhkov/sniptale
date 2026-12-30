@@ -1,4 +1,4 @@
-import { EDITOR_RASTER_BINARY_FIELDS } from '../../../features/editor/document/raster-state';
+import { EDITOR_CANVAS_RASTER_RESOURCES } from '../../../features/editor/document/raster-state';
 import { normalizeScenarioAnnotationsInCanvasJson } from '../scenario-annotation-import';
 import { isEditorDocument } from '../../../features/editor/document/guards';
 import { type EditorDocument } from '../../../features/editor/document/types';
@@ -20,7 +20,7 @@ const MAX_RICH_SHAPE_NODES = 20_000;
 const MAX_ARRAY_ITEMS = 5_000;
 const MAX_GENERIC_STRING_LENGTH = 200_000;
 const RESOURCE_SOURCE_KEYS = new Set([
-  ...EDITOR_RASTER_BINARY_FIELDS,
+  ...EDITOR_CANVAS_RASTER_RESOURCES,
   'src',
   'source',
   'href',

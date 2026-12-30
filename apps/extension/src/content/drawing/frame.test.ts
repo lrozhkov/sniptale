@@ -267,7 +267,7 @@ it('keeps element-scroll clipping and a replacement binding after stale cleanup'
 
   expect(snapshot.style.left).toBe('106px');
   expect(snapshot.style.top).toBe('216px');
-  expect(snapshot.style.clipPath).toBe('inset(0px 0px 0px 0px)');
+  expect(snapshot.style.clipPath).toBe('inset(0px)');
 });
 
 it('reads the current scene and never falls back to stale pixels after clearing it', () => {

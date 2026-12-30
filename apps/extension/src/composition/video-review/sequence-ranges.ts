@@ -1,3 +1,8 @@
+import { SpeedRamp, type StoredSpeedRamp } from '../../features/video/review/speed-ramp';
+import {
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+} from '../../features/video/review/time-segment';
 import type { QuickEditSimpleEditConflict } from '../../features/video/review/advanced/effective';
 import { nearestReviewBoundary } from '../../features/video/review/cuts';
 import {
@@ -7,7 +12,11 @@ import {
   spanDuration,
   spanSegments,
 } from '../../features/video/review/montage/clock';
-import { discardRanges, rippleRanges } from '../../features/video/review/montage/clips';
+import {
+  discardRanges,
+  rippleRanges,
+  rangeSpeedMotion,
+} from '../../features/video/review/montage/clips';
 import { editSequence, type SequenceCommand } from '../../features/video/review/montage/commands';
 import type {
   ReviewSequence,
@@ -50,7 +59,19 @@ export function intervalImpact(track: SequenceTrack, range: SequenceRange) {
 }
 
 /** Scale only material. A hold always keeps its own wall time. */
-export function sequenceSpeedPieces(track: SequenceTrack, range: SequenceRange, rate: number) {
+export function sequenceSpeedPieces(
+  track: SequenceTrack,
+  range: SequenceRange,
+  rate: number,
+  stored?: StoredSpeedRamp
+) {
+  const bounds =
+    stored && (stored.windowStart !== 0 || stored.windowEnd !== stored.seconds)
+      ? rangeSpeedMotion(track, range)
+      : stored;
+  if (stored && !bounds) throw new RangeError('discontinuous-motion');
+  const motion =
+    stored && bounds && SpeedRamp.restore(stored, rate, bounds.sourceStart, bounds.sourceEnd);
   return track.clips.flatMap((clip) => {
     if (
       clip.still ||
@@ -67,7 +88,13 @@ export function sequenceSpeedPieces(track: SequenceTrack, range: SequenceRange, 
       const end = Math.min(range.end, part.resultEnd);
       if (end <= start) continue;
       before += end - start;
-      after += (end - start) * (part.kind === 'freeze' ? 1 : part.rate / rate);
+      if (part.kind === 'freeze') after += end - start;
+      else {
+        const a =
+          start === part.resultStart ? part.sourceStart : reviewSegmentSourceTime(part, start);
+        const b = end === part.resultEnd ? part.sourceEnd : reviewSegmentSourceTime(part, end);
+        after += motion ? motion.window(a, b).duration : (b - a) / rate;
+      }
     }
     return [{ clip, before, after }];
   });
@@ -129,12 +156,22 @@ export async function sequenceBasicRange(
     const keys = boundaries
       .map((key) => key + (clip.syncOffset ?? 0))
       .filter((key) => key > clip.sourceStart && key < clip.sourceEnd);
-    const sourceTime = clip.sourceStart + (time - clip.start) * clip.rate;
+    const segments = spanSegments(clip);
+    const part = segments.find(
+      (p) => p.kind !== 'freeze' && p.resultStart <= time && p.resultEnd >= time
+    );
+    if (!part) throw new RangeError('missing-boundaries');
+    const sourceTime = reviewSegmentSourceTime(part, time);
     const snapped = nearestReviewBoundary(sourceTime, [clip.sourceStart, ...keys, clip.sourceEnd]);
     const result =
       snapped === clip.sourceEnd
         ? entry.end
-        : clip.start + (snapped - clip.sourceStart) / clip.rate;
+        : reviewSegmentResultTime(
+            segments.find(
+              (p) => p.kind !== 'freeze' && p.sourceStart <= snapped && p.sourceEnd >= snapped
+            ) ?? part,
+            snapped
+          );
     return resultToAuthoredTime(original, result, edge);
   }
   const [start, end] = await Promise.all([

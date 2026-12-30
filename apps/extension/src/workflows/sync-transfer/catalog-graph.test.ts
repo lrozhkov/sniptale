@@ -1,15 +1,28 @@
 import { expect, it } from 'vitest';
+import { recordingSource, recordingProjectEnvelope } from './incoming.test-support';
+import { workspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
+import { buildProjectExportMediaEntry } from '../../composition/persistence/media-library/entry-mapping';
+import { createAudioClipFromAsset } from '../../features/video/project/factories/clip';
+import { createVideoProjectTrack } from '../../features/video/project/factories/creation';
+import { VideoProjectAssetType, VideoTrackKind } from '../../features/video/project/types';
+import { materializeVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-metadata';
+import { encodePortableReviewAssetRefs } from '../../composition/persistence/review-workspaces/asset-refs';
 import { createGuideProject } from '../../features/scenario/project/factories';
 import { createScenarioProjectEntry } from '../../composition/persistence/scenario/projects/entry';
 import { resolveSyncScenarioDependency } from './catalog-graph';
+import { compactCatalogAttempt } from './catalog-archive';
 import {
   createMediaLibraryEntry,
+  createProjectExportEntry,
   createVideoProjectEntryWithMediaClip,
 } from '../../composition/persistence/projects/index.test-support';
 import { encodePortableVideoProjectAssetRefs } from '../media-hub-backup/v6/root-codecs/projects';
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
-import { parsePortableMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
-import { createSyncAttempt, parseSyncOperationText } from './wire-record';
+import {
+  parsePortableMediaMetadata,
+  type PortableMediaMetadata,
+} from '../media-hub-backup/v6/root-codecs/media';
+import { createSyncAttempt, hashSyncText, parseSyncOperationText } from './wire-record';
 import { projectSyncCatalog, syncCatalogRootKey, type CatalogAttempt } from './catalog-graph';
 
 type Operation = CatalogAttempt['operation'];
@@ -88,10 +101,11 @@ async function attempt(
     operationId: id,
     rootKind,
     rootId,
+    ...(changes.reviewSourceMediaId ? { reviewSourceMediaId: changes.reviewSourceMediaId } : {}),
     kind,
     parents: [],
     dependencies: [],
-    envelope: kind === 'delete' ? null : envelope(rootKind, rootId),
+    envelope: kind === 'delete' ? null : (changes.envelope ?? envelope(rootKind, rootId)),
     objects: kind === 'delete' ? [] : [{ objectId: object.objectId, sha256: 'a'.repeat(64) }],
     ...changes,
   };
@@ -149,6 +163,121 @@ async function scenarioAttempt(
     objects: [{ objectId: object.objectId, sha256 }],
   });
 }
+
+async function archived(selected: CatalogAttempt) {
+  const physical = await createSyncAttempt(
+    selected.operationText,
+    selected.attemptId,
+    selected.objects
+  );
+  return compactCatalogAttempt(selected, new Blob([physical.recordText]));
+}
+
+it('preserves physical alternatives and quarantines conflicting digests in compact or mixed history', async () => {
+  const first = await attempt('logical');
+  const second = await attempt('logical', {}, 2);
+  const other = await attempt('logical', { rootId: 'project-asset:other' }, 3);
+  const child = await attempt('child', { parents: ['logical'] });
+  const a = await archived(first);
+  const b = await archived(second);
+  const conflict = await archived(other);
+  for (const pair of [
+    [a, b],
+    [a, second],
+    [second, a],
+  ]) {
+    const graph = projectSyncCatalog('space', [...pair, child]);
+    expect(graph.quarantined).toEqual([]);
+    expect(graph.roots.get(mediaKey)?.heads).toEqual(['child']);
+    const logical = graph.operations.get('logical')!;
+    expect(logical.attempts.map((row) => row.recordKey)).toEqual([a.recordKey, b.recordKey]);
+    for (const physical of logical.attempts) {
+      expect(physical.operation).toBe(logical.operation);
+      if (pair.includes(second)) {
+        expect(physical.operationText).toBe(first.operationText);
+        expect(physical).not.toHaveProperty('compact');
+        expect(physical).not.toHaveProperty('body');
+      }
+    }
+  }
+  for (const pair of [
+    [a, conflict],
+    [a, other],
+    [first, conflict],
+  ]) {
+    const graph = projectSyncCatalog('space', [...pair, child]);
+    expect(graph.quarantined).toEqual(['logical']);
+    expect(graph.pending).toEqual(['child']);
+    expect(graph.roots.get(mediaKey)?.blocked).toBe(true);
+    expect(graph.roots.get(syncCatalogRootKey('media', 'project-asset:other'))?.blocked).toBe(true);
+  }
+  // Only stripped metadata changes. Neither the compact header nor file digests detect it.
+  const original = await archived(await scenarioAttempt('same'));
+  const rename = await scenarioAttempt('same', [], 'a'.repeat(64), 'Renamed');
+  const renamed = await archived(rename);
+  expect(original.operation).toEqual(renamed.operation);
+  expect(original.compact?.operationSha256).not.toBe(renamed.compact?.operationSha256);
+  for (const variant of [rename, renamed]) {
+    const graph = projectSyncCatalog('space', [original, variant]);
+    expect(graph.quarantined).toEqual(['same']);
+    expect(graph.operations.size).toBe(0);
+  }
+});
+
+it('keeps media dependency lifetime and concurrent branches through compact ancestry', async () => {
+  const source = await archived(await attempt('before'));
+  const project = await archived(
+    await attempt('project-op', {
+      rootKind: 'video-project',
+      rootId: 'project',
+      dependencies: [{ mediaId, basis: ['before'] }],
+    })
+  );
+  const unchanged = await attempt('branch', { parents: ['before'] });
+  const parallel = await archived(await attempt('parallel', { parents: ['before'] }));
+  const merged = await attempt('merged', { parents: ['branch', 'parallel'] });
+  const changed = await attempt('branch', {
+    parents: ['before'],
+    objects: [{ objectId: object.objectId, sha256: 'b'.repeat(64) }],
+  });
+  const deleted = await attempt('branch', { kind: 'delete', parents: ['before'] });
+  for (const head of [merged, await archived(merged)]) {
+    for (const branch of [unchanged, changed, deleted]) {
+      const graph = projectSyncCatalog('space', [
+        project,
+        parallel,
+        head,
+        source,
+        await archived(branch),
+      ]);
+      expect(graph.roots.get(projectKey)?.unavailableDependencies).toEqual(
+        branch === unchanged ? [] : [mediaId]
+      );
+    }
+  }
+});
+
+it('checks every required Scenario child across compact changes and restored bytes', async () => {
+  const source = await archived(await scenarioAttempt('before'));
+  const rename = await scenarioAttempt('middle', ['before'], 'a'.repeat(64), 'Renamed');
+  const changed = await scenarioAttempt('middle', ['before'], 'b'.repeat(64));
+  const current = await scenarioAttempt('current', ['middle']);
+  for (const head of [current, await archived(current)]) {
+    for (const previous of [rename, changed]) {
+      const { operations } = projectSyncCatalog('space', [source, await archived(previous), head]);
+      const resolves = (children: string[]) =>
+        resolveSyncScenarioDependency(
+          operations,
+          'scenario-source',
+          children,
+          ['before'],
+          ['current']
+        );
+      expect(resolves(['scenario-child'])).toBe(previous === rename);
+      expect(resolves(['scenario-child', 'missing'])).toBe(false);
+    }
+  }
+});
 
 it('admits a Scenario dependency and rename but refuses changed child bytes at each causal node', async () => {
   const first = await scenarioAttempt('scenario-first');
@@ -516,6 +645,329 @@ it('checks every merged dependency branch before accepting unchanged original by
   ).toEqual([mediaId]);
 });
 
+function projectUsingMedia(
+  before: CatalogAttempt,
+  project = recordingProjectEnvelope(before.operation.rootId)
+) {
+  const { rootId, operationId } = before.operation;
+  return attempt('media-consumer', {
+    rootKind: 'video-project',
+    rootId: 'project',
+    envelope: project,
+    objects: [],
+    dependencies: [{ mediaId: rootId, basis: [operationId] }],
+  });
+}
+
+function reviewUsingMedia(before: CatalogAttempt) {
+  const { rootId, operationId, envelope, version, objects } = before.operation;
+  if (!envelope) throw new Error('Missing media envelope.');
+  const metadata = parsePortableMediaMetadata(envelope.metadata);
+  const { width, height, duration, mimeType, size } = metadata.entry;
+  const source = {
+    width: width ?? workspace.source.width,
+    height: height ?? workspace.source.height,
+    duration: duration ?? workspace.source.duration,
+    mimeType,
+    size,
+  };
+  const { sourceAssetId: _local, ...portable } = materializeVideoWorkspaceProject(
+    { ...workspace, aggregateId: rootId, source },
+    'Saved review'
+  );
+  return attempt('review', {
+    rootId,
+    version,
+    objects,
+    rootKind: 'video-review',
+    reviewSourceMediaId: rootId,
+    dependencies: [{ mediaId: rootId, basis: [operationId] }],
+    envelope: parseRootEnvelope({
+      ...envelope,
+      metadata: {
+        ...metadata,
+        videoReview: encodePortableReviewAssetRefs({ workspace: portable, draft: null }),
+      },
+    }),
+  });
+}
+
+async function dependencyChecker(before: CatalogAttempt, consumers: CatalogAttempt[]) {
+  const { rootId } = before.operation;
+  const published = [before, ...consumers];
+  const compact = await Promise.all(published.map(archived));
+  return async (history: CatalogAttempt[], expected: string[]) => {
+    for (const records of [
+      [...published, ...history],
+      [compact[0]!, ...consumers, ...history],
+      [...compact, ...(await Promise.all(history.map(archived)))],
+    ]) {
+      const { roots } = projectSyncCatalog('space', records);
+      expect(roots.get(syncCatalogRootKey('media', rootId))).toMatchObject({
+        heads: [history.at(-1)!.operation.operationId],
+        blocked: false,
+        deleted: false,
+      });
+      for (const { operation } of consumers) {
+        const key = syncCatalogRootKey(operation.rootKind, operation.rootId);
+        expect(roots.get(key)?.unavailableDependencies).toEqual(expected);
+      }
+    }
+  };
+}
+
+function originalFile(metadata: PortableMediaMetadata, bytes = 'src') {
+  const { id: rootId, filename, mimeType, size } = metadata.entry;
+  const objectId = metadata.originalObjectId;
+  return {
+    rootId,
+    objects: [{ objectId, sha256: hashSyncText(bytes) }],
+    envelope: parseRootEnvelope({
+      descriptor: {
+        rootKind: 'media',
+        rootId,
+        mediaSubtype: 'library-item',
+        metadataPath: 'Metadata/root.json',
+        objectCount: 1,
+        totalBytes: size,
+      },
+      metadata,
+      objects: [
+        { objectId, path: `_sniptale/assets/${objectId}/${filename}`, filename, mimeType, size },
+      ],
+    }),
+  };
+}
+
+it('keeps export reviews and projects after a tag or rename but rejects a new parent, file or lifetime', async () => {
+  const native = createProjectExportEntry({
+    id: 'saved',
+    projectId: 'absent-parent',
+    duration: 10,
+    size: 3,
+  });
+  const { assetId: _assetId, ...projectExport } = native;
+  const entry = { ...buildProjectExportMediaEntry(native), workspaceRevision: 0 };
+  const metadata = { entry, projectExport, originalObjectId: 'original' };
+  const original = originalFile(metadata);
+  const before = await attempt('export-before', original);
+  const assertDependencies = await dependencyChecker(before, [
+    await projectUsingMedia(before),
+    await reviewUsingMedia(before),
+  ]);
+  const parents = ['export-before'];
+  const tagged = await attempt('tagged', {
+    ...originalFile({ ...metadata, entry: { ...entry, tags: ['Saved'], updatedAt: 400 } }),
+    parents,
+  });
+  const { mimeType: _default, ...legacy } = projectExport;
+  const renamed = await attempt('renamed', {
+    ...originalFile({
+      ...metadata,
+      entry: { ...entry, filename: 'renamed.webm', updatedAt: 500 },
+      projectExport: { ...legacy, filename: 'renamed.webm' },
+    }),
+    parents: ['tagged'],
+  });
+  await assertDependencies([tagged], []);
+  await assertDependencies([tagged, renamed], []);
+  const rejected = [entry.id];
+  const projectId = 'different-parent';
+  const moved = originalFile({
+    ...metadata,
+    entry: { ...entry, source: { kind: 'project-export', exportId: native.id, projectId } },
+    projectExport: { ...projectExport, projectId },
+  });
+  const recreated = originalFile({
+    ...metadata,
+    projectExport: { ...projectExport, createdAt: 400 },
+  });
+  const wrongSize = originalFile({ ...metadata, projectExport: { ...projectExport, size: 4 } });
+  const changedMime = originalFile({
+    ...metadata,
+    entry: { ...entry, mimeType: 'video/mp4' },
+    projectExport: { ...projectExport, mimeType: 'video/mp4' },
+  });
+  for (const replacement of [
+    moved,
+    recreated,
+    wrongSize,
+    changedMime,
+    originalFile(metadata, 'new'),
+  ]) {
+    const changed = await attempt('replaced', { ...replacement, parents });
+    await assertDependencies([changed], rejected);
+  }
+  const deleted = await attempt('deleted', { kind: 'delete', rootId: entry.id, parents });
+  const restored = await attempt('restored', {
+    ...original,
+    kind: 'restore',
+    parents: ['deleted'],
+  });
+  await assertDependencies([deleted, restored], rejected);
+});
+
+function storedAudioProject(mediaId: string) {
+  const entry = createVideoProjectEntryWithMediaClip({ id: 'project' });
+  const asset = entry.project.assets[0]!;
+  asset.type = VideoProjectAssetType.AUDIO;
+  asset.source = { kind: 'library-asset', mediaId };
+  asset.metadata = { ...asset.metadata, width: 0, height: 0, size: 3, mimeType: 'audio/webm' };
+  const track = createVideoProjectTrack('Audio', 2, VideoTrackKind.AUDIO);
+  entry.project.tracks.push(track);
+  entry.project.clips = [createAudioClipFromAsset(track.id, asset)];
+  entry.project.duration = entry.project.clips[0]!.duration;
+  return parseRootEnvelope({
+    ...recordingProjectEnvelope(mediaId),
+    metadata: {
+      entry: { ...entry, project: encodePortableVideoProjectAssetRefs(entry.project) },
+      projectAssets: [],
+      projectExports: [],
+    },
+  });
+}
+
+it.each(['video', 'audio'] as const)(
+  'keeps a project after stored %s metadata edits but refuses replacement or recreation',
+  async (kind) => {
+    const entry = createMediaLibraryEntry({
+      id: `stored-${kind}`,
+      kind,
+      filename: 'source.webm',
+      originalFilename: 'source.webm',
+      mimeType: `${kind}/webm`,
+      size: 3,
+      workspaceRevision: 0,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    });
+    const metadata = {
+      entry: { ...entry, source: { kind: 'stored-asset' as const } },
+      originalObjectId: 'original',
+    };
+    const before = await attempt('stored-before', originalFile(metadata));
+    const audio = kind === 'audio' ? storedAudioProject(entry.id) : undefined;
+    const project = await projectUsingMedia(before, audio);
+    const assertDependencies = await dependencyChecker(before, [project]);
+    const parents = ['stored-before'];
+    const renamed = await attempt('renamed', {
+      ...originalFile({
+        ...metadata,
+        entry: { ...metadata.entry, filename: 'renamed.webm', updatedAt: 2, tags: ['Saved'] },
+      }),
+      parents,
+    });
+    await assertDependencies([renamed], []);
+    const recreated = originalFile({
+      ...metadata,
+      entry: { ...metadata.entry, createdAt: 2, updatedAt: 2 },
+    });
+    for (const replacement of [recreated, originalFile(metadata, 'new')]) {
+      const changed = await attempt('replaced', { ...replacement, parents });
+      await assertDependencies([changed], [entry.id]);
+    }
+  }
+);
+
+async function recordingWithStreams() {
+  const { metadata, envelope, objects, root } = recordingSource();
+  const { rootId } = root;
+  const original = { rootId, version: 2 as const, envelope, objects };
+  const before = await attempt('recording-before', original);
+  const assertDependencies = await dependencyChecker(before, [
+    await projectUsingMedia(before),
+    await reviewUsingMedia(before),
+  ]);
+  return { metadata, original, assertDependencies };
+}
+
+it('keeps projects and reviews available after recording tag or visibility edits with both streams', async () => {
+  const { metadata, original, assertDependencies } = await recordingWithStreams();
+  const { descriptor, ...cursor } = metadata.recording.cursorAttachment;
+  const { format, ...fields } = descriptor;
+  metadata.recording.cursorAttachment = { descriptor: { ...fields, format }, ...cursor };
+  const tagged = await attempt('tagged', {
+    ...original,
+    parents: ['recording-before'],
+    envelope: parseRootEnvelope({
+      ...original.envelope,
+      metadata: { ...metadata, entry: { ...metadata.entry, tags: ['Saved'], updatedAt: 2 } },
+      objects: [...original.envelope.objects].reverse(),
+    }),
+  });
+  const hidden = await attempt('hidden', {
+    ...original,
+    version: 4,
+    parents: ['recording-before'],
+    envelope: parseRootEnvelope({
+      ...original.envelope,
+      metadata: { ...metadata, savedIndependently: false },
+    }),
+  });
+  await assertDependencies([tagged], []);
+  await assertDependencies([hidden], []);
+});
+
+it('refuses changed recording bytes, stream origins, geometry or lifetime for projects and reviews', async () => {
+  const { metadata, original, assertDependencies } = await recordingWithStreams();
+  const rejected = [original.rootId];
+  const next = { ...original, parents: ['recording-before'] };
+  const replaced = await attempt('replaced', {
+    ...next,
+    objects: next.objects.map((item) =>
+      item.objectId === 'video' ? { ...item, sha256: hashSyncText('new') } : item
+    ),
+  });
+  await assertDependencies([replaced], rejected);
+  const deleted = await attempt('deleted', {
+    rootId: original.rootId,
+    kind: 'delete',
+    parents: next.parents,
+  });
+  const restored = await attempt('restored', {
+    ...original,
+    kind: 'restore',
+    parents: ['deleted'],
+  });
+  await assertDependencies([deleted, restored], rejected);
+  const { cursorAttachment, eventsAttachment, entry, telemetry } = metadata.recording;
+  const descriptor = { ...eventsAttachment.descriptor, streamSha256: hashSyncText('other') };
+  const replacedEvents = await attempt('replaced-events', {
+    ...next,
+    objects: next.objects.map((item) =>
+      item.objectId === eventsAttachment.objectId
+        ? { ...item, sha256: descriptor.streamSha256 }
+        : item
+    ),
+    envelope: parseRootEnvelope({
+      ...next.envelope,
+      metadata: {
+        ...metadata,
+        recording: {
+          ...metadata.recording,
+          telemetry: { ...telemetry, recordingEvents: descriptor },
+          eventsAttachment: { ...eventsAttachment, descriptor },
+        },
+      },
+    }),
+  });
+  await assertDependencies([replacedEvents], rejected);
+  for (const change of [
+    { entry: { ...entry, createdAt: 2 } },
+    { cursorAttachment: { ...cursorAttachment, width: 1279 } },
+    { cursorAttachment: { ...cursorAttachment, sourceRecordingId: 'other' } },
+    { eventsAttachment: { ...eventsAttachment, sourceRecordingId: 'other' } },
+  ]) {
+    const changed = await attempt('changed', {
+      ...next,
+      envelope: parseRootEnvelope({
+        ...next.envelope,
+        metadata: { ...metadata, recording: { ...metadata.recording, ...change } },
+      }),
+    });
+    await assertDependencies([changed], rejected);
+  }
+});
+
 it('admits recording metadata and telemetry successors but refuses byte and lifetime changes', async () => {
   const recordingMediaId = 'recording:saved-source';
   const original = envelope('media', mediaId);
@@ -565,32 +1017,7 @@ it('admits recording metadata and telemetry successors but refuses byte and life
     parents: ['recording-before'],
     envelope: updatedEnvelope,
   });
-  const projectEntry = createVideoProjectEntryWithMediaClip({ id: 'project' });
-  projectEntry.project.assets[0]!.source = { kind: 'library-asset', mediaId: recordingMediaId };
-  const projectEnvelope = parseRootEnvelope({
-    ...envelope('video-project', 'project'),
-    metadata: {
-      entry: {
-        ...projectEntry,
-        project: encodePortableVideoProjectAssetRefs(projectEntry.project),
-      },
-      projectAssets: [],
-      projectExports: [],
-    },
-    descriptor: {
-      ...envelope('video-project', 'project').descriptor,
-      objectCount: 0,
-      totalBytes: 0,
-    },
-    objects: [],
-  });
-  const project = await attempt('recording-consumer', {
-    rootKind: 'video-project',
-    rootId: 'project',
-    envelope: projectEnvelope,
-    objects: [],
-    dependencies: [{ mediaId: recordingMediaId, basis: ['recording-before'] }],
-  });
+  const project = await projectUsingMedia(before);
   expect(
     projectSyncCatalog('space', [before, updated, project]).roots.get(projectKey)
       ?.unavailableDependencies
@@ -626,4 +1053,18 @@ it('admits recording metadata and telemetry successors but refuses byte and life
       projectSyncCatalog('space', [before, updated, project, ...history]).roots.get(projectKey)
         ?.unavailableDependencies
     ).toEqual([recordingMediaId]);
+});
+
+it('follows causal order in long linear histories regardless of lexical order', async () => {
+  const chain: CatalogAttempt[] = [];
+  let parents: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    const id = 'v-' + String(64 - i);
+    chain.push(await attempt(id, { kind: i % 2 === 0 ? 'delete' : 'restore', parents }, i + 1));
+    parents = [id];
+  }
+  expect(
+    projectSyncCatalog('space', chain.slice(0, -1).reverse()).roots.get(mediaKey)?.deleted
+  ).toBe(true);
+  expect(projectSyncCatalog('space', chain.reverse()).roots.get(mediaKey)?.deleted).toBe(false);
 });

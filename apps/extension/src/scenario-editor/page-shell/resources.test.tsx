@@ -28,6 +28,7 @@ vi.mock('./video-frame-resources', () => ({
   },
 }));
 import { GuideImageResources } from './resources';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
@@ -87,6 +88,44 @@ async function files(...names: string[]) {
   await act(async () => window.dispatchEvent(new Event('focus')));
   for (const name of names) await click(`Select item: ${name}`);
 }
+it('checks the chosen version again before ordered import and preserves the selection for retry', async () => {
+  let current = 'selected';
+  const prepare = vi.fn(async (_id: string) => ({ id: current }));
+  const folders = vi.fn(async () => ({ snapshot: emptyFolderSnapshot(), enabled: false }));
+  vi.stubGlobal('sniptaleConnectedGallery', {
+    read(query: { kind: string; id: string }) {
+      if (query.kind === 'library-folders') return folders();
+      if (query.kind === 'prepare-library-item') return prepare(query.id);
+      throw new Error('Unexpected request');
+    },
+  });
+  io.list.mockResolvedValue([
+    {
+      id: 'token',
+      filename: 'Selection.png',
+      kind: 'image',
+      folderItem: { kind: 'media', id: 'selected' },
+    },
+  ]);
+  await render();
+  await click('Select item: Selection.png');
+  expect(prepare).toHaveBeenCalledExactlyOnceWith('token');
+  current = 'changed';
+  const reads = folders.mock.calls.length;
+  await act(async () => {
+    window.dispatchEvent(new Event('sniptale-library-changed'));
+  });
+  expect(folders.mock.calls.length).toBeGreaterThan(reads);
+  await click('Import selected');
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(io.import).not.toHaveBeenCalled();
+  expect(host.querySelector('.guide-library-card-select')?.textContent).toBe('1');
+  current = 'selected';
+  await click('Import selected');
+  expect(prepare.mock.calls).toEqual([['token'], ['token'], ['token']]);
+  expect(io.import.mock.calls[0]?.[0].sources).toEqual([{ kind: 'library', mediaId: 'selected' }]);
+});
+
 it('previews separately and imports in selection order after deselection and reselection', async () => {
   await render();
   await files('first.png', 'second.png', 'third.png');

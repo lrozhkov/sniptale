@@ -13,6 +13,8 @@ import { resolveCoverageThreshold } from './thresholds.mjs';
 import {
   createTempRoot,
   importFresh,
+  initGitRepo,
+  runGit,
   withCwd,
   writeFile,
 } from '../../../test-support/test-helpers';
@@ -336,5 +338,46 @@ describe('resolveCoverageTargetFiles basics', () => {
         ],
       })
     ).toEqual(['apps/extension/src/gallery/shell/app-shell/index.tsx']);
+  });
+});
+
+it('reports a remapped changed branch above the threshold and flags invalid locations', async () => {
+  const root = createTempRoot('coverage-branch-feedback-');
+  const file = 'apps/extension/src/background/worker.ts';
+  initGitRepo(root);
+  writeFile(root, file, 'export function choose(input:boolean) {\nreturn 1;\n}\n');
+  runGit(root, 'add', '.');
+  runGit(root, 'commit', '-m', 'baseline');
+  writeFile(root, file, 'export function choose(input:boolean) {\nreturn input ? 1 : 0;\n}\n');
+  const key = root + '/' + file;
+  const pos = (line: number) => ({ start: { line, column: 0 }, end: { line, column: 12 } });
+  const report = (line: number) =>
+    JSON.stringify({
+      [key]: {
+        path: key,
+        statementMap: { 0: pos(2) },
+        s: { 0: 1 },
+        f: {},
+        fnMap: {},
+        b: { 0: [1, 0], 1: [1, 1] },
+        branchMap: {
+          0: { type: 'cond-expr', line: 2, locations: [pos(2), pos(line)] },
+          1: { type: 'cond-expr', line: 1, locations: [pos(1), pos(1)] },
+        },
+      },
+    });
+  await withCwd(root, async () => {
+    const module = await importFresh<typeof import('./check.mjs')>('./check.mjs', import.meta.url);
+    const check = (line: number) =>
+      module.runTestCoverageCheck({
+        files: [file],
+        coverageReportText: report(line),
+        baseline: { schemaVersion: 2, rationales: [], allowances: [] },
+      });
+    const result = check(2);
+    expect(result.violations).toEqual([]);
+    expect(result.consoleOutput).toContain(file + ': uncovered changed branches near lines 2');
+    expect(check(1).consoleOutput).toBeUndefined();
+    expect(check(121).consoleOutput).toContain('unknown');
   });
 });

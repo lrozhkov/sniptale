@@ -1,7 +1,7 @@
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
-import { LoaderCircle } from 'lucide-react';
-import { ReviewButton, reviewTextButtonClassName } from './controls';
+import { LoaderCircle, WandSparkles, X } from 'lucide-react';
+import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
 import { TextRewriteSettings } from '../../ui/video-text/rewrite/settings';
 import { useReviewTextRewrite } from './use-text-rewrite';
 import { TextRewriteProposal } from '../../ui/video-text/rewrite/proposal';
@@ -37,6 +37,30 @@ export function ReviewTextRewriteForm(props: {
   const error = operation.error ?? operation.disclosureError;
   const providerFailureKey = getAIProviderFailureKey(operation.providerFailureReason);
   const label = (key: keyof typeof errors) => translate(errors[key]);
+  const mode = translate(
+    operation.options.mode === 'script'
+      ? 'gallery.videoReview.textRewriteScript'
+      : 'gallery.videoReview.textRewritePhrases'
+  );
+  const settings = (
+    <TextRewriteSettings
+      options={operation.options}
+      catalog={operation.catalog}
+      modelId={operation.modelId}
+      locked={!!props.disabled || operation.running || !!preview}
+      wholeDocument={props.wholeDocument}
+      windowFallback={(preview?.context ?? operation.disclosure?.context)?.window}
+      resultDuration={operation.resultDuration}
+      catalogError={operation.catalogError}
+      selectionPending={operation.selectionPending}
+      selectionUnavailable={operation.selectionUnavailable}
+      unavailableModelName={operation.unavailableModelName}
+      selectionFailed={operation.selectionFailed}
+      onOptionsChange={(change) => operation.setOptions((current) => ({ ...current, ...change }))}
+      onModelChange={operation.setModelId}
+      onReloadModels={operation.reloadModels}
+    />
+  );
   return (
     <ReviewTextInspectorForm
       dataUi="gallery.videoReview.textRewrite"
@@ -57,25 +81,16 @@ export function ReviewTextRewriteForm(props: {
               ).replace('{count}', String(props.ids.length))}
             </p>
           ) : null}
-          <TextRewriteSettings
-            options={operation.options}
-            catalog={operation.catalog}
-            modelId={operation.modelId}
-            locked={!!props.disabled || operation.running || !!preview}
-            wholeDocument={props.wholeDocument}
-            windowFallback={(preview?.context ?? operation.disclosure?.context)?.window}
-            resultDuration={operation.resultDuration}
-            catalogError={operation.catalogError}
-            selectionPending={operation.selectionPending}
-            selectionUnavailable={operation.selectionUnavailable}
-            unavailableModelName={operation.unavailableModelName}
-            selectionFailed={operation.selectionFailed}
-            onOptionsChange={(change) =>
-              operation.setOptions((current) => ({ ...current, ...change }))
-            }
-            onModelChange={operation.setModelId}
-            onReloadModels={operation.reloadModels}
-          />
+          {preview?.proposal ? (
+            <ReviewDetails
+              preferenceId="text-rewrite-request"
+              label={`${translate('gallery.videoReview.textRewriteMode')} · ${mode}`}
+            >
+              {settings}
+            </ReviewDetails>
+          ) : (
+            settings
+          )}
           <p className="review-text-form-note">
             {translate('gallery.videoReview.textRewriteDisclosure')}
           </p>
@@ -101,6 +116,7 @@ export function ReviewTextRewriteForm(props: {
               {!operation.applying && (
                 <ReviewButton
                   label={translate('common.actions.cancel')}
+                  leadingIcon={X}
                   className={buttonClass}
                   onClick={operation.cancel}
                 >
@@ -114,6 +130,7 @@ export function ReviewTextRewriteForm(props: {
                 <ReviewButton
                   primary
                   label={translate('gallery.videoReview.textRewriteStart')}
+                  leadingIcon={WandSparkles}
                   className="review-text-footer-command"
                   disabled={
                     !!props.disabled ||

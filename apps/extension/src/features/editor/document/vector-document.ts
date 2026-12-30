@@ -55,7 +55,9 @@ export function isEditorVectorDocumentData(
   version: unknown,
   definitions: unknown
 ): boolean {
-  if (definitions !== undefined && (!isRecord(definitions) || version !== 4)) return false;
+  const supportsVectors =
+    version === 4 || version === 5 || version === 6 || version === 7 || version === 8;
+  if (definitions !== undefined && (!isRecord(definitions) || !supportsVectors)) return false;
   const entries = isRecord(definitions) ? Object.entries(definitions) : [];
   if (entries.length > 20000) return false;
   const admitted = new Map<string, EditorVectorDefinition>();
@@ -66,7 +68,7 @@ export function isEditorVectorDocumentData(
   try {
     const canvas: unknown = JSON.parse(canvasJson);
     const inspected = inspectEditorVectorCanvas(canvas, new Set(admitted.keys()));
-    if (!inspected.valid || (version !== 4 && inspected.hasVectors)) return false;
+    if (!inspected.valid || (!supportsVectors && inspected.hasVectors)) return false;
     const pending: unknown[] = [canvas];
     while (pending.length) {
       const value = pending.pop();

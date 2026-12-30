@@ -330,7 +330,9 @@ it('keeps caption conflict pointer navigation out of scene gesture preparation',
       },
     },
   });
-  const button = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  const button = host.querySelector<HTMLButtonElement>(
+    '[data-review-issue="captions"][role="status"] button'
+  )!;
   await stage.event(button, 'pointerdown', 5, 5);
   expect(presentation.input.mock.lastCall![0].interacting).toBe(false);
   await stage.event(button, 'pointerup', 5, 5);
@@ -620,7 +622,7 @@ it('applies the scene camera transform to the video element (R05)', async () => 
   });
   // Fitted rect for an 800x450 host and a 320x180 source fills the host; a 2x
   // camera scales the video around the focus and crops to the content rect.
-  expect(stage.video.style.transform).toBe('translate3d(-400px, -225px, 0) scale(2)');
+  expect(stage.video.style.transform).toBe('translate3d(-400px, -225px, 0px) scale(2)');
   expect(stage.video.style.top).toBe('0px');
   expect(stage.video.style.width).toBe('800px');
   expect(stage.video.style.height).toBe('450px');
@@ -783,7 +785,7 @@ it('keeps video layout fixed throughout slow zoom and clips its fitted corners a
   });
   expect(next.video.style.width).toBe(width);
   expect(next.video.style.transform).toContain('scale(1.001)');
-  expect(next.video.style.transformOrigin).toBe('0 0');
+  expect(next.video.style.transformOrigin).toBe('0px 0px');
 });
 
 it('moves and resizes spotlight on the stage with live preview and one durable commit', async () => {
@@ -987,16 +989,16 @@ it.each(['fixed', 'follow-video'] as const)(
       expect(clip.style.borderRadius).toBe(`${30 * (follows ? scale : 1)}px`);
       expect(video.style.transform).toContain(
         follows
-          ? 'translate3d(0px, 0px, 0)'
-          : `translate3d(${-(scale - 1) * 400}px, ${-(scale - 1) * 225}px, 0)`
+          ? 'translate3d(0px, 0px, 0px)'
+          : `translate3d(${-(scale - 1) * 400}px, ${-(scale - 1) * 225}px, 0px)`
       );
       const plane = host.querySelector<HTMLElement>(
         '[data-ui="gallery.videoReview.backgroundPlane"]'
       )!;
       expect(plane.style.transform).toBe(
         follows
-          ? `translate3d(${-(scale - 1) * 400}px, ${-(scale - 1) * 225}px, 0) scale(${scale})`
-          : 'translate3d(0px, 0px, 0) scale(1)'
+          ? `translate3d(${-(scale - 1) * 400}px, ${-(scale - 1) * 225}px, 0px) scale(${scale})`
+          : 'translate3d(0px, 0px, 0px) scale(1)'
       );
     }
   }
@@ -1469,7 +1471,11 @@ it('keeps the camera grab surface on the completed outer window rather than the 
   const transforms: string[] = [];
   for (let node: HTMLElement | null = target; node && node !== host; node = node.parentElement)
     if (node.style.transform) transforms.push(node.style.transform);
-  expect(transforms).toEqual([expected]);
+  // CSSOM serializes matrix coefficients at the precision of the DOM implementation.
+  const reference = document.createElement('div').style;
+  reference.transform = expected;
+  expect(reference.transform).toMatch(/^matrix3d\(/);
+  expect(transforms).toEqual([reference.transform]);
 });
 
 it('clears frame geometry on null, source replacement and unmount without accepting stale callbacks', () => {

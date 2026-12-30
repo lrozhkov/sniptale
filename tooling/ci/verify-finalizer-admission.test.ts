@@ -11,6 +11,7 @@ const expected = {
   releaseCommit: 'a'.repeat(40),
   controlCommit: 'b'.repeat(40),
   finalizerRunId: '42',
+  finalizerRunAttempt: '2',
 };
 
 function fixture(overrides = {}) {
@@ -59,4 +60,19 @@ it('rejects a symlink instead of following it across the admission trust boundar
   fs.symlinkSync(target, file);
 
   expect(() => verifyFinalizerAdmission(file, expected)).toThrow('not a regular file');
+});
+
+it('requires the commit relationship and finalizer attempt to match the receipt', () => {
+  const same = { ...expected, controlCommit: expected.releaseCommit };
+  const input = { ...same, classification: 'same-commit' };
+  expect(verifyFinalizerAdmission(fixture(input), same)).toMatchObject(input);
+  expect(() => verifyFinalizerAdmission(fixture(same), same)).toThrow('identity');
+  for (const change of [
+    { classification: 'same-commit' },
+    { finalizerRunAttempt: '1' },
+    { sourceProofRunAttempt: 1 },
+    { sourceProofRunId: ['40'] },
+    { sourceProofRunAttempt: '0' },
+  ])
+    expect(() => verifyFinalizerAdmission(fixture(change), expected)).toThrow('identity');
 });

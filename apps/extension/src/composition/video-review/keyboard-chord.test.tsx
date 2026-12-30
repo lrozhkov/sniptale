@@ -59,6 +59,12 @@ it('selects Cmd and Win through search, keyboard navigation and removal', async 
     await act(async () => root.render(<Fixture />));
     const add = () =>
       host.querySelector<HTMLInputElement>('[aria-label="gallery.videoReview.addChordKey"]')!;
+    const removeButtons = () =>
+      host.querySelectorAll<HTMLButtonElement>('[aria-label="gallery.videoReview.removeChordKey"]');
+    expect(removeButtons()).toHaveLength(0);
+    expect(host.querySelectorAll('.sniptale-parameter-row[data-layout="inline"]')).toHaveLength(2);
+    await search(add(), 'c');
+    expect(document.querySelector('[data-key-active="true"]')?.textContent).toBe('C');
     await search(add(), 'command');
     expect(document.querySelector('[role="listbox"]')).not.toBeNull();
     await choose('Cmd');
@@ -89,11 +95,30 @@ it('selects Cmd and Win through search, keyboard navigation and removal', async 
     );
     expect(add().getAttribute('aria-expanded')).toBe('false');
     await act(async () =>
-      host
-        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.removeChordKey"]')!
-        .click()
+      add().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     );
+    expect(add().value).toBe('');
+    expect(document.querySelector('[data-key-active="true"]')?.textContent).toBe('Ctrl');
+    await act(async () =>
+      add().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    expect(removeButtons()[0]!.getAttribute('aria-description')).toBe('K');
+    const remove = (index: number) =>
+      act(async () => {
+        const button = removeButtons()[index]!;
+        button.focus();
+        button.click();
+      });
+    await remove(0);
     expect(change).toHaveBeenLastCalledWith('Cmd+Win+F12', ['Cmd', 'Win', 'F12']);
+    expect(document.activeElement).toBe(host.querySelector('[role="combobox"]'));
+    await remove(2);
+    expect(change).toHaveBeenLastCalledWith('Cmd+Win', ['Cmd', 'Win']);
+    expect(document.activeElement).toBe(host.querySelectorAll('[role="combobox"]')[1]);
+    await remove(0);
+    expect(change).toHaveBeenLastCalledWith('Win', ['Win']);
+    expect(removeButtons()).toHaveLength(0);
+    expect(document.activeElement).toBe(host.querySelector('[role="combobox"]'));
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -131,6 +156,9 @@ it('focuses the unassigned picker, ignores composition, and distinguishes Escape
     );
     const chord = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.keyboardChord"]')!;
     expect(chord.dataset['pending']).toBe('true');
+    expect(chord.querySelector('.sniptale-parameter-row')?.getAttribute('data-layout')).toBe(
+      'inline'
+    );
     const input = host.querySelector<HTMLInputElement>(
       '[aria-label="gallery.videoReview.chooseChordKey"]'
     )!;

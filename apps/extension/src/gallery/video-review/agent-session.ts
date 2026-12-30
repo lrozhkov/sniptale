@@ -1,4 +1,5 @@
-import { reviewLockableTracks } from '../../features/video/review/advanced/types';
+import { publicCaptionStyle } from '../../features/video/review/track-editing';
+import { applyAgentTemplate, readAgentTemplates } from './agent-templates';
 import { selectReviewOriginal } from '../../workflows/video-review/local-session';
 import {
   positionForPose,
@@ -6,18 +7,37 @@ import {
 } from '../../features/video/project/motion/virtual-camera';
 import { attachProjectAudio } from './project-audio';
 import { projectReview } from './project-review';
-import { projectResources } from './project-resources';
-import { editingLease, projectCommands } from './project-commands';
+import { importSequenceVideoDetailed } from '../../composition/video-review/sequence-import';
+import { isSequenceWorkspace } from '../../composition/persistence/review-workspaces/contracts';
+import { importSequenceImage } from '../../composition/video-review/sequence-image';
+import { localMontageMaterials, projectResources } from './project-resources';
+import {
+  applyProjectControl,
+  checkSequenceReferences,
+  parseSequenceCommand,
+  editingLease,
+  projectCommands,
+} from './project-commands';
 import { projectEvents } from './project-events';
 import { projectView } from './connected-session';
-import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
-import { inspectScene, checkScenes } from './agent-scene';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import type { ReviewTimelineStep, ReviewOperation } from '../../features/video/review/types';
+import type {
+  EditingBatchIssue,
+  EditingSpeedEffects,
+} from '@sniptale/runtime-contracts/video/editing';
+import { inspectScene, checkScenes, planGraphicTransform } from './agent-scene';
 import { measureRhythm } from './agent-rhythm';
 import {
   reviewFocusTrack,
   quickEditFocusType,
 } from '../../features/video/review/advanced/focus-layout';
-import { inspectTracks, insertAnimation } from './agent-tracks';
+import {
+  checkAgentCaptionFiles,
+  checkAgentPeakChanges,
+  inspectTracks,
+  insertAnimation,
+} from './agent-tracks';
 import {
   ReviewHistoryError,
   isReviewPlacementFailure,
@@ -25,6 +45,7 @@ import {
   durationOf,
   equalAdvancedContentValue,
   CANONICAL_REVIEW_EDIT_FLAGS,
+  projectReviewTimeline,
 } from '../../features/video/review/document';
 import { trackRegion } from '../../workflows/video-review/track-region';
 import { trackSequenceRegion } from '../../workflows/video-review/sequence-tracking';
@@ -41,6 +62,9 @@ import {
 import {
   agentAudioFile,
   attachAgentMedia,
+  grantedVisualFile,
+  importGrantedFont,
+  withAgentSource,
   readSpeechProfile,
   createVoiceAttachment,
   planTimelineBatch,
@@ -49,16 +73,32 @@ import {
 } from './agent-media';
 import { projectVoice } from './project-voice';
 import { projectExport } from './project-export';
+import { measureAgentMix, planAgentPeaks, stepAgentFrame } from './agent-preview';
+import { agentExportCapabilities } from './agent-export';
 import { createAgentOutput, inspectFrameTimeline, type OutputContext } from './agent-output';
 import {
   parseEditingRequest,
   editorTrackSwitches,
+  editorLockableTracks,
+  editorOutputSwitches,
   type EditingRequest,
 } from '@sniptale/runtime-contracts/video/editing';
 import { planReviewInsertion, planReviewBatch } from '../../features/video/review/editing-commands';
 import type { LoadedReview, WorkspaceOnlyReview } from '../../composition/video-review/use-session';
 import { sequenceDuration, spanSegments } from '../../features/video/review/montage/clock';
-import { sequenceContentOperations, sequenceEdits, sequenceInterval } from './agent-sequence-edit';
+import {
+  restoreSequenceFields,
+  sequenceContentOperations,
+  publicSequenceEdits,
+  sequenceEdits,
+  addressableTrack,
+  planSequenceSteps,
+  changesSpeedProfile,
+  montageHasProfile,
+  planMontageSpeed,
+  speedConsequences,
+  sequenceInterval,
+} from './agent-sequence-edit';
 import { effectiveSequence } from '../../features/video/review/montage/output';
 import { isSequenceVideo } from '../../features/video/review/source-identity';
 
@@ -114,6 +154,10 @@ function inspectProject(
   const segments = buildReviewTimeMap(duration, document.edits);
   const audioMap = buildReviewAudioTimeMap(duration, document.edits, segments) ?? segments;
   const bounds = ({ start, end }: { start: number; end: number }) => ({ start, end });
+  const textIds = new Set(before.text?.fragments.map((fragment) => fragment.id));
+  const captions = before.captions
+    ? { ...before.captions, style: publicCaptionStyle(before.captions.style) }
+    : null;
   const project = {
     version,
     projectId: workspace.aggregateId,
@@ -137,7 +181,9 @@ function inspectProject(
       duration: clip.duration,
       volume: clip.volume,
       muted: clip.muted,
-      ...(clip.textSnapshot ? { textId: clip.textSnapshot.textId } : {}),
+      ...(clip.textSnapshot && textIds.has(clip.textSnapshot.textId)
+        ? { textId: clip.textSnapshot.textId }
+        : {}),
       muteSource:
         before.audio.original.mutes?.some((m) => m.kind === 'take' && m.clipId === clip.id) ??
         false,
@@ -146,11 +192,11 @@ function inspectProject(
     mode: workspace.advanced.ui.mode,
     autosave: autosaveEnabled,
     locked: Object.fromEntries(
-      reviewLockableTracks
+      editorLockableTracks
         .filter((track) => workspace.advanced.ui.lockedTracks?.[track])
         .map((track) => [track, true])
     ),
-    edits: structuredClone(page.take(sequenceEdits(document))),
+    edits: structuredClone(page.take(publicSequenceEdits(document))),
     text: page.take(before.text?.fragments ?? []).map((fragment) => ({
       id: fragment.id,
       ...bounds(fragment),
@@ -199,7 +245,7 @@ function inspectProject(
       color: clip.color,
       fontSize: clip.fontSize,
     })),
-    captions: structuredClone(before.captions ?? null),
+    captions,
     undo: workspace.cursor,
     redo: workspace.history.length - workspace.cursor,
   };
@@ -343,7 +389,7 @@ function planContent(
 ) {
   if (request.type === 'edit.batch') {
     const issues: EditingBatchIssue[] = [];
-    const { after, results } = planReviewBatch(
+    const { after, results, inheritedFontCues } = planReviewBatch(
       document,
       duration,
       sequenceContentOperations(document, request.operations),
@@ -353,7 +399,12 @@ function planContent(
       source
     );
     if (issues.length) return { issues };
-    return { after, dryRun: request.dryRun, result: { applied: !request.dryRun, results } };
+    return {
+      after,
+      inheritedFontCues,
+      dryRun: request.dryRun,
+      result: { applied: !request.dryRun, results },
+    };
   }
   const id = crypto.randomUUID();
   const { after, interval } = planReviewInsertion(
@@ -371,7 +422,8 @@ export function createGalleryAgentSession(
   available: () => boolean,
   context?: () => OutputContext,
   review = createReviewAgent(session),
-  editing = editingLease()
+  editing = editingLease(),
+  workspaceMedia?: LoadedReview['sequenceMedia']
 ) {
   const output = context ? createAgentOutput(context) : null;
   const voice = createVoiceAttachment();
@@ -381,29 +433,43 @@ export function createGalleryAgentSession(
   const shared = Reflect.get(globalThis, 'sniptaleProjectHost') === true;
   const bases = new Map<string, ReturnType<ReviewSession['getSnapshot']>>();
   let previous = session.getSnapshot().document;
+  let autosave = session.getSnapshot().autosaveEnabled;
+  let projectName = session.getSnapshot().snapshot.workspace.project?.name;
+  let mode = session.getSnapshot().snapshot.workspace.advanced.ui.mode;
   let independent = session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics;
   let switches = session.getSnapshot().snapshot.workspace.advanced.ui.tracks;
+  let outputs = session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility;
   let locks = session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks;
   let currentVersion: string = crypto.randomUUID();
+  let pendingSpeed: { confirmation: string; intent: unknown } | undefined;
   let captureGeneration = 0;
   let captureSource: LoadedReview['telemetry'] | undefined;
   const current = () => {
     if (!open) throw new Error('closed');
     const snapshot = session.getSnapshot();
-    const tracks = snapshot.snapshot.workspace.advanced.ui.tracks;
+    const { tracks, outputVisibility } = snapshot.snapshot.workspace.advanced.ui;
     if (
       snapshot.document !== previous ||
+      autosave !== snapshot.autosaveEnabled ||
+      projectName !== snapshot.snapshot.workspace.project?.name ||
+      mode !== snapshot.snapshot.workspace.advanced.ui.mode ||
       independent !== snapshot.snapshot.workspace.advanced.ui.independentGraphics ||
       (locks !== snapshot.snapshot.workspace.advanced.ui.lockedTracks &&
         JSON.stringify(locks) !==
           JSON.stringify(snapshot.snapshot.workspace.advanced.ui.lockedTracks)) ||
+      (outputs !== outputVisibility && !equalAdvancedContentValue(outputs, outputVisibility)) ||
       (switches !== tracks && JSON.stringify(switches) !== JSON.stringify(tracks))
     ) {
       locks = snapshot.snapshot.workspace.advanced.ui.lockedTracks;
       independent = snapshot.snapshot.workspace.advanced.ui.independentGraphics;
       switches = tracks;
+      outputs = outputVisibility;
       previous = snapshot.document;
+      autosave = snapshot.autosaveEnabled;
+      projectName = snapshot.snapshot.workspace.project?.name;
+      mode = snapshot.snapshot.workspace.advanced.ui.mode;
       currentVersion = crypto.randomUUID();
+      pendingSpeed = undefined;
     }
     output?.preview.validate(currentVersion);
     if (shared) {
@@ -414,9 +480,11 @@ export function createGalleryAgentSession(
   };
   const idle = (reading = false) =>
     open && !output?.busy() && available() && (reading || !editing.blocked());
-  async function execute(raw: unknown, owner?: string) {
+  async function execute(raw: unknown, owner?: string, renderTicket?: string) {
     const request = parseEditingRequest(raw);
     if (
+      request.type === 'project.copy' ||
+      request.type === 'project.fromLibrary' ||
       request.type === 'project.open' ||
       request.type === 'project.close' ||
       request.type === 'project.list'
@@ -441,65 +509,94 @@ export function createGalleryAgentSession(
         current();
         return currentVersion;
       });
+    const assignment = 'review' in request ? request.review : undefined;
+    const guard = () =>
+      owner && !assignment ? review.guardDirect(owner) : review.guard(assignment);
     if (request.type === 'tracks.read') {
+      const fonts = request.catalog?.kind === 'fonts';
+      if (fonts) guard();
       const version = currentVersion;
       const captured = request.catalog?.kind === 'captured' ? request.catalog : undefined;
-      if (
-        captured &&
-        document.sequence &&
-        document.sequence.sources.filter(isSequenceVideo).length !== 1
-      )
-        throw Error('history-unavailable');
-      const source = captured ? context?.().resource : undefined;
-      if (captured && !source) throw Error('history-unavailable');
-      if (source && captureSource !== source.telemetry) {
-        captureSource = source.telemetry;
-        captureGeneration++;
-      }
-      const capture = source
-        ? {
-            telemetry: source.telemetry,
-            ...(source.historyProject ? { historyProject: source.historyProject } : {}),
-            signal: lifetime.signal,
-          }
-        : undefined;
-      const scope = captured
-        ? 'captured:' + captureGeneration + ':' + (captured.start ?? 0)
-        : 'objects';
-      const analyze = request.catalog?.kind === 'beats';
-      if (analyze) {
-        if (!idle() || preparing || pending) throw Error('busy');
-        if (dirty || error) throw Error('save-required');
-        preparing = true;
-      }
-      try {
-        const result = await inspectTracks(
-          current(),
-          request,
-          analyze
-            ? {
-                signal: lifetime.signal,
-                retained: (asset) => session.hasRetainedAssetReference(asset),
-              }
-            : undefined,
-          capture
-        );
-        current();
-        if (capture && capture.telemetry !== context?.().resource.telemetry) throw Error('stale');
-        if (version !== currentVersion || (analyze && !idle())) throw Error('stale');
-        if (captured || request.limit !== undefined || request.cursor !== undefined) {
-          const page = inspectionPage(
-            version,
-            scope,
-            captured ? { ...request, limit: request.limit ?? 32 } : request
-          );
-          if (!Array.isArray(result.value)) throw Error('invalid-request');
-          return { version, ...result, value: page.take(result.value), ...page.finish() };
+      const readTracks = async (source?: LoadedReview) => {
+        if (source && captureSource !== source.telemetry) {
+          captureSource = source.telemetry;
+          captureGeneration++;
         }
-        return { version, ...result };
-      } finally {
-        if (analyze) preparing = false;
+        const capture = source
+          ? {
+              telemetry: source.telemetry,
+              ...(source.historyProject ? { historyProject: source.historyProject } : {}),
+              signal: lifetime.signal,
+            }
+          : undefined;
+        const scope = captured
+          ? 'captured:' +
+            (captured.sourceId ?? '') +
+            ':' +
+            captureGeneration +
+            ':' +
+            (captured.start ?? 0)
+          : 'objects';
+        const analyze = request.catalog?.kind === 'beats';
+        if (analyze) {
+          if (!idle() || preparing || pending) throw Error('busy');
+          if (dirty || error) throw Error('save-required');
+          preparing = true;
+        }
+        try {
+          const result = await inspectTracks(
+            current(),
+            request,
+            analyze
+              ? {
+                  signal: lifetime.signal,
+                  retained: (asset) => session.hasRetainedAssetReference(asset),
+                }
+              : undefined,
+            capture
+          );
+          if (fonts) guard();
+          current();
+          if (
+            capture &&
+            !captured?.sourceId &&
+            capture.telemetry !== context?.().resource.telemetry
+          )
+            throw Error('stale');
+          if (version !== currentVersion || (analyze && !idle())) throw Error('stale');
+          if (captured || request.limit !== undefined || request.cursor !== undefined) {
+            const page = inspectionPage(
+              version,
+              scope,
+              captured ? { ...request, limit: request.limit ?? 32 } : request
+            );
+            if (!Array.isArray(result.value)) throw Error('invalid-request');
+            return { version, ...result, value: page.take(result.value), ...page.finish() };
+          }
+          return { version, ...result };
+        } finally {
+          if (analyze) preparing = false;
+        }
+      };
+      if (!captured) return readTracks();
+      const original = context?.();
+      if (!original) throw Error('history-unavailable');
+      if (captured.sourceId) {
+        return withAgentSource(
+          original,
+          captured.sourceId,
+          lifetime.signal,
+          (selected) => readTracks(selected.resource),
+          () => {
+            current();
+            if (version !== currentVersion) throw Error('stale');
+          },
+          true
+        );
       }
+      if (document.sequence && document.sequence.sources.filter(isSequenceVideo).length !== 1)
+        throw Error('history-unavailable');
+      return readTracks(original.resource);
     }
     if (request.type === 'voice.profile')
       return { version: currentVersion, ...(await readSpeechProfile()) };
@@ -540,6 +637,14 @@ export function createGalleryAgentSession(
         : undefined;
       return {
         ...project,
+        ...(workspace.project && { name: workspace.project.name }),
+        ...(request.history && {
+          history: workspace.history.map(({ id, target }, index) => ({
+            id,
+            target,
+            applied: index < workspace.cursor,
+          })),
+        }),
         ...(frameTimeline ? { frameTimeline } : {}),
         width: workspace.source.width,
         height: workspace.source.height,
@@ -559,10 +664,13 @@ export function createGalleryAgentSession(
       request.operations.some(
         (op) => op.type === 'spatial.create' || (op.type === 'focus.create' && op.connect)
       );
-    const assignment = 'review' in request ? request.review : undefined;
-    const guard = () =>
-      owner && !assignment ? review.guardDirect(owner) : review.guard(assignment);
-    if (request.type !== 'frames.render' && request.type !== 'preview.range') guard();
+    if (
+      request.type !== 'frames.render' &&
+      request.type !== 'preview.range' &&
+      request.type !== 'frames.step' &&
+      request.type !== 'audio.measure'
+    )
+      guard();
     if (
       assignment &&
       (request.type === 'tracks.switch' ||
@@ -598,8 +706,11 @@ export function createGalleryAgentSession(
         : undefined;
     const apply = (
       operation: import('../../features/video/review/types').ReviewOperation,
-      dryRun = false
+      dryRun = false,
+      inheritedFontCues?: ReadonlySet<string>
     ) => {
+      if (operation.target === 'advancedContent' && request.type !== 'audio.peaks')
+        checkAgentPeakChanges(operation.before, operation.after);
       if (assignment && !dryRun)
         return review.commit(
           assignment,
@@ -612,18 +723,116 @@ export function createGalleryAgentSession(
         document,
         () => {
           guard();
+          if (
+            request.type === 'montage.edit' ||
+            request.type === 'timeline.edit' ||
+            (request.type === 'edit.batch' && request.timeline)
+          ) {
+            current();
+            if (currentVersion !== request.version) throw Error('stale');
+          }
           return idle(!!contentBase);
         },
         { kind: 'commit', consumeDraft: false, operation },
         dryRun,
-        contentBase
+        contentBase,
+        inheritedFontCues
       );
     };
+    // Keep an opaque, session-local loss preview for one unchanged revision. Never compare
+    // generated split IDs or let the caller supply the affected intervals.
+    function speedReceipt(
+      projected: TimelineDocument,
+      steps: readonly ReviewTimelineStep[],
+      command?: Parameters<typeof planMontageSpeed>[1]
+    ) {
+      if (
+        request.type !== 'timeline.edit' &&
+        request.type !== 'edit.batch' &&
+        request.type !== 'montage.edit'
+      )
+        throw Error('invalid-request');
+      const explicit =
+        request.type === 'edit.batch'
+          ? request.timeline?.some((item) => item.kind === 'speed' && item.ramp)
+          : request.edit.kind === 'speed' && request.edit.ramp;
+      if (!command && !explicit && !changesSpeedProfile(steps)) {
+        if (request.confirmSpeed) throw Error('invalid-speed-confirmation');
+        return {};
+      }
+      const speed: EditingSpeedEffects = speedConsequences(
+        document,
+        projected,
+        workspace.source.duration,
+        steps,
+        command
+      );
+      const addresses = recutAddresses(document, projected, workspace.source.duration).filter(
+        (id) => !id.startsWith('edits/')
+      );
+      speed.linked = [...new Set([...speed.linked, ...addresses])];
+      const { removed, lostTransitions } = speed;
+      if (removed.length || lostTransitions.length) {
+        const intent = {
+          type: request.type,
+          version: request.version,
+          owner,
+          removed,
+          lostTransitions,
+          ...(request.type === 'edit.batch'
+            ? { timeline: request.timeline, operations: request.operations, follow: request.follow }
+            : { edit: request.edit }),
+        };
+        if (request.dryRun) {
+          speed.confirmation = crypto.randomUUID();
+          pendingSpeed = { confirmation: speed.confirmation, intent };
+        } else if (
+          !pendingSpeed ||
+          pendingSpeed.confirmation !== request.confirmSpeed ||
+          !sameReviewValue(pendingSpeed.intent, intent)
+        ) {
+          throw Error('speed-confirmation-required');
+        }
+      } else if (request.confirmSpeed) throw Error('invalid-speed-confirmation');
+      return { speed };
+    }
+    function sourceReceipt(operation: ReviewOperation) {
+      if ('confirmSpeed' in request && request.confirmSpeed)
+        throw Error('invalid-speed-confirmation');
+      if (operation.target !== 'edit') return {};
+      const { before, after } = operation;
+      const step: ReviewTimelineStep | null = before ? { kind: 'replace', before, after } : after;
+      if (
+        !step ||
+        (!changesSpeedProfile([step]) &&
+          !(request.type === 'timeline.edit' && request.edit.kind === 'speed' && request.edit.ramp))
+      )
+        return {};
+      const projected = projectReviewTimeline(document, [step], workspace.source);
+      return speedReceipt(projected, [step]);
+    }
     const retry =
       (request.type === 'voice.attach' || request.type === 'voice.generate') &&
       request.requestId === voice.pendingId();
     if (retry && (preparing || !idle() || pending)) throw new Error('retry-publication');
     if (!retry && !contentBase && request.version !== currentVersion) throw new Error('stale');
+    if ('confirmSpeed' in request && request.confirmSpeed) {
+      if (request.type === 'edit.batch' && !request.timeline)
+        throw Error('invalid-speed-confirmation');
+      if (request.type === 'timeline.edit' && !document.sequence)
+        throw Error('invalid-speed-confirmation');
+      if (
+        request.type === 'timeline.edit' &&
+        !['object', 'speed', 'update', 'delete', 'duplicate'].includes(request.edit.kind)
+      )
+        throw Error('invalid-speed-confirmation');
+      if (request.type === 'montage.edit' && request.edit.kind !== 'speed')
+        throw Error('invalid-speed-confirmation');
+    }
+    if (request.type === 'export.start') {
+      const prior = output?.replay(request);
+      if (prior) return prior;
+    }
     if (
       preparing ||
       !idle(
@@ -638,13 +847,50 @@ export function createGalleryAgentSession(
         request.times,
         request.sheet,
         request.timeDomain,
-        request.settings
+        request.settings,
+        request.sourceId
       );
       if (current().document !== document || !idle(true)) throw new Error('stale');
       return { version: currentVersion, ...images };
     }
+    const authorizeCaptionFiles = () => {
+      if (assignment) throw Error('review-unsupported');
+      if (current().document !== document || currentVersion !== request.version)
+        throw Error('stale');
+      guard();
+    };
     const ui = workspace.advanced.ui;
     const advancedReady = ui.mode === 'advanced' && !ui.modeSelectionPending;
+    if (request.type === 'export.capabilities') {
+      if (!context || dirty || error) throw new Error('save-required');
+      if (!advancedReady) throw new Error('advanced-required');
+      preparing = true;
+      try {
+        const accepted = context();
+        if (accepted.resource.session !== session) throw new Error('stale');
+        const result = await agentExportCapabilities(
+          accepted,
+          request.version,
+          lifetime.signal,
+          renderTicket,
+          request.render?.targetBytes
+        );
+        const after = current();
+        guard();
+        if (
+          request.version !== currentVersion ||
+          after.dirty ||
+          after.pending ||
+          after.error ||
+          !idle() ||
+          context().resource.session !== session
+        )
+          throw new Error('stale');
+        return result;
+      } finally {
+        preparing = false;
+      }
+    }
     if (request.type === 'preview.range') {
       if (!output || dirty || error) throw new Error('save-required');
       if (!advancedReady && request.timeDomain !== 'source') throw new Error('advanced-required');
@@ -652,18 +898,19 @@ export function createGalleryAgentSession(
     }
     if (request.type === 'export.start') {
       if (!output || dirty || error) throw new Error('save-required');
-      if (request.format === 'archive' && (request.settings || request.container || request.verify))
-        throw Error('invalid-request');
-      if (request.format === 'video' && (request.container || request.settings) && !advancedReady)
+      const kind = request.material?.kind;
+      if (
+        !advancedReady &&
+        (request.container ||
+          request.render !== undefined ||
+          request.settings ||
+          kind === 'subtitles' ||
+          kind === 'chapters' ||
+          kind === 'markers' ||
+          (ui.modeSelectionPending && (kind || request.selection)))
+      )
         throw new Error('advanced-required');
-      return output.start(
-        currentVersion,
-        request.requestId,
-        request.format,
-        request.verify,
-        request.container,
-        request.settings
-      );
+      return output.start(request, renderTicket);
     }
     if (request.type === 'project.save') {
       const saved = await session.saveBuffered();
@@ -688,13 +935,32 @@ export function createGalleryAgentSession(
       const after = current();
       return { version: currentVersion, dirty: after.dirty };
     }
+    if (request.type === 'project.manage') {
+      if (request.edit.kind === 'reset' && (dirty || error)) throw Error('save-required');
+      preparing = true;
+      try {
+        await applyProjectControl(session, request.edit, () => {
+          guard();
+          current();
+          return request.version === currentVersion && idle();
+        });
+        const after = current();
+        return { version: currentVersion, dirty: after.dirty };
+      } finally {
+        preparing = false;
+      }
+    }
     if (request.type === 'tracks.switch') {
       const changes = [
         ...editorTrackSwitches.flatMap((track) => {
           const enabled = request.enabled?.[track];
           return enabled === undefined ? [] : [[track, enabled] as const];
         }),
-        ...reviewLockableTracks.flatMap((track) => {
+        ...editorOutputSwitches.flatMap((track) => {
+          const outputVisible = request.outputVisible?.[track];
+          return outputVisible === undefined ? [] : [[track, { outputVisible }] as const];
+        }),
+        ...editorLockableTracks.flatMap((track) => {
           const locked = request.locked?.[track];
           return locked === undefined ? [] : [[track, { locked }] as const];
         }),
@@ -709,6 +975,154 @@ export function createGalleryAgentSession(
       return { version: currentVersion, dirty: after.dirty };
     }
     if (!retry && !advancedReady) throw new Error('advanced-required');
+    if (request.type === 'audio.peaks') {
+      if (!context) throw Error('unavailable');
+      if ((request.action === 'apply') !== !!request.indices) throw Error('invalid-request');
+      preparing = true;
+      try {
+        const operation = await planAgentPeaks(context(), request, lifetime.signal);
+        guard();
+        if (current().document !== document || request.version !== currentVersion || !idle())
+          throw Error('stale');
+        await apply(operation, request.dryRun);
+        const after = current();
+        return { version: currentVersion, dirty: after.dirty, applied: !request.dryRun };
+      } finally {
+        preparing = false;
+      }
+    }
+    if (request.type === 'audio.measure' || request.type === 'frames.step') {
+      if (!context) throw Error('unavailable');
+      preparing = true;
+      try {
+        const result =
+          request.type === 'audio.measure'
+            ? { report: await measureAgentMix(context(), request.range, lifetime.signal) }
+            : {
+                time: await stepAgentFrame(
+                  context(),
+                  request.time,
+                  request.direction,
+                  lifetime.signal
+                ),
+              };
+        current();
+        if (request.version !== currentVersion || !idle()) throw Error('stale');
+        return { version: currentVersion, ...result };
+      } finally {
+        preparing = false;
+      }
+    }
+    if (request.type === 'templates.read' || request.type === 'templates.apply') {
+      const available = () => {
+        guard();
+        current();
+        return request.version === currentVersion && idle();
+      };
+      preparing = true;
+      try {
+        if (request.type === 'templates.read') {
+          const catalog = await readAgentTemplates(session, request, available);
+          if (!available()) throw Error('stale');
+          return { version: currentVersion, ...catalog };
+        }
+        const result = await applyAgentTemplate(session, request, available, apply);
+        const after = current();
+        return { version: currentVersion, dirty: after.dirty, ...result };
+      } finally {
+        preparing = false;
+      }
+    }
+    if (request.type === 'graphics.transform') {
+      const operation = planGraphicTransform(current(), request, context?.());
+      await apply(operation, request.dryRun);
+      const after = current();
+      return { version: currentVersion, dirty: after.dirty, applied: !request.dryRun };
+    }
+    if (request.type === 'montage.edit' || request.type === 'montage.source') {
+      if (!document.sequence) throw Error('sequence-required');
+      const activeMedia = () => workspaceMedia ?? context?.().resource.sequenceMedia;
+      const media = activeMedia();
+      const available = () => {
+        guard();
+        current();
+        return request.version === currentVersion && idle() && activeMedia() === media;
+      };
+      const audio =
+        request.type === 'montage.edit' && request.edit.kind === 'insert-batch'
+          ? request.edit.audio
+          : [];
+      const checkMaterials = async (sourceId?: string) => {
+        const choices = await localMontageMaterials();
+        if (!available()) throw Error('stale');
+        if (
+          sourceId &&
+          !choices.some(
+            (item) => item.mediaId === sourceId && (item.kind !== 'audio' || item.microphone)
+          )
+        )
+          throw Error('missing-media');
+        if (
+          audio.some(
+            (entry) =>
+              !choices.some((item) => item.mediaId === entry.mediaId && item.kind === 'audio')
+          )
+        )
+          throw Error('missing-media');
+      };
+      const admission = {
+        signal: lifetime.signal,
+        available,
+        ...(media && {
+          prepareInsert: async (id: string, signal: AbortSignal) => {
+            await checkMaterials(id);
+            const source = await media.prepareInsert(id, signal);
+            await checkMaterials(id);
+            return source;
+          },
+          bind: media.bind,
+        }),
+      };
+      preparing = true;
+      try {
+        if (request.type === 'montage.source') {
+          const selected = request.mediaId
+            ? { source: await session.previewSequenceInsert(request.mediaId, admission) }
+            : { materials: await localMontageMaterials() };
+          if (!admission.available()) throw Error('stale');
+          return { version: currentVersion, ...selected };
+        }
+        const command = parseSequenceCommand(
+          restoreSequenceFields(document.sequence, request.edit),
+          document.sequence
+        );
+        checkSequenceReferences(document, command);
+        if (
+          command.kind === 'speed' &&
+          ((request.edit.kind === 'speed' && request.edit.ramp) ||
+            montageHasProfile(document.sequence, command))
+        ) {
+          const { operation, projected } = planMontageSpeed(document, command, ui.lockedTracks);
+          const receipt = speedReceipt(projected, [], command);
+          if (!available()) throw Error('stale');
+          if (operation) await apply(operation, request.dryRun);
+          const after = current();
+          return {
+            version: currentVersion,
+            dirty: after.dirty,
+            applied: !!operation && !request.dryRun,
+            ...receipt,
+          };
+        }
+        if (request.confirmSpeed) throw Error('invalid-speed-confirmation');
+        if (audio.length && !request.dryRun) await checkMaterials();
+        await session.commitSequence(command, { ...admission, dryRun: !!request.dryRun });
+        const after = current();
+        return { version: currentVersion, dirty: after.dirty, applied: !request.dryRun };
+      } finally {
+        preparing = false;
+      }
+    }
     if (request.type === 'media.import' || request.type === 'audio.import') {
       if (dirty || error) throw new Error('save-required');
       if (voice.pendingId()) throw new Error('publication-pending');
@@ -751,6 +1165,23 @@ export function createGalleryAgentSession(
             ]),
           };
         }
+        if (request.target === 'font') {
+          const font = await importGrantedFont(request.file, lifetime.signal, check);
+          return { version: currentVersion, dirty, font };
+        }
+        if (request.target === 'clip') {
+          if (!document.sequence) throw Error('sequence-required');
+          const file = await grantedVisualFile(request.file, lifetime.signal, check);
+          check();
+          const item = file.type.startsWith('video/')
+            ? await importSequenceVideoDetailed(file, false, lifetime.signal, undefined, check)
+            : {
+                kind: 'imported' as const,
+                mediaId: await importSequenceImage({ file }, lifetime.signal, check),
+              };
+          const mediaId = item.kind === 'duplicate' ? item.existingId : item.mediaId;
+          return { version: currentVersion, dirty, mediaId };
+        }
         const assetId = await attachAgentMedia(session, request, lifetime.signal, check);
         const after = current();
         return { version: currentVersion, dirty: after.dirty, assetId };
@@ -769,9 +1200,16 @@ export function createGalleryAgentSession(
         if (request.type === 'voice.attach' || request.type === 'voice.generate') {
           if (!retry && voice.pendingId()) throw new Error('publication-pending');
           if (!retry && (dirty || error)) throw new Error('save-required');
-          const receipt = await voice.attach(context(), request, lifetime.signal, () => {
+          const loaded = context();
+          if (loaded.resource.session !== session) throw new Error('stale');
+          const receipt = await voice.attach(loaded, request, lifetime.signal, () => {
             guard();
-            return idle();
+            current();
+            return (
+              context().resource.session === session &&
+              (retry || currentVersion === request.version) &&
+              idle()
+            );
           });
           const after = current();
           return { version: currentVersion, dirty: after.dirty, ...receipt };
@@ -790,17 +1228,61 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty: after.dirty, id };
         }
         if (input.kind === 'object') {
+          const sequence = input.id.startsWith('edits/') ? document.sequence : undefined;
+          const sourceId = sequence && addressableTrack(sequence)?.clips[0]?.sourceId;
+          const source = sequence?.sources.find((item) => item.id === sourceId);
+          if (sequence && !source) throw Error('choose-source');
           const { operation, id } = planObjectEdit(
-            document,
-            durationOf(document, workspace.source),
+            sequence ? { ...document, edits: sequenceEdits(document) } : document,
+            source?.duration ?? durationOf(document, workspace.source),
             input,
             undefined,
             ui,
             workspace.source
           );
+          if (sequence) {
+            if (operation.target !== 'edit') throw Error('invalid-kind');
+            const { before, after } = operation;
+            const step: ReviewTimelineStep | null = before
+              ? { kind: 'replace', before, after }
+              : after;
+            if (!step) throw Error('invalid-item');
+            const plan = planSequenceSteps(
+              sequence,
+              [step],
+              undefined,
+              document.advancedContent,
+              ui.lockedTracks
+            );
+            const projected = {
+              ...document,
+              sequence: plan.sequence,
+              advancedContent: plan.operation.content?.after ?? document.advancedContent,
+            };
+            const receipt = speedReceipt(projected, plan.steps);
+            await apply(plan.operation, request.dryRun);
+            const applied = plan.steps[0]!;
+            const actual = applied.kind === 'replace' ? (applied.after ?? applied.before) : applied;
+            const state = current();
+            return {
+              version: currentVersion,
+              dirty: state.dirty,
+              id: address(['edits', '@' + actual.id]),
+              ...receipt,
+            };
+          }
+          if (operation.target === 'advancedContent') {
+            const files = checkAgentCaptionFiles(
+              operation.before,
+              operation.after,
+              authorizeCaptionFiles
+            );
+            if (files) await files;
+          }
+          const receipt = sourceReceipt(operation);
           await apply(operation, request.dryRun);
           const after = current();
-          return { version: currentVersion, dirty: after.dirty, id };
+          return { version: currentVersion, dirty: after.dirty, id, ...receipt };
         }
         if (document.sequence && input.kind !== 'overlay') {
           const check = () => {
@@ -818,10 +1300,11 @@ export function createGalleryAgentSession(
           check();
           const step = plan.steps[0];
           if (!plan.operation || !step) throw Error('invalid-range');
+          const receipt = speedReceipt(plan.projected, plan.steps);
           await apply(plan.operation, request.dryRun);
           const { id } = step.kind === 'replace' ? (step.after ?? step.before) : step;
           const after = current();
-          return { version: currentVersion, dirty: after.dirty, id };
+          return { version: currentVersion, dirty: after.dirty, id, ...receipt };
         }
         if (
           input.kind === 'update' ||
@@ -851,24 +1334,24 @@ export function createGalleryAgentSession(
             )
               throw Error('removed-range');
           }
+          const receipt = sourceReceipt(operation);
           await apply(operation, request.dryRun);
           const after = current();
-          return { version: currentVersion, dirty: after.dirty, id };
+          return { version: currentVersion, dirty: after.dirty, id, ...receipt };
         }
         const edit = await planTimelineEdit(context(), input, lifetime.signal);
         if (!edit) throw new Error('invalid-range');
-        await apply(
-          {
-            id: crypto.randomUUID(),
-            at: Date.now(),
-            target: 'edit',
-            before: null,
-            after: edit,
-          },
-          request.dryRun
-        );
+        const operation: ReviewOperation = {
+          id: crypto.randomUUID(),
+          at: Date.now(),
+          target: 'edit',
+          before: null,
+          after: edit,
+        };
+        const receipt = sourceReceipt(operation);
+        await apply(operation, request.dryRun);
         const after = current();
-        return { version: currentVersion, dirty: after.dirty, id: edit.id };
+        return { version: currentVersion, dirty: after.dirty, id: edit.id, ...receipt };
       } finally {
         preparing = false;
       }
@@ -909,6 +1392,13 @@ export function createGalleryAgentSession(
         );
         if (issues.length)
           return { version: currentVersion, dirty, applied: false, results: [], issues };
+        checkAgentPeakChanges(projected.advancedContent, after);
+        const files = checkAgentCaptionFiles(
+          projected.advancedContent,
+          after,
+          authorizeCaptionFiles
+        );
+        if (files) await files;
         const candidate = { ...current(), document: { ...projected, advancedContent: after } };
         try {
           checkTimelinePlacement(candidate.document, workspace.source, document);
@@ -938,6 +1428,7 @@ export function createGalleryAgentSession(
         const affected = request.dryRun
           ? recutAddresses(document, candidate.document, workspace.source.duration)
           : undefined;
+        const receipt = speedReceipt(candidate.document, edits);
         await apply(
           operation
             ? {
@@ -963,6 +1454,7 @@ export function createGalleryAgentSession(
           dirty: state.dirty,
           applied: !request.dryRun,
           results,
+          ...receipt,
           ...preview,
           resultDuration: projected.sequence
             ? durationOf(candidate.document, workspace.source)
@@ -995,6 +1487,19 @@ export function createGalleryAgentSession(
     );
     if ('issues' in plan && plan.issues)
       return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };
+    const files = checkAgentCaptionFiles(
+      (contentBase?.document ?? document).advancedContent,
+      plan.after,
+      authorizeCaptionFiles
+    );
+    if (files) {
+      preparing = true;
+      try {
+        await files;
+      } finally {
+        preparing = false;
+      }
+    }
     let follow;
     if (request.type === 'edit.batch' && request.follow && 'results' in plan.result) {
       if (
@@ -1012,7 +1517,7 @@ export function createGalleryAgentSession(
       const clip = plan.after.annotationEffects?.shapeClips?.find(
         (c) => address(['annotationEffects', 'shapeClips', '@' + c.id]) === path
       );
-      if (!clip) throw Error('invalid-live-region');
+      if (!clip || clip.privacy) throw Error('invalid-live-region');
       preparing = true;
       try {
         const material = context().resource;
@@ -1055,7 +1560,8 @@ export function createGalleryAgentSession(
         before: document.advancedContent,
         after: plan.after,
       },
-      plan.dryRun
+      plan.dryRun,
+      'inheritedFontCues' in plan ? plan.inheritedFontCues : undefined
     );
     const after = current();
     return {
@@ -1098,6 +1604,7 @@ export function createGalleryAgentSession(
     },
     close() {
       open = false;
+      pendingSpeed = undefined;
       review.detach();
       lifetime.abort();
       voice.close();
@@ -1154,7 +1661,8 @@ export function bindGalleryAgentSession(
     () => !pointerIds.size && available() && !video.busy() && !voice.busy(),
     context,
     review,
-    editing
+    editing,
+    workspace?.sequenceMedia
   );
   const lifetime: unknown = Reflect.get(globalThis, 'sniptaleResourceSignal');
   if (lifetime instanceof AbortSignal)
@@ -1202,6 +1710,10 @@ export function bindGalleryAgentSession(
       video,
       voice,
       viewVersion: events.version,
+      guardCopy(owner?: string) {
+        if (owner) review.guardDirect(owner);
+        else review.guard(undefined);
+      },
       savedSnapshot(version: string) {
         const state = session.getSnapshot();
         if (events.version() !== version || state.error || state.pending || state.dirty)
@@ -1218,7 +1730,7 @@ export function bindGalleryAgentSession(
           if (!mediaId) throw new Error('missing-source');
           return mediaId;
         }
-        if (sourceId !== undefined || workspace.formatVersion === 5)
+        if (sourceId !== undefined || isSequenceWorkspace(workspace))
           throw new Error('missing-source');
         return workspace.sourceMediaId ?? workspace.aggregateId;
       },

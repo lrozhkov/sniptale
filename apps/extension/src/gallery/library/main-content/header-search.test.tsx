@@ -133,6 +133,8 @@ it.each([false, true])(
     // Render replaces the root children; keep the list surface outside that root.
     document.body.append(grid);
     const input = searchRef.current;
+    expect(input?.getAttribute('aria-keyshortcuts')).toBe('Control+F');
+    expect(input?.title).toBe('');
     input?.focus();
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     act(() => input?.dispatchEvent(escape));

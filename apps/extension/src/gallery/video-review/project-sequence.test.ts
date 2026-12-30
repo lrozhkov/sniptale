@@ -82,7 +82,7 @@ function open(wait: (id: string) => Promise<void> = async () => {}) {
         processedVideoCodec: null,
         processedAudioCodec: null,
         supportedVideoCodecs: [],
-        outputCodecs: { mp4: [], webm: [] },
+        outputCodecs: { mp4: [], webm: ['av1'] },
         outputAudioCodecs: { mp4: null, webm: null },
       } satisfies ReviewMediaIndex,
     };
@@ -209,6 +209,7 @@ it('attaches new clips after an empty opening without local Gallery reads or a f
     const material = await lease.read('B', signal);
     expect(material.url).toBe('http://127.0.0.1/original/' + 'a'.repeat(64));
     expect((await material.index(signal)).duration).toBe(6);
+    expect((await material.index(signal)).outputCodecs?.webm).toEqual(['av1']);
     expect(read).toHaveBeenLastCalledWith('generation', client.version(), {
       kind: 'sequence-original',
       id: 'B',

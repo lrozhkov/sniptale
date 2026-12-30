@@ -3,7 +3,10 @@ import { acquireVideoCompositionBuffer } from '../../features/video/composition/
 import type { QuickEditRect } from '../../features/video/review/advanced/scene';
 
 import { windowHeaderRasterHeight } from '../../features/video/composition/draw/window-header';
-import { composeWindowHeaderSvg } from '../../features/browser-frame/appearance';
+import {
+  composeFittedWindowHeaderSvg,
+  composeWindowHeaderSvg,
+} from '../../features/browser-frame/appearance';
 import type { QuickEditWindowHeader } from '../../features/video/review/advanced/types';
 
 /** Magnify retains native source density before sampling the joined original. */
@@ -63,7 +66,17 @@ export function reviewWindowHeaderUrl(
   const source = { width, height };
   const rasterHeight = displayHeight ?? windowHeaderRasterHeight(header, source);
   // Encoder rows extend the toolbar surface; glyphs keep the same scale on both axes.
-  const svg = composeWindowHeaderSvg(header, source, rasterHeight);
+  return artworkUrl(composeWindowHeaderSvg(header, source, rasterHeight));
+}
+
+export function reviewFittedWindowHeaderUrl(
+  header: QuickEditWindowHeader,
+  viewport: { width: number; height: number }
+): string {
+  return artworkUrl(composeFittedWindowHeaderSvg(header, viewport));
+}
+
+function artworkUrl(svg: string) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 

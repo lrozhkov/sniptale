@@ -313,6 +313,35 @@ it('keeps an admitted project open on missing bytes and refuses recreation durin
   expect(mocks.publish).not.toHaveBeenCalled();
 });
 
+it('refuses changed asset, codec, dimensions and duration for a retained group video', async () => {
+  const { signal } = new AbortController();
+  const id = 'recording:' + 'r';
+  const mimeType = 'video/mp4; codecs="avc1.4d4028"';
+  mocks.mime.mockResolvedValue(mimeType);
+  mocks.media.mockResolvedValue({
+    id,
+    filename: 'clip.mp4',
+    mimeType: 'video/mp4',
+    size: 5,
+    kind: 'recording',
+    source: { kind: 'recording', recordingId: 'r' },
+    recordingGroup: { groupId: 'g', role: 'display', startedAt: 0 },
+  });
+  const { source } = await readReviewSequenceMaterial(id, signal);
+  for (const patch of [
+    { assetId: 'other' },
+    { width: 359 },
+    { duration: 12.000001 },
+    { mimeType: 'video/mp4' },
+    { mimeType: 'video/mp4; codecs="avc1.42001e"' },
+    { hasAudio: true },
+  ]) {
+    await expect(
+      readReviewSequenceMaterial(id, signal, { ...source, ...patch })
+    ).rejects.toMatchObject({ reason: 'changed-source' });
+  }
+});
+
 it('inspects Gallery material before insertion, refuses Trash and checks retained originals', async () => {
   const { signal } = new AbortController();
   const media = {

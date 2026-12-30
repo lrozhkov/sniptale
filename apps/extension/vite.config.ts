@@ -3,9 +3,12 @@ import { compactColorCatalog } from './build/color-catalog.ts';
 import { glTransitions } from './build/gl-transitions.ts';
 import { lottieSchema } from './build/lottie-schema.ts';
 import { normalizeMediabunny } from '../../tooling/ci/mediabunny/normalize.mjs';
+import { buildIdentity, buildLabel } from '../../tooling/release/package/build-identity.mjs';
 import {
   createBlobOnlyInlineWorkerPlugin,
+  createStaticAxePlugin,
   createZodRuntimeFallbackPlugin,
+  extensionWorkerOptions,
 } from './build/injected-build-support.ts';
 import { i18nCatalogs } from './build/i18n-catalogs.ts';
 import { tourPlayerScript } from './build/tour-player-script.ts';
@@ -38,6 +41,7 @@ import { buildManifestForMode, CHROME_BUILD_TARGET } from './build/manifest.ts';
 
 const APP_ROOT = fileURLToPath(new URL('.', import.meta.url));
 const BUILD_LAYOUT = createExtensionBuildLayout(APP_ROOT);
+const identity = buildIdentity(BUILD_LAYOUT.repositoryRoot);
 normalizeMediabunny({ root: BUILD_LAYOUT.repositoryRoot, check: true });
 const REQUIRED_APP_HTML_OUTPUTS = [
   'apps/extension/src/camera-recorder/index.html',
@@ -84,6 +88,8 @@ assertRequiredAppHtmlOutputs();
 
 function buildDefines(mode: string) {
   return {
+    __SNIPTALE_BUILD_LABEL__: JSON.stringify(buildLabel(identity)),
+    __SNIPTALE_NATIVE_CHANNEL__: JSON.stringify(identity.channel),
     // Runtime tracing is opt-in because content-script websocket retries spam host-page consoles.
     __SNIPTALE_CONTENT_RUNTIME_BUILD_ID__: JSON.stringify(
       createContentRuntimeBuildId(mode, manifest.version)
@@ -183,6 +189,7 @@ function buildHarnessPages(mode: string): Plugin {
           compactColorCatalog(),
           i18nCatalogs(BUILD_LAYOUT.repositoryRoot, { emitPackagedAssets: false }),
           createZodRuntimeFallbackPlugin(),
+          createStaticAxePlugin(BUILD_LAYOUT.repositoryRoot),
           createBlobOnlyInlineWorkerPlugin(),
           tourPlayerScript(),
           { name: audioRuntime.name, resolveId: audioRuntime.resolveId },
@@ -204,10 +211,7 @@ function buildHarnessPages(mode: string): Plugin {
             },
           },
         ],
-        worker: {
-          format: 'iife',
-          rollupOptions: { cwd: BUILD_LAYOUT.repositoryRoot },
-        },
+        worker: extensionWorkerOptions(BUILD_LAYOUT.repositoryRoot),
         build: {
           outDir: dir,
           emptyOutDir: false,
@@ -237,6 +241,7 @@ export default defineConfig(({ mode }) => ({
     compactColorCatalog(),
     i18nCatalogs(BUILD_LAYOUT.repositoryRoot),
     createZodRuntimeFallbackPlugin(),
+    createStaticAxePlugin(BUILD_LAYOUT.repositoryRoot),
     createBlobOnlyInlineWorkerPlugin(),
     tourPlayerScript(),
     videoEffectResources(join(APP_ROOT, 'public/video-effects')),
@@ -274,6 +279,17 @@ export default defineConfig(({ mode }) => ({
         ]
       : [
           crx({ manifest: buildManifestForMode(manifest, mode) }),
+          {
+            name: 'sniptale:build-identity',
+            generateBundle() {
+              const { version, version_name: versionName } = manifest;
+              this.emitFile({
+                type: 'asset',
+                fileName: 'build-info.json',
+                source: JSON.stringify({ version, versionName, ...identity }),
+              });
+            },
+          } satisfies Plugin,
           buildContentRuntime(mode),
           buildContentRuntimeShim(mode),
           buildHarnessPages(mode),
@@ -303,10 +319,7 @@ export default defineConfig(({ mode }) => ({
     sourcemap: mode !== 'standalone' && shouldEmitBuildSourcemaps(mode),
     rollupOptions: createRollupOptions(mode),
   },
-  worker: {
-    format: 'iife',
-    rollupOptions: { cwd: BUILD_LAYOUT.repositoryRoot },
-  },
+  worker: extensionWorkerOptions(BUILD_LAYOUT.repositoryRoot),
   resolve: {
     alias: BUILD_ALIASES,
   },

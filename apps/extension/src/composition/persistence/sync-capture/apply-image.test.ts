@@ -726,6 +726,28 @@ it('accepts unchanged unloaded originals borrowed by a project only after checki
   expect(f.table('asset_residency').has(f.copy.id)).toBe(false);
 });
 
+it.each(['creation date', 'intervening deletion'])(
+  'keeps a linked screenshot when its original bytes return with a different %s',
+  async (change) => {
+    const f = await unloadedPredecessor();
+    const borrower = createVideoProjectEntryWithMediaClip({ id: 'borrower' });
+    borrower.project.assets[0]!.source = { kind: 'library-asset', mediaId: f.media.id };
+    f.table('video_projects').set(borrower.id, borrower);
+    const before = structuredClone(f.rows);
+    const input = {
+      ...f.next,
+      ...(change === 'creation date'
+        ? { media: { ...f.next.media, createdAt: f.next.media.createdAt + 1 } }
+        : { requiresSourceReplacement: true as const }),
+    };
+    expect(parseApplyPreparedImageReplicaInput(input)).toMatchObject(input);
+    await expect(applyPreparedImageReplica(input)).rejects.toMatchObject({
+      name: 'MediaAssetDeletionBlockedError',
+    });
+    expect(f.rows).toEqual(before);
+  }
+);
+
 it.each(['video', 'image'] as const)(
   'retains the replaceability guard for an unloaded original borrowed by %s',
   async (consumer) => {

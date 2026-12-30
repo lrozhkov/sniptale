@@ -112,15 +112,17 @@ export function clipTimingItems(
     const follow = link.time === 'material';
     const local = selectedByTrack.get(track)!;
     let outside = false;
+    let curved = false;
     const spans = group
       .flatMap((part) => {
         if (part.clip?.cut) return [];
-        const slices = projectBinding(
+        const { slices, phase } = projectBinding(
           part.link,
           owner,
           part.clip,
           part.clip && spanSegments(part.clip)
-        ).slices;
+        );
+        if (phase && slices.length) curved = true;
         if (part.clip && !selected.has(part.clip.id) && slices.length) outside = true;
         return slices.map((slice) => ({
           start: slice.start,
@@ -157,7 +159,10 @@ export function clipTimingItems(
       (!slipped && (!includeDetached || follow) && !covering(local, { start, end }).length)
     )
       unavailable = 'partial';
-    else if (!matchesProjectClock(spans, { start, end: start + (owner.end - owner.start) }))
+    else if (
+      curved ||
+      !matchesProjectClock(spans, { start, end: start + (owner.end - owner.start) })
+    )
       unavailable = 'clock';
     items.push({ kind, itemId, trackId: track.id, lane, start, end, follow, unavailable });
   }

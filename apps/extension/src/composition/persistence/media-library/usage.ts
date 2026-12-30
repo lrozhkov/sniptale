@@ -31,7 +31,8 @@ import {
 } from '../infrastructure/indexed-db/core';
 import { parseMediaLibraryEntry } from './read-guards';
 import { MEDIA_LIBRARY_STORE } from '../infrastructure/indexed-db/core';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
+import { parseWorkspaceUsage } from '../review-workspaces/storage';
 import type { MediaAssetProjectUsage, MediaLibraryEntry } from './contracts';
 import type { ScenarioAssetEntry } from '../scenario/contracts';
 import { subscribeToMediaHubEvents } from '../../../features/media-hub/events';
@@ -61,7 +62,7 @@ interface UsageSnapshot {
   scenarioProjects: NonNullable<ReturnType<typeof parseScenarioProjectEntry>>[];
   scenarioAssets: ScenarioAssetEntry[];
   projectAssets: NonNullable<ReturnType<typeof parseProjectAssetEntry>>[];
-  reviewWorkspaces: NonNullable<ReturnType<typeof parseVideoWorkspace>>[];
+  reviewWorkspaces: NonNullable<ReturnType<typeof parseWorkspaceUsage>>[];
 }
 
 async function loadUsageSnapshot(
@@ -88,11 +89,11 @@ async function loadUsageSnapshot(
     )
   ).filter((entry) => entry !== null);
   const reviewWorkspaces = matches.reviews
-    .map(parseVideoWorkspace)
+    .map(parseWorkspaceUsage)
     .filter((entry) => entry !== null);
   const mediaById = new Map([[root.id, root]]);
   for (const workspace of reviewWorkspaces) {
-    if (workspace.formatVersion === 5) continue;
+    if (workspace.formatVersion === 5 || workspace.formatVersion === 7) continue;
     const id = workspace.sourceMediaId ?? workspace.aggregateId;
     if (mediaById.has(id)) continue;
     const owner = parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(id));
@@ -174,7 +175,8 @@ export async function listMediaAssetProjectUsage(
 
 /** One fresh snapshot for the deletion selection; absence uses the complete native index. */
 export async function listMediaAssetProjectUsageBatch(
-  mediaIds: readonly string[]
+  mediaIds: readonly string[],
+  reader: RampFormat = readSpeedRamps
 ): Promise<Map<string, MediaAssetProjectUsage[]>> {
   const ids = [...new Set(mediaIds)];
   if (!ids.length) return new Map();
@@ -184,6 +186,7 @@ export async function listMediaAssetProjectUsageBatch(
     const result = new Map<string, MediaAssetProjectUsage[]>();
     const readDependencies = createDeletionDependencyReader(tx, {
       scopeReviewHistoryToPrimary: true,
+      reader,
     });
     const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
     for (let offset = 0; offset < ids.length; offset += USAGE_READ_BATCH_SIZE) {
@@ -214,10 +217,11 @@ export async function listMediaAssetProjectUsageBatch(
 export function readMediaProjectUsageInTransaction(
   tx: UsageReadTransaction,
   root: MediaLibraryEntry,
-  options: { includeHistory: boolean } = { includeHistory: false }
+  options: { includeHistory: boolean; reader?: RampFormat } = { includeHistory: false }
 ): Promise<MediaAssetProjectUsage[]> {
   const readDependencies = createDeletionDependencyReader(tx, {
     scopeReviewHistoryToPrimary: true,
+    reader: options.reader ?? readSpeedRamps,
   });
   return readProjectUsage(tx, root, options.includeHistory, readDependencies);
 }

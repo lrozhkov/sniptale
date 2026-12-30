@@ -1,6 +1,7 @@
 import type { Canvas, FabricObject } from 'fabric';
 import { createRasterizedEditorImage, rasterizeEditorObjects } from './rasterize';
 import {
+  canFlattenEditorLayers,
   commitLayerMutation,
   moveObjectToIndex,
   syncSourceFromObject,
@@ -47,7 +48,7 @@ export async function mergeEditorSelectedLayers(context: LayerMutationContext): 
   const selectedObjects = canvas
     .getActiveObjects()
     .filter((object): object is FabricObject => Boolean(object.sniptaleId));
-  if (selectedObjects.length < 2) {
+  if (selectedObjects.length < 2 || !canFlattenEditorLayers(canvas, selectedObjects)) {
     return;
   }
 

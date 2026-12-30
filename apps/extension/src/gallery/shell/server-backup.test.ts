@@ -143,3 +143,38 @@ it('requires a new inspection for a resumed replace after invalidation', async (
   expect(next.ticket).not.toBe(first.ticket);
   backup.clear();
 });
+
+it('accepts empty branch copies and rejects stale or out-of-selection folder authority', async () => {
+  const selected = { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: [] };
+  const options = {
+    includeDrafts: false,
+    includeSourceMetadata: false,
+    includeWebSnapshots: false,
+    includeTelemetry: false,
+    scope: 'selected',
+    selected,
+    includeFolders: true,
+    folderItems: [],
+    folderIds: ['empty'],
+    folderRevision: 'snapshot',
+  };
+  await inspectLibraryExport(options);
+  expect(inspect).toHaveBeenLastCalledWith(options);
+  const signal = new AbortController().signal;
+  const archive = (value: unknown) =>
+    exportLibraryArchive(
+      {
+        kind: 'archive',
+        mode: 'library',
+        ticket: crypto.randomUUID(),
+        options: value,
+      },
+      signal
+    );
+  await expect(archive(options)).resolves.toMatchObject({ file: { name: 'library.zip' } });
+  await expect(archive({ ...options, folderRevision: undefined })).rejects.toThrow();
+  await expect(
+    archive({ ...options, folderItems: [{ kind: 'media', id: 'unexpected' }] })
+  ).rejects.toThrow();
+  await expect(archive({ ...options, includeFolders: false })).rejects.toThrow();
+});

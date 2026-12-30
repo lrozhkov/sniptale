@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { createRemoteRootGalleryItem } from '../items/adapters';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -505,4 +506,29 @@ it('preserves local metadata autosave when navigating to a remote root and never
   await createSaveMetadataAction(remoteController)(runBusyAction);
   expect(updateMediaLibraryEntrySafelyMock).not.toHaveBeenCalled();
   expect(updateScenarioProjectRecordMetadataMock).not.toHaveBeenCalled();
+});
+
+it('keeps the ramp card open if its observed generation no longer matches', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const project = createQuickEditProjectGalleryItem({
+    aggregateId: 'recording:quick-project:motion',
+    generation: 'motion-generation',
+    hasRampFormat: true,
+    name: 'Saved edit',
+    createdAt: 1,
+    updatedAt: 2,
+    revision: 4,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    source: null,
+    unavailableReason: null,
+  });
+  const { controller } = createController({ previewItem: project, filenameDraft: 'New name' });
+  renameQuickEditMock.mockRejectedValueOnce(new Error('stale'));
+  await expect(createClosePreviewAction(controller)(runBusyAction)).rejects.toThrow('stale');
+  expect(renameQuickEditMock).toHaveBeenLastCalledWith(project.entityId, 4, 'New name', {
+    expectedGeneration: 'motion-generation',
+    reader: readSpeedRamps,
+  });
+  expect(controller.state.preview.session.item?.id).toBe(project.id);
+  expect(updateMediaLibraryEntrySafelyMock).not.toHaveBeenCalled();
 });

@@ -3,7 +3,12 @@ import { readAudioFixtureAsset } from 'sniptale:audio-test-assets';
 import { createAudioEffectInstance } from '../../features/video/audio/effects/catalog';
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import { Pcm } from './audio-clip-parity.test-support';
-import { createReviewProcessedClip, hasReviewAudioProcessing } from './audio-clip-processing';
+import {
+  createReviewAudioClipCanonicalSource,
+  createReviewProcessedClip,
+  hasReviewAudioProcessing,
+  reviewDspConfiguration,
+} from './audio-clip-processing';
 import { createReviewAudioClipRenderer } from './audio-clip-render';
 
 beforeEach(() => vi.stubGlobal('AudioBuffer', Pcm));
@@ -75,6 +80,37 @@ it(
     await expect(renderer.render(entry, buffer, 0, 0.1, signal)).rejects.toThrow('disposed');
   }
 );
+it('reuses a shared speech envelope without serializing it and invalidates a replaced envelope', async () => {
+  const { entry, buffer } = fixture();
+  entry.playbackRate = 1;
+  const signature = vi.fn();
+  const processing = (gain: number) => ({
+    version: 1 as const,
+    bypassed: false,
+    effects: [],
+    speechLevels: Object.assign([{ start: 0.1, end: 0.6, gain, clarity: false }], {
+      toJSON: signature,
+    }),
+  });
+  const renderer = createReviewAudioClipRenderer();
+  const signal = new AbortController().signal;
+  try {
+    entry.audioProcessing = processing(1.5);
+    const render = async () =>
+      (await renderer.render(entry, buffer, 0, 0.3, signal)).getChannelData(0);
+    const before = await render();
+    entry.audioProcessing = processing(0.75);
+    const after = await render();
+    const peak = (values: Float32Array) =>
+      values.reduce((n, value) => Math.max(n, Math.abs(value)), 0);
+    expect(peak(before)).toBeCloseTo(0.3, 3);
+    expect(peak(after)).toBeLessThan(peak(before));
+    expect(signature).not.toHaveBeenCalled();
+  } finally {
+    renderer.dispose?.();
+  }
+});
+
 it('refuses unsupported layouts and corrupt assets without returning partial audio', async () => {
   const { entry } = fixture(),
     signal = new AbortController().signal;
@@ -122,4 +158,34 @@ it('cancels a delayed decoder read and keeps the borrowed source unchanged', asy
   await rejected;
   expect(dispose).not.toHaveBeenCalled();
   renderer.dispose();
+});
+
+it('renders source-time speech gain once through the common preview and export reader after a seek', async () => {
+  const { buffer, entry } = fixture();
+  const audioProcessing = {
+    version: 1 as const,
+    bypassed: false,
+    effects: [],
+    speechLevels: [{ start: 0.25, end: 0.45, gain: 1.5, clarity: false }],
+  };
+  expect(hasReviewAudioProcessing(audioProcessing)).toBe(true);
+  expect(reviewDspConfiguration(audioProcessing)).toEqual({
+    version: 1,
+    bypassed: false,
+    effects: [],
+  });
+  const reader = createReviewAudioClipCanonicalSource(
+    { ...entry, audioProcessing },
+    buffer,
+    new AbortController().signal
+  );
+  try {
+    const whole = (await reader.read(0, 24000))[0]!;
+    expect(whole[60]).toBe(buffer.getChannelData(0)[4860]);
+    expect(whole[12060]).toBeCloseTo(buffer.getChannelData(0)[16860]! * 1.5, 6);
+    expect(whole[22060]).toBe(buffer.getChannelData(0)[26860]);
+    expect((await reader.read(12000, 12700))[0]).toEqual(whole.subarray(12000, 12700));
+  } finally {
+    reader.dispose();
+  }
 });

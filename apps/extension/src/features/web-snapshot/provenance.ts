@@ -1,13 +1,4 @@
-import {
-  BlobReader,
-  BlobWriter,
-  TextReader,
-  TextWriter,
-  ZipReader,
-  ZipWriter,
-  type Entry,
-  type FileEntry,
-} from '@zip.js/zip.js';
+import { BlobReader, BlobWriter, TextReader, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import type { WebSnapshotManifest } from '@sniptale/runtime-contracts/web-snapshot';
 import {
   MAX_PAGE_PACKAGE_ENTRIES,
@@ -20,6 +11,7 @@ import {
   parseWebSnapshotManifestJson,
   WEB_SNAPSHOT_PACKAGE_PATHS,
 } from './manifest';
+import { createZipEntry, type CheckedZipEntry } from '../../composition/archive-transfer/entry';
 import { assertSafeArchivePath } from '../../composition/archive-transfer/path';
 import { hashWebSnapshotAssetBlob } from './asset-manifest';
 import { resolveWebSnapshotEntryByteLimit, WEB_SNAPSHOT_PACKAGE_POLICY } from './package-policy';
@@ -41,22 +33,8 @@ interface WebSnapshotPackageProvenanceOptions {
 }
 
 interface OpenWebSnapshotPackage {
-  entries: Entry[];
+  entries: CheckedZipEntry[];
   reader: ZipReader<Blob>;
-}
-
-function requireReadableEntry(entry: Entry): asserts entry is FileEntry {
-  if (entry.directory || !('getData' in entry)) {
-    throw new Error(`Web snapshot package entry is not readable: ${entry.filename}.`);
-  }
-}
-
-async function readEntryBlob(entry: Entry, mimeType: string): Promise<Blob> {
-  requireReadableEntry(entry);
-  return entry.getData(new BlobWriter(mimeType), {
-    checkCrc32: true,
-    checkLocalDirectory: true,
-  });
 }
 
 export function sanitizeWebSnapshotManifestProvenance(
@@ -150,11 +128,9 @@ export async function readWebSnapshotPackageScreenshotBytes(
     const packageManifest = manifest ?? (await readWebSnapshotPackageManifest(opened.entries));
     const screenshotSelection = resolvePagePackageScreenshotEntry(packageManifest.entries);
     if (!screenshotSelection) throw new Error('Web snapshot package is missing screenshot.');
-    const screenshot = opened.entries.find(
-      (entry) => !entry.directory && entry.filename === screenshotSelection.path
-    );
+    const screenshot = opened.entries.find((entry) => entry.filename === screenshotSelection.path);
     if (!screenshot) throw new Error('Web snapshot package is missing screenshot.');
-    const blob = await readEntryBlob(screenshot, 'application/octet-stream');
+    const blob = await screenshot.blob('application/octet-stream');
     return new Uint8Array(await blob.arrayBuffer());
   } finally {
     await opened.reader.close();
@@ -188,20 +164,15 @@ async function openWebSnapshotPackage(
   if (packageBlob.size > maxPackageBytes) throw new Error('Web snapshot package is too large.');
   const reader = new ZipReader(new BlobReader(packageBlob), {
     checkAmbiguity: true,
-    checkCrc32: true,
     strictness: 'strict',
   });
   try {
-    const entries: Entry[] = [];
+    const entries: CheckedZipEntry[] = [];
     const paths = new Set<string>();
     let inflatedBytes = 0;
     for await (const entry of reader.getEntriesGenerator({ checkAmbiguity: true })) {
-      if (entry.encrypted || entry.symlink) {
-        throw new Error('Web snapshot package contains an unsupported entry.');
-      }
-      const validatedPath = entry.directory ? entry.filename.replace(/\/$/u, '') : entry.filename;
       if (entry.directory) throw new Error('Page Package directory entries are not supported.');
-      assertSafeArchivePath(validatedPath);
+      assertSafeArchivePath(entry.filename);
       const canonicalPath = entry.filename.toLocaleLowerCase('en-US');
       if (paths.has(canonicalPath)) {
         throw new Error(`Web snapshot package contains a duplicate path: ${entry.filename}.`);
@@ -218,7 +189,7 @@ async function openWebSnapshotPackage(
         throw new Error('Web snapshot package inflated size is too large.');
       }
       paths.add(canonicalPath);
-      entries.push(entry);
+      entries.push(createZipEntry(packageBlob, entry));
       if (entries.length > MAX_WEB_SNAPSHOT_PACKAGE_FILE_COUNT) {
         throw new Error('Web snapshot package has too many files.');
       }
@@ -231,7 +202,7 @@ async function openWebSnapshotPackage(
 }
 
 async function generatePackageWithManifest(
-  entries: readonly Entry[],
+  entries: readonly CheckedZipEntry[],
   manifest: WebSnapshotManifest,
   maxPackageBytes: number
 ): Promise<{ manifest: WebSnapshotManifest; packageBlob: Blob }> {
@@ -239,7 +210,7 @@ async function generatePackageWithManifest(
 }
 
 async function writePackage(
-  entries: readonly Entry[],
+  entries: readonly CheckedZipEntry[],
   manifest: WebSnapshotManifest,
   maxPackageBytes: number
 ): Promise<Blob> {
@@ -255,7 +226,7 @@ async function writePackage(
         });
         continue;
       }
-      const blob = await readEntryBlob(entry, 'application/octet-stream');
+      const blob = await entry.blob('application/octet-stream');
       await writer.add(entry.filename, new BlobReader(blob), {
         bufferedWrite: false,
         level: entry.compressionMethod === 0 ? 0 : 6,
@@ -272,17 +243,13 @@ async function writePackage(
 }
 
 async function readWebSnapshotPackageManifest(
-  entries: readonly Entry[]
+  entries: readonly CheckedZipEntry[]
 ): Promise<WebSnapshotManifest> {
   const manifestEntry = entries.find(
     (entry) => entry.filename === WEB_SNAPSHOT_PACKAGE_PATHS.manifest
   );
   if (!manifestEntry) throw new Error('Web snapshot package manifest is missing.');
-  requireReadableEntry(manifestEntry);
-  const text = await manifestEntry.getData(new TextWriter(), {
-    checkCrc32: true,
-    checkLocalDirectory: true,
-  });
+  const text = await manifestEntry.text();
   const manifest = parseWebSnapshotManifestJson(text);
   if (!isWebSnapshotManifest(manifest))
     throw new Error('Web snapshot package manifest is invalid.');
@@ -290,7 +257,7 @@ async function readWebSnapshotPackageManifest(
 }
 
 async function assertArchiveInventory(
-  entries: readonly Entry[],
+  entries: readonly CheckedZipEntry[],
   manifest: WebSnapshotManifest
 ): Promise<void> {
   const expected = new Map(manifest.entries.map((entry) => [entry.path, entry]));
@@ -303,7 +270,7 @@ async function assertArchiveInventory(
     if (!expectedEntry || expectedEntry.size !== entry.uncompressedSize) {
       throw new Error('Page Package archive inventory does not match its manifest.');
     }
-    const blob = await readEntryBlob(entry, expectedEntry.mimeType);
+    const blob = await entry.blob(expectedEntry.mimeType);
     if ((await hashWebSnapshotAssetBlob(blob)) !== expectedEntry.sha256) {
       throw new Error(`Page Package entry digest does not match: ${entry.filename}.`);
     }

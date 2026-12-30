@@ -1,5 +1,15 @@
 export const RECORDING_HISTORY_OWNER_MAPPINGS = [
   {
+    owner: 'recording-telemetry-publication',
+    productionFile: 'apps/extension/src/composition/persistence/recordings/telemetry.ts',
+    reason:
+      'Snapshot and native history tests exercise atomic publication, rollback, replay and deletion.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/recordings/telemetry.snapshot.test.ts',
+      'apps/extension/src/composition/persistence/recordings/native-history/publication.test.ts',
+    ],
+  },
+  {
     owner: 'recording-session-boundary-consumers',
     productionFile: 'apps/extension/src/contracts/messaging/contracts/runtime/video/session.ts',
     reason:

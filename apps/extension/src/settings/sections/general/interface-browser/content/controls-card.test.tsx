@@ -128,6 +128,7 @@ it('renders appearance owners and routes locale controls', () => {
   renderCard(state);
 
   expect(container?.querySelector('[data-ui="theme-chips"]')).not.toBeNull();
+  expect(container?.querySelector('[data-ui="settings.palette.open"]')).not.toBeNull();
   expect(container?.querySelector('[data-ui="context-menu"]')).toBeNull();
   expect(container?.firstElementChild?.className).not.toContain('divide-y');
   expect(container?.firstElementChild?.className).not.toContain('rounded');
@@ -199,4 +200,13 @@ it('keeps hover disabled until launcher is accepted and retains values after a f
   expect(hover().on.disabled).toBe(false);
   await act(async () => hover().on.click());
   expect(state.updatePageLaunch).toHaveBeenLastCalledWith({ hoverOnly: true });
+});
+
+it('keeps the picker and mode chips available after a failed mode request', () => {
+  renderCard(createState({ preferenceFailed: true }));
+  expect(container!.querySelector('[role="alert"]')?.textContent).toContain(
+    'settings.appearance.palette.modeFailed'
+  );
+  expect(container!.querySelector('[data-ui="theme-chips"]')).not.toBeNull();
+  expect(container!.querySelector('[data-ui="settings.palette.open"]')).not.toBeNull();
 });

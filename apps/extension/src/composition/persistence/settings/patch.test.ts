@@ -64,6 +64,39 @@ describe('settings patch persistence', () => {
     browserStorageSyncSetMock.mockResolvedValue(undefined);
   });
 
+  it('retries a rejected interaction patch against fresh settings', async () => {
+    const change = { interaction: { video: { keys: false } } };
+    const previous = createDefaultSettings();
+    browserStorageSyncGetMock.mockResolvedValue({ sniptale_settings: previous });
+    browserStorageSyncSetMock.mockRejectedValueOnce(new Error('write refused'));
+    await expect(patchSettings(change)).rejects.toThrow('write refused');
+    expect(browserStorageSyncSetMock).toHaveBeenLastCalledWith(
+      { sniptale_settings: previous },
+      expect.anything()
+    );
+    const fresh = { hand: false, details: true, keys: true, video: { details: false } };
+    browserStorageSyncGetMock.mockResolvedValue({
+      sniptale_settings: { ...previous, interaction: fresh, imageQuality: 73 },
+    });
+    const retry = await patchSettings(change);
+    expect(retry.interaction).toEqual({ ...fresh, video: { details: false, keys: false } });
+    expect(retry.imageQuality).toBe(73);
+    expect(browserStorageSyncSetMock).toHaveBeenLastCalledWith(
+      { sniptale_settings: retry },
+      expect.anything()
+    );
+  });
+
+  it('rejects empty editor overrides before saving', async () => {
+    await expect(patchSettings({ interaction: { video: {} } })).rejects.toThrow(
+      'Interaction preferences patch is invalid'
+    );
+    await expect(
+      patchSettings({ interaction: { hand: true, image: {}, scenario: null } })
+    ).rejects.toThrow();
+    expect(browserStorageSyncSetMock).not.toHaveBeenCalled();
+  });
+
   it('serializes patch writes and returns each committed settings payload', async () => {
     const initialSettings = { ...DEFAULT_SETTINGS, imageFormat: 'jpeg' as const, imageQuality: 70 };
     const firstCommittedSettings = { ...initialSettings, imageFormat: 'webp' as const };

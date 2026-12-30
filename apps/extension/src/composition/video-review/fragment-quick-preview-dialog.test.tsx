@@ -93,6 +93,7 @@ function setupDialog(
     onCancel: vi.fn(),
     onRetry: vi.fn(),
     onDownload: vi.fn(),
+    onSwitch: vi.fn(),
     onClose: vi.fn(),
   };
 
@@ -639,6 +640,9 @@ it('keeps small outputs at 100% and shows one action set per state without a dup
     f.render({ ...base, status: 'blocked', reasons: ['asset-missing'], cameraConflicts: [] });
     expect(footerButtons()).toEqual([translate('gallery.videoReview.retry')]);
 
+    f.render({ ...base, status: 'blocked', reasons: ['font-unavailable'], cameraConflicts: [] });
+    expect(footerButtons()).toEqual([translate('gallery.videoReview.retry')]);
+
     f.render({ ...base, status: 'blocked', reasons: ['camera-follow'], cameraConflicts: [] });
     expect(footerButtons()).toEqual([]);
     expect(
@@ -839,3 +843,62 @@ it(
     }
   }
 );
+
+it('switches real comparison files at the same time and restores the 1:1 viewport and mute', () => {
+  const first = {
+    file: new File(['a'], 'A.webm'),
+    receipt: READY_RECEIPT,
+    url: 'blob:a',
+    downloadState: 'idle' as const,
+  };
+  const second = { ...first, file: new File(['bb'], 'B.webm'), url: 'blob:b' };
+  const profiles = [
+    { version: 1, preset: 'quality', settings: { frameRate: 30 } },
+    { version: 1, preset: 'compact', settings: { frameRate: 24 } },
+  ] as const;
+  const base = {
+    status: 'ready' as const,
+    selection: { kind: 'range' as const, start: 2, end: 4 },
+    displayRange: { start: 2, end: 4 },
+    anchor: null,
+  };
+  const f = setupDialog({
+    ...base,
+    ...first,
+    comparison: { profiles, active: 'A', other: second },
+  });
+  const media = () => {
+    const video = f.dialog()!.querySelector('video')!;
+    Object.defineProperty(video, 'duration', { configurable: true, value: 2 });
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 });
+    act(() => video.dispatchEvent(new Event('loadedmetadata')));
+    return video;
+  };
+  try {
+    const a = media();
+    expect(a.getAttribute('src')).toBe('blob:a');
+    expect(f.dialog()!.querySelector('[data-scale]')?.getAttribute('data-scale')).toBe('original');
+    a.currentTime = 1.25;
+    a.muted = true;
+    const buttons = f
+      .dialog()!
+      .querySelectorAll<HTMLButtonElement>('[data-ui="gallery.videoReview.comparison"] button');
+    expect(buttons[0]!.textContent).toContain('A');
+    const comparison = () =>
+      f.dialog()!.querySelector('[data-ui="gallery.videoReview.comparison"]')!.textContent;
+    const summary = 'A → B · Preset (Maximum quality → Compact) · 30 fps → 24 fps';
+    expect(comparison()).toContain(summary);
+    act(() => buttons[1]!.click());
+    expect(f.callbacks.onSwitch).toHaveBeenCalledWith('B');
+    f.render({ ...base, ...second, comparison: { profiles, active: 'B', other: first } });
+    const b = media();
+    expect(comparison()).toContain(summary);
+    expect(b).not.toBe(a);
+    expect(b.getAttribute('src')).toBe('blob:b');
+    expect(b.currentTime).toBe(1.25);
+    expect(b.muted).toBe(true);
+    expect(f.playSpy).not.toHaveBeenCalled();
+  } finally {
+    f.cleanup();
+  }
+});

@@ -18,10 +18,11 @@ import {
   quickEditPlaneProjection,
   type QuickEditHomography,
 } from '../../features/video/composition/motion/spatial-geometry';
-import type {
-  ReviewAnnotationEffect,
-  ReviewShapeClip,
-  ReviewAnnotationTextClip,
+import {
+  graphicAttachment,
+  type ReviewAnnotationEffect,
+  type ReviewShapeClip,
+  type ReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/types';
 import {
   resolveReviewAnnotationEffectBox,
@@ -40,18 +41,23 @@ import {
   MAX_PROPERTY_KEYS,
 } from '../../features/video/project/motion/property-keys';
 import {
+  localRectanglePose,
   rectangleProperties,
   rectangleTransform,
+  sampleLocalRectangle,
   sampleRectangle,
+  setRectanglePoint,
+  transformRectanglePose,
+  validRectangleOuterTransform,
   type RectangleValues,
 } from '../../features/video/project/motion/rectangle';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
 import { reparentTitle } from '../../features/video/project/text/animated-title';
+import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
 import {
-  editRectangleKeys,
-  reviewShapeAt,
-  type RectangleEdits,
-} from '../../features/video/review/annotation-effects/shape';
+  reviewTextMotionCenter,
+  type sampleReviewAnnotationText,
+} from '../../features/video/review/annotation-effects/text-animation';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 
 type Size = { width: number; height: number };
@@ -90,6 +96,7 @@ const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 /** Canonical source/output mapping; CSS fitting never changes these attachment planes. */
 export interface ReviewAnnotationGeometry {
   content: Size;
+  sourceCrop?: { x: number; y: number; width: number; height: number };
   viewport: Size;
   /** Map the represented local viewport into the full CSS stage and back. */
   layer?: {
@@ -122,6 +129,7 @@ export function createReviewAnnotationGeometry(
   const layout = framing
     ? computeCompositionLayout(input, framing)
     : computeQuickEditSceneLayout(input);
+  if (layout.windowRect.width <= 0 || layout.windowRect.height <= 0) return null;
   const raster = layout.spatial
     ? computeQuickEditSpatialRasterLayout(layout, input.background)
     : layout;
@@ -158,6 +166,7 @@ export function createReviewAnnotationGeometry(
   return {
     content: { width: input.source.width, height: input.source.height },
     viewport: { width: input.output.width, height: input.output.height },
+    ...(layout.sourceCrop ? { sourceCrop: layout.sourceCrop } : {}),
     contentToViewport: matrix,
     viewportToContent: inverse,
     clip: {
@@ -495,6 +504,55 @@ export function reviewAnnotationTextSelectionCorners(
   return corners.every((point): point is Point => point !== null) ? corners : null;
 }
 
+type TextMotion = NonNullable<ReturnType<typeof sampleReviewAnnotationText>>['motion'];
+
+/** Match the local text paint order. Shadow ink contributes to groups, outside the body handles. */
+export function reviewTextBodyBounds(
+  clip: ReviewAnnotationTextClip,
+  bounds: BodyBounds,
+  motion: Pick<TextMotion, 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY'>,
+  geometry: ReviewAnnotationGeometry
+) {
+  const { transform } = clip;
+  const attachment = reviewAnnotationTextAttachment(clip);
+  const plane = geometry[attachment];
+  const center = reviewTextMotionCenter(clip, motion, plane);
+  const offset = {
+    x: center.x - (transform.x + transform.width / 2) * plane.width,
+    y: center.y - (transform.y + transform.height / 2) * plane.height,
+  };
+  const pose = {
+    ...transform,
+    x: transform.x + offset.x / plane.width,
+    y: transform.y + offset.y / plane.height,
+    rotation: transform.rotation + motion.rotation,
+  };
+  const area = {
+    x: bounds.x * motion.scaleX,
+    y: bounds.y * motion.scaleY,
+    width: bounds.width * motion.scaleX,
+    height: bounds.height * motion.scaleY,
+  };
+  const corners = reviewAnnotationTextSelectionCorners(pose, area, attachment, geometry);
+  if (!corners) return null;
+  const shadow = clip.appearance?.shadow;
+  let ink = corners;
+  if (shadow?.enabled && shadow.opacity > 0) {
+    const font = clip.fontSize * plane.height;
+    // Use the same four blur radii as local GPU material padding.
+    const padding = 4 * shadow.blur * font * Math.max(motion.scaleX, motion.scaleY);
+    const shade = {
+      x: area.x + shadow.x * font * motion.scaleX - padding,
+      y: area.y + shadow.y * font * motion.scaleY - padding,
+      width: area.width + 2 * padding,
+      height: area.height + 2 * padding,
+    };
+    const points = reviewAnnotationTextSelectionCorners(pose, shade, attachment, geometry);
+    if (points) ink = [...corners, ...points];
+  }
+  return { center, offset, rotation: pose.rotation, area, corners, ink };
+}
+
 /** Keep the persisted scene handle and the sandbox's declared local controls equivalent. */
 function constrainReviewAnnotationAnchor(
   instance: ReviewAnnotationEffect,
@@ -626,37 +684,76 @@ export function previewReviewAnnotationDrag(args: {
   }
 }
 
-/** Visible body geometry and rotated axis bounds for shape hit targets and viewport snapping. */
-export function reviewShapeBodyBounds(
-  clip: Pick<ReviewShapeClip, 'kind' | 'strokeWidth'>,
-  frame: RectangleValues,
-  viewport: Size
-) {
-  const box = rectangleTransform(frame, viewport);
-  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const strokeWidth = Math.max(1, clip.strokeWidth ?? 4);
-  const arrowSize = clip.kind === 'arrow' ? arrowHeadSize(strokeWidth) : 0;
-  const halfWidth = box.width / 2;
-  const halfHeight =
-    clip.kind === 'line' ? strokeWidth / 2 : clip.kind === 'arrow' ? arrowSize / 2 : box.height / 2;
-  const rad = (box.rotation * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const corners: Point[] = [
-    [-halfWidth, -halfHeight],
-    [halfWidth, -halfHeight],
-    [halfWidth, halfHeight],
-    [-halfWidth, halfHeight],
-  ].map(([lx, ly]) => ({
-    x: center.x + lx! * cos - ly! * sin,
-    y: center.y + lx! * sin + ly! * cos,
-  }));
+function magnetAnchors(corners: Point[]) {
   const xs = corners.map((point) => point.x);
   const ys = corners.map((point) => point.y);
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
+  return {
+    x: [minX, (minX + maxX) / 2, maxX],
+    y: [minY, (minY + maxY) / 2, maxY],
+  };
+}
+
+export function reviewAnnotationMagnetAnchors(
+  instance: ReviewAnnotationEffect,
+  document: AnimationTemplate,
+  geometry: ReviewAnnotationGeometry
+) {
+  const shape = reviewAnnotationBodyGeometry(instance, document, geometry);
+  if (!shape) return null;
+  const points = shape.corners.map((point) =>
+    reviewAnnotationPlanePoint(geometry, instance.attachment, point)
+  );
+  return points.every((point): point is Point => !!point) ? magnetAnchors(points) : null;
+}
+
+/** Body geometry and rotated axis bounds in the shape's own plane. */
+export function reviewShapeBodyBounds(
+  clip: Pick<ReviewShapeClip, 'kind' | 'strokeWidth' | 'headSize'>,
+  frame: RectangleValues,
+  viewport: Size
+) {
+  const box = rectangleTransform(frame, viewport);
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const strokeWidth = Math.max(1, clip.strokeWidth ?? 4);
+  const arrowSize = clip.kind === 'arrow' ? (clip.headSize ?? arrowHeadSize(strokeWidth)) : 0;
+  const halfWidth = box.width / 2;
+  const halfHeight =
+    clip.kind === 'line' ? strokeWidth / 2 : clip.kind === 'arrow' ? arrowSize / 2 : box.height / 2;
+  const rad = (box.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const point = (lx: number, ly: number) => ({
+    x: center.x + lx * cos - ly * sin,
+    y: center.y + lx * sin + ly * cos,
+  });
+  const corners = [
+    point(-halfWidth, -halfHeight),
+    point(halfWidth, -halfHeight),
+    point(halfWidth, halfHeight),
+    point(-halfWidth, halfHeight),
+  ];
+  // Handles stay on the endpoints. Group bounds include round caps and the actual head triangle.
+  const ink =
+    clip.kind === 'line' || clip.kind === 'arrow'
+      ? [
+          { ...point(-halfWidth, 0), radius: strokeWidth / 2 },
+          {
+            ...point(Math.max(-halfWidth, halfWidth - arrowSize * 0.65), 0),
+            radius: strokeWidth / 2,
+          },
+          ...(arrowSize
+            ? [
+                point(halfWidth, 0),
+                point(halfWidth - arrowSize, arrowSize / 2),
+                point(halfWidth - arrowSize, -arrowSize / 2),
+              ]
+            : []),
+        ]
+      : corners;
   const radius =
     clip.kind === 'rectangle'
       ? Math.max(0, Math.min(frame.radius, box.width / 2, box.height / 2))
@@ -668,15 +765,29 @@ export function reviewShapeBodyBounds(
     arrowSize,
     halfHeight,
     corners,
+    ink,
     radius,
-    anchors: {
-      x: [minX, (minX + maxX) / 2, maxX],
-      y: [minY, (minY + maxY) / 2, maxY],
-    },
+    anchors: magnetAnchors(corners),
   };
 }
 
-/** Apply a viewport-plane translation to a shape clip at clip-local time, preserving keyframes. */
+/** Keep rotation in source pixels before the camera projects the region into a quadrilateral. */
+export function reviewShapeSelectionBounds(
+  clip: ReviewShapeClip,
+  frame: RectangleValues,
+  geometry: ReviewAnnotationGeometry
+) {
+  const attachment = graphicAttachment(clip);
+  const bounds = reviewShapeBodyBounds(clip, frame, geometry[attachment]);
+  if (attachment === 'viewport') return bounds;
+  const project = (point: Point) => projectQuickEditPoint(geometry.contentToViewport, point);
+  const center = project(bounds.center);
+  const corners = bounds.corners.map(project);
+  if (!center || !corners.every((point): point is Point => !!point)) return null;
+  return { ...bounds, center, corners, ink: corners };
+}
+
+/** Apply a normalized translation to a shape clip at clip-local time, preserving keyframes. */
 export function applyReviewShapeMove(
   clip: ReviewShapeClip,
   at: number,
@@ -694,13 +805,33 @@ export function applyShapePose(
   at: number,
   pose: Partial<Pick<RectangleValues, 'x' | 'y' | 'width' | 'height' | 'rotation'>>
 ) {
-  const frame = sampleRectangle(clip, clip, at);
-  const edits: RectangleEdits = [];
+  return tryShapePose(clip, at, pose, false) ?? clip;
+}
+
+/** A batch either admits every changed channel at this local time or refuses the whole edit. */
+export function tryShapePose(
+  clip: ReviewShapeClip,
+  at: number,
+  pose: Partial<Pick<RectangleValues, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'radius'>>,
+  exact: boolean,
+  keyIds?: Map<string, string>
+) {
+  if (clip.fullFrame || !Number.isFinite(at) || at < 0 || at > clip.end - clip.start) return null;
+  const frame = sampleLocalRectangle(clip, clip, at);
+  const local = clip.outer
+    ? localRectanglePose({ ...transformRectanglePose(frame, clip.outer), ...pose }, clip.outer)
+    : pose;
   let next = clip;
-  for (const axis of ['x', 'y', 'width', 'height', 'rotation'] as const) {
-    const raw = pose[axis];
-    if (raw === undefined || !Number.isFinite(raw)) continue;
+  for (const axis of ['x', 'y', 'width', 'height', 'rotation', 'radius'] as const) {
+    const raw = local[axis];
+    if (raw === undefined || (axis === 'rotation' && pose.rotation === undefined)) continue;
+    // A round trip through a rotated group can return 350° as -10°. Preserve the curve.
+    if (axis === 'rotation' && clip.outer && Math.abs((raw - frame.rotation) % 360) < 1e-12)
+      continue;
     const rule = rectangleProperties[axis];
+    if (!Number.isFinite(raw)) return null;
+    if (Math.abs(raw - frame[axis]) < 1e-12) continue;
+    if (exact && !rule.accepts(raw)) return null;
     const value = Math.max(rule.min, Math.min(rule.max, raw));
     if (Math.abs(value - frame[axis]) < 1e-12) continue;
     const curve = clip.keys?.[axis];
@@ -709,43 +840,52 @@ export function applyShapePose(
       continue;
     }
     const key = editablePropertyKey(curve, at);
-    if (!key && curve.length >= MAX_PROPERTY_KEYS) return clip;
-    edits.push({ property: axis, at: key?.at ?? at, value });
+    if (!key && curve.length >= MAX_PROPERTY_KEYS) return null;
+    const changed = [...curve];
+    setRectanglePoint(changed, key?.at ?? at, value, undefined, undefined, () => {
+      const id = keyIds?.get(axis) ?? crypto.randomUUID();
+      keyIds?.set(axis, id);
+      return id;
+    });
+    if (!key) changed.sort((a, b) => a.at - b.at);
+    next = { ...next, keys: { ...next.keys, [axis]: changed } };
   }
-  return edits.length ? editRectangleKeys(next, edits) : next;
+  return next.outer && !validRectangleOuterTransform(next.outer, next) ? null : next;
 }
 
-/** Freeze viewport alignment targets once per shape drag from active peers on the viewport plane. */
+/** Freeze alignment targets once per drag from active peers on the same plane. */
 export function reviewShapeMagnetTargets(
-  selectedId: string,
+  selected: ReviewShapeClip,
   shapes: readonly { clip: ReviewShapeClip; frame: RectangleValues }[],
   instances: readonly { instance: ReviewAnnotationEffect; document: AnimationTemplate }[],
   geometry: ReviewAnnotationGeometry
 ): { x: number[]; y: number[] } {
-  const plane = geometry.viewport;
+  const attachment = graphicAttachment(selected);
+  const plane = geometry[attachment];
   const targets = {
     x: [0, plane.width / 2, plane.width],
     y: [0, plane.height / 2, plane.height],
   };
   for (const { clip, frame } of shapes) {
-    if (clip.id === selectedId || !clip.enabled || clip.fullFrame || frame.opacity <= 0) continue;
+    if (
+      clip.id === selected.id ||
+      !clip.enabled ||
+      clip.fullFrame ||
+      frame.opacity <= 0 ||
+      graphicAttachment(clip) !== attachment
+    )
+      continue;
     const { anchors } = reviewShapeBodyBounds(clip, frame, plane);
     targets.x.push(...anchors.x);
     targets.y.push(...anchors.y);
   }
   for (const { instance, document } of instances) {
-    if (instance.id === selectedId || !instance.enabled || instance.attachment !== 'viewport')
+    if (instance.id === selected.id || !instance.enabled || instance.attachment !== attachment)
       continue;
-    const body = reviewAnnotationBodyGeometry(instance, document, geometry);
-    if (!body) continue;
-    const xs = body.corners.map((point) => point.x);
-    const ys = body.corners.map((point) => point.y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    targets.x.push(minX, (minX + maxX) / 2, maxX);
-    targets.y.push(minY, (minY + maxY) / 2, maxY);
+    const anchors = reviewAnnotationMagnetAnchors(instance, document, geometry);
+    if (!anchors) continue;
+    targets.x.push(...anchors.x);
+    targets.y.push(...anchors.y);
   }
   return targets;
 }
@@ -784,6 +924,59 @@ export function resolveReviewMagnetAxisLock(args: {
   return best;
 }
 
+type MagnetAxis = 'x' | 'y';
+
+/** Test distances on screen and return a correction in the graphic's attachment plane. */
+export function reviewMagnetAlignment(
+  args: {
+    geometry: ReviewAnnotationGeometry;
+    size: Size;
+    targets: Record<MagnetAxis, number[]>;
+    locks: Partial<Record<MagnetAxis, ReviewMagnetAxisLock>>;
+  },
+  attachment: ReviewAnnotationEffect['attachment'],
+  box: Record<MagnetAxis, number[]>,
+  axis: MagnetAxis
+) {
+  const { geometry, size, targets, locks } = args;
+  const plane = geometry[attachment];
+  const center = box[axis === 'x' ? 'y' : 'x'][1];
+  if (center === undefined) return null;
+  const project = (value: number, other: number) => {
+    const point = axis === 'x' ? { x: value, y: other } : { x: other, y: value };
+    return attachment === 'content'
+      ? projectQuickEditPoint(geometry.contentToViewport, point)
+      : point;
+  };
+  const distance = (anchor: number, target: number) => {
+    const start = project(anchor, center);
+    const end = project(target, center);
+    if (!start || !end) return Infinity;
+    if (geometry.layer && attachment === 'content') {
+      const first = projectQuickEditPoint(geometry.layer.matrix, start);
+      const last = projectQuickEditPoint(geometry.layer.matrix, end);
+      return first && last ? Math.hypot(last.x - first.x, last.y - first.y) : Infinity;
+    }
+    return Math.hypot(
+      ((end.x - start.x) * size.width) / geometry.viewport.width,
+      ((end.y - start.y) * size.height) / geometry.viewport.height
+    );
+  };
+  const lock = resolveReviewMagnetAxisLock({
+    anchors: box[axis],
+    targets: targets[axis],
+    previous: locks[axis],
+    distance,
+  });
+  if (!lock) return null;
+  const start = project(lock.target, 0);
+  const end = project(lock.target, axis === 'x' ? plane.height : plane.width);
+  if (!start || !end) return null;
+  const length = axis === 'x' ? plane.width : plane.height;
+  const shift = (lock.target - box[axis][lock.anchor]!) / length;
+  return { lock, shift, guide: { start, end } };
+}
+
 /** Snap a shape move in CSS pixels using the same 6px capture / 10px hold hysteresis as overlays. */
 export function snapReviewShapeMove(args: {
   clip: ReviewShapeClip;
@@ -801,32 +994,17 @@ export function snapReviewShapeMove(args: {
   const guides: { start: Point; end: Point }[] = [];
   if (!args.active || args.clip.fullFrame || !(args.size.width > 0 && args.size.height > 0))
     return { clip: moved, locks, guides };
-  const plane = args.geometry.viewport;
+  const attachment = graphicAttachment(moved);
+  const plane = args.geometry[attachment];
   const movedFrame = sampleRectangle(moved, moved, args.at);
   const box = reviewShapeBodyBounds(moved, movedFrame, plane).anchors;
   const delta = { x: args.dx, y: args.dy };
   for (const axis of ['x', 'y'] as const) {
-    const planeLength = axis === 'x' ? plane.width : plane.height;
-    const cssScale = (axis === 'x' ? args.size.width : args.size.height) / planeLength;
-    const distance = (anchor: number, target: number) => Math.abs(target - anchor) * cssScale;
-    const best = resolveReviewMagnetAxisLock({
-      anchors: box[axis],
-      targets: args.targets[axis],
-      previous: args.locks[axis],
-      distance,
-    });
-    if (!best) continue;
-    const value = box[axis][best.anchor];
-    if (value === undefined) continue;
-    const shift = (best.target - value) / planeLength;
-    if (!rectangleProperties[axis].accepts(movedFrame[axis] + shift)) continue;
-    delta[axis] += shift;
-    locks[axis] = best;
-    guides.push(
-      axis === 'x'
-        ? { start: { x: best.target, y: 0 }, end: { x: best.target, y: plane.height } }
-        : { start: { x: 0, y: best.target }, end: { x: plane.width, y: best.target } }
-    );
+    const snap = reviewMagnetAlignment(args, attachment, box, axis);
+    if (!snap || !rectangleProperties[axis].accepts(movedFrame[axis] + snap.shift)) continue;
+    delta[axis] += snap.shift;
+    locks[axis] = snap.lock;
+    guides.push(snap.guide);
   }
   const snapped =
     delta.x === args.dx && delta.y === args.dy

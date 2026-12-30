@@ -1,3 +1,4 @@
+import type { NativeControllerIdentity } from '../../../contracts/native-app';
 import type { BrowserStorageAdapter } from '@sniptale/platform/browser/storage-types';
 import type { NativeAppRuntimeStatus } from '../../../contracts/native-app/runtime';
 import { resolveNativeControllerIdentity } from './controller-identity';
@@ -11,6 +12,7 @@ export async function postNativeControllerAcquire(args: {
   getConnectionId: () => string;
   getPort: () => chrome.runtime.Port | null;
   port: chrome.runtime.Port | null;
+  onAcquired?(identity: NativeControllerIdentity): void;
   reason: NativeControllerAcquireReason;
   storage: Pick<BrowserStorageAdapter, 'local'>;
   updateStatus: (updater: (status: NativeAppRuntimeStatus) => NativeAppRuntimeStatus) => void;
@@ -24,7 +26,9 @@ export async function postNativeControllerAcquire(args: {
     if (!isCurrentAcquire(args)) {
       return;
     }
-    args.port?.postMessage(createNativeControllerAcquireMessage({ identity, reason: args.reason }));
+    if (!args.port) return;
+    args.port.postMessage(createNativeControllerAcquireMessage({ identity, reason: args.reason }));
+    args.onAcquired?.(identity);
   } catch {
     if (isCurrentAcquire(args)) {
       args.updateStatus(applyNativeAcquireIdentityError);

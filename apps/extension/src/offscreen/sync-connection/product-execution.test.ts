@@ -17,9 +17,12 @@ function createSyncProductExecution(...args: Parameters<typeof createProductExec
   );
 }
 const mocks = vi.hoisted(() => ({
+  folders: vi.fn(),
   logInfo: vi.fn(),
   logWarn: vi.fn(),
   release: vi.fn(),
+  repair:
+    vi.fn<typeof import('../../workflows/sync-transfer/native-repair').repairNativeEditingRoot>(),
   trim: vi.fn(),
   index: vi.fn(),
   connection: vi.fn(),
@@ -31,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   cached: vi.fn(),
   receive: vi.fn(),
+  resolveConflict: vi.fn(),
   parse: vi.fn(),
   ready: vi.fn(),
   prepareEditing: vi.fn(),
@@ -42,8 +46,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@sniptale/platform/observability/logger', () => ({
   createLogger: () => ({ info: mocks.logInfo, warn: mocks.logWarn }),
 }));
+vi.mock('../../workflows/sync-transfer/folder-sync', () => ({ syncFolderCatalog: mocks.folders }));
 vi.mock('../../workflows/sync-transfer/native-cache', () => ({
   releaseNativeEditingRoot: mocks.release,
+}));
+vi.mock('../../workflows/sync-transfer/native-repair', () => ({
+  repairNativeEditingRoot: mocks.repair,
 }));
 vi.mock('../../workflows/sync-transfer/native-cache-policy', () => ({
   trimNativeCache: mocks.trim,
@@ -76,6 +84,9 @@ vi.mock('../../workflows/sync-transfer/native-residency', () => ({
   prepareNativeScenarioExport: mocks.prepareScenarioExport,
   prepareNativeEditingRoot: mocks.prepareEditing,
   isNativeEditingRootReady: mocks.locallyReady,
+}));
+vi.mock('../../workflows/sync-transfer/conflict-resolution', () => ({
+  resolveCatalogConflict: mocks.resolveConflict,
 }));
 vi.mock('../../workflows/sync-transfer/incoming-selected', () => ({
   receiveSelectedCatalogRoot: mocks.receive,
@@ -128,6 +139,7 @@ function catalog() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.connection.mockResolvedValue(metadata);
+  mocks.folders.mockImplementation(async ({ digest }) => ({ digest, changed: false }));
   mocks.close.mockResolvedValue(undefined);
   mocks.requests.mockReturnValue({ request: vi.fn(), close: mocks.close });
   mocks.webdav.mockResolvedValue({ read: vi.fn(), list: vi.fn() });
@@ -399,6 +411,8 @@ it.each([
 );
 
 it('verifies workspace identity and refreshes only catalog metadata with the explicit cache choice', async () => {
+  const snapshotDigest = 'b'.repeat(64);
+  mocks.refresh.mockResolvedValueOnce({ ...catalog(), cacheUpdated: true, snapshotDigest });
   const workspace = {
     spaceId: 'space',
     bootstrapId: authorization.incarnation,
@@ -415,7 +429,7 @@ it('verifies workspace identity and refreshes only catalog metadata with the exp
   );
   await expect(execution.run()).resolves.toMatchObject({
     state: 'ready',
-    completion: { kind: 'catalog', count: 1 },
+    completion: { kind: 'catalog', count: 1, snapshotDigest },
     containment: 'contained',
   });
   expect(mocks.verify).toHaveBeenCalledOnce();
@@ -435,6 +449,7 @@ it.each([
   ['authentication', 'authentication'],
   ['access-denied', 'access-denied'],
   ['storage-full', 'storage-full'],
+  ['metadata-limit', 'metadata-limit'],
   ['missing', 'unavailable'],
   ['unavailable', 'unavailable'],
   ['transport', 'temporary'],
@@ -742,6 +757,169 @@ it('notifies native availability only after preparation settles, including parti
   expect(notify).toHaveBeenCalledOnce();
 });
 
+describe('explicit native repair execution', () => {
+  const root = { rootKind: 'video-project' as const, rootId: 'project' };
+  const work = {
+    kind: 'native-repair' as const,
+    root,
+    expected: authorization,
+    operationId: selected.operationId,
+  };
+  const result = { checked: 3, restored: 1, unavailable: 1, firstUnavailable: 2 };
+  const workspace = {
+    spaceId: 'space',
+    bootstrapId: authorization.incarnation,
+    fingerprint: 'a'.repeat(64),
+  };
+  function execution(notify = vi.fn(), signal = new AbortController().signal) {
+    return createSyncProductExecution(
+      { ...scopeBinding(), work, signal },
+      async () => true,
+      notify
+    );
+  }
+
+  it('uses the current binding, one download allowance and fresh snapshots throughout repair', async () => {
+    const first = { ...catalog(), cacheUpdated: true };
+    const next = { ...catalog(), cacheUpdated: true };
+    const signal = new AbortController().signal;
+    const notify = vi.fn();
+    const remote = { read: vi.fn(), list: vi.fn(), write: vi.fn() };
+    mocks.connection.mockResolvedValue({ ...metadata, workspace });
+    mocks.webdav.mockResolvedValue(remote);
+    mocks.refresh.mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+    mocks.repair.mockImplementationOnce(async ({ assertCurrent, refreshCatalog }) => {
+      await assertCurrent();
+      await assertCurrent(true);
+      expect(await refreshCatalog()).toBe(next);
+      return result;
+    });
+    await expect(execution(notify, signal).run()).resolves.toEqual({
+      state: 'ready',
+      failureCode: null,
+      completion: { kind: 'native-repair', root, result },
+      containment: 'contained',
+    });
+    expect(mocks.verify).toHaveBeenCalledTimes(2);
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    for (const call of mocks.refresh.mock.calls)
+      expect(call).toEqual([
+        remote,
+        scope.spaceId,
+        scope.connectionGeneration,
+        signal,
+        { bypassCache: true },
+      ]);
+    expect(mocks.createAllowance).toHaveBeenCalledOnce();
+    expect(mocks.repair).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        root,
+        expected: authorization,
+        operationId: selected.operationId,
+        binding: metadata.binding,
+        authorization,
+        catalog: first,
+        remote,
+        signal,
+        downloadAllowance: mocks.createAllowance.mock.results[0]?.value,
+      })
+    );
+    expect(mocks.receive).not.toHaveBeenCalled();
+    expect(mocks.release).not.toHaveBeenCalled();
+    expect(mocks.prepareEditing).not.toHaveBeenCalled();
+    expect(mocks.close).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a stale repair selection before transport or credential access', async () => {
+    const stale = createSyncProductExecution(
+      {
+        ...scopeBinding(),
+        work: { ...work, expected: { ...authorization, revision: 2 } },
+        signal: new AbortController().signal,
+      },
+      async () => true
+    );
+    await expect(stale.run()).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'selection-changed',
+      completion: null,
+    });
+    expect(mocks.webdav).not.toHaveBeenCalled();
+    expect(mocks.authentication).not.toHaveBeenCalled();
+    expect(mocks.repair).not.toHaveBeenCalled();
+  });
+
+  it('rechecks native identity after a delayed marker read before allowing writes', async () => {
+    mocks.connection.mockResolvedValue({ ...metadata, workspace });
+    const write = vi.fn();
+    mocks.repair.mockImplementationOnce(async ({ assertCurrent }) => {
+      mocks.verify.mockImplementationOnce(async () => {
+        mocks.connection.mockResolvedValue({
+          ...metadata,
+          identity: { ...authorization, incarnation: '22222222-2222-4222-8222-222222222222' },
+        });
+      });
+      await assertCurrent(true);
+      write();
+      return result;
+    });
+    await expect(execution().run()).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'selection-changed',
+      completion: null,
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(mocks.close).toHaveBeenCalledOnce();
+  });
+
+  it('refuses incomplete evidence before repair and retries after a failed final refresh', async () => {
+    const notify = vi.fn();
+    mocks.refresh.mockResolvedValueOnce({ ...catalog(), pending: ['unknown'] });
+    await expect(execution(notify).run()).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'invalid-data',
+      completion: null,
+    });
+    expect(mocks.repair).not.toHaveBeenCalled();
+    mocks.repair.mockImplementationOnce(async ({ refreshCatalog }) => {
+      mocks.refresh.mockResolvedValueOnce({ ...catalog(), cacheUpdated: false });
+      await refreshCatalog();
+      return result;
+    });
+    await expect(execution(notify).run()).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'catalog-storage',
+      completion: null,
+    });
+    expect(notify).toHaveBeenCalledTimes(3);
+    mocks.repair.mockResolvedValueOnce(result);
+    await expect(execution(notify).run()).resolves.toMatchObject({
+      state: 'ready',
+      completion: { kind: 'native-repair', root, result },
+    });
+    expect(mocks.refresh).toHaveBeenCalledTimes(4);
+    expect(mocks.repair).toHaveBeenCalledTimes(2);
+    expect(mocks.close).toHaveBeenCalledTimes(3);
+  });
+
+  it('never publishes a late repair receipt after cancellation', async () => {
+    const controller = new AbortController();
+    const notify = vi.fn();
+    mocks.repair.mockImplementationOnce(async () => {
+      controller.abort();
+      return result;
+    });
+    await expect(execution(notify, controller.signal).run()).resolves.toMatchObject({
+      state: 'interrupted',
+      completion: null,
+      containment: 'contained',
+    });
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(mocks.close).toHaveBeenCalledOnce();
+  });
+});
+
 it.each(['native-release', 'cache-trim'] as const)(
   'executes %s using the current binding and a checked catalog, and refreshes after partial failure',
   async (kind) => {
@@ -1019,6 +1197,32 @@ it('prepares only the chosen saved HTML artifact with its own allowance and exac
   expect(mocks.receive).not.toHaveBeenCalled();
   expect(mocks.prepareEditing).not.toHaveBeenCalled();
 });
+it('resumes ZIP usage before HTML preparation and returns all recovery reads', async () => {
+  const target = { projectId: 'scenario', exportId: 'html' };
+  const originalUsage = { bytes: 10, objects: 1 };
+  const after = { bytes: 18, objects: 3 };
+  const allowance = { resume: vi.fn(), usage: vi.fn(() => after), reserveObject: vi.fn() };
+  mocks.createAllowance.mockReturnValueOnce(allowance);
+  const execution = createSyncProductExecution(
+    {
+      ...scopeBinding(),
+      work: { kind: 'scenario-export-prepare', ...target, originalUsage },
+      signal: new AbortController().signal,
+    },
+    async () => true
+  );
+  await expect(execution.run()).resolves.toMatchObject({
+    state: 'ready',
+    completion: { kind: 'scenario-export', ...target, originalUsage: after },
+  });
+  expect(allowance.resume).toHaveBeenCalledExactlyOnceWith(originalUsage);
+  expect(allowance.resume).toHaveBeenCalledBefore(mocks.prepareScenarioExport);
+  expect(mocks.prepareScenarioExport).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ ...target, downloadAllowance: allowance })
+  );
+  expect(mocks.prepareScenarioExport).toHaveBeenCalledBefore(allowance.usage);
+});
+
 it('preserves failed selected HTML preparation and drains without a ready artifact receipt', async () => {
   mocks.prepareScenarioExport.mockRejectedValueOnce(new Error('Missing historical HTML'));
   const execution = createSyncProductExecution(
@@ -1045,6 +1249,39 @@ const libraryOptions = {
   includeWebSnapshots: false,
   scope: 'all' as const,
 };
+it('refuses full backup without a fresh folder listing and accepts retry with checked local edits', async () => {
+  const options = { ...libraryOptions, requireFolders: true as const };
+  const run = (requested: typeof libraryOptions) =>
+    createSyncProductExecution(
+      {
+        ...scopeBinding(),
+        work: { kind: 'library-backup-prepare', expected: authorization, options: requested },
+        signal: new AbortController().signal,
+      },
+      async () => true
+    ).run();
+  const current = { ...catalog(), cacheUpdated: true };
+  const checked = { ...current, snapshotDigest: 'a'.repeat(64) };
+  const failure = { state: 'failed', failureCode: 'selection-changed', completion: null };
+  mocks.refresh.mockResolvedValueOnce(current).mockResolvedValue(checked);
+  await expect(run(options)).resolves.toMatchObject(failure);
+  expect(mocks.folders).not.toHaveBeenCalled();
+  mocks.folders.mockResolvedValueOnce(null);
+  await expect(run(options)).resolves.toMatchObject(failure);
+  expect(mocks.libraryBackup).not.toHaveBeenCalled();
+  await expect(run(libraryOptions)).resolves.toMatchObject({ state: 'ready' });
+  expect(mocks.folders).toHaveBeenCalledOnce();
+  mocks.folders.mockResolvedValueOnce({ digest: null, changed: true });
+  await expect(run(options)).resolves.toMatchObject({
+    state: 'ready',
+    completion: { kind: 'library-backup', options },
+  });
+  expect(mocks.folders).toHaveBeenLastCalledWith(
+    expect.objectContaining({ digest: checked.snapshotDigest, publish: false })
+  );
+  expect(mocks.libraryBackup).toHaveBeenCalledTimes(2);
+});
+
 it(
   'library backup creates one action allowance and delegates final selected options ' +
     'to its existing workflow',
@@ -1125,3 +1362,154 @@ it(
     await execution.drain();
   }
 );
+
+it.each([false, true])(
+  'does not report an updated catalog without a committed digest even with cacheUpdated=%s',
+  async (cacheUpdated) => {
+    mocks.refresh.mockResolvedValue({ ...catalog(), cacheUpdated });
+    const execution = createSyncProductExecution(
+      {
+        ...scopeBinding(),
+        work: { kind: 'catalog-refresh', bypassCache: true },
+        signal: new AbortController().signal,
+      },
+      async () => true
+    );
+    await expect(execution.run()).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'catalog-storage',
+      completion: null,
+    });
+    await execution.drain();
+  }
+);
+
+it('invalidates Gallery when a failed refresh has retained a stale snapshot', async () => {
+  const notify = vi.fn();
+  mocks.refresh.mockRejectedValueOnce(new Error('Missing immutable record'));
+  const execution = createSyncProductExecution(
+    {
+      ...scopeBinding(),
+      work: { kind: 'catalog-refresh', bypassCache: true },
+      signal: new AbortController().signal,
+    },
+    async () => true,
+    notify
+  );
+  await expect(execution.run()).resolves.toMatchObject({ state: 'failed', completion: null });
+  expect(notify).toHaveBeenCalledOnce();
+  await execution.drain();
+});
+
+it('charges the prior ZIP usage before native preparation and returns both original attempts', async () => {
+  const root = { rootKind: 'media' as const, rootId: 'original' };
+  const originalUsage = { bytes: 11, objects: 1 };
+  const after = { bytes: 17, objects: 3 };
+  const allowance = { reserveObject: vi.fn(), resume: vi.fn(), usage: vi.fn(() => after) };
+  mocks.createAllowance.mockReturnValueOnce(allowance);
+  const execution = createSyncProductExecution(
+    {
+      ...scopeBinding(),
+      work: { kind: 'backup-prepare', root, originalUsage },
+      signal: new AbortController().signal,
+    },
+    async () => true
+  );
+  await expect(execution.run()).resolves.toMatchObject({
+    state: 'ready',
+    completion: { kind: 'native', root, originalUsage: after },
+  });
+  expect(allowance.resume).toHaveBeenCalledExactlyOnceWith(originalUsage);
+  expect(allowance.resume).toHaveBeenCalledBefore(mocks.prepareEditing);
+  expect(mocks.prepareEditing).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ root, purpose: 'original', downloadAllowance: allowance })
+  );
+  expect(mocks.prepareEditing).toHaveBeenCalledBefore(allowance.usage);
+  expect(mocks.refresh).not.toHaveBeenCalled();
+  expect(mocks.receive).not.toHaveBeenCalled();
+});
+
+it('binds conflict resolution to the current remote, signal and physical read allowance', async () => {
+  const signal = new AbortController().signal;
+  const expectedHeads = ['delete', 'operation'];
+  const resolutionId = 'choice';
+  const remote = { read: vi.fn(), list: vi.fn() };
+  mocks.webdav.mockResolvedValueOnce(remote);
+  mocks.resolveConflict.mockResolvedValueOnce({ operationId: resolutionId });
+  const queued = vi.fn();
+  const execution = createSyncProductExecution(
+    {
+      ...scopeBinding(),
+      work: { kind: 'conflict-resolve', selection: selected, expectedHeads, resolutionId },
+      signal,
+    },
+    async () => true,
+    undefined,
+    queued
+  );
+  await expect(execution.run()).resolves.toMatchObject({
+    state: 'ready',
+    completion: { kind: 'resolution', operationId: resolutionId },
+  });
+  expect(mocks.createAllowance).toHaveBeenCalledOnce();
+  expect(mocks.resolveConflict).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      remote,
+      signal,
+      selection: selected,
+      expectedHeads,
+      operationId: resolutionId,
+      downloadAllowance: mocks.createAllowance.mock.results[0]?.value,
+    })
+  );
+  expect(queued).toHaveBeenCalledExactlyOnceWith(resolutionId);
+});
+
+it('refreshes the catalog without issuing a retirement digest while folder edits are pending', async () => {
+  const snapshotDigest = 'c'.repeat(64);
+  mocks.refresh.mockResolvedValueOnce({ ...catalog(), cacheUpdated: true, snapshotDigest });
+  mocks.folders.mockResolvedValueOnce({ changed: true, digest: null });
+  const execution = createSyncProductExecution(
+    {
+      ...scopeBinding(),
+      work: { kind: 'catalog-refresh', bypassCache: true },
+      signal: new AbortController().signal,
+    },
+    async () => true
+  );
+  const result = await execution.run();
+  expect(result.state).toBe('ready');
+  expect(result.completion).toEqual({ kind: 'catalog', count: 1 });
+  expect(mocks.folders).toHaveBeenCalledWith(
+    expect.objectContaining({
+      digest: snapshotDigest,
+      publish: false,
+      bypassCache: true,
+    })
+  );
+  await execution.drain();
+});
+
+it('checks the workspace before releasing cancelled uploads during automatic sync only', async () => {
+  const releaseCancelledUploads = vi.fn(async () => undefined);
+  mocks.webdav.mockResolvedValue({ releaseCancelledUploads });
+  mocks.connection.mockResolvedValue({ ...metadata, workspace: { spaceId: 'space' } });
+  const run = (
+    work: { kind: 'automatic-sync' } | { kind: 'catalog-refresh'; bypassCache: false }
+  ) =>
+    createSyncProductExecution(
+      { ...scopeBinding(), work, signal: new AbortController().signal },
+      async () => true,
+      undefined,
+      undefined,
+      { run: vi.fn() }
+    ).run();
+  await run({ kind: 'catalog-refresh', bypassCache: false });
+  expect(releaseCancelledUploads).not.toHaveBeenCalled();
+  mocks.verify.mockRejectedValueOnce(new Error('workspace replaced'));
+  await run({ kind: 'automatic-sync' });
+  expect(releaseCancelledUploads).not.toHaveBeenCalled();
+  await run({ kind: 'automatic-sync' });
+  expect(releaseCancelledUploads).toHaveBeenCalledOnce();
+  expect(mocks.verify).toHaveBeenCalledBefore(releaseCancelledUploads);
+});

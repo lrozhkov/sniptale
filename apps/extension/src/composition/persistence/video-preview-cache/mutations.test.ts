@@ -339,3 +339,29 @@ it('removes unknown export dependencies and expires retained checkpoints', async
   now += VIDEO_PREVIEW_CACHE_MAX_AGE_MS;
   await expect(service.cleanup()).resolves.toEqual({ removedCount: 1 });
 });
+
+it('retries AV1 exports without losing completed chunks or admitting stale writers after deletion', async () => {
+  const service = createService();
+  const first = await service.beginJob();
+  const item = (index: number) =>
+    record({
+      purpose: 'export',
+      codec: 'av01.0.12M.08',
+      mimeType: 'video/webm',
+      segments: [{ ...segment(index), blob: new Blob(['av1'], { type: 'video/webm' }) }],
+    });
+  await service.commit(first, item(0));
+  const second = await service.beginJob();
+  await service.commit(second, item(1));
+  await expect(service.load(DIGEST_A)).resolves.toMatchObject({
+    codec: 'av01.0.12M.08',
+    segments: [{ index: 0 }, { index: 1 }],
+  });
+  await service.deleteProjectRecords('project-1');
+  const replacement = await service.beginJob();
+  await service.commit(replacement, item(2));
+  await expect(service.commit(first, item(0))).rejects.toBeInstanceOf(
+    VideoPreviewCacheJobInvalidatedError
+  );
+  await expect(service.load(DIGEST_A)).resolves.toMatchObject({ segments: [{ index: 2 }] });
+});

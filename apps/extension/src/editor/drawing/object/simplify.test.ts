@@ -16,6 +16,20 @@ import { readEditorDrawingObject, synchronizeEditorDrawingObjectFromFabric } fro
 import { serializeCanvasObjects } from '../../controller/document/serialization';
 import { assertValidEditorDrawingCanvasJson } from '../../document/import-boundary';
 import { restoreCanonicalEditorDrawingObjects } from './canonicalize';
+it('uses the technical selection colors for an uncommitted region', () => {
+  const draft = createEditorDrawingSimplifyObject(
+    {
+      id: 'preview',
+      kind: 'simplify',
+      bounds: { x: 8, y: 12, width: 40, height: 24 },
+      settings: createDefaultSimplifySettings(),
+    },
+    1
+  );
+  expect(draft.fill).toBe('rgba(37,99,235,0.08)');
+  expect(draft.stroke).toBe('#2563eb');
+  expect(readEditorDrawingObject(draft)).not.toHaveProperty('result');
+});
 it('round-trips accepted Simplify pixels and source mapping outside JSON metadata', async () => {
   const image = document.createElement('canvas');
   image.width = 20;

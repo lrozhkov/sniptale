@@ -2,15 +2,19 @@ import { SCENARIO_PREVIEW_MAX_BYTES } from './preview-contract';
 
 // Immutable saved exports retain these exact previously bundled guide runtimes.
 const retainedGuideRuntimeHashes = [
+  '84CiCBWKaHTEoZSU+zw5ZfMtJscM/KWLi2zH9TqseYE=', // Before caption font inheritance (0f886826b8).
   'dzYMBa1Mh84duGVb11ECbGEj5Zso1ZXmoUwZj2Jp9fs=', // Before caption alignment (110c14f9a).
   'Om79Cdbfp0CYdQb8K01kOmAsY7YHTTtCrkrwSnNfFHo=', // Before viewer controls (2367c5e618).
 ];
 
 // Last bundled Tour player before the library controls (1383c6293f). Its CSP includes local fonts.
 const previousControlsHash = 'eHF4m5wLo4mOGB7ec5XN2p3yv85lM2YXiVLALPqibtA=';
+// Before authored document fonts (0f886826b8), with the same data-only font policy.
+const previousFontsHash = '0cJfW8oT/xOPMRGkvkGVA9oZGUCTmhsXvhPHySYftWM=';
 
 // Exact retired Tour bundles; guide policy never admits them.
 const retainedTourRuntimeHashes = [
+  previousFontsHash,
   previousControlsHash,
   'jzt4t/Wf1bFi1SD4t0EQBTs9jMKo5sgyFOjRD5YxEZQ=', // Before background music (2268d620).
   'o3ryzPcxTclrjbQO1ieSTooJacwufoHPbXyMQqfxgX8=', // Before narration controls (529c129c).
@@ -55,7 +59,7 @@ export async function admitSavedScenarioHtml(
       'media-src data:;',
       'media-src data:; font-src data:;'
     );
-    if (hash === previousControlsHash) return policy === fontPolicy;
+    if (hash === previousControlsHash || hash === previousFontsHash) return policy === fontPolicy;
     return policy === expectedPolicy || (hash === scriptHash && policy === fontPolicy);
   });
   if (!admittedHash) return false;

@@ -15,6 +15,7 @@ import {
   TOUR_MARKER_DEFAULTS,
   resolveTourTextAppearance,
   tourTextDefaults,
+  tourFontUsage,
   TOUR_MASK_DEFAULTS,
   TOUR_HINT_SURFACE,
   TOUR_LIMITS,
@@ -145,6 +146,45 @@ describe('interactive tour boundary', () => {
     if (parsed.status !== 'ok') throw new Error('Expected document');
     parsed.document.slides[0]!.title = 'changed';
     expect(value.slides[0]!.title).toBe('Настройки');
+  });
+  it('resolves inherited and custom faces while rejecting non-portable caption and point fonts', () => {
+    const value = document();
+    const slide = value.slides[0]!;
+    if (slide.kind !== 'image') throw new Error('Expected image');
+    const point = getTourHotspots(slide)[0]!;
+    const defaults = tourFontUsage(value);
+    expect([...defaults.keys()]).toEqual(['face-golos']);
+    expect(defaults.get('face-golos')).toContain(point.text);
+    expect(defaults.get('face-golos')).toContain('Готово');
+    expect(defaults.get('face-golos')).not.toContain('Подробнее');
+    value.style.textAppearance.font = 'face-literata';
+    value.style.hotspotAppearance = { ...value.style.textAppearance, font: 'face-oswald' };
+    point.appearance = { ...value.style.hotspotAppearance };
+    delete point.appearance.font;
+    expect(
+      resolveTourTextAppearance('hotspot', point.appearance, value.style.hotspotAppearance).font
+    ).toBe('face-oswald');
+    expect([...tourFontUsage(value).keys()]).toEqual(['face-literata', 'face-oswald']);
+    point.appearance.font = 'face-marck';
+    expect(parseTourDocument(value)).toEqual({ status: 'ok', document: value });
+    expect([...tourFontUsage(value).keys()]).toEqual(['face-literata', 'face-marck']);
+    expect(tourFontUsage(value).get('face-marck')).toBe(point.text);
+    expect(tourFontUsage(value).get('face-literata')).toContain('Подсказка');
+    expect(tourFontUsage(value).get('face-literata')).toContain('Оглавление');
+    expect(tourFontUsage(value).get('face-literata')).not.toContain('В начало');
+    point.appearance.font = 'sans';
+    expect([...tourFontUsage(value).keys()]).toEqual(['face-literata', 'face-golos']);
+    expect(tourFontUsage(value).get('face-golos')).toBe(point.text);
+    point.appearance.font = 'face-golos';
+    expect(tourFontUsage(value).get('face-golos')).toBe(point.text);
+    for (const font of ['serif', 'face-unknown', `face-system-4152-${'b'.repeat(64)}`, 'url(x)']) {
+      Object.assign(point.appearance, { font });
+      expect(parseTourDocument(value).status).toBe('invalid');
+      point.appearance.font = 'sans';
+      Object.assign(value.style.textAppearance, { font });
+      expect(parseTourDocument(value).status).toBe('invalid');
+      value.style.textAppearance.font = 'face-literata';
+    }
   });
   it('retains explanation surfaces and rejects out-of-range dimensions', () => {
     const value = document();

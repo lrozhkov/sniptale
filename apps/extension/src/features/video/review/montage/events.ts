@@ -4,7 +4,12 @@ import type { ReviewInteractionTimeline } from '../interaction-types';
 import { resolveReviewInteractions } from '../interaction-timeline';
 import type { QuickEditCursorMotion } from '../advanced/types';
 import type { ReviewTelemetryMarker } from '../telemetry-types';
-import type { ReviewTimeSegment } from '../time-segment';
+import {
+  fileWindow,
+  reviewSegmentSourceTime,
+  reviewSegmentResultTime,
+  type ReviewTimeSegment,
+} from '../time-segment';
 import { prepareTrackClock, spanSegments } from './clock';
 import type { ReviewSequence, SequenceClip, SequenceRange } from './model';
 
@@ -137,6 +142,7 @@ export function needsSequenceEventProjection(sequence: ReviewSequence) {
       clip.occurrenceId !== 'initial-occurrence' ||
       clip.cut ||
       clip.rate !== 1 ||
+      clip.ramp ||
       clip.holds.length ||
       clip.syncOffset ||
       clip.sourceStart !== clip.start ||
@@ -159,24 +165,12 @@ function physicalParts(clip: SequenceClip, segments: ReviewTimeSegment[], limit:
   const offset = clip.syncOffset ?? 0;
   return segments.flatMap((part): Part[] => {
     const first = part.sourceStart - offset;
-    const last = part.sourceEnd - offset;
     if (part.kind === 'freeze') {
       if (first < 0 || first > limit) return [];
       return [{ ...part, clipId: clip.id, sourceStart: first, sourceEnd: first }];
     }
-    const sourceStart = Math.max(0, first);
-    const sourceEnd = Math.min(limit, last);
-    if (sourceStart >= sourceEnd) return [];
-    return [
-      {
-        ...part,
-        clipId: clip.id,
-        sourceStart,
-        sourceEnd,
-        resultStart: part.resultStart + (sourceStart - first) / part.rate,
-        resultEnd: part.resultEnd - (last - sourceEnd) / part.rate,
-      },
-    ];
+    const visible = fileWindow(part, offset, limit);
+    return visible ? [{ ...visible, clipId: clip.id }] : [];
   });
 }
 
@@ -271,14 +265,16 @@ export function sourceWindow(
   const at = (time: number) => {
     const part = run.segments.find((part) => part.resultEnd > time);
     if (!part) return run.sourceEnd;
-    return part.sourceStart + Math.max(0, time - part.resultStart) * part.rate;
+    return part.kind === 'freeze'
+      ? part.sourceStart
+      : reviewSegmentSourceTime(part, Math.max(time, part.resultStart));
   };
   return { start: at(range.start), end: at(range.end) };
 }
 
 function resultAt(run: SequenceEventRun, time: number) {
   const part = partAt(run, time);
-  return part ? part.resultStart + Math.max(0, time - part.sourceStart) / part.rate : run.end;
+  return part ? reviewSegmentResultTime(part, Math.max(time, part.sourceStart)) : run.end;
 }
 
 export function eventInRun(run: SequenceEventRun, marker: ReviewTelemetryMarker) {

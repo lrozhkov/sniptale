@@ -1,6 +1,10 @@
+import { movingTimeAt, speedRamp, SpeedRamp, type RampInput } from '../speed-ramp';
 import { reviewSegmentAtResult, reviewSegmentSourceTime } from '../timeline';
 import type { ReviewTimeSegment } from '../time-segment';
 import type { ReviewSequence, SequenceClip, SequenceMediaSpan, SequenceTrack } from './model';
+
+type ClockSpan = SequenceMediaSpan & RampInput;
+type ClockClip = SequenceClip & RampInput;
 
 /** Greatest representable time below a positive, exclusive endpoint (before decoder rounding). */
 export function previousInstant(time: number): number {
@@ -10,15 +14,22 @@ export function previousInstant(time: number): number {
   return view.getFloat64(0);
 }
 
+function spanMotion(span: ClockSpan) {
+  return span.ramp
+    ? SpeedRamp.restore(span.ramp, span.rate, span.sourceStart, span.sourceEnd)
+    : span[speedRamp];
+}
+
 /** Holds add wall time and never receive the clip's playback rate. */
-export function spanDuration(span: SequenceMediaSpan): number {
+export function spanDuration(span: ClockSpan): number {
+  const movement = spanMotion(span)?.window(span.sourceStart, span.sourceEnd);
   return span.holds.reduce(
     (duration, hold) => duration + hold.duration,
-    (span.sourceEnd - span.sourceStart) / span.rate
+    movement?.duration ?? (span.sourceEnd - span.sourceStart) / span.rate
   );
 }
 
-export function clipEnd(clip: SequenceMediaSpan & Pick<SequenceClip, 'cut'>): number {
+export function clipEnd(clip: ClockSpan & Pick<SequenceClip, 'cut'>): number {
   return clip.cut?.mode === 'ripple' ? clip.start : clip.start + spanDuration(clip);
 }
 
@@ -47,7 +58,7 @@ export function clipFadeWindows(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
 }
 
 /** Bound round-off from file subtraction, scaling, and accumulated holds, only when joining endpoints. */
-export function endsAt(clip: SequenceMediaSpan & Pick<SequenceClip, 'cut'>, time: number): boolean {
+export function endsAt(clip: ClockSpan & Pick<SequenceClip, 'cut'>, time: number): boolean {
   const end = clipEnd(clip);
   const scale = Math.max(end, clip.sourceEnd / clip.rate);
   return Math.abs(time - end) <= (4 + clip.holds.length) * Number.EPSILON * scale;
@@ -78,20 +89,23 @@ export function sequenceDuration(
 }
 
 /** Physical file ranges on the absolute result clock. Holds are ordered by source position. */
-export function spanSegments(span: SequenceMediaSpan): ReviewTimeSegment[] {
+export function spanSegments(span: ClockSpan): ReviewTimeSegment[] {
   const segments: ReviewTimeSegment[] = [];
+  const motion = spanMotion(span);
   let source = span.sourceStart;
   let result = span.start;
   const advance = (end: number) => {
     if (source === end) return;
-    const next = result + (end - source) / span.rate;
+    const ramp = motion?.window(source, end);
+    const next = result + (ramp?.duration ?? (end - source) / span.rate);
     segments.push({
       sourceStart: source,
       sourceEnd: end,
       resultStart: result,
       resultEnd: next,
-      kind: span.rate === 1 ? 'keep' : 'speed',
-      rate: span.rate,
+      kind: !ramp && span.rate === 1 ? 'keep' : 'speed',
+      rate: ramp?.profile.rate ?? span.rate,
+      ...(ramp && { ramp }),
     });
     source = end;
     result = next;
@@ -125,7 +139,7 @@ export interface ClipAddress {
 
 /** A file coordinate alone cannot select one of two expanded halves of the same insertion. */
 export function resultAtAddress(
-  clip: SequenceClip,
+  clip: ClockClip,
   address: ClipAddress,
   fileOffset = 0
 ): number | undefined {
@@ -147,15 +161,18 @@ export function resultAtAddress(
       part.sourceStart - fileOffset <= address.sourceTime &&
       address.sourceTime < part.sourceEnd - fileOffset
     ) {
-      const result =
-        part.resultStart + (address.sourceTime - (part.sourceStart - fileOffset)) / part.rate;
+      const distance = address.sourceTime - (part.sourceStart - fileOffset);
+      const elapsed = part.ramp
+        ? movingTimeAt(part.ramp, Math.min(part.sourceEnd, part.sourceStart + distance))
+        : distance / part.rate;
+      const result = part.resultStart + elapsed;
       return result < part.resultEnd ? result : previousInstant(part.resultEnd);
     }
   }
 }
 
 /** Prepare a single set of normalized, half-open windows for media and dependent objects. */
-export function prepareTrackClock(clips: readonly SequenceClip[]) {
+export function prepareTrackClock(clips: readonly ClockClip[]) {
   const entries = clips.flatMap((clip, index) => {
     if (clip.cut?.mode === 'ripple') return [];
     const next = clips[index + 1];
@@ -197,6 +214,6 @@ export function prepareTrackClock(clips: readonly SequenceClip[]) {
 }
 
 /** Media samples exclude both ripple cuts and retained background intervals. */
-export function trackClock(clips: readonly SequenceClip[]) {
+export function trackClock(clips: readonly ClockClip[]) {
   return prepareTrackClock(clips).sample;
 }

@@ -23,6 +23,7 @@ import {
   packAgentTooling,
   parseAgentToolingCliOptions,
   removeAgentTooling,
+  sourceArchive,
 } from './agent-tooling.mjs';
 import { createTempRoot } from '../qa/test-support/test-helpers';
 
@@ -91,6 +92,32 @@ describe('optional agent tooling archive', () => {
       AGENT_TOOLING_PAYLOAD_PATHS
     );
     expect(readFileSync(localOnlyFile, 'utf8')).toBe('# Local only\n');
+  });
+
+  it('reinstalls the published kit and preserves local work on conflicts and removal', () => {
+    const destinationRoot = createTempRoot('agent-tooling-published-');
+    const kit = loadAgentToolingArchive(sourceArchive);
+    expect([...kit.keys()]).toEqual(AGENT_TOOLING_PAYLOAD_PATHS);
+    const design = path.join(destinationRoot, 'DESIGN.md');
+    const local = path.join(destinationRoot, 'local.md');
+    writeFileSync(local, 'Local work\n');
+
+    expect(installAgentTooling({ destinationRoot })).toEqual(AGENT_TOOLING_PAYLOAD_PATHS);
+    expect(installAgentTooling({ destinationRoot })).toEqual(AGENT_TOOLING_PAYLOAD_PATHS);
+    for (const [file, entry] of kit) {
+      expect(readFileSync(path.join(destinationRoot, file))).toEqual(entry.contents);
+    }
+    const original = readFileSync(design);
+    expect(original.toString()).toContain('(docs/design.md)');
+    writeFileSync(design, 'Local change\n');
+    expect(() => installAgentTooling({ destinationRoot })).toThrow('--force');
+    expect(() => removeAgentTooling({ destinationRoot })).toThrow('--force');
+    expect(readFileSync(design, 'utf8')).toBe('Local change\n');
+    writeFileSync(design, original);
+
+    expect(removeAgentTooling({ destinationRoot })).toEqual(AGENT_TOOLING_PAYLOAD_PATHS);
+    for (const file of kit.keys()) expect(existsSync(path.join(destinationRoot, file))).toBe(false);
+    expect(readFileSync(local, 'utf8')).toBe('Local work\n');
   });
 
   it('protects local modifications unless force is explicit', async () => {
@@ -204,25 +231,22 @@ describe('optional agent tooling archive', () => {
 
   it('packs design routing to existing repository files without bundling those files or local skills', async () => {
     const kit = createKit();
-    for (const target of ['docs/design/index.md', 'tooling/design-reference/index.html']) {
-      mkdirSync(path.dirname(path.join(kit.root, target)), { recursive: true });
-      writeFileSync(path.join(kit.root, target), 'Repository reference\n');
-    }
-    const design =
-      '[Rules](docs/design/index.md)\n[Reference](tooling/design-reference/index.html)\n';
+    const target = path.join(kit.root, 'docs/design.md');
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, 'Design principles\n');
+    const design = '[Design](docs/design.md)\n';
     writeFileSync(path.join(kit.root, 'DESIGN.md'), design);
-    for (const skill of ['impeccable', 'devin-review']) {
-      const target = path.join(kit.root, '.agents/skills', skill, 'SKILL.md');
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, 'Local skill\n');
-    }
+    const extra = '.agents/skills/local-only-skill/SKILL.md';
+    mkdirSync(path.dirname(path.join(kit.root, extra)), { recursive: true });
+    writeFileSync(path.join(kit.root, extra), 'Local skill\n');
 
     await packAgentTooling({ archivePath: kit.archivePath, repositoryRoot: kit.root });
 
     const archive = loadAgentToolingArchive(kit.archivePath);
     expect([...archive.keys()]).toEqual(AGENT_TOOLING_PAYLOAD_PATHS);
     expect(archive.get('DESIGN.md')?.contents.toString()).toBe(design);
-    expect([...archive.keys()].some((entry) => /impeccable|devin-review/.test(entry))).toBe(false);
+    expect(archive.has('docs/design.md')).toBe(false);
+    expect(archive.has(extra)).toBe(false);
   });
 
   it.each(['docs/missing.md', '../outside.md', '.agents/skills/local/SKILL.md'])(

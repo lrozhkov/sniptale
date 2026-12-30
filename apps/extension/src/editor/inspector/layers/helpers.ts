@@ -7,6 +7,7 @@ function getSelectedLayers(layers: EditorLayerItem[]) {
   );
   const collect = (children: EditorLayerChild[], parent: EditorLayerItem) => {
     for (const child of children) {
+      if (child.compoundPart) continue;
       const layer = {
         ...parent,
         ...child,
@@ -29,6 +30,7 @@ const groupableLayerTypes = new Set<EditorLayerItem['type']>([
   'marker',
   'shape',
   'vector-element',
+  'compound-shape',
   'simplify',
   'blur',
   'arrow',
@@ -88,8 +90,11 @@ export function canDeleteLayerSelection(layers: EditorLayerItem[]) {
   );
 }
 
-export function getLayerActionTitle(params: { enabled: boolean; label: string }): string {
-  return params.enabled
-    ? params.label
-    : `${params.label} · ${translate('editor.toolbar.layerSelectionRequiredReason')}`;
+export function getLayerActionDescription(
+  action: { enabled: boolean; description?: string },
+  selectedObjectCount: number
+): string | undefined {
+  if (action.enabled) return action.description;
+  if (selectedObjectCount === 0) return translate('editor.toolbar.layerSelectionRequiredReason');
+  return undefined;
 }

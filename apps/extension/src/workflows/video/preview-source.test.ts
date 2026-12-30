@@ -3,6 +3,7 @@ import { VideoSample } from 'mediabunny';
 import { createReviewExportDiagnostics } from '../video-review/export-diagnostics';
 import {
   createPreviewSourceProvider,
+  isolatedSourceOpener,
   PreviewSourceSupersededError,
   resolvePreviewSourceOrdinaryTime,
   resolvePreviewSourceRequest,
@@ -561,6 +562,64 @@ it('bounds the decoded ring by entry count while advancing one continuous iterat
   expect(values.every((value) => closeCounts.get(value) === 1)).toBe(true);
 });
 
+it('opens only the bound blob and releases the decoder on refusal, failure and cancellation', async () => {
+  const file = new Blob(['verified']);
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<boolean>();
+  const canDecode = vi
+    .fn<() => Promise<boolean>>()
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error('decode failure'))
+    .mockImplementationOnce(() => {
+      entered.resolve();
+      return gate.promise;
+    });
+  const fromBlob = vi.fn();
+  const fromUrl = vi.fn();
+  const dispose = vi.fn();
+  vi.doMock('mediabunny', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('mediabunny')>()),
+    Input: class {
+      dispose = dispose;
+      async getPrimaryVideoTrack() {
+        return { canDecode };
+      }
+    },
+    BlobSource: class {
+      constructor(value: Blob) {
+        fromBlob(value);
+      }
+    },
+    UrlSource: class {
+      constructor() {
+        fromUrl();
+      }
+    },
+  }));
+  try {
+    const open = isolatedSourceOpener({ key: 'source', file });
+    await expect(open('other', signal())).rejects.toThrow('unavailable');
+    await expect(open('source', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fromBlob).not.toHaveBeenCalled();
+    await expect(open('source', signal())).resolves.toBeNull();
+    expect(dispose).toHaveBeenCalledOnce();
+    await expect(open('source', signal())).rejects.toThrow('decode failure');
+    expect(dispose).toHaveBeenCalledTimes(2);
+    const controller = new AbortController();
+    const pending = open('source', controller.signal);
+    await entered.promise;
+    controller.abort();
+    expect(dispose).toHaveBeenCalledTimes(3);
+    gate.resolve(false);
+    await expect(pending).resolves.toBeNull();
+    expect(dispose).toHaveBeenCalledTimes(3);
+    expect(fromBlob.mock.calls).toEqual([[file], [file], [file]]);
+    expect(fromUrl).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock('mediabunny');
+  }
+});
+
 it('uses track decodability for early default-opener fallback and disposes its input', async () => {
   const dispose = vi.fn();
   const canDecode = vi.fn(async () => false);
@@ -662,12 +721,13 @@ it('rebases an explicit distant forward aperture once per URL without reopening 
   provider.dispose();
 });
 
-function forwardJumpFixture(keyframe: () => Promise<number | null>) {
+function forwardJumpFixture(keyframe: () => Promise<number | null>, bidirectional = false) {
   const starts: number[] = [];
   const decoded: number[] = [];
   let retainedClone: VideoSample | undefined;
   const findKeyframe = vi.fn(keyframe);
   const provider = createPreviewSourceProvider({
+    bidirectional,
     async open() {
       return {
         end: 30,
@@ -702,6 +762,116 @@ function forwardJumpFixture(keyframe: () => Promise<number | null>) {
     },
   };
 }
+
+it('can cancel an initial hover at the first keyframe instead of waiting for the whole GOP', async () => {
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const starts: number[] = [];
+  const decoded: number[] = [];
+  const provider = createPreviewSourceProvider({
+    bidirectional: true,
+    async open() {
+      return {
+        end: 8,
+        keyframeAtOrBefore: async (time) => Math.floor(time / 2) * 2,
+        async *samples(start) {
+          starts.push(start);
+          entered.resolve();
+          await resume.promise;
+          // A sink cannot yield until it reaches its requested start.
+          for (let tick = Math.floor(start / 2) * 60; tick < 240; tick++) {
+            decoded.push(tick / 30);
+            if (tick >= Math.floor(start * 30)) yield sample(tick / 30);
+          }
+        },
+        dispose: vi.fn(),
+      };
+    },
+  });
+  const controller = new AbortController();
+  const read = provider.acquire([demand(2.726)], controller.signal, { interactiveSeek: true });
+  const rejected = expect(read).rejects.toMatchObject({ name: 'AbortError' });
+  await entered.promise;
+  controller.abort();
+  const next = provider.acquire([demand(6)], signal(), { interactiveSeek: true });
+  resume.resolve();
+  await rejected;
+  const selected = await next;
+  expect(starts).toEqual([2, 6]);
+  expect(decoded).toEqual([2, 6, 181 / 30]);
+  expect(binding(selected).timestamp).toBe(6);
+  selected?.release();
+  provider.dispose();
+});
+
+it('keeps hover lookbehind inside the target GOP and continues each cursor independently', async () => {
+  const f = forwardJumpFixture(async () => 4, true);
+  f.findKeyframe.mockResolvedValueOnce(6).mockResolvedValueOnce(2);
+  const read = (time: number, cursor = 'a') =>
+    f.provider.acquire([{ ...demand(time), cursor }], signal(), { interactiveSeek: true });
+  const first = await read(6);
+  (await read(2, 'b'))?.release();
+  const before = f.decoded.length;
+  const back = await read(4);
+  expect(f.decoded.slice(before)).toEqual([4, 121 / 30]);
+  expect(binding(first).timestamp).toBe(6);
+  expect(binding(back).timestamp).toBe(4);
+  first?.release();
+  back?.release();
+  (await read(4))?.release();
+  (await read(2.05, 'b'))?.release();
+  (await read(5.5))?.release();
+  const count = f.decoded.length;
+  const near = await read(5.55);
+  expect(binding(near).timestamp).toBe(166 / 30);
+  expect(f.decoded.length - count).toBe(1);
+  near?.release();
+  expect(f.starts).toEqual([6, 2, 4]);
+  expect(f.findKeyframe.mock.calls).toEqual([[6], [2], [4], [5.5]]);
+  f.findKeyframe.mockResolvedValueOnce(6);
+  (await read(6))?.release();
+  expect(f.starts).toEqual([6, 2, 4, 6]);
+  f.provider.dispose();
+});
+
+it.each([null, 2, 4.1, 'failure'] as const)(
+  'preserves floor selection before a key on a reverse hover with index %s',
+  async (anchor) => {
+    const f = forwardJumpFixture(async () => {
+      if (anchor === 'failure') throw new Error('Unusable index');
+      return anchor;
+    }, true);
+    (await f.provider.acquire([demand(6)], signal()))?.release();
+    const previous = await f.provider.acquire([demand(3.99)], signal(), { interactiveSeek: true });
+    expect(f.findKeyframe).toHaveBeenCalledExactlyOnceWith(3.99);
+    expect(f.starts[1]).toBeCloseTo(3.99 - 4 / 30);
+    expect(binding(previous)).toMatchObject({ timestamp: 119 / 30, nextTimestamp: 4 });
+    previous?.release();
+    f.provider.dispose();
+  }
+);
+
+it('keeps the active decoder if a reverse hover is cancelled during key lookup', async () => {
+  const entered = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<number>();
+  const f = forwardJumpFixture(() => {
+    entered.resolve();
+    return result.promise;
+  }, true);
+  (await f.provider.acquire([demand(6)], signal()))?.release();
+  const controller = new AbortController();
+  const read = f.provider.acquire([demand(4.01)], controller.signal, { interactiveSeek: true });
+  const rejected = expect(read).rejects.toMatchObject({ name: 'AbortError' });
+  await entered.promise;
+  expect(f.provider.readingInteractiveSample).toBe(true);
+  controller.abort();
+  expect(f.provider.readingInteractiveSample).toBe(false);
+  result.resolve(4);
+  await rejected;
+  (await f.provider.acquire([demand(6.07)], signal()))?.release();
+  expect(f.starts).toEqual([6]);
+  f.provider.dispose();
+});
 
 it('skips superseded GOPs after a large forward jump and keeps an earlier borrowed frame', async () => {
   const f = forwardJumpFixture(async () => 24);
@@ -742,6 +912,36 @@ it.each([null, 21.3, 21.9, 26, 'failure'] as const)(
     f.provider.dispose();
   }
 );
+
+it('seeks to a distant outgoing join endpoint without walking the intervening hover frames', async () => {
+  const f = forwardJumpFixture(async () => 24, true);
+  const cursor = 'outgoing';
+  const previous = await f.provider.acquire([{ ...demand(1), cursor }], signal());
+  const before = f.decoded.length;
+  const read = () =>
+    f.provider.acquire(
+      [{ ...demand(24), cursor, rangeEnd: 24, endpoint: 'retained-end' }],
+      signal(),
+      { interactiveSeek: true }
+    );
+  const left = await read();
+  expect(f.findKeyframe).not.toHaveBeenCalled();
+  expect(f.starts).toHaveLength(2);
+  expect(f.starts[1]).toBeLessThan(24);
+  expect(f.decoded[before]).toBe(22);
+  expect(f.decoded.length - before).toBe(61);
+  expect(binding(previous).timestamp).toBe(1);
+  expect(binding(left)).toMatchObject({
+    timestamp: 719 / 30,
+    nextTimestamp: 24,
+    heldAtRetainedEnd: true,
+  });
+  (await read())?.release();
+  expect(f.starts).toHaveLength(2);
+  left?.release();
+  previous?.release();
+  f.provider.dispose();
+});
 
 it('retains the strict left-hand endpoint and never skips it using the keyframe index', async () => {
   const f = forwardJumpFixture(async () => 24);
@@ -1391,6 +1591,83 @@ it('admits a named placement when previously opened unnamed assets have no decod
     provider.dispose();
   }
 });
+
+it.each([
+  [0.48, false],
+  [0.5, false],
+  [0.5, true],
+] as const)(
+  'recovers the exact hover at %s inside a gap evicted by a second UHD layer (duplicate PTS: %s)',
+  async (time, duplicate) => {
+    const borrowed = Promise.withResolvers<void>();
+    const starts: string[] = [];
+    const originals: VideoSample[] = [];
+    const provider = createPreviewSourceProvider({
+      bidirectional: true,
+      open: async (url) => ({
+        end: 2,
+        timeResolution: 1000,
+        keyframeAtOrBefore: async () => 0,
+        async *samples(start) {
+          starts.push(url);
+          if (url === 'blob:b') await borrowed.promise;
+          const bytes = 3840 * 2160 * (duplicate && url === 'blob:b' ? 4 : 1.5);
+          const ticks = Array.from({ length: 50 }, (_, index) => index);
+          if (duplicate && url === 'blob:a') ticks.splice(16, 0, 16);
+          for (const tick of ticks) {
+            if (tick < Math.floor(start * 25)) continue;
+            const value = sample(tick / 25);
+            vi.spyOn(value, 'allocationSize').mockReturnValue(bytes);
+            vi.spyOn(value, 'close');
+            originals.push(value);
+            if (url === 'blob:a' && tick === 11) {
+              const clone = value.clone.bind(value);
+              vi.spyOn(value, 'clone').mockImplementation(() => {
+                borrowed.resolve();
+                return clone();
+              });
+            }
+            yield value;
+          }
+        },
+        dispose: vi.fn(),
+      }),
+    });
+    const read = (at: number, layers: string[]) =>
+      provider.acquire(
+        layers.map((cursor) => ({ ...demand(at, cursor, 'blob:' + cursor), cursor })),
+        signal(),
+        { interactiveSeek: true, outputTime: at }
+      );
+    try {
+      (await read(0.6, ['a']))?.release();
+      const overlap = await read(0.45, ['a', 'b']);
+      expect(binding(overlap, 'a').timestamp).toBe(0.44);
+      // The pinned 0.44 sample survives, but its immediate successor does not.
+      expect(originals[11]!.close).not.toHaveBeenCalled();
+      expect(originals[12]!.close).toHaveBeenCalledOnce();
+      overlap?.release();
+      if (duplicate) {
+        // The larger B leaves only 0.44 and the first 0.64 in A. Release B,
+        // then replace the incomplete 0.64 without extending the 0.44 interval.
+        expect(originals[15]!.close).toHaveBeenCalledOnce();
+        expect(originals[16]!.close).not.toHaveBeenCalled();
+        (await read(0.46, ['a']))?.release();
+        const later = await read(0.65, ['a']);
+        expect(binding(later, 'a').timestamp).toBe(0.64);
+        expect(originals[16]!.close).toHaveBeenCalledOnce();
+        later?.release();
+      }
+      const next = await read(time, ['a']);
+      expect(binding(next, 'a')).toMatchObject({ timestamp: 0.48, nextTimestamp: 0.52 });
+      expect(starts).toEqual(['blob:a', 'blob:b', 'blob:a']);
+      next?.release();
+    } finally {
+      provider.dispose();
+    }
+    for (const value of originals) expect(value.close).toHaveBeenCalledOnce();
+  }
+);
 
 it('preserves both active read positions when their exact samples exceed the shared budget', async () => {
   const secondRead = Promise.withResolvers<void>();

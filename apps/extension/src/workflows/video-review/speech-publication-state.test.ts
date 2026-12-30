@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 import { createRecognitionFixture } from './recognition.test-support';
-import { reviewSpeechPublicationBasis } from './speech-publication-state';
+import {
+  rebaseReviewPublicationBuffer,
+  reviewSpeechPublicationBasis,
+} from './speech-publication-state';
+import { createDirectTakeBatchFixture } from './text-take-batch.test-support';
+import { prepareReviewTextTakeContent } from './text-take';
+import { applyLocalReviewChange } from './local-session';
+import { projectReviewWorkspace } from './session-durable-access';
 
 function publication(session: ReturnType<typeof createRecognitionFixture>['session']) {
   const state = session.getSnapshot();
@@ -27,6 +34,43 @@ function publication(session: ReturnType<typeof createRecognitionFixture>['sessi
     },
   ];
 }
+
+it('rebases direct captions and audio together and refuses colliding local phrase IDs', () => {
+  const { session, drafts, stored } = createDirectTakeBatchFixture();
+  const initial = stored();
+  const { before, after } = prepareReviewTextTakeContent(
+    session,
+    drafts.map((preview) => ({
+      preview,
+      assetId: `project-asset:${preview.clipId}`,
+      duration: preview.duration,
+    })),
+    { direct: { at: 12, subtitles: true } }
+  );
+  const change = (id: string, content: typeof before) =>
+    applyLocalReviewChange(initial, {
+      kind: 'commit',
+      operation: { id, at: 2, target: 'advancedContent', before, after: content },
+      consumeDraft: false,
+    });
+  const canonical = change('accepted', after);
+  const local = change('local', { ...before, zoom: { ...before.zoom, enabled: true } });
+  const fields = { kind: 'voiceover-takes' as const, subtitles: true };
+  const recovered = rebaseReviewPublicationBuffer(initial, local, canonical, fields);
+  const content = projectReviewWorkspace(recovered).advancedContent;
+  expect(content.zoom.enabled).toBe(true);
+  expect(content.audio.voiceover).toHaveLength(2);
+  expect(content.text?.fragments).toHaveLength(2);
+  const undone = applyLocalReviewChange(recovered, { kind: 'history', direction: 'undo' });
+  expect(projectReviewWorkspace(undone).advancedContent).toEqual(after);
+  const colliding = change('local-text', {
+    ...before,
+    text: { version: 1, fragments: [{ ...after.text!.fragments[0]!, text: 'Different text' }] },
+  });
+  expect(() => rebaseReviewPublicationBuffer(initial, colliding, canonical, fields)).toThrow(
+    'conflicts with local text'
+  );
+});
 
 it('recovers a lost commit acknowledgement without appending a second speech action', async () => {
   const { session, deps } = createRecognitionFixture(2);

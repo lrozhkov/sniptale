@@ -1,3 +1,6 @@
+import { SpeedRamp } from './speed-ramp';
+import { parseQuickEditWebcam } from './advanced/webcam';
+import { readSpeedRamps } from './speed-ramp-storage';
 import { expect, it } from 'vitest';
 import {
   createQuickEditWebcam,
@@ -335,4 +338,40 @@ it('returns a refusal without changing the camera if a hidden interval exceeds i
 
   expect(anchorReviewWebcam(camera, segments)).toBeNull();
   expect(camera).toEqual(original);
+});
+
+it('keeps camera and visibility anchors on the physical ramp sample across re-timing', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+  const edit = {
+    id: 'typing',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: motion.store(),
+  } as const;
+  const camera = makeCamera();
+  camera.positions = [
+    {
+      id: 'key',
+      time: 2.2,
+      placement: camera.placement,
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  camera.hiddenRanges = [{ id: 'hide', start: 2.2, end: 2.4 }];
+  const anchored = anchorReviewWebcam(camera, buildReviewTimeMap(12, [edit]))!;
+  expect(anchored.positions[0]?.pointAnchor?.sourceTime).toBeCloseTo(2.3125, 9);
+  expect(anchored.hiddenRanges[0]?.visualAnchor?.[0]?.ramp).toBeDefined();
+  expect(parseQuickEditWebcam(anchored, { allowAnchors: true })).toBeNull();
+  const admitted = parseQuickEditWebcam(anchored, { allowAnchors: true, format: readSpeedRamps })!;
+  const restored = projectReviewWebcam(admitted, buildReviewTimeMap(12, []))!;
+  expect(restored.positions[0]?.time).toBeCloseTo(2.3125, 9);
+  expect(restored.hiddenRanges[0]?.end).toBeCloseTo(3, 9);
 });

@@ -57,7 +57,7 @@ it('reuses unchanged records and updates only content-digest misses', () => {
   });
 });
 
-it('rebuilds after corrupt cache data or a source-inventory change', () => {
+it('rebuilds corrupt cache data and parses only new inventory entries', () => {
   const root = createRoot();
   const cachePath = path.join(root, '.tmp/index.json');
   const tsConfigFilePath = path.join(root, 'tsconfig.json');
@@ -71,8 +71,9 @@ it('rebuilds after corrupt cache data or a source-inventory change', () => {
 
   write(root, 'src/next.ts', 'export type Next = string;\n');
   expect(materializeSourceIndex({ cachePath, tsConfigFilePath }).stats).toMatchObject({
-    cacheStatus: 'rebuilt',
-    parsedFileCount: 3,
+    cacheStatus: 'updated',
+    parsedFileCount: 1,
+    reusedFileCount: 2,
   });
 });
 
@@ -120,7 +121,7 @@ it.each([
   });
 });
 
-it('rebuilds after config drift and after delete/rename inventory drift', () => {
+it('invalidates config drift and drops renamed files while resolving unchanged consumers', () => {
   const root = createRoot();
   const cachePath = path.join(root, '.tmp/index.json');
   const tsConfigFilePath = path.join(root, 'tsconfig.json');
@@ -145,10 +146,13 @@ it('rebuilds after config drift and after delete/rename inventory drift', () => 
   });
 
   fs.renameSync(path.join(root, 'src/value.ts'), path.join(root, 'src/renamed.ts'));
-  expect(materializeSourceIndex({ cachePath, tsConfigFilePath }).stats).toMatchObject({
-    cacheStatus: 'rebuilt',
-    parsedFileCount: 2,
+  const renamed = materializeSourceIndex({ cachePath, tsConfigFilePath });
+  expect(renamed.stats).toMatchObject({
+    cacheStatus: 'updated',
+    parsedFileCount: 1,
+    reusedFileCount: 1,
   });
+  expect(renamed.records.find(({ file }) => file === 'src/consumer.ts')?.usages).toEqual([]);
   expect(fs.readFileSync(cachePath, 'utf8')).not.toContain('src/value.ts');
 });
 
@@ -165,4 +169,58 @@ it('indexes local export lists without treating them as module edges', () => {
     exports: [{ exportName: 'local', kind: 'VariableDeclaration' }],
     usages: [],
   });
+});
+
+it('re-resolves unchanged imports when a nested package switches its entry', () => {
+  const root = createRoot();
+  const options = {
+    cachePath: path.join(root, '.tmp/index.json'),
+    tsConfigFilePath: path.join(root, 'tsconfig.json'),
+  };
+  write(root, 'src/consumer.ts', "import { value } from './lib';\nvoid value;\n");
+  write(root, 'src/lib/a.ts', 'export const value = 1;\n');
+  write(root, 'src/lib/b.ts', 'export const value = 2;\n');
+  const select = (main: string) => {
+    write(root, 'src/lib/package.json', JSON.stringify({ main }));
+    const index = materializeSourceIndex(options);
+    expect(index.records.find(({ file }) => file === 'src/consumer.ts')?.usages).toEqual([
+      { target: 'src/lib/' + main, names: ['value'] },
+    ]);
+    return index.stats;
+  };
+  select('a.ts');
+  expect(select('b.ts')).toMatchObject({ parsedFileCount: 0, reusedFileCount: 4 });
+});
+
+it('refreshes re-exports, dynamic and type imports when a higher-priority file comes and goes', () => {
+  const root = createRoot();
+  const options = {
+    cachePath: path.join(root, '.tmp/index.json'),
+    tsConfigFilePath: path.join(root, 'tsconfig.json'),
+  };
+  write(
+    root,
+    'src/consumer.ts',
+    [
+      "export { value } from './lib';",
+      "import type { T } from './lib';",
+      "export const lazy = () => import('./lib');",
+    ].join('\n')
+  );
+  write(root, 'src/lib/index.ts', 'export const value = 1; export type T = number;');
+  function checkTarget(target: string, count: number) {
+    const index = materializeSourceIndex(options);
+    expect(index.stats.parsedFileCount).toBe(count);
+    expect(index.records.find(({ file }) => file === 'src/consumer.ts')?.usages).toEqual([
+      { target, names: ['value'] },
+      { target, names: ['T'] },
+      { target, names: ['*'] },
+    ]);
+  }
+  checkTarget('src/lib/index.ts', 3);
+  write(root, 'src/lib.ts', 'export const value = 2; export type T = string;');
+  checkTarget('src/lib.ts', 1);
+  fs.unlinkSync(path.join(root, 'src/lib.ts'));
+  checkTarget('src/lib/index.ts', 0);
+  expect(fs.readFileSync(options.cachePath, 'utf8')).not.toContain('src/lib.ts');
 });

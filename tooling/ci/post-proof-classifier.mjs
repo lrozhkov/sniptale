@@ -108,8 +108,18 @@ function readChanges(sourceSha, controlSha, cwd) {
 }
 
 export function classifyRepositoryPostProofChange(sourceSha, controlSha, cwd = process.cwd()) {
-  if (!COMMIT.test(sourceSha ?? '') || !COMMIT.test(controlSha ?? '')) {
+  if (
+    ![sourceSha, controlSha].every(
+      (sha) =>
+        typeof sha === 'string' &&
+        COMMIT.test(sha) &&
+        runGit(['cat-file', '-t', sha], cwd).trim() === 'commit'
+    )
+  ) {
     throw new Error('Post-proof classifier requires two full commit SHAs.');
+  }
+  if (sourceSha === controlSha) {
+    return { classification: 'same-commit', files: [], sourceSha, controlSha };
   }
   const ancestry = spawnSync('git', ['merge-base', '--is-ancestor', sourceSha, controlSha], {
     cwd,

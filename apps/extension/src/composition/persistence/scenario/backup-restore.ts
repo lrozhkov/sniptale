@@ -1,4 +1,4 @@
-import { readRetainedScenarioRevision } from './revisions';
+import { readRetainedScenarioRevision, retainScenarioRevision } from './revisions';
 import { readScenarioVideoDependencyRows } from '../media-library/deletion-index';
 import type { IDBPTransaction } from 'idb';
 import { promoteScenarioSourceLifecycles } from './library-publication';
@@ -24,7 +24,11 @@ import type {
   ScenarioProjectEntry,
   StoredScenarioStepEditorDocumentEntry,
 } from './contracts';
-import { parseScenarioAssetEntry, parseScenarioExportEntry } from './read-guards';
+import {
+  parseScenarioAssetEntry,
+  parseScenarioExportEntry,
+  parseScenarioProjectEntry,
+} from './read-guards';
 import { parseScenarioStepEditorDocumentEntry } from './editor-documents';
 import { unlinkScenarioHtmlOwnership } from './export-artifacts';
 
@@ -78,14 +82,14 @@ async function unlink(args: {
   }
 }
 
-async function deleteExisting(args: {
+async function releaseReplacedContent(args: {
   operation: PhysicalDeleteAssetOperation;
   projectId: string;
+  replacementExportIds: ReadonlySet<string>;
   stores: ScenarioBackupRestoreStores;
   tx: IDBPTransaction<unknown, string[], 'readwrite'>;
   replacementAssets?: PreparedScenarioProjectArchiveRoot['assets'];
 }) {
-  if ((await args.stores.projects.get(args.projectId)) === undefined) return;
   const rawAssets = await args.stores.assets.index('projectId').getAll(args.projectId);
   const assets = rawAssets.map(parseScenarioAssetEntry);
   if (assets.some((asset) => !asset || asset.projectId !== args.projectId))
@@ -188,14 +192,13 @@ async function deleteExisting(args: {
     const entry = parseScenarioExportEntry(raw);
     if (!entry) continue;
     await unlinkScenarioHtmlOwnership(entry.id, args.stores, args.operation);
-    await args.stores.exports.delete(entry.id);
+    if (!args.replacementExportIds.has(entry.id)) await args.stores.exports.delete(entry.id);
     await args.stores.thumbnails.delete(`scenario-export:${entry.id}`);
   }
   await args.stores.thumbnails.delete(`scenario:${args.projectId}`);
   await args.stores.presentations.delete(
     createAggregatePresentationKey({ id: args.projectId, kind: 'scenario' })
   );
-  await args.stores.projects.delete(args.projectId);
 }
 
 async function hasScenarioChildConflict(args: {
@@ -323,21 +326,29 @@ export async function putScenarioProjectBackupRestore(args: {
     )
       throw new Error('Scenario replacement cannot overwrite an independent Library identity.');
   }
-  const existing = (await args.stores.projects.get(args.root.entry.id)) !== undefined;
+  const previous = await args.stores.projects.get(args.root.entry.id);
+  const existing = previous !== undefined;
   const childConflict = await hasScenarioChildConflict(args);
   const conflicted = Boolean(existing || childConflict);
   if (conflicted && args.strategy === 'skip') return { conflicted, imported: false };
   if ((existing || childConflict) && args.strategy === 'duplicate') {
     throw new Error('Scenario project restore conflict changed after preflight.');
   }
-  if (existing && args.strategy === 'replace')
-    await deleteExisting({
+  if (existing && args.strategy === 'replace') {
+    const current = parseScenarioProjectEntry(previous);
+    if (!current || current.id !== args.root.entry.id)
+      throw new Error('Invalid scenario project cannot be replaced safely.');
+    // Fence old editor writes without purging the project and its surviving export placements.
+    await retainScenarioRevision(args.tx, current.id, current.workspaceRevision);
+    await releaseReplacedContent({
       operation: args.operation,
-      projectId: args.root.entry.id,
+      projectId: current.id,
+      replacementExportIds: new Set(args.root.exports.map((entry) => entry.id)),
       stores: args.stores,
       tx: args.tx,
       ...(args.preserveVideoProjectSources ? { replacementAssets: args.root.assets } : {}),
     });
+  }
   const lifecycle =
     args.root.entry.lifecycle ?? createLibraryLifecycle('library', args.root.entry.updatedAt);
   const { lastAcceptedActionId: _closedAction, ...restoredEntry } = args.root.entry;

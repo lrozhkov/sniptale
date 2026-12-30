@@ -3,7 +3,14 @@ import {
   assetResidencyCopyId,
   type AssetResidencyCopy,
 } from '../../composition/persistence/assets/residency-records';
-import { hashSyncText, parseSyncOperationText, syncOperationVersionForRoot } from './wire-record';
+import {
+  createSyncAttempt,
+  parseSyncAttemptText,
+  UnsupportedSyncVersionError,
+  hashSyncText,
+  parseSyncOperationText,
+  syncOperationVersionForRoot,
+} from './wire-record';
 import { createScenarioReplicaFixture } from '../../composition/persistence/sync-capture/test-support/scenario-replica.test-support';
 import { applyPreparedImageReplica } from '../../composition/persistence/sync-capture/apply-image';
 import { commitImagePresentation } from '../../composition/persistence/image-aggregates/mutations';
@@ -12,7 +19,11 @@ import {
   createMediaLibraryEntry,
   createProjectAssetEntry,
 } from '../../composition/persistence/projects/index.test-support';
-import { createPersistedEditorDocumentFixture } from '../../composition/persistence/document-assets/test-support';
+import {
+  createPersistedEditorDocumentFixture,
+  createMaskedImageFixture,
+  withDisabledLayerMask,
+} from '../../composition/persistence/document-assets/test-support';
 import { createEditorDocumentFixture } from '../../editor/document/page-session/document.test-support';
 import type {
   CapturedChange,
@@ -429,6 +440,55 @@ it('preserves stale presentation status and refuses incomplete or foreign image 
   await expect(parsePortableSyncRoot(foreign)).rejects.toThrow('workspace');
 });
 
+it.each([false, true])(
+  'requires operation six for a disabled image mask, linked %s',
+  async (linked) => {
+    const rows = imageRows();
+    const workspace = rows.workspace!;
+    workspace.document = withDisabledLayerMask(workspace.document);
+    if (linked) {
+      workspace.aggregateId = 'linked-image';
+      workspace.sourceMediaId = rows.media.id;
+      workspace.lifecycle = { storageClass: 'library', savedAt: 1, updatedAt: 1 };
+      rows.presentation!.aggregateId = workspace.aggregateId;
+    }
+    const rootKind = linked ? 'image-project' : 'media';
+    const { envelope } = await encodeCapturedImageRoot(rows);
+    expect(syncOperationVersionForRoot(envelope)).toBe(6);
+    expect(syncOperationVersionForRoot(envelope, rootKind)).toBe(6);
+    expect(() => syncOperationVersionForRoot(envelope, linked ? 'media' : 'image-project')).toThrow(
+      UnsupportedSyncVersionError
+    );
+    const op = {
+      format: 'sniptale-sync-operation',
+      version: 6,
+      spaceId: 'space',
+      operationId: 'mask',
+      rootKind,
+      rootId: workspace.aggregateId,
+      kind: 'edit',
+      parents: [],
+      dependencies: linked ? [{ mediaId: rows.media.id, basis: ['original'] }] : [],
+      envelope,
+      objects: envelope.objects.map(({ objectId }) => ({
+        objectId,
+        sha256: hashSyncText(objectId),
+      })),
+    };
+    const text = JSON.stringify(op);
+    await expect(parseSyncOperationText(text)).resolves.toEqual(op);
+    const attempt = await createSyncAttempt(text, '00000000-0000-0000-0000-000000000001');
+    expect((await parseSyncAttemptText(attempt.recordText)).operation.version).toBe(6);
+    await expect(
+      parseSyncOperationText(JSON.stringify({ ...op, version: linked ? 4 : 1 }))
+    ).rejects.toThrow();
+    await expect(parseSyncOperationText(JSON.stringify({ ...op, objects: [] }))).rejects.toThrow();
+    await expect(
+      parseSyncOperationText(JSON.stringify({ ...op, rootKind: 'scenario-project' }))
+    ).rejects.toBeInstanceOf(UnsupportedSyncVersionError);
+  }
+);
+
 function nativeImageCapture(rows = imageRows()) {
   return createNativeCapture({
     version: 1,
@@ -502,7 +562,6 @@ it('publishes backup image object names through a safe DAV path without changing
   rows.workspace!.document.assets[0]!.role = 'canvas:$.objects[0].src';
   io.canonical = nativeImageCapture(rows);
   const prepared = await prepareCapturedOutgoing(io.canonical);
-  const { createSyncAttempt } = await import('./wire-record');
   const attempt = await createSyncAttempt(
     prepared.recordText,
     '00000000-0000-4000-8000-000000000001'
@@ -1204,66 +1263,106 @@ async function packHistoryRows(
   return rows;
 }
 
-it('transports one Image history bundle and restores both directions', async () => {
-  const rows = imageRowsWithHistory();
-  const snapshots = await Promise.all(
-    rows.workspace!.history!.snapshots.map(async ({ assetId }) => io.bytes.get(assetId)!.text())
-  );
-  await packHistoryRows(rows, snapshots);
-  rows.workspace!.history!.cursor = 0;
-  io.read.mockClear();
-  const encoded = await encodeCapturedImageRoot(rows);
-  expect(
-    encoded.objects.filter((object) => object.ref.mimeType === 'application/json')
-  ).toHaveLength(1);
-  expect(io.read.mock.calls.filter(([ref]) => ref.mimeType === 'application/json')).toHaveLength(1);
-  const portable = parsePortableMediaMetadata(encoded.envelope.metadata);
-  expect(portable.workspace?.history).toMatchObject({
-    version: 2,
-    cursor: 0,
-    actions: rows.workspace!.history!.actions,
-  });
-  expect(new Set(portable.workspace!.history!.snapshots.map((entry) => entry.objectId)).size).toBe(
-    1
-  );
-  const verified = new Map<string, AssetRef>();
-  for (const object of encoded.objects) {
-    const blob = await readArchiveRootObjectSource(object);
-    const assetId = `received-${object.ref.objectId}`;
-    io.bytes.set(assetId, blob);
-    verified.set(object.ref.objectId, {
-      ...rows.refs[0]!,
-      assetId,
-      size: blob.size,
-      mimeType: object.ref.mimeType,
-      location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+it.each([false, true])(
+  'transports one Image history bundle and restores both directions with mask in Redo %s',
+  async (masked) => {
+    const rows = imageRowsWithHistory();
+    const snapshots = await Promise.all(
+      rows.workspace!.history!.snapshots.map(async ({ assetId }) => io.bytes.get(assetId)!.text())
+    );
+    const values: { id: string; kind: 'json'; value: string }[] = [];
+    if (masked) {
+      const src = 'data:image/png;base64,ZG9jdW1lbnQ=';
+      snapshots[1] = encodeEditorImageHistorySnapshot(
+        {
+          ...createEditorDocumentFixture(),
+          version: 6,
+          sourceImageData: src,
+          canvasJson: JSON.stringify({ objects: [createMaskedImageFixture(src)] }),
+        },
+        {
+          intern(value, kind) {
+            if (kind !== 'json') throw new Error('Expected compact shape metadata.');
+            const id = IMAGE_HISTORY_VALUE_TOKEN_PREFIX + values.length;
+            values.push({ id, kind, value });
+            return id;
+          },
+        },
+        new Set()
+      );
+    }
+    await packHistoryRows(rows, snapshots, values);
+    if (masked) {
+      await expect(encodeCapturedImageRoot(rows)).rejects.toThrow();
+      rows.workspace!.history!.requiresDocumentVersion = 6;
+    }
+    rows.workspace!.history!.cursor = 0;
+    io.read.mockClear();
+    const encoded = await encodeCapturedImageRoot(rows);
+    expect(
+      encoded.objects.filter((object) => object.ref.mimeType === 'application/json')
+    ).toHaveLength(1);
+    expect(io.read.mock.calls.filter(([ref]) => ref.mimeType === 'application/json')).toHaveLength(
+      1
+    );
+    const portable = parsePortableMediaMetadata(encoded.envelope.metadata);
+    expect(portable.workspace?.history).toMatchObject({
+      version: 2,
+      cursor: 0,
+      actions: rows.workspace!.history!.actions,
+    });
+    expect(portable.workspace?.history?.requiresDocumentVersion).toBe(masked ? 6 : undefined);
+    expect(syncOperationVersionForRoot(encoded.envelope, 'media')).toBe(masked ? 6 : 3);
+    expect(
+      new Set(portable.workspace!.history!.snapshots.map((entry) => entry.objectId)).size
+    ).toBe(1);
+    const verified = new Map<string, AssetRef>();
+    for (const object of encoded.objects) {
+      const blob = await readArchiveRootObjectSource(object);
+      const assetId = `received-${object.ref.objectId}`;
+      io.bytes.set(assetId, blob);
+      verified.set(object.ref.objectId, {
+        ...rows.refs[0]!,
+        assetId,
+        size: blob.size,
+        mimeType: object.ref.mimeType,
+        location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+      });
+    }
+    const result = await preparePortableReplica({
+      envelope: encoded.envelope,
+      verifiedObjects: verified,
+      senderDependencies: [],
+      admission: {
+        operationId: 'packed-image-receive',
+        sourceDigest: 'a'.repeat(64),
+        connectionGeneration: 1,
+        spaceId: 'space',
+        profileCreatedAt: 1,
+        expectedLocalGeneration: 0,
+        expectedBasis: [],
+        expectedWorkspaceRevision: null,
+        dependencies: [],
+      },
+    });
+    if (result.kind !== 'image') throw new Error('Expected Image.');
+    expect(result.input.workspace?.history?.requiresDocumentVersion).toBe(masked ? 6 : undefined);
+    io.canonical = nativeImageCapture(rows);
+    const prepared = await prepareCapturedOutgoing(io.canonical);
+    const operation = await parseSyncOperationText(prepared.recordText);
+    expect(operation.version).toBe(masked ? 6 : 3);
+    await expect(
+      parseSyncOperationText(JSON.stringify({ ...operation, version: masked ? 3 : 6 }))
+    ).rejects.toThrow();
+    expect(result.input.workspace?.history).toMatchObject({
+      version: 2,
+      cursor: 0,
+      snapshots: portable.workspace!.history!.snapshots.map(({ objectId }) => ({
+        assetId: `received-${objectId}`,
+      })),
     });
   }
-  const result = await preparePortableReplica({
-    envelope: encoded.envelope,
-    verifiedObjects: verified,
-    senderDependencies: [],
-    admission: {
-      operationId: 'packed-image-receive',
-      sourceDigest: 'a'.repeat(64),
-      connectionGeneration: 1,
-      spaceId: 'space',
-      profileCreatedAt: 1,
-      expectedLocalGeneration: 0,
-      expectedBasis: [],
-      expectedWorkspaceRevision: null,
-      dependencies: [],
-    },
-  });
-  if (result.kind !== 'image') throw new Error('Expected Image.');
-  expect(result.input.workspace?.history).toMatchObject({
-    version: 2,
-    cursor: 0,
-    snapshots: portable.workspace!.history!.snapshots.map(({ objectId }) => ({
-      assetId: `received-${objectId}`,
-    })),
-  });
-});
+);
 
 it('transports an admitted drawing larger than the general metadata envelope in one history resource', async () => {
   const rows = imageRowsWithHistory();

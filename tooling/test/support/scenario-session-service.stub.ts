@@ -13,6 +13,7 @@ export function createScenarioSessionServiceStub(): ScenarioSessionService {
     hasPendingCapture: vi.fn(() => false),
     getPendingCapture: vi.fn(() => null),
     getRestoreSnapshot: vi.fn(),
+    recoverPendingAssets: vi.fn(async () => undefined),
     resolvePendingCapture: vi.fn(),
     getSession: vi.fn(),
     getSurface: vi.fn(),

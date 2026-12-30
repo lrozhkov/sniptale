@@ -76,7 +76,7 @@ function parseActionPins(root) {
       pins.set(action, {
         action,
         commit,
-        declaredVersion,
+        declaredVersion: declaredVersion ?? existing?.declaredVersion ?? null,
         refreshUrl: `https://github.com/${action.split('/').slice(0, 2).join('/')}/releases`,
       });
     }
@@ -133,97 +133,233 @@ function rootDependencies(lock) {
   });
 }
 
-function githubReleaseAuthority(value) {
-  const match = value?.url?.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\//u);
-  if (!match || typeof value?.version !== 'string') return null;
+// The maintenance workflow runs this file without installing project dependencies.
+const STABLE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
+const compareVersions = new Intl.Collator('en', { numeric: true }).compare;
+const UNVERIFIABLE = 'upstream-unverifiable';
+
+class MetadataError extends Error {}
+
+function timestamp(value) {
+  if (typeof value !== 'string') throw new MetadataError('Missing publication timestamp.');
+  const time = Date.parse(value);
+  const normalized = value.replace(/:(\d{2})Z$/u, ':$1.000Z');
+  if (!Number.isFinite(time) || new Date(time).toISOString() !== normalized) {
+    throw new MetadataError('Invalid UTC timestamp.');
+  }
+  return time;
+}
+
+function publicationCutoff(root, asOf, now) {
+  const config = fs.readFileSync(path.join(root, '.npmrc'), 'utf8');
+  const policy = /^min-release-age=([1-9]\d*)$/mu.exec(config);
+  if (!policy) throw new Error('Missing minimum release age.');
+  const end = asOf === undefined ? now : timestamp(`${asOf}T23:59:59.999Z`);
+  return Math.min(end, now) - Number(policy[1]) * 86_400_000;
+}
+
+function selectRelease(current, releases, cutoff) {
+  let latest;
+  let found = false;
+  for (const { version, publishedAt, deprecated } of releases) {
+    if (compareVersions(version, current) < 0) continue;
+    if (version === current) found = true;
+    if (deprecated || timestamp(publishedAt) > cutoff) continue;
+    if (!latest || compareVersions(version, latest.version) > 0) latest = { version, publishedAt };
+  }
+  if (!found) throw new MetadataError('Locked version missing from upstream metadata.');
+  if (!latest) return { status: UNVERIFIABLE, detail: 'No eligible release at or above the lock.' };
   return {
-    endpoint: `https://api.github.com/repos/${match[1]}/releases/latest`,
-    current: value.version,
-    selectLatest: (payload) => String(payload.tag_name ?? '').replace(/^codeql-bundle-v|^v/u, ''),
+    status: latest.version === current ? 'current' : 'update-available',
+    current,
+    latest: latest.version,
+    publishedAt: latest.publishedAt,
   };
 }
 
-async function probeVersion({ current, endpoint, headers, selectLatest }, fetchImpl) {
-  try {
-    const response = await fetchImpl(endpoint, headers ? { headers } : undefined);
-    if (!response.ok) return { status: 'check-failed', detail: `HTTP ${response.status}` };
-    const latest = selectLatest(await response.json());
-    if (!latest) return { status: 'check-failed', detail: 'upstream version is missing' };
-    return { status: latest === current ? 'current' : 'update-available', current, latest };
-  } catch (error) {
-    return {
-      status: 'check-failed',
-      detail: error instanceof Error ? error.message : String(error),
-    };
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function* npmReleases({ name, upstreamName, current }, data) {
+  if (data?.name !== upstreamName || !isRecord(data.versions) || !isRecord(data.time)) {
+    throw new MetadataError('Incomplete npm package metadata.');
+  }
+  // An alias names a particular compiler line, even when the registry publishes other majors.
+  const aliasPrefix = name === upstreamName ? '' : `${current.split('.')[0]}.`;
+  const versions = new Set([...Object.keys(data.versions), ...Object.keys(data.time)]);
+  const latest = data['dist-tags']?.latest;
+  if (typeof latest === 'string') versions.add(latest);
+  for (const version of versions) {
+    if (!STABLE.test(version) || !version.startsWith(aliasPrefix)) continue;
+    if (compareVersions(version, current) < 0) continue;
+    const entry = data.versions[version];
+    if (entry?.name !== upstreamName || entry.version !== version) {
+      throw new MetadataError('Missing or inconsistent npm version metadata.');
+    }
+    yield { version, publishedAt: data.time[version], deprecated: entry.deprecated };
   }
 }
 
+async function request(fetchImpl, url) {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
+  if (response.status !== 200) throw new MetadataError(`HTTP ${response.status}`);
+  return response;
+}
+
+function githubRepository(item) {
+  if (item.action) return item.action.split('/').slice(0, 2).join('/');
+  return item.current?.url?.match(
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\//u
+  )?.[1];
+}
+
+async function githubPages(fetchImpl, repository, resource) {
+  const endpoint = `https://api.github.com/repos/${repository}/${resource}?per_page=100`;
+  const result = [];
+  for (let page = 1; ; page++) {
+    const response = await request(fetchImpl, `${endpoint}&page=${page}`);
+    const entries = await response.json();
+    if (!Array.isArray(entries) || (page > 1 && !entries.length)) {
+      throw new MetadataError('Incomplete GitHub page.');
+    }
+    for (const entry of entries) {
+      const tag = resource === 'tags' ? entry?.name : entry?.tag_name;
+      if (typeof tag !== 'string' || !tag) throw new MetadataError('Missing GitHub tag.');
+      result.push({
+        tag,
+        sha: entry.commit?.sha,
+        draft: entry.draft,
+        prerelease: entry.prerelease,
+        publishedAt: entry.published_at,
+      });
+    }
+    const links = response.headers.get('link');
+    if (!links || !/rel="?next\b/iu.test(links)) return result;
+    // GitHub can use a numeric repository ID in Link. Only accept the next page number.
+    const next = /<([^>]+)>;\s*rel="?next\b/iu.exec(links)?.[1];
+    if (!next || new URL(next).searchParams.get('page') !== String(page + 1)) {
+      throw new MetadataError('Invalid GitHub pagination.');
+    }
+  }
+}
+
+function githubVersion(tag, bundle = false) {
+  const version = bundle ? tag.slice('codeql-bundle-v'.length) : tag.replace(/^v/u, '');
+  if (bundle && !tag.startsWith('codeql-bundle-v')) return undefined;
+  return STABLE.test(version) ? version : undefined;
+}
+
+function pinnedVersion(pin, tags) {
+  const versions = tags
+    .filter(
+      ({ sha, tag }) => sha === pin.commit && (!pin.declaredVersion || tag === pin.declaredVersion)
+    )
+    .map(({ tag }) => githubVersion(tag))
+    .filter(Boolean);
+  return versions.length === 1 ? versions[0] : undefined;
+}
+
+function* githubReleases(releases, bundle) {
+  for (const entry of releases) {
+    const version = githubVersion(entry.tag, bundle);
+    if (!version || entry.draft === true || entry.prerelease === true) continue;
+    if (entry.draft !== false || entry.prerelease !== false) {
+      throw new MetadataError('Missing GitHub release status.');
+    }
+    yield { version, publishedAt: entry.publishedAt };
+  }
+}
+
+function recordFailure(row, error) {
+  row.status = 'check-failed';
+  // Fetch and JSON errors can include untrusted response fragments in their messages.
+  row.detail = error instanceof MetadataError ? error.message : 'Upstream lookup failed.';
+}
+
+async function probeGroup(rows, load, select) {
+  if (!rows.length) return;
+  let data;
+  try {
+    data = await load();
+  } catch (error) {
+    for (const row of rows) recordFailure(row, error);
+    return;
+  }
+  for (const row of rows) {
+    try {
+      Object.assign(row, select(row, data));
+    } catch (error) {
+      recordFailure(row, error);
+    }
+  }
+}
+
+function npmChecks(plan, fetchImpl, cutoff) {
+  const dependencies = plan.npmLockRoots.flatMap((lock) => lock.dependencies);
+  const groups = Map.groupBy(dependencies, (row) => row.upstreamName);
+  return Array.from(groups, ([name, rows]) => async () => {
+    for (const row of rows) {
+      if (!row.current || !STABLE.test(row.current)) row.status = UNVERIFIABLE;
+    }
+    const url = `https://registry.npmjs.org/${encodeURIComponent(name)}`;
+    await probeGroup(
+      rows.filter((row) => !row.status),
+      async () => (await request(fetchImpl, url)).json(),
+      (row, data) => selectRelease(row.current, npmReleases(row, data), cutoff)
+    );
+  });
+}
+
+function githubChecks(plan, fetchImpl, cutoff) {
+  const groups = Map.groupBy([...plan.actionPins, ...plan.toolchainAuthorities], githubRepository);
+  return Array.from(groups, ([repository, rows]) => async () => {
+    if (!repository) {
+      for (const row of rows) row.status = UNVERIFIABLE;
+      return;
+    }
+    const releases = githubPages(fetchImpl, repository, 'releases');
+    await probeGroup(
+      rows.filter((row) => !row.action),
+      () => releases,
+      (row, data) =>
+        selectRelease(row.current.version, githubReleases(data, row.id === 'codeql-bundle'), cutoff)
+    );
+    await probeGroup(
+      rows.filter((row) => row.action),
+      async () => ({
+        data: await releases,
+        tags: await githubPages(fetchImpl, repository, 'tags'),
+      }),
+      (pin, { data, tags }) => {
+        const current = pinnedVersion(pin, tags);
+        if (!current)
+          return { status: UNVERIFIABLE, detail: 'No single stable tag matches the pin.' };
+        return selectRelease(current, githubReleases(data, false), cutoff);
+      }
+    );
+  });
+}
+
+/** Read one snapshot per upstream, retaining at most four full metadata responses at a time. */
 export async function createDependencyFreshnessReport(
   root = process.cwd(),
-  { fetchImpl = globalThis.fetch } = {}
+  { fetchImpl = globalThis.fetch, asOf = undefined, now = Date.now() } = {}
 ) {
-  const plan = createDependencyRefreshPlan(root);
   if (typeof fetchImpl !== 'function') throw new Error('Dependency freshness requires fetch.');
-
-  const npmLockRoots = await Promise.all(
-    plan.npmLockRoots.map(async (lockRoot) => ({
-      ...lockRoot,
-      dependencies: await Promise.all(
-        lockRoot.dependencies.map(async ({ name, upstreamName, current }) => {
-          if (!current) return { name, upstreamName, current, status: 'upstream-unverifiable' };
-          return {
-            name,
-            upstreamName,
-            ...(await probeVersion(
-              {
-                current,
-                endpoint: `https://registry.npmjs.org/${encodeURIComponent(upstreamName)}/latest`,
-                selectLatest: (payload) => String(payload.version ?? ''),
-              },
-              fetchImpl
-            )),
-          };
-        })
-      ),
-    }))
-  );
-  const actionPins = await Promise.all(
-    plan.actionPins.map(async (pin) => {
-      if (!pin.declaredVersion) return { ...pin, status: 'upstream-unverifiable' };
-      return {
-        ...pin,
-        ...(await probeVersion(
-          {
-            current: pin.declaredVersion.replace(/^v/u, ''),
-            endpoint: `https://api.github.com/repos/${pin.action.split('/').slice(0, 2).join('/')}/releases/latest`,
-            headers: { Accept: 'application/vnd.github+json' },
-            selectLatest: (payload) => String(payload.tag_name ?? '').replace(/^v/u, ''),
-          },
-          fetchImpl
-        )),
-      };
-    })
-  );
-  const toolchainAuthorities = await Promise.all(
-    plan.toolchainAuthorities.map(async (authority) => {
-      const upstream = githubReleaseAuthority(authority.current);
-      return upstream
-        ? {
-            ...authority,
-            ...(await probeVersion(
-              { ...upstream, headers: { Accept: 'application/vnd.github+json' } },
-              fetchImpl
-            )),
-          }
-        : { ...authority, status: 'upstream-unverifiable' };
-    })
-  );
+  const cutoff = publicationCutoff(root, asOf, now);
+  const { digest: planDigest, ...plan } = createDependencyRefreshPlan(root);
+  const checks = [...npmChecks(plan, fetchImpl, cutoff), ...githubChecks(plan, fetchImpl, cutoff)];
+  const pending = checks.values();
+  async function worker() {
+    for (const check of pending) await check();
+  }
+  await Promise.all(Array.from({ length: 4 }, worker));
   const report = {
     ...plan,
     artifactKind: 'sniptale-read-only-dependency-freshness-report',
-    npmLockRoots,
-    actionPins,
-    toolchainAuthorities,
+    planDigest,
+    publishedThrough: new Date(cutoff).toISOString(),
   };
   return { ...report, digest: sha256(JSON.stringify(report)) };
 }
@@ -299,5 +435,11 @@ export function createDependencyRefreshPlan(root = process.cwd()) {
 
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : null;
 if (invokedPath === fileURLToPath(import.meta.url)) {
-  process.stdout.write(`${JSON.stringify(await createDependencyFreshnessReport(), null, 2)}\n`);
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length && !args[0].startsWith('--as-of='))) {
+    throw new Error('Usage: dependency-freshness.mjs [--as-of=YYYY-MM-DD]');
+  }
+  const asOf = args[0]?.slice('--as-of='.length);
+  const report = await createDependencyFreshnessReport(process.cwd(), { asOf });
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }

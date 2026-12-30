@@ -1,3 +1,4 @@
+import { isSequenceWorkspace } from '../../composition/persistence/review-workspaces/contracts';
 import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
 import { createSyncProductClient } from '../../platform/runtime-messaging/sync-product-client';
 import { acquireSyncCheckpointEdit } from '../../composition/persistence/sync-capture/checkpoint-publication';
@@ -79,7 +80,7 @@ export const reviewSessionPersistence = {
   wakeCheckpoints: () => createSyncProductClient().wakeCheckpoints(),
   onFirstSave(snapshot: VideoWorkspaceSnapshot) {
     const { workspace } = snapshot;
-    if (workspace.formatVersion === 5) {
+    if (isSequenceWorkspace(workspace)) {
       const { sequence } =
         getAdmittedVideoWorkspaceDocument(workspace) ?? projectReviewWorkspace(snapshot);
       if (sequence) {
@@ -177,9 +178,7 @@ export function reviewDurableWorkspaceAccess(
       const operation = saved.workspace.history.find((operation) => operation.id === id);
       if (
         !operation &&
-        (saved.workspace.formatVersion === 2 ||
-          saved.workspace.formatVersion === 4 ||
-          saved.workspace.formatVersion === 5) &&
+        (saved.workspace.formatVersion === 2 || saved.workspace.formatVersion >= 4) &&
         saved.workspace.revision !== baseRevision
       )
         throw new Error('stale');
@@ -291,7 +290,7 @@ export function reviewPublicationReceiptAccepted(
 ): boolean {
   if (
     canonical.workspace.aggregateId !== durable.workspace.aggregateId ||
-    (canonical.workspace.formatVersion === 5) !== (durable.workspace.formatVersion === 5) ||
+    isSequenceWorkspace(canonical.workspace) !== isSequenceWorkspace(durable.workspace) ||
     canonical.workspace.generation !== durable.workspace.generation ||
     canonical.workspace.sourceAssetId !== durable.workspace.sourceAssetId ||
     JSON.stringify(canonical.workspace.source) !== JSON.stringify(durable.workspace.source)

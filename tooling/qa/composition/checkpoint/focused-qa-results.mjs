@@ -132,8 +132,15 @@ function stringifyProcessOutput(output) {
 }
 
 export function createProcessStep(label, result, { advice = '', summary = 'failed' } = {}) {
-  const exitCode = result.status ?? result.exitCode ?? 0;
-  if (exitCode === 0) {
+  const exitCode = result.status ?? result.exitCode;
+  const interrupted = Boolean(
+    result.signal ||
+    result.interrupted ||
+    result.resourceExhausted ||
+    result.error ||
+    !Number.isInteger(exitCode)
+  );
+  if (exitCode === 0 && !interrupted) {
     return createOkStep(label);
   }
 
@@ -144,7 +151,8 @@ export function createProcessStep(label, result, { advice = '', summary = 'faile
     stdout: stringifyProcessOutput(result.stdout ?? result.output),
     stderr: stringifyProcessOutput(result.stderr),
     advice,
-    exitCode: exitCode || 1,
+    ...(interrupted ? { interrupted: true } : {}),
+    ...(Number.isInteger(exitCode) && exitCode > 0 ? { exitCode } : {}),
   };
 }
 

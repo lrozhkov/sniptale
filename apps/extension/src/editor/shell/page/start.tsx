@@ -1,4 +1,4 @@
-import { ImageEditorIcon } from '@sniptale/ui/editor-chrome';
+import { ApplicationMark } from '../../../ui/application-mark';
 import { useEffect, useRef, useState } from 'react';
 import {
   getMediaAssetBlob,
@@ -6,6 +6,7 @@ import {
 } from '../../../composition/persistence/media-library';
 import { translate } from '../../../platform/i18n';
 import { subscribeToMediaHubEvents } from '../../../features/media-hub/events';
+import { usePickerFolders } from '../../../composition/library-preview/folders';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import {
   EditorStart,
@@ -50,6 +51,9 @@ export function ImageEditorStart(props: {
     [refresh]
   );
   const input = useRef<HTMLInputElement>(null);
+  const folders = usePickerFolders('image-start');
+  const opening = useRef<AbortController | null>(null);
+  useEffect(() => () => opening.current?.abort(), []);
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -98,10 +102,11 @@ export function ImageEditorStart(props: {
         recentLabel={translate('editor.page.startRecent')}
         {...getEditorStartCommonLabels(translate)}
         items={items}
+        folders={folders}
         status={status}
         actionError={actionError}
         pending={pending}
-        icon={<ImageEditorIcon className="size-6" />}
+        icon={<ApplicationMark name="image-editor" />}
         onCreate={() =>
           void run(
             async () => openFile(await createBlankImage()),
@@ -109,13 +114,32 @@ export function ImageEditorStart(props: {
           )
         }
         onOpen={() => input.current?.click()}
-        onSelect={(id) =>
+        onSelect={(selected) =>
           void run(async () => {
+            const item = items.find((row) => row.id === selected);
+            if (!item || item.unavailable) throw Error('Selection changed');
+            const request = new AbortController();
+            opening.current = request;
+            const id = item.prepare ? await item.prepare(request.signal) : selected;
+            request.signal.throwIfAborted();
+            if (id !== (item.folderItem?.id ?? item.id)) throw Error('Selection changed');
+            if (item.folderItem?.kind === 'image-project') {
+              window.location.assign(buildEditorUrl({ assetId: id }));
+              return;
+            }
             const [entry, blob] = await Promise.all([
               getMediaLibraryEntry(id),
               getMediaAssetBlob(id),
             ]);
-            if (!entry || !blob || entry.lifecycle?.trashedAt !== undefined)
+            request.signal.throwIfAborted();
+            if (
+              !entry ||
+              !blob ||
+              entry.id !== id ||
+              entry.savedIndependently === false ||
+              (entry.kind !== 'image' && entry.kind !== 'screenshot') ||
+              entry.lifecycle?.trashedAt !== undefined
+            )
               throw new Error('Image unavailable');
             window.location.assign(buildEditorUrl({ assetId: id }));
           }, translate('shared.editorStart.openFailed'))

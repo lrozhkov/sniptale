@@ -10,8 +10,9 @@ import {
 import { getMediaAssetBlob } from '../persistence/media-library';
 import { readLibraryBackground } from '../background-resources/acquisition';
 import { formatPreciseTime } from '../library-preview/time-format';
+import { preparePickerMedia, type PickerChoice } from '../library-preview/catalog';
 
-type Entry = { id: string; filename: string };
+type Entry = PickerChoice & { filename: string };
 
 /** A separate preview action never calls the insertion handler. */
 export function useMediaPreview<T extends Entry>(
@@ -22,7 +23,13 @@ export function useMediaPreview<T extends Entry>(
 ) {
   const [id, setId] = useState<string>();
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const item = items.find((row) => row.id === id);
+  const item = items.find(
+    (row) =>
+      row.id === id &&
+      !row.remote?.conflict &&
+      !row.remote?.deleted &&
+      row.remote?.lifecycle?.trashedAt === undefined
+  );
 
   function close() {
     setId(undefined);
@@ -42,14 +49,15 @@ export function useMediaPreview<T extends Entry>(
           .join(' · ')
       : row.filename;
   }
-  function card(row: T, content: ReactNode) {
+  function card(row: T, content: ReactNode, disabled = false) {
     return (
       <div key={row.id} className="review-media-card">
         {content}
-        {!singleAction && (
+        {!singleAction && !row.remote?.conflict && (
           <button
             type="button"
             className="review-media-eye"
+            disabled={disabled}
             aria-label={translate('gallery.videoReview.mediaPreview') + ' · ' + row.filename}
             title={translate('gallery.videoReview.mediaPreview')}
             onClick={(event) => {
@@ -64,11 +72,20 @@ export function useMediaPreview<T extends Entry>(
     );
   }
   function render(thumbnail: (item: T) => ReactNode) {
-    return item ? (
-      <MediaPreview key={item.id} item={item} data={facts(item)} local={local}>
+    if (!item) return null;
+    const selection = item.remote?.selection;
+    const version = JSON.stringify([
+      item.id,
+      selection?.rootKind,
+      selection?.rootId,
+      selection?.operationId,
+      selection?.sourceDigest,
+    ]);
+    return (
+      <MediaPreview key={version} item={item} data={facts(item)} local={local}>
         {thumbnail(item)}
       </MediaPreview>
-    ) : null;
+    );
   }
   return { card, render, close, item, details };
 }
@@ -87,7 +104,16 @@ function MediaPreview({
   const locale = useAppLocale();
   const image = data?.mimeType.startsWith('image/');
   const audio = data?.mimeType.startsWith('audio/');
-  const { url, fail } = useMediaUrl(item.id, !!image, local);
+  // A read notifies the Library. Bind its request to the version that mounted this preview.
+  const [selectedVersion] = useState(item.remote);
+  const { url, fail, failed } = useMediaUrl(
+    item.id,
+    !!image,
+    local,
+    undefined,
+    selectedVersion,
+    item.prepareNative
+  );
   const info = data
     ? [
         [
@@ -137,6 +163,7 @@ function MediaPreview({
           />
         )}
       </div>
+      {failed && <p role="alert">{translate('gallery.videoReview.startUnavailable')}</p>}
       <h3 className="break-all text-sm font-medium">{item.filename}</h3>
       <dl className="grid grid-cols-[auto_1fr] gap-2">
         {info.map(
@@ -153,7 +180,35 @@ function MediaPreview({
   );
 }
 
-export function useMediaUrl(id: string, image: boolean, local: boolean, file?: File) {
+async function previewRemote(
+  card: NonNullable<PickerChoice['remote']>,
+  image: boolean,
+  signal: AbortSignal
+) {
+  if (image || card.materialized) {
+    const id = await preparePickerMedia({ id: card.selection.rootId, remote: card }, signal);
+    return image ? (await readLibraryBackground(id, signal)).file : getMediaAssetBlob(id);
+  }
+  const { createLibraryFileReader } =
+    await import('../../workflows/sync-transfer/editing-admission');
+  signal.throwIfAborted();
+  const blob = await createLibraryFileReader(signal)({
+    kind: 'media',
+    id: card.selection.rootId,
+    remote: card.selection,
+  });
+  signal.throwIfAborted();
+  return blob;
+}
+
+export function useMediaUrl(
+  id: string,
+  image: boolean,
+  local: boolean,
+  file?: File,
+  remote?: PickerChoice['remote'],
+  prepareNative?: boolean
+) {
   const [source, setSource] = useState<{ url: string; blob: Blob }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -161,13 +216,18 @@ export function useMediaUrl(id: string, image: boolean, local: boolean, file?: F
     const controller = new AbortController();
     let src: string | undefined;
     void (async () => {
+      if (!file && !remote && prepareNative) {
+        await preparePickerMedia({ id, prepareNative }, controller.signal);
+      }
       const blob = file
         ? image
           ? await prepareBackgroundImage(file, controller.signal)
           : file
-        : image
-          ? (await readLibraryBackground(id, controller.signal)).file
-          : await getMediaAssetBlob(id);
+        : remote
+          ? await previewRemote(remote, image, controller.signal)
+          : image
+            ? (await readLibraryBackground(id, controller.signal)).file
+            : await getMediaAssetBlob(id);
       if (controller.signal.aborted) return;
       if (!blob) throw Error('unavailable');
       src = URL.createObjectURL(blob);
@@ -179,7 +239,7 @@ export function useMediaUrl(id: string, image: boolean, local: boolean, file?: F
       controller.abort();
       if (src) URL.revokeObjectURL(src);
     };
-  }, [image, id, local, file]);
+  }, [image, id, local, file, remote, prepareNative]);
   return {
     url: failed ? undefined : source?.url,
     blob: source?.blob,

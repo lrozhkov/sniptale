@@ -3,7 +3,10 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useReviewPresentation } from './use-review-presentation';
-import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
+import {
+  createNeutralPresentationSettings,
+  presentationEdgeControl,
+} from '../../features/video/review/advanced/presentation';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import type { ReviewOperation } from '../../features/video/review/types';
@@ -271,6 +274,81 @@ it('binds admitted immutable Library video without publishing through a second o
     audio: { muted: false, gain: 1 },
   });
 });
+it('preserves intro retry when changing the outro fade', async () => {
+  io.inspect.mockRejectedValueOnce(new ReviewPresentationAdmissionError('audio-decoder'));
+  await render();
+  const request = select('intro', 'video');
+  await act(async () => {
+    expect(await api.selectComputer(request, file('video/webm'))).toBe(false);
+  });
+  const outroControl = presentationEdgeControl(api.settings, 'outro');
+  await act(async () => {
+    expect(
+      await api.change({ ...api.settings, outroControl: { ...outroControl, mode: 'fade' } })
+    ).toBe(true);
+  });
+  await render();
+  expect(api.errorSlot).toBe('intro');
+  expect(api.audioUnsupported).toBe(true);
+  await act(async () => {
+    expect(await api.retryMuted()).toBe(true);
+  });
+  expect(content.presentation?.intro.video?.audio.muted).toBe(true);
+  expect(content.presentation?.outroControl?.mode).toBe('fade');
+});
+
+it('retries a muted intro after a quota refusal and an outro edit', async () => {
+  io.inspect.mockRejectedValueOnce(new ReviewPresentationAdmissionError('audio-decoder'));
+  io.attachment.mockImplementationOnce((options: AttachmentArgs) => ({
+    hasRetainedAsset: () => false,
+    run: vi
+      .fn(() => options.attach('project-asset:attached'))
+      .mockRejectedValueOnce(new DOMException('Storage full', 'QuotaExceededError')),
+  }));
+  await render();
+  const request = select('intro', 'video');
+  const input = file('video/webm');
+  await act(async () => {
+    expect(await api.selectComputer(request, input)).toBe(false);
+    expect(await api.retryMuted()).toBe(false);
+  });
+  expect(io.attachment).toHaveBeenCalledOnce();
+  expect(commit).not.toHaveBeenCalled();
+  const outro = presentationEdgeControl(api.settings, 'outro');
+  await act(async () => {
+    expect(await api.change({ ...api.settings, outroControl: { ...outro, mode: 'fade' } })).toBe(
+      true
+    );
+  });
+  await render();
+  expect(api.canRetry).toBe(true);
+  expect(api.retainedSlot).toBeUndefined();
+  await act(async () => {
+    expect(await api.retry()).toBe(true);
+  });
+  expect(io.inspect).toHaveBeenLastCalledWith(input, expect.any(AbortSignal), { muted: true });
+  expect(io.attachment).toHaveBeenCalledTimes(2);
+  expect(commit).toHaveBeenCalledOnce();
+  expect(content.presentation?.intro.video?.audio.muted).toBe(true);
+  expect(content.presentation?.outroControl?.mode).toBe('fade');
+});
+
+it('drops stale muted retry after changing the failed intro mode', async () => {
+  io.inspect.mockRejectedValueOnce(new ReviewPresentationAdmissionError('audio-decoder'));
+  await render();
+  const request = select('intro', 'video');
+  await act(async () => {
+    await api.selectComputer(request, file('video/webm'));
+  });
+  expect(api.errorSlot).toBe('intro');
+  await act(async () => {
+    await api.mode('intro', 'none');
+  });
+  expect(api.audioUnsupported).toBe(false);
+  expect(api.canRetry).toBe(false);
+  expect(await api.retryMuted()).toBe(false);
+});
+
 it('requires explicit muted readmission after unsupported own audio', async () => {
   io.inspect.mockRejectedValueOnce(new ReviewPresentationAdmissionError('audio-decoder'));
   await render();
@@ -492,6 +570,57 @@ it('retains publication recovery across explicit cancellation', async () => {
   expect(commit).toHaveBeenCalledOnce();
   expect(io.attachment).toHaveBeenCalledOnce();
 });
+async function cancelDuringOutroPublication(outcome: 'success' | 'failure') {
+  const started = deferred<void>();
+  const finish = deferred<void>();
+  io.publish.mockImplementationOnce(async () => {
+    started.resolve();
+    await finish.promise;
+    if (outcome === 'failure') throw new Error('publication refused');
+  });
+  await render();
+  const request = select('outro');
+  let running!: Promise<boolean>;
+  await act(async () => {
+    running = api.selectComputer(request, file());
+    await started.promise;
+  });
+  expect(content.presentation?.outro.image?.assetId).toBe('project-asset:attached');
+  act(() => api.cancel());
+  await act(async () => {
+    finish.resolve();
+    expect(await running).toBe(false);
+  });
+  expect(api.picker).toBeNull();
+  expect(api.pending).toBe(false);
+}
+it('keeps the committed outro editable when cancellation races a successful publication', async () => {
+  await cancelDuringOutroPublication('success');
+  expect(api.retainedSlot).toBeUndefined();
+  expect(api.canRetry).toBe(false);
+  await act(async () => {
+    expect(await api.retry()).toBe(false);
+  });
+  expect(select('intro')).toMatchObject({ slot: 'intro' });
+  expect(content.presentation?.outro.image?.assetId).toBe('project-asset:attached');
+  expect(commit).toHaveBeenCalledOnce();
+  expect(io.attachment).toHaveBeenCalledOnce();
+  expect(io.publish).toHaveBeenCalledOnce();
+});
+it('recovers the committed outro when cancellation races a failed publication', async () => {
+  await cancelDuringOutroPublication('failure');
+  expect(api.retainedSlot).toBe('outro');
+  expect(api.canRetry).toBe(true);
+  await act(async () => {
+    expect(await api.reset()).toBe(false);
+    expect(await api.retry()).toBe(true);
+  });
+  expect(api.retainedSlot).toBeUndefined();
+  expect(api.canRetry).toBe(false);
+  expect(commit).toHaveBeenCalledOnce();
+  expect(io.attachment).toHaveBeenCalledOnce();
+  expect(io.publish).toHaveBeenCalledTimes(2);
+});
 it('aborts detached session acquisition and closes a late bitmap after unmount', async () => {
   const pending = deferred<{ width: number; height: number; close(): void }>();
   io.bitmap.mockReturnValueOnce(pending.promise);
@@ -549,6 +678,7 @@ it('retains late uncertain preparation after cancellation until explicit recover
     expect(await running).toBe(false);
   });
   expect(api.canRetry).toBe(true);
+  expect(api.retainedSlot).toBe('intro');
   act(() => api.choose('outro', 'video', 'computer'));
   expect(api.picker).toBeNull();
 });

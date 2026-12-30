@@ -1,23 +1,16 @@
 import { BookOpen, MousePointerClick } from 'lucide-react';
 import { ProductModal, ProductModalHeader, ProductModalBody } from '@sniptale/ui/product-modal';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { getRecording } from '../../composition/persistence/recordings';
-import {
-  getScenarioAsset,
-  getScenarioProjectEntry,
-} from '../../composition/persistence/scenario/projects';
-import { createProjectCoverService } from '../../workflows/project-covers';
+import { getAggregatePresentation } from '../../composition/persistence/aggregate-presentations';
+import { pickerProjects, readPickerRemote } from '../../composition/library-preview/catalog';
+import { usePickerFolders } from '../../composition/library-preview/folders';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
-import { getVideoProject, getProjectAsset } from '../../composition/persistence/projects';
-import { ScenarioEditorIcon } from '@sniptale/ui/editor-chrome';
+import { ApplicationMark } from '../../ui/application-mark';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getMediaAssetBlob } from '../../composition/persistence/media-library';
-import {
-  listScenarioProjectSummaries,
-  getScenarioAssetBlob,
-} from '../../composition/persistence/scenario/store/public';
+import { listScenarioProjectSummaries } from '../../composition/persistence/scenario/store/public';
 import { formatDateTime, useAppLocale, type AppLocale, type Translate } from '../../platform/i18n';
 import { openGalleryPage } from '../../platform/navigation/extension-pages';
+import { LibraryPageNavigation } from '../../ui/library-page-navigation';
 import {
   EditorStart,
   type EditorStartSourceItem,
@@ -26,32 +19,38 @@ import {
 import { UnsupportedScenarioTourError } from './runtime/open-existing';
 import type { useGuidePageState } from './runtime/use-state';
 
-const covers = createProjectCoverService({
-  getVideoProject,
-  getProjectAsset,
-  getMediaAssetBlob,
-  getRecording,
-  getScenarioAsset,
-  getScenarioProjectEntry,
-  getScenarioAssetBlob,
-});
-
 async function listStartProjects(locale: AppLocale): Promise<EditorStartSourceItem[]> {
-  const projects = await listScenarioProjectSummaries();
-  return projects
+  const [projects, cards] = await Promise.all([listScenarioProjectSummaries(), readPickerRemote()]);
+  const local = projects
     .filter((item) => item.lifecycle?.trashedAt === undefined)
     .map((item) => ({
       id: item.id,
       title: item.name,
       detail: formatDateTime(item.updatedAt, undefined, locale),
       updatedAt: item.updatedAt,
-      loadThumbnail: (signal: AbortSignal) =>
-        covers.getCover(
-          { kind: 'scenario', id: item.id, workspaceRevision: item.workspaceRevision ?? 0 },
-          signal
-        ),
+      async loadThumbnail(signal: AbortSignal) {
+        const presentation = await getAggregatePresentation(
+          { kind: 'scenario', id: item.id },
+          { signal }
+        );
+        return presentation?.presentationRevision === (item.workspaceRevision ?? 0)
+          ? presentation.thumbnailBlob
+          : undefined;
+      },
       unavailable: item.availability !== 'available',
     }));
+  const remote = pickerProjects(
+    cards,
+    'scenario-project',
+    local.map((project) => project.id)
+  );
+  return [
+    ...local,
+    ...remote.map((item) => ({
+      ...item,
+      detail: formatDateTime(item.updatedAt, undefined, locale),
+    })),
+  ];
 }
 
 export function ScenarioEditorStart(props: {
@@ -61,6 +60,9 @@ export function ScenarioEditorStart(props: {
   const locale = useAppLocale();
   const listProjects = useCallback(() => listStartProjects(locale), [locale]);
   const { items, status, refresh } = useEditorStartItems(listProjects);
+  const folders = usePickerFolders('scenario-start');
+  const opening = useRef<AbortController | null>(null);
+  useEffect(() => () => opening.current?.abort(), []);
   useEffect(
     () =>
       subscribeToMediaHubEvents((event) => {
@@ -110,6 +112,12 @@ export function ScenarioEditorStart(props: {
   return (
     <>
       <div inert={choosing} className="contents">
+        <div className="absolute left-3 top-3 z-50">
+          <LibraryPageNavigation
+            disabled={pending || props.state.status === 'saving'}
+            prepareExit={props.state.prepareExit}
+          />
+        </div>
         <EditorStart
           title={props.t('scenario.editor.documentTitle')}
           description={props.t('scenario.editor.guideEmpty')}
@@ -123,10 +131,12 @@ export function ScenarioEditorStart(props: {
           searchLabel={props.t('scenario.editor.searchProjects')}
           unavailableLabel={props.t('shared.editorStart.unavailable')}
           items={items}
+          folders={folders}
+          folderKind="scenario-project"
           status={props.state.status === 'loading' ? 'loading' : status}
           actionError={error ?? loadError}
           pending={pending || props.state.status === 'loading' || props.state.status === 'saving'}
-          icon={<ScenarioEditorIcon className="size-6" />}
+          icon={<ApplicationMark name="guides-tours" />}
           browseOnOpen={status !== 'error'}
           onCreate={() => {
             trigger.current =
@@ -135,7 +145,15 @@ export function ScenarioEditorStart(props: {
           }}
           onOpen={() => void openGalleryPage()}
           onSelect={(id) =>
-            void run(() => props.state.openExisting(id), props.t('shared.editorStart.openFailed'))
+            void run(async () => {
+              const item = items.find((item) => item.id === id);
+              if (!item || item.unavailable) throw Error('Project unavailable');
+              const request = new AbortController();
+              opening.current = request;
+              const target = item.prepare ? await item.prepare(request.signal) : id;
+              request.signal.throwIfAborted();
+              return props.state.openExisting(target);
+            }, props.t('shared.editorStart.openFailed'))
           }
           onRetry={() => {
             void props.state.reload();

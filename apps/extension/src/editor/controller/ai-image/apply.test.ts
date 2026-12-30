@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLayerMaskFixture } from '../../../composition/persistence/document-assets/test-support';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Canvas, FabricImage, Rect, type FabricObject } from 'fabric';
 import {
@@ -441,4 +442,29 @@ it('keeps new document pixels native and centers an added image without upscalin
   expect(imageResultTransform(snapshot, { width: 200, height: 400 })).toEqual([
     0.25, 0, 0, 0.25, 50, 50,
   ]);
+});
+
+it('keeps an explicitly chosen masked source intact and adds the result as its own layer', async () => {
+  const { controller, source, canvas } = setup();
+  const mask = createLayerMaskFixture();
+  source.sniptaleLayerMask = mask;
+  const snapshot = await captureImageEditorSnapshot(controller, { intention: 'source' });
+  expect(snapshot.raster?.dataUrl).toBe(png);
+  expect(snapshot.replacementAllowed).toBe(false);
+  const options = {
+    controller: () => controller,
+    snapshot,
+    raster: { dataUrl: png, width: 2, height: 3 },
+    name: 'Result',
+    fit: false,
+  };
+  await expect(applyImageEditorResult({ ...options, mode: 'replace' })).rejects.toThrow(
+    'stale-source'
+  );
+  expect(controller.commitHistory).not.toHaveBeenCalled();
+  const receipt = await applyImageEditorResult({ ...options, mode: 'add' });
+  expect(canvas.getObjects().at(-1)).toBe(receipt.object);
+  expect(receipt.object.sniptaleLayerMask).toBeUndefined();
+  expect(source.sniptaleLayerMask).toBe(mask);
+  expect(controller.commitHistory).toHaveBeenCalledOnce();
 });

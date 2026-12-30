@@ -45,7 +45,10 @@ import {
   saveProjectAsset,
   saveVideoProject,
 } from '../../../apps/extension/src/composition/persistence/projects';
-import { saveProjectExport } from '../../../apps/extension/src/composition/persistence/projects/index.exports';
+import {
+  getProjectExport,
+  saveProjectExport,
+} from '../../../apps/extension/src/composition/persistence/projects/index.exports';
 import {
   parseProjectAssetEntry,
   parseProjectExportEntry,
@@ -409,7 +412,11 @@ async function afterSaveBackup(input: {
 export function createWebdavPortableHarness(connected: () => SyncRemoteStore) {
   async function source(
     fullGraph?: { effectBundleBytes: number[] },
-    options: { useExistingProfile?: boolean; name?: string } = {}
+    options: {
+      useExistingProfile?: boolean;
+      name?: string;
+      beforeEnrollment?: { exportCount: 33 };
+    } = {}
   ) {
     async function stage<T>(name: string, operation: () => Promise<T>): Promise<T> {
       try {
@@ -421,7 +428,10 @@ export function createWebdavPortableHarness(connected: () => SyncRemoteStore) {
         );
       }
     }
-    if (options.useExistingProfile) {
+    if (options.beforeEnrollment) {
+      const db = await initDB();
+      check(!(await db.get(SYNC_CAPTURE_STORE, 'profile')), 'Expected a new device.');
+    } else if (options.useExistingProfile) {
       const db = await initDB();
       const current = parseSyncCaptureRecord(await db.get(SYNC_CAPTURE_STORE, 'profile'));
       check(current?.kind === 'profile' && current.enabled, 'Enrolled profile is unavailable.');
@@ -532,31 +542,38 @@ export function createWebdavPortableHarness(connected: () => SyncRemoteStore) {
     }
     const exportId = crypto.randomUUID();
     const exported = await png('rgb(20,80,240)');
-    await stage('export', () =>
-      saveProjectExport({
-        id: exportId,
-        projectId: entry.id,
-        filename: 'saved-export.png',
-        createdAt: Date.now(),
-        duration: 2,
-        width: 24,
-        height: 24,
-        fps: 30,
-        mimeType: exported.type,
-        blob: exported,
-      })
-    );
+    const savePng = async (id: string, filename: string, blob: Blob) =>
+      stage('export', () =>
+        saveProjectExport({
+          id,
+          projectId: entry.id,
+          filename,
+          createdAt: Date.now(),
+          duration: 2,
+          width: 24,
+          height: 24,
+          fps: 30,
+          mimeType: blob.type,
+          blob,
+        })
+      );
+    await savePng(exportId, 'saved-export.png', exported);
+    for (let i = 1; i < (options.beforeEnrollment?.exportCount ?? 1); i++) {
+      await savePng(crypto.randomUUID(), `saved-export-${i}.png`, await png(`rgb(${i},100,170)`));
+    }
     // Capture the saved export in the actual frozen project snapshot.
     entry = await saveVideoProject(
       { ...entry.project, name: candidate.name },
       { expectedProject: entry.project, expectedWorkspaceRevision: entry.workspaceRevision ?? null }
     );
-    const frozen = await latest(entry.id);
-    check(
-      frozen.change.kind === 'video-project' &&
-        frozen.change.rows.exports.some((item) => item.id === exportId),
-      'Saved export is missing from actual frozen capture.'
-    );
+    if (!options.beforeEnrollment) {
+      const frozen = await latest(entry.id);
+      check(
+        frozen.change.kind === 'video-project' &&
+          frozen.change.rows.exports.some((item) => item.id === exportId),
+        'Saved export is missing from actual frozen capture.'
+      );
+    }
     return {
       projectId: entry.id,
       mediaId,
@@ -617,6 +634,22 @@ export function createWebdavPortableHarness(connected: () => SyncRemoteStore) {
   return {
     source,
     proof,
+    async exportFiles(projectId: string) {
+      const db = await initDB();
+      const files = [];
+      for (const row of await db.getAllFromIndex('project_exports', 'projectId', projectId)) {
+        const entry = parseProjectExportEntry(row);
+        check(entry?.projectId === projectId, 'Saved export project differs.');
+        const exportFile = await getProjectExport(entry.id, { throwOnUnreadable: true });
+        check(exportFile?.projectId === projectId, 'Saved export is missing.');
+        files.push({
+          id: entry.id,
+          size: exportFile.file.size,
+          sha256: await hash(exportFile.file),
+        });
+      }
+      return files.sort((a, b) => a.id.localeCompare(b.id));
+    },
     async imageSource() {
       await profile(3);
       const rootId = crypto.randomUUID();

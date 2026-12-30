@@ -111,6 +111,13 @@ function compositionScene(value: SequenceComposition, id: string | null | undefi
   return scene;
 }
 
+export function compositionPadding(
+  value: SequenceComposition | undefined,
+  scene: CompositionScene | undefined
+) {
+  return scene?.edges ?? scene?.padding ?? value?.initial.edges ?? value?.initial.padding ?? 0;
+}
+
 export function compositionSolo(value: SequenceComposition, scene: CompositionScene) {
   if (scene.carousel) return null;
   return scene.soloId === undefined ? value.initial.soloId : scene.soloId;

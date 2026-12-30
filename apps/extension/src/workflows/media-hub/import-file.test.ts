@@ -37,6 +37,40 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it('rejects revocation during video decode and saves once on retry', async () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const signal = new AbortController().signal;
+  const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
+  let allowed = true;
+  const options = {
+    attemptId: crypto.randomUUID(),
+    assertCurrent() {
+      if (!allowed) throw new Error('stale');
+    },
+  };
+  const close = vi.fn();
+  mocks.sample.mockImplementationOnce(async () => {
+    allowed = false;
+    return { close };
+  });
+  await expect(importLocalMediaFile(file, signal, options)).rejects.toThrow('stale');
+  expect(mocks.saveRecordings).not.toHaveBeenCalled();
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+
+  allowed = true;
+  mocks.sample.mockResolvedValueOnce({ close });
+  mocks.saveRecordings.mockImplementationOnce(async () => {
+    allowed = false;
+  });
+  const id = await importLocalMediaFile(file, signal, options);
+  expect(id).toEqual(expect.any(String));
+  await expect(importLocalMediaFile(file, signal, options)).rejects.toThrow('stale');
+  allowed = true;
+  expect(await importLocalMediaFile(file, signal, options)).toBe(id);
+  expect(mocks.saveRecordings).toHaveBeenCalledOnce();
+});
+
 it('stops a cancelled decode before publication and returns the saved recording ID on retry', async () => {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const controller = new AbortController();
@@ -82,4 +116,29 @@ it('rejects unsupported, empty and oversized files before decoding or writing', 
   expect(mocks.sample).not.toHaveBeenCalled();
   expect(mocks.saveRecordings).not.toHaveBeenCalled();
   expect(mocks.saveAsset).not.toHaveBeenCalled();
+});
+
+it('Повтор не сохраняет готовый файл второй раз', async () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const close = vi.fn();
+  mocks.sample.mockResolvedValue({ close });
+  const signal = new AbortController().signal;
+
+  const videoFile = new File(['video-bytes'], 'clip.mp4', { type: 'video/mp4', lastModified: 200 });
+  const attemptId = 'attempt-' + crypto.randomUUID();
+  const firstId = await importLocalMediaFile(videoFile, signal, { attemptId });
+  const retriedId = await importLocalMediaFile(videoFile, signal, { attemptId });
+
+  expect(firstId).toEqual(expect.any(String));
+  expect(retriedId).toBe(firstId);
+  expect(mocks.saveRecordings).toHaveBeenCalledTimes(1);
+
+  const audioFile = new File(['audio-bytes'], 'bgm.wav', { type: 'audio/wav', lastModified: 210 });
+  const audioAttempt = 'audio-' + crypto.randomUUID();
+  const audioId = await importLocalMediaFile(audioFile, signal, { attemptId: audioAttempt });
+  const retriedAudioId = await importLocalMediaFile(audioFile, signal, { attemptId: audioAttempt });
+
+  expect(audioId).toEqual(expect.any(String));
+  expect(retriedAudioId).toBe(audioId);
+  expect(mocks.saveAsset).toHaveBeenCalledTimes(1);
 });

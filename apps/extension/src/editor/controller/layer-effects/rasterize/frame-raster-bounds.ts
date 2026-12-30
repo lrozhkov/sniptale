@@ -41,11 +41,11 @@ function getClientPaintExtent(
   let rect = part.getBoundingClientRect();
   let paintNode = part;
   const style = part.ownerDocument.defaultView?.getComputedStyle(part);
-  const outline = Math.max(
-    0,
-    (Number.parseFloat(style?.outlineWidth ?? '') || 0) +
-      (Number.parseFloat(style?.outlineOffset ?? '') || 0)
-  );
+  const outlineWidth = Number.parseFloat(style?.outlineWidth ?? '');
+  const outline =
+    style && style.outlineStyle !== 'none' && outlineWidth > 0
+      ? Math.max(0, outlineWidth + (Number.parseFloat(style.outlineOffset) || 0))
+      : 0;
   let padX = outline;
   let padY = outline;
   for (const value of [style?.boxShadow, style?.textShadow]) {

@@ -50,3 +50,16 @@ it('refuses missing tracks and clamps missing packet steps to the ends', async (
   expect(await adjacentFrame(async () => null, 0, -1, 1, 0.01)).toBe(0);
   expect(await adjacentFrame(async () => null, 0, 1, 1, 0.01)).toBe(1);
 });
+
+it('steps back from an exclusive clip end without borrowing the incoming packet', async () => {
+  decoder.track.mockResolvedValue({ getTimeResolution: async () => 1000 });
+  decoder.read.mockImplementation((t: number) => ({
+    timestamp: Math.floor(t * 10) / 10,
+    duration: 0.1,
+  }));
+  const controller = new AbortController();
+  const step = await openInsertFrames(new Blob(), controller.signal);
+  expect(await step(1, -1, 1, 0)).toBe(0.9);
+  expect(await step(0.95, -1, 0.95, 0.4)).toBe(0.9);
+  controller.abort();
+});

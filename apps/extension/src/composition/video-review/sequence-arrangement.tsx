@@ -1,5 +1,6 @@
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
 import { useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowUpDown, Columns2, Rows2, Plus, Minus } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpDown, Columns2, Rows2, Minus } from 'lucide-react';
 import { fragmentClock } from '../../features/video/review/montage/composition-media';
 import { prepareTrackClock } from '../../features/video/review/montage/clock';
 import type { SequencePosition, SequenceTrack } from '../../features/video/review/montage/model';
@@ -104,11 +105,12 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
             item.visible &&
             !item.hidden.some((range) => range.start <= controls.time && range.end > controls.time);
           const label = trackName(controls, id);
+          const caption = pair ? `${label} · ${swap}` : label;
           return (
             <button
               key={id}
               type="button"
-              aria-label={label}
+              aria-label={caption}
               data-review-cell={id}
               draggable
               onDragStart={(event) => {
@@ -129,7 +131,7 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
               }}
               onDragEnd={endDrag}
               aria-pressed={pair ? undefined : active === id}
-              title={pair ? swap : label}
+              title={caption}
               onClick={() => (pair ? exchange(active, other) : setPicked(id))}
               style={{
                 left: box.x * 100 + '%',
@@ -150,7 +152,10 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
                 }
               >
                 {live && <SequencePoster clip={clip} cell />}
-                <span className="relative max-w-full truncate rounded-sm bg-black/70 px-1.5 py-0.5 text-xs text-white">
+                <span
+                  className="relative max-w-full truncate rounded-sm bg-[var(--sniptale-color-media-label)]
+                    px-1.5 py-0.5 text-xs text-[var(--sniptale-color-media-ink)]"
+                >
                   {label}
                 </span>
               </span>
@@ -215,7 +220,7 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
               setPicked(remaining.id);
             }}
           >
-            <Plus size={15} />
+            <InspectorAddIcon />
           </ReviewButton>
         )}
         {!pair && ids.length > 2 && active !== track.id && (

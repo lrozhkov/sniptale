@@ -130,6 +130,51 @@ it('adapts typecheck concurrency and reservation to a one-token profile', async 
   );
 });
 
+it('isolates full fallback without serializing affected projects or skipped checks', async () => {
+  const cases = [
+    ['apps/extension/src/platform/i18n/catalogs/en.json', 7168, true],
+    ['packages/ui/src/index.ts', 7167, true],
+    ['unmapped.ts', 6144, true],
+    ['apps/extension/src/popup/index.tsx', 7168, false],
+    ['tsconfig.json', 7168, false],
+    ['packages/ui/src/index.ts', 7169, false],
+  ] as const;
+  for (const [file, memoryMiB, isolated] of cases) {
+    const workerRunner = vi.fn(async ({ lane }: { lane: string }) => laneValue(lane));
+    const scheduler = vi.fn(runBoundedTasks);
+    await collectScheduledFocusedStepResults(
+      { existingTargetFiles: [file], targetFiles: [file] },
+      {
+        profile: { ...profile, cpuTokens: 3, memoryMiB, vitestMaxWorkers: 2 },
+        scheduler,
+        workerRunner,
+      }
+    );
+    const tasks = scheduler.mock.calls[0]?.[0];
+    const checkerCount = isolated ? 1 : 2;
+    expect(
+      tasks?.find(({ id }) => id === 'typecheck'),
+      file
+    ).toMatchObject({
+      cpuTokens: 2,
+      memoryMiB: 5120,
+      exclusive: isolated,
+      workers: checkerCount,
+      executionProfile: { checkerCount },
+    });
+    expect(workerRunner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lane: 'typecheck',
+        typecheckCheckerCount: checkerCount,
+        singleThreadedGo: isolated,
+      })
+    );
+    expect(workerRunner).toHaveBeenCalledWith(
+      expect.objectContaining({ lane: 'tests', vitestMaxWorkers: 2, singleThreadedGo: false })
+    );
+  }
+});
+
 it('uses the release-proven lint budget without a false TypeScript dependency', async () => {
   const workerRunner = vi.fn(async ({ lane }: { lane: string }) => laneValue(lane));
   const scheduler = vi.fn(runBoundedTasks);

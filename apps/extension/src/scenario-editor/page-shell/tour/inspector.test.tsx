@@ -785,6 +785,22 @@ it('edits navigation composition independently from its text and links', async (
 });
 
 for (const kind of ['Hotspot', 'Text action']) {
+  it(`inherits the tour face until a custom font is chosen for a ${kind}`, async () => {
+    project.tour!.style.textAppearance.font = 'face-oswald';
+    project.tour!.style.hotspotAppearance = { ...project.tour!.style.textAppearance };
+    await click(kind);
+    const object = () =>
+      kind === 'Hotspot' ? getTourHotspots(current())[0]! : getTourAnnotations(current())[0]!;
+    expect(object().appearance).toBeNull();
+    await changeState(host, 'Style source');
+    expect(object().appearance?.font).toBe('face-oswald');
+    await click('Serif');
+    expect(object().appearance?.font).toBe('face-literata');
+    expect(project.tour!.style.textAppearance.font).toBe('face-oswald');
+    await changeState(host, 'Style source');
+    expect(object().appearance).toBeNull();
+  });
+
   it(`selects a visual ${kind} style directly while preserving numeric settings`, async () => {
     await click(kind);
     const object =

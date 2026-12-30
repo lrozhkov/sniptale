@@ -1,5 +1,6 @@
 import type { QuickEditAdvancedContent, QuickEditUiState } from '../advanced/types';
 import { projectReviewTextFragment } from '../text-projection';
+import { copySpeechPlacements } from '../speech-enhancement';
 import { buildReviewTimeMap } from '../timeline';
 import { bindReviewAudioClip, reviewAudioClipResultRange } from '../voiceover-edits';
 import { clipEnd, sequenceDuration } from './clock';
@@ -289,7 +290,11 @@ export function transportFollowers(
   after: ReviewSequence,
   content: QuickEditAdvancedContent,
   locks: Locks,
-  duplicate?: { pairs: Pair[]; ids: () => string },
+  duplicate?: {
+    pairs: Pair[];
+    ids: () => string;
+    frozen?: { sequence: ReviewSequence; content: QuickEditAdvancedContent };
+  },
   independent?: ReadonlyMap<string, Motion>,
   stationary?: ReadonlySet<string>
 ) {
@@ -298,7 +303,8 @@ export function transportFollowers(
     for (const clip of track.clips)
       for (const link of clip.followers ?? [])
         anchors.set(timingKey(link.kind, link.itemId), clip.start + link.at);
-  if (!anchors.size && !independent?.size) return { sequence: after, content };
+  if (!anchors.size && !independent?.size && !duplicate?.frozen)
+    return { sequence: after, content };
   const moved = new Map<string, Motion>(independent);
   const copied = new Map<string, Motion>();
   const additions = new Map<string, ClipFollower[]>();
@@ -328,16 +334,24 @@ export function transportFollowers(
     list: readonly T[],
     kind: Kind,
     lane: (item: T) => Entry['lane'],
-    place: (item: T, motion: Motion) => T
+    place: (item: T, motion: Motion) => T,
+    frozen?: readonly T[]
   ) {
-    return list.flatMap((item) => {
+    const result = list.flatMap((item) => {
       const key = timingKey(kind, item.id);
       const move = moved.get(key),
-        copy = copied.get(key);
+        copy = frozen ? undefined : copied.get(key);
       if ((move || copy) && locks?.[lane(item)]) throw new RangeError('track-locked');
       const original = move ? place(item, move) : item;
       return copy ? [original, place(item, copy)] : [original];
     });
+    for (const item of frozen ?? []) {
+      const motion = copied.get(timingKey(kind, item.id));
+      if (!motion) continue;
+      if (locks?.[lane(item)]) throw new RangeError('track-locked');
+      result.push(place(item, motion));
+    }
+    return result;
   }
   function shift(time: number, delta: number) {
     if (time + delta < -1e-7) throw new RangeError('invalid-placement');
@@ -361,7 +375,8 @@ export function transportFollowers(
           end: gain.end + delta,
         })),
       };
-    }
+    },
+    duplicate?.frozen?.sequence.sounds
   );
   const result = { ...content, audio: { ...content.audio } };
   for (const lane of ['voiceover', 'music'] as const)
@@ -373,13 +388,26 @@ export function transportFollowers(
         if (clip.binding !== 'timeline' || clip.sourceAnchor || clip.freezePlacement)
           throw new RangeError('invalid-binding');
         return { ...clip, id, timelineStart: shift(clip.timelineStart, delta) };
+      },
+      duplicate?.frozen?.content.audio[lane]
+    );
+  if (copied.size) {
+    result.audio = copySpeechPlacements(
+      result.audio,
+      duplicate?.frozen?.content.audio ?? content.audio,
+      (item) => {
+        if (item.kind !== 'sound' && item.kind !== 'voiceover') return [];
+        const copy = copied.get(timingKey(item.kind, item.id));
+        return copy ? [{ kind: item.kind, id: copy.id }] : [];
       }
     );
-  if (content.text)
+  }
+  const text = content.text ?? duplicate?.frozen?.content.text;
+  if (text && (content.text || [...copied.keys()].some((key) => key.startsWith('caption:'))))
     result.text = {
-      ...content.text,
+      ...text,
       fragments: transform(
-        content.text.fragments,
+        content.text?.fragments ?? [],
         'caption',
         () => 'text',
         (fragment, { id, delta }) => {
@@ -399,7 +427,8 @@ export function transportFollowers(
               })),
             }),
           };
-        }
+        },
+        duplicate?.frozen?.content.text?.fragments ?? (duplicate?.frozen ? [] : undefined)
       ),
     };
   const tracks = additions.size

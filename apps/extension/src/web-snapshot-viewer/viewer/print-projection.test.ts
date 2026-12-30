@@ -215,7 +215,7 @@ it('expands an internal scroll region and its positioned ancestors before printi
     overflow: getComputedStyle(scroll).overflow,
     overflowY: getComputedStyle(scroll).overflowY,
     scrollHeight: scroll.scrollHeight,
-  }).toEqual({ clientHeight: 300, overflow: 'auto', overflowY: 'visible', scrollHeight: 600 });
+  }).toEqual({ clientHeight: 300, overflow: 'auto', overflowY: 'auto', scrollHeight: 600 });
 
   expandSnapshotScrollRegions(projectionDocument);
 

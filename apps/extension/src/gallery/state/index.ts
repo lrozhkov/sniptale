@@ -2,9 +2,13 @@ import {
   resolveGallerySelectionRange,
   type GalleryToggleSelectionOptions,
 } from '../library/keyboard/selection-range';
-import { useEffect, useRef } from 'react';
+import type { LibraryPage } from '../library/actions/library-page';
+import { canOpenReviewTab } from '../library/review-target';
+import { useEffect, useRef, useState } from 'react';
 import type { GalleryAppStateController, GalleryViewMode } from './types';
-import { isGalleryMediaItem, isGallerySelectableItem, type GalleryItem } from '../library/items';
+import { useGalleryFolders } from './useGalleryFolders';
+import { canSelectGalleryCard } from '../library/folders/items';
+import { isGalleryMediaItem, type GalleryItem } from '../library/items';
 import { useGalleryFilterState } from './useGalleryFilterState';
 import { useGalleryPreviewState } from '../library/preview/useGalleryPreviewState';
 import { useGalleryViewportState } from './useGalleryViewportState';
@@ -23,7 +27,7 @@ function toggleSelectedGalleryItem(
   assetId: string,
   options: GalleryToggleSelectionOptions = {}
 ) {
-  const selectable = new Set(filteredItems.filter(isGallerySelectableItem).map((item) => item.id));
+  const selectable = new Set(filteredItems.filter(canSelectGalleryCard).map((item) => item.id));
   const selectableIds = options.orderedIds
     ? options.orderedIds.filter((id) => selectable.has(id))
     : [...selectable];
@@ -58,7 +62,7 @@ function buildGalleryAppState(props: {
   derived: ReturnType<typeof useGalleryDerivedState>;
   filters: GalleryFiltersState;
   preview: GalleryPreviewState;
-  storage: GalleryStorageWorkflow['state'];
+  storage: GalleryAppStateController['state']['storage'];
   viewport: ReturnType<typeof useGalleryViewportState>;
 }) {
   return {
@@ -173,7 +177,7 @@ function buildGalleryAppActions(args: {
       selectRange: (range) => {
         const next = resolveGallerySelectionRange(
           range,
-          new Set(args.derived.filteredItems.filter(isGallerySelectableItem).map((item) => item.id))
+          new Set(args.derived.filteredItems.filter(canSelectGalleryCard).map((item) => item.id))
         );
         if (!next) return args.filters.state.selectedIds;
         args.filters.actions.setSelectedIds(next);
@@ -275,7 +279,9 @@ function useInitialRecordingPreview({
 }
 
 export function useGalleryAppState(viewMode: GalleryViewMode): GalleryAppStateController {
-  const filters = useGalleryFilterState();
+  const [libraryPage, setLibraryPage] = useState<LibraryPage | null>(null);
+  const folders = useGalleryFolders();
+  const filters = useGalleryFilterState(folders.active);
   const preview = useGalleryPreviewState();
   const storage = useGalleryStorageWorkflow({
     setPreview: preview.actions.setPreview,
@@ -287,6 +293,7 @@ export function useGalleryAppState(viewMode: GalleryViewMode): GalleryAppStateCo
   const derived = useGalleryDerivedState({
     filters,
     library: storage.library,
+    folderScope: folders.scope,
     viewMode,
     viewport,
   });
@@ -299,7 +306,7 @@ export function useGalleryAppState(viewMode: GalleryViewMode): GalleryAppStateCo
     derived,
     filters,
     preview,
-    storage: storage.state,
+    storage: { ...storage.state, libraryPage },
     viewport,
   });
   const actions = buildGalleryAppActions({
@@ -310,6 +317,7 @@ export function useGalleryAppState(viewMode: GalleryViewMode): GalleryAppStateCo
     storage: storage.actions,
   });
 
+  if (canOpenReviewTab()) actions.surface.setLibraryPage = setLibraryPage;
   return {
     actions,
     refs: {
@@ -321,6 +329,6 @@ export function useGalleryAppState(viewMode: GalleryViewMode): GalleryAppStateCo
       webSnapshotImportInputRef: viewport.webSnapshotImport.inputRef,
       webSnapshotImportTriggerRef: viewport.webSnapshotImport.triggerRef,
     },
-    state,
+    state: { ...state, folders },
   };
 }

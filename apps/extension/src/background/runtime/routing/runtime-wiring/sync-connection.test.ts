@@ -61,8 +61,24 @@ const ports = vi.hoisted(() => ({
   productCommand: vi.fn(),
   createCoordinator: vi.fn<(deps: SyncConnectionCoordinatorDependencies) => unknown>(),
   retiringHistory: vi.fn(),
+  readLocalOnlyCatalog: vi.fn(),
+  assertSettled: vi.fn(),
+  materialized: vi.fn(),
   completeLocalOnly: vi.fn(),
   logInfo: vi.fn(),
+  logWarn: vi.fn(),
+  subscribeRemoved: vi.fn<(handler: () => void) => void>(),
+  permissionsRemoved: vi.fn<(matches: (origin: string) => boolean) => Promise<void>>(),
+  reserveErasure: vi.fn(),
+  loadWorkspace: vi.fn(),
+  createAllocation: vi.fn(),
+  loadAllocation: vi.fn(),
+  revokeAllocation: vi.fn(),
+  revokeJoin: vi.fn(),
+  enroll: vi.fn(),
+  commandConnection: vi.fn(),
+  beginAuth: vi.fn(),
+  commitAuth: vi.fn(),
   createGateway: vi.fn(),
   configureProductRoute:
     vi.fn<typeof import('../../../sync-connection/product-route').configureSyncProductRoute>(),
@@ -76,11 +92,18 @@ const ports = vi.hoisted(() => ({
 vi.mock('../../../../workflows/sync-transfer/queue-history', () => ({
   deliverRetiringSyncQueueHistory: ports.retiringHistory,
 }));
+vi.mock('../../../../workflows/sync-transfer/catalog-view', () => ({
+  readLocalOnlyCatalog: ports.readLocalOnlyCatalog,
+}));
 vi.mock('../../../../composition/persistence/remote-connection/local-only', () => ({
+  assertSyncLocalOnlySettled: ports.assertSettled,
   completeSyncLocalOnly: ports.completeLocalOnly,
 }));
+vi.mock('../../../../composition/persistence/sync-capture/catalog-admission', () => ({
+  loadMaterializedCatalogSelections: ports.materialized,
+}));
 vi.mock('@sniptale/platform/observability/logger', () => ({
-  createLogger: () => ({ info: ports.logInfo, warn: vi.fn() }),
+  createLogger: () => ({ info: ports.logInfo, warn: ports.logWarn }),
 }));
 vi.mock('../../../sync-connection/coordinator', () => ({
   createSyncConnectionCoordinator: ports.createCoordinator,
@@ -98,21 +121,23 @@ vi.mock('../../../../composition/persistence/remote-connection/store', () => ({
   loadSyncConnection: ports.loadConnection,
   readPreparedSyncConnection: ports.loadConnection,
   loadSyncConnectionAuthentication: ports.authentication,
-  enrollSyncWorkspaceConnection: vi.fn(),
-  commandSyncConnection: vi.fn(),
+  enrollSyncWorkspaceConnection: ports.enroll,
+  commandSyncConnection: ports.commandConnection,
+  beginSyncConnectionAuthUpdate: ports.beginAuth,
+  commitSyncConnectionAuthentication: ports.commitAuth,
 }));
 vi.mock('../../../../composition/persistence/remote-connection/workspace-allocation', () => ({
-  createSyncWorkspaceAllocation: vi.fn(),
-  loadSyncWorkspaceAllocation: vi.fn(),
-  revokeSyncWorkspaceAllocation: vi.fn(),
+  createSyncWorkspaceAllocation: ports.createAllocation,
+  loadSyncWorkspaceAllocation: ports.loadAllocation,
+  revokeSyncWorkspaceAllocation: ports.revokeAllocation,
 }));
 vi.mock('../../../../composition/persistence/remote-connection/workspace-join', () => ({
   createSyncWorkspaceJoin: ports.createJoin,
   loadSyncWorkspaceJoin: ports.loadJoin,
-  revokeSyncWorkspaceJoin: vi.fn(),
+  revokeSyncWorkspaceJoin: ports.revokeJoin,
 }));
 vi.mock('../../../../composition/persistence/remote-connection/workspace-selection', () => ({
-  loadSyncWorkspaceSelection: vi.fn(),
+  loadSyncWorkspaceSelection: ports.loadWorkspace,
 }));
 vi.mock('../../../../composition/persistence/sync-capture/queue-schedule', () => ({
   resumeSecretLockedSyncQueuePage: ports.resumeLocked,
@@ -135,7 +160,7 @@ vi.mock('@sniptale/platform/browser/runtime', () => ({
   runtimeInfo: { getURL: (path: string) => 'chrome-extension://fixture/' + path },
 }));
 vi.mock('@sniptale/platform/browser/permissions', () => ({
-  browserPermissions: { contains: ports.permission, subscribeToRemoved: vi.fn() },
+  browserPermissions: { contains: ports.permission, subscribeToRemoved: ports.subscribeRemoved },
 }));
 vi.mock('../../../offscreen-document/service', () => ({
   ensureOffscreenDocument: vi.fn(),
@@ -147,8 +172,8 @@ vi.mock('../../../routing-contracts/runtime-messaging/services', () => ({
 vi.mock('../../../application/privacy-erasure/composition', () => ({
   configureSyncPrivacyErasurePort: vi.fn(),
   configureSecretProtectionPrivacyErasurePort: vi.fn(),
-  eraseLocalExtensionDataFromBackground: vi.fn(),
 }));
+vi.mock('./privacy-erasure', () => ({ eraseLocalExtensionDataFromBackground: vi.fn() }));
 vi.mock('../../../../platform/security-e2e-control', () => ({
   registerSecurityE2EControl: vi.fn(),
 }));
@@ -241,6 +266,8 @@ beforeEach(() => {
     inspect: ports.inspect,
     productCommand: ports.productCommand,
     observeActivity: ports.activity,
+    permissionsRemoved: ports.permissionsRemoved,
+    reserveErasure: ports.reserveErasure,
   });
   ports.createRetry.mockReturnValue({ run: ports.runRetry, dispose: vi.fn() });
 });
@@ -282,12 +309,53 @@ it('admits automatic incoming only for an active workspace and wakes enrollment'
   expect(ports.runRetry).toHaveBeenCalledTimes(2);
 });
 
+const snapshotDigest = 'a'.repeat(64);
 function localOnlyCompletion() {
   initializeSyncConnectionRuntime(createBackgroundRuntimeState(), protection);
   const complete = ports.createCoordinator.mock.calls[0]?.[0].completeLocalOnly;
   if (!complete) throw new Error('Missing local-only completion port');
   return complete;
 }
+
+it('refuses an unreviewed catalog or a missing local project before native pause', async () => {
+  initializeSyncConnectionRuntime(createBackgroundRuntimeState(), protection);
+  const deps = ports.createCoordinator.mock.calls[0]?.[0];
+  if (!deps?.checkLocalOnly) throw new Error('Missing local-only inspection port');
+  const current = connection();
+  const selections = [
+    {
+      rootKind: 'video-project',
+      rootId: 'later-project',
+      operationId: 'op',
+      sourceDigest: 'c'.repeat(64),
+    },
+  ];
+  const catalog = { scope: current.binding, snapshotDigest, selections };
+  ports.readLocalOnlyCatalog
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...catalog, snapshotDigest: 'b'.repeat(64) })
+    .mockResolvedValueOnce({ ...catalog, scope: { ...current.binding, connectionGeneration: 99 } })
+    .mockResolvedValue(catalog);
+  ports.materialized.mockResolvedValueOnce([]).mockResolvedValue(selections);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await expect(deps.checkLocalOnly(current, snapshotDigest)).resolves.toBe(false);
+  }
+  expect(ports.commandConnection).not.toHaveBeenCalled();
+  expect(ports.completeLocalOnly).not.toHaveBeenCalled();
+  await expect(deps.checkLocalOnly(current, snapshotDigest)).resolves.toBe(true);
+  expect(ports.assertSettled).toHaveBeenCalledWith(current);
+  expect(ports.materialized).toHaveBeenCalledWith(
+    expect.objectContaining({ scope: current.binding, selections })
+  );
+  const review = { binding: current.binding, snapshotDigest };
+  await deps.revokeConnection(current.identity, review);
+  expect(ports.commandConnection).toHaveBeenCalledExactlyOnceWith(
+    current.identity,
+    'pause',
+    undefined,
+    review
+  );
+});
 
 it('waits for retiring history before atomic detach and passes the exact connection', async () => {
   let finish!: () => void;
@@ -297,12 +365,16 @@ it('waits for retiring history before atomic detach and passes the exact connect
     })
   );
   const current = { ...connection(), phase: 'paused' as const };
-  const pending = localOnlyCompletion()(current);
+  const pending = localOnlyCompletion()(current, snapshotDigest);
   expect(ports.retiringHistory).toHaveBeenCalledExactlyOnceWith(current.binding);
   expect(ports.completeLocalOnly).not.toHaveBeenCalled();
   finish();
   await expect(pending).resolves.toBe('delivered');
-  expect(ports.completeLocalOnly).toHaveBeenCalledExactlyOnceWith(current);
+  expect(ports.completeLocalOnly).toHaveBeenCalledExactlyOnceWith(
+    current,
+    snapshotDigest,
+    ports.readLocalOnlyCatalog
+  );
 });
 
 it.each(['history', 'detach'] as const)(
@@ -312,7 +384,9 @@ it.each(['history', 'detach'] as const)(
     (stage === 'history' ? ports.retiringHistory : ports.completeLocalOnly).mockRejectedValueOnce(
       error
     );
-    await expect(localOnlyCompletion()({ ...connection(), phase: 'paused' })).rejects.toBe(error);
+    await expect(
+      localOnlyCompletion()({ ...connection(), phase: 'paused' }, snapshotDigest)
+    ).rejects.toBe(error);
     if (stage === 'history') expect(ports.completeLocalOnly).not.toHaveBeenCalled();
     expect(ports.logInfo).not.toHaveBeenCalled();
   }
@@ -325,9 +399,9 @@ it.each(['delivered', 'incomplete'] as const)(
     ports.logInfo.mockImplementationOnce(() => {
       throw new Error('Logger unavailable');
     });
-    await expect(localOnlyCompletion()({ ...connection(), phase: 'paused' })).resolves.toBe(
-      history
-    );
+    await expect(
+      localOnlyCompletion()({ ...connection(), phase: 'paused' }, snapshotDigest)
+    ).resolves.toBe(history);
     expect(ports.logInfo).toHaveBeenCalledExactlyOnceWith(
       `sync.connection.local-only history=${history}`
     );
@@ -710,4 +784,123 @@ it('keeps locked startup work contained and resumes only after explicit unlock a
   await runtime.resumeAfterUnlock();
   expect(ports.resumeLocked).toHaveBeenCalledOnce();
   expect(ports.runRetry).toHaveBeenCalledOnce();
+});
+
+it.each(['connection', 'workspace', 'none'] as const)(
+  'contains only the affected origin after host permission removal with %s authority',
+  async (authority) => {
+    const runtime = initializeSyncConnectionRuntime(createBackgroundRuntimeState(), protection);
+    await runtime.ready;
+    const removed = ports.subscribeRemoved.mock.calls[0]?.[0];
+    if (!removed) throw new Error('Missing permission listener');
+    const current = connection();
+    ports.loadConnection.mockResolvedValueOnce(authority === 'connection' ? current : null);
+    ports.loadWorkspace.mockResolvedValue(
+      authority === 'workspace' ? { rootUrl: current.binding.rootUrl } : null
+    );
+    ports.permission.mockResolvedValue(false);
+    const result = new Promise<(origin: string) => boolean>((resolve) => {
+      ports.permissionsRemoved.mockImplementationOnce(async (matches) => resolve(matches));
+    });
+    removed();
+    const matches = await result;
+    expect(matches('https://dav.example.test')).toBe(true);
+    expect(matches('https://elsewhere.example.test')).toBe(authority === 'none');
+    if (authority === 'none') expect(ports.permission).not.toHaveBeenCalled();
+    else expect(ports.permission).toHaveBeenCalledWith({ origins: ['https://dav.example.test/*'] });
+    expect(ports.reserveErasure).not.toHaveBeenCalled();
+  }
+);
+
+it('releases containment and emits a fixed warning if permission authority is unreadable', async () => {
+  const runtime = initializeSyncConnectionRuntime(createBackgroundRuntimeState(), protection);
+  await runtime.ready;
+  const removed = ports.subscribeRemoved.mock.calls[0]?.[0];
+  if (!removed) throw new Error('Missing permission listener');
+  const quiesce = vi.fn(async () => undefined);
+  const release = vi.fn();
+  ports.reserveErasure.mockReturnValueOnce({ quiesce, release });
+  ports.loadConnection.mockRejectedValueOnce(new Error('private root'));
+  const logged = new Promise<void>((resolve) => {
+    ports.logWarn.mockImplementationOnce(() => resolve());
+  });
+  removed();
+  await logged;
+  expect(quiesce).toHaveBeenCalledOnce();
+  expect(release).toHaveBeenCalledOnce();
+  expect(ports.permissionsRemoved).not.toHaveBeenCalled();
+  expect(ports.logWarn).toHaveBeenCalledExactlyOnceWith('Sync permission revocation failed');
+});
+
+it('limits workspace replacement to an abandoned allocation and revokes the selected source', async () => {
+  const runtime = initializeSyncConnectionRuntime(createBackgroundRuntimeState(), protection);
+  await runtime.ready;
+  const deps = ports.createCoordinator.mock.calls[0]?.[0];
+  if (!deps?.createWorkspaceSelection) throw new Error('Missing selection owner');
+  const { identity } = connection();
+  const draft = { parentUrl: 'https://dav.example.test/', accountId: 'alice' };
+  const input = { kind: 'allocation' as const, ...draft };
+  ports.loadAllocation
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ phase: 'abandoned', identity });
+  ports.createAllocation.mockResolvedValue({ identity });
+  const selected = await deps.createWorkspaceSelection(input);
+  expect(ports.createAllocation).toHaveBeenCalledWith(draft, null);
+  expect(selected).toEqual({ kind: 'allocation', identity });
+  await deps.createWorkspaceSelection(input);
+  expect(ports.createAllocation).toHaveBeenLastCalledWith(draft, identity);
+  await deps.revokeWorkspace(selected);
+  expect(ports.revokeAllocation).toHaveBeenCalledExactlyOnceWith(identity.incarnation);
+  expect(ports.revokeJoin).not.toHaveBeenCalled();
+  await deps.revokeWorkspace({ kind: 'join', identity });
+  expect(ports.revokeJoin).toHaveBeenCalledExactlyOnceWith(identity.incarnation);
+});
+
+it('keeps the on-demand policy, connection identity and admission through enrollment and renewal', async () => {
+  const runtime = initializeSyncConnectionRuntime(createBackgroundRuntimeState(), protection);
+  await runtime.ready;
+  const deps = ports.createCoordinator.mock.calls[0]?.[0];
+  if (
+    !deps?.beginAuthenticationUpdate ||
+    !deps.commitAuthenticationUpdate ||
+    !deps.resumeConnection
+  )
+    throw new Error('Missing native authentication wiring');
+  const current = connection();
+  const source = { kind: 'join' as const, identity: current.identity };
+  const auth = { kind: 'basic' as const, username: 'test', password: 'fixture' };
+  const policy = { version: 1 as const, mode: 'on-demand' as const };
+  const reservation = { ...current, phase: 'updating-auth', updateNonce: crypto.randomUUID() };
+  const admitted: boolean[] = [];
+  function recordPermit(...args: unknown[]) {
+    admitted.push(SecretProtectionAdmissionPermit.isActive(args.at(-1)));
+  }
+  ports.enroll.mockImplementationOnce(async (...args: unknown[]) => {
+    recordPermit(...args);
+    return current;
+  });
+  ports.beginAuth.mockResolvedValueOnce(reservation);
+  ports.commitAuth.mockImplementationOnce(async (...args: unknown[]) => {
+    recordPermit(...args);
+    return current;
+  });
+  await expect(deps.enrollConnection(source, auth, policy)).resolves.toBe(current);
+  const permit: unknown = expect.any(SecretProtectionAdmissionPermit);
+  expect(ports.enroll).toHaveBeenCalledExactlyOnceWith(source, auth, policy, null, null, permit);
+  const lease = await deps.beginAuthenticationUpdate(current);
+  expect(ports.beginAuth).toHaveBeenCalledExactlyOnceWith(
+    current.binding,
+    current.identity,
+    permit
+  );
+  await expect(deps.commitAuthenticationUpdate(lease, auth)).resolves.toBe(current);
+  expect(ports.commitAuth).toHaveBeenCalledExactlyOnceWith(reservation, auth, null, null, permit);
+  expect(admitted).toEqual([true, true]);
+  await deps.revokeConnection(current.identity);
+  expect(ports.commandConnection).toHaveBeenCalledWith(current.identity, 'pause');
+  await deps.resumeConnection(current.identity);
+  expect(ports.commandConnection).toHaveBeenLastCalledWith(current.identity, 'resume', permit);
+  await expect(deps.hasOriginPermission('https://dav.example.test')).resolves.toBe(true);
+  expect(ports.permission).toHaveBeenCalledWith({ origins: ['https://dav.example.test/*'] });
+  expect(deps.createChallenge()).not.toBe(deps.createChallenge());
 });

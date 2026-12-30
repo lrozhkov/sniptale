@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { capture, io, nextRevision, remote, resetOutgoingFixture } from './outgoing.test-support';
 import type { AssetRef } from '../../composition/persistence/assets';
 import { scanSyncCatalog } from './catalog';
+import { compactCatalogAttempt } from './catalog-archive';
 import { dispatchPreparedOutgoing, prepareCapturedOutgoing } from './outgoing';
 
 beforeEach(resetOutgoingFixture);
@@ -215,3 +216,72 @@ it.each([-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
     expect(io.completed.size).toBe(0);
   }
 );
+
+it('refuses a publication that cannot fit the next catalog read before writing files', async () => {
+  const { dav, catalog, next } = await publishedCatalog();
+  catalog.metadataBytes = 64 * 1024 * 1024;
+  await expect(
+    dispatchPreparedOutgoing('space', next.operationId, dav.adapter, new AbortController().signal, {
+      catalog,
+    })
+  ).rejects.toMatchObject({ code: 'metadata-limit' });
+  expect(io.attempts.size).toBe(0);
+  expect(dav.writes).toEqual([]);
+  expect(io.completed.size).toBe(0);
+});
+
+it.each([false, true])(
+  'revalidates an archived mapping before reuse, damaged body %s',
+  async (damaged) => {
+    const { dav, first, catalog, next } = await publishedCatalog();
+    const entry = catalog.operations.get('operation')!;
+    const body = dav.objects.get(first.recordKey)!;
+    const compact = compactCatalogAttempt(
+      entry.attempts[0]!,
+      damaged ? new Blob(['corrupt']) : body
+    );
+    catalog.operations.set('operation', { ...compact, attempts: [compact] });
+    const result = await dispatchPreparedOutgoing(
+      'space',
+      next.operationId,
+      dav.adapter,
+      new AbortController().signal,
+      { catalog }
+    );
+    if (damaged) {
+      expect(result.objects).not.toEqual(first.objects);
+      expect(dav.writes).toHaveLength(2);
+    } else {
+      expect(result.objects).toEqual(first.objects);
+      expect(dav.writes).toEqual([result.recordKey]);
+    }
+  }
+);
+
+it('publishes the next revision past a full part only with a checked inventory and space for its head', async () => {
+  const { dav, first, catalog, next } = await publishedCatalog();
+  const limit = 64 * 1024 * 1024;
+  catalog.metadataBytes = limit;
+  catalog.coverage = {
+    bytes: limit,
+    parts: 1,
+    partBytes: limit,
+    entries: 1024,
+    indexBytes: limit,
+    heads: new Map([['operation', 2048]]),
+  };
+  const dispatch = () =>
+    dispatchPreparedOutgoing('space', next.operationId, dav.adapter, new AbortController().signal, {
+      catalog,
+    });
+  await expect(dispatch()).rejects.toMatchObject({ code: 'metadata-limit' });
+  expect(io.attempts.size).toBe(0);
+  expect(dav.writes).toEqual([]);
+  catalog.coverage.indexBytes = 1024 * 1024;
+  const published = await dispatch();
+  expect(published.objects).toEqual(first.objects);
+  expect(dav.writes).toEqual([published.recordKey]);
+  const fresh = await scanSyncCatalog(dav.adapter, 'space', new AbortController().signal);
+  expect(fresh.operations.get(next.operationId)?.operation.parents).toEqual(['operation']);
+  expect([...fresh.roots.values()][0]?.heads).toEqual([next.operationId]);
+});

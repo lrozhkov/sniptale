@@ -1,6 +1,19 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import {
+  SpeedRamp,
+  movingTimeAt,
+  motionRateAt,
+  sameSpeedMotion,
+  sourceAtMovingTime,
+  type StoredSpeedRamp,
+} from './speed-ramp';
+import { parseSpeedRamp, readSpeedRamps, type RampFormat } from './speed-ramp-storage';
 import { REVIEW_SPEED_RATES } from './speed';
-import type { ReviewTimeSegment } from './time-segment';
+import {
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from './time-segment';
 
 export const MAX_REVIEW_VISUAL_ANCHOR_SPANS = 4096;
 const MIN_SUPPORTED_PLAYBACK_RATE = Math.min(...REVIEW_SPEED_RATES);
@@ -19,6 +32,7 @@ export interface ParseReviewVisualAnchorOptions {
   minRate?: number;
   maxRate?: number;
   allowFreezeRefs?: boolean;
+  format?: RampFormat | undefined;
 }
 
 interface VisualSpan {
@@ -26,6 +40,7 @@ interface VisualSpan {
   end: number;
   offset: number;
   rate: number;
+  ramp?: StoredSpeedRamp;
   freezeId?: string;
   sourceTime?: number;
 }
@@ -81,15 +96,21 @@ export function parseReviewVisualAnchor(
           !bounded(sourceTime)))
     )
       return null;
-    previousEnd = offset + (end - start) / rate;
+    const parsed: VisualSpan = { start, end, offset, rate };
+    if ('ramp' in span) {
+      if (options?.format !== readSpeedRamps || 'freezeId' in span || 'sourceTime' in span)
+        return null;
+      const ramp = parseSpeedRamp(span['ramp'], rate, start, end, MAX_VISUAL_SECONDS);
+      if (!ramp) return null;
+      parsed.ramp = ramp;
+    }
+    if (freezeId && typeof sourceTime === 'number') {
+      parsed.freezeId = freezeId;
+      parsed.sourceTime = sourceTime;
+    }
+    previousEnd = phaseEnd(parsed);
     if (previousEnd > duration + 1e-7) return null;
-    result.push({
-      start,
-      end,
-      offset,
-      rate,
-      ...(freezeId && typeof sourceTime === 'number' ? { freezeId, sourceTime } : {}),
-    });
+    result.push(parsed);
   }
   return result;
 }
@@ -99,11 +120,17 @@ export function anchorReviewVisualSource(range: { start: number; end: number }) 
   return [{ start: range.start, end: range.end, offset: 0, rate: 1 }];
 }
 
+export function phaseEnd(span: VisualSpan) {
+  return (
+    span.offset +
+    (span.ramp ? span.ramp.windowEnd - span.ramp.windowStart : (span.end - span.start) / span.rate)
+  );
+}
+
 export function reviewVisualAnchorDuration(
   anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>
 ) {
-  const last = anchor.at(-1)!;
-  return last.offset + (last.end - last.start) / last.rate;
+  return phaseEnd(anchor.at(-1)!);
 }
 
 /** A projected tail may end before the last authored camera key. */
@@ -130,6 +157,18 @@ export function isCanonicalReviewVisualAnchor(anchor: readonly VisualSpan[]): bo
     lastFreezeEnd.set(span.freezeId, span.end);
   }
   return true;
+}
+
+function capturedRamp(segment: ReviewTimeSegment, start: number, end: number) {
+  return segment.ramp
+    ? { ramp: SpeedRamp.fromMotion(segment.ramp.profile, segment.rate).store(start, end) }
+    : {};
+}
+
+function sourceEdge(segment: ReviewTimeSegment, time: number) {
+  return segment.kind === 'freeze'
+    ? time - segment.resultStart
+    : reviewSegmentSourceTime(segment, time);
 }
 
 /** Capture the authored phase before any visible duration is removed, stopping if span count exceeds maxSpans. */
@@ -162,21 +201,18 @@ export function anchorReviewVisualBounded<T extends ReviewVisualPlacement>(
     if (visualAnchor.length >= maxSpans) return null;
     const rate = segment.kind === 'freeze' ? 1 : segment.rate;
     const base = segment.kind === 'freeze' ? 0 : segment.sourceStart;
-    let sourceStart = base + (start - segment.resultStart) * rate;
+    let sourceStart = sourceEdge(segment, start);
     let sourceEnd =
       end === segment.resultEnd && segment.kind !== 'freeze'
         ? segment.sourceEnd
-        : base + (end - segment.resultStart) * rate;
+        : sourceEdge(segment, end);
     // Keep the first frame inside the validated span. Never separate internal slices.
     if (placement) {
-      if (
-        start === placement.firstStart &&
-        segment.resultStart + (sourceStart - base) / rate > start
-      )
+      if (start === placement.firstStart && resultEdge(segment, base, rate, sourceStart) > start)
         sourceStart = Math.max(base, sourceStart - 2 * Number.EPSILON * Math.max(1, sourceStart));
       if (
         end <= placement.nextStart &&
-        segment.resultStart + (sourceEnd - base) / rate > placement.nextStart
+        resultEdge(segment, base, rate, sourceEnd) > placement.nextStart
       )
         sourceEnd -= 2 * Number.EPSILON * Math.max(1, sourceEnd);
       if (sourceStart >= sourceEnd) return null;
@@ -186,6 +222,7 @@ export function anchorReviewVisualBounded<T extends ReviewVisualPlacement>(
       end: sourceEnd,
       offset: start - item.start,
       rate,
+      ...capturedRamp(segment, sourceStart, sourceEnd),
       ...(segment.freezeId ? { freezeId: segment.freezeId, sourceTime: segment.sourceStart } : {}),
     });
   }
@@ -203,13 +240,73 @@ export function anchorReviewVisual<T extends ReviewVisualPlacement>(
   return anchorReviewVisualBounded(item, segments, Number.POSITIVE_INFINITY)!.item;
 }
 
-interface ProjectedVisualSlice {
+export interface ProjectedVisualClock {
   start: number;
   end: number;
+  offset: number;
+  rate?: number;
+  /** Resolved media and authored phase, only on curved intervals. */
+  motion?: { segment: ReviewTimeSegment; span: VisualSpan };
+}
+
+interface ProjectedVisualSlice extends ProjectedVisualClock {
   sourceStart: number;
   sourceEnd: number;
-  offset: number;
   rate: number;
+}
+
+/** Preserve a phase across a shifted or cropped result interval, including its exclusive edge. */
+export function visualPhaseAt(slice: ProjectedVisualClock, time: number) {
+  const rate = slice.rate ?? 1;
+  if (!slice.motion || time <= slice.start) return slice.offset + (time - slice.start) * rate;
+  const { segment, span } = slice.motion;
+  const end = Math.min(segment.sourceEnd, span.end);
+  if (time >= slice.end) return phaseAt(span, end) + (time - slice.end) * rate;
+  const first = Math.max(segment.sourceStart, span.start);
+  const from = reviewSegmentResultTime(segment, first);
+  const source = reviewSegmentSourceTime(
+    segment,
+    Math.min(segment.resultEnd, from + (time - slice.start))
+  );
+  return phaseAt(span, Math.max(first, Math.min(source, end)));
+}
+
+/** Ratio of the instantaneous source rates on the current and authored clocks. */
+export function visualPhaseRateAt(slice: ProjectedVisualClock, time: number) {
+  if (!slice.motion) return slice.rate ?? 1;
+  const { segment, span } = slice.motion;
+  const first = Math.max(segment.sourceStart, span.start);
+  const position =
+    reviewSegmentResultTime(segment, first) - segment.resultStart + (time - slice.start);
+  const current = segment.ramp
+    ? motionRateAt(
+        segment.ramp.profile,
+        Math.max(0, Math.min(segment.ramp.profile.seconds, segment.ramp.offset + position))
+      )
+    : segment.rate;
+  if (!span.ramp) return current / span.rate;
+  const phase = visualPhaseAt(slice, time) - span.offset;
+  const clock = SpeedRamp.restore(span.ramp, span.rate, span.start, span.end);
+  return (
+    current /
+    clock.rateAt(Math.min(clock.profile.seconds, Math.max(0, span.ramp.windowStart + phase)))
+  );
+}
+
+/** Inverse for authored keys. Neighbouring interpolation points may lie outside the visible slice. */
+export function resultAtVisualPhase(slice: ProjectedVisualClock, phase: number) {
+  const rate = slice.rate ?? 1;
+  if (!slice.motion || phase <= slice.offset) return slice.start + (phase - slice.offset) / rate;
+  const last = visualPhaseAt(slice, slice.end);
+  if (phase >= last) return slice.end + (phase - last) / rate;
+  const { segment, span } = slice.motion;
+  const first = Math.max(segment.sourceStart, span.start);
+  const end = Math.min(segment.sourceEnd, span.end);
+  const source = Math.max(first, Math.min(end, sourceAtPhase(span, phase)));
+  return (
+    slice.start +
+    (reviewSegmentResultTime(segment, source) - reviewSegmentResultTime(segment, first))
+  );
 }
 
 interface IndexedVisualSpans {
@@ -286,6 +383,18 @@ function segmentAxisRate(segment: ReviewTimeSegment): number {
   return segment.kind === 'freeze' ? 1 : segment.rate;
 }
 
+function resultEdge(segment: ReviewTimeSegment, origin: number, rate: number, point: number) {
+  return segment.ramp
+    ? reviewSegmentResultTime(segment, point)
+    : segment.resultStart + (point - origin) / rate;
+}
+
+export function phaseAt(span: VisualSpan, point: number) {
+  if (!span.ramp) return span.offset + (point - span.start) / span.rate;
+  const motion = SpeedRamp.restore(span.ramp, span.rate, span.start, span.end);
+  return span.offset + movingTimeAt(motion.window(span.start, span.end), point);
+}
+
 function projectSpanToSlice(
   segment: ReviewTimeSegment,
   span: VisualSpan,
@@ -297,13 +406,17 @@ function projectSpanToSlice(
   const end = Math.min(limit, span.end);
   if (end <= start) return null;
   const freeze = segment.kind === 'freeze';
+  const curved =
+    (segment.ramp || span.ramp) &&
+    !sameSpeedMotion({ rate, ...(segment.ramp && { ramp: segment.ramp.profile }) }, span);
   return {
-    start: segment.resultStart + (start - origin) / rate,
-    end: segment.resultStart + (end - origin) / rate,
+    start: resultEdge(segment, origin, rate, start),
+    end: resultEdge(segment, origin, rate, end),
     sourceStart: freeze ? segment.sourceStart : start,
     sourceEnd: freeze ? segment.sourceEnd : end,
-    offset: span.offset + (start - span.start) / span.rate,
+    offset: phaseAt(span, start),
     rate: rate / span.rate,
+    ...(curved && { motion: { segment, span } }),
   };
 }
 
@@ -318,10 +431,14 @@ function resolveSpanTimeInSegment(
   const start = Math.max(origin, span.start);
   const end = Math.min(limit, span.end);
   if (end <= start) return null;
-  const sliceStart = segment.resultStart + (start - origin) / rate;
-  const sliceEnd = segment.resultStart + (end - origin) / rate;
+  const sliceStart = resultEdge(segment, origin, rate, start);
+  const sliceEnd = resultEdge(segment, origin, rate, end);
   if (resultTime < sliceStart || resultTime >= sliceEnd) return null;
-  const offset = span.offset + (start - span.start) / span.rate;
+  if (span.ramp || segment.ramp) {
+    const source = reviewSegmentSourceTime(segment, resultTime);
+    return phaseAt(span, Math.max(start, Math.min(end, source)));
+  }
+  const offset = phaseAt(span, start);
   return offset + (resultTime - sliceStart) * (rate / span.rate);
 }
 
@@ -462,7 +579,7 @@ export function resolveReviewVisualAnchorTime(
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     const span = spans[mid]!;
-    const sliceEnd = segment.resultStart + (Math.min(limit, span.end) - origin) / rate;
+    const sliceEnd = resultEdge(segment, origin, rate, Math.max(origin, Math.min(limit, span.end)));
     if (sliceEnd <= resultTime) lo = mid + 1;
     else hi = mid;
   }
@@ -479,6 +596,15 @@ export function reviewVisualAnchorSourceRange(
   return { start: first.sourceTime ?? first.start, end: last.sourceTime ?? last.end };
 }
 
+export function sourceAtPhase(span: VisualSpan, phase: number) {
+  if (phase <= span.offset) return span.start;
+  if (phase >= phaseEnd(span)) return span.end;
+  if (!span.ramp) return Math.min(span.end, span.start + (phase - span.offset) * span.rate);
+  const clock = SpeedRamp.restore(span.ramp, span.rate, span.start, span.end);
+  const window = clock.window(span.start, span.end);
+  return sourceAtMovingTime(window, Math.min(window.duration, phase - span.offset));
+}
+
 /** Timeline geometry includes cut intervals, using the existing source and freeze display axes. */
 export function displayReviewVisualAnchor(
   item: ReviewVisualPlacement,
@@ -487,13 +613,8 @@ export function displayReviewVisualAnchor(
 ) {
   const anchor = item.visualAnchor;
   if (!anchor) return display.resultToDisplay(item.start + phase, phase ? 'end' : 'start');
-  const span =
-    anchor.find((span) => phase <= span.offset + (span.end - span.start) / span.rate) ??
-    anchor.at(-1)!;
-  const position = Math.min(
-    span.end,
-    Math.max(span.start, span.start + (phase - span.offset) * span.rate)
-  );
+  const span = anchor.find((span) => phase <= phaseEnd(span)) ?? anchor.at(-1)!;
+  const position = sourceAtPhase(span, phase);
   if (!span.freezeId) return display.sourceToDisplay(position, phase ? 'end' : 'start');
   const part = display.parts.find(({ segment }) => segment.freezeId === span.freezeId);
   if (part) return Math.min(part.end, part.start + position);
@@ -526,9 +647,10 @@ export function anchorReviewVisualDisplay(
       end: spanEnd,
       offset,
       rate,
+      ...capturedRamp(segment, spanStart, spanEnd),
       ...(segment.freezeId ? { freezeId: segment.freezeId, sourceTime: segment.sourceStart } : {}),
     };
-    offset += (to - from) / rate;
+    offset = segment.ramp ? phaseEnd(span) : offset + (to - from) / rate;
     return [span];
   });
   const start = display.displayToResult(range.start);
@@ -552,15 +674,29 @@ export function moveReviewVisualDisplayRange(
   const partRate = (part: ReviewVisualDisplay['parts'][number]) =>
     part.segment.kind === 'freeze' ? 1 : part.segment.rate;
 
+  type Part = ReviewVisualDisplay['parts'][number];
+  function elapsedInPart(part: Part, time: number) {
+    const ramp = part.segment.ramp;
+    if (!ramp) return (time - part.start) / partRate(part);
+    if (time === part.end) return ramp.duration;
+    return movingTimeAt(ramp, Math.min(ramp.sourceEnd, ramp.sourceStart + (time - part.start)));
+  }
+  function displayAt(part: Part, elapsed: number) {
+    const ramp = part.segment.ramp;
+    if (!ramp) return part.start + elapsed * partRate(part);
+    if (elapsed >= ramp.duration) return part.end;
+    return part.start + (sourceAtMovingTime(ramp, Math.max(0, elapsed)) - ramp.sourceStart);
+  }
+
   const advanceFrom = (startDisplay: number, phase: number) => {
     let remaining = phase;
     for (const part of parts) {
       if (part.end <= startDisplay) continue;
       const from = Math.max(part.start, startDisplay);
-      const rate = partRate(part);
-      const available = (part.end - from) / rate;
+      const elapsed = elapsedInPart(part, from);
+      const available = elapsedInPart(part, part.end) - elapsed;
       if (remaining <= available) {
-        return { time: Math.min(part.end, from + remaining * rate), remaining: 0 };
+        return { time: Math.min(part.end, displayAt(part, elapsed + remaining)), remaining: 0 };
       }
       remaining -= available;
     }
@@ -573,10 +709,9 @@ export function moveReviewVisualDisplayRange(
       const part = parts[index]!;
       if (part.start >= endDisplay) continue;
       const to = Math.min(part.end, endDisplay);
-      const rate = partRate(part);
-      const available = (to - part.start) / rate;
+      const available = elapsedInPart(part, to);
       if (remaining <= available) {
-        return { time: Math.max(part.start, to - remaining * rate), remaining: 0 };
+        return { time: Math.max(part.start, displayAt(part, available - remaining)), remaining: 0 };
       }
       remaining -= available;
     }
@@ -616,15 +751,17 @@ export function splitReviewVisualAnchor(
   const span = anchor[index];
   if (!span) throw new Error('invalid-split');
   const min = Math.max(origin, span.start);
-  let edge = Math.max(min, origin + (time - segment.resultStart) * rate);
+  let edge = Math.max(min, sourceEdge(segment, time));
   // Bias only a rounded-up inverse projection toward the earlier representable boundary.
-  if (segment.resultStart + (edge - origin) / rate > time || edge >= Math.min(limit, span.end))
+  if (resultEdge(segment, origin, rate, edge) > time || edge >= Math.min(limit, span.end))
     edge = Math.max(min, edge - 2 * Number.EPSILON * Math.max(1, edge));
-  const elapsed = span.offset + (edge - span.start) / span.rate;
+  const elapsed = phaseAt(span, edge);
+  const parent = span.ramp && SpeedRamp.restore(span.ramp, span.rate, span.start, span.end);
   const left = anchor.slice(0, index);
-  if (edge > span.start) left.push({ ...span, end: edge });
+  if (edge > span.start)
+    left.push({ ...span, end: edge, ...(parent && { ramp: parent.store(span.start, edge) }) });
   const right = [
-    { ...span, start: edge, offset: 0 },
+    { ...span, start: edge, offset: 0, ...(parent && { ramp: parent.store(edge, span.end) }) },
     ...anchor
       .slice(index + 1)
       .map((item) => ({ ...item, offset: Math.max(0, item.offset - elapsed) })),

@@ -67,26 +67,26 @@ test('provider secrets stay encrypted and passphrase protection relocks after wo
   await expect(
     settings.getByRole('heading', { name: /^(Secret protection|Защита секретов)$/u })
   ).toBeVisible();
-  const aiProtection = settings.getByRole('switch', {
-    name: /^(AI provider API keys|API-ключи провайдеров AI)$/u,
+  const aiProtection = settings.getByRole('button', {
+    name: /^(Enable|Disable) passphrase protection: AI provider API keys$|^(Включить|Отключить) защиту фразой: API-ключи провайдеров AI$/u,
   });
-  const webdavProtection = settings.getByRole('switch', {
-    name: /^(WebDAV credential|Учётные данные WebDAV)$/u,
+  const syncProtection = settings.getByRole('button', {
+    name: /^(Enable passphrase protection: WebDAV or S3 credentials|Включить защиту фразой: Учётные данные WebDAV или S3)$/u,
   });
   await expect(aiProtection).toBeEnabled();
-  await expect(aiProtection).not.toBeChecked();
-  await expect(webdavProtection).not.toBeChecked();
+  await expect(aiProtection).toHaveAttribute('data-enrollment', 'local');
+  await expect(syncProtection).toHaveAttribute('data-enrollment', 'local');
   await aiProtection.click();
   const protectionDialog = settings.getByRole('dialog');
-  await expect(protectionDialog.locator('.sniptale-modal-title-sm')).toContainText(
+  await expect(protectionDialog).toHaveAccessibleName(
     /^(Enable passphrase protection: AI provider API keys|Включить защиту фразой: API-ключи провайдеров AI)$/u
   );
   await protectionDialog.locator('input').nth(0).fill(PASSPHRASE_CANARY);
   await protectionDialog.locator('input').nth(1).fill(PASSPHRASE_CANARY);
-  await protectionDialog.getByRole('button', { name: /^(Save|Сохранить)$/u }).click();
+  await protectionDialog.getByRole('button', { name: /^(Enable|Включить)$/u }).click();
   await expect(
     settings.getByText(
-      /^(On, current session is unlocked\.|Включено, текущая сессия разблокирована\.)$/u
+      /^(Shared passphrase · Session Unlocked|Общая фраза · Сессия Разблокирована)$/u
     )
   ).toBeVisible();
 
@@ -117,18 +117,18 @@ test('provider secrets stay encrypted and passphrase protection relocks after wo
     success: true,
   });
 
-  await expect(aiProtection).toBeChecked();
-  await expect(webdavProtection).not.toBeChecked();
+  await expect(aiProtection).toHaveAttribute('data-enrollment', 'enrolled');
+  await expect(syncProtection).toHaveAttribute('data-enrollment', 'local');
   await settings.getByRole('button', { name: /^(Reset|Сбросить)$/u, exact: true }).click();
-  const resetDialog = settings.getByRole('dialog');
+  const resetDialog = settings.getByRole('alertdialog');
   await expect(resetDialog).toContainText(
-    /Reset deletes all enrolled AI provider API keys and the WebDAV credential\.|Сброс удалит все защищённые общей фразой API-ключи провайдеров AI и учётные данные WebDAV\./u
+    /Reset deletes all enrolled AI provider API keys and the protected WebDAV or S3 credentials\.|Сброс удалит все защищённые общей фразой API-ключи провайдеров AI и учётные данные WebDAV или S3\./u
   );
   await expect(resetDialog).toContainText(
     /Projects, remote files and credentials outside this protection remain\.|Проекты, удалённые файлы и секреты вне этой защиты сохранятся\./u
   );
   await expect(resetDialog).toContainText(
-    /Enter the WebDAV password again to reconnect\.|Для подключения WebDAV потребуется снова ввести пароль\./u
+    /To reconnect, enter your WebDAV password or S3 keys again\.|Для подключения потребуется снова ввести пароль WebDAV или ключи S3\./u
   );
   const cancelReset = resetDialog.getByRole('button', {
     name: /^(Cancel|Отмена)$/u,
@@ -139,8 +139,8 @@ test('provider secrets stay encrypted and passphrase protection relocks after wo
   await expect(cancelReset).toBeInViewport({ ratio: 1 });
   await cancelReset.click();
   await expect(resetDialog).toHaveCount(0);
-  await expect(aiProtection).toBeChecked();
-  await expect(webdavProtection).not.toBeChecked();
+  await expect(aiProtection).toHaveAttribute('data-enrollment', 'enrolled');
+  await expect(syncProtection).toHaveAttribute('data-enrollment', 'local');
   expect(
     await sendRuntimeMessage(settings, {
       operation: 'read-secret-protection-status',

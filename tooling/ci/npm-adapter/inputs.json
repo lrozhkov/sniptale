@@ -1,0 +1,65 @@
+{
+  "patchSha256": "3bd5615f9b0b879f9d9242d09f07ab5c0d700ad4e99abd6f0b8fb1866a0763a9",
+  "files": {
+    "lib/commands/stage/download.js": {
+      "before": "2db24308b3221cb1a0260c654961727c648c4490d8910c0c10c1f4c24e0546c5",
+      "after": "fcbd0ead7a6da9bebf5e43151c580f2a96577a3f6102534cb5fc99ffad9f7134"
+    },
+    "lib/utils/tar.js": {
+      "before": "4e2b3f4dd2d35e3eb31fe27c91ca89798e832aa813db946c8773fffab50ceae6",
+      "after": "e616c61795442ca0afc66c8792822c21c0fbac9b9cc4e75de231d64c542f5116"
+    },
+    "node_modules/init-package-json/lib/init-package-json.js": {
+      "before": "ea5586c7eee2ff5fd32cf722af7cac91b709bd4a9672f63443c5d3317f47212f",
+      "after": "ce3a569bcc3ce1fb399b2ce038da0338b19ef2650ced18b3302b3bb3da54f2f1"
+    },
+    "node_modules/init-package-json/lib/init-template.cjs": {
+      "before": null,
+      "after": "8f52ce0c01073b5f1c101fc8ef1a49aeef3b0212771b91c338a9c9922a6c13d3"
+    },
+    "node_modules/init-package-json/package.json": {
+      "before": "816d2f8927475a11f6f4bf3408b2ff0c28970f6cb63e3c1892c36da69e7d7013",
+      "after": "e7e102a930d624a7cf7c9fa12183134651ebc862b7155da8be13bb39dc499190"
+    },
+    "node_modules/libnpmdiff/lib/tarball.js": {
+      "before": "fb5db8efd2c8c708ab556ceeaa808083032b6ef6a4f86e843c9aef3e55e0a2a7",
+      "after": "95b98a770fbc0840add7caea688dde22e9212f0066fb492742855e5ece7fd590"
+    },
+    "node_modules/libnpmdiff/lib/untar.js": {
+      "before": "945beeab5e36f3f0097570fb52767e51b1dd0fb5b214c32ac3028f71ea37a9f2",
+      "after": "0f7c25693e26f3d54c8b85bdd2c4289160ae43b6ffa1a0d589c43c31fec4cf56"
+    },
+    "node_modules/libnpmdiff/package.json": {
+      "before": "899ff569cf16dacc4e80e44c8766218cc385e9f7252de5f53b42c3c1a30f751b",
+      "after": "9d964e31ed658c23f78edd18b244f8ad08ebe078026613c5f1edf650948a9056"
+    },
+    "node_modules/node-gyp/lib/install.js": {
+      "before": "f0a0017fec48692a8eb8922b6eaff8d12f4a4eb1af4e42f23efa3e8797dff2c3",
+      "after": "6a98de8984c34486b1c84a1d82342067c2326e48e4fe41e1cc26d1ab30c2fc89"
+    },
+    "node_modules/node-gyp/package.json": {
+      "before": "038c5fdecbe6b54483dc803a74530ce0efb85e6460fa5875d81c2aa5d59a84b9",
+      "after": "4c62851cfa8c6c815316cfa825dd9dc4572db8e6bdc028ff7612a6ef10352190"
+    },
+    "node_modules/pacote/lib/dir.js": {
+      "before": "8ac1c50bdb3a74d6c3e3730185b681fe3f474b3e907cc0614b905338c3b55339",
+      "after": "988bcd3d21a032776dbc7ec4f46c608eeced966dd6ac2d934c60b298e52dd971"
+    },
+    "node_modules/pacote/lib/fetcher.js": {
+      "before": "b7d5a642322323017f778d113729a87dd340d4155bab90c44089b8b0ffced486",
+      "after": "9f4342811632a1ff1ab6f9e3736325556f962ddba2d25c989f6b55d2df47707d"
+    },
+    "node_modules/pacote/lib/util/tar-create-options.js": {
+      "before": "87c387d44fea5d1aaef41decd6896e19c45a8a8dfd560334777db2f2cf02a840",
+      "after": "07ebf104ff38eb84ee9da193a7ab0c2297fb29005287cc47583339c0d818355f"
+    },
+    "node_modules/pacote/package.json": {
+      "before": "91b6e0507b0f85ace44164030c1561265159ab9edece4bcf74c483d26ce1f451",
+      "after": "12cbb68d0e5ba38c1ebeadead481269396f69a5fcfcbf5d0061b269a619e502b"
+    },
+    "package.json": {
+      "before": "d3533d91d22b444112314fc43285357c7b8b8e31efbdbea306ca95f295cada3b",
+      "after": "0fe265879fe3a0a3697929adbdb3bb0d9da4dd6fba9400a1a4d38658374396a0"
+    }
+  }
+}

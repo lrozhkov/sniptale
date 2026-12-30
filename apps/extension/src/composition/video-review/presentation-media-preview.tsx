@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { QuickEditPresentationSettings } from '../../features/video/review/advanced/presentation';
 import { createPreviewPresentationSession } from '../../features/video/composition/canvas/preview-presentation';
@@ -220,6 +221,7 @@ export function ReviewPresentationMediaPreview(props: MediaPreviewProps) {
           <div className="absolute px-2 text-center text-xs">
             <p role="alert">{translate('gallery.videoReview.presentationMediaPreviewFailed')}</p>
             <ReviewButton
+              leadingIcon={RefreshCw}
               label={translate('gallery.videoReview.presentationMediaRetry')}
               onClick={retry}
             />

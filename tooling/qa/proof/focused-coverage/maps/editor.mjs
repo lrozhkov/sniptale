@@ -1,5 +1,71 @@
 export const EDITOR_OWNER_MAPPINGS = [
   {
+    owner: 'review-scene-edit',
+    productionFile: 'apps/extension/src/features/video/review/montage/scene-edit.ts',
+    reason:
+      'Scene moves, duplicates and export exclusions retime occurrences and audio in history.',
+    testFiles: [
+      'apps/extension/src/features/video/review/montage/history.test.ts',
+      'apps/extension/src/features/video/review/montage/occurrences.test.ts',
+    ],
+  },
+  {
+    owner: 'review-timeline-chrome',
+    productionFile: 'apps/extension/src/composition/video-review/timeline-chrome.tsx',
+    reason: 'Clip actions, position commands and the folded menu share the toolbar with playback.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-position.test.tsx',
+      'apps/extension/src/composition/video-review/timeline.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-montage-history',
+    productionFile: 'apps/extension/src/features/video/review/montage/history.ts',
+    reason:
+      'Group insertion, gap edits and scene moves replay placement changes in sequence history.',
+    testFiles: [
+      'apps/extension/src/features/video/review/montage/clip-group.test.ts',
+      'apps/extension/src/features/video/review/montage/materials.test.ts',
+      'apps/extension/src/features/video/review/montage/occurrences.test.ts',
+      'apps/extension/src/features/video/review/montage/recording-group.test.ts',
+    ],
+  },
+  {
+    owner: 'review-mix-meter',
+    productionFile: 'apps/extension/src/composition/video-review/mix-meter.tsx',
+    reason: 'The project panel and mounted editor exercise live peaks, reset and navigation.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/project-sound.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-audio-comparison',
+    productionFile: 'apps/extension/src/composition/video-review/audio-comparison.tsx',
+    reason:
+      'Both audio editors share playback, selection of a variant, and the apply or cancel commands.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/peak-editor.test.tsx',
+      'apps/extension/src/composition/video-review/speech-enhancement.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-speech-comparison',
+    productionFile: 'apps/extension/src/composition/video-review/speech-comparison.ts',
+    reason: 'The speech panel compares the same audio interval and releases playback on exit.',
+    testFiles: ['apps/extension/src/composition/video-review/speech-enhancement.test.tsx'],
+  },
+  {
+    owner: 'review-speech-enhancement',
+    productionFile: 'apps/extension/src/composition/video-review/use-speech-enhancement.ts',
+    reason:
+      'The mounted speech panel tests analysis, stale selections, cancellation and acceptance.',
+    testFiles: ['apps/extension/src/composition/video-review/speech-enhancement.test.tsx'],
+  },
+  {
     owner: 'gallery-live-region-follow',
     productionFile: 'apps/extension/src/composition/video-review/live-region-follow.tsx',
     reason: 'The shape inspector starts tracking and checks the active graphics lane.',
@@ -349,6 +415,25 @@ export const EDITOR_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'gallery-direct-speech-form',
+    productionFile: 'apps/extension/src/composition/video-review/use-direct-voice.ts',
+    reason: 'The mounted direct voice form covers draft edits, line identity and partial retries.',
+    testFiles: ['apps/extension/src/composition/video-review/ai-voiceover-panel.test.tsx'],
+  },
+  {
+    owner: 'gallery-direct-speech-queue',
+    productionFile: 'apps/extension/src/workflows/video-review/direct-voice.ts',
+    allowCrossOwner: true,
+    reason: 'Review, connected and agent sessions generate lines and publish one history step.',
+    testFiles: [
+      'apps/extension/src/workflows/video-review/text-voice.test.ts',
+      'apps/extension/src/workflows/video-review/text-take-batch.test.ts',
+      'apps/extension/src/composition/video-review/text-voice-batch-history.integration.test.tsx',
+      'apps/extension/src/gallery/video-review/project-voice.test.ts',
+      'apps/extension/src/gallery/video-review/agent-media.test.ts',
+    ],
+  },
+  {
     owner: 'gallery-authored-speech-queue',
     productionFile: 'apps/extension/src/composition/video-review/use-text-voice.ts',
     allowCrossOwner: true,
@@ -602,7 +687,7 @@ export const EDITOR_OWNER_MAPPINGS = [
       'apps/extension/src/workflows/video-review/render-export.diagnostics.test.ts',
       'apps/extension/src/workflows/video-review/render-export-captions.test.ts',
       'apps/extension/src/workflows/video-review/render-export-watermark.test.ts',
-      'apps/extension/src/workflows/video-review/render-adaptive.test.ts',
+      'apps/extension/src/workflows/video-review/render-frame-rate.test.ts',
       'apps/extension/src/workflows/video-review/render-probe.test.ts',
     ],
   },

@@ -332,7 +332,8 @@ function observeReviewPaneLayout(
     // Read all row geometry before changing any row or pane layout.
     if (rulerWindow && ruler) {
       setStylePropertyIfChanged(plane, 'padding-top', `${rulerHeight}px`);
-      setStylePropertyIfChanged(left, 'padding-top', `${rulerHeight}px`);
+      // The sticky inset already clears the ruler. Keep the flow gap outside the scrollport padding.
+      setStylePropertyIfChanged(pinned, 'margin-top', `${rulerHeight}px`);
       setStylePropertyIfChanged(fixed, 'width', `${labelViewportWidth}px`);
       setStylePropertyIfChanged(rulerWindow, 'width', `${timeWidth}px`);
       setStylePropertyIfChanged(ruler, 'width', `${planeRect.width}px`);

@@ -1,7 +1,8 @@
 import { windowChannels } from '@sniptale/runtime-contracts/video/background';
 import { hasWindowKeys } from '../../project/scene/window-motion';
 import type { SourceImageFilterStack } from '../../../image-filters/contract';
-import type { ReviewTimeSegment } from '../time-segment';
+import { reviewSegmentResultTime, type ReviewTimeSegment } from '../time-segment';
+import { readSpeedRamps } from '../speed-ramp-storage';
 import { parseReviewVisualAnchor, type ReviewVisualPlacement } from '../visual-anchor';
 import { parseQuickEditSourceStyleTransition } from './source-style-transitions';
 import type {
@@ -256,7 +257,8 @@ function validateAnchoredPlacement(placement: ReviewVisualPlacement): VisualSpan
   }
   const normalized = parseReviewVisualAnchor(
     placement.visualAnchor,
-    placement.end - placement.start
+    placement.end - placement.start,
+    { format: readSpeedRamps }
   );
   if (!normalized || hasInternalSourceStyleSpanOverlap(normalized)) return null;
   return normalized;
@@ -612,12 +614,7 @@ interface IndexedFreezeSpan {
   readonly appearance: QuickEditSourceAppearance;
 }
 
-interface IndexedSourceSegment {
-  readonly sourceStart: number;
-  readonly sourceEnd: number;
-  readonly resultStart: number;
-  readonly rate: number;
-}
+type IndexedSourceSegment = ReviewTimeSegment;
 
 interface IndexedFreezeSegment {
   readonly freezeId: string;
@@ -756,8 +753,8 @@ function emitProjectedSourceSlice(
     styleId: span.styleId,
     style: span.style,
     appearance: span.appearance,
-    start: segment.resultStart + (start - segment.sourceStart) / segment.rate,
-    end: segment.resultStart + (end - segment.sourceStart) / segment.rate,
+    start: reviewSegmentResultTime(segment, start),
+    end: reviewSegmentResultTime(segment, end),
     sourceStart: start,
     sourceEnd: end,
     continuity: false,
@@ -933,11 +930,15 @@ function buildProjectedSourceStyleCacheEntry(
       const sourceStart = segment.sourceStart;
       const sourceEnd = segment.sourceEnd;
       if (sourceEnd <= sourceStart) continue;
+      // Snapshot the shared segment once. Many disjoint styles can intersect it.
       sourceSegments.push({
+        kind,
         sourceStart,
         sourceEnd,
         resultStart: segment.resultStart,
+        resultEnd: segment.resultEnd,
         rate: segment.rate,
+        ...(segment.ramp && { ramp: segment.ramp }),
       });
     }
   }

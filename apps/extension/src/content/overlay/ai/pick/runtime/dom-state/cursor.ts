@@ -13,11 +13,8 @@ export function applyAiPickCursorStyles(state: AiPickDomState): void {
       user-select: none !important;
       -webkit-user-select: none !important;
     }
-    .sniptale-toolbar,
-    .sniptale-toolbar *,
-    .sniptale-modal,
-    .sniptale-modal * {
-      cursor: pointer !important;
+    :is(.sniptale-toolbar, .sniptale-modal) :is(button:enabled, a[href], [role="button"]:not([aria-disabled="true"])) {
+      cursor: var(--sniptale-action-cursor, pointer) !important;
     }
   `;
 

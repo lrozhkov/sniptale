@@ -35,6 +35,7 @@ import {
   acquireFrameAnnotationRasterInput,
   completeFrameAnnotationRasterJob,
   consumeFrameAnnotationRasterOutput,
+  parseFrameAnnotationRasterSnapshots,
   stageFrameAnnotationRasterJob,
 } from '.';
 
@@ -46,6 +47,24 @@ const input = {
 };
 
 beforeEach(() => mocks.records.clear());
+
+it('retains snapshots until the job is removed and refuses a partial snapshot list', async () => {
+  const snapshot = createFrameAnnotationSnapshot(
+    { id: 'frame', x: 1, y: 2, width: 30, height: 20 },
+    0
+  );
+  await stageFrameAnnotationRasterJob({
+    jobId: 'old',
+    revision: 1,
+    now: 1,
+    input: { ...input, snapshots: [snapshot] },
+  });
+  expect(parseFrameAnnotationRasterSnapshots(mocks.records.get('old'))).toEqual([snapshot]);
+  expect(
+    parseFrameAnnotationRasterSnapshots({ input: { snapshots: [snapshot, null] } })
+  ).toBeNull();
+  expect(parseFrameAnnotationRasterSnapshots({ input: {} })).toBeNull();
+});
 
 it('stages, validates, completes, and atomically consumes a raster job', async () => {
   const reference = await stageFrameAnnotationRasterJob({ input, jobId: 'job-1', revision: 4 });

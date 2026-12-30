@@ -1,29 +1,43 @@
 import { useSequenceExecution } from './use-sequence';
+import { sequenceVideoSource } from '../../workflows/video-review/source';
+import { previousInstant } from '../../features/video/review/montage/clock';
 import {
   sequenceBoundaries,
   sequenceOutput,
   effectiveSequence,
 } from '../../features/video/review/montage/output';
 import { useConnectedExport } from './use-connected-export';
+import { createReviewMixCache } from '../../workflows/video-review/mix-cache';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { translate } from '../../platform/i18n';
 import type { ExportEnhancementErrorCode } from '../../features/video/composition/export-enhancement/enhancer';
 import type { VideoExportDetailMode } from '../../features/video/project/types/export';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewTimeMap, sourceToReviewResult } from '../../features/video/review/timeline';
+import {
+  exportReviewedMaterial,
+  hasReviewProjectAudioSources,
+  resolveMaterialAnimationDimensions,
+  resolveMaterialFrameDimensions,
+  ReviewMaterialExportError,
+  type MaterialAnimationResolution,
+  type MaterialExportRequest,
+  type ReviewMaterialExportErrorCode,
+} from '../../workflows/video-review/material-export';
+import type { VideoResolutionPreset } from '@sniptale/runtime-contracts/video/types/types';
 import { buildReviewActionAudioPlan } from '../../features/video/review/action-audio';
 import { projectReviewTelemetry } from '../../features/video/review/telemetry';
 import { hasQuickEditActionAudio } from '../../features/video/review/advanced/audio-plan';
+import { gallerySizeChoice } from './size-export';
+import { reviewTrialSettings } from '../../workflows/video-review/render-planner';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import type { VideoProjectExportTimeEstimate } from '../../features/video/project/types/export';
 import { useReviewSizeEstimate } from './use-size-estimate';
 import { useReviewExportSettings } from './use-review-export-settings';
-import { configuredReviewExportPlan } from '../../workflows/video-review/export-configuration';
-import {
-  createReviewFragment,
-  type ReviewFragmentSelection,
-} from '../../features/video/review/fragment';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RenderIntent } from '@sniptale/runtime-contracts/video/render-jobs';
+import { projectExportChoice, reviewExportFacts, type ExportIndex } from './export-projection';
+import type { ReviewFragmentSelection } from '../../features/video/review/fragment';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   inspectReviewMedia,
   type ReviewMediaIndex,
@@ -37,10 +51,10 @@ import {
   type QuickEditExportPlan,
   type QuickEditExportReason,
   resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveState,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
 import { reviewEffectiveActionVisibility } from '../../features/video/review/advanced/track-controls';
-import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { downloadGalleryBlob } from '../../platform/media-utils/blob-download';
 import type { LoadedReview } from './use-session';
 import { createReviewExportDiagnostics } from '../../workflows/video-review/export-diagnostics';
@@ -55,6 +69,9 @@ type ReviewExportBlocker = {
 type ExportResult = Awaited<ReturnType<typeof exportReviewedVideo>>;
 
 import type {
+  ExportRequest,
+  ReviewPreviewSample,
+  SavedRenderPreset,
   ReviewSelectionPreviewOptions,
   ReviewSelectionPreviewResult,
 } from './export-contract';
@@ -108,9 +125,29 @@ export function prepareReviewExporter(
     }
     return output;
   };
+  const exportMaterial = async (material: MaterialExportRequest) => {
+    await run(async () => {
+      pause();
+      await flushPending();
+      await exporter.exportMaterial(material);
+    });
+  };
+  const desktop = exporter.desktop;
+  const saveForDesktop = async () => {
+    let saved: NonNullable<typeof desktop>['snapshot'] | undefined;
+    await run(async () => {
+      pause();
+      await flushPending();
+      saved = await desktop?.save();
+    });
+    if (!saved) throw new Error('stale');
+    return saved;
+  };
   return {
     ...exporter,
+    ...(desktop ? { desktop: { ...desktop, save: saveForDesktop } } : {}),
     start,
+    exportMaterial,
     downloadSelection: (selection) => start('download', selection),
     renderSelectionPreview,
     download: async () => {
@@ -195,7 +232,7 @@ export async function readEnhancementFailure(error: unknown): Promise<Enhancemen
 }
 
 export function enhancementFailureDetail(code: ExportEnhancementErrorCode): string {
-  switch (code) {
+  switch (code ?? '') {
     case 'unavailable':
       return translate('videoEditor.exportDialog.detailEnhancementUnavailable');
     case 'initialization-failed':
@@ -210,13 +247,33 @@ export function enhancementFailureDetail(code: ExportEnhancementErrorCode): stri
   }
 }
 
+function materialFailureDetail(code: string | null | undefined): string | null {
+  switch (code ?? '') {
+    case 'empty-range':
+      return translate('gallery.videoReview.exportRangeEmpty');
+    case 'duration-limit':
+      return translate('gallery.videoReview.exportAnimationTooLong');
+    case 'no-audio':
+      return translate('gallery.videoReview.exportAudioNoSources');
+    case 'invalid-time':
+      return translate('gallery.videoReview.exportMaterialInvalidTime');
+    case 'canvas-unavailable':
+      return translate('gallery.videoReview.exportMaterialCanvasUnavailable');
+    case 'encoding-failed':
+      return translate('gallery.videoReview.exportMaterialEncodingFailed');
+    default:
+      return null;
+  }
+}
+
 /** Keeps dismissible feedback independent from the retained report receipt. */
 function useReviewExportCompletion({
   setProgress,
   setTimeEstimate,
 }: Pick<ReturnType<typeof useReviewExportProgress>, 'setProgress' | 'setTimeEstimate'>) {
-  const [failure, setFailure] = useState<EnhancementFailure | 'generic' | null>(null);
-  const setFailed = useCallback((value: boolean) => setFailure(value ? 'generic' : null), []);
+  const [failure, setFailure] = useState<
+    EnhancementFailure | { material: ReviewMaterialExportErrorCode } | 'generic' | 'download' | null
+  >(null);
   const [completion, setCompletion] = useState<{
     destination: 'gallery' | 'download';
     mediaId: string | null;
@@ -226,19 +283,44 @@ function useReviewExportCompletion({
     completionGeneration.current++;
     setCompletion(null);
   }, []);
-  const showCompletion = (
-    value: NonNullable<typeof completion>,
-    generation = completionGeneration.current
-  ) => {
-    if (completionGeneration.current !== generation) return;
-    setProgress(100);
-    setTimeEstimate(null);
-    setCompletion(value);
-  };
-  const beginAttempt = () => {
+  const beginAttempt = (mounted: RefObject<boolean>) => {
     dismissCompletion();
-    setFailed(false);
-    return completionGeneration.current;
+    setFailure(null);
+    const generation = completionGeneration.current;
+    const isCurrent = () => mounted.current && completionGeneration.current === generation;
+    const fail = (kind: 'download' | 'generic') => {
+      if (!isCurrent()) return;
+      dismissCompletion();
+      setFailure(kind);
+    };
+    return {
+      async reportFailure(error: unknown, signal: AbortSignal) {
+        const detail =
+          error instanceof ReviewMaterialExportError
+            ? { material: error.code }
+            : await readEnhancementFailure(error);
+        if (isCurrent() && !signal.aborted) setFailure(detail ?? 'generic');
+      },
+      showCompletion(value: NonNullable<typeof completion>) {
+        if (!isCurrent()) return;
+        setProgress(100);
+        setTimeEstimate(null);
+        setCompletion(value);
+      },
+      downloadBlob(file: Blob, filename: string, release?: ExportResult['release']) {
+        downloadGalleryBlob(
+          file,
+          filename,
+          release,
+          () => fail('generic'),
+          (state) => {
+            // Export readiness does not depend on browser confirmation.
+            if (state === 'interrupted') fail('download');
+          }
+        );
+      },
+      onDownloadFailure: () => fail('download'),
+    };
   };
   return {
     view: {
@@ -246,16 +328,15 @@ function useReviewExportCompletion({
       dismissCompletion,
       failed: failure !== null,
       failureDetail:
-        failure && failure !== 'generic' ? enhancementFailureDetail(failure.code) : null,
+        failure && typeof failure === 'object'
+          ? 'material' in failure
+            ? materialFailureDetail(failure.material)
+            : enhancementFailureDetail(failure.code)
+          : failure === 'download'
+            ? translate('gallery.videoReview.quickPreviewDownloadFailed')
+            : null,
     },
-    completionGeneration,
     dismissCompletion,
-    showCompletion,
-    setFailed,
-    reportFailure: async (error: unknown, current: () => boolean) => {
-      const detail = await readEnhancementFailure(error);
-      if (current()) setFailure(detail ?? 'generic');
-    },
     beginAttempt,
   };
 }
@@ -301,60 +382,208 @@ function reviewPresentationMetadata(
     !!presentation &&
     (presentation.intro.mode !== 'none' || presentation.outro.mode !== 'none');
   if (!index || !presentation || advanced.ui.mode !== 'advanced')
-    return { hasBookends, duration: null };
-  const result = planReviewPresentationSequence({
-    settings: presentation,
-    mainDuration: buildReviewTimeMap(index.duration, edits).at(-1)?.resultEnd ?? 0,
-    fragmentOffset: 0,
-    includeBookends: true,
-    rate: resolveReviewOutputProfile(index, advanced, renderSettings).rate,
-  });
-  return { hasBookends, duration: result.ok ? result.plan : null };
+    return { hasBookends, duration: null, frameMain: undefined };
+  const mainDuration = buildReviewTimeMap(index.duration, edits).at(-1)?.resultEnd ?? 0;
+  const plan = (settings?: ReviewRenderSettings) => {
+    const result = planReviewPresentationSequence({
+      settings: presentation,
+      mainDuration,
+      fragmentOffset: 0,
+      includeBookends: true,
+      rate: resolveReviewOutputProfile(index, advanced, settings).rate,
+    });
+    return result.ok ? result.plan : null;
+  };
+  const duration = plan(renderSettings);
+  // PNG samples the source rate even when the video profile changes the bookend boundaries.
+  const frames = hasBookends && renderSettings?.frameRate ? plan() : duration;
+  const frameMain = hasBookends
+    ? frames?.segments.find((segment) => segment.name === 'main')
+    : undefined;
+  return { hasBookends, duration, frameMain };
+}
+
+/** Only an open PNG panel needs the rate of a different first included video. */
+function alternateFrameTiming(
+  facts: ReturnType<typeof reviewExportFacts>,
+  media: LoadedReview['sequenceMedia'],
+  openedAssetId: string | undefined
+) {
+  const { index, document, advanced } = facts;
+  const { sequence } = document;
+  if (!index || !media || !sequence || sequence.sources.every((s) => s.assetId === openedAssetId))
+    return;
+  let source;
+  try {
+    source = sequenceVideoSource(sequence);
+  } catch (error) {
+    return () => Promise.reject(error);
+  }
+  if (!source || source.assetId === openedAssetId) return;
+  return async (signal: AbortSignal) => {
+    // Each attempt needs its own view. Playback caches missing files until its view closes.
+    const view = media.bind({ sources: [source] }, signal);
+    let physical: ReviewMediaIndex;
+    try {
+      const material = await view.read(source.id, signal);
+      physical = await material.index(signal);
+      signal.throwIfAborted();
+    } finally {
+      view.release();
+    }
+    const timing = reviewPresentationMetadata(
+      { ...physical, duration: index.duration },
+      advanced,
+      document.edits,
+      undefined
+    );
+    if (!timing.frameMain)
+      throw new ReviewMaterialExportError('empty-range', 'Missing main presentation segment.');
+    return timing.frameMain;
+  };
+}
+
+type PreviewProfile = { settings: ReviewRenderSettings; render?: RenderIntent };
+
+function trialProfile({ preset, settings, targetBytes }: SavedRenderPreset): PreviewProfile {
+  return {
+    settings: reviewTrialSettings(preset, settings),
+    render: { preset, ...(targetBytes === undefined ? {} : { targetBytes }) },
+  };
+}
+
+/** Keep one attempt for both files. A partial pair is never available to the player. */
+async function renderPreviewFiles(
+  options: ReviewSelectionPreviewOptions,
+  current: PreviewProfile,
+  render: (
+    profile: PreviewProfile,
+    options: ReviewSelectionPreviewOptions
+  ) => Promise<ReviewPreviewSample>,
+  validate: (sample: ReviewPreviewSample) => void
+): Promise<ReviewSelectionPreviewResult> {
+  const { compare, signal } = options;
+  if (!compare) return render(current, options);
+  const trial = async (side: 0 | 1) => {
+    signal.throwIfAborted();
+    const sample = await render(trialProfile(compare[side]), {
+      signal,
+      onProgress: (progress) => options.onProgress?.(Math.round((side * 100 + progress) / 2)),
+    });
+    signal.throwIfAborted();
+    validate(sample);
+    if (!sample.receipt.videoReencoded) throw new Error('unavailable');
+    return sample;
+  };
+  const first = await trial(0);
+  const second = await trial(1);
+  if (first.receipt.revision !== second.receipt.revision) throw new Error('stale');
+  return { ...first, comparison: { profiles: compare, second } };
 }
 
 /** Adapts page lifetime to workflow cancellation; the workflow owns publication and cleanup. */
 export function useReviewExport(resource: LoadedReview) {
+  // Recording history can supply new audible events after the editor has already opened.
+  const mixCache = useMemo(createReviewMixCache, [
+    resource.session,
+    resource.file,
+    resource.telemetry,
+  ]);
   const { sourceIndex, indexing } = useReviewSourceIndex(resource.file);
   const { document, snapshot } = resource.session.getSnapshot();
   const advanced = useMemo(
     () => ({ ui: snapshot.workspace.advanced.ui, ...document.advancedContent }),
     [snapshot.workspace.advanced.ui, document.advancedContent]
   );
+  const montage = useSequenceExecution();
+  const firstId = resource.sequenceSource?.id;
+  const source = useMemo<ExportIndex | null>(
+    () =>
+      !sourceIndex || !montage
+        ? sourceIndex
+        : {
+            ...sourceIndex,
+            ...montage.canvas,
+            duration: montage.projection.duration,
+            physical: sourceIndex,
+            originalId: firstId,
+            boundaries: sequenceBoundaries(montage.sequence, firstId ?? '', sourceIndex.boundaries),
+          },
+    [sourceIndex, montage, firstId]
+  );
+  const ui = snapshot.workspace.advanced.ui;
+  const facts = useMemo(
+    () => reviewExportFacts(document, ui, resource.telemetry, resource.source.duration, source),
+    [document, ui, resource.telemetry, resource.source.duration, source]
+  );
   const {
     index: physicalIndex,
     renderSettings,
     setRenderSettings,
     checkingCodecs,
-  } = useReviewExportSettings(sourceIndex, advanced, resource.video);
-  const montage = useSequenceExecution();
-  const firstId = resource.sequenceSource?.id;
+    render,
+    presetControls,
+  } = useReviewExportSettings(sourceIndex, advanced, resource.video, facts);
   const index = useMemo<ExportIndex | null>(
     () =>
-      !physicalIndex || !montage
-        ? physicalIndex
-        : {
-            ...physicalIndex,
-            ...montage.canvas,
-            duration: montage.projection.duration,
+      physicalIndex && source?.physical
+        ? {
+            ...source,
             physical: physicalIndex,
-            originalId: firstId,
-            boundaries: sequenceBoundaries(
-              montage.sequence,
-              firstId ?? '',
-              physicalIndex.boundaries
-            ),
-          },
-    [physicalIndex, montage, firstId]
+            ...(physicalIndex.outputCodecs ? { outputCodecs: physicalIndex.outputCodecs } : {}),
+          }
+        : physicalIndex,
+    [source, physicalIndex]
+  );
+  const choices = useMemo(() => {
+    const currentFacts = {
+      ...facts,
+      index:
+        facts.index && index
+          ? { ...facts.index, ...(index.outputCodecs ? { outputCodecs: index.outputCodecs } : {}) }
+          : null,
+    };
+    const current = projectExportChoice(currentFacts, renderSettings, render);
+    const { quality: _quality, ...sourceSettings } = renderSettings;
+    const sourcePlan =
+      renderSettings.quality === undefined
+        ? current.plan
+        : projectExportChoice(currentFacts, sourceSettings, render).plan;
+    return {
+      ...current,
+      estimateIndex: currentFacts.index,
+      sourceVideoAvailable: sourcePlan.kind === 'ready' && sourcePlan.video === 'copy',
+    };
+  }, [facts, index, renderSettings, render]);
+  const sizeTarget = render?.preset === 'size' ? render.targetBytes : undefined;
+  const serverSize = useMemo(
+    () =>
+      !resource.video && sizeTarget !== undefined
+        ? gallerySizeChoice({ resource, exporter: { index } }, { snapshot, document }, sizeTarget)
+        : undefined,
+    [resource, index, snapshot, document, sizeTarget]
   );
   const connected = useConnectedExport(resource.video);
-  const { hasBookends, duration: presentationDuration } = useMemo(
-    () => reviewPresentationMetadata(index, advanced, document.edits, renderSettings),
-    [index, advanced, document.edits, renderSettings]
+  const {
+    hasBookends,
+    duration: presentationDuration,
+    frameMain,
+  } = useMemo(
+    () =>
+      reviewPresentationMetadata(facts.index, facts.advanced, facts.document.edits, renderSettings),
+    [facts, renderSettings]
+  );
+  const loadFrameMain = useMemo(
+    () =>
+      hasBookends
+        ? alternateFrameTiming(facts, resource.sequenceMedia, resource.sequenceSource?.assetId)
+        : undefined,
+    [hasBookends, facts, resource.sequenceMedia, resource.sequenceSource?.assetId]
   );
   const { phase, progress, timeEstimate, changePhase, setProgress, setTimeEstimate } =
     useReviewExportProgress();
   const feedback = useReviewExportCompletion({ setProgress, setTimeEstimate });
-  const context = reviewExportContext(resource, renderSettings);
+  const context = reviewExportContext(resource, renderSettings, render);
   const [blocked, setBlocked] = useState<ReviewExportBlocker | null>(null);
   const [result, setResult] = useState<ExportResult | null>(null);
   const [previewActive, setPreviewActive] = useState(false);
@@ -364,79 +593,119 @@ export function useReviewExport(resource: LoadedReview) {
     feedback.dismissCompletion,
     setTimeEstimate
   );
-  const plan = (selection?: ReviewFragmentSelection) =>
-    reviewExportPlan(resource, index, renderSettings, selection);
-  const choices = useReviewExportChoices(resource, index, renderSettings);
+  const plan = (selection?: ReviewFragmentSelection) => {
+    const current = resource.session.getSnapshot();
+    return projectExportChoice(
+      reviewExportFacts(
+        current.document,
+        current.snapshot.workspace.advanced.ui,
+        resource.telemetry,
+        resource.source.duration,
+        index,
+        selection
+      ),
+      renderSettings,
+      render
+    ).plan;
+  };
   const sizeEstimate = useReviewSizeEstimate({
     resource,
-    index,
-    renderSettings,
+    index: choices.estimateIndex,
+    renderSettings: choices.renderSettings,
+    ...(render ? { request: { render, settings: renderSettings } } : {}),
     context,
     enabled:
       !checkingCodecs &&
       (!connected || connected.view.phase === 'idle') &&
       phase === 'idle' &&
       !previewActive &&
-      choices.rendering,
+      choices.plan.kind === 'ready' &&
+      choices.plan.video === 'render',
   });
+  const currentProfile: PreviewProfile = {
+    settings: renderSettings,
+    ...(render ? { render } : {}),
+  };
+  const exportSource = (
+    requestedIndex: ReviewMediaIndex,
+    snapshot = resource.session.getSnapshot().snapshot
+  ) => {
+    const pendingOriginal =
+      resource.original && resource.session.hasPendingOriginal() ? resource.original : undefined;
+    return {
+      index: physicalIndex ?? requestedIndex,
+      indexAssetId: resource.sequenceSource?.assetId,
+      snapshot,
+      ...(pendingOriginal ? { pendingOriginal } : {}),
+    };
+  };
   const exportCurrentSnapshot = (
     options: Omit<
       Parameters<typeof exportReviewedVideo>[0],
-      'renderSettings' | 'snapshot' | 'pendingOriginal'
-    >
-  ) => {
-    const { snapshot } = resource.session.getSnapshot();
-    const pendingOriginal =
-      resource.original && resource.session.hasPendingOriginal() ? resource.original : undefined;
-    return exportReviewedVideo({
+      'renderSettings' | 'snapshot' | 'pendingOriginal' | 'render'
+    >,
+    profile = currentProfile,
+    snapshot?: LoadedReview['snapshot']
+  ) =>
+    exportReviewedVideo({
       ...options,
-      index: physicalIndex ?? options.index,
-      indexAssetId: resource.sequenceSource?.assetId,
-      renderSettings,
-      snapshot,
-      ...(pendingOriginal ? { pendingOriginal } : {}),
+      ...exportSource(options.index, snapshot),
+      mixCache,
+      renderSettings: profile.settings,
+      ...(profile.render ? { render: profile.render } : {}),
     });
-  };
-  const start = async (
-    destination: 'gallery' | 'download' = 'gallery',
-    selection?: ReviewFragmentSelection
-  ) => {
+  const runExport = async (request: ExportRequest & { destination: 'gallery' | 'download' }) => {
     if (active.current || !index || checkingCodecs) return;
-    const generation = feedback.beginAttempt();
+    const attempt = feedback.beginAttempt(mounted);
     sizeEstimate.cancel();
-    const attemptContext = reviewExportContext(resource, renderSettings);
-    const currentPlan = plan(selection);
-    if (currentPlan.kind === 'unavailable') {
-      setBlocked({
-        context: reviewExportContext(resource, renderSettings),
-        reasons: currentPlan.reasons,
-      });
-      return;
+    const attemptContext = reviewExportContext(resource, renderSettings, render);
+    if (!('material' in request)) {
+      const currentPlan = plan(request.selection);
+      if (currentPlan.kind === 'unavailable') {
+        setBlocked({
+          context: reviewExportContext(resource, renderSettings, render),
+          reasons: currentPlan.reasons,
+        });
+        return;
+      }
     }
     setBlocked(null);
-    if (connected)
-      return connected.start({
-        destination,
-        settings: renderSettings,
-        ...(selection ? { selection } : {}),
-      });
+    if (connected) return connected.start(request);
+    const { destination } = request;
     const controller = new AbortController();
-    const diagnostics = createReviewExportDiagnostics({ destination, signal: controller.signal });
+    const { signal } = controller;
+    const diagnostics =
+      'material' in request ? undefined : createReviewExportDiagnostics({ destination, signal });
+    const onProgress = (fraction: number) => {
+      if (mounted.current) setProgress(Math.round(fraction * 100));
+    };
     active.current = controller;
     publishing.current = false;
     changePhase('exporting');
     try {
+      if ('material' in request) {
+        const value = await exportReviewedMaterial({
+          ...exportSource(index),
+          signal,
+          material: request.material,
+          onProgress,
+        });
+        if (mounted.current && !signal.aborted) {
+          attempt.downloadBlob(value.file, value.receipt.filename);
+          attempt.showCompletion({ destination: 'download', mediaId: null });
+        }
+        return;
+      }
+      const { selection } = request;
       const value = await exportCurrentSnapshot({
-        diagnostics,
+        ...(diagnostics ? { diagnostics } : {}),
         index,
-        signal: controller.signal,
+        signal,
         destination,
         ...(selection ? { selection } : {}),
-        onProgress: (fraction) => {
-          if (mounted.current) setProgress(Math.round(fraction * 100));
-        },
+        onProgress,
         onTimeEstimate: (estimate) => {
-          if (active.current === controller && !controller.signal.aborted && !publishing.current)
+          if (active.current === controller && !signal.aborted && !publishing.current)
             setTimeEstimate(estimate);
         },
         onPublishing: () => {
@@ -444,25 +713,20 @@ export function useReviewExport(resource: LoadedReview) {
           if (mounted.current) changePhase('publishing');
         },
       });
-      if (!mounted.current || controller.signal.aborted) await value.release?.();
+      if (!mounted.current || signal.aborted) await value.release?.();
       else {
-        if (destination === 'download')
-          downloadGalleryBlob(value.file, value.receipt.filename, value.release, () => {
-            if (mounted.current && feedback.completionGeneration.current === generation) {
-              feedback.dismissCompletion();
-              feedback.setFailed(true);
-            }
-          });
         if (!selection) setResult(value);
-        feedback.showCompletion(
-          { destination, mediaId: destination === 'gallery' ? value.receipt.mediaId : null },
-          generation
-        );
+        if (destination === 'download')
+          attempt.downloadBlob(value.file, value.receipt.filename, value.release);
+        attempt.showCompletion({
+          destination,
+          mediaId: destination === 'gallery' ? value.receipt.mediaId : null,
+        });
       }
     } catch (error) {
-      diagnostics.reportFailure(error);
+      diagnostics?.reportFailure(error);
       if (error instanceof QuickEditExportUnavailable) {
-        if (mounted.current && !controller.signal.aborted)
+        if (mounted.current && !signal.aborted)
           setBlocked({
             context: attemptContext,
             reasons: error.reasons,
@@ -470,7 +734,7 @@ export function useReviewExport(resource: LoadedReview) {
             transitionConflict: error.transitionConflict,
           });
       } else {
-        await feedback.reportFailure(error, () => mounted.current && !controller.signal.aborted);
+        await attempt.reportFailure(error, signal);
       }
     } finally {
       active.current = null;
@@ -478,6 +742,17 @@ export function useReviewExport(resource: LoadedReview) {
       if (mounted.current) changePhase('idle');
     }
   };
+  const start = (
+    destination: 'gallery' | 'download' = 'gallery',
+    selection?: ReviewFragmentSelection
+  ) =>
+    runExport({
+      destination,
+      ...currentProfile,
+      ...(selection ? { selection } : {}),
+    });
+  const exportMaterial = (material: MaterialExportRequest) =>
+    runExport({ destination: 'download', material });
   const renderSelectionPreview = async (
     selection: ReviewFragmentSelection,
     options: ReviewSelectionPreviewOptions
@@ -490,63 +765,213 @@ export function useReviewExport(resource: LoadedReview) {
     if (currentPlan.kind === 'unavailable')
       throw new QuickEditExportUnavailable(currentPlan.reasons);
     const controller = new AbortController();
-    if (connected) {
-      setPreviewActive(true);
-      try {
-        return await connected.preview(
-          { destination: 'preview', settings: renderSettings, selection },
-          options
-        );
-      } finally {
-        if (mounted.current) setPreviewActive(false);
-      }
-    }
+    const captured = resource.session.getSnapshot();
+    const version = options.compare ? resource.video?.version() : undefined;
     const onAbort = () => controller.abort(options.signal.reason);
     options.signal.addEventListener('abort', onAbort, { once: true });
-    const diagnostics = createReviewExportDiagnostics({
-      destination: 'preview',
-      signal: controller.signal,
-    });
+    const { signal } = controller;
     active.current = controller;
     if (mounted.current) setPreviewActive(true);
-    try {
-      const value = await exportCurrentSnapshot({
-        diagnostics,
-        index,
-        signal: controller.signal,
-        destination: 'preview',
-        selection,
-        onProgress: (fraction) => {
-          if (active.current === controller && !controller.signal.aborted)
-            options.onProgress?.(Math.round(fraction * 100));
-        },
-        onTimeEstimate: (estimate) => {
-          if (active.current === controller && !controller.signal.aborted)
-            options.onTimeEstimate?.(estimate);
-        },
-      });
-      if (!mounted.current || controller.signal.aborted) {
-        await value.release?.();
-        throw controller.signal.reason ?? new DOMException('Preview aborted.', 'AbortError');
+    const validate = (sample?: ReviewPreviewSample) => {
+      signal.throwIfAborted();
+      if (!options.compare) return;
+      const latest = resource.session.getSnapshot();
+      if (
+        latest.snapshot !== captured.snapshot ||
+        latest.document !== captured.document ||
+        version !== resource.video?.version() ||
+        (!connected && sample && sample.receipt.revision !== captured.snapshot.workspace.revision)
+      )
+        throw new Error('stale');
+    };
+    const encode = async (profile: PreviewProfile, progress: ReviewSelectionPreviewOptions) => {
+      validate();
+      if (connected)
+        return connected.preview(
+          { destination: 'preview', ...profile, selection },
+          progress,
+          version
+        );
+      const diagnostics = createReviewExportDiagnostics({ destination: 'preview', signal });
+      try {
+        const value = await exportCurrentSnapshot(
+          {
+            diagnostics,
+            index,
+            signal,
+            destination: 'preview',
+            selection,
+            onProgress: (fraction) => {
+              if (active.current === controller && !signal.aborted)
+                progress.onProgress?.(Math.round(fraction * 100));
+            },
+            onTimeEstimate: (estimate) => {
+              if (active.current === controller && !signal.aborted)
+                progress.onTimeEstimate?.(estimate);
+            },
+          },
+          profile,
+          captured.snapshot
+        );
+        if (!mounted.current || signal.aborted) {
+          await value.release?.();
+          throw signal.reason ?? new DOMException('Preview aborted.', 'AbortError');
+        }
+        return {
+          file: value.file,
+          receipt: value.receipt,
+          ...('outputDimensions' in value && value.outputDimensions
+            ? { outputDimensions: value.outputDimensions }
+            : {}),
+        };
+      } catch (error) {
+        diagnostics.reportFailure(error);
+        throw error;
       }
-      return {
-        file: value.file,
-        receipt: value.receipt,
-        ...('outputDimensions' in value && value.outputDimensions
-          ? { outputDimensions: value.outputDimensions }
-          : {}),
-      };
-    } catch (error) {
-      diagnostics.reportFailure(error);
-      throw error;
+    };
+    try {
+      return await renderPreviewFiles({ ...options, signal }, currentProfile, encode, validate);
     } finally {
       options.signal.removeEventListener('abort', onAbort);
       if (active.current === controller) active.current = null;
       if (mounted.current) setPreviewActive(false);
     }
   };
+  const materialSummary = useMemo(() => {
+    // A user-entered interval is a selection on the editor timeline, including excluded scenes.
+    const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
+    const baseDuration = index?.duration ?? resource.source.duration;
+    const segments = baseDuration > 0 ? buildReviewTimeMap(baseDuration, effectiveEdits) : [];
+    const mainResultDuration = segments.at(-1)?.resultEnd ?? 0;
+    const fullOutput =
+      facts.document.sequence === document.sequence || !facts.index
+        ? mainResultDuration
+        : (buildReviewTimeMap(facts.index.duration, facts.document.edits).at(-1)?.resultEnd ?? 0);
+    const resultDuration =
+      hasBookends && presentationDuration
+        ? presentationDuration.totalDurationUs / 1_000_000
+        : fullOutput;
+    const actionPlan = buildReviewActionAudioPlan({
+      markers: projectReviewTelemetry(
+        resource.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
+        baseDuration > 0 ? baseDuration : 0,
+        false,
+        advanced.interactionTimeline,
+        reviewEffectiveActionVisibility(advanced)
+      ).markers,
+      settings: advanced.actionAudio ?? [],
+      segments,
+      applied: resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied,
+    });
+    const actionAudioPresent =
+      !!(
+        resource.telemetry?.recordingEvents?.totalBlocks &&
+        resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied &&
+        advanced.actionAudio?.some(
+          (setting) => setting.enabled && setting.presetId !== null && setting.volume > 0
+        )
+      ) ||
+      hasQuickEditActionAudio(
+        { plan: actionPlan, offset: 0, busGain: 1 },
+        { start: 0, end: actionPlan.duration }
+      );
+    const hasAudioSources = hasReviewProjectAudioSources({
+      index: facts.index,
+      document: facts.document,
+      advanced: facts.advanced,
+      includeBookends: true,
+      actionAudioPresent: facts.actionAudioPresent,
+    });
+    const excludedScenes =
+      advanced.ui.mode === 'advanced'
+        ? (document.sequence?.structure?.scenes.filter((scene) => scene.excluded) ?? [])
+        : [];
+    const hasMainAudioSources = hasReviewProjectAudioSources({
+      index,
+      document,
+      advanced,
+      includeBookends: false,
+      actionAudioPresent,
+    });
+    const sourceSize = {
+      width: index?.width ?? resource.source.width,
+      height: index?.height ?? resource.source.height,
+    };
+    const effective = resolveQuickEditEffectiveState(advanced);
+    return {
+      resultDuration,
+      mainResultDuration,
+      hasAudioSources,
+      hasMainAudioSources,
+      resolveFrameDimensions: (resolution: VideoResolutionPreset) => {
+        if (!index) return null;
+        const dims = resolveMaterialFrameDimensions(sourceSize, effective, resolution);
+        return { ...dims.backing, supported: dims.supported };
+      },
+      resolveAnimationDimensions: (resolution: MaterialAnimationResolution) => {
+        if (!index) return null;
+        const dims = resolveMaterialAnimationDimensions(sourceSize, effective, resolution);
+        return { ...dims.backing, supported: dims.supported };
+      },
+      ...(loadFrameMain && { loadFrameMain }),
+      resolvePlayheadResultTime: (
+        sourceTime: number,
+        resultTime?: number | null,
+        main = frameMain
+      ) => {
+        const candidate =
+          resultTime !== null && resultTime !== undefined && Number.isFinite(resultTime)
+            ? resultTime
+            : segments.length > 0
+              ? (sourceToReviewResult(sourceTime, segments) ?? 0)
+              : sourceTime;
+        const time = Number.isFinite(candidate) ? Math.max(0, candidate) : 0;
+        // End shows the last frame. Interior boundaries still select the incoming scene.
+        const frameTime =
+          mainResultDuration > 0 && time >= mainResultDuration
+            ? previousInstant(mainResultDuration)
+            : time;
+        let skipped = 0;
+        for (const scene of excludedScenes) {
+          if (frameTime < scene.start) break;
+          if (frameTime < scene.end) return null;
+          skipped += scene.end - scene.start;
+        }
+        const outputTime = Math.max(0, time - skipped);
+        if (!main) return Math.min(fullOutput, outputTime);
+        const timeUs = main.startUs + outputTime * 1_000_000;
+        return Math.min(main.endUs - 1, timeUs) / 1_000_000;
+      },
+    };
+  }, [
+    document,
+    advanced,
+    index,
+    resource.source.duration,
+    resource.source.width,
+    resource.source.height,
+    resource.telemetry,
+    facts,
+    hasBookends,
+    presentationDuration,
+    frameMain,
+    loadFrameMain,
+  ]);
+  const connectedFailureDetail = connected?.view.errorCode
+    ? materialFailureDetail(connected.view.errorCode)
+    : null;
   return {
     index,
+    mixCache,
+    ...(connected || resource.video
+      ? {}
+      : {
+          desktop: {
+            snapshot,
+            ...(serverSize ? { size: serverSize } : {}),
+            save: async () => resource.session.getSnapshot().snapshot,
+          },
+        }),
     hasBookends,
     presentationDuration,
     indexing,
@@ -566,9 +991,20 @@ export function useReviewExport(resource: LoadedReview) {
     result,
     plan,
     sourceVideoAvailable: choices.sourceVideoAvailable,
+    ...(render
+      ? {
+          profile: {
+            ...presetControls,
+            effective: choices.renderSettings,
+            budgetTooSmall: choices.budgetTooSmall,
+          },
+        }
+      : {}),
     renderSettings,
     setRenderSettings,
     start,
+    exportMaterial,
+    materialSummary,
     retryAssetAvailability: () => {
       if (!active.current) setBlocked(clearMissingAssetBlocker);
     },
@@ -576,56 +1012,23 @@ export function useReviewExport(resource: LoadedReview) {
     renderSelectionPreview,
     cancel,
     ...connected?.view,
+    ...(connectedFailureDetail ? { failureDetail: connectedFailureDetail } : {}),
     download: async () => {
       if (active.current) return;
-      feedback.beginAttempt();
+      const attempt = feedback.beginAttempt(mounted);
       if (connected) return start('download');
       await downloadReviewExport({
         resource,
-        renderSettings,
+        context: reviewExportContext(resource, renderSettings, render),
         plan: plan(),
         setBlocked,
         render: () => start('download'),
-        onCopy: () => feedback.showCompletion({ destination: 'download', mediaId: null }),
-        onFailure: () => {
-          if (mounted.current) feedback.setFailed(true);
-        },
+        downloadBlob: attempt.downloadBlob,
+        onCopy: () => attempt.showCompletion({ destination: 'download', mediaId: null }),
+        onFailure: attempt.onDownloadFailure,
       });
     },
   };
-}
-
-type ExportIndex = ReviewMediaIndex & {
-  physical?: ReviewMediaIndex;
-  originalId?: string | undefined;
-};
-type ExportDocument = ReturnType<LoadedReview['session']['getSnapshot']>['document'];
-type ExportUi = ReturnType<
-  LoadedReview['session']['getSnapshot']
->['snapshot']['workspace']['advanced']['ui'];
-
-/** Advisory choices use explicit immutable inputs; export actions read the session again. */
-function useReviewExportChoices(
-  resource: LoadedReview,
-  index: ReviewMediaIndex | null,
-  settings: ReviewRenderSettings
-) {
-  const { document, snapshot } = resource.session.getSnapshot();
-  const ui = snapshot.workspace.advanced.ui;
-  const telemetry = resource.telemetry;
-  const duration = resource.source.duration;
-  return useMemo(() => {
-    const current = reviewExportInputPlan(document, ui, telemetry, duration, index, settings);
-    const { quality: _quality, ...sourceSettings } = settings;
-    const source =
-      settings.quality === undefined
-        ? current
-        : reviewExportInputPlan(document, ui, telemetry, duration, index, sourceSettings);
-    return {
-      sourceVideoAvailable: source.kind === 'ready' && source.video === 'copy',
-      rendering: current.kind === 'ready' && current.video === 'render',
-    };
-  }, [document, ui, telemetry, duration, index, settings]);
 }
 
 /** Successful resource recovery clears only the corresponding export reason. */
@@ -635,95 +1038,12 @@ function clearMissingAssetBlocker(current: ReviewExportBlocker | null) {
   return reasons.length ? { ...current, reasons } : null;
 }
 
-/** One applied-state capability plan for all export entry points. */
-function reviewExportPlan(
-  resource: LoadedReview,
-  index: ReviewMediaIndex | null,
-  renderSettings: ReviewRenderSettings,
-  selection?: ReviewFragmentSelection
-): QuickEditExportPlan {
-  const state = resource.session.getSnapshot();
-  return reviewExportInputPlan(
-    state.document,
-    state.snapshot.workspace.advanced.ui,
-    resource.telemetry,
-    resource.source.duration,
-    index,
-    renderSettings,
-    selection
-  );
-}
-
-function reviewExportInputPlan(
-  document: ExportDocument,
-  ui: ExportUi,
-  telemetry: LoadedReview['telemetry'],
-  duration: number,
-  index: ExportIndex | null,
-  renderSettings: ReviewRenderSettings,
-  selection?: ReviewFragmentSelection
-): QuickEditExportPlan {
-  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
-  const sequence = document.sequence && effectiveSequence(document.sequence, ui.mode);
-  const source = sequence?.sources.find((item) => item.id === index?.originalId);
-  const fragment =
-    selection && index
-      ? createReviewFragment({
-          selection,
-          duration: index.duration,
-          boundaries: index.boundaries,
-          snapToKeyframes: ui.mode !== 'advanced' && (!sequence || sequenceOutput(sequence).native),
-          edits: effectiveEdits,
-        })
-      : null;
-  const advanced = { ui: ui, ...document.advancedContent };
-  const fullMap = buildReviewTimeMap(duration, effectiveEdits);
-  const actionPlan = buildReviewActionAudioPlan({
-    markers: projectReviewTelemetry(
-      telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
-      duration,
-      false,
-      advanced.interactionTimeline,
-      reviewEffectiveActionVisibility(advanced)
-    ).markers,
-    settings: advanced.actionAudio ?? [],
-    segments: fullMap,
-    applied: resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied,
-  });
-  const actionAudioPresent =
-    !!(
-      telemetry?.recordingEvents?.totalBlocks &&
-      resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied &&
-      advanced.actionAudio?.some(
-        (setting) => setting.enabled && setting.presetId !== null && setting.volume > 0
-      )
-    ) ||
-    hasQuickEditActionAudio(
-      { plan: actionPlan, offset: 0, busGain: 1 },
-      fragment?.result ?? { start: 0, end: actionPlan.duration }
-    );
-  return configuredReviewExportPlan({
-    includeBookends: !selection,
-    recordedCursorAvailable: hasUsableRecordedCursorTrack(telemetry),
-    index,
-    renderSettings,
-    document: { ...document, edits: [...(fragment ? fragment.edits : effectiveEdits)] },
-    advanced,
-    actionAudioPresent,
-    sequenceCanvasChanged:
-      !!sequence &&
-      ((!selection &&
-        ui.mode === 'advanced' &&
-        !!sequence.structure?.scenes.some((s) => s.excluded)) ||
-        !source ||
-        source.width !== index?.width ||
-        source.height !== index.height),
-    ...(index ? { videoCopyBoundaries: index.physical?.boundaries ?? index.boundaries } : {}),
-  });
-}
-
 /** Bind failures to the actual committed input after the export entry point has flushed edits. */
-function reviewExportContext(resource: LoadedReview, settings: ReviewRenderSettings): string {
+function reviewExportContext(
+  resource: LoadedReview,
+  settings: ReviewRenderSettings,
+  render?: RenderIntent
+): string {
   const { workspace } = resource.session.getSnapshot().snapshot;
   return JSON.stringify([
     workspace.aggregateId,
@@ -731,25 +1051,27 @@ function reviewExportContext(resource: LoadedReview, settings: ReviewRenderSetti
     workspace.revision,
     workspace.advanced.ui.mode,
     settings,
+    render,
   ]);
 }
 
 /** Download keeps copy-through admission separate from rendered export execution. */
 async function downloadReviewExport(args: {
   resource: LoadedReview;
-  renderSettings: ReviewRenderSettings;
+  context: string;
   plan: QuickEditExportPlan;
   setBlocked(value: ReviewExportBlocker): void;
   render(): Promise<void>;
+  downloadBlob(file: Blob, filename: string): void;
   onCopy(): void;
   onFailure(): void;
 }) {
   const diagnostics = createReviewExportDiagnostics({ destination: 'download', route: 'copy' });
   try {
-    const { resource, renderSettings, plan } = args;
+    const { resource, context, plan } = args;
     if (plan.kind === 'unavailable') {
       args.setBlocked({
-        context: reviewExportContext(resource, renderSettings),
+        context,
         reasons: plan.reasons,
       });
       return;
@@ -777,7 +1099,7 @@ async function downloadReviewExport(args: {
         link.href = resource.url;
         link.download = resource.filename;
         link.click();
-      } else downloadGalleryBlob(resource.file, resource.filename);
+      } else args.downloadBlob(resource.file, resource.filename);
       args.onCopy();
     } else await args.render();
   } catch (error) {

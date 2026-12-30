@@ -1,3 +1,8 @@
+import {
+  FolderCardLocation,
+  GalleryFolderContext,
+  shouldShowFolderPath,
+} from '../folders/navigation';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { formatBytes, formatCompactBytes } from '../../../platform/i18n/format-bytes';
 import { isGalleryMediaItem, type GalleryItem } from '../items';
@@ -5,7 +10,7 @@ import { galleryFilenameParts, formatDate, getRecordingGroupRoleLabel } from '..
 import { translate } from '../../../platform/i18n';
 import { GalleryProjectOpenAction, getGalleryProjectSummary } from '../ui/project-presentation';
 import { GalleryGridCardDate } from './grid-card-date';
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 
 interface GalleryCardDetailsProps {
   leading?: ReactNode;
@@ -94,7 +99,7 @@ function GalleryFilenameLabel({ filename }: { filename: string }) {
 }
 
 function GalleryRecordingGroupLabel({ item }: Pick<GalleryCardDetailsProps, 'item'>) {
-  if (!isGalleryMediaItem(item) || !item.recordingGroupView) return null;
+  if (!item.recordingGroupView) return null;
   const role = getRecordingGroupRoleLabel(item.recordingGroupView.role);
   const group = `${translate('gallery.preview.recordingGroup')} ${item.recordingGroupView.memberCount}`;
   return (
@@ -142,11 +147,13 @@ export function getGallerySourcePresentation(item: GalleryItem) {
 
 export function GalleryListDetails(
   props: GalleryCardDetailsProps & {
+    editorActions?: ReactNode;
     previewUnavailable?: boolean;
     onRetryPreview?: () => void;
     onProjectOpen?: (item: GalleryItem) => void;
   }
 ) {
+  const showingPath = shouldShowFolderPath(useContext(GalleryFolderContext), props.item);
   const tagsLabel = props.item.tags.join(', ');
   const source = getGallerySourcePresentation(props.item);
   const contextSummary = [source.label, source.detail, tagsLabel].filter(Boolean).join(' · ');
@@ -161,85 +168,96 @@ export function GalleryListDetails(
 
   return (
     <>
-      <div className="flex min-w-0 flex-col justify-center" role="cell">
-        <button
-          type="button"
-          onClick={() => props.onPreviewOpen(props.item)}
-          className="group/list-title block w-full min-w-0 cursor-pointer rounded-[2px] text-left
+      <div className="flex min-w-0 items-center gap-2" role="cell">
+        <div className="flex min-w-0 flex-1 flex-col justify-center">
+          <button
+            type="button"
+            onClick={() => props.onPreviewOpen(props.item)}
+            className="group/list-title block w-full min-w-0 cursor-pointer rounded-[2px] text-left
             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]"
-          title={props.item.filename}
-          aria-label={props.item.filename}
-        >
-          <div
-            className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]
-              transition-colors group-hover/list-title:text-[var(--sniptale-color-accent)]"
+            title={props.item.filename}
+            aria-label={props.item.filename}
           >
-            <GalleryFilenameLabel filename={props.item.filename} />
-          </div>
-          <GalleryRecordingGroupLabel item={props.item} />
-          {!listProjectStatus && contextSummary ? (
-            <span
-              className="gallery-list-context mt-0.5 truncate
-              text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+            <div
+              className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]
+              transition-colors group-hover/list-title:text-[var(--sniptale-color-accent)]"
             >
-              {contextSummary}
-            </span>
-          ) : null}
-        </button>
-        {listProjectStatus ? (
-          <div className="mt-0.5 flex min-w-0 items-center text-xs leading-4">
-            <span
-              className="min-w-0 shrink truncate text-[var(--sniptale-color-text-muted)]"
-              title={listProjectStatus}
-            >
-              {listProjectStatus}
-            </span>
-            {contextSummary ? (
+              <GalleryFilenameLabel filename={props.item.filename} />
+            </div>
+            <GalleryRecordingGroupLabel item={props.item} />
+            {!listProjectStatus && !showingPath && contextSummary ? (
               <span
-                className="gallery-list-context ml-1 min-w-0 shrink
-                  truncate text-[var(--sniptale-color-text-secondary)]"
-                title={contextSummary}
+                className="gallery-list-context mt-0.5 truncate
+              text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
               >
-                {`· ${contextSummary}`}
+                {contextSummary}
               </span>
             ) : null}
-          </div>
-        ) : null}
-        {props.onProjectOpen && projectSummary ? (
-          <div
-            className="mt-0.5 -ml-2 min-w-0 [&_button]:!w-fit
-            [&_button]:!max-w-full [&_button]:!px-2 [&_button]:!whitespace-nowrap [&_button]:truncate"
-          >
-            <GalleryProjectOpenAction
-              item={props.item}
-              layout="list"
-              onOpen={props.onProjectOpen}
-            />
-          </div>
-        ) : null}
-        {props.previewUnavailable ? (
-          <div
-            className="mt-0.5 flex min-w-0 flex-nowrap items-center
-            gap-1.5 text-xs leading-4 text-[var(--sniptale-color-warning)]"
-          >
-            <span
-              role="status"
-              className="min-w-0 truncate"
-              title={translate('gallery.app.previewUnavailable')}
-            >
-              {translate('gallery.app.previewUnavailable')}
-            </span>
-            {props.onRetryPreview ? (
-              <ProductActionButton
-                tone="secondary"
-                compact
-                type="button"
-                className="shrink-0 !whitespace-nowrap"
-                onClick={props.onRetryPreview}
+          </button>
+          <FolderCardLocation item={props.item} list />
+          {listProjectStatus ? (
+            <div className="mt-0.5 flex min-w-0 items-center text-xs leading-4">
+              <span
+                className="min-w-0 shrink truncate text-[var(--sniptale-color-text-muted)]"
+                title={listProjectStatus}
               >
-                {translate('gallery.app.openEditorToRetryPreview')}
-              </ProductActionButton>
-            ) : null}
+                {listProjectStatus}
+              </span>
+              {!showingPath && contextSummary ? (
+                <span
+                  className="gallery-list-context ml-1 min-w-0 shrink
+                  truncate text-[var(--sniptale-color-text-secondary)]"
+                  title={contextSummary}
+                >
+                  {`· ${contextSummary}`}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {props.onProjectOpen && projectSummary ? (
+            <div
+              className="mt-0.5 -ml-2 flex min-w-0 items-center [&_button]:!w-fit
+            [&_button]:!max-w-full [&_button]:!px-2 [&_button]:!whitespace-nowrap [&_button]:truncate"
+            >
+              <GalleryProjectOpenAction
+                item={props.item}
+                layout="list"
+                onOpen={props.onProjectOpen}
+              />
+            </div>
+          ) : null}
+          {props.previewUnavailable ? (
+            <div
+              className="mt-0.5 flex min-w-0 flex-nowrap items-center
+            gap-1.5 text-xs leading-4 text-[var(--sniptale-color-warning)]"
+            >
+              <span
+                role="status"
+                className="min-w-0 truncate"
+                title={translate('gallery.app.previewUnavailable')}
+              >
+                {translate('gallery.app.previewUnavailable')}
+              </span>
+              {props.onRetryPreview ? (
+                <ProductActionButton
+                  tone="secondary"
+                  compact
+                  type="button"
+                  className="shrink-0 !whitespace-nowrap"
+                  onClick={props.onRetryPreview}
+                >
+                  {translate('gallery.app.openEditorToRetryPreview')}
+                </ProductActionButton>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        {props.editorActions ? (
+          <div
+            className="shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100
+              group-focus-within:opacity-100"
+          >
+            {props.editorActions}
           </div>
         ) : null}
       </div>

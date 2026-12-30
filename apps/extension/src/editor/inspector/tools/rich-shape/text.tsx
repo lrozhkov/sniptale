@@ -8,11 +8,16 @@ import {
   Underline,
 } from 'lucide-react';
 import { translate } from '../../../../platform/i18n';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import { FontField } from '../../../../ui/font-field';
+import { selectedFontEmphasis } from '../../../../ui/font-field/emphasis';
+import { CompactSelect } from '../../../../ui/compact-inspector-controls/select';
+import { InspectorParameterRow } from '../../../../ui/compact-inspector-controls/layout';
 import { NumericValueField } from '../../../../ui/compact-inspector-controls/numeric';
 import { ColorField, ToggleGrid } from '../../../chrome/ui';
 import { buildShapeColorControlProps } from '../shape-color-control';
 import { TextIconOptionButtons } from '../text-option-buttons';
-import { CollapsibleSection, RangeField, SelectField } from './fields';
+import { CollapsibleSection, RangeField } from './fields';
 import { VerticalTextAlignIcon } from './text-icons';
 import type { RichShapeControlsProps } from './types';
 
@@ -38,19 +43,39 @@ function RichShapeTextBody(props: RichShapeControlsProps) {
   const text = props.shape.text;
   const patchText = (patch: RichShapeTextPatch) => props.applyRichShapePatch({ text: patch });
   const colorLabel = translate('editor.compact.textColor');
+  const family = isLibraryFont(text.fontFamily) ? text.fontFamily : fontToOption(text.fontFamily);
 
   return (
     <div className="space-y-1">
-      <SelectField
-        label={translate('editor.compact.font')}
-        value={fontToOption(text.fontFamily)}
-        options={[
-          { value: 'sans', label: translate('editor.compact.fontSans') },
-          { value: 'serif', label: translate('editor.compact.fontSerif') },
-          { value: 'mono', label: translate('editor.compact.fontMono') },
-        ]}
-        onChange={(fontFamily) => patchText({ fontFamily })}
-      />
+      <InspectorParameterRow label={translate('editor.compact.font')}>
+        <FontField
+          key={props.shape.id}
+          editor="image"
+          label={translate('editor.compact.font')}
+          value={family}
+          text={text.content}
+          weight={text.fontWeight}
+          italic={text.fontStyle === 'italic'}
+          onChange={(fontFamily, info) =>
+            patchText({ fontFamily, ...selectedFontEmphasis(text, info) })
+          }
+        >
+          {(name) => (
+            <CompactSelect
+              appearance="plain"
+              aria-label={translate('editor.compact.font')}
+              value={isLibraryFont(family) ? '' : family}
+              placeholder={name}
+              options={[
+                { value: 'sans', label: translate('editor.compact.fontSans') },
+                { value: 'serif', label: translate('editor.compact.fontSerif') },
+                { value: 'mono', label: translate('editor.compact.fontMono') },
+              ]}
+              onChange={(fontFamily) => patchText({ fontFamily })}
+            />
+          )}
+        </FontField>
+      </InspectorParameterRow>
       <RangeField
         label={translate('editor.compact.fontSize')}
         value={text.fontSize}

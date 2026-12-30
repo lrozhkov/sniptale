@@ -3,13 +3,24 @@ import { createTempoProcessor } from './tempo';
 /** Materializes an explicitly retimed clip, yielding between bounded chunks for cancellation. */
 export async function renderTempoBuffer(
   source: AudioBuffer,
-  options: { start: number; duration: number; rate: number },
+  options: {
+    start: number;
+    duration: number;
+    rate: number;
+    motion?: { duration: number; sourceSeconds: (outputSeconds: number) => number };
+  },
   signal?: AbortSignal
 ): Promise<AudioBuffer> {
   signal?.throwIfAborted();
   const { sampleRate, numberOfChannels } = source;
-  const processor = createTempoProcessor(sampleRate, numberOfChannels, options.rate);
-  const length = Math.max(1, Math.round((options.duration / options.rate) * sampleRate));
+  const processor = createTempoProcessor(
+    sampleRate,
+    numberOfChannels,
+    options.rate,
+    options.motion?.sourceSeconds
+  );
+  const duration = options.motion?.duration ?? options.duration / options.rate;
+  const length = Math.max(1, Math.round(duration * sampleRate));
   const result = new AudioBuffer({ length, sampleRate, numberOfChannels });
   const planes = Array.from({ length: numberOfChannels }, (_, c) => source.getChannelData(c));
   const offset = Math.round(options.start * sampleRate);

@@ -1,3 +1,7 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { motionRateAt } from '../../features/video/review/speed-ramp';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import { windowGeometry } from '../../composition/video-review/sequence-framing-geometry';
 import {
   invertQuickEditProjection,
   projectQuickEditPoint,
@@ -9,8 +13,27 @@ import { liveSourceRect } from '../../features/video/project/motion/live-region'
 import { reviewGraphicsAt } from '../../features/video/composition/draw/annotation-graphics';
 import { sampleQuickEditWindow } from '../../features/video/review/advanced/scene';
 import { backgroundValues } from '../../features/video/project/scene/background-keys';
+import {
+  graphicAttachment,
+  type ReviewShapeClip,
+} from '../../features/video/review/annotation-effects/types';
 import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
+import { parseReviewAnnotationEffects } from '../../features/video/review/annotation-effects/validation';
+import { lockedReviewChange } from '../../features/video/review/advanced/track-controls';
+import { createReviewAdvancedContentOperation } from '../../features/video/review/document';
+import type { ReviewOperation } from '../../features/video/review/types';
+import { videoItemOwner } from '../../features/video/review/montage/links';
+import { layerContent } from '../../features/video/review/montage/layer-content';
+import { editSequenceVisuals } from '../../features/video/review/montage/materials';
 import { reviewExportTimeline } from '../../workflows/video-review/export-lifecycle';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import {
+  editGraphicFrame,
+  graphicFrame,
+  moveGraphicFrame,
+} from '../../composition/video-review/graphic-frame';
+import { applyGraphicPoses, frameTransform } from '../../composition/video-review/graphic-pose';
+import { graphicPlane } from '../../composition/video-review/sequence-overlay';
 import { addressableTrack } from './agent-sequence-edit';
 import { effectiveSequence } from '../../features/video/review/montage/output';
 import { spanSegments } from '../../features/video/review/montage/clock';
@@ -67,7 +90,7 @@ function projectedBox(
   geometry: ReviewAnnotationGeometry | null
 ) {
   if (!geometry) return null;
-  if (space === 'viewport' && !box.rotation)
+  if (space === 'viewport' && !box.rotation && !geometry.layer)
     return { x: box.x, y: box.y, width: box.width, height: box.height };
   const width = box.width * geometry[space].width;
   const height = box.height * geometry[space].height;
@@ -78,8 +101,17 @@ function projectedBox(
     geometry
   );
   if (!points) return null;
-  const xs = points.map((point) => point.x / geometry.viewport.width);
-  const ys = points.map((point) => point.y / geometry.viewport.height);
+  const { layer } = geometry;
+  if (layer) {
+    for (const [index, corner] of points.entries()) {
+      const projected = projectQuickEditPoint(layer.matrix, corner);
+      if (!projected) return null;
+      points[index] = projected;
+    }
+  }
+  const viewport = layer?.stage ?? geometry.viewport;
+  const xs = points.map((point) => point.x / viewport.width);
+  const ys = points.map((point) => point.y / viewport.height);
   const x = Math.min(...xs),
     y = Math.min(...ys);
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
@@ -90,7 +122,8 @@ function overlays(
   { fullMap }: Timeline,
   at: number,
   geometry: ReviewAnnotationGeometry | null,
-  layout: ReturnType<typeof computeQuickEditSceneLayout>
+  layout: ReturnType<typeof computeQuickEditSceneLayout>,
+  execution?: ReturnType<typeof inspectionExecution>
 ) {
   const annotations = effective.annotationEffects;
   const graphics = annotations
@@ -135,9 +168,19 @@ function overlays(
       ? [{ id: clip.id, text: clip.text }]
       : []
   );
+  const planes = new Map<string, ReviewAnnotationGeometry | undefined>();
   const shapes = (annotations?.shapeClips ?? []).flatMap((clip) => {
     const frame = reviewShapeAt(clip, at, fullMap);
     if (!frame) return [];
+    const graphicTrack =
+      clip.privacy && execution
+        ? (clip.graphicTrack ?? videoItemOwner(execution.sequence, 'shape', clip.id))
+        : undefined;
+    if (graphicTrack && execution && geometry) {
+      if (!planes.has(graphicTrack))
+        planes.set(graphicTrack, graphicPlane(execution, at, geometry, graphicTrack));
+      if (!planes.get(graphicTrack)) return [];
+    }
     const { x, y, width, height, rotation, opacity, fill, radius } = frame;
     return [
       {
@@ -145,7 +188,9 @@ function overlays(
         kind: clip.kind,
         ...(clip.strokeWidth === undefined ? {} : { strokeWidth: clip.strokeWidth }),
         order: clip.order,
-        space: 'viewport' as const,
+        space: graphicAttachment(clip),
+        ...(clip.privacy ? { privacy: { ...clip.privacy } } : {}),
+        ...(graphicTrack ? { graphicTrack } : {}),
         box: { x, y, width, height, rotation: (rotation * Math.PI) / 180 },
         opacity,
         ...(frame.sourceX === undefined
@@ -166,13 +211,21 @@ function overlays(
       },
     ];
   });
-  const layers = [...effects, ...titles, ...shapes]
-    .sort((a, b) => a.order - b.order)
+  type Layer = ((typeof effects)[number] | (typeof titles)[number] | (typeof shapes)[number]) &
+    Pick<ReviewShapeClip, 'privacy' | 'graphicTrack'>;
+  const layers: Layer[] = [...effects, ...titles, ...shapes];
+  const phase = (layer: Layer) => (layer.privacy ? (layer.privacy.mode === 'blur' ? 0 : 1) : 2);
+  const ordered = layers
+    .sort((a, b) => phase(a) - phase(b) || a.order - b.order)
     .map((layer) => ({
       ...layer,
-      viewportBox: projectedBox(layer.box, layer.space, geometry),
+      viewportBox: projectedBox(
+        layer.box,
+        layer.space,
+        layer.graphicTrack ? (planes.get(layer.graphicTrack) ?? null) : geometry
+      ),
     }));
-  return { layers, captions };
+  return { layers: ordered, captions };
 }
 
 function mix(effective: Effective, { audioMap, fullMap, effectiveEdits }: Timeline, at: number) {
@@ -226,8 +279,70 @@ function exposesEdge({ clip, viewport }: ReviewAnnotationGeometry) {
   return false;
 }
 
+function inspectionExecution(state: State, sequence: NonNullable<State['document']['sequence']>) {
+  const { advancedContent } = state.document;
+  const { workspace } = state.snapshot;
+  const { ui } = workspace.advanced;
+  return prepareSequenceExecution(
+    sequence,
+    workspace.source,
+    {
+      // The inspector resolves the projection from authored data without opening media.
+      read(): never {
+        throw new Error('source-unavailable');
+      },
+    },
+    layerContent(advancedContent, ui),
+    workspace.effectSnapshots,
+    ui
+  );
+}
+
+function instantaneousRate(segment: ReviewTimeSegment, time: number) {
+  const { ramp } = segment;
+  if (!ramp) return segment.rate;
+  const elapsed = Math.max(0, Math.min(time - segment.resultStart, ramp.duration));
+  return motionRateAt(ramp.profile, Math.min(ramp.profile.seconds, ramp.offset + elapsed));
+}
+
+function videoWindows(execution: ReturnType<typeof inspectionExecution>, at: number) {
+  const { canvas, projection } = execution;
+  return projection.frameAt(at).layers.flatMap((layer) => {
+    const sides = layer.join
+      ? [
+          { sample: layer.join.left, side: 'left' as const },
+          { sample: layer.join.right, side: 'right' as const },
+        ]
+      : [{ sample: layer, side: undefined }];
+    return sides.map(({ sample, side }) => {
+      const { panel, layout, rect } = windowGeometry(canvas, { ...layer, ...sample });
+      const cell = {
+        x: panel.x / canvas.width,
+        y: panel.y / canvas.height,
+        width: panel.width / canvas.width,
+        height: panel.height / canvas.height,
+      };
+      return {
+        trackId: layer.trackId,
+        clipId: sample.clip.id,
+        sourceId: sample.source.id,
+        sourceTime: sample.address.sourceTime,
+        rate: instantaneousRate(sample.segment, sample.time),
+        ...(side && { side }),
+        fit:
+          sample.clip.framing?.fit ??
+          layer.element?.fit ??
+          (layer.decoration ? ('cover' as const) : ('contain' as const)),
+        cell,
+        window: rect,
+        visibleSource: layout.sourceCrop ?? { x: 0, y: 0, width: 1, height: 1 },
+      };
+    });
+  });
+}
+
 /** Build clocks and the effective scene once per request. Never subscribe to playback. */
-function sceneReader(state: State, version: string, context?: OutputContext) {
+function sceneProjection(state: State, context?: OutputContext) {
   const { workspace } = state.snapshot;
   const { source } = workspace;
   const timeline = reviewExportTimeline(state.document, workspace.advanced.ui, source.duration);
@@ -235,6 +350,7 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
   const sequence =
     state.document.sequence &&
     effectiveSequence(state.document.sequence, workspace.advanced.ui.mode);
+  const execution = sequence && inspectionExecution(state, sequence);
   const physical =
     sequence &&
     addressableTrack(sequence)?.clips.flatMap((clip) => (clip.cut ? [] : spanSegments(clip)));
@@ -248,19 +364,36 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
     state.document.sequence
   );
   const styles = projectQuickEditSourceStyles(effective.sourceStyles, fullMap, effective);
-  const read = (at: number, warnings?: SceneWarning[]) => {
+  const frameAt = (at: number) => {
     const segment = reviewSegmentAtResult(fullMap, at);
     if (!segment) throw new Error('invalid-time');
     const sample = (physical && reviewSegmentAtResult(physical, at)) || segment;
     const style = resolveQuickEditSourceStyleSliceAtTime(styles, at);
     const { background: authored, windowHeader } = style?.appearance ?? effective;
     const background = sampleQuickEditWindow(authored, at);
-    const sampled =
-      background.enabled && background.motion?.keys ? backgroundValues(background, at) : undefined;
-    const base = { source, canvas: effective.canvas, background, windowHeader };
+    const base = {
+      source: execution?.canvas ?? source,
+      canvas: effective.canvas,
+      background,
+      windowHeader,
+    };
     const output = computeQuickEditSceneSize(base);
     const camera = evaluateQuickEditCameraAtTime(effective.zoomRegions, at, { ...base, output });
     const layout = computeQuickEditSceneLayout({ ...base, output, camera });
+    return { sample, style, base, output, camera, layout };
+  };
+  return { timeline, effective, frameAt, execution };
+}
+
+function sceneReader(state: State, version: string, context?: OutputContext) {
+  const { workspace } = state.snapshot;
+  const { timeline, effective, frameAt, execution } = sceneProjection(state, context);
+  const { fullMap } = timeline;
+  const read = (at: number, warnings?: SceneWarning[]) => {
+    const { sample, style, base, output, camera, layout } = frameAt(at);
+    const { background } = base;
+    const sampled =
+      background.enabled && background.motion?.keys ? backgroundValues(background, at) : undefined;
     const { x, y, width, height } = computeQuickEditSceneCamera(layout, background).windowClip;
     const focus = resolveQuickEditActiveFocusRegions(effective.zoomRegions)
       .filter((region) => region.start <= at && at < region.end)
@@ -285,6 +418,7 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
         at,
         sourceTime: reviewSegmentSourceTime(sample, at),
         segment: sample.kind,
+        rate: instantaneousRate(sample, at),
         ...(sampled ? { background: sampled } : {}),
         width: output.width,
         height: output.height,
@@ -297,8 +431,9 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
           height: height / output.height,
         },
         visibleSource: computeQuickEditVisibleSourceRect(layout, background, output),
+        ...(execution && { videos: videoWindows(execution, at) }),
         focus,
-        ...overlays(effective, timeline, at, geometry, layout),
+        ...overlays(effective, timeline, at, geometry, layout, execution),
         ...mix(effective, timeline, at),
       },
     };
@@ -308,6 +443,124 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
 
 export function inspectScene(state: State, version: string, at: number, context?: OutputContext) {
   return sceneReader(state, version, context).read(at);
+}
+
+/** A legacy graphic can omit graphicTrack. Its saved position binding owns the plane. */
+function groupGeometry(
+  state: State,
+  members: ReadonlySet<string>,
+  at: number,
+  outer: ReviewAnnotationGeometry
+) {
+  const { sequence, advancedContent } = state.document;
+  const lane = advancedContent.annotationEffects!;
+  const canvas = [...lane.instances, ...(lane.shapeClips ?? []), ...(lane.textClips ?? [])].some(
+    (item) => members.has(item.id) && item.graphicTrack === null
+  );
+  if (canvas && lane.canvasGraphics?.locked) throw new Error('track-locked');
+  if (!sequence) return outer;
+  const owners = new Set<string | null>();
+  const placed = new Set<string>();
+  for (const track of sequence.tracks) {
+    for (const parent of [track, ...track.clips]) {
+      for (const link of parent.bindings ?? []) {
+        if (
+          !members.has(link.itemId) ||
+          (link.kind !== 'shape' && link.kind !== 'label' && link.kind !== 'effect')
+        )
+          continue;
+        placed.add(link.itemId);
+        owners.add(link.position === 'layer' ? (link.positionTrackId ?? track.id) : null);
+      }
+    }
+  }
+  if (canvas || placed.size < members.size) owners.add(null);
+  if (owners.size !== 1) throw new Error('ambiguous-object');
+  const [owner] = owners;
+  if (owner === null) return outer;
+  const track = sequence.tracks.find((entry) => entry.id === owner);
+  if (track?.locked) throw new Error('track-locked');
+  if (!track?.visible) throw new Error('inactive-group');
+  const execution = inspectionExecution(state, sequence);
+  const layers = execution.projection
+    .frameAt(at)
+    .layers.filter((item) => item.trackId === track.id);
+  if (layers.length > 1) throw new Error('ambiguous-object');
+  const geometry = graphicPlane(execution, at, outer, track.id);
+  if (!geometry) throw new Error('inactive-group');
+  return geometry;
+}
+
+export function planGraphicTransform(
+  state: State,
+  edit: {
+    groupId: string;
+    at: number;
+    x?: number | undefined;
+    y?: number | undefined;
+    scale?: number | undefined;
+    rotation?: number | undefined;
+  },
+  context?: OutputContext
+): ReviewOperation {
+  const { advancedContent: before, sequence } = state.document;
+  const groups = (before.annotationEffects?.graphicGroups ?? []).filter(
+    ({ id }) =>
+      edit.groupId === id ||
+      edit.groupId === address(['annotationEffects', 'graphicGroups', '@' + id])
+  );
+  const [group] = groups;
+  if (!group) throw new Error('missing-item');
+  if (groups.length !== 1) throw new Error('ambiguous-object');
+  const { timeline, effective, frameAt } = sceneProjection(state, context);
+  const { base, output, camera, layout } = frameAt(edit.at);
+  const outer = createReviewAnnotationGeometry({ ...base, output, camera });
+  if (!outer) throw new Error('inactive-group');
+  const members = new Set(group.members);
+  const geometry = groupGeometry(state, members, edit.at, outer);
+  const active = overlays(effective, timeline, edit.at, geometry, layout).layers.find((item) =>
+    members.has(item.id)
+  );
+  if (!active) throw new Error('inactive-group');
+  const plane = geometry[active.space];
+  const after = editSequenceVisuals(sequence, before, (projected) => {
+    const lane = projected.annotationEffects!;
+    const frame = graphicFrame(lane, [
+      { id: group.members[0]!, members: group.members, plane, box: group },
+    ]);
+    if (!frame) throw new Error('invalid-transform');
+    const oriented = editGraphicFrame(frame, {
+      scale: edit.scale ?? group.scale,
+      rotation: edit.rotation ?? group.rotation,
+    });
+    const x = (edit.x ?? group.x) - group.x;
+    const y = (edit.y ?? group.y) - group.y;
+    const next =
+      oriented && (x !== 0 || y !== 0)
+        ? moveGraphicFrame(oriented, { x: x * plane.width, y: y * plane.height })
+        : oriented;
+    if (!next) throw new Error('invalid-transform');
+    const change = { plane, outer: frameTransform(frame, next), persistent: true };
+    const annotationEffects = applyGraphicPoses(
+      lane,
+      new Map(group.members.map((id) => [id, change])),
+      { time: edit.at, segments: timeline.fullMap }
+    );
+    if (!annotationEffects) throw new Error('invalid-transform');
+    return { ...projected, annotationEffects };
+  });
+  if (!parseReviewAnnotationEffects(after.annotationEffects, undefined, readSpeedRamps))
+    throw new Error('invalid-transform');
+  if (lockedReviewChange(state.snapshot.workspace.advanced.ui, before, after))
+    throw new Error('track-locked');
+  const operation = createReviewAdvancedContentOperation({
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    before,
+    after,
+  });
+  if (!operation) throw new Error('no-change');
+  return operation;
 }
 
 type Scene = ReturnType<typeof inspectScene>['scene'];
@@ -334,11 +587,17 @@ function risks(scene: Scene, previous: Scene | undefined, sourceAudio: boolean) 
       continue;
     }
     if (!box) continue;
+    const windows =
+      'graphicTrack' in layer && layer.graphicTrack
+        ? scene.videos?.filter((video) => video.trackId === layer.graphicTrack)
+        : undefined;
     if (
       space === 'content' &&
       !scene.camera.spatial &&
       !layer.box.rotation &&
-      !overlap(layer.box, scene.visibleSource)
+      !(windows?.length
+        ? windows.some((video) => overlap(layer.box, video.visibleSource))
+        : overlap(layer.box, scene.visibleSource))
     ) {
       warnings.push({ code: 'outside', ids: [id] });
       continue;

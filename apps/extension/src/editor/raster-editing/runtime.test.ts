@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { Canvas } from 'fabric';
+import { createLayerMaskFixture } from '../../composition/persistence/document-assets/test-support';
+import { restoreImagePresentation } from '../objects/image-style';
+import { layerMaskPreviews } from '../objects/layer-mask';
 import { expect, it, vi } from 'vitest';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import type { BackgroundRasterCandidate } from '../controller/background/sync';
@@ -250,6 +253,34 @@ async function backgroundRuntimeFixture(onActivityChange = vi.fn()) {
     },
   };
 }
+
+it('releases the plane and thumbnails of a nested image on canvas clear and runtime disposal', async () => {
+  const { FabricImage, Group } = await import('fabric');
+  const fixture = await backgroundRuntimeFixture();
+  const { canvas, runtime } = fixture;
+  const bitmap = document.createElement('canvas');
+  bitmap.width = bitmap.height = 20;
+  const image = new FabricImage(bitmap, { objectCaching: false });
+  image.sniptaleType = 'image';
+  const mask = createLayerMaskFixture();
+  image.sniptaleLayerMask = mask;
+  restoreImagePresentation(image);
+  const parent = new Group([image], { left: 10, top: 10, objectCaching: false });
+  try {
+    for (const close of [() => canvas.clear(), () => runtime.dispose()]) {
+      canvas.add(parent);
+      canvas.renderAll();
+      expect(image).toHaveProperty('sniptaleJoinedPlane.canvas.width', 20);
+      const previous = layerMaskPreviews(image, mask);
+      close();
+      expect(image).not.toHaveProperty('sniptaleJoinedPlane.key');
+      expect(layerMaskPreviews(image, mask)).not.toBe(previous);
+      expect(image.sniptaleLayerMask).toBe(mask);
+    }
+  } finally {
+    await fixture.dispose();
+  }
+});
 
 it('waits for the first released stroke before preparing a direct file save', async () => {
   const fixture = await backgroundRuntimeFixture();

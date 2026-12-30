@@ -2,6 +2,7 @@
 
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
+import { runtimeInfo } from '@sniptale/platform/browser/runtime';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -24,6 +25,13 @@ import { createImageProjectItem } from '../test-support/items';
 import { createQuickEditProjectGalleryItem } from '../items/adapters';
 import { openGalleryPage } from '../../../platform/navigation/extension-pages';
 import { listVideoProjectsForEditing } from '../../../composition/persistence/review-workspaces/summaries';
+import { duplicateReviewProject } from '../../../workflows/video-review/duplicate-project';
+import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+
+vi.mock('../../../workflows/video-review/duplicate-project', async (original) => ({
+  ...(await original<typeof import('../../../workflows/video-review/duplicate-project')>()),
+  duplicateReviewProject: vi.fn(),
+}));
 
 vi.mock('../../../platform/navigation/extension-pages', async (original) => ({
   ...(await original<typeof import('../../../platform/navigation/extension-pages')>()),
@@ -762,7 +770,7 @@ it('uses the navigation icon on the separate tab controls for images and video',
     container.querySelector('[data-ui="gallery.videoReview.newTab"] .lucide-arrow-up-right')
   ).toBeTruthy();
   expect(
-    container.querySelector('[data-ui="gallery.videoReview.enter"] .lucide-clapperboard')
+    container.querySelector('[data-ui="gallery.videoReview.enter"] .lucide-iris-video-editor')
   ).toBeTruthy();
   expect(browserTabs.create).toHaveBeenCalledExactlyOnceWith({
     url: 'https://example.test/editor',
@@ -1011,4 +1019,194 @@ it('collapses the tag editor on Escape without closing preview and restores focu
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it('limits copy to active video projects and supports open and retry', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onReview = vi
+    .fn<(projectId?: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('open failed'))
+    .mockResolvedValue(undefined);
+  const selectedEvents: unknown[] = [];
+  const onSelect = (event: Event) => {
+    if (event instanceof CustomEvent) selectedEvents.push(event.detail);
+  };
+  window.addEventListener('sniptale-select-project', onSelect);
+
+  const activeProject = createQuickEditProjectGalleryItem({
+    generation: 'gen-original',
+    aggregateId: 'recording:quick-project:orig',
+    sourceMediaId: 'recording:source-1',
+    name: 'Demo',
+    createdAt: 1,
+    updatedAt: 2,
+    revision: 4,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    source: null,
+    unavailableReason: null,
+  });
+  const unavailableProject = createQuickEditProjectGalleryItem({
+    aggregateId: 'recording:quick-project:broken',
+    sourceMediaId: 'recording:source-1',
+    name: 'Broken',
+    createdAt: 1,
+    updatedAt: 2,
+    revision: 2,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    source: null,
+    unavailableReason: 'missing-source',
+  });
+
+  try {
+    // Hidden for original media, images, scenarios, and Trash.
+    for (const item of [
+      createMediaItem({ kind: 'video', mimeType: 'video/webm' }),
+      createMediaItem({ kind: 'screenshot', mimeType: 'image/png' }),
+      createScenarioItem(),
+    ]) {
+      await act(async () =>
+        root.render(<PreviewActions {...createProps()} item={item} onReview={onReview} />)
+      );
+      expect(
+        container.querySelector('[data-ui="gallery.videoReview.duplicateProject"]')
+      ).toBeNull();
+    }
+    await act(async () =>
+      root.render(
+        <PreviewActions {...createProps()} item={activeProject} trashMode onReview={onReview} />
+      )
+    );
+    expect(container.querySelector('[data-ui="gallery.videoReview.duplicateProject"]')).toBeNull();
+
+    // Unavailable project shows disabled button and explicit reason.
+    await act(async () =>
+      root.render(
+        <PreviewActions {...createProps()} item={unavailableProject} onReview={onReview} />
+      )
+    );
+    const disabledBtn = container.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.duplicateProject"]'
+    );
+    expect(disabledBtn?.disabled).toBe(true);
+    expect(
+      container.querySelector('[data-ui="gallery.videoReview.duplicateUnavailableReason"]')
+        ?.textContent
+    ).toBe('gallery.videoReview.projectDuplicateSourceUnavailable');
+
+    // Active project: failure -> Retry reuses newProjectId -> success -> direct Open + Open again on open failure.
+    vi.mocked(duplicateReviewProject)
+      .mockReset()
+      .mockRejectedValueOnce(new Error('QuotaExceededError'))
+      .mockImplementationOnce(async (req) => ({
+        snapshot: {
+          workspace: {
+            aggregateId: req.newProjectId!,
+            generation: 'gen-copy',
+            sourceMediaId: 'recording:source-1',
+            formatVersion: 4,
+            source: { duration: 10, width: 640, height: 360, mimeType: 'video/webm', size: 10 },
+            sourceAssetId: 'asset-1',
+            revision: 1,
+            history: [],
+            cursor: 0,
+            advanced: createQuickEditAdvancedState(),
+            createdAt: 2,
+            updatedAt: 2,
+            project: {
+              name: 'Demo — copy',
+              lifecycle: { storageClass: 'library', savedAt: 2, updatedAt: 2 },
+            },
+          },
+          draft: null,
+        },
+        aggregateId: req.newProjectId!,
+        name: 'Demo — copy',
+        sourceMediaId: 'recording:source-1',
+      }));
+
+    await act(async () =>
+      root.render(<PreviewActions {...createProps()} item={activeProject} onReview={onReview} />)
+    );
+    const copyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.duplicateProject"]'
+    );
+    expect(copyBtn).not.toBeNull();
+    await act(async () => copyBtn!.click());
+    expect(
+      container.querySelector('[data-ui="gallery.videoReview.duplicateError"]')
+    ).not.toBeNull();
+    const retryBtn = container.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.retryDuplicate"]'
+    );
+    expect(retryBtn).not.toBeNull();
+    expect(vi.mocked(duplicateReviewProject).mock.calls[0]![0]).toMatchObject({
+      expectedGeneration: 'gen-original',
+      expectedRevision: 4,
+    });
+    const firstId = vi.mocked(duplicateReviewProject).mock.calls[0]![0].newProjectId;
+
+    await act(async () => retryBtn!.click());
+    expect(vi.mocked(duplicateReviewProject)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(duplicateReviewProject).mock.calls[1]![0].newProjectId).toBe(firstId);
+    expect(selectedEvents).toEqual([{ id: `quick-edit-project:${firstId}`, aggregateId: firstId }]);
+
+    const openBtn = container.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.openDuplicate"]'
+    );
+    expect(openBtn?.textContent).toBe('gallery.videoReview.projectCopyOpen');
+
+    // First open fails -> switches to "Open again" with the exact created ID.
+    await act(async () => openBtn!.click());
+    expect(onReview).toHaveBeenCalledExactlyOnceWith(firstId);
+    expect(openBtn?.textContent).toBe('gallery.videoReview.projectCopyOpenAgain');
+
+    // Second open succeeds without duplicating again.
+    await act(async () => openBtn!.click());
+    expect(onReview).toHaveBeenCalledTimes(2);
+    expect(onReview).toHaveBeenLastCalledWith(firstId);
+    expect(vi.mocked(duplicateReviewProject)).toHaveBeenCalledTimes(2);
+
+    // A conflict may advance the revision, never the identity. Losing a reply must reuse the ID.
+    const duplicate = vi.mocked(duplicateReviewProject);
+    duplicate
+      .mockRejectedValueOnce({ code: 'conflict' })
+      .mockRejectedValueOnce(new Error('Lost reply'))
+      .mockRejectedValueOnce({ code: 'conflict' });
+    await act(async () => copyBtn!.click());
+    const retry = () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.retryDuplicate"]')!
+        .click();
+    await act(async () => retry());
+    await act(async () => retry());
+    const latest = duplicate.mock.calls[3]![0];
+    expect(latest.expectedGeneration).toBe('gen-original');
+    expect(latest.expectedRevision).toBeUndefined();
+    expect(latest.newProjectId).toBeTruthy();
+    expect(latest.newProjectId).not.toBe(duplicate.mock.calls[2]![0].newProjectId);
+    expect(duplicate.mock.calls[4]![0]).toEqual(latest);
+    expect(selectedEvents).toHaveLength(1);
+    expect(container.textContent).toContain('gallery.videoReview.projectDuplicateConflict');
+  } finally {
+    window.removeEventListener('sniptale-select-project', onSelect);
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it('offers download only when the export records an immutable artifact', async () => {
+  vi.spyOn(runtimeInfo, 'getURL').mockImplementation((path) => 'chrome-extension://test/' + path);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const item = createScenarioExportItem({ format: 'html' });
+  await act(async () => root.render(<PreviewActions {...createProps()} item={item} />));
+  expect(host.textContent).not.toContain('gallery.preview.download');
+  item.exportEntry.html = { assetId: 'saved', mode: 'tour' };
+  await act(async () => root.render(<PreviewActions {...createProps()} item={item} />));
+  expect(host.textContent).toContain('gallery.preview.download');
+  const link = host.querySelector<HTMLAnchorElement>('a[href*="view=export"]');
+  expect(new URL(link!.href).searchParams.get('exportId')).toBe(item.exportEntry.id);
+  act(() => root.unmount());
 });

@@ -55,7 +55,15 @@ it('inspects through the dedicated picker state and imports independently of cap
   expect(getState().storage.pendingWebSnapshotImport).toEqual({ file, inspection });
   expect(controller.refs.webSnapshotImportInputRef.current?.value).toBe('');
 
-  await createConfirmWebSnapshotImportAction(controller, withBusy)();
+  const offerImport = vi.fn();
+  await createConfirmWebSnapshotImportAction(
+    {
+      ...controller,
+      state: { ...controller.state, folders: { offerImport } },
+    },
+    withBusy
+  )();
+  expect(offerImport).toHaveBeenCalledExactlyOnceWith(['imported-id']);
   expect(mocks.importPackage).toHaveBeenCalledWith(file);
   expect(controller.actions.storage.refresh).toHaveBeenCalledOnce();
   expect(mocks.openViewer).toHaveBeenCalledWith('imported-id');
@@ -165,4 +173,17 @@ it('reports Viewer failure as post-import recovery instead of invalid archive', 
   expect(controller.actions.storage.refresh).toHaveBeenCalledOnce();
   expect(getState().storage.banner).toBe('gallery.importModal.webSnapshotImportedOpenFailed');
   expect(getState().storage.banner).not.toBe('gallery.importModal.webSnapshotInvalid');
+});
+
+it('opens the committed archive in Library after import without starting a second tab', async () => {
+  const { controller } = createController();
+  const file = new File(['zip'], 'snapshot.sniptale-page-package.zip');
+  mocks.inspect.mockResolvedValue(inspection);
+  mocks.importPackage.mockResolvedValue({ assetId: 'saved' });
+  const withBusy = createBusyActionRunner(controller);
+  const launch = vi.fn();
+  await createInspectWebSnapshotImportAction(controller, withBusy)(file);
+  await createConfirmWebSnapshotImportAction(controller, withBusy, launch)();
+  expect(launch).toHaveBeenCalledExactlyOnceWith({ kind: 'archive', snapshotId: 'saved' });
+  expect(mocks.openViewer).not.toHaveBeenCalled();
 });

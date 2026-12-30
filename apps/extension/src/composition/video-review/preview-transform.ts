@@ -21,7 +21,18 @@ export function rotationAt(
   if (!keys || keys.ctrlKey) return radians;
   const step = ((keys.shiftKey ? 15 : 45) * Math.PI) / 180;
   const snap = Math.round(radians / step) * step;
-  return keys.shiftKey || Math.abs(snap - radians) <= (5 * Math.PI) / 180 ? snap : radians;
+  const tolerance = (5 * Math.PI) / 180 + Number.EPSILON * 4;
+  return keys.shiftKey || Math.abs(snap - radians) <= tolerance ? snap : radians;
+}
+
+/** Project the pointer displacement on the diagonal, keeping the opposite corner fixed. */
+export function uniformScaleAt(anchor: Point, corner: Point, start: Point, point: Point) {
+  const dx = corner.x - anchor.x,
+    dy = corner.y - anchor.y;
+  const lengthSquared = dx * dx + dy * dy;
+  return lengthSquared
+    ? 1 + ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared
+    : 1;
 }
 
 export function shapePose(
@@ -82,10 +93,12 @@ export function rotateTitle(
   transform: ReviewAnnotationEffectTransform,
   plane: Size,
   corners: Point[],
-  rotation: number
+  rotation: number,
+  offset?: Point
 ) {
-  const x = (corners[0]!.x + corners[2]!.x) / 2;
-  const y = (corners[0]!.y + corners[2]!.y) / 2;
+  // Single-object rotation keeps the existing slide or loop direction.
+  const x = (corners[0]!.x + corners[2]!.x) / 2 - (offset?.x ?? 0);
+  const y = (corners[0]!.y + corners[2]!.y) / 2 - (offset?.y ?? 0);
   const dx = (transform.x + transform.width / 2) * plane.width - x;
   const dy = (transform.y + transform.height / 2) * plane.height - y;
   const cos = Math.cos(rotation - transform.rotation),
@@ -106,7 +119,8 @@ export function textPose(
   grip: BoxGrip,
   start: Point,
   point: Point,
-  keys?: Modifiers
+  keys?: Modifiers,
+  offset?: Point
 ) {
   if (grip === 'rotate') {
     const center = {
@@ -118,15 +132,13 @@ export function textPose(
         transform,
         plane,
         corners,
-        rotationAt(transform.rotation, center, start, point, keys)
+        rotationAt(transform.rotation, center, start, point, keys),
+        offset
       ),
     };
   }
   const anchor = corners[(grip + 2) % 4]!;
-  const dx = corners[grip]!.x - anchor.x,
-    dy = corners[grip]!.y - anchor.y;
-  const ratio =
-    1 + ((point.x - start.x) * dx + (point.y - start.y) * dy) / Math.max(1, dx * dx + dy * dy);
+  const ratio = uniformScaleAt(anchor, corners[grip]!, start, point);
   const scale = Math.min(
     textFontSize.max / fontSize,
     16 / transform.width,

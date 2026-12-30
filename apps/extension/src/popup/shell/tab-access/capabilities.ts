@@ -2,6 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { getTabCapabilities } from '../../../features/tab-capabilities/capabilities';
+import { getPreparationTarget } from '../../../features/tab-capabilities/runtime';
+import { isGallerySenderUrl } from '../../../platform/navigation/extension-pages/sender-url';
+import { resolveLibraryToolFrame } from '../../../platform/navigation/extension-pages/library-frame';
 
 type TabCapabilities = ReturnType<typeof getTabCapabilities>;
 type CapabilityState = TabCapabilities['screenshotMode'];
@@ -53,7 +56,12 @@ export function useActiveTabCapabilities(targetTabId?: number) {
           targetTabId === undefined
             ? (await browserTabs.query({ active: true, currentWindow: true }))[0]
             : await browserTabs.get(targetTabId);
-        next = getTabCapabilities(tab);
+        if (tab?.id && isGallerySenderUrl(tab.url)) {
+          const viewer = await resolveLibraryToolFrame(tab.id, 'archive');
+          next = { ...getTabCapabilities(getPreparationTarget(tab, viewer)), url: tab.url ?? null };
+        } else {
+          next = getTabCapabilities(tab);
+        }
       } catch {
         next = getTabCapabilities(null);
       }

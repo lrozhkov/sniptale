@@ -47,6 +47,7 @@ type ScenarioRestoreRoot = Parameters<typeof putScenarioProjectBackupRestore>[0]
 
 export interface PreparedScenarioPublication {
   assetIds: ReadonlyMap<string, string>;
+  exportIds: ReadonlyMap<string, string>;
   metadata: PortableScenarioProjectMetadata;
   operation: ReturnType<typeof buildPhysicalDeleteOperation>;
   root: ScenarioRestoreRoot;
@@ -475,6 +476,7 @@ export async function prepareScenarioProjectPublication(args: {
     : await prepareScenarioSidecars({ ...shared, exportIds });
   return {
     assetIds,
+    exportIds,
     metadata: args.metadata,
     operation: buildPhysicalDeleteOperation([]),
     root: {

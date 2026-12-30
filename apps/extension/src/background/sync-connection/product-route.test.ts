@@ -1,14 +1,34 @@
-import { createSyncConnectionCoordinator } from './coordinator';
+import {
+  createSyncConnectionCoordinator,
+  type SyncConnectionCoordinatorDependencies,
+} from './coordinator';
+import type { SyncConnectionMetadata } from '../../composition/persistence/remote-connection/model';
+import { syncCatalogSnapshotDigest } from '../../composition/persistence/sync-catalog/catalog-cache';
+import { createVideoProjectEntry } from '../../composition/persistence/projects/index.test-support';
+import { parseRootEnvelope } from '../../workflows/media-hub-backup/v6/codec';
+import { createSyncAttempt } from '../../workflows/sync-transfer/wire-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
-import type { SyncProductCommand } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
+import type {
+  SyncProductCommand,
+  SyncExecutorSnapshot,
+} from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { parseSyncProductResponse } from '../../contracts/messaging/contracts/runtime/sync-product';
 import {
   configureSyncProductRoute,
+  authorizeSyncProductSender,
   isSyncProductSenderAllowed,
   routeSyncProductCommand,
 } from './product-route';
-const reviews = vi.hoisted(() => ({ summaries: vi.fn(), media: vi.fn(), retained: vi.fn() }));
+const reviews = vi.hoisted(() => ({
+  summaries: vi.fn(),
+  media: vi.fn(),
+  retained: vi.fn(),
+  card: vi.fn(),
+}));
+vi.mock('../../workflows/sync-transfer/catalog-view', () => ({
+  readCurrentCatalogCard: reviews.card,
+}));
 vi.mock('../../composition/persistence/review-workspaces/summaries', () => ({
   listVideoWorkspaceSummaries: reviews.summaries,
   listVideoProjectsForEditing: reviews.retained,
@@ -49,9 +69,13 @@ beforeEach(() => {
   nativeStatus.connection.mockResolvedValue(null);
   nativeStatus.workspace.mockResolvedValue(null);
 });
+const contexts = vi.hoisted(() => vi.fn());
 vi.mock('@sniptale/platform/browser/runtime', async (original) => ({
   ...(await original<typeof import('@sniptale/platform/browser/runtime')>()),
-  runtimeInfo: { getURL: (path: string) => `chrome-extension://test/${path}` },
+  runtimeInfo: {
+    getContexts: contexts,
+    getURL: (path: string) => `chrome-extension://test/${path}`,
+  },
 }));
 const settings = {
   url: 'chrome-extension://test/apps/extension/src/settings/index.html',
@@ -231,7 +255,7 @@ const routeSource = {
 };
 const routeAuthentication = { kind: 'bearer' as const, accessToken: 'private-token' };
 
-function routeCoordinator() {
+function routeCoordinator(overrides: Partial<SyncConnectionCoordinatorDependencies> = {}) {
   const unavailable = async (): Promise<never> => {
     throw new Error('Unexpected native side effect');
   };
@@ -248,6 +272,7 @@ function routeCoordinator() {
     stopExecutor: unavailable,
     startWorkspaceExecutor: unavailable,
     createChallenge: () => routeRequestId,
+    ...overrides,
   });
   return coordinator;
 }
@@ -575,6 +600,79 @@ it('restricts cache effects to their exact Settings or Gallery owner', () => {
       expect(isSyncProductSenderAllowed(command, sender)).toBe(false);
   }
 });
+it('restricts explicit repair to the active top-level Gallery and separates editor observers', async () => {
+  const coordinator = routeCoordinator();
+  const product = vi.spyOn(coordinator, 'productCommand').mockResolvedValue({
+    success: true,
+    result: { kind: 'accepted', requestId: routeRequestId },
+  });
+  const command = {
+    kind: 'native-repair' as const,
+    root: { rootKind: 'media' as const, rootId: 'native' },
+    expected: routeSource.identity,
+    operationId: 'head',
+  };
+  const editor = {
+    url: 'chrome-extension://test/apps/extension/src/editor/index.html',
+    frameId: 0,
+  };
+  for (const sender of [
+    settings,
+    editor,
+    { url: gallery.url },
+    { ...gallery, frameId: 1 },
+    { ...gallery, documentLifecycle: 'cached' as const },
+    { url: 'https://other.test/', frameId: 0 },
+  ])
+    await expect(productAnswer(coordinator, command, sender)).resolves.toEqual({
+      success: false,
+      error: 'Sync product command refused',
+    });
+  expect(product).not.toHaveBeenCalled();
+  await expect(productAnswer(coordinator, command, gallery)).resolves.toMatchObject({
+    success: true,
+  });
+  expect(product).toHaveBeenCalledExactlyOnceWith(routeRequestId, command, 'gallery');
+  for (const kind of ['inspect', 'cancel'] as const) {
+    const observation = { kind, requestId: routeRequestId };
+    await productAnswer(coordinator, observation, editor);
+    expect(product).toHaveBeenLastCalledWith(routeRequestId, observation, 'editor');
+  }
+});
+
+it('keeps repair jobs in Gallery status without exposing their request IDs to Settings', async () => {
+  const coordinator = routeCoordinator();
+  nativeStatus.connection.mockResolvedValue({
+    phase: 'active',
+    identity: routeSource.identity,
+    binding: { rootUrl: 'https://dav.test/root/', accountId: 'alice' },
+  });
+  const job = {
+    requestId: routeRequestId,
+    state: 'running' as const,
+    kind: 'native-repair' as const,
+    failureCode: null,
+  };
+  vi.spyOn(coordinator, 'inspect').mockResolvedValue({
+    offscreenStartupId: routeRequestId,
+    executorId: routeRequestId,
+    executorRevision: 1,
+    phase: 'running',
+    binding: null,
+    jobs: [],
+    workspace: null,
+    products: [job],
+  });
+  const status = { kind: 'status' as const };
+  await expect(productAnswer(coordinator, status, gallery)).resolves.toMatchObject({
+    result: { status: { products: [job] } },
+  });
+  for (const sender of [settings, { url: gallery.url }])
+    await expect(productAnswer(coordinator, status, sender)).resolves.toMatchObject({
+      result: { status: { products: [] } },
+    });
+});
+
 it('persists a pin before preparation and performs local-ready pin/unpin without starting remote work', async () => {
   const coordinator = routeCoordinator();
   const product = vi
@@ -645,6 +743,7 @@ it('admits only exact owned product pages for backup byte preparation', () => {
 it('admits local-only retirement only from the ordinary top-level Settings document', () => {
   const command: SyncProductCommand = {
     kind: 'connection-local-only',
+    snapshotDigest: 'a'.repeat(64),
     expected: { incarnation: '10000000-0000-4000-8000-000000000001', revision: 1 },
   };
   expect(isSyncProductSenderAllowed(command, settings)).toBe(true);
@@ -654,6 +753,150 @@ it('admits local-only retirement only from the ordinary top-level Settings docum
     { ...settings, documentLifecycle: 'prerender' as const },
   ])
     expect(isSyncProductSenderAllowed(command, sender)).toBe(false);
+});
+
+it('passes the reviewed catalog and connection identity through the Settings route', async () => {
+  const coordinator = routeCoordinator();
+  const retire = vi.spyOn(coordinator, 'localOnly').mockResolvedValue('delivered');
+  const expected = { incarnation: routeRequestId, revision: 1 };
+  const snapshotDigest = 'a'.repeat(64);
+  await expect(
+    productAnswer(coordinator, { kind: 'connection-local-only', expected, snapshotDigest })
+  ).resolves.toEqual({ success: true, result: { kind: 'local-only', history: 'delivered' } });
+  expect(retire).toHaveBeenCalledExactlyOnceWith(expected, snapshotDigest, routeRequestId);
+});
+
+it('requires fresh consent and a local copy for a project added before Settings disconnects', async () => {
+  const expected = { incarnation: routeRequestId, revision: 1 };
+  const scope = { spaceId: 'space', connectionGeneration: 7, profileCreatedAt: 4 };
+  const metadata: SyncConnectionMetadata = {
+    key: 'connection',
+    version: 1,
+    kind: 'sync-connection',
+    phase: 'active',
+    updateNonce: null,
+    identity: expected,
+    credentialId: routeRequestId,
+    binding: {
+      ...scope,
+      provider: 'webdav',
+      accountId: 'account',
+      rootUrl: 'https://dav.example/root/',
+    },
+  };
+  const snapshot: SyncExecutorSnapshot = {
+    offscreenStartupId: 'startup',
+    executorId: 'executor',
+    executorRevision: 4,
+    binding: { scope, authorization: expected },
+    phase: 'idle',
+    jobs: [],
+    workspace: null,
+  };
+  const initial = { ...scope, key: 'active', version: 1, manifests: [] };
+  const entry = createVideoProjectEntry({ name: 'Project B' });
+  const root = { rootKind: 'video-project', rootId: entry.id };
+  const envelope = parseRootEnvelope({
+    descriptor: { ...root, metadataPath: 'Metadata/root.json', objectCount: 0, totalBytes: 0 },
+    metadata: { entry, projectAssets: [], projectExports: [] },
+    objects: [],
+  });
+  const { recordKey, recordText } = await createSyncAttempt(
+    JSON.stringify({
+      format: 'sniptale-sync-operation',
+      version: 1,
+      spaceId: scope.spaceId,
+      operationId: 'later-project',
+      ...root,
+      kind: 'edit',
+      parents: [],
+      dependencies: [],
+      envelope,
+      objects: [],
+    }),
+    '20000000-0000-4000-8000-000000000003'
+  );
+  const published = {
+    ...initial,
+    manifests: [{ manifestKey: recordKey, size: new Blob([recordText]).size, text: recordText }],
+  };
+  const first = syncCatalogSnapshotDigest(initial, scope);
+  const later = syncCatalogSnapshotDigest(published, scope);
+  if (!first || !later || first === later) throw new Error('Missing fixture digest');
+  let cached = first;
+  let local = false;
+  let temporaryFailure = false;
+  const started = new Set<string>();
+  const revokeConnection = vi.fn(async () => {
+    metadata.phase = 'paused';
+    metadata.identity = { ...expected, revision: 2 };
+  });
+  const completeLocalOnly = vi.fn(async () => 'delivered' as const);
+  const coordinator = routeCoordinator({
+    loadConnection: async () => metadata,
+    ensureDocument: async () => 'startup',
+    inspectExecutor: async (_startupId, challenge) => ({ kind: 'present', challenge, snapshot }),
+    productExecutor: async ({ command }) => {
+      const requestId = command.operationRequestId;
+      if (command.kind === 'start') {
+        expect(command.binding).toEqual({ scope, authorization: expected });
+        expect(command.work).toEqual({ kind: 'catalog-refresh', bypassCache: true });
+        expect(requestId).not.toBe(routeRequestId);
+        started.add(requestId);
+        if (!temporaryFailure) cached = later;
+        snapshot.products = [
+          {
+            requestId,
+            kind: 'catalog-refresh',
+            state: temporaryFailure ? 'failed' : 'ready',
+            failureCode: temporaryFailure ? 'temporary' : null,
+          },
+        ];
+        return { success: true, result: { kind: 'accepted', requestId } };
+      }
+      const job = snapshot.products?.find((item) => item.requestId === requestId);
+      if (!job) throw new Error('Unknown product operation');
+      return {
+        success: true,
+        result: {
+          kind: 'operation',
+          job,
+          completion: temporaryFailure
+            ? null
+            : { kind: 'catalog', count: 1, snapshotDigest: cached },
+        },
+      };
+    },
+    checkLocalOnly: async (_current, digest) => digest === cached && local,
+    revokeConnection,
+    stopExecutor: async () => ({ executorId: 'executor', executorRevision: 5 }),
+    completeLocalOnly,
+  });
+  const retire = (snapshotDigest: string) =>
+    productAnswer(coordinator, { kind: 'connection-local-only', expected, snapshotDigest });
+  await expect(retire(first)).resolves.toEqual({
+    success: true,
+    result: { kind: 'local-only-refused', code: 'catalog-changed' },
+  });
+  expect(cached).toBe(later);
+  await expect(retire(later)).resolves.toMatchObject({ success: false });
+  local = true;
+  temporaryFailure = true;
+  await expect(retire(later)).resolves.toMatchObject({ success: false });
+  expect(metadata.phase).toBe('active');
+  expect(revokeConnection).not.toHaveBeenCalled();
+  expect(completeLocalOnly).not.toHaveBeenCalled();
+  temporaryFailure = false;
+  await expect(retire(later)).resolves.toEqual({
+    success: true,
+    result: { kind: 'local-only', history: 'delivered' },
+  });
+  expect(started.size).toBe(4);
+  expect(revokeConnection).toHaveBeenCalledExactlyOnceWith(expected, {
+    binding: metadata.binding,
+    snapshotDigest: later,
+  });
+  expect(completeLocalOnly).toHaveBeenCalledExactlyOnceWith(metadata, later);
 });
 
 it('allows Settings to prepare an absent catalog root only with native-preservation admission', () => {
@@ -1245,8 +1488,293 @@ describe('standalone Review sync admission', () => {
 
   const project = { aggregateId: 'a', lifecycle: {}, unavailableReason: null };
   beforeEach(() => {
-    reviews.summaries.mockResolvedValue([project]);
-    reviews.media.mockResolvedValue({ id: original.rootId, mimeType: 'video/webm' });
+    reviews.summaries.mockReset().mockResolvedValue([project]);
+    reviews.media.mockReset().mockResolvedValue({ id: original.rootId, mimeType: 'video/webm' });
+    reviews.retained.mockReset();
+    reviews.card
+      .mockReset()
+      .mockImplementation(async (selection: typeof root | typeof original) => ({
+        kind: selection.rootKind === 'media' ? 'video' : 'video-review',
+        mimeType: 'video/webm',
+        selection,
+      }));
+  });
+
+  it('prepares the video and Review chosen on the start page and scopes observations to that document', async () => {
+    const start = { ...editor, url: page };
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand');
+    for (const picked of [original, root]) {
+      const selection = { ...picked, operationId: 'op', sourceDigest: 'f'.repeat(64) };
+      for (const command of [
+        { kind: 'replica-prepare', selection, preserveNative: true },
+        { kind: 'native-prepare', root: picked, fromPicker: true },
+      ] as const) {
+        product.mockImplementationOnce(async (requestId) => ({
+          success: true,
+          result: { kind: 'accepted', requestId },
+        }));
+        const response = await productAnswer(coordinator, command, start);
+        const requestId = product.mock.calls.at(-1)![0];
+        expect(requestId).not.toBe(routeRequestId);
+        expect(response).toEqual({ success: true, result: { kind: 'accepted', requestId } });
+        const job = { requestId, kind: command.kind, state: 'running' as const, failureCode: null };
+        const observe = { kind: 'inspect' as const, requestId };
+        const cancel = { kind: 'cancel' as const, requestId };
+        expect(isSyncProductSenderAllowed(cancel, start)).toBe(true);
+        for (const verb of [observe, cancel]) {
+          expect(isSyncProductSenderAllowed({ ...verb, advisory: true }, start)).toBe(false);
+          for (const sender of [start, editor])
+            expect(isSyncProductSenderAllowed(verb, { ...sender, documentId: 'other' })).toBe(
+              false
+            );
+        }
+        product.mockResolvedValueOnce({
+          success: true,
+          result: { kind: 'operation', job, completion: null },
+        });
+        await expect(productAnswer(coordinator, observe, start)).resolves.toMatchObject({
+          success: true,
+        });
+        product.mockResolvedValueOnce({
+          success: true,
+          result: { kind: 'operation', job: { ...job, kind: 'backup-prepare' }, completion: null },
+        });
+        await expect(productAnswer(coordinator, observe, start)).resolves.toMatchObject({
+          success: false,
+        });
+        const completion =
+          command.kind === 'replica-prepare'
+            ? { kind: 'replica' as const, selection }
+            : { kind: 'native' as const, root: picked };
+        product.mockResolvedValueOnce({
+          success: true,
+          result: { kind: 'operation', job: { ...job, state: 'ready' }, completion },
+        });
+        await expect(productAnswer(coordinator, observe, start)).resolves.toMatchObject({
+          success: true,
+          result: { completion },
+        });
+        expect(isSyncProductSenderAllowed(observe, start)).toBe(false);
+        expect(isSyncProductSenderAllowed(cancel, start)).toBe(false);
+      }
+    }
+  });
+
+  const preview = {
+    kind: 'file-read',
+    selection: { ...original, operationId: 'op', sourceDigest: 'f'.repeat(64) },
+    exportId: null,
+    usage: { bytes: 0, objects: 0 },
+    channelId: routeRequestId,
+  } as const;
+
+  it('admits preview of the selected video before navigation and rejects non-startable catalog entries', async () => {
+    const start = { ...editor, url: page };
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand');
+    const replica = {
+      kind: 'replica-prepare' as const,
+      selection: preview.selection,
+      preserveNative: true as const,
+    };
+    for (const patch of [
+      null,
+      { kind: 'image', mimeType: 'image/png' },
+      { kind: 'audio' },
+      { mimeType: 'audio/webm' },
+      { auxiliaryRecording: true },
+      { recordingGroup: { role: 'webcam' } },
+      { lifecycle: { trashedAt: 0 } },
+      { lifecycle: { storageClass: 'temporary' } },
+    ]) {
+      for (const request of [preview, replica]) {
+        reviews.card.mockResolvedValueOnce(
+          patch && { kind: 'video', mimeType: 'video/webm', ...patch }
+        );
+        await expect(productAnswer(coordinator, request, start)).resolves.toMatchObject({
+          success: false,
+        });
+        expect(reviews.card).toHaveBeenLastCalledWith(preview.selection);
+      }
+    }
+    for (const lifecycle of [{ trashedAt: 0 }, { storageClass: 'temporary' }]) {
+      reviews.card.mockResolvedValueOnce({ kind: 'video-review', lifecycle });
+      const selection = { ...preview.selection, ...root };
+      await expect(
+        productAnswer(coordinator, { ...replica, selection }, start)
+      ).resolves.toMatchObject({ success: false });
+      expect(reviews.card).toHaveBeenLastCalledWith(selection);
+    }
+    expect(product).not.toHaveBeenCalled();
+    product.mockImplementationOnce(async (requestId) => ({
+      success: true,
+      result: { kind: 'accepted', requestId },
+    }));
+    await expect(productAnswer(coordinator, preview, start)).resolves.toMatchObject({
+      success: true,
+    });
+    const requestId = product.mock.calls[0]![0];
+    const completion = {
+      kind: 'file' as const,
+      size: 7,
+      digest: 'd'.repeat(64),
+      usage: { objects: 1, bytes: 7 },
+    };
+    const job = { requestId, kind: preview.kind, state: 'ready' as const, failureCode: null };
+    product.mockResolvedValueOnce({
+      success: true,
+      result: { kind: 'operation', job, completion },
+    });
+    await expect(
+      productAnswer(coordinator, { kind: 'inspect', requestId }, start)
+    ).resolves.toMatchObject({
+      success: true,
+      result: { completion },
+    });
+  });
+
+  it('drops Review picker grants on worker restart and refuses stale observations', async () => {
+    const start = { ...editor, url: page };
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand');
+    product.mockResolvedValueOnce({
+      success: true,
+      result: { kind: 'accepted', requestId: routeRequestId },
+    });
+    await expect(productAnswer(coordinator, preview, start)).resolves.toMatchObject({
+      success: false,
+    });
+    const refused = product.mock.calls[0]![0];
+    expect(isSyncProductSenderAllowed({ kind: 'cancel', requestId: refused }, start)).toBe(false);
+
+    product.mockImplementationOnce(async (requestId) => ({
+      success: true,
+      result: { kind: 'accepted', requestId },
+    }));
+    await expect(productAnswer(coordinator, preview, start)).resolves.toMatchObject({
+      success: true,
+    });
+    const requestId = product.mock.calls[1]![0];
+    vi.resetModules();
+    const restarted = await import('./product-route');
+    expect(restarted.isSyncProductSenderAllowed(preview, start)).toBe(true);
+    for (const kind of ['inspect', 'cancel'] as const) {
+      const command = { kind, requestId };
+      expect(isSyncProductSenderAllowed(command, start)).toBe(true);
+      expect(restarted.isSyncProductSenderAllowed(command, start)).toBe(false);
+    }
+    expect(product).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps concurrent Review selections separate when another document replays the caller or settled ID', async () => {
+    const first = { ...editor, url: page };
+    const second = { ...first, documentId: 'second' };
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand');
+    let acknowledge!: () => void;
+    let entered!: (value: string) => void;
+    const pending = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    const issued = new Promise<string>((resolve) => {
+      entered = resolve;
+    });
+    const accept = (requestId: string) =>
+      ({ success: true, result: { kind: 'accepted', requestId } }) as const;
+    product
+      .mockImplementationOnce(async (id) => {
+        entered(id);
+        await pending;
+        return accept(id);
+      })
+      .mockImplementation(async (id) => accept(id));
+    const reply = productAnswer(coordinator, preview, first);
+    const firstId = await issued;
+    await expect(productAnswer(coordinator, preview, second)).resolves.toMatchObject({
+      success: true,
+    });
+    const nextId = product.mock.calls[1]![0];
+    expect(nextId).not.toBe(firstId);
+    acknowledge();
+    await expect(reply).resolves.toEqual(accept(firstId));
+    const replay = (requestId: string) =>
+      new Promise<unknown>((resolve) => {
+        expect(
+          routeSyncProductCommand(
+            { type: MessageType.SYNC_PRODUCT_COMMAND, requestId, command: preview },
+            second,
+            resolve,
+            coordinator
+          )
+        ).toBe(true);
+      });
+    await expect(replay(firstId)).resolves.toMatchObject({ success: true });
+    expect(product.mock.calls[2]![0]).not.toBe(firstId);
+    product.mockResolvedValueOnce(accept(firstId));
+    await expect(replay(firstId)).resolves.toMatchObject({ success: false });
+    for (const kind of ['inspect', 'cancel'] as const) {
+      expect(isSyncProductSenderAllowed({ kind, requestId: firstId }, first)).toBe(true);
+      expect(isSyncProductSenderAllowed({ kind, requestId: firstId }, second)).toBe(false);
+      expect(isSyncProductSenderAllowed({ kind, requestId: nextId }, first)).toBe(false);
+      expect(isSyncProductSenderAllowed({ kind, requestId: nextId }, second)).toBe(true);
+    }
+  });
+
+  it('refuses unrelated work and withdrawn picker choices before Review navigation', async () => {
+    const start = { ...editor, url: page };
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand');
+    const selection = { ...original, operationId: 'op', sourceDigest: 'a'.repeat(64) };
+    const replica = { kind: 'replica-prepare' as const, selection, preserveNative: true as const };
+    const denied: SyncProductCommand[] = [
+      { kind: 'native-prepare', root: original },
+      { kind: 'replica-prepare', selection },
+      { ...replica, selection: { ...selection, rootKind: 'scenario-project' } },
+      {
+        kind: 'file-read',
+        selection: { ...selection, rootKind: 'scenario-project' },
+        channelId: routeRequestId,
+        exportId: 'private',
+        usage: { bytes: 0, objects: 0 },
+      },
+      { kind: 'library-backup-prepare', expected, options },
+      { kind: 'inspect', requestId: routeRequestId },
+      { kind: 'cancel', requestId: routeRequestId },
+      { kind: 'status' },
+    ];
+    for (const command of denied) expect(isSyncProductSenderAllowed(command, start)).toBe(false);
+    for (const patch of [
+      { frameId: 1 },
+      { id: 'other' },
+      { url: page + '#other' },
+      { documentId: '' },
+    ])
+      expect(isSyncProductSenderAllowed(replica, { ...start, ...patch })).toBe(false);
+    for (const entry of [
+      { mimeType: 'image/png' },
+      { savedIndependently: false },
+      { lifecycle: { trashedAt: 0 } },
+      { recordingGroup: { role: 'webcam' } },
+    ]) {
+      reviews.media.mockResolvedValueOnce({
+        id: original.rootId,
+        mimeType: 'video/webm',
+        ...entry,
+      });
+      await expect(
+        productAnswer(
+          coordinator,
+          { kind: 'native-prepare', root: original, fromPicker: true },
+          start
+        )
+      ).resolves.toMatchObject({ success: false });
+    }
+    reviews.summaries.mockResolvedValueOnce([{ ...project, lifecycle: { trashedAt: 0 } }]);
+    await expect(
+      productAnswer(coordinator, { kind: 'native-prepare', root, fromPicker: true }, start)
+    ).resolves.toMatchObject({ success: false });
+    expect(product).not.toHaveBeenCalled();
   });
 
   it('requires a current Review before preparing a selected project or its backup', async () => {
@@ -1365,6 +1893,7 @@ describe('standalone Review sync admission', () => {
       ).toBe(false);
     const denied: SyncProductCommand[] = [
       { ...backup, options: { ...options, scope: 'all' } },
+      { ...backup, options: { ...options, requireFolders: true } },
       { kind: 'status' },
       { kind: 'backup-prepare', root },
       { kind: 'native-release', root },
@@ -1398,4 +1927,94 @@ describe('standalone Review sync admission', () => {
       });
     }
   });
+});
+
+it('keeps saved HTML reads in the Library and rejects remote paths from other documents', () => {
+  const command: SyncProductCommand = {
+    kind: 'file-read',
+    channelId: routeRequestId,
+    exportId: 'saved',
+    usage: { objects: 0, bytes: 0 },
+    selection: {
+      rootKind: 'scenario-project',
+      rootId: 'guide',
+      operationId: 'op',
+      sourceDigest: 'a'.repeat(64),
+    },
+  };
+  expect(isSyncProductSenderAllowed(command, gallery)).toBe(true);
+  for (const sender of [
+    settings,
+    { ...gallery, frameId: 1 },
+    { ...gallery, url: 'https://test.invalid/' },
+  ])
+    expect(isSyncProductSenderAllowed(command, sender)).toBe(false);
+});
+
+it('plans the S3 address without exposing any credentials in intent or acceptance', async () => {
+  const coordinator = routeCoordinator();
+  const plan = vi.spyOn(coordinator, 'planWorkspace').mockResolvedValue(routeSource);
+  const start = vi.spyOn(coordinator, 'startWorkspace').mockResolvedValue({
+    executorId: routeRequestId,
+    executorRevision: 1,
+  });
+  const s3 = {
+    endpoint: 'https://store.example',
+    region: 'auto',
+    bucket: 'sample',
+    addressing: 'path' as const,
+  };
+  const authentication = {
+    kind: 's3' as const,
+    accessKeyId: 'sample',
+    secretAccessKey: 'test-only',
+  };
+  const parentUrl = 'https://store.example/sample/';
+  const result = await productAnswer(coordinator, {
+    kind: 'workspace-create',
+    s3,
+    parentUrl,
+    accountId: 's3',
+    authentication,
+  });
+  expect(plan).toHaveBeenCalledExactlyOnceWith({
+    kind: 'allocation',
+    s3,
+    parentUrl,
+    accountId: 's3',
+  });
+  expect(start).toHaveBeenCalledExactlyOnceWith({
+    source: routeSource,
+    requestId: routeRequestId,
+    authentication,
+  });
+  expect(result).toEqual({
+    success: true,
+    result: { kind: 'accepted', requestId: routeRequestId },
+  });
+});
+
+it('checks current Library documents again before editor preparation and keeps Settings private', async () => {
+  const sender = {
+    frameId: 7,
+    url: 'chrome-extension://test/apps/extension/src/editor/index.html?assetId=asset',
+    id: 'test',
+    tab: { id: 8, url: gallery.url } as chrome.tabs.Tab,
+    documentId: 'image',
+    documentLifecycle: 'active' as const,
+  };
+  const page = { contextType: 'TAB', tabId: 8 };
+  contexts
+    .mockResolvedValueOnce([
+      { ...page, documentId: 'top', documentUrl: gallery.url, frameId: 0 },
+      { ...page, documentId: 'image', documentUrl: sender.url, frameId: 7 },
+    ])
+    .mockResolvedValueOnce([]);
+  const command = { kind: 'native-prepare', root: { rootKind: 'media', rootId: 'asset' } } as const;
+  expect(await authorizeSyncProductSender(command, sender)).toBe(true);
+  expect(await authorizeSyncProductSender({ kind: 'status' }, sender)).toBe(false);
+  await expect(productAnswer(routeCoordinator(), command, sender)).resolves.toMatchObject({
+    success: false,
+  });
+  expect(contexts).toHaveBeenCalledTimes(2);
 });

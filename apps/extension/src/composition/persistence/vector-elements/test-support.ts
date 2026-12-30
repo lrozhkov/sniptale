@@ -61,6 +61,7 @@ vi.mock('../assets/opfs-store', async (original) => ({
     vectorTestState.bytes.delete(id);
   },
   readWritingAssetIds: async () => [],
+  hasReadyJournalData: async () => vectorTestState.journals.size > 0,
   readAssetReadyClaims: async () => ({
     valid: true,
     assetIds: new Set(),
@@ -78,16 +79,25 @@ vi.mock('../assets/opfs-store', async (original) => ({
 
 function installVectorTestLocks() {
   let readers = 0;
+  const shared = new Map<string, number>();
   const queues = new Map<string, Promise<unknown>>();
   vi.stubGlobal('navigator', {
     locks: {
       request: async (
         name: string,
-        options: { mode: string },
+        options: { mode: string; ifAvailable?: boolean },
         action: (lock: object | null) => Promise<unknown>
       ) => {
         if (!name.includes('resource-readers')) {
-          if (options.mode !== 'exclusive') return action({});
+          if (options.mode !== 'exclusive') {
+            shared.set(name, (shared.get(name) ?? 0) + 1);
+            try {
+              return await action({});
+            } finally {
+              shared.set(name, shared.get(name)! - 1);
+            }
+          }
+          if (options.ifAvailable && shared.get(name)) return action(null);
           const next = (queues.get(name) ?? Promise.resolve()).then(() => action({}));
           queues.set(
             name,
@@ -112,7 +122,10 @@ async function openVectorTestDatabase(openDatabase: typeof openDB) {
     upgrade(database) {
       for (const name of EXPECTED_STORES) {
         const keyPath =
-          name === 'editor_vector_library'
+          name === 'editor_vector_library' ||
+          name === 'font_library' ||
+          name === 'library_folder_state' ||
+          name === 'library_placements'
             ? 'key'
             : name === 'asset_owners'
               ? ['ownerKind', 'ownerId', 'role']

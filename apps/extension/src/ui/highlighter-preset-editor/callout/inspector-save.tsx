@@ -5,6 +5,7 @@ import { translate, useAppLocale } from '../../../platform/i18n';
 import { TemplateSaveSettings } from '../template-save-settings';
 
 export type CalloutSaveSectionProps = {
+  disabled?: boolean;
   error: string | null;
   isSaving: boolean;
   leadingContent?: ReactNode;
@@ -25,6 +26,7 @@ export function CalloutSaveSettings(props: CalloutSaveSectionProps) {
     <TemplateSaveSettings
       createActionLabel={translate('content.callout.createPresetAction')}
       createLabel={translate('content.callout.saveNewPreset')}
+      disabled={props.disabled === true}
       createdStatusLabel={translate('content.callout.presetCreated')}
       duplicateNameErrorLabel={translate('content.callout.presetNameExists')}
       error={props.error}

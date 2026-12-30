@@ -94,7 +94,10 @@ it('cycles regions in both directions while preserving each region’s local con
     region.dataset['ui'] = `gallery.videoReview.${name}`;
     const button = document.createElement('button');
     if (name === 'timeline') button.dataset['ui'] = 'gallery.videoReview.timePlane';
-    region.append(button);
+    const hiddenButton = document.createElement('button');
+    hiddenButton.style.display = 'none';
+    hiddenButton.checkVisibility = () => false;
+    region.append(hiddenButton, button);
     editor.append(region);
     return button;
   });

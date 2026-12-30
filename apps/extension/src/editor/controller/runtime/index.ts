@@ -38,7 +38,11 @@ export function syncEditorRuntimeState(
   const selectedObjectIds = activeObjects
     .map((object) => object.sniptaleId)
     .filter((id): id is string => Boolean(id));
-  const singleType = getSingleSelectionType(activeObjects);
+  const singleType = activeObjects.some(
+    (member) => member.sniptaleType === 'compound-shape' && !member.sniptaleCompoundShape
+  )
+    ? null
+    : getSingleSelectionType(activeObjects);
   const selectedObject = getSelectedObject(activeObjects);
   const selectedObjectsAreDrawing =
     activeObjects.length > 0 && activeObjects.every((object) => readEditorDrawingObject(object));

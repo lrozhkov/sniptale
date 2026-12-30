@@ -32,6 +32,30 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+it('limits Go parallelism only inside the selected worker process', async () => {
+  const inherited = process.env.GOMAXPROCS;
+  vi.stubEnv('GOMAXPROCS', '3');
+  try {
+    function run(singleThreadedGo: boolean) {
+      return runQaLaneWorker({
+        label: 'Go concurrency fixture',
+        memoryMiB: 256,
+        singleThreadedGo,
+        resultParser: (value) => value,
+        workerData: null,
+        workerArguments: ['go-parallelism'],
+        workerUrl: new URL('./lane-worker-process.fixture.mjs', import.meta.url),
+      });
+    }
+    await expect(run(true)).resolves.toBe('1');
+    await expect(run(false)).resolves.toBe('3');
+    expect(process.env.GOMAXPROCS).toBe('3');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(process.env.GOMAXPROCS).toBe(inherited);
+});
+
 it('rejects a clean worker exit that never publishes a result', async () => {
   await expect(
     runQaLaneWorker({

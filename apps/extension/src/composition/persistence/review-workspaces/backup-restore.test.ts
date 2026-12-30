@@ -1,3 +1,4 @@
+import { planSequenceEdit } from '../../../features/video/review/montage/history';
 import {
   applyReviewTextTemplate,
   reviewBuiltinTextTemplates,
@@ -41,6 +42,7 @@ import {
   reviewDocumentBaseline,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
+import { createReviewPrivacy } from '../../../features/video/review/annotation-effects/shape';
 import type { ReviewEdit } from '../../../features/video/review/types';
 
 it.each([0, 1, 2] as const)(
@@ -1025,7 +1027,7 @@ it('preserves recording-bound focus history across archived-source aliases and r
   });
 });
 
-it('restores attached native text and phases through portable redo history', async () => {
+it('restores privacy, attached native text and phases through portable redo history', async () => {
   const title = applyReviewTextTemplate(
     createReviewAnnotationTextClip('title', 'Восстановлено', 2, 5, 0),
     reviewBuiltinTextTemplates.marker
@@ -1035,7 +1037,12 @@ it('restores attached native text and phases through portable redo history', asy
   title.exit.preset = 'blur';
   title.attachment = 'content';
   title.transform.y = 0.63;
-  const annotationEffects = { enabled: true, instances: [], textClips: [title] };
+  const annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [title],
+    shapeClips: [createReviewPrivacy(1, 2, 1, 'cover'), createReviewPrivacy(2, 4, 2, 'blur')],
+  };
   const before = reviewAdvancedContentBaseline(workspace.advanced);
   const input: VideoWorkspace = {
     ...workspace,
@@ -1426,4 +1433,50 @@ it('translates and rejects local composition image keys in the baseline and both
   expect(decodePortableReviewAssetRefs(portable)).toEqual(workspace);
   for (const part of [{ baseline: workspace.baseline }, { history: workspace.history }])
     expect(() => assertPortableReviewAssetRefs(part)).toThrow('local asset id');
+});
+
+it('restores a clip mask in the redo tail without rescaling its source coordinates', async () => {
+  const native = sequenceBackupWorkspace(0);
+  const original = native.baseline!.sequence!;
+  const crop = { x: 0, y: 0, width: 1, height: 0.125 };
+  const framing = { crop, scale: 0.75, offsetX: 0.125 };
+  const { change } = planSequenceEdit(
+    original,
+    { kind: 'clip-framing', changes: [{ clipId: 'first', value: framing }] },
+    () => crypto.randomUUID()
+  )!;
+  native.history = [{ target: 'sequence', action: 'clip-framing', change, id: 'header', at: 2 }];
+  const portable = await readVideoReviewForBackup({
+    aggregateId: native.aggregateId,
+    sourceAssetId: native.sourceAssetId,
+    db: snapshotDatabase(workspaceStorageHead(native, []), null, workspaceStorageRows(native)),
+    expectedSnapshot: { workspace: native, draft: null },
+  });
+  const review = parsePortableVideoReview(
+    encodePortableReviewAssetRefs(portable),
+    native.aggregateId
+  );
+  const { workspace: restored } = prepareVideoReviewRestore({
+    review,
+    sourceAggregateId: native.aggregateId,
+    targetAggregateId: 'recording:quick-project:copy',
+    sourceAssetId: 'new-a',
+    sequenceSources: new Map([
+      [
+        'recording:one',
+        {
+          mediaId: 'recording:copied',
+          assetId: 'new-a',
+          recordingId: 'copied',
+          groupId: 'new-group',
+        },
+      ],
+    ]),
+  });
+  expect(restored.cursor).toBe(0);
+  const replay = (cursor: number) =>
+    replayReviewHistory(restored.history, cursor, restored.source, restored.baseline).sequence!
+      .tracks[0]!.clips[0]!.framing;
+  expect(replay(0)).toBeUndefined();
+  expect(replay(1)).toEqual(framing);
 });

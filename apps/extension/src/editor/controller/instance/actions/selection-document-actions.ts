@@ -9,18 +9,25 @@ import {
   undoEditorControllerSnapshot,
 } from '../../public-api';
 import type { EditorDocument } from '../../../../features/editor/document/types';
+import type { DrawingToolDefaults } from '../../../../features/drawing/public';
 import {
   applyEditorTextSelectionStyle,
   type EditorTextInlineStyleCommand,
 } from '../../text-formatting';
 import type { EditorControllerInstance } from '../types';
 
-export function applySelectionSettingsForController(controller: EditorControllerInstance): void {
-  applyEditorSelectionSettingsViaController(controller.getPublicApiAdapter());
+export function applySelectionSettingsForController(
+  controller: EditorControllerInstance,
+  textPatch?: Partial<DrawingToolDefaults['text']>
+): void {
+  applyEditorSelectionSettingsViaController(controller.getPublicApiAdapter(), textPatch);
 }
 
-export function previewSelectionSettingsForController(controller: EditorControllerInstance): void {
-  previewEditorSelectionSettingsViaController(controller.getPublicApiAdapter());
+export function previewSelectionSettingsForController(
+  controller: EditorControllerInstance,
+  textPatch?: Partial<DrawingToolDefaults['text']>
+): void {
+  previewEditorSelectionSettingsViaController(controller.getPublicApiAdapter(), textPatch);
 }
 
 export function applyTextSelectionStyleForController(

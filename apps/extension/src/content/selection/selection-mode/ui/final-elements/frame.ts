@@ -1,3 +1,4 @@
+import { DEFAULT_COLOR_CANVAS_HANDLE } from '@sniptale/ui/default-colors/constants';
 import type { ResizeDirection } from '../dom-types';
 import type { SelectionModeFinalElementsOptions } from '../types';
 import { getSelectionFinalFrameStyle } from '../style';
@@ -40,7 +41,7 @@ function getResizeHandleStyle(
     width: ${handleSize}px;
     height: ${handleSize}px;
     box-sizing: border-box;
-    background: #ffffff;
+    background: ${DEFAULT_COLOR_CANVAS_HANDLE};
     border: 1px solid color-mix(in srgb, ${borderColor} 46%, var(--sniptale-color-border-soft));
     border-radius: 50%;
     box-shadow: 0 1px 4px color-mix(in srgb, var(--sniptale-color-shadow-strong) 22%, transparent);

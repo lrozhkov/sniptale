@@ -1,3 +1,4 @@
+import { parseInteractionPreferences } from '../../contracts/settings/interaction';
 import { DEFAULT_PAGE_LAUNCH_PREFERENCES } from '../../contracts/page-launch';
 import { hasQuickActionArtwork } from '../../contracts/quick-action-appearance';
 import { normalizeConfigurableCaptureAction } from '../../features/quick-actions-presets/policy';
@@ -26,6 +27,7 @@ import { isVoiceInputLanguage, isVoiceInputMode } from '@sniptale/runtime-contra
 import { SETTINGS_TRANSFER_DOMAIN_IDS } from './registry';
 import { failSettingsTransferDomain, SettingsTransferDomainError } from './domain-error';
 import { parseSettingsTransferStyleDomain } from './style-domain-parser';
+import { parseInterfacePalette } from '../../contracts/settings/interface-palette';
 import { asSettingsRecord as asRecord, cloneJsonValue as json } from './json-value';
 
 export { SettingsTransferDomainError } from './domain-error';
@@ -34,10 +36,12 @@ const recordSchema = z.record(z.string(), z.unknown());
 const interfaceSchema = z
   .object({
     theme: z.enum(['light', 'dark', 'system']).optional(),
+    palettes: z.unknown().optional(),
     locale: z.enum(SUPPORTED_LOCALES).optional(),
     popupStartup: z.unknown().optional(),
     contextMenu: z.unknown().optional(),
     pageLaunch: z.unknown().optional(),
+    interaction: z.unknown().optional(),
   })
   .strict();
 
@@ -85,6 +89,11 @@ function parseCoreDomain(
       if (!parsed.success) failSettingsTransferDomain(domainId);
       const result: Record<string, unknown> = {};
       assignDefined(result, 'theme', parsed.data.theme);
+      if (Object.hasOwn(value, 'palettes')) {
+        const palettes = parseInterfacePalette(parsed.data.palettes);
+        if (!palettes) failSettingsTransferDomain(domainId);
+        result['palettes'] = palettes;
+      }
       assignDefined(result, 'locale', parsed.data.locale);
       if (parsed.data.popupStartup !== undefined) {
         if (!isPlainRecord(parsed.data.popupStartup)) failSettingsTransferDomain(domainId);
@@ -125,6 +134,11 @@ function parseCoreDomain(
         if (settings.invalidFieldCount > 0 || settings.hasInvalidRoot)
           failSettingsTransferDomain(domainId);
         result['contextMenu'] = settings.value.contextMenu;
+      }
+      if (parsed.data.interaction !== undefined) {
+        const interaction = parseInteractionPreferences(parsed.data.interaction);
+        if (!interaction) failSettingsTransferDomain(domainId);
+        result['interaction'] = interaction;
       }
       if (parsed.data.pageLaunch !== undefined) {
         if (

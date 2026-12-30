@@ -1,3 +1,8 @@
+import {
+  chooseInspectorValue,
+  expectInspectorValue,
+  openPreviewDiagnostics,
+} from '../support/inspector-utilities';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
@@ -73,8 +78,13 @@ async function proveInspectorBreakpoints(page: Page, info: TestInfo) {
     await resolution.click();
     await expect(page.getByRole('option', { name: '360p', exact: true })).toBeVisible();
     await page.getByRole('option', { name: '360p', exact: true }).click();
-    await panel.getByRole('button', { name: 'Reset', exact: true }).scrollIntoViewIfNeeded();
-    await expect(panel.getByRole('button', { name: 'Reset', exact: true })).toBeInViewport();
+    await openPreviewDiagnostics(panel);
+    const reset = panel.getByRole('button', {
+      name: translate('gallery.videoReview.previewReset', 'en'),
+      exact: true,
+    });
+    await reset.scrollIntoViewIfNeeded();
+    await expect(reset).toBeInViewport();
     evidence.push({ target, measuredContainerWidth: await width(), resolutionBox, frameRateBox });
     await page.screenshot({
       path: info.outputPath(`preview-container-${target}.png`),
@@ -129,6 +139,7 @@ async function proveDetailedHandoff(
     .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
     .click();
   await expect(canvas).toBeVisible();
+  await openPreviewDiagnostics(review.locator('[data-ui="gallery.videoReview.previewInspector"]'));
   await field('gallery.videoReview.previewReset').click();
   await expectCurrentPresentation(review, canvas, manual);
 }
@@ -154,17 +165,13 @@ for (const variant of variants) {
     const manual = review.locator('[data-ui="gallery.videoReview.manualPreview"]');
     const canvas = manual.locator('canvas[data-preview-front="true"]');
     const field = (key: Message) => panel.getByRole('button', { name: label(key), exact: true });
-    const showFrameRate = panel
-      .getByRole('radiogroup', {
-        name: label('gallery.videoReview.previewShowFrameRate'),
-        exact: true,
-      })
-      .getByRole('radio')
-      .last();
+    const showFrameRate = panel.getByRole('switch', {
+      name: label('gallery.videoReview.previewShowFrameRate'),
+      exact: true,
+    });
     const choose = async (key: Message, option: string) => {
-      await field(key).click();
-      await page.getByRole('option', { name: option, exact: true }).click();
-      await expect(field(key)).toHaveText(option);
+      await chooseInspectorValue(page, panel, label(key), option);
+      await expectInspectorValue(panel, label(key), option);
     };
     const open = async (recordingCardId: string) => {
       await page
@@ -213,7 +220,9 @@ for (const variant of variants) {
         label('gallery.videoReview.previewCurrent')
       );
       await expect(field('gallery.videoReview.previewFrameRate')).toHaveText('≤ 30 FPS');
-      await expect(field('gallery.videoReview.previewPaused')).toHaveText(
+      await expectInspectorValue(
+        panel,
+        label('gallery.videoReview.previewPaused'),
         label('gallery.videoReview.previewPausedSame')
       );
       await expect(showFrameRate).toHaveAttribute('aria-checked', 'false');
@@ -319,7 +328,7 @@ for (const variant of variants) {
       if (variant.width < 1280) {
         const scroll = review.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
         expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-        await field('gallery.videoReview.previewReset').scrollIntoViewIfNeeded();
+        await field('gallery.videoReview.previewResolution').scrollIntoViewIfNeeded();
       }
       await page.screenshot({
         path: info.outputPath('preview-settings-manual.png'),
@@ -358,10 +367,15 @@ for (const variant of variants) {
       await gear.click();
       await expect(field('gallery.videoReview.previewResolution')).toHaveText('360p');
       await expect(field('gallery.videoReview.previewFrameRate')).toHaveText('≤ 15 FPS');
-      await expect(field('gallery.videoReview.previewPaused')).toHaveText(
+      await expectInspectorValue(
+        panel,
+        label('gallery.videoReview.previewPaused'),
         label('gallery.videoReview.previewPausedDetailed')
       );
       await expect(showFrameRate).toHaveAttribute('aria-checked', 'true');
+      await openPreviewDiagnostics(
+        review.locator('[data-ui="gallery.videoReview.previewInspector"]')
+      );
       await field('gallery.videoReview.previewReset').click();
       await expect(field('gallery.videoReview.previewResolution')).toHaveText(
         label('gallery.videoReview.previewCurrent')

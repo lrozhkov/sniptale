@@ -10,7 +10,11 @@ import {
 } from './native-history/snapshot-publication';
 import { createNativeRecordingHistoryStore } from './native-history/store';
 import { retireNativeRecordingHistoryInTransaction } from './native-history/retirement';
-import type { NativeHistoryPublicationGrant } from './native-history/contracts';
+import type {
+  NativeHistoryPublicationGrant,
+  NativeSetHistoryScope,
+} from './native-history/contracts';
+import { guardHistoryCommit } from './native-history/source-binding';
 import { createRecordingEventsStore } from './recording-events/store';
 import { prepareRecordingEventsSnapshot } from './recording-events/snapshot';
 import { isRecordingEventsHead, isRecordingEventsIdentity } from './recording-events/guards';
@@ -160,7 +164,8 @@ async function mutateRecordingTelemetry(
     eventsWriter?: RecordingEventsWriter;
     publicationId?: string;
   },
-  lifecyclePermit?: DurableAssetLifecyclePermit
+  lifecyclePermit?: DurableAssetLifecyclePermit,
+  scope?: NativeSetHistoryScope
 ): Promise<void> {
   const physicalDelete = buildPhysicalDeleteOperation([]);
   await runWithIndexedDbMutation(async (db) => {
@@ -185,8 +190,9 @@ async function mutateRecordingTelemetry(
       AGGREGATE_PRESENTATIONS_STORE,
     ];
     const tx = condition
-      ? createStrictRecordingTransaction(db, stores)
+      ? createStrictRecordingTransaction(db, [...new Set([...stores, ...(scope?.stores ?? [])])])
       : db.transaction(stores, 'readwrite');
+    guardHistoryCommit(tx, scope);
     try {
       const telemetry = tx.objectStore(RECORDING_TELEMETRY_STORE);
       const raw: unknown = await telemetry.get(recordingId);
@@ -197,9 +203,11 @@ async function mutateRecordingTelemetry(
           tx,
           condition.native,
           entry,
-          current
+          current,
+          scope
         );
         if (published.alreadyPublished) {
+          scope?.assertCurrent();
           await tx.done;
           return;
         }
@@ -398,6 +406,7 @@ async function mutateRecordingTelemetry(
         );
       if (physicalDelete.assetIds.length)
         await tx.objectStore(ASSET_OPERATIONS_STORE).put(physicalDelete);
+      scope?.assertCurrent();
       await tx.done;
     } catch (error) {
       await abortIndexedDbMutation(tx, error);
@@ -980,11 +989,20 @@ const nativeHistoryPorts: NativeHistoryPublicationPorts = {
 export async function saveNativeRecordingHistory(
   recordingId: string,
   kind: 'cursor' | 'events',
-  recoveryPermit?: PersistenceMutationTransitionPermit
+  recoveryPermit?: PersistenceMutationTransitionPermit,
+  scope?: NativeSetHistoryScope
 ): Promise<void> {
   await initDB();
+  const ports: NativeHistoryPublicationPorts = scope
+    ? {
+        ...nativeHistoryPorts,
+        scope,
+        commit: (entry, condition, lifecycle) =>
+          mutateRecordingTelemetry(entry.recordingId, entry, condition, lifecycle, scope),
+      }
+    : nativeHistoryPorts;
   const publish = async (transitionPermit: PersistenceMutationTransitionPermit) => {
-    const intent = await createNativeRecordingHistoryStore().read(recordingId);
+    const intent = await createNativeRecordingHistoryStore(undefined, scope).read(recordingId);
     if (!intent) throw new SupersededAssetPublicationError();
     const grant = createNativeHistoryPublicationGrant(intent, kind);
     const current = await getRecordingTelemetry(recordingId);
@@ -999,7 +1017,7 @@ export async function saveNativeRecordingHistory(
       try {
         await publishNativeHistorySnapshotJournal(
           journal,
-          nativeHistoryPorts,
+          ports,
           lifecyclePermit,
           transitionPermit
         );

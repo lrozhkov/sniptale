@@ -15,13 +15,32 @@ export async function exportReviewReport(
   exportReceipt?: ReviewExportReceipt
 ) {
   await resource.session.flush();
+  const report = await reviewReportText(resource, exportReceipt);
+  if (action === 'copy') await navigator.clipboard.writeText(report);
+  else
+    downloadGalleryBlob(
+      new Blob([report], { type: 'text/markdown;charset=utf-8' }),
+      await createOutputFilename({
+        category: 'documents',
+        type: 'video-review',
+        title: resource.filename,
+        extension: 'sniptale-video-review.md',
+      })
+    );
+}
+
+/** Render the same saved report for the UI and for an admitted agent export. */
+export async function reviewReportText(
+  resource: LoadedReview,
+  exportReceipt?: ReviewExportReceipt
+) {
   const { snapshot, document } = resource.session.getSnapshot();
   if (document.sequence && !resource.sequenceMedia) throw new Error('missing-sequence-media');
   const sequenceSources =
     document.sequence && resource.sequenceMedia
       ? await collectReviewReportSources(document.sequence, resource.sequenceMedia)
       : undefined;
-  const report = createVideoReviewReport({
+  return createVideoReviewReport({
     snapshot,
     ...(sequenceSources ? { sequenceSources } : {}),
     filename: resource.filename,
@@ -44,15 +63,4 @@ export async function exportReviewReport(
         translate('gallery.videoReview.reportCursorSummary').replace('{count}', String(count)),
     },
   });
-  if (action === 'copy') await navigator.clipboard.writeText(report);
-  else
-    downloadGalleryBlob(
-      new Blob([report], { type: 'text/markdown;charset=utf-8' }),
-      await createOutputFilename({
-        category: 'documents',
-        type: 'video-review',
-        title: resource.filename,
-        extension: 'sniptale-video-review.md',
-      })
-    );
 }

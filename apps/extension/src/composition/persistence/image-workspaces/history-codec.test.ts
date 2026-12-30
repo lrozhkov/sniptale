@@ -1,5 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
+  createCompoundObjectFixture,
+  createMaskedImageFixture,
+  createFilterMaskedImageFixture,
+  createPixelMaskedImageFixture,
+} from '../document-assets/test-support';
+import {
   DEFAULT_EDITOR_FRAME_SETTINGS,
   type EditorDocument,
 } from '../../../features/editor/document/public';
@@ -16,6 +22,7 @@ import type { AssetRef } from '../assets/contracts';
 import {
   hydratePersistedImageHistory,
   preparePersistedImageHistory as prepareCurrentImageHistory,
+  visitImageHistoryDocuments,
 } from './history-codec';
 import { imageHistoryAssetBindings, parsePersistedImageHistory } from './history-contracts';
 
@@ -99,7 +106,11 @@ function fixture(
   steps = 2,
   image = source,
   otherImage: string | null = null,
-  extraObject?: Record<string, unknown>
+  extraObject?: Record<string, unknown>,
+  contourAt?: number,
+  maskAt?: number,
+  pixelAt?: number,
+  filterAt?: number
 ): EditorImageHistoryCheckpoint {
   const units: EditorImageHistoryValue[] = [];
   const ids = new Map<string, string>();
@@ -125,11 +136,25 @@ function fixture(
       encodeEditorImageHistorySnapshot(
         {
           ...base,
+          version:
+            left === filterAt
+              ? 8
+              : left === pixelAt
+                ? 7
+                : left === maskAt
+                  ? 6
+                  : left === contourAt
+                    ? 5
+                    : 2,
           canvasJson: JSON.stringify({
             objects: [
               { type: 'image', sniptaleId: 'source', src: image },
               { type: 'rect', sniptaleId: 'card', sniptaleLabel: 'Card', left },
               ...(extraObject ? [extraObject] : []),
+              ...(left === contourAt ? [createCompoundObjectFixture()] : []),
+              ...(left === filterAt ? [createFilterMaskedImageFixture(image)] : []),
+              ...(left === pixelAt ? [createPixelMaskedImageFixture(image)] : []),
+              ...(left === maskAt ? [createMaskedImageFixture(image)] : []),
             ],
           }),
         },
@@ -157,6 +182,137 @@ function fixture(
     actions,
   };
 }
+
+it.each([1, 2] as const)(
+  'visits every retained document in history v%s without reading bitmap files',
+  async (formatVersion) => {
+    const metadata = JSON.stringify({
+      version: 1,
+      object: { kind: 'text', text: 'a'.repeat(5000) },
+    });
+    const prepared = await prepareCurrentImageHistory(
+      fixture(2, source, null, { sniptaleDrawingJson: metadata }),
+      { formatVersion }
+    );
+    const refs = prepared.refs.filter((ref) => ref.mimeType === 'application/json');
+    const documents: string[] = [];
+    await visitImageHistoryDocuments(prepared.history, refs, ({ canvasJson }) => {
+      documents.push(canvasJson);
+    });
+    expect(documents).toHaveLength(3);
+    for (const [left, canvas] of documents.entries()) {
+      expect(JSON.parse(canvas)).toMatchObject({
+        objects: [{ type: 'image' }, { left }, { sniptaleDrawingJson: metadata }],
+      });
+    }
+    expect(io.read).toHaveBeenCalledTimes(refs.length);
+    expect(io.read.mock.calls.every(([ref]) => ref.mimeType === 'application/json')).toBe(true);
+  }
+);
+
+it('requires the newest retained mask version on both sides of the cursor and forgets pruned steps', async () => {
+  for (const pixelAt of [0, 2]) {
+    const graph = { ...fixture(2, source, null, undefined, undefined, 1, pixelAt), cursor: 1 };
+    const mixed = {
+      ...fixture(2, source, null, undefined, undefined, 1, pixelAt, 2 - pixelAt),
+      cursor: 1,
+    };
+    const filtered = await prepareCurrentImageHistory(mixed);
+    expect(filtered.history.requiresDocumentVersion).toBe(8);
+    expect((await hydratePersistedImageHistory(filtered)).checkpoint).toStrictEqual(mixed);
+    const prepared = await prepareCurrentImageHistory(graph, {
+      reusableAssetsByValue: filtered.assetsByValue,
+    });
+    expect(prepared.history.requiresDocumentVersion).toBe(7);
+    expect((await hydratePersistedImageHistory(prepared)).checkpoint).toStrictEqual(graph);
+    await expect(
+      hydratePersistedImageHistory({
+        ...prepared,
+        history: { ...prepared.history, requiresDocumentVersion: 6 },
+      })
+    ).rejects.toThrow('version mismatch');
+    const vectorOnly = await prepareCurrentImageHistory(
+      fixture(2, source, null, undefined, undefined, 1),
+      { reusableAssetsByValue: prepared.assetsByValue }
+    );
+    expect(vectorOnly.history.requiresDocumentVersion).toBe(6);
+  }
+});
+
+it.each([1, 2] as const)(
+  'checks a disabled mask on either side of the cursor before bitmap reads in v%s',
+  async (formatVersion) => {
+    const graph = fixture(2, source, null, undefined, 0, 1);
+    for (const cursor of [0, 1, 2]) {
+      const input = { ...graph, cursor };
+      const prepared = await prepareCurrentImageHistory(input, { formatVersion });
+      expect(prepared.history.requiresDocumentVersion).toBe(6);
+      expect((await hydratePersistedImageHistory(prepared)).checkpoint).toStrictEqual(input);
+      const visit = vi.fn();
+      await visitImageHistoryDocuments(prepared.history, prepared.refs, visit);
+      expect(visit).toHaveBeenCalledTimes(3);
+      const { requiresDocumentVersion: _requirement, ...unmarked } = prepared.history;
+      const legacy = await prepareCurrentImageHistory(fixture(1, source, null, undefined, 0), {
+        formatVersion,
+        reusableAssetsByValue: prepared.assetsByValue,
+      });
+      expect(legacy.history).not.toHaveProperty('requiresDocumentVersion');
+      expect((await hydratePersistedImageHistory(legacy)).checkpoint.snapshots).toHaveLength(2);
+      for (const [history, refs] of [
+        [unmarked, prepared.refs],
+        [{ ...legacy.history, requiresDocumentVersion: 6 }, legacy.refs],
+      ] as const) {
+        io.read.mockClear();
+        visit.mockClear();
+        await expect(hydratePersistedImageHistory({ history, refs })).rejects.toThrow(
+          'version mismatch'
+        );
+        await expect(visitImageHistoryDocuments(history, refs, visit)).rejects.toThrow(
+          'version mismatch'
+        );
+        expect(visit).not.toHaveBeenCalled();
+        expect(io.read.mock.calls.every(([ref]) => ref.mimeType === 'application/json')).toBe(true);
+      }
+    }
+  }
+);
+
+it('retains the contour in Undo and Redo and rejects an invalid part in either direction', async () => {
+  const current = fixture(2, source, null, undefined, 1);
+  const { snapshots } = current;
+  for (const cursor of [0, 1, 2]) {
+    const saved = await prepareCurrentImageHistory({ ...current, cursor, snapshots });
+    const contours: boolean[] = [];
+    await visitImageHistoryDocuments(saved.history, saved.refs, (d) => {
+      contours.push(d.canvasJson.includes('"sniptaleCompoundShape"'));
+    });
+    expect(contours).toEqual([false, true, false]);
+    const { checkpoint } = await hydratePersistedImageHistory(saved);
+    expect(checkpoint).toMatchObject({ cursor, snapshots });
+    const values = current.values.map((item) => ({
+      ...item,
+      value: item.value.replace('"union"', '"invalid"'),
+    }));
+    expect(values).not.toEqual(current.values);
+    const bad = await prepareCurrentImageHistory({ ...current, cursor, values });
+    await expect(hydratePersistedImageHistory(bad)).rejects.toThrow();
+    await expect(
+      visitImageHistoryDocuments(bad.history, bad.refs, () => undefined)
+    ).rejects.toThrow();
+  }
+});
+
+it('rejects dangling pooled objects before declaring history metadata complete', async () => {
+  const { history, refs } = await preparePersistedImageHistory(fixture());
+  const missing = history.values.find((unit) => unit.kind === 'json')!;
+  await expect(
+    visitImageHistoryDocuments(
+      { ...history, values: history.values.filter((unit) => unit !== missing) },
+      refs,
+      vi.fn()
+    )
+  ).rejects.toThrow('Invalid image history reference');
+});
 
 it.each([2, 30])(
   'packs %s Image actions in one immutable JSON file while binary images keep their files',
@@ -234,6 +390,58 @@ it('reuses a ready graph and cursor movement without reading, rewriting or reval
   expect(second.refs).toEqual(first.refs);
   expect(second.history).toEqual({ ...first.history, cursor: 0 });
 });
+
+it.each([1, 2] as const)(
+  'reuses exact mask versions after reopening but rejects stale hints in history v%s',
+  async (formatVersion) => {
+    const graph = fixture(2, source, null, undefined, 0, 1);
+    const saved = await prepareCurrentImageHistory(graph, { formatVersion });
+    const reopened = await hydratePersistedImageHistory(saved);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      let reusableAssetsByValue = reopened.assetsByValue;
+      for (const cursor of [0, 2]) {
+        const moved = await prepareCurrentImageHistory(
+          { ...reopened.checkpoint, cursor, snapshots: [...graph.snapshots] },
+          { formatVersion, reusableAssetsByValue }
+        );
+        expect(moved.objects).toEqual([]);
+        expect(moved.history).toEqual({ ...saved.history, cursor });
+        reusableAssetsByValue = moved.assetsByValue;
+      }
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+
+    const legacy = fixture(2, source, null, undefined, 0);
+    const changed = await prepareCurrentImageHistory(legacy, {
+      formatVersion,
+      reusableAssetsByValue: reopened.assetsByValue,
+    });
+    expect(changed.history).not.toHaveProperty('requiresDocumentVersion');
+    const restored = await prepareCurrentImageHistory(graph, {
+      formatVersion,
+      reusableAssetsByValue: changed.assetsByValue,
+    });
+    expect(restored.history.requiresDocumentVersion).toBe(6);
+
+    const forged = new Map(restored.assetsByValue);
+    const invalid = JSON.stringify({ version: 9 });
+    forged.set(
+      invalid,
+      restored.refs.find((ref) => ref.mimeType === 'application/json')!
+    );
+    io.write.mockClear();
+    await expect(
+      prepareCurrentImageHistory(
+        { ...graph, snapshots: [graph.snapshots[0]!, invalid, graph.snapshots[2]!] },
+        { formatVersion, reusableAssetsByValue: forged }
+      )
+    ).rejects.toThrow('Unsupported image history document version');
+    expect(io.write).not.toHaveBeenCalled();
+  }
+);
 
 it('writes only a changed object version and new state on append, then drops expired byte-index entries', async () => {
   const first = await preparePersistedImageHistory(fixture(30));

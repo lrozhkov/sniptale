@@ -29,15 +29,15 @@ it.each([false, true])(
         '\nreturn value;\n}\n'
     );
     await withCwd(root, async () => {
-      const module = await importFresh<typeof import('./execution.mjs')>(
-        './execution.mjs',
+      const module = await importFresh<typeof import('./source-quality.mjs')>(
+        './source-quality.mjs',
         import.meta.url
       );
       const { collectAdvisoryFindings } = await importFresh<
         typeof import('../../advisory/execution/collectors.mjs')
       >('../../advisory/execution/collectors.mjs', import.meta.url);
       const codeFiles = importOnly ? [product] : [];
-      const step = module.runStructuralRiskStep(codeFiles, { allowances: [] });
+      const step = await module.runStructuralRiskStep(codeFiles, { allowances: [] });
       expect(step.status).toBe('skipped');
       expect(step.structuralReport).toEqual({ violations: [], advisories: [] });
       expect(

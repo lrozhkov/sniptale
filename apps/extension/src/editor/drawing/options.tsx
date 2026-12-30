@@ -1,10 +1,13 @@
 import { DrawingParameterContext } from '../../ui/drawing-tools/parameter';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { FontField } from '../../ui/font-field';
+import { pauseDrawingInputForFontSearch } from './object/text-input';
 import {
   DRAWING_ARROW_WIDTHS,
   DRAWING_MARKER_WIDTHS,
   DRAWING_OUTLINE_WIDTHS,
   DRAWING_PENCIL_WIDTHS,
+  type DrawingFontFamily,
   type DrawingToolDefaults,
 } from '../../features/drawing/public';
 import {
@@ -36,10 +39,10 @@ import { useEditorStore } from '../state/useEditorStore';
 
 type ConfigurableTool = keyof DrawingToolDefaults;
 type DrawingOptionsTool = ConfigurableTool | 'blur' | 'selection';
-type DrawingSettingsUpdate = <Tool extends ConfigurableTool>(
-  tool: Tool,
-  patch: Partial<DrawingToolDefaults[Tool]>
-) => void;
+type DrawingSettingsChange = {
+  [Tool in ConfigurableTool]: [tool: Tool, patch: Partial<DrawingToolDefaults[Tool]>];
+}[ConfigurableTool];
+type DrawingSettingsUpdate = (...change: DrawingSettingsChange) => void;
 type DrawingColorContext = {
   colors: readonly string[];
   floatingBoundaryRef: RefObject<HTMLElement | null>;
@@ -150,6 +153,7 @@ function MarkerOptions(props: {
 }
 
 function ShapeOptions(props: {
+  compound: boolean;
   settings: DrawingToolDefaults['shape'];
   common: DrawingColorContext;
   update: DrawingSettingsUpdate;
@@ -157,11 +161,15 @@ function ShapeOptions(props: {
 }) {
   return (
     <>
-      <DrawingShapeOptions
-        value={props.settings.kind}
-        onChange={(kind) => props.update('shape', { kind })}
-      />
-      <DrawingOptionsDivider vertical={false} />
+      {props.compound ? null : (
+        <>
+          <DrawingShapeOptions
+            value={props.settings.kind}
+            onChange={(kind) => props.update('shape', { kind })}
+          />
+          <DrawingOptionsDivider vertical={false} />
+        </>
+      )}
       <DrawingWidthOptions
         tool="shape"
         value={props.settings.width}
@@ -229,7 +237,52 @@ function ArrowOptions(props: {
   );
 }
 
+function DrawingFontField(props: {
+  children: ReactNode;
+  getText: () => string;
+  vertical: boolean;
+  update: DrawingSettingsUpdate;
+  fontFamily: DrawingFontFamily | undefined;
+}) {
+  const [sample, setSample] = useState('');
+  const resume = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => resume.current?.(), []);
+  return (
+    <div
+      className="contents"
+      onPointerDownCapture={(event) => {
+        if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
+          setSample(props.getText());
+        }
+      }}
+    >
+      <FontField
+        editor="image"
+        toolbar
+        vertical={props.vertical}
+        text={sample || props.getText()}
+        value={props.fontFamily}
+        label={translate('editor.compact.font')}
+        onChange={(fontFamily) => props.update('text', { fontFamily })}
+        onOpenChange={(open) => {
+          if (open) resume.current = pauseDrawingInputForFontSearch();
+          else {
+            resume.current?.();
+            resume.current = undefined;
+            setSample('');
+          }
+        }}
+      >
+        {props.children}
+      </FontField>
+    </div>
+  );
+}
+
 function ToolOptions(props: {
+  compound: boolean;
+  getText: () => string;
+  fontFamily: DrawingFontFamily | undefined;
   arrowDrawFromTip: boolean;
   onDirectionChange: (value: boolean) => void;
   common: DrawingColorContext;
@@ -261,6 +314,7 @@ function ToolOptions(props: {
     case 'shape':
       return (
         <ShapeOptions
+          compound={props.compound}
           common={props.common}
           settings={props.settings.shape}
           update={props.update}
@@ -283,12 +337,23 @@ function ToolOptions(props: {
         <DrawingTextOptions
           {...props.common}
           {...props.settings.text}
+          fontFamily={props.fontFamily}
           onBackgroundColorChange={(backgroundColor) => props.update('text', { backgroundColor })}
           onColorChange={(color) => props.update('text', { color })}
           onColorPreview={(color) => props.preview('text', { color })}
           onBackgroundColorPreview={(backgroundColor) => props.preview('text', { backgroundColor })}
           onFontFamilyChange={(fontFamily) => props.update('text', { fontFamily })}
           onFontSizeChange={(fontSize) => props.update('text', { fontSize })}
+          renderFontField={(presets) => (
+            <DrawingFontField
+              fontFamily={props.fontFamily}
+              vertical={props.common.vertical}
+              getText={props.getText}
+              update={props.update}
+            >
+              {presets}
+            </DrawingFontField>
+          )}
         />
       );
     case 'simplify':
@@ -317,9 +382,11 @@ function ToolOptions(props: {
 }
 
 export function EditorDrawingOptions(props: {
+  getText?: () => string;
+  selectedFontFamily?: DrawingFontFamily | null | undefined;
   onDirectionChange: () => void;
-  onApplyToSelection: () => void;
-  onPreviewSelection: () => void;
+  onApplyToSelection: (textPatch?: Partial<DrawingToolDefaults['text']>) => void;
+  onPreviewSelection: (textPatch?: Partial<DrawingToolDefaults['text']>) => void;
   onClearSelection: () => void;
   onDeleteSelection: () => void;
   selectedType: string | null | undefined;
@@ -333,28 +400,22 @@ export function EditorDrawingOptions(props: {
   const selected =
     props.tool === 'selection' ||
     props.selectedType === props.tool ||
-    (props.tool === 'shape' && props.selectedType === 'shape');
+    (props.tool === 'shape' && props.selectedType === 'compound-shape');
   const values = selected ? selectionToolSettings : toolSettings;
 
-  const update = <Tool extends ConfigurableTool>(
-    tool: Tool,
-    patch: Partial<DrawingToolDefaults[Tool]>
-  ) => {
+  const update: DrawingSettingsUpdate = (tool, patch) => {
     const store = useEditorStore.getState();
     store.updateDrawingToolSettings(tool, patch);
     if (selected) {
       store.updateSelectionDrawingToolSettings(tool, patch);
-      props.onApplyToSelection();
+      props.onApplyToSelection(tool === 'text' ? patch : undefined);
     }
   };
 
-  const preview = <Tool extends ConfigurableTool>(
-    tool: Tool,
-    patch: Partial<DrawingToolDefaults[Tool]>
-  ) => {
+  const preview: DrawingSettingsUpdate = (tool, patch) => {
     if (!selected) return;
     useEditorStore.getState().updateSelectionDrawingToolSettings(tool, patch);
-    props.onPreviewSelection();
+    props.onPreviewSelection(tool === 'text' ? patch : undefined);
   };
 
   const common = {
@@ -382,6 +443,13 @@ export function EditorDrawingOptions(props: {
         }}
       >
         <ToolOptions
+          compound={props.selectedType === 'compound-shape'}
+          getText={props.getText ?? (() => '')}
+          fontFamily={
+            props.tool !== 'text' || props.selectedFontFamily === null
+              ? undefined
+              : (props.selectedFontFamily ?? values.text.fontFamily)
+          }
           arrowDrawFromTip={toolSettings.arrow.drawFromTip}
           common={common}
           onDirectionChange={(drawFromTip) => {

@@ -9,20 +9,23 @@ const {
   blobToDataUrlMock,
   getScenarioAssetMock,
   getScenarioProjectRecordMock,
+  getScenarioProjectEntryMock,
   listScenarioProjectSummariesMock,
   saveScenarioCaptureStepToProjectMock,
 } = vi.hoisted(() => ({
   blobToDataUrlMock: vi.fn(),
   getScenarioAssetMock: vi.fn(),
   getScenarioProjectRecordMock: vi.fn(),
+  getScenarioProjectEntryMock: vi.fn(),
   listScenarioProjectSummariesMock: vi.fn(),
   saveScenarioCaptureStepToProjectMock: vi.fn(),
 }));
 
 vi.mock('../../../composition/persistence/scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../composition/persistence/scenario/projects')>()),
-  getScenarioAsset: getScenarioAssetMock,
-  getScenarioProject: getScenarioProjectRecordMock,
+  readCommittedScenarioAsset: getScenarioAssetMock,
+  readCommittedScenarioCurrentDocument: getScenarioProjectRecordMock,
+  getScenarioProjectEntry: getScenarioProjectEntryMock,
 }));
 vi.mock('../../../platform/media-utils/data-url', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/media-utils/data-url')>()),
@@ -32,10 +35,10 @@ vi.mock('../../../composition/persistence/scenario/store/public', async (importO
   ...(await importOriginal<
     typeof import('../../../composition/persistence/scenario/store/public')
   >()),
-  getScenarioProjectRecord: getScenarioProjectRecordMock,
   listScenarioProjectSummaries: listScenarioProjectSummariesMock,
 }));
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { handleScenarioSessionQuery } from '../session-actions/queries/query';
 import {
   buildScenarioCaptureSaveFields,
   buildScenarioCaptureSaveArgs,
@@ -192,12 +195,39 @@ it('loads session payload and project selection details through shared store sea
     },
   ]);
   getScenarioProjectRecordMock.mockResolvedValue({
-    ...createGuideProject('Project 1', 'project-1'),
-    items: [createCapturedStep('slide-1')],
+    project: {
+      ...createGuideProject('Project 1', 'project-1'),
+      items: [createCapturedStep('slide-1')],
+    },
   });
 
+  getScenarioProjectEntryMock.mockResolvedValue({
+    project: createGuideProject('Project 1', 'project-1'),
+  });
   const payload = await buildScenarioSessionPayload(11, scenarioSessionService);
 
+  expect(listScenarioProjectSummariesMock).toHaveBeenCalledExactlyOnceWith({
+    recoverPublications: false,
+  });
+  for (const type of [
+    MessageType.SCENARIO_GET_SESSION,
+    MessageType.SCENARIO_GET_RESTORE_SNAPSHOT,
+  ] as const) {
+    await expect(
+      handleScenarioSessionQuery({
+        message: { type },
+        resolvedTabId: 11,
+        scenarioSessionService,
+      })
+    ).resolves.toMatchObject({
+      success: true,
+      snapshot: payload.snapshot,
+      recentSteps: payload.recentSteps,
+    });
+    expect(listScenarioProjectSummariesMock).toHaveBeenLastCalledWith({
+      recoverPublications: false,
+    });
+  }
   expect(payload.projectRevision).toBe(1);
   expect(payload.recentSteps).toEqual([
     expect.objectContaining({
@@ -213,6 +243,17 @@ it('loads session payload and project selection details through shared store sea
     id: 'project-1',
     name: 'Project 1',
   });
+});
+
+it('rechecks the selected recorder target against a subsequent trash or template change', async () => {
+  const project = createGuideProject('Project 1', 'project-1');
+  for (const entry of [
+    { project, lifecycle: { trashedAt: 0 } },
+    { project: { ...project, purpose: 'step-template' } },
+  ]) {
+    getScenarioProjectEntryMock.mockResolvedValueOnce(entry);
+    await expect(resolveProjectSelection(project.id)).rejects.toThrow();
+  }
 });
 
 it('flushes buffered captures into the selected project and clears the pending state', async () => {

@@ -1,17 +1,13 @@
-/** Dimensions of the source raster, independent of display scale and transforms. */
-export interface RasterSize {
-  readonly width: number;
-  readonly height: number;
-}
+import type { PixelBounds, RasterSize } from '../document/model/raster-geometry';
+
+export {
+  assertRasterSize,
+  type PixelBounds,
+  type RasterSize,
+} from '../document/model/raster-geometry';
 
 /** Source pixel coordinates. Pixel (x,y) has its center at (x+0.5,y+0.5). */
 export interface SourcePoint {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** Image-bounded rectangle with exclusive right and bottom edges. */
-export interface PixelBounds extends RasterSize {
   readonly x: number;
   readonly y: number;
 }
@@ -31,23 +27,6 @@ export interface RasterSourceGeometry extends RasterSize {
 
 /** Null is unrestricted. A binary 0/255 array is explicit, including all-zero arrays. */
 export type SelectionMask = Uint8Array | null;
-
-/** Reject invalid dimensions before allocating or changing raster data. */
-export function assertRasterSize(size: RasterSize): number {
-  const { width, height } = size;
-  if (
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width < 1 ||
-    height < 1 ||
-    width > 32768 ||
-    height > 32768 ||
-    width * height > 100_000_000
-  ) {
-    throw new RangeError('Invalid raster dimensions');
-  }
-  return width * height;
-}
 
 /** Validate an explicit mask without changing it. */
 export function assertSelectionMask(mask: SelectionMask, pixelCount: number): void {

@@ -84,6 +84,40 @@ function apply(mode: 'appearance' | 'replace' | 'capture', project = fixture().p
   });
 }
 
+it('checks the actual template font before staging and retries without losing the destination', async () => {
+  const { project, template, source } = fixture();
+  const initial = structuredClone(project);
+  template.style.font = 'serif';
+  io.get.mockResolvedValue(template);
+  await expect(apply('appearance', project)).rejects.toThrow('Template font');
+  source.styleOverrides.font = 'face-literata';
+  await expect(apply('replace', project)).rejects.toThrow('Template font');
+  const prepareFont = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Missing face'))
+    .mockResolvedValue(undefined);
+  const args = {
+    project,
+    baseUpdatedAt: 1,
+    expectedRevision: 7,
+    stepId: 'target-step',
+    templateId: 'template',
+    mode: 'replace' as const,
+    prepareFont,
+  };
+  await expect(applyScenarioStepTemplate(args)).rejects.toThrow('Missing face');
+  expect(prepareFont).toHaveBeenCalledWith('face-literata');
+  expect(io.asset).not.toHaveBeenCalled();
+  expect(io.commit).not.toHaveBeenCalled();
+  expect(project).toEqual(initial);
+  const { project: next } = await applyScenarioStepTemplate(args);
+  expect(next.items[0]).toMatchObject({ styleOverrides: { font: 'face-literata' } });
+  expect(io.commit).toHaveBeenCalledExactlyOnceWith(
+    next,
+    expect.objectContaining({ expectedRevision: 7 })
+  );
+});
+
 it('applies appearance without copying or replacing media and preserves the revision guard', async () => {
   const { project } = fixture();
   const { project: next } = await apply('appearance', project);

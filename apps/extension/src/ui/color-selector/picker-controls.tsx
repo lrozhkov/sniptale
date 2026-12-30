@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { normalizeColorSelectorValue } from '@sniptale/ui/color-selector/helpers';
-import type { ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
+import { isOpaqueHexInput, type ColorSelectorFormatMode } from '@sniptale/ui/color-selector/types';
 import { PickerNumberField } from './picker-number-field';
 
 const FORMAT_SWITCH_CLASS = [
@@ -104,6 +104,7 @@ export function PickerModeLabelRow(props: { mode: ColorSelectorFormatMode; onCyc
 }
 
 export function PickerManualColorField(props: {
+  localOnly?: boolean;
   mode: ColorSelectorFormatMode;
   onChange: (value: string) => void;
   onCycle: () => void;
@@ -111,6 +112,9 @@ export function PickerManualColorField(props: {
   onFocus?: (() => void) | undefined;
   onBlur?: (() => void) | undefined;
 }) {
+  const valid = props.localOnly
+    ? isOpaqueHexInput(props.value)
+    : normalizeColorSelectorValue(props.value.startsWith('#') ? props.value : '#' + props.value);
   return (
     <div className="grid gap-2">
       <PickerModeLabelRow mode={props.mode} onCycle={props.onCycle} />
@@ -121,17 +125,23 @@ export function PickerManualColorField(props: {
         value={props.value}
         onFocus={props.onFocus}
         onBlur={props.onBlur}
-        aria-invalid={
-          !normalizeColorSelectorValue(
-            props.value.startsWith('#') ? props.value : `#${props.value}`
-          ) || undefined
-        }
+        aria-invalid={!valid || undefined}
+        onPaste={(event) => {
+          if (!props.localOnly) return;
+          event.preventDefault();
+          props.onChange(event.clipboardData.getData('text/plain'));
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') props.onBlur?.();
         }}
         onChange={(event) => props.onChange(event.target.value)}
         className={HEX_INPUT_CLASS}
       />
+      {props.localOnly && !valid ? (
+        <p role="alert" className="text-xs text-[var(--sniptale-color-text-danger)]">
+          {translate('shared.ui.colorSelectorInvalid')}
+        </p>
+      ) : null}
     </div>
   );
 }

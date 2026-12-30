@@ -20,6 +20,7 @@
   --sniptale-player-thumb: #ffffff;
   --sniptale-player-thumb-halo: rgba(0, 0, 0, 0.56);
   --sniptale-player-focus: #fafafa;
+  /* The transport uses a fixed pair over the video, even on a light page. */
   --sniptale-player-primary-bg: #f4f4f5;
   --sniptale-player-primary-bg-hover: #ffffff;
   --sniptale-player-primary-fg: #18181b;
@@ -34,20 +35,13 @@
   --sniptale-player-focus: var(--sniptale-color-focus-ring);
   --sniptale-player-primary-bg: var(--sniptale-color-accent);
   --sniptale-player-primary-bg-hover: var(--sniptale-color-accent-emphasis);
-  --sniptale-player-primary-fg: var(--sniptale-color-surface-panel);
+  --sniptale-player-primary-fg: var(--sniptale-color-text-on-accent);
   --sniptale-player-primary-radius: var(--sniptale-editor-radius);
-}
-
-[data-ui='gallery.preview.player.controls'][data-fullscreen='true'] {
-  --sniptale-player-primary-fg: light-dark(
-    var(--sniptale-color-text-inverse),
-    var(--sniptale-color-surface-panel)
-  );
 }
 
 [data-ui='gallery.preview.player'][data-fullscreen='true'],
 [data-ui='gallery.preview.player'][data-fullscreen='true'] video {
-  background: #000;
+  background: var(--sniptale-color-media-base);
 }
 
 /* Integrated edge-to-edge neutral bottom transport strip in fullscreen (shared by native and editor). */

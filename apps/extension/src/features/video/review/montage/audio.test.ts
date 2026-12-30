@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { createAudioEffectInstance } from '../../audio/effects/catalog';
+import { expect, it, vi } from 'vitest';
+import * as catalog from '../../audio/effects/catalog';
 import { planQuickEditClipPlayback } from '../advanced/audio-plan';
 import { createQuickEditAdvancedState } from '../advanced/defaults';
 import { resolveQuickEditEffectiveState } from '../advanced/effective';
@@ -7,6 +7,7 @@ import { changeOriginalAudioMute } from '../advanced/original-audio-mutes';
 import { buildReviewTimeMap } from '../timeline';
 import {
   createSequenceAudioPlan,
+  sequenceRecordingMicrophones,
   detachSequenceSound,
   editSequenceSound,
   setSequenceClipAudio,
@@ -21,6 +22,9 @@ import type {
   SequenceTrack,
 } from './model';
 import { sequenceFixture } from './test-support';
+import { insertRecordingGroup } from './recording-group';
+
+const { createAudioEffectInstance } = catalog;
 
 function ids() {
   let serial = 0;
@@ -551,4 +555,247 @@ it('refuses missing, muted-by-cut or locked targets and invalid levels before ch
   expect(() => setSequenceGain([], { ...duck, fadeIn: -1 })).toThrow(RangeError);
   expect(() => setSequenceGain([], { ...duck, volume: Infinity })).toThrow(RangeError);
   expect(initial).toEqual(sequenceFixture());
+});
+
+it('keeps the detached take isolated from screen levels when the same file is used twice', () => {
+  const { sounds } = detachSequenceSound(initial, 'screen', 'a1', 'voiceover', () => 'voice');
+  const sequence = { ...initial, sounds };
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const phrases = [{ start: 1, end: 2, gain: 1.5, clarity: false }];
+  state.audio.speechEnhancement = [{ kind: 'sound', id: 'voice', denoise: false, phrases }];
+  const planner = () =>
+    createSequenceAudioPlan(
+      sequence,
+      resolveQuickEditEffectiveState(state, undefined, sequence).sequenceMix
+    );
+  expect(
+    planner()
+      .speechParts()
+      .map(({ target }) => target)
+  ).toEqual([
+    { kind: 'occurrence', id: 'first' },
+    { kind: 'sound', id: 'voice' },
+  ]);
+  const [original, voice] = planner().entries();
+  expect(original?.audioProcessing).toBeUndefined();
+  expect(voice?.audioProcessing).toMatchObject({ speechLevels: phrases });
+  state.audio.speechEnhancement = [{ kind: 'occurrence', id: 'first', denoise: false, phrases }];
+  const swapped = planner().entries();
+  expect(swapped[0]?.audioProcessing).toMatchObject({ speechLevels: phrases });
+  expect(swapped[1]?.audioProcessing).toBeUndefined();
+});
+
+it('shares immutable speech in both neutral splits and overlapping file windows', () => {
+  const state = createQuickEditAdvancedState();
+  const phrases = [1, 7].map((start) => ({ start, end: start + 1, gain: 1.2, clarity: true }));
+  state.audio.speechEnhancement = [{ kind: 'occurrence', id: 'first', phrases, denoise: false }];
+  const track = divideClip(screen, 'a1', 4, ids());
+  const sequence = { ...initial, tracks: [track] };
+  const mix = resolveQuickEditEffectiveState(state, undefined, sequence).sequenceMix;
+  const plan = createSequenceAudioPlan(sequence, mix);
+  expect(plan.entries()).toMatchObject([{ audioProcessing: { speechLevels: phrases } }]);
+  expect(plan.speechParts().map(({ entry }) => [entry.sourceOffset, entry.duration])).toEqual([
+    [0, 4],
+    [4, 8],
+  ]);
+  const repeated = createSequenceAudioPlan(
+    onTrack({
+      clips: Array.from({ length: 8 }, (_, i) => ({ ...first, id: 'clip-' + i, start: i * 12 })),
+    }),
+    mix
+  );
+  for (const entries of [repeated.entries(), repeated.speechParts().map((part) => part.entry)]) {
+    expect(entries).toHaveLength(8);
+    for (const entry of entries)
+      expect(
+        (entry.audioProcessing as import('../speech-enhancement').ReviewSpeechProcessing)
+          .speechLevels
+      ).toBe(phrases);
+  }
+});
+
+it('processes the joined window but skips independent repeats outside its only phrase', () => {
+  const state = createQuickEditAdvancedState();
+  const phrases = [{ start: 7, end: 8, gain: 1.2, clarity: true }];
+  state.audio.speechEnhancement = [{ kind: 'occurrence', id: 'first', phrases, denoise: false }];
+  const split = divideClip(screen, 'a1', 4, ids());
+  const tail = { ...split.clips[0]!, id: 'again', start: 12 };
+  const sequence = onTrack({ clips: [...split.clips, tail] });
+  const mix = resolveQuickEditEffectiveState(state, undefined, sequence).sequenceMix;
+  const plan = createSequenceAudioPlan(sequence, mix);
+  expect(plan.entries()[0]).toMatchObject({
+    duration: 12,
+    audioProcessing: { speechLevels: phrases },
+  });
+  expect(plan.entries()[1]!.audioProcessing).toBeUndefined();
+  const manual = {
+    version: 1 as const,
+    bypassed: false,
+    effects: [createAudioEffectInstance('eq', ids()())],
+  };
+  const withEq = onTrack({
+    clips: sequence.tracks[0]!.clips,
+    audio: { ...screen.audio, audioProcessing: manual },
+  });
+  expect(createSequenceAudioPlan(withEq, mix).entries()[1]!.audioProcessing).toEqual(manual);
+});
+
+it('links a confirmed microphone by recording group and keeps the separate signal in basic mode', () => {
+  const display: SequenceSource = {
+    ...original,
+    recording: { id: 'screen', groupId: 'lesson', role: 'display' },
+  };
+  const microphone: SequenceSource = {
+    ...original,
+    id: 'mic',
+    assetId: 'mic-asset',
+    mediaId: 'mic-media',
+    width: 0,
+    height: 0,
+    mimeType: 'audio/webm',
+    recording: { id: 'independent', groupId: 'lesson', role: 'microphone' },
+  };
+  const sequence = insertRecordingGroup(
+    { ...initial, sources: [display] },
+    [{ source: microphone, offset: 0 }],
+    ids()
+  );
+  expect(sequenceRecordingMicrophones(sequence, screen)).toEqual(sequence.sounds);
+  const foreign = { ...microphone, recording: { ...microphone.recording!, groupId: 'other' } };
+  expect(
+    sequenceRecordingMicrophones({ ...sequence, sources: [display, foreign] }, screen)
+  ).toEqual([]);
+  const state = createQuickEditAdvancedState();
+  const id = sequence.sounds[0]!.id;
+  const phrases = [{ start: 0, end: 1, gain: 1.2, clarity: false }];
+  state.audio.speechEnhancement = [{ kind: 'sound', id, phrases, denoise: false }];
+  const plan = createSequenceAudioPlan(
+    sequence,
+    resolveQuickEditEffectiveState(state, undefined, sequence).sequenceMix
+  );
+  expect(plan.speechParts().find((item) => item.microphone)?.target).toEqual({ kind: 'sound', id });
+  expect(plan.entries()[1]?.audioProcessing).toMatchObject({ speechLevels: phrases });
+  expect(plan.entries()[0]?.audioProcessing).toBeUndefined();
+});
+
+it('keeps plain source audio without opening the catalog but refuses a required unavailable chain', () => {
+  const processing = {
+    version: 1 as const,
+    bypassed: false,
+    effects: [createAudioEffectInstance('eq', ids()())],
+  };
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  const mix = resolveQuickEditEffectiveState(state, undefined, initial).sequenceMix!;
+  const combine = vi.spyOn(catalog, 'placementProcessing').mockImplementation(() => {
+    throw Error('catalog unavailable');
+  });
+  try {
+    expect(createSequenceAudioPlan(initial)(1)).toMatchObject([
+      { sourceId: original.id, volume: 1, sourceTime: 1 },
+    ]);
+    expect(combine).not.toHaveBeenCalled();
+    const local = onTrack({ audio: { ...screen.audio, audioProcessing: processing } });
+    expect(() => createSequenceAudioPlan(local)).toThrow('catalog unavailable');
+    expect(combine).toHaveBeenLastCalledWith(processing, undefined);
+    expect(() =>
+      createSequenceAudioPlan(initial, {
+        ...mix,
+        mode: 'advanced',
+        original: { ...screen.audio, audioProcessing: processing },
+      })
+    ).toThrow('catalog unavailable');
+    expect(combine).toHaveBeenLastCalledWith(undefined, processing);
+  } finally {
+    combine.mockRestore();
+  }
+});
+
+function rampTrack() {
+  return {
+    ...first,
+    sourceStart: 2,
+    sourceEnd: 10,
+    rate: 4,
+    ramp: {
+      version: 1,
+      mode: 'speed',
+      curve: 'smooth',
+      sourceStart: 2,
+      sourceEnd: 10,
+      seconds: 2.45,
+      inSeconds: 0.4,
+      outSeconds: 0.8,
+      windowStart: 0,
+      windowEnd: 2.45,
+    },
+  } satisfies SequenceClip;
+}
+
+it('keeps one ramp across a neutral audio split and preserves its file slip and gain boundaries', () => {
+  const clip = { ...rampTrack(), audio: { offset: 0.25, fadeIn: 0.1 } };
+  const screenAudio = {
+    ...screen.audio,
+    ranges: [{ id: 'step', start: 2.0625, end: 2.75, volume: 0.5 }],
+  };
+  const sequence = onTrack({ clips: [clip], audio: screenAudio });
+  const split = divideClip(sequence.tracks[0]!, clip.id, 0.2, ids());
+  for (const project of [
+    sequence,
+    onTrack(split),
+    detachSequenceSound(sequence, 'screen', 'a1', 'music', ids()),
+  ]) {
+    const at = createSequenceAudioPlan(project);
+    expect(at(0.2)[0]).toMatchObject({ sourceTime: 2.0625, volume: 0.5 });
+    expect(at(0.4)[0]?.sourceTime).toBeCloseTo(2.75, 12);
+    expect(at(1.15)[0]?.sourceTime).toBeCloseTo(5.75, 12);
+    expect(at.entries()).toHaveLength(1);
+    expect(at.entries()[0]?.ramp?.duration).toBeCloseTo(2.45, 12);
+    expectPlayback(project, [0.05, 0.2, 0.4, 1.15, 2.36]);
+  }
+  const clipped = withClip({ ...clip, audio: { offset: 2.3125 } });
+  expect(createSequenceAudioPlan(clipped).entries()[0]?.timelineStart).toBeCloseTo(0.2, 12);
+  expect(createSequenceAudioPlan(clipped)(0.1)).toEqual([]);
+  expect(createSequenceAudioPlan(clipped)(0.4)[0]?.sourceTime).toBeCloseTo(0.6875, 12);
+});
+
+it('advances a ramp through an opted out hold then pauses the source and keeps independent music', () => {
+  const hold = {
+    id: 'skip',
+    at: 2.3125,
+    duration: 0.2,
+    frameTime: 2.3125,
+    frameDuration: 1 / 30,
+    shiftAudio: false,
+    shiftCamera: true,
+  };
+  const clip = {
+    ...rampTrack(),
+    holds: [hold, { ...hold, id: 'stop', at: 6, frameTime: 6, shiftAudio: true }],
+  };
+  const sequence = withClip(clip);
+  const detached = detachSequenceSound(sequence, 'screen', 'a1', 'music', ids());
+  const split = editSequenceSound(
+    detached,
+    detached.sounds[0]!.id,
+    { kind: 'split', time: 0.4 },
+    () => 'split',
+    new Set()
+  );
+  for (const project of [sequence, detached, split]) {
+    const at = createSequenceAudioPlan(project);
+    expect(at(0.4)[0]?.sourceTime).toBeCloseTo(3, 12);
+    expect(at(1.15)[0]?.sourceTime).toBeCloseTo(6, 12);
+    expect(at(1.4)).toEqual([]);
+    expect(at(1.6)[0]?.sourceTime).toBeCloseTo(7, 12);
+    expect(at(2.66)).toEqual([]);
+    expectPlayback(project, [0, 0.21, 0.42, 0.88, 1.4, 1.6, 2.4]);
+  }
+  const muted = withClip({ ...clip, audio: { speedMode: 'mute' } });
+  expect(createSequenceAudioPlan(muted)(0.2)).toEqual([]);
+  expect(
+    createSequenceAudioPlan({ ...muted, sounds: detached.sounds })(0.2)[0]?.sourceTime
+  ).toBeCloseTo(2.3125, 12);
 });

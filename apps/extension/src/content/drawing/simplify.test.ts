@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { Image as CanvasImage } from 'canvas';
+import { Image as CanvasImage } from '@napi-rs/canvas';
 import { createSimplifyRaster } from '../../features/simplify/raster';
 import {
   createDrawingSession,
@@ -501,6 +501,7 @@ it('keeps the shared manual Image glyph proportions after a nonuniform resize', 
     if (request.operation === 'prepare') {
       const image = new Image();
       image.src = request.dataUrl;
+      await image.decode();
       preparedCanvas = document.createElement('canvas');
       preparedCanvas.width = image.width;
       preparedCanvas.height = image.height;
@@ -567,9 +568,10 @@ it('keeps the shared manual Image glyph proportions after a nonuniform resize', 
   );
   const accepted = session.getSnapshot().document.objects[0];
   if (accepted?.kind !== 'simplify' || !accepted.result) throw new Error('Missing primitive');
-  const glyphAspect = (object: DrawingSimplifyObject) => {
+  const glyphAspect = async (object: DrawingSimplifyObject) => {
     const image = new Image();
     image.src = object.result!.dataUrl;
+    await image.decode();
     const display = document.createElement('canvas');
     display.width = object.bounds.width;
     display.height = object.bounds.height;
@@ -591,17 +593,17 @@ it('keeps the shared manual Image glyph proportions after a nonuniform resize', 
       }
     return (Math.max(...xs) - Math.min(...xs) + 1) / (Math.max(...ys) - Math.min(...ys) + 1);
   };
-  const before = glyphAspect(accepted);
+  const before = await glyphAspect(accepted);
   await runtime.transform([{ ...accepted, bounds: { ...accepted.bounds, width: 120 } }]);
   const resized = session.getSnapshot().document.objects[0];
   if (resized?.kind !== 'simplify') throw new Error('Missing resized primitive');
-  expect(glyphAspect(resized)).toBeCloseTo(before, 1);
+  expect(await glyphAspect(resized)).toBeCloseTo(before, 1);
   expect(resized.result?.width).toBe(120);
   expect(resized.source).toBe(source);
   await runtime.transform([{ ...resized, bounds: { ...resized.bounds, x: 350, width: 180 } }]);
   const outside = session.getSnapshot().document.objects[0];
   if (outside?.kind !== 'simplify') throw new Error('Missing primitive outside source');
-  expect(glyphAspect(outside)).toBeCloseTo(before, 1);
+  expect(await glyphAspect(outside)).toBeCloseTo(before, 1);
   expect(outside.result?.width).toBe(180);
   expect(outside.source).toBe(source);
   runtime.dispose();

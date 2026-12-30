@@ -1,7 +1,9 @@
+import { incomingRenderReplySchema } from '@sniptale/runtime-contracts/video/render-jobs';
 import { parseNativeHistoryInboundMessage } from './parser-attachments';
+import { parseRecordingSetMessage } from './parser-recording-set';
 // policyStateIds: [] - native parser routing uses static message type tables only.
 import { fail, ok, type ParseResult } from './parser-shared';
-import { isAppHello } from './parser-platform';
+import { parseAppHello } from './parser-platform';
 import { isControllerLease, isPong, isSettingsAccepted, isConnectionClosed } from './parser-status';
 import { isCommandAccepted, isOpenSettingsRequest, isTrayActionRequest } from './parser-control';
 import {
@@ -17,7 +19,6 @@ import {
 import type {
   AppCommandAcceptedMessage,
   AppControllerLeaseMessage,
-  AppHelloMessage,
   AppOpenSettingsRequestedMessage,
   AppOperationFailedMessage,
   AppPongMessage,
@@ -32,6 +33,16 @@ import type {
   AppTrayActionRequestedMessage,
   NativeAppInboundMessage,
 } from './types';
+
+const setFields = [
+  'deliveryId',
+  'manifestJson',
+  'manifestSha256',
+  'acceptId',
+  'primaryKey',
+  'key',
+  'members',
+];
 
 const historyMessageTypes = new Set<unknown>([
   'app.recording.attachment.manifest',
@@ -63,10 +74,10 @@ function validateStatusMessageByType(
       return isConnectionClosed(value)
         ? ok(value)
         : fail('malformed-message', 'Invalid app.connection.closed');
-    case 'app.hello':
-      return isAppHello(value)
-        ? ok(value as unknown as AppHelloMessage)
-        : fail('malformed-message', 'Invalid app.hello');
+    case 'app.hello': {
+      const hello = parseAppHello(value);
+      return hello ? ok(hello) : fail('malformed-message', 'Invalid app.hello');
+    }
     case 'app.controller.lease':
       return isControllerLease(value)
         ? ok(value as unknown as AppControllerLeaseMessage)
@@ -150,6 +161,20 @@ export function validateMessageByType(
   value: Record<string, unknown>
 ): ParseResult<NativeAppInboundMessage> {
   const type = value['type'];
+  if (typeof type === 'string' && type.startsWith('app.recording.set.')) {
+    return parseRecordingSetMessage(value);
+  }
+  if (
+    typeof type === 'string' &&
+    type.startsWith('app.recording.') &&
+    setFields.some((field) => Object.hasOwn(value, field))
+  ) {
+    return fail('malformed-message', 'Unexpected recording set fields.');
+  }
+  if (type === 'app.render.reply') {
+    const reply = incomingRenderReplySchema.safeParse(value);
+    return reply.success ? ok(reply.data) : fail('malformed-message', 'Invalid app.render.reply');
+  }
   if (historyMessageTypes.has(type)) return parseNativeHistoryInboundMessage(value);
   if (statusMessageTypes.has(type as string)) {
     return validateStatusMessageByType(value);

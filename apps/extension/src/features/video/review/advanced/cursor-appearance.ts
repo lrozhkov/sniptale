@@ -4,7 +4,7 @@ import {
   cursorMotionSegment,
   type CursorMotionShape,
 } from '../../project/cursor-motion';
-import { evaluateCursorFocusSegment } from '../../project/cursor-focus-path/evaluator';
+import { evaluateReviewCursorSegment } from '../timeline-placement';
 import { resolveRecordingTarget } from '../../project/recording-target';
 import type { CursorTrajectoryDescriptor } from '../../project/cursor-trajectory/types';
 import type { RecordingActionEvent, VideoProjectCursorSample } from '../../project/types';
@@ -16,6 +16,7 @@ import type {
   QuickEditCursorAppearanceMode,
   QuickEditCursorAppearanceSet,
   QuickEditCursorMotion,
+  ProjectedCursorMotion,
   QuickEditCursorMotionInherit,
 } from './types';
 
@@ -54,7 +55,7 @@ interface ResolvedReviewCursorFrame {
 
 interface ResolveReviewCursorFrameInput {
   /** Effective (projected & track-gated) authored cursor motions, if cursor track is active. */
-  cursorMotions?: readonly QuickEditCursorMotion[] | undefined;
+  cursorMotions?: readonly ProjectedCursorMotion[] | undefined;
   /** Effective track cursor appearance, if cursor track is active. */
   cursorAppearance?: QuickEditCursorAppearance | undefined;
   /** Bounded recorded cursor facts for the current frame/window (null/undefined when unavailable). */
@@ -476,10 +477,11 @@ export function resolveReviewCursorFrame(
           ? evaluateRecordedCursorPosition(recordedFacts, finiteSourceTime)
           : null;
     } else {
-      const evaluated = evaluateCursorFocusSegment(
+      const evaluated = evaluateReviewCursorSegment(
         cursorMotionSegment(activeMotion),
         clock(activeMotion),
-        0.5
+        0.5,
+        activeMotion.projection
       );
       position = evaluated ? { x: evaluated.x, y: evaluated.y } : null;
     }

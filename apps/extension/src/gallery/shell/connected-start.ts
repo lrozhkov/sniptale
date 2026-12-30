@@ -25,9 +25,17 @@ function startCatalog(items: GalleryItem[]): StartCatalog {
   const projects: StartCatalog['projects'] = [];
   for (const item of items) {
     if (item.type === 'quick-edit-project' && item.lifecycle?.trashedAt === undefined)
-      projects.push({ ...item.project, thumbnailId: item.id });
+      projects.push({
+        ...item.project,
+        thumbnailId: item.id,
+        folderItem: { kind: 'video-review', id: item.project.aggregateId },
+      });
   }
-  return { projects, videos: startVideos(items.filter(isGalleryMediaItem)) };
+  const videos = items.filter(isGalleryMediaItem).map((item) => ({
+    ...item,
+    folderItem: { kind: 'media' as const, id: item.entityId ?? item.id },
+  }));
+  return { projects, videos: startVideos(videos) };
 }
 
 /** The server owns the catalogue and creates the workspace in its active idle generation. */

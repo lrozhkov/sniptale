@@ -16,11 +16,13 @@ const NVMRC_PATH = '.nvmrc';
 const NPMRC_PATH = '.npmrc';
 const PACKAGE_JSON_PATH = 'package.json';
 const PACKAGE_LOCK_PATH = 'package-lock.json';
+const JSCONFIG_PATH = 'jsconfig.json';
 const TSCONFIG_PATH = 'tsconfig.json';
 const TSCONFIG_NODE_PATH = 'tsconfig.node.json';
 const VITE_CONFIG_PATH = 'apps/extension/vite.config.ts';
 
 const REQUIRED_TSCONFIG_FLAGS = {
+  strict: true,
   target: 'ES2024',
   forceConsistentCasingInFileNames: true,
   noUncheckedSideEffectImports: true,
@@ -28,6 +30,10 @@ const REQUIRED_TSCONFIG_FLAGS = {
 };
 
 const REQUIRED_TSCONFIG_NODE_FLAGS = {
+  strict: true,
+  composite: true,
+  noEmit: true,
+  allowJs: true,
   forceConsistentCasingInFileNames: true,
   noUncheckedSideEffectImports: true,
   verbatimModuleSyntax: true,
@@ -45,7 +51,7 @@ const REQUIRED_PACKAGE_DEPENDENCY_BASELINES = {
 const REQUIRED_PACKAGE_DEV_DEPENDENCY_BASELINES = {
   '@types/react': /^\^19\.3\.\d+$/u,
   '@types/react-dom': /^\^19\.3\.\d+$/u,
-  '@vitejs/plugin-react': /^\^6\.1\.\d+$/u,
+  '@vitejs/plugin-react': /^\^6\.4\.\d+$/u,
 };
 
 function createViolation(file, message) {
@@ -83,6 +89,29 @@ function arraysMatch(left, right) {
     left.length === right.length &&
     left.every((value, index) => value === right[index])
   );
+}
+
+function collectEditorProjectViolations(rootDir) {
+  let config;
+  try {
+    config = readTsConfig(JSCONFIG_PATH, rootDir);
+  } catch {
+    return [createViolation(JSCONFIG_PATH, 'The editor project link is missing or invalid')];
+  }
+
+  const references = config?.references;
+  if (
+    !arraysMatch(config?.files, []) ||
+    !arraysMatch(config?.include ?? [], []) ||
+    config?.extends !== undefined ||
+    config?.compilerOptions !== undefined ||
+    !Array.isArray(references) ||
+    references.length !== 1 ||
+    ![TSCONFIG_NODE_PATH, `./${TSCONFIG_NODE_PATH}`].includes(references[0]?.path)
+  ) {
+    return [createViolation(JSCONFIG_PATH, 'The editor must reference only tsconfig.node.json')];
+  }
+  return [];
 }
 
 function collectCompilerOptionViolations({ file, compilerOptions, requiredFlags }) {
@@ -253,6 +282,7 @@ export function collectConfigPolicyViolations({ rootDir = repoRoot } = {}) {
   const viteConfigSource = readText(VITE_CONFIG_PATH, rootDir);
 
   return [
+    ...collectEditorProjectViolations(rootDir),
     ...collectCompilerOptionViolations({
       file: TSCONFIG_PATH,
       compilerOptions: tsconfigCompilerOptions,

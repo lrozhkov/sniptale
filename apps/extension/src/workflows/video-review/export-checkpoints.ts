@@ -55,7 +55,7 @@ type EncodedChunk = {
 };
 
 const CHUNK_SECONDS = 5;
-const CHECKPOINT_FORMAT_VERSION = 1;
+const CHECKPOINT_FORMAT_VERSION = 2;
 
 /** A segmented encoder may not be able to share one final decoder configuration. */
 export class ReviewExportCheckpointIncompatible extends Error {}

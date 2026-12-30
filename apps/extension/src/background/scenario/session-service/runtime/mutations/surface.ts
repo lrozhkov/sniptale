@@ -12,8 +12,11 @@ export function createScenarioSessionServiceSurfaceMutationApi(core: ScenarioSes
       return runPersistedMutation({
         cloneResult: (surface) => ({ ...surface }),
         core,
-        mutate: () =>
-          updateScenarioRecorderSurfaceState(core.getMutableSurface(tabId), surfaceState),
+        mutate: () => {
+          // The session map determines which tabs are persisted.
+          core.getMutableSession(tabId);
+          return updateScenarioRecorderSurfaceState(core.getMutableSurface(tabId), surfaceState);
+        },
       });
     },
   };

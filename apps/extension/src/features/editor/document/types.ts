@@ -8,6 +8,7 @@ import type { BorderPreset } from '../../highlighter/contracts';
 import type { EditorRasterEffect } from './effects';
 import type { EditorRichShapeDocumentObject } from './rich-shape/types';
 import type { EditorImageSettings } from './image-types';
+import type { EditorImageComposition } from './image-composition';
 import type { EditorGradientColorStop } from './gradient';
 
 export type EditorTool =
@@ -42,6 +43,7 @@ export type EditorObjectType =
   | 'meta-stamp'
   | 'rich-shape'
   | 'vector-element'
+  | 'compound-shape'
   | 'group';
 
 type BrowserFrameCanvasMode = 'resize' | 'keep-size';
@@ -147,9 +149,29 @@ interface EditorDocumentBase {
 }
 
 export type EditorDocument = EditorDocumentBase &
-  ({ version: 2 } | { version: 3 } | { version: 4 });
+  (
+    | { version: 2 }
+    | { version: 3 }
+    | { version: 4 }
+    | { version: 5 }
+    | { version: 6 }
+    | { version: 7 }
+    | { version: 8 }
+  );
+
+export interface EditorLayerMaskPreview {
+  enabled: boolean;
+  linked: boolean;
+  editable: boolean;
+  editing: boolean;
+  content: string | null;
+  mask: string | null;
+}
 
 export interface EditorLayerChild {
+  layerMask?: EditorLayerMaskPreview;
+  compoundPart?: boolean;
+  composition?: EditorImageComposition;
   effects?: EditorRasterEffect[];
   id: string;
   name: string;
@@ -163,6 +185,8 @@ export interface EditorLayerChild {
 }
 
 export interface EditorLayerItem {
+  layerMask?: EditorLayerMaskPreview;
+  composition?: EditorImageComposition;
   effectCount: number;
   effects: EditorRasterEffect[];
   id: string;

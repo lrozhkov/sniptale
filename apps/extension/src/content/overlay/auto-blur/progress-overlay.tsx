@@ -13,7 +13,7 @@ const AUTO_BLUR_PROGRESS_OVERLAY_CLASS_NAME = [
 const AUTO_BLUR_PROGRESS_CARD_CLASS_NAME = [
   'grid w-[min(360px,calc(100vw-40px))] justify-items-center gap-3 rounded-[18px] border',
   'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
-  'px-6 py-5 text-center shadow-[var(--sniptale-shadow-lg)]',
+  'px-6 py-5 text-center shadow-[var(--sniptale-shadow-floating-strong)]',
 ].join(' ');
 
 function AutoBlurProgressSurface(props: { onCancel: () => void }) {

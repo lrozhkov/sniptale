@@ -40,13 +40,14 @@ async function updateImagePresentation(
   editRevision: number,
   state: EditorSessionAutosaveState,
   contextGeneration: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  exiting: boolean
 ): Promise<void> {
   if (!context.renderPresentation) return;
   const interactionRevision = state.interactionRevision;
   const isCurrent = () =>
     !signal.aborted &&
-    !state.rasterEditingActive &&
+    (exiting || !state.rasterEditingActive) &&
     !state.interactionActive &&
     state.interactionRevision === interactionRevision &&
     isCurrentPresentation(state, context, contextGeneration, revision, editRevision);
@@ -90,7 +91,8 @@ function startImagePresentation(
   context: ActiveEditorSessionContext,
   revision: number,
   editRevision: number,
-  state: EditorSessionAutosaveState
+  state: EditorSessionAutosaveState,
+  exiting = false
 ): Promise<void> {
   if (state.presentationRetryPromise) return state.presentationRetryPromise;
   const abortController = new AbortController();
@@ -101,7 +103,8 @@ function startImagePresentation(
     editRevision,
     state,
     state.contextGeneration,
-    abortController.signal
+    abortController.signal,
+    exiting
   );
   state.presentationRetryPromise = task;
   return task.finally(() => {
@@ -113,6 +116,25 @@ function startImagePresentation(
       scheduleImagePresentation(current, current.durableRevision, state.autosaveRevision, state);
     }
   });
+}
+
+/** Finish the committed preview before the Library removes this editor and its debounce timer. */
+export async function flushImagePresentationForExit(
+  state: EditorSessionAutosaveState,
+  isCurrent: () => boolean
+): Promise<void> {
+  if (state.presentationRetryPromise) await state.presentationRetryPromise;
+  const context = state.activeContext;
+  if (!context || !state.presentationPending || !isCurrent()) return;
+  clearPendingPresentationTimer(state);
+  // The explicit save has already materialized any raster edits.
+  await startImagePresentation(
+    context,
+    context.durableRevision,
+    state.autosaveRevision,
+    state,
+    true
+  );
 }
 
 export function scheduleImagePresentation(

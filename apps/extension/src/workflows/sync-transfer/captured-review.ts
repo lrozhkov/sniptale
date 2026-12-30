@@ -9,7 +9,12 @@ import {
 import { createArchivePathAllocator } from '../../composition/archive-transfer';
 import type { AssetRef } from '../../composition/persistence/assets';
 import type { MediaLibraryItem } from '../../composition/persistence/media-library/contracts';
-import type { VideoReviewBackupDatabase } from '../../composition/persistence/review-workspaces/backup-restore';
+import type { RampWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import {
+  isRampSnapshot,
+  type VideoReviewBackupDatabase,
+} from '../../composition/persistence/review-workspaces/backup-restore';
 import {
   ASSET_REFS_STORE,
   IMAGE_WORKSPACES_STORE,
@@ -29,6 +34,7 @@ import {
   parseCapturedVideoReviewRows,
   type CapturedVideoReviewRows,
 } from '../../composition/persistence/sync-capture/review-snapshot';
+import { parseRampSyncRoot } from './prepared-root';
 import { buildMediaRootInventory } from '../media-hub-backup/v6/inventory/media';
 import { createMediaHubBackupExportOptions } from '../media-hub-backup/v6/options';
 import { parsePortableMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
@@ -40,6 +46,7 @@ export async function encodeCapturedVideoReviewRoot(
 ) {
   const rows = parseCapturedVideoReviewRows(value);
   if (!rows) throw new Error('Invalid frozen video review.');
+  const reader = isRampSnapshot(rows.review) ? readSpeedRamps : undefined;
   const originals = new Map((rows.reviewSources ?? []).map((item) => [item.media.id, item.ref]));
   const deferred = createCapturedAssetInventory(
     [rows.source.ref, ...originals.values(), ...rows.refs],
@@ -49,9 +56,12 @@ export async function encodeCapturedVideoReviewRoot(
   const sourceMediaId = rows.source.media.id;
   const item: MediaLibraryItem = { ...rows.source.media, hasThumbnail: false };
   const roots = await buildMediaRootInventory({
-    db: frozenReviewDatabase(rows),
+    db: detachedReviewDatabase(rows),
     items: [item],
-    ...(aggregateId !== sourceMediaId ? { reviewWorkspaceHeads: [rows.review.workspace] } : {}),
+    ...(aggregateId !== sourceMediaId
+      ? { reviewWorkspaceHeads: [reader ? { aggregateId, sourceMediaId } : rows.review.workspace] }
+      : {}),
+    ...(reader ? { reader, includeLibraryRelationships: true } : {}),
     expectedReview: rows.review,
     options: createMediaHubBackupExportOptions({
       includeDrafts: false,
@@ -68,7 +78,14 @@ export async function encodeCapturedVideoReviewRoot(
     throw new Error('Frozen video review inventory differs from its root.');
   deferred.assertUsed();
   const { objects, metadata } = await loadCapturedInventory(roots[0]!);
-  const portable = parsePortableMediaMetadata(metadata);
+  const envelope = createCapturedRootEnvelope(
+    roots[0]!,
+    { metadata, objects },
+    deferred.descriptors()
+  );
+  const portable = reader
+    ? (await parseRampSyncRoot(envelope, sourceMediaId, reader)).metadata
+    : parsePortableMediaMetadata(metadata);
   if (!portable.videoReview)
     throw new Error('Frozen video review inventory is missing its review.');
   const refs = new Map(rows.refs.map((ref) => [ref.assetId, ref]));
@@ -86,11 +103,6 @@ export async function encodeCapturedVideoReviewRoot(
     bind(item.originalObjectId, originals.get(item.entry.id));
   for (const asset of portable.reviewAssets ?? [])
     bind(asset.objectId, refs.get(assets.get(asset.entry.id)?.assetId ?? ''));
-  const envelope = createCapturedRootEnvelope(
-    roots[0]!,
-    { metadata, objects },
-    deferred.descriptors()
-  );
   return {
     envelope,
     objects,
@@ -101,6 +113,7 @@ export async function encodeCapturedVideoReviewRoot(
 }
 
 interface FrozenReviewDatabase extends VideoReviewBackupDatabase {
+  readonly frozenRampReview?: RampWorkspaceSnapshot;
   get(store: string, key: unknown): Promise<unknown>;
 }
 
@@ -109,6 +122,10 @@ type FrozenMediaRows = Omit<CapturedVideoReviewRows, 'review' | 'thumbnail'> &
 
 /** Provides the backup inventory with frozen native rows and no live database access. */
 export function frozenReviewDatabase(source: FrozenMediaRows): FrozenReviewDatabase {
+  return detachedReviewDatabase(source);
+}
+
+function detachedReviewDatabase(source: FrozenMediaRows): FrozenReviewDatabase {
   const snapshot = structuredClone(source);
   const sourceMedia = snapshot.source.media;
   // Legacy source captures declare an original only; authored Image checkpoints use their own encoder.
@@ -220,7 +237,11 @@ export function frozenReviewDatabase(source: FrozenMediaRows): FrozenReviewDatab
   ]);
   return {
     get,
-    ...(snapshot.review?.workspace.formatVersion === 5 ? { frozenReview: snapshot.review } : {}),
+    ...(snapshot.review && isRampSnapshot(snapshot.review)
+      ? { frozenRampReview: snapshot.review }
+      : snapshot.review?.workspace.formatVersion === 5
+        ? { frozenReview: snapshot.review }
+        : {}),
     transaction(stores, mode) {
       if (mode !== 'readonly' || !stores.length || stores.some((store) => !sidecars.has(store)))
         throw new Error('Frozen video review transaction is unsupported.');

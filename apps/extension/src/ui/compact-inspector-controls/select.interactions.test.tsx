@@ -35,6 +35,7 @@ it('opens from keyboard onto the selected option and renders the selected marker
   );
 
   const trigger = getTrigger();
+  expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
   await act(async () => {
     trigger!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
     await nextFrame();

@@ -67,12 +67,21 @@ export function useCommandPress({
     const document = element?.ownerDocument;
     const window = document?.defaultView;
     const localRoot = element?.getRootNode();
-    const onPointerUp = (event: PointerEvent) => {
-      if (source.current !== 'pointer' || event.pointerId !== pointerId.current) return;
+    const privateRoot =
+      localRoot instanceof ShadowRoot && localRoot.mode === 'closed' ? localRoot : null;
+    const onPointerUp = (event: Event) => {
+      const id = 'pointerId' in event ? event.pointerId : undefined;
+      if (source.current !== 'pointer' || id !== pointerId.current) return;
       if (!isComposedEventWithinElement(event, element)) {
         canceledPointer.current = true;
       }
       release();
+    };
+    const onDocumentPointerUp = (event: PointerEvent) => {
+      // Only a listener inside a closed root can distinguish its commands. The host
+      // bubble listener also handles a direct release on the host's own padding.
+      if (privateRoot && event.composedPath().includes(privateRoot.host)) return;
+      onPointerUp(event);
     };
     const onPointerCancel = (event: PointerEvent) => {
       if (event.pointerId === pointerId.current) cancel();
@@ -84,7 +93,9 @@ export function useCommandPress({
       if ('key' in event && event.key === 'Escape' && !isComposedEventWithinElement(event, element))
         cancel();
     };
-    document?.addEventListener('pointerup', onPointerUp, true);
+    document?.addEventListener('pointerup', onDocumentPointerUp, true);
+    privateRoot?.addEventListener('pointerup', onPointerUp, true);
+    privateRoot?.host.addEventListener('pointerup', onPointerUp);
     document?.addEventListener('pointercancel', onPointerCancel, true);
     document?.addEventListener('visibilitychange', onVisibility);
     document?.addEventListener('keydown', onExternalEscape, true);
@@ -93,7 +104,9 @@ export function useCommandPress({
       localRoot.addEventListener('keydown', onExternalEscape, true);
     window?.addEventListener('blur', cancel);
     return () => {
-      document?.removeEventListener('pointerup', onPointerUp, true);
+      document?.removeEventListener('pointerup', onDocumentPointerUp, true);
+      privateRoot?.removeEventListener('pointerup', onPointerUp, true);
+      privateRoot?.host.removeEventListener('pointerup', onPointerUp);
       document?.removeEventListener('pointercancel', onPointerCancel, true);
       document?.removeEventListener('visibilitychange', onVisibility);
       document?.removeEventListener('keydown', onExternalEscape, true);

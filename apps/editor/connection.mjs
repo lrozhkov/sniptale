@@ -56,15 +56,7 @@ function attach(socket, directory, dispatch) {
     provider.close();
     void output.close().catch(() => undefined);
   });
-  async function execute(command) {
-    if (command.type === 'export.start') output.grant(command);
-    try {
-      return await call('command', command);
-    } catch (error) {
-      if (command.type === 'export.start') await output.revoke(command.requestId);
-      throw error;
-    }
-  }
+  const execute = (command) => output.withGrant(command, () => call('command', command));
   const commands = dispatch({ execute, active: () => call('active') });
   return {
     resource,

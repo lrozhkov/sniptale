@@ -50,7 +50,7 @@ it('emits only each edited style property so other defaults remain inherited', a
     expect(Object.keys(change.mock.lastCall?.[0] ?? {})).toEqual(['accentColor']);
     const cases = [
       ['Warm', { theme: 'warm' }],
-      ['Serif', { font: 'serif' }],
+      ['Serif', { font: 'face-literata' }],
       ['Compact', { density: 'compact' }],
       ['Wide', { contentWidth: 'wide' }],
       ['Strong', { imageBorder: 'strong' }],

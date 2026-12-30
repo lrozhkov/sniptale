@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { expect, it } from 'vitest';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import {
@@ -5,7 +6,11 @@ import {
   GL_TRANSITIONS,
 } from '../../features/video/project/transition/gl-catalog';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
-import { cloneReviewTimelineSelection } from './timeline-clone';
+import {
+  captureTimelineObjects,
+  cloneReviewTimelineSelection,
+  pasteTimelineObjects,
+} from './timeline-clone';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
@@ -412,4 +417,419 @@ it('redirects an internal camera link only to its copied target and assigns fres
   });
   expect(first.linkTo).toBe('b');
   expect(first.keys[0]!.id).toBe('inner');
+});
+
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+  editRectangleKeys,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
+
+it('duplicates and pastes complete groups with independent keys, parent and mask links in paint order', () => {
+  const shape = editRectangleKeys(createReviewRectangle(1, 4, 0), [
+    { property: 'x', at: 0, value: 0.1 },
+    { property: 'x', at: 3, value: 0.6 },
+  ]);
+  shape.outer = { x: 0.1, y: 0, scale: 1.2, rotation: 20, aspect: 16 / 9 };
+  const arrow = switchReviewShape(createReviewRectangle(2, 3, 1), 'arrow');
+  arrow.headSize = 10;
+  const label = {
+    ...createReviewAnnotationTextClip('title', 'Caption', 1.5, 3.5, 2),
+    motionRotation: Math.PI / 9,
+    parent: shapeParent(shape.id, shape),
+    layerStyle: { mask: { sourceId: shape.id, inverted: false, feather: 1 } },
+  };
+  const group = {
+    id: 'group',
+    name: 'Group',
+    members: [shape.id, label.id, arrow.id],
+    x: 0.4,
+    y: 0.5,
+    width: 0.6,
+    height: 0.25,
+    rotation: 20,
+    scale: 1.2,
+  };
+  const content = createQuickEditAdvancedContent();
+  content.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [shape, arrow],
+    textClips: [label],
+    graphicGroups: [group],
+  };
+  const before = structuredClone(content);
+  const doc = { advancedContent: content, edits: [], annotations: [], canvasComments: [] };
+  const selections = [label.id, arrow.id, shape.id].map((id) => ({
+    kind: 'annotation-effect' as const,
+    id,
+  }));
+  const duplicate = cloneReviewTimelineSelection({ content, edits: [], selections, duration: 20 })!;
+  const snapshot = captureTimelineObjects(doc, selections, 20);
+  const pasted = pasteTimelineObjects(snapshot, doc, 20, 6);
+  expect(pasted.selected).toHaveLength(3);
+  const identities = new Set([group.id, ...group.members]);
+  for (const result of [duplicate, pasted]) {
+    const lane = result.content.annotationEffects!;
+    const body = lane.shapeClips![2]!;
+    const pointer = lane.shapeClips![3]!;
+    const title = lane.textClips![1]!;
+    const copied = lane.graphicGroups![1]!;
+    expect(copied).toEqual({ ...group, id: copied.id, members: [body.id, title.id, pointer.id] });
+    for (const id of [copied.id, ...copied.members]) {
+      expect(identities.has(id)).toBe(false);
+      identities.add(id);
+    }
+    expect(body.outer).toEqual(shape.outer);
+    expect(body.keys!.x![0]!.id).not.toBe(shape.keys!.x![0]!.id);
+    expect([body.order, pointer.order, title.order]).toEqual([3, 4, 5]);
+    expect(pointer.headSize).toBe(10);
+    expect(title.parent?.id).toBe(body.id);
+    expect(title.layerStyle?.mask?.sourceId).toBe(body.id);
+    expect(title.motionRotation).toBe(label.motionRotation);
+    expect(title.start - body.start).toBe(0.5);
+    expect(pointer.start - body.start).toBe(1);
+  }
+  const [child, , parent] = selections;
+  for (const member of [child!, parent!]) {
+    const partial = captureTimelineObjects(doc, [member], 20);
+    const single = pasteTimelineObjects(partial, doc, 20, 5).content.annotationEffects!;
+    expect(single.graphicGroups).toEqual([group]);
+    expect(single.shapeClips).toHaveLength(3);
+    expect(single.textClips).toHaveLength(2);
+    expect(single.shapeClips!.at(-1)!.outer).toEqual(shape.outer);
+    const title = single.textClips!.at(-1)!;
+    expect(title.parent!.id).toBe(single.shapeClips!.at(-1)!.id);
+    expect(title.layerStyle!.mask!.sourceId).toBe(title.parent!.id);
+  }
+  expect(content).toEqual(before);
+});
+
+it('captures related graphics once, preserves offsets and remaps their parent after deletion', () => {
+  const shape = createReviewRectangle(1, 4, 0);
+  const label = {
+    ...createReviewAnnotationTextClip('title', 'Scene', 1.5, 3, 1),
+    parent: shapeParent(shape.id, shape),
+  };
+  const content = createQuickEditAdvancedContent();
+  content.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [shape],
+    textClips: [label],
+  };
+  const doc = { advancedContent: content, edits: [], annotations: [], canvasComments: [] };
+  const selection = { kind: 'annotation-effect' as const, id: label.id };
+  expect(() => captureTimelineObjects(doc, [selection], 20)).toThrow('missing-parent');
+  const data = captureTimelineObjects(doc, [{ ...selection, id: shape.id }, selection], 20);
+  delete content.annotationEffects;
+  const result = pasteTimelineObjects(data, doc, 20, 12).content.annotationEffects!;
+  expect(result.shapeClips![0]!.start).toBe(12);
+  expect(result.textClips).toHaveLength(1);
+  expect(result.textClips![0]).toMatchObject({
+    start: 12.5,
+    parent: { id: result.shapeClips![0]!.id },
+  });
+  expect(result.shapeClips![0]!.id).not.toBe(shape.id);
+  expect(() => pasteTimelineObjects(data, doc, 20, 19)).toThrow('invalid-placement');
+});
+it('keeps pasted zoom and audio on their relative clock in one content change', () => {
+  const content = createQuickEditAdvancedContent();
+  content.zoom.regions = [createQuickEditZoomRegion({ id: 'zoom', at: 1, duration: 2 })];
+  content.audio.music = [
+    {
+      ...createQuickEditAudioClip({
+        id: 'music',
+        assetId: 'project-asset:music',
+        timelineStart: 2,
+        duration: 1,
+        endMax: 20,
+      }),
+      binding: 'timeline',
+      timeDomain: 'result',
+    },
+  ];
+  const doc = { advancedContent: content, edits: [], annotations: [], canvasComments: [] };
+  const data = captureTimelineObjects(
+    doc,
+    [
+      { kind: 'zoom', id: 'zoom' },
+      { kind: 'audio', id: 'music', lane: 'music' },
+    ],
+    20
+  );
+  const result = pasteTimelineObjects(data, doc, 20, 8);
+  expect(result.selected).toHaveLength(2);
+  expect(result.content.audio.music[1]).toMatchObject({
+    assetId: 'project-asset:music',
+    timelineStart: 9,
+  });
+  expect(result.content.zoom.regions[1]!.start).toBe(8);
+  expect(() => pasteTimelineObjects(data, doc, 20, 1)).toThrow('occupied-clip');
+});
+
+it('clones cuts with transitions, transition edits, shapes, text clips, take mutes, and linked zoom', () => {
+  const content = createQuickEditAdvancedContent();
+  const shape = createReviewRectangle(1, 3, 0);
+  const label = createReviewAnnotationTextClip('title', 'Caption', 1, 3, 1);
+  content.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [shape],
+    textClips: [label],
+  };
+  content.audio.voiceover = [
+    createQuickEditAudioClip({
+      id: 'vo-1',
+      assetId: 'project-asset:vo',
+      timelineStart: 1,
+      duration: 2,
+      endMax: 20,
+    }),
+  ];
+  content.audio.voiceoverSegments = buildReviewTimeMap(20, []);
+  content.audio.original.mutes = [{ id: 'mute-1', kind: 'take', clipId: 'vo-1' }];
+  const zoomA = createQuickEditZoomRegion({ id: 'z-a', at: 1, duration: 1 });
+  zoomA.linkTo = 'z-b';
+  zoomA.linkEasing = 'linear';
+  const zoomB = createQuickEditZoomRegion({ id: 'z-b', at: 3, duration: 1 });
+  content.zoom.regions = [zoomA, zoomB];
+
+  const cutWithTransition = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 3,
+    requestedStart: 1,
+    requestedEnd: 3,
+    transition: { type: 'dissolve' as const, before: 0.2, after: 0.2 },
+  };
+  const transitionEdit = {
+    id: 'tr-1',
+    kind: 'transition' as const,
+    start: 6,
+    end: 8,
+    requestedStart: 6,
+    requestedEnd: 8,
+    split: 7,
+    effect: { type: 'dissolve' as const },
+  };
+
+  let counter = 0;
+  const result = cloneReviewTimelineSelection({
+    content,
+    edits: [cutWithTransition, transitionEdit],
+    duration: 20,
+    id: () => `c-${++counter}`,
+    selections: [
+      { kind: 'edit', id: 'cut-1' },
+      { kind: 'edit', id: 'tr-1' },
+      { kind: 'annotation-effect', id: shape.id },
+      { kind: 'annotation-effect', id: label.id },
+      { kind: 'audio', lane: 'voiceover', id: 'vo-1' },
+      { kind: 'zoom', id: 'z-a' },
+      { kind: 'zoom', id: 'z-b' },
+      { kind: 'zoom-link', id: 'z-a' },
+    ],
+  });
+
+  expect(result).not.toBeNull();
+  const copiedCut = result!.edits.find((e) => e.kind === 'cut');
+  expect(copiedCut).toMatchObject({
+    start: 3,
+    end: 5,
+    transition: { type: 'dissolve', before: 0.2, after: 0.2 },
+  });
+  expect(copiedCut?.kind === 'cut' ? copiedCut.transition : undefined).not.toBe(
+    cutWithTransition.transition
+  );
+  expect(result!.edits.find((e) => e.kind === 'transition')).toMatchObject({
+    start: 8,
+    end: 10,
+    split: 9,
+    effect: { type: 'dissolve' },
+  });
+  expect(result!.content.annotationEffects!.shapeClips).toHaveLength(2);
+  expect(result!.content.annotationEffects!.textClips).toHaveLength(2);
+  expect(result!.content.audio.voiceover).toHaveLength(2);
+  const copiedVoId = result!.content.audio.voiceover[1]!.id;
+  expect(result!.content.audio.original.mutes).toHaveLength(2);
+  expect(result!.content.audio.original.mutes![1]).toMatchObject({
+    kind: 'take',
+    clipId: copiedVoId,
+  });
+
+  // Annotation selections are not cloneable.
+  expect(
+    cloneReviewTimelineSelection({
+      content,
+      edits: [],
+      duration: 20,
+      selections: [{ kind: 'annotation', id: 'note-1' }],
+    })
+  ).toBeNull();
+});
+
+it('auto-captures child labels, remaps masks, and pastes effects, mutes, text words, and zoom links', () => {
+  const shape = createReviewRectangle(1, 3, 0);
+  const childLabel = {
+    ...createReviewAnnotationTextClip('title', 'Child', 1.5, 2.5, 1),
+    parent: shapeParent(shape.id, shape),
+  };
+  const effectInstance = {
+    id: 'fx-1',
+    snapshotId: 'snap-1',
+    enabled: true,
+    start: 1,
+    end: 3,
+    attachment: 'content' as const,
+    transform: { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 0 },
+    controls: {},
+    order: 2,
+    layerStyle: { mask: { sourceId: shape.id, inverted: false, feather: 4 } },
+  };
+  const zoomA = createQuickEditZoomRegion({ id: 'z-a', at: 1, duration: 1 });
+  zoomA.keys = [{ id: 'k-1', family: 'zoom', at: 0.5, transform: zoomA.transform }];
+  zoomA.linkTo = 'z-b';
+  zoomA.linkEasing = 'linear';
+  const zoomB = createQuickEditZoomRegion({ id: 'z-b', at: 3, duration: 1 });
+
+  const content = createQuickEditAdvancedContent();
+  content.annotationEffects = {
+    enabled: true,
+    instances: [effectInstance],
+    shapeClips: [shape],
+    textClips: [childLabel],
+  };
+  content.zoom.regions = [zoomA, zoomB];
+  content.audio.voiceover = [
+    createQuickEditAudioClip({
+      id: 'vo-1',
+      assetId: 'project-asset:vo',
+      timelineStart: 1,
+      duration: 2,
+      endMax: 20,
+    }),
+  ];
+  content.audio.voiceoverSegments = buildReviewTimeMap(20, []);
+  content.audio.original.mutes = [{ id: 'mute-1', kind: 'take', clipId: 'vo-1' }];
+  content.text = {
+    version: 1,
+    fragments: [
+      {
+        id: 'txt-1',
+        start: 1,
+        end: 3,
+        text: 'Hello world',
+        originalText: 'Hello world',
+        revision: 0,
+        timingRevision: 0,
+        timeDomain: 'source',
+        showInVideo: true,
+        alignment: 'word',
+        words: [
+          { text: 'Hello', start: 1, end: 2 },
+          { text: 'world', start: 2, end: 3 },
+        ],
+      },
+    ],
+  };
+
+  const doc = { advancedContent: content, edits: [], annotations: [], canvasComments: [] };
+
+  // Masked effect without its mask source fails atomically with missing-parent.
+  expect(() =>
+    captureTimelineObjects(doc, [{ kind: 'annotation-effect', id: effectInstance.id }], 20)
+  ).toThrow('missing-parent');
+
+  // Unsupported selections and empty selection fail cleanly.
+  expect(() => captureTimelineObjects(doc, [], 20)).toThrow('unsupported-selection');
+  expect(() => captureTimelineObjects(doc, [{ kind: 'none' }], 20)).toThrow(
+    'unsupported-selection'
+  );
+  expect(() => captureTimelineObjects(doc, [{ kind: 'annotation', id: 'a1' }], 20)).toThrow(
+    'unsupported-selection'
+  );
+  expect(() =>
+    captureTimelineObjects(doc, [{ kind: 'audio', lane: 'voiceover', id: 'missing-vo' }], 20)
+  ).toThrow('unsupported-selection');
+
+  // Selecting only shape automatically includes its parented childLabel.
+  const captured = captureTimelineObjects(
+    doc,
+    [
+      { kind: 'annotation-effect', id: shape.id },
+      { kind: 'annotation-effect', id: effectInstance.id },
+      { kind: 'audio', lane: 'voiceover', id: 'vo-1' },
+      { kind: 'text', id: 'txt-1' },
+      { kind: 'zoom', id: 'z-a' },
+      { kind: 'zoom', id: 'z-b' },
+      { kind: 'zoom-link', id: 'z-a' },
+    ],
+    20
+  );
+
+  const pasted = pasteTimelineObjects(captured, doc, 20, 10);
+  const pastedShapes = pasted.content.annotationEffects!.shapeClips!;
+  const pastedLabels = pasted.content.annotationEffects!.textClips!;
+  const pastedEffects = pasted.content.annotationEffects!.instances;
+  expect(pastedShapes).toHaveLength(2);
+  expect(pastedLabels).toHaveLength(2);
+  expect(pastedEffects).toHaveLength(2);
+  const newShapeId = pastedShapes[1]!.id;
+  expect(pastedLabels[1]!.parent?.id).toBe(newShapeId);
+  expect(pastedEffects[1]!.layerStyle?.mask?.sourceId).toBe(newShapeId);
+
+  // Voiceover take mute is duplicated for the pasted clip.
+  const newVoId = pasted.content.audio.voiceover[1]!.id;
+  expect(pasted.content.audio.original.mutes).toHaveLength(2);
+  expect(pasted.content.audio.original.mutes![1]).toMatchObject({
+    kind: 'take',
+    clipId: newVoId,
+  });
+
+  // Text fragment and its words are shifted to the pasted result interval.
+  expect(pasted.content.text!.fragments).toHaveLength(2);
+  expect(pasted.content.text!.fragments[1]).toMatchObject({
+    start: 10,
+    end: 12,
+    timeDomain: 'result',
+    words: [
+      { text: 'Hello', start: 10, end: 11 },
+      { text: 'world', start: 11, end: 12 },
+    ],
+  });
+
+  // Linked zoom regions remap linkTo and generate fresh key IDs.
+  const pastedZooms = pasted.content.zoom.regions.filter((r) => r.id !== 'z-a' && r.id !== 'z-b');
+  expect(pastedZooms).toHaveLength(2);
+  const [pastedA, pastedB] = pastedZooms;
+  expect(pastedA!.linkTo).toBe(pastedB!.id);
+  expect(pastedA!.keys![0]!.id).not.toBe('k-1');
+
+  // Out-of-bounds paste for text/audio fails with invalid-placement.
+  expect(() => pasteTimelineObjects(captured, doc, 20, 19)).toThrow('invalid-placement');
+});
+
+it('clones and pastes a zoom without dropping the ramp left on an unselected privacy mask', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+  const visualAnchor = [{ start: 2, end: 3, offset: 0, rate: 4, ramp: motion.store(2, 3) }];
+  const mask = { ...createReviewPrivacy(2, 2.4, 1, 'cover'), visualAnchor };
+  const content = createQuickEditAdvancedContent();
+  content.annotationEffects = { enabled: true, instances: [], shapeClips: [mask] };
+  content.zoom.regions = [createQuickEditZoomRegion({ id: 'zoom', at: 1, duration: 1 })];
+  const selections: ReviewSelection[] = [{ kind: 'zoom', id: 'zoom' }];
+  const document = { advancedContent: content, annotations: [], edits: [], canvasComments: [] };
+  const clone = cloneReviewTimelineSelection({ content, edits: [], selections, duration: 12 });
+  expect(clone?.content.annotationEffects?.shapeClips?.[0]?.visualAnchor).toEqual(visualAnchor);
+  const captured = captureTimelineObjects(document, selections, 12);
+  const paste = pasteTimelineObjects(captured, document, 12, 6);
+  expect(paste.content.annotationEffects?.shapeClips?.[0]?.visualAnchor).toEqual(visualAnchor);
+  expect(paste.content.zoom.regions).toHaveLength(2);
 });

@@ -9,6 +9,7 @@ const TOGGLE_GRID_TEXT_CLASS_NAME = [
 
 export function ToggleGrid(props: {
   ariaLabel: string;
+  appearance?: 'grid' | 'segments';
   columns?: 1 | 2 | 3 | 4 | 5;
   optionClassName?: string | undefined;
   showLabelsWithIcons?: boolean | undefined;
@@ -21,6 +22,42 @@ export function ToggleGrid(props: {
 }) {
   const columns = props.columns ?? 4;
 
+  // Independent text styles use the same compact frame as a single-choice icon row.
+  if (
+    props.appearance === 'segments' &&
+    !props.showLabelsWithIcons &&
+    props.options.every((option) => option.icon)
+  ) {
+    return (
+      <div className="sniptale-property-choice">
+        <div
+          data-ui="shared.ui.compact-inspector.toggle-grid"
+          role="group"
+          aria-label={props.ariaLabel}
+          data-property-segments=""
+          data-icon-only="true"
+          className={cx(
+            'sniptale-property-segments sniptale-framed-segments',
+            resolveCompactGridClassName(columns)
+          )}
+        >
+          {props.options.map(({ label, active, icon, onToggle }) => (
+            <button
+              type="button"
+              key={label}
+              data-segment-face=""
+              title={label}
+              aria-pressed={active}
+              aria-label={label}
+              onClick={onToggle}
+            >
+              {icon}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       data-ui="shared.ui.compact-inspector.toggle-grid"

@@ -1,4 +1,6 @@
+import { isLayerMask } from './layer-mask';
 import { isValidEditorRasterEffectStack } from './effects';
+import { isStoredImageOperation } from './image-composition';
 import { parseEditorRasterTiles, type EditorRasterTiles } from './raster-tiles';
 
 /** Binary resources retained by an editable raster object. */
@@ -7,6 +9,12 @@ export const EDITOR_RASTER_BINARY_FIELDS = [
   'sniptaleRasterColorData',
   'sniptaleRasterVisibilityData',
   'sniptaleRasterKeyData',
+] as const;
+
+/** Nested layer coverage is an asset, independent of editable source data. */
+export const EDITOR_CANVAS_RASTER_RESOURCES = [
+  ...EDITOR_RASTER_BINARY_FIELDS,
+  'sniptaleLayerMaskData',
 ] as const;
 
 /** Source bitmap dimensions and the visible rectangle in source pixels. */
@@ -112,8 +120,25 @@ export function inspectEditorRasterCanvas(
     const entry = pending.pop()!;
     if (++nodes > 20000 || entry.depth > 40 || !isRecord(entry.value))
       return { valid: false, hasRaster };
+    const type = entry.value['sniptaleType'];
+    if (
+      (type === 'image' || type === 'source-image') &&
+      entry.value['sniptaleRole'] !== 'background' &&
+      !isStoredImageOperation(entry.value['globalCompositeOperation'])
+    )
+      return { valid: false, hasRaster };
     if (!isValidEditorRasterEffectStack(entry.value['sniptaleEffects']))
       return { valid: false, hasRaster };
+    for (const mask of [entry.value['sniptaleLayerMask'], entry.value['sniptaleFilterMask']]) {
+      if (
+        isRecord(mask) &&
+        mask['kind'] === 'pixel' &&
+        (!isLayerMask(mask) ||
+          mask.kind !== 'pixel' ||
+          !isResource(mask.shape.bitmap.sniptaleLayerMaskData, 'mask'))
+      )
+        return { valid: false, hasRaster };
+    }
     if (hasEditorRasterMetadata(entry.value)) {
       hasRaster = true;
       if (!parseEditorRasterMetadata(entry.value, isResource)) return { valid: false, hasRaster };

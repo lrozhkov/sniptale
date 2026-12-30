@@ -9,14 +9,16 @@ import {
 } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import {
+  ReviewAddButton,
   ReviewButton,
   ReviewDetails,
   reviewIconButtonClassName,
   reviewTextButtonClassName,
 } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
+import { useWatermarkTextDraft } from '../../ui/watermark/controls';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
-import { useContext, useState, type ComponentProps } from 'react';
+import { useContext, useId, useState, type ComponentProps } from 'react';
 import { formatPreciseTime } from '../library-preview/time-format';
 import { SequenceControlsContext, type Controls } from './sequence-controls';
 import { RemoveVideoTrack, VideoTrackName } from './sequence-clip';
@@ -26,6 +28,7 @@ import {
   Eye,
   EyeOff,
   Crop,
+  FunnelX,
   Palette,
   Stamp,
   AudioLines,
@@ -42,6 +45,7 @@ import { translate } from '../../platform/i18n';
 import type {
   QuickEditAdvancedState,
   ReviewAudioRole,
+  ReviewMusicRole,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
@@ -57,8 +61,10 @@ import {
   SequenceSoundSelection,
   useSequenceSounds,
 } from './sequence-audio';
+import { PanelHeader } from '../../ui/compact-inspector-controls/layout';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { SequenceAppearance } from './sequence-appearance';
+import { reviewSourceAppearanceSections } from './source-style-inspector';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 
 type ReviewAdvancedPanelsProps = {
@@ -168,7 +174,6 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           onRecoverKey={(keyId) => {
             args.zoom.recoverKey(zoomRegion.id, keyId);
           }}
-          speedGraph={args.zoom.speedGraph}
           onChangeKeySpeed={(keyId, speed) =>
             args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { speed })
           }
@@ -253,6 +258,13 @@ export function ReviewSceneProperties(props: {
   ): void;
 }) {
   const sounds = useSequenceSounds();
+  const textDraft = useWatermarkTextDraft(
+    props.headerIdentity,
+    props.watermark?.settings?.text.value
+  );
+  const [musicRole, setMusicRole] = useState<ReviewMusicRole>(
+    () => props.audio.music[0]?.role ?? 'music'
+  );
   const soundId = useContext(SequenceSoundSelection)?.id;
   const selectedSound = soundId
     ? sounds.find((sound) => sound.id === soundId && sound.lane === props.track)
@@ -305,16 +317,12 @@ export function ReviewSceneProperties(props: {
                     props.sourceFilters &&
                     hasSourceImageFilters(props.sourceFilters) &&
                     props.onSourceFilters && (
-                      <ReviewButton
+                      <ReviewAddButton
+                        icon={<FunnelX size={16} aria-hidden="true" />}
                         label={translate('gallery.videoReview.sequenceClearCanvasFilters')}
                         disabled={props.busy || props.pending || sequence.blocked}
-                        className={
-                          reviewTextButtonClassName + ' review-inspector-parameter-command'
-                        }
                         onClick={() => props.onSourceFilters?.(undefined)}
-                      >
-                        {translate('gallery.videoReview.sequenceClearCanvasFilters')}
-                      </ReviewButton>
+                      />
                     )}
                   {!sequence && (
                     <ReviewBackgroundInspector
@@ -335,14 +343,10 @@ export function ReviewSceneProperties(props: {
                 </>
               ),
             },
-            {
-              id: 'style',
-              label: translate('videoEditor.sidebar.inspectorGroupStyle'),
-              icon: Palette,
-              content: (
+            ...reviewSourceAppearanceSections().map((section) => {
+              const content = (
                 <SequenceAppearance
-                  time={props.focus?.time}
-                  background={props.background}
+                  section={section.id}
                   windowHeader={sequence ? undefined : props.windowHeader}
                   headerIdentity={props.headerIdentity}
                   sourceFilters={props.sourceFilters}
@@ -351,8 +355,9 @@ export function ReviewSceneProperties(props: {
                   onWindowHeaderChange={sequence ? undefined : props.onWindowHeader}
                   onSourceFiltersChange={props.onSourceFilters}
                 />
-              ),
-            },
+              );
+              return { ...section, content, allContent: content };
+            }),
             ...(props.track === 'source' && sequence && track && sequence.cuts?.mode !== 'basic'
               ? [
                   {
@@ -364,6 +369,11 @@ export function ReviewSceneProperties(props: {
                         {sequence.failed && (
                           <p role="alert" className="review-inspector-notice">
                             {translate('gallery.videoReview.sequenceFailed')}
+                          </p>
+                        )}
+                        {track.locked && (
+                          <p role="status" className="review-inspector-notice">
+                            {translate('gallery.videoReview.trackEditBlocked')}
                           </p>
                         )}
                         <fieldset
@@ -378,6 +388,7 @@ export function ReviewSceneProperties(props: {
                           <DraftNumericRow
                             key={track.id}
                             label={translate('gallery.videoReview.sequenceShiftTrack')}
+                            relative
                             value={0}
                             min={-sequence.duration}
                             max={86400}
@@ -427,6 +438,7 @@ export function ReviewSceneProperties(props: {
                     content: (
                       <WatermarkInspector
                         {...props.watermark}
+                        textDraft={textDraft}
                         Disclosure={ReviewDetails}
                         dataUi="gallery.videoReview.watermarkInspector"
                       />
@@ -443,6 +455,11 @@ export function ReviewSceneProperties(props: {
                     content: (
                       <ReviewCaptionSceneControls
                         settings={props.captions}
+                        sampleText={
+                          props.focus?.advanced.text?.fragments.find(
+                            (fragment) => fragment.showInVideo && fragment.text.trim()
+                          )?.text
+                        }
                         onChange={props.onCaptions}
                         disabled={props.busy}
                       />
@@ -450,7 +467,9 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
-            ...(props.hasOriginalAudio ||
+            ...(props.track === 'voiceover' ||
+            props.track === 'music' ||
+            props.hasOriginalAudio ||
             props.audio.voiceover.length ||
             props.audio.music.length ||
             sounds.length
@@ -489,7 +508,11 @@ export function ReviewSceneProperties(props: {
                     label: translate('gallery.videoReview.audioFades'),
                     icon: Waves,
                     content: (
-                      <LaneFadeFields key={props.track} items={fadeItems} disabled={props.busy} />
+                      <LaneFadeFields
+                        key={JSON.stringify([props.track, selectedSound?.id])}
+                        items={fadeItems}
+                        disabled={props.busy}
+                      />
                     ),
                   },
                 ]
@@ -503,7 +526,8 @@ export function ReviewSceneProperties(props: {
                     content: (
                       <ReviewRoleProcessing
                         key={props.track}
-                        lane={props.track}
+                        role={props.track === 'voiceover' ? 'voiceover' : musicRole}
+                        onSelectMusicRole={setMusicRole}
                         audio={props.audio}
                         disabled={props.busy}
                         onChange={props.onRoleProcessing}
@@ -546,7 +570,7 @@ export function ReviewSceneProperties(props: {
             (section) =>
               !props.track ||
               (props.track === 'source'
-                ? ['canvas', 'style', 'track-timing', 'presentation', 'watermark']
+                ? ['canvas', 'header', 'filter', 'track-timing', 'presentation', 'watermark']
                 : props.track === 'cursorMotion'
                   ? ['cursor-appearance', 'cursor-path']
                   : props.track === 'text'
@@ -572,6 +596,7 @@ export function TrackVisibility({
   track: NonNullable<Controls['track']>;
 }) {
   const [failed, setFailed] = useState(false);
+  const intervalId = useId();
   const trackId = track.id;
   const range = controls.range;
   const hide = translate('gallery.videoReview.webcamHideRange');
@@ -586,6 +611,7 @@ export function TrackVisibility({
       {validRange && (
         <ReviewButton
           label={hide}
+          title={blocked ? translate('gallery.videoReview.sequenceHiddenOverlap') : undefined}
           className={
             reviewTextButtonClassName + ' review-inspector-parameter-command justify-start'
           }
@@ -609,6 +635,9 @@ export function TrackVisibility({
           {translate('gallery.videoReview.sequenceHiddenOverlap')}
         </p>
       )}
+      {track.hidden.length > 0 && (
+        <PanelHeader>{translate('gallery.videoReview.sequenceHiddenVideo')}</PanelHeader>
+      )}
       {track.hidden.map((hidden) => (
         <div
           key={hidden.start}
@@ -620,6 +649,8 @@ export function TrackVisibility({
         >
           <button
             type="button"
+            id={`${intervalId}-${hidden.start}`}
+            title={`${translate('gallery.videoReview.mixJump')} · ${formatPreciseTime(hidden.start)}`}
             className={[
               'min-w-0 truncate rounded-[var(--sniptale-radius-sm)] text-xs tabular-nums',
               'text-[var(--sniptale-color-text-secondary)]',
@@ -631,6 +662,7 @@ export function TrackVisibility({
           </button>
           <ReviewButton
             label={translate('gallery.videoReview.sequenceShowVideo')}
+            aria-describedby={`${intervalId}-${hidden.start}`}
             className={reviewIconButtonClassName}
             onClick={() => controls.apply({ kind: 'hidden', trackId, before: hidden, after: null })}
           >

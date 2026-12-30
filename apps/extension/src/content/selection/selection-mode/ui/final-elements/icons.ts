@@ -1,9 +1,15 @@
-import { Copy, createElement } from 'lucide';
+import { Copy, createElement, type IconNode } from 'lucide';
+import {
+  irisGuidesToursNodes,
+  irisImageEditorNodes,
+  irisLibraryNodes,
+} from '../../../../../ui/application-icon-nodes';
 import type { CaptureActionType } from '../../../../../contracts/settings';
 
-type IconDefinition = { name: string; paths: string[] };
+type IconDefinition = { name: string; paths: string[] } | { name: string; nodes: IconNode };
 
-const CAPTURE_ACTION_ICONS: Record<Exclude<CaptureActionType, 'copy'>, IconDefinition> = {
+const CAPTURE_ACTION_ICONS: Record<CaptureActionType, IconDefinition> = {
+  copy: { name: 'copy', nodes: Copy },
   download_default: {
     name: 'download',
     paths: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3'],
@@ -27,23 +33,9 @@ const CAPTURE_ACTION_ICONS: Record<Exclude<CaptureActionType, 'copy'>, IconDefin
       'M7 3v5h8',
     ],
   },
-  scenario: {
-    name: 'file-stack',
-    paths: [
-      'M11 21a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1',
-      'M16 16a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1',
-      'M21 6a2 2 0 0 0-.586-1.414l-2-2A2 2 0 0 0 17 2h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1z',
-    ],
-  },
-  edit: {
-    name: 'pencil',
-    paths: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
-  },
-  save_to_library: {
-    name: 'library',
-    // Lucide Library geometry; this DOM-only toolbar cannot render React icons.
-    paths: ['m16 6 4 14', 'M12 6v14', 'M8 8v12', 'M4 4v16'],
-  },
+  scenario: { name: 'file-stack', nodes: irisGuidesToursNodes },
+  edit: { name: 'pencil', nodes: irisImageEditorNodes },
+  save_to_library: { name: 'library', nodes: irisLibraryNodes },
 };
 
 function createSelectionToolbarSvg(paths: string[], size: number, name: string): SVGSVGElement {
@@ -72,12 +64,12 @@ export function createSelectionCaptureActionIcon(
   action: CaptureActionType,
   size = 16
 ): SVGSVGElement {
-  if (action === 'copy') {
-    const icon = createSelectionToolbarSvg([], size, 'copy');
-    icon.append(...Array.from(createElement(Copy).childNodes));
+  const definition = CAPTURE_ACTION_ICONS[action];
+  if ('nodes' in definition) {
+    const icon = createSelectionToolbarSvg([], size, definition.name);
+    icon.append(...Array.from(createElement(definition.nodes).childNodes));
     return icon;
   }
-  const definition = CAPTURE_ACTION_ICONS[action];
   return createSelectionToolbarSvg(definition.paths, size, definition.name);
 }
 

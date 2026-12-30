@@ -34,6 +34,7 @@ import {
 import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import {
   readNativeReviewWorkspace,
+  seedNativeReviewWorkspace,
   replaceNativeReviewWorkspace,
 } from '../support/native-review-workspace';
 import { checkInspectorPaintedFont, chooseInspectorValue } from '../support/inspector-utilities';
@@ -437,11 +438,11 @@ async function createGallerySpeech(
   await expect
     .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.text)
     .toBe('Corrected recognition for the shared editor journey.');
-  const shown = phrase.getByRole('switch', {
-    name: label('gallery.videoReview.textFragmentShown'),
+  const hide = phrase.getByRole('button', {
+    name: label('gallery.videoReview.hideFromVideo'),
     exact: true,
   });
-  if ((await shown.getAttribute('aria-checked')) === 'true') await shown.click();
+  if (await hide.isVisible()) await hide.click();
   await expect
     .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.showInVideo)
     .toBe(false);
@@ -886,11 +887,49 @@ for (const {
           await dialog.getByRole('tab', { name: label(key), exact: true }).click();
         };
         if (crop) {
-          await sourceTab('gallery.videoReview.canvas');
+          // Open a project that already has an outer crop. New projects use clip placement.
+          const legacyUrl = page.url();
+          const legacyId = new URL(legacyUrl).searchParams.get('mediaId')!;
+          await page.goto(host.origin + GALLERY_HARNESS_PATH);
+          const project = (await readNativeReviewWorkspace(page, legacyId))!;
+          const { width, height } = project.source;
+          const before = replayReviewHistory(
+            project.history,
+            project.cursor,
+            project.source,
+            reviewDocumentBaseline(project)
+          ).advancedContent;
+          const after = {
+            ...before,
+            canvas: { width, height, crop: { x: 0, y: 0, width: 1, height: 1 } },
+          };
+          const history = [
+            ...project.history.slice(0, project.cursor),
+            {
+              id: 'legacy-crop',
+              target: 'advancedContent' as const,
+              at: Date.now(),
+              before,
+              after,
+            },
+          ];
+          await seedNativeReviewWorkspace(page, {
+            ...project,
+            revision: project.revision + 1,
+            history,
+            cursor: history.length,
+          });
+          await page.goto(legacyUrl);
+          await expect(dialog).toBeVisible();
+          await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+          await dialog
+            .locator('[data-ui="gallery.videoReview.projectWorkspace"]')
+            .getByRole('tab', { name: label('gallery.videoReview.canvas'), exact: true })
+            .click();
           await chooseInspectorValue(
             page,
             dialog,
-            label('gallery.videoReview.sourceCropMode'),
+            label('gallery.videoReview.framingCanvasCrop'),
             label('gallery.videoReview.sourceCropEnable')
           );
           await button('gallery.videoReview.sourceCropEdit').click();
@@ -901,14 +940,16 @@ for (const {
           await size.fill('80');
           await size.press('Enter');
           await button('gallery.videoReview.sourceCropApply').click();
-          await sourceTab('videoEditor.sidebar.inspectorGroupStyle');
-          const style = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
-          await style
+          await dialog
+            .locator('[data-review-header-track="style"] [data-review-track-select]')
+            .click();
+          const track = dialog.locator('[data-ui="gallery.videoReview.trackWorkspace"]');
+          await track
             .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
             .click();
           await chooseInspectorValue(
             page,
-            style,
+            track.locator('[data-track-panel="header"]'),
             label('windowHeader.type'),
             label('windowHeader.browser')
           );

@@ -6,26 +6,31 @@ import { parseReviewOperation } from '../../features/video/review/validation';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import type { ReviewTextVoicePreview } from './text-voice';
-import { captureReviewTextTakeBasis } from './text-take';
+import {
+  captureReviewTextTakeBasis,
+  reviewTextTakeGeometry,
+  type ReviewTextTakePreview,
+} from './text-take';
 
 /** Real session/replay with an admitted CAS adapter; tests can inject lost acknowledgements. */
 export function createTextTakeBatchFixture(count = 2) {
   const advanced = createQuickEditAdvancedState();
-  advanced.text = {
-    version: 1,
-    fragments: Array.from({ length: count }, (_, index) => ({
-      id: `text-${index}`,
-      text: `Narration ${index}`,
-      originalText: `Narration ${index}`,
-      start: index * 3,
-      end: index * 3 + 1,
-      timeDomain: 'result' as const,
-      revision: 0,
-      timingRevision: 0,
-      alignment: 'manual' as const,
-      showInVideo: true,
-    })),
-  };
+  if (count)
+    advanced.text = {
+      version: 1,
+      fragments: Array.from({ length: count }, (_, index) => ({
+        id: `text-${index}`,
+        text: `Narration ${index}`,
+        originalText: `Narration ${index}`,
+        start: index * 3,
+        end: index * 3 + 1,
+        timeDomain: 'result' as const,
+        revision: 0,
+        timingRevision: 0,
+        alignment: 'manual' as const,
+        showInVideo: true,
+      })),
+    };
   let stored: VideoWorkspaceSnapshot = {
     workspace: {
       aggregateId: 'review-batch',
@@ -130,4 +135,36 @@ export function createTextTakeBatchFixture(count = 2) {
       stored = structuredClone(next);
     },
   };
+}
+
+/** Unattached previews can target an empty text lane or a project with unrelated phrases. */
+export function createDirectTakeBatchFixture(existing = 0, durations = [1, 1]) {
+  const fixture = createTextTakeBatchFixture(existing);
+  const { workspace } = fixture.session.getSnapshot().snapshot;
+  const drafts: ReviewTextTakePreview[] = durations.map((duration, index) => ({
+    clipId: `direct-${index}`,
+    draft: {
+      workspaceId: workspace.aggregateId,
+      workspaceGeneration: workspace.generation ?? null,
+    },
+    geometry: reviewTextTakeGeometry(fixture.session),
+    duration,
+    resultStart: 0,
+    blob: new Blob(['audio'], { type: 'audio/mpeg' }),
+    url: `blob:direct-${index}`,
+    expiresAt: Date.now() + 600_000,
+    textSnapshot: {
+      kind: 'ai',
+      textId: `draft-${index}`,
+      text: `Direct line ${index}`,
+      revision: 0,
+      timingRevision: 0,
+      start: 0,
+      end: duration,
+      timeDomain: 'result',
+      profile: { modelId: 'model', voiceId: 'voice', responseFormat: 'mp3' },
+    },
+  }));
+  const entries = drafts.map((preview) => ({ preview, filename: `${preview.clipId}.mp3` }));
+  return { ...fixture, drafts, entries };
 }

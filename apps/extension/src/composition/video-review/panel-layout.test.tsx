@@ -6,7 +6,14 @@ import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 
 function setup(initialReady = true, withToolbar = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const frame = { width: 1254, height: 536, toolbar: 41, viewportHeight: 52, scrollbar: 0 };
+  const frame = {
+    width: 1254,
+    height: 536,
+    toolbar: 41,
+    ruler: 36,
+    viewportHeight: 60,
+    scrollbar: 0,
+  };
   let measure!: () => void;
   const observe = vi.fn();
   const disconnect = vi.fn();
@@ -36,15 +43,13 @@ function setup(initialReady = true, withToolbar = false) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement
   ) {
+    if (this.dataset['ui'] === 'gallery.videoReview.rulerRow')
+      return new DOMRect(0, 0, 500, frame.ruler);
     return new DOMRect(
       0,
       0,
       500,
-      this.dataset['ui'] === 'gallery.videoReview.timelineChrome'
-        ? frame.toolbar
-        : this.dataset['ui'] === 'key-speed-graph'
-          ? 64
-          : 140
+      this.dataset['ui'] === 'gallery.videoReview.timelineChrome' ? frame.toolbar : 140
     );
   });
   const host = document.createElement('dialog');
@@ -71,7 +76,9 @@ function setup(initialReady = true, withToolbar = false) {
           {withToolbar ? (
             <>
               <div data-ui="gallery.videoReview.timelineChrome" />
-              <div data-ui="gallery.videoReview.timelineViewport" />
+              <div data-ui="gallery.videoReview.timelineViewport">
+                <div data-ui="gallery.videoReview.rulerRow" />
+              </div>
             </>
           ) : null}
           {enabled ? <ReviewPanelResizeHandle resize={layout.timelineResize} /> : null}
@@ -134,6 +141,56 @@ function setup(initialReady = true, withToolbar = false) {
   };
 }
 
+it('keeps End inside the available whole pixels when panel gaps are fractional', () => {
+  const fixture = setup();
+  try {
+    fixture.container.style.columnGap = '8.25px';
+    fixture.container.style.rowGap = '8.25px';
+    fixture.measure();
+    for (const [panel, maximum] of [
+      ['inspector', '733'],
+      ['timeline', '307'],
+    ] as const) {
+      fixture.key(panel, 'End');
+      expect(fixture.handle(panel).getAttribute('aria-valuemax')).toBe(maximum);
+      expect(fixture.handle(panel).getAttribute('aria-valuenow')).toBe(maximum);
+    }
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+it('keeps a track visible after Home when the scene strip changes the ruler row', () => {
+  const fixture = setup(true, true);
+  const timeline = fixture.handle('timeline');
+  try {
+    fixture.frame.toolbar = 80;
+    fixture.measure();
+    fixture.key('timeline', 'Home');
+    expect(timeline.getAttribute('aria-valuenow')).toBe('141');
+    expect(fixture.observe).toHaveBeenCalledWith(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.rulerRow"]')
+    );
+
+    // A 26px scene strip sits above the compact 28px scale.
+    fixture.frame.ruler = 54;
+    fixture.measure();
+    expect(timeline.getAttribute('aria-valuemin')).toBe('159');
+    expect(timeline.getAttribute('aria-valuenow')).toBe('159');
+    fixture.frame.scrollbar = 14;
+    fixture.measure();
+    expect(fixture.container.style.gridTemplateRows).toBe('1fr 173px');
+    fixture.frame.ruler = 36;
+    fixture.measure();
+    expect(timeline.getAttribute('aria-valuenow')).toBe('155');
+    fixture.frame.scrollbar = 0;
+    fixture.measure();
+    expect(timeline.getAttribute('aria-valuenow')).toBe('141');
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 it('raises the effective timeline minimum for wrapped chrome and preserves the requested minimum', () => {
   const fixture = setup(true, true);
   const timeline = () => fixture.handle('timeline');
@@ -149,7 +206,7 @@ it('raises the effective timeline minimum for wrapped chrome and preserves the r
 
     fixture.frame.toolbar = 221;
     fixture.measure();
-    expect(minimum()).toBeGreaterThanOrEqual(274);
+    expect(minimum()).toBeGreaterThanOrEqual(282);
     expect(effectiveSize()).toBe(minimum());
     expect(fixture.container.style.gridTemplateRows).toBe(`1fr ${minimum()}px`);
     fixture.key('timeline', 'ArrowUp');
@@ -192,12 +249,12 @@ it('preserves user preference across directional no-ops and drag returns to init
 
     fixture.frame.toolbar = 221;
     fixture.measure();
-    expect(minimumTimeline()).toBe(274);
-    expect(effectiveTimeline()).toBe(274);
+    expect(minimumTimeline()).toBe(282);
+    expect(effectiveTimeline()).toBe(282);
 
     // Directional ArrowDown at effective minimum is a no-op and must keep 120.
     fixture.key('timeline', 'ArrowDown');
-    expect(effectiveTimeline()).toBe(274);
+    expect(effectiveTimeline()).toBe(282);
     fixture.frame.toolbar = 41;
     fixture.measure();
     expect(effectiveTimeline()).toBe(120);
@@ -205,11 +262,11 @@ it('preserves user preference across directional no-ops and drag returns to init
     // Direct downward drag at effective minimum must keep 120.
     fixture.frame.toolbar = 221;
     fixture.measure();
-    expect(effectiveTimeline()).toBe(274);
+    expect(effectiveTimeline()).toBe(282);
     fixture.pointer('timeline', 'pointerdown', 300);
     fixture.pointer('timeline', 'pointermove', 340);
     fixture.pointer('timeline', 'pointerup', 340);
-    expect(effectiveTimeline()).toBe(274);
+    expect(effectiveTimeline()).toBe(282);
     fixture.frame.toolbar = 41;
     fixture.measure();
     expect(effectiveTimeline()).toBe(120);
@@ -217,12 +274,12 @@ it('preserves user preference across directional no-ops and drag returns to init
     // Dragging up then returning to the initial effective size restores original preference 120.
     fixture.frame.toolbar = 221;
     fixture.measure();
-    expect(effectiveTimeline()).toBe(274);
+    expect(effectiveTimeline()).toBe(282);
     fixture.pointer('timeline', 'pointerdown', 300);
     fixture.pointer('timeline', 'pointermove', 270);
-    expect(effectiveTimeline()).toBe(304);
+    expect(effectiveTimeline()).toBe(312);
     fixture.pointer('timeline', 'pointermove', 320);
-    expect(effectiveTimeline()).toBe(274);
+    expect(effectiveTimeline()).toBe(282);
     fixture.pointer('timeline', 'pointerup', 320);
     fixture.frame.toolbar = 41;
     fixture.measure();
@@ -258,28 +315,28 @@ it('includes measured horizontal scrollbar height in timeline minimum without ji
     fixture.key('timeline', 'Home');
     fixture.frame.toolbar = 221;
     fixture.measure();
-    expect(minimum()).toBe(274);
-    expect(effectiveSize()).toBe(274);
+    expect(minimum()).toBe(282);
+    expect(effectiveSize()).toBe(282);
 
     // Zoom > Fit introduces a 14px horizontal scrollbar.
     fixture.frame.scrollbar = 14;
     fixture.measure();
-    expect(minimum()).toBe(288);
-    expect(effectiveSize()).toBe(288);
-    expect(fixture.container.style.gridTemplateRows).toBe('1fr 288px');
+    expect(minimum()).toBe(296);
+    expect(effectiveSize()).toBe(296);
+    expect(fixture.container.style.gridTemplateRows).toBe('1fr 296px');
 
     // Subsequent layout settles with taller viewport and same scrollbar without jitter.
-    fixture.frame.viewportHeight = 66;
+    fixture.frame.viewportHeight = 74;
     fixture.measure();
     fixture.measure();
-    expect(minimum()).toBe(288);
-    expect(effectiveSize()).toBe(288);
+    expect(minimum()).toBe(296);
+    expect(effectiveSize()).toBe(296);
 
     // Returning to Fit removes horizontal scrollbar and returns to Fit minimum.
     fixture.frame.scrollbar = 0;
     fixture.measure();
-    expect(minimum()).toBe(274);
-    expect(effectiveSize()).toBe(274);
+    expect(minimum()).toBe(282);
+    expect(effectiveSize()).toBe(282);
 
     // Undocking restores the original 120px preference.
     fixture.frame.toolbar = 41;
@@ -433,18 +490,16 @@ it.each(['inspector', 'timeline'])(
   }
 );
 
-it('reserves the expanded graph above the track budget and restores the preferred height', () => {
+it('keeps the timeline height stable while editing a speed graph in the inspector', () => {
   const fixture = setup(true, true);
   try {
     fixture.key('timeline', 'Home');
     const graph = document.createElement('section');
     graph.dataset['ui'] = 'key-speed-graph';
-    fixture.host.querySelector('[data-ui="gallery.videoReview.timelineChrome"]')!.append(graph);
-    fixture.frame.toolbar = 106;
+    fixture.host.append(graph);
     fixture.measure();
-    expect(fixture.handle('timeline').getAttribute('aria-valuenow')).toBe('184');
+    expect(fixture.handle('timeline').getAttribute('aria-valuenow')).toBe('120');
     graph.remove();
-    fixture.frame.toolbar = 41;
     fixture.measure();
     expect(fixture.handle('timeline').getAttribute('aria-valuenow')).toBe('120');
   } finally {

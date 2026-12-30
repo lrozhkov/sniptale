@@ -3,12 +3,29 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WatermarkInspector, type WatermarkInspectorProps } from './inspector';
+import { useWatermarkTextDraft } from './controls';
+import { InspectorLayout } from '../compact-inspector-controls/layout';
+import type { FontEntry } from '../../workflows/fonts/catalog';
+import * as library from '../../workflows/fonts/catalog';
+import * as preparation from '../../workflows/fonts/prepare';
 import {
   createQuickEditWatermark,
   parseQuickEditWatermark,
 } from '../../features/video/project/scene/watermark';
 
 const io = vi.hoisted(() => ({ picker: vi.fn() }));
+vi.mock('../../workflows/fonts/catalog', async (original) => {
+  const actual = await original<typeof import('../../workflows/fonts/catalog')>();
+  return {
+    ...actual,
+    catalog: async () => ({ entries: actual.bundledFonts, stars: [] }),
+    selectFont: async (font: Exclude<FontEntry, { source: 'system' }>) => ({
+      id: font.id,
+      info: font,
+    }),
+    saveMode: async () => undefined,
+  };
+});
 vi.mock('../../platform/i18n', () => ({
   translate: (key: string) => key,
   useAppLocale: () => 'en',
@@ -74,6 +91,128 @@ async function type(value: string) {
   return node;
 }
 
+it.each([
+  ['face-marck', 'normal'],
+  ['face-literata', 'bold'],
+] as const)(
+  'commits %s with its supported watermark emphasis in one edit',
+  async (font, weight) => {
+    props.settings!.text.weight = 'bold';
+    props.settings!.text.italic = true;
+    await render();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-ui="font-toggle"]')!;
+    await act(async () => toggle.click());
+    const option = document.querySelector<HTMLButtonElement>(`[data-font-id="${font}"]`)!;
+    if (weight === 'normal') expect(option.title).toContain('400');
+    await act(async () => option.click());
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith({
+      ...props.settings,
+      text: { ...props.settings!.text, font, weight, italic: false },
+    });
+    await act(async () => toggle.click());
+  }
+);
+
+it('previews the applied watermark weight for a limited variable font', async () => {
+  const face: FontEntry = {
+    source: 'file',
+    id: `face-file-${'c'.repeat(64)}`,
+    family: 'Variable',
+    fullName: 'Variable Regular',
+    style: 'Regular',
+    minWeight: 400,
+    maxWeight: 500,
+    italic: false,
+    format: 'woff2',
+    notice: '',
+    license: '',
+    incarnation: 'first',
+    embedding: false,
+  };
+  vi.spyOn(library, 'catalog').mockResolvedValueOnce({ entries: [face], stars: [] });
+  vi.spyOn(preparation, 'fontSource').mockResolvedValueOnce({
+    metadata: face,
+    sources: [{ bytes: new ArrayBuffer(4), unicodeRange: 'U+0-10FFFF' }],
+  });
+  vi.stubGlobal(
+    'FontFace',
+    class {
+      async load() {
+        return this;
+      }
+    }
+  );
+  Object.defineProperty(document, 'fonts', { configurable: true, value: new Set() });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    measureText: () => ({ width: 20 }),
+  } as unknown as CanvasRenderingContext2D);
+  try {
+    props.settings!.text.font = 'serif';
+    props.settings!.text.weight = 'bold';
+    await render();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-ui="font-toggle"]')!;
+    await act(async () => toggle.click());
+    const option = document.querySelector<HTMLButtonElement>(`[data-font-id="${face.id}"]`)!;
+    const sampleWeight = option.querySelector<HTMLElement>('.font-sample')!.style.fontWeight;
+    const hint = option.title;
+    await act(async () => option.click());
+    await act(async () => toggle.click());
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith({
+      ...props.settings,
+      text: { ...props.settings!.text, font: face.id, weight: 'normal' },
+    });
+    expect({ sampleWeight, hint }).toEqual({
+      sampleWeight: '400',
+      hint: 'Variable · fonts.weight 400',
+    });
+  } finally {
+    Reflect.deleteProperty(document, 'fonts');
+    vi.restoreAllMocks();
+  }
+});
+
+function fontAccessory() {
+  return host
+    .querySelector('.sniptale-font-field')!
+    .closest('.sniptale-parameter-row')!
+    .querySelector('[data-parameter-label-accessory]');
+}
+
+it('replaces a library watermark with a quick typeface only on explicit selection', async () => {
+  props.settings!.text.font = 'face-oswald';
+  await render();
+  const name = fontAccessory()?.querySelector('[title]');
+  expect(name?.textContent).toBe('Oswald');
+  expect(name?.getAttribute('title')).toBe('Oswald');
+  const mono = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.watermarkFontMono"]'
+  )!;
+  expect(mono.getAttribute('aria-pressed')).toBe('false');
+  expect(props.onChange).not.toHaveBeenCalled();
+  act(() => mono.click());
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith({
+    ...props.settings,
+    text: { ...props.settings!.text, font: 'mono' },
+  });
+});
+
+it('matches only Golos Text to the existing sans watermark preset', async () => {
+  props.settings!.text.font = 'face-golos';
+  await render();
+  const selected = () => host.querySelector('.sniptale-font-field [aria-pressed="true"]');
+  expect(selected()?.getAttribute('aria-label')).toBe('gallery.videoReview.watermarkFontSans');
+  expect(fontAccessory()).toBeNull();
+  props.settings!.text.font = 'face-jetbrains';
+  await render();
+  expect(selected()).toBeNull();
+  expect(fontAccessory()?.textContent).toBe('JetBrains Mono');
+  props.settings!.text.font = 'face-literata';
+  await render();
+  expect(selected()).toBeNull();
+  expect(fontAccessory()?.textContent).toBe('Literata');
+  expect(props.onChange).not.toHaveBeenCalled();
+});
+
 it('previews text locally and commits Enter plus blur exactly once', async () => {
   await render();
   const node = await type('Draft\nАвтор');
@@ -110,6 +249,99 @@ it('keeps over-limit text visible with validation and never silently truncates o
   expect(node.value).toBe(text);
   expect(props.onChange).not.toHaveBeenCalled();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('watermarkTextInvalid');
+});
+
+it('retains invalid text only while the same project and accepted text own the settings', async () => {
+  function Settings({ project, open }: { project: string; open: boolean }) {
+    const textDraft = useWatermarkTextDraft(project, props.settings?.text.value);
+    return open ? <WatermarkInspector {...props} textDraft={textDraft} /> : null;
+  }
+  const show = async (open: boolean, project = 'first') => {
+    await act(async () => root.render(<Settings open={open} project={project} />));
+    return host.querySelector('textarea');
+  };
+  const invalid = '🙂'.repeat(201);
+  await show(true);
+  const input = await type(invalid);
+  act(() => input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  await show(false);
+  const restored = (await show(true))!;
+  expect(restored.value).toBe(invalid);
+  expect(restored.getAttribute('aria-invalid')).toBe('true');
+  act(() => restored.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await show(false);
+  expect((await show(true))?.value).toBe('Saved text');
+
+  await type(invalid);
+  await show(false);
+  props.settings!.text.value = 'Updated elsewhere';
+  await show(false);
+  props.settings!.text.value = 'Saved text';
+  expect((await show(true))?.value).toBe('Saved text');
+  await type(invalid);
+  await show(false);
+  expect((await show(true, 'second'))?.value).toBe('Saved text');
+  expect(vi.mocked(props.onPreview).mock.calls.every(([value]) => value === null)).toBe(true);
+
+  await type(invalid);
+  await type('Saved text');
+  await show(false, 'second');
+  expect((await show(true, 'second'))?.value).toBe('Saved text');
+  expect(props.onChange).not.toHaveBeenCalled();
+});
+
+it('clears invalid text even when a successful reset keeps the accepted seed', async () => {
+  const seed = 'gallery.videoReview.watermarkSeed';
+  props.settings!.text.value = seed;
+  function Settings({ open }: { open: boolean }) {
+    const textDraft = useWatermarkTextDraft('first', props.settings?.text.value);
+    return open ? <WatermarkInspector {...props} textDraft={textDraft} /> : null;
+  }
+  const show = (open: boolean) => act(async () => root.render(<Settings open={open} />));
+  await show(true);
+  await type('🙂'.repeat(201));
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  const reset = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.watermarkReset"]'
+  )!;
+  await act(async () => reset.click());
+  expect(host.querySelector('textarea')?.value).toBe(seed);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await show(false);
+  await show(true);
+  expect(host.querySelector('textarea')?.value).toBe(seed);
+  expect(props.onChange).toHaveBeenCalledOnce();
+});
+
+it('preserves invalid input on a refused reset and ignores a late reset after more typing', async () => {
+  let finish!: (saved: boolean) => void;
+  vi.mocked(props.onChange)
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(Error('busy'))
+    .mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        })
+    );
+  await render();
+  const invalid = '🙂'.repeat(201);
+  const input = await type(invalid);
+  const reset = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.watermarkReset"]'
+  )!;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await act(async () => reset.click());
+    expect(input.value).toBe(invalid);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+  }
+  act(() => reset.click());
+  await type(invalid + '!');
+  await type(invalid);
+  await act(async () => finish(true));
+  expect(input.value).toBe(invalid);
+  act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(input.value).toBe('Saved text');
 });
 
 it('hides irrelevant placement controls for tiled mode and resets active defaults as one authored change', async () => {
@@ -152,6 +384,9 @@ it('uses the bounded static acquisition policy, retains the thumbnail and expose
       .click()
   );
   expect(props.onRetry).toHaveBeenCalledTimes(1);
+  expect(
+    host.querySelector('[aria-label="gallery.videoReview.watermarkRetry"] svg[aria-hidden="true"]')
+  ).toBeTruthy();
   expect(props.onImage).not.toHaveBeenCalled();
 });
 
@@ -390,6 +625,60 @@ it('commits held stepper changes when canvas previews are echoed into settings',
   expect(Number(size().value)).toBeCloseTo(after);
 });
 
+it('labels both icon groups in the same parameter column as the font', async () => {
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <WatermarkInspector {...props} />
+      </InspectorLayout>
+    )
+  );
+  for (const key of ['watermarkStyle', 'watermarkAlign']) {
+    const label = `gallery.videoReview.${key}`;
+    const group = host.querySelector(`[role="group"][aria-label="${label}"]`)!;
+    const row = group.closest('.sniptale-parameter-row')!;
+    expect(row.querySelector('.sniptale-parameter-name')?.textContent).toBe(label);
+    expect(row.querySelector('.sniptale-parameter-value')?.contains(group)).toBe(true);
+    expect(group.getAttribute('data-icon-only')).toBe('true');
+    const buttons = [...group.querySelectorAll<HTMLButtonElement>('button[data-segment-face]')];
+    expect(buttons).toHaveLength(3);
+    for (const button of buttons) {
+      expect(button.title).toBe(button.getAttribute('aria-label'));
+      expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    }
+  }
+});
+
+it('combines styles independently from alignment and respects pending edits', async () => {
+  const button = (key: string) =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="gallery.videoReview.watermark${key}"]`)!;
+  await render();
+  for (const key of ['Bold', 'Italic', 'Strike', 'AlignRight', 'Bold']) {
+    await act(async () => button(key).click());
+    props.settings = vi.mocked(props.onChange).mock.lastCall![0];
+    await render();
+  }
+  expect(props.onChange).toHaveBeenCalledTimes(5);
+  expect(props.settings?.text).toMatchObject({
+    weight: 'normal',
+    italic: true,
+    strike: true,
+    align: 'right',
+  });
+  expect(button('Bold').getAttribute('aria-pressed')).toBe('false');
+  expect(button('AlignCenter').getAttribute('aria-pressed')).toBe('false');
+  for (const key of ['Italic', 'Strike', 'AlignRight']) {
+    expect(button(key).getAttribute('aria-pressed')).toBe('true');
+  }
+  props.pending = true;
+  await render();
+  for (const key of ['Bold', 'AlignLeft']) {
+    expect(button(key).matches(':disabled')).toBe(true);
+    await act(async () => button(key).click());
+  }
+  expect(props.onChange).toHaveBeenCalledTimes(5);
+});
+
 it('displays whole font pixels without writing rounded authoring on open or blur', async () => {
   props.settings!.text.size = 24.46 / 1080;
   await render();
@@ -412,13 +701,28 @@ it('hides reset when watermark is off and exposes italic when text is selected',
   const reset = host.querySelector<HTMLButtonElement>(
     '[aria-label="gallery.videoReview.watermarkReset"]'
   )!;
-  expect(reset.getAttribute('title')).toBeNull();
+  expect(reset.getAttribute('title')).toBe('gallery.videoReview.watermarkReset');
+  expect(reset.textContent).toBe('');
+  expect(reset.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  const mode = reset.closest('.sniptale-parameter-row')!;
+  expect(mode.querySelector('.sniptale-parameter-name')?.textContent).toContain(
+    'gallery.videoReview.watermarkType'
+  );
+  expect(mode.querySelector('[aria-label="gallery.videoReview.watermarkText"]')).not.toBeNull();
+  const columns = mode.closest('.sniptale-watermark-columns')!.children;
+  expect(columns[0]?.firstElementChild).toBe(mode);
+  expect(columns[1]?.firstElementChild?.textContent).toContain(
+    'gallery.videoReview.watermarkLayout'
+  );
 });
 
 it('uses nine SVG anchor controls with stable accessible names and pressed state', async () => {
   await render();
   const anchors = host.querySelector('[data-ui="watermark.anchors"]')!;
+  const workspace = anchors.closest('[data-inspector-layout="workspace"]');
+  expect(workspace?.querySelector('textarea')).toBeTruthy();
   expect(anchors.hasAttribute('data-inspector-choices')).toBe(true);
+  expect(anchors.classList.contains('ml-auto')).toBe(false);
   const buttons = [...anchors.querySelectorAll('button')];
   expect(buttons).toHaveLength(9);
   expect(buttons.every((button) => button.querySelector('svg'))).toBe(true);
@@ -427,6 +731,7 @@ it('uses nine SVG anchor controls with stable accessible names and pressed state
       button.getAttribute('aria-label')?.startsWith('gallery.videoReview.watermarkAnchor_')
     )
   ).toBe(true);
+  expect(buttons.every((button) => button.title === button.getAttribute('aria-label'))).toBe(true);
   expect(anchors.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
   const first = buttons[0]!;
   await act(async () => first.click());

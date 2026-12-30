@@ -2,6 +2,7 @@ import {
   Bot,
   ScrollText,
   LayoutTemplate,
+  Type,
   FolderOpen,
   Image,
   MessageSquare,
@@ -98,6 +99,12 @@ const allGroups: readonly SettingsNavGroup[] = [
         description: 'settings.navigation.descriptions.editorResources',
         label: 'settings.navigation.editorResources',
         icon: Palette,
+      },
+      {
+        id: 'fonts',
+        description: 'settings.navigation.descriptions.fonts',
+        label: 'settings.navigation.fonts',
+        icon: Type,
       },
       {
         id: 'scenario-layouts',
@@ -239,6 +246,7 @@ export const DEFERRED_SETTINGS_SECTION_LOADERS: Record<
     load: () => import('../../sections/styles/video-effects'),
     exportName: 'VideoEffectsSection',
   },
+  fonts: { load: () => import('../../sections/styles/fonts'), exportName: 'FontsSection' },
   'editor-resources': {
     load: () => import('../../sections/styles/editor-resources'),
     exportName: 'EditorResourcesSection',

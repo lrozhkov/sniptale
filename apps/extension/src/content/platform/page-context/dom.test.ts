@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { resolvePortalTheme } from '@sniptale/ui/theme/safe-portal';
 import { CONTENT_ROOT_ID } from '@sniptale/ui/branding';
 import { initializeContentUiRoots } from '../dom-host';
 import {
@@ -41,13 +42,17 @@ describe('content-runtime dom helpers', () => {
     lookalike.id = CONTENT_ROOT_ID;
     lookalike.setAttribute('data-theme', 'dark');
     document.body.append(lookalike);
-    mountContentRoot('light');
+    const { host, shadowRoot } = mountContentRoot('light');
     const container = document.createElement('div');
-
+    container.dataset['theme'] = 'dark';
     applyContentRuntimeTheme(container);
+    shadowRoot.append(container);
 
-    expect(container.getAttribute('data-theme')).toBe('light');
-    expect(container.style.colorScheme).toBe('light');
+    expect(container.hasAttribute('data-theme')).toBe(false);
+    expect(container.style.colorScheme).toBe('inherit');
+    expect(resolvePortalTheme(container)).toBe('light');
+    host.dataset['theme'] = 'dark';
+    expect(resolvePortalTheme(container)).toBe('dark');
   });
 
   it('does not inherit page theme after the registered host retires', () => {

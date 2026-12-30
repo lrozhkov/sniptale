@@ -13,8 +13,11 @@ import {
   resolveQuickEditFocusKeyPresentedTime,
   type QuickEditFocusKey,
 } from '../../features/video/review/advanced/focus-keyframes';
+import { resultAtVisualPhase, visualPhaseAt } from '../../features/video/review/visual-anchor';
 import { projectReviewCursorMotions } from '../../features/video/review/timeline-placement';
 import { translate } from '../../platform/i18n';
+import { formatPreciseTime } from '../library-preview/time-format';
+import { isReviewDeleteShortcut } from './keyboard-context';
 
 interface ReviewKeyframeMarkerItem {
   id: string;
@@ -111,17 +114,27 @@ export function resolveReviewFocusSampleTime(
   return (region.start + region.end) / 2;
 }
 
-function* visibleCursorMotionClocks(
+export function* visibleCursorMotionClocks(
   motion: QuickEditCursorMotion,
   segments?: readonly ReviewTimeSegment[]
 ) {
   const projected = projectReviewCursorMotions([motion], segments) ?? [];
   for (let index = 0; index < projected.length; index++) {
     const slice = projected[index]!;
-    const clock = slice.phaseClock ?? slice;
+    const { projection } = slice;
+    const clock = projection?.source ?? slice.phaseClock ?? slice;
     const span = clock.end - clock.start;
     if (!(span > 0) || !(slice.end > slice.start)) continue;
-    yield { slice, clock, span, final: index === projected.length - 1 };
+    yield {
+      slice,
+      phaseAt: (time: number) =>
+        clamp01((projection ? visualPhaseAt(projection.clock, time) : time - clock.start) / span),
+      resultAt: (phase: number) =>
+        projection
+          ? resultAtVisualPhase(projection.clock, phase * span)
+          : clock.start + phase * span,
+      final: index === projected.length - 1,
+    };
   }
 }
 
@@ -136,8 +149,8 @@ export function resolveCursorMotionPointPresentedTime(
 ): number | null {
   if (!Number.isFinite(pointAt) || pointAt < 0 || pointAt > 1) return null;
   const eps = 1e-9;
-  for (const { slice, clock, span, final } of visibleCursorMotionClocks(motion, segments)) {
-    const raw = clock.start + pointAt * span;
+  for (const { slice, resultAt, final } of visibleCursorMotionClocks(motion, segments)) {
+    const raw = resultAt(pointAt);
     const isFinalEnd = pointAt >= 1 - eps && final && Math.abs(raw - slice.end) <= 1e-7;
     if (raw >= slice.start - eps && (raw < slice.end - eps || isFinalEnd)) {
       return Math.min(slice.end - 1e-6, Math.max(slice.start, raw));
@@ -157,13 +170,13 @@ export function resolveCursorMotionPhaseAtResultTime(
 ): number | null {
   if (!Number.isFinite(resultTime)) return null;
   const eps = 1e-9;
-  for (const { slice, clock, span, final } of visibleCursorMotionClocks(motion, segments)) {
+  for (const { slice, phaseAt, final } of visibleCursorMotionClocks(motion, segments)) {
     if (
       resultTime >= slice.start - eps &&
       (resultTime < slice.end - eps || (final && resultTime <= slice.end + eps))
     ) {
       const clampedResult = Math.max(slice.start, Math.min(slice.end, resultTime));
-      return clamp01((clampedResult - clock.start) / span);
+      return phaseAt(clampedResult);
     }
   }
   return null;
@@ -240,7 +253,7 @@ export function mapReviewShapeKeyTarget(
 ): number | null {
   for (const slice of slices) {
     const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
-    const target = slice.start + (at - slice.offset) / rate;
+    const target = resultAtVisualPhase(slice, at);
     const terminal = duration === undefined || (at === duration && slice === slices.at(-1));
     if (target >= slice.start && (target < slice.end || (terminal && target === slice.end))) {
       return Math.min(target, slice.end - 1e-8 / Math.max(1, rate));
@@ -313,7 +326,7 @@ export function projectReviewShapeOverviewKeys(
   return buckets.map((bucket) => ({
     ...bucket,
     id: `overview:${bucket.fields.join(',')}:${bucket.firstKeyId}`,
-    label: bucket.fieldLabels.join(', ') + ' · ' + bucket.at.toFixed(1),
+    label: bucket.fieldLabels.join(', ') + ' · ' + formatPreciseTime(bucket.at),
   }));
 }
 
@@ -468,6 +481,12 @@ export function ReviewKeyframeMarkers({
               event.stopPropagation();
             }}
             onKeyDown={(event) => {
+              // Property markers can focus a different key from the one selected in the inspector.
+              if (property && isReviewDeleteShortcut(event.nativeEvent)) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
               if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                 if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || disabled)
                   return;

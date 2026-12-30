@@ -1,4 +1,5 @@
 import {
+  DEFAULT_COLOR_CANVAS_HANDLE,
   DEFAULT_COLOR_CANVAS_SELECTION,
   DEFAULT_COLOR_CANVAS_MAGNET,
 } from '@sniptale/ui/default-colors/constants';
@@ -73,7 +74,7 @@ export function renderCanvasSelectionHandle(
   context.scale(1 / scale, 1 / scale);
   context.lineWidth = CANVAS_SELECTION_METRICS.border;
   context.strokeStyle = color;
-  context.fillStyle = options.active ? color : '#ffffff';
+  context.fillStyle = options.active ? color : DEFAULT_COLOR_CANVAS_HANDLE;
   context.beginPath();
   if (kind === 'point') context.arc(0, 0, width / 2, 0, Math.PI * 2);
   else context.roundRect(-width / 2, -height / 2, width, height, kind === 'corner' ? 1.5 : 3);

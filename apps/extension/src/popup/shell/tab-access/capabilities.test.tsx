@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   activated: vi.fn(),
   updated: vi.fn(),
+  resolveLibraryToolFrame: vi.fn(),
   getCapabilities: vi.fn((tab: { id?: number } | null) => {
     const supported: { reason: string | null; supported: boolean } = {
       reason: null,
@@ -47,12 +48,44 @@ vi.mock('@sniptale/platform/browser/tabs', () => ({
     },
   },
 }));
+vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sniptale/platform/browser/runtime')>()),
+  runtimeInfo: { getURL: (path: string) => `chrome-extension://test/${path}` },
+}));
+vi.mock('../../../platform/navigation/extension-pages/library-frame', () => ({
+  resolveLibraryToolFrame: mocks.resolveLibraryToolFrame,
+}));
 vi.mock('../../../features/tab-capabilities/capabilities', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../features/tab-capabilities/capabilities')>()),
   getTabCapabilities: mocks.getCapabilities,
 }));
 
 beforeEach(() => vi.clearAllMocks());
+
+it('projects an open archive for popup tools and restores Library restrictions on focus', async () => {
+  const tab = { id: 33, url: 'chrome-extension://test/apps/extension/src/gallery/index.html' };
+  const url =
+    'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one';
+  mocks.query.mockResolvedValue([tab]);
+  mocks.resolveLibraryToolFrame
+    .mockResolvedValueOnce({ documentId: 'current', frameId: 2, url })
+    .mockResolvedValueOnce(null);
+  const { useActiveTabCapabilities } = await import('./capabilities');
+  function Harness() {
+    return <div>{useActiveTabCapabilities().url}</div>;
+  }
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<Harness />));
+  expect(mocks.resolveLibraryToolFrame).toHaveBeenCalledWith(33, 'archive');
+  expect(mocks.getCapabilities).toHaveBeenLastCalledWith({ id: 33, url });
+  expect(container.textContent).toBe(tab.url);
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(mocks.getCapabilities).toHaveBeenLastCalledWith(tab);
+  act(() => root.unmount());
+});
 
 it('keeps launch capabilities bound to the selected source when another tab is active', async () => {
   mocks.query.mockResolvedValue([{ id: 99 }]);

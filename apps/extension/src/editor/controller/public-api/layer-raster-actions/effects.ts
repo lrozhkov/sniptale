@@ -1,3 +1,7 @@
+import { isListFilter } from '../../layer-effects/registry';
+import { canCommitLayerChange, type LayerChangeController } from '../../layer-actions/compound';
+import { applyMaskToSource, type ApplyLayerMask } from '../../layer-effects/apply-layer-mask';
+import { setImageMask } from '../../../document/canvas-surface/layer-mask-transform';
 import { util } from 'fabric';
 import { RasterComputeError, rasterComputeFailure } from '../../../raster-editing/compute';
 import { getEditorRasterRuntime } from '../../../raster-editing/runtime';
@@ -5,6 +9,7 @@ import { createEditorRasterMetadata } from '../../../raster-editing/image-state'
 import { assertRasterSize } from '../../../raster-editing/contracts';
 import { readFileAsDataUrl } from '../../../document/file-actions/file-reader';
 import { isSourceObject } from '../../../document/model';
+import { invalidateImagePlane } from '../../../objects/image-frame';
 import { syncSourceStateFromObject } from '../../document/source';
 import { EDITOR_RASTER_BINARY_FIELDS } from '../../../../features/editor/document/raster-state';
 import { IMAGE_EDITOR_HISTORY_LIMITS } from '../../../../features/editor-history/policy';
@@ -34,8 +39,10 @@ import {
 
 /** Make the accepted full-size projection the new source, preserving pose and crop. */
 export async function bakeEditorControllerLayerEffects(
-  controller: LayerRasterMutationContextController,
-  id: string
+  controller: LayerRasterMutationContextController &
+    Partial<Pick<LayerChangeController, 'history'>>,
+  id: string,
+  applyMask?: ApplyLayerMask
 ): Promise<void> {
   const context = createControllerLayerMutationContext(controller);
   const { canvas } = context;
@@ -46,7 +53,19 @@ export async function bakeEditorControllerLayerEffects(
   if (hasPendingEditorDocumentTransition(canvas) || runtime?.getSnapshot().busy)
     throw new RasterComputeError('cancelled');
   const effects = image.sniptaleEffects;
-  if (!effects?.some((effect) => effect.enabled)) return;
+  const mask = image.sniptaleLayerMask;
+  const filterMask = image.sniptaleFilterMask;
+  const bakeFilterMask =
+    !applyMask && filterMask && effects?.some((effect) => effect.enabled && isListFilter(effect));
+  // Baking only corrections must not discard a temporarily disabled filter stack.
+  const remaining = applyMask
+    ? (effects ?? [])
+    : filterMask && !bakeFilterMask
+      ? (effects?.filter(isListFilter) ?? [])
+      : [];
+  const placement = image.calcTransformMatrix().slice();
+  const active = canvas.getActiveObject();
+  if (!applyMask && !effects?.some((effect) => effect.enabled)) return;
   runtime?.clearPreparedPreview();
   const revision = getEditorDocumentTransitionRevision(canvas);
   const token = context.createLayerMutationToken();
@@ -60,8 +79,14 @@ export async function bakeEditorControllerLayerEffects(
   output.height = height;
   const draw = output.getContext('2d');
   if (!draw) throw new RasterComputeError('compute-failed');
-  draw.drawImage(accepted, 0, 0, width, height);
-  const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, 'image/png'));
+  let blob: Blob | null;
+  try {
+    draw.drawImage(accepted, 0, 0, width, height);
+    if (applyMask) applyMaskToSource(image, draw, applyMask.mask);
+    blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, 'image/png'));
+  } finally {
+    output.width = 0;
+  }
   if (!blob) throw new RasterComputeError('compute-failed');
   const data = await readFileAsDataUrl(new File([blob], 'baked.png', { type: blob.type }));
   const metadata = createEditorRasterMetadata(data, width, height, crop);
@@ -74,6 +99,12 @@ export async function bakeEditorControllerLayerEffects(
     runtime?.getSnapshot().busy ||
     getRasterEffectObject(canvas, id) !== image ||
     image.sniptaleEffects !== effects ||
+    image.sniptaleLayerMask !== mask ||
+    image.sniptaleFilterMask !== filterMask ||
+    (applyMask &&
+      (canvas._currentTransform ||
+        canvas.getActiveObject() !== active ||
+        !image.calcTransformMatrix().every((n, i) => n === placement[i]))) ||
     image._originalElement !== original ||
     image.getElement() !== accepted ||
     image.cropX !== crop.x ||
@@ -94,9 +125,34 @@ export async function bakeEditorControllerLayerEffects(
   // Raster resources are base64 data URLs. These displaced tokens must fit the Undo asset budget.
   if (displacedBytes > IMAGE_EDITOR_HISTORY_LIMITS.maxAssetBytes)
     throw new RasterComputeError('resource-limit');
+  if (filterMask && !applyMask) {
+    const history = controller.history;
+    if (
+      !history ||
+      !canCommitLayerChange(
+        { canvas, history },
+        [image],
+        (item) => {
+          for (const field of EDITOR_RASTER_BINARY_FIELDS) delete item[field];
+          delete item['sniptaleRasterTiles'];
+          if (bakeFilterMask) delete item['sniptaleFilterMask'];
+          return [{ ...item, ...metadata, src: data, sniptaleEffects: remaining, filters: [] }];
+        },
+        isSourceObject(image) ? data : undefined
+      )
+    )
+      throw new RasterComputeError('resource-limit');
+    if (bakeFilterMask) delete image.sniptaleFilterMask;
+  }
+  if (applyMask) {
+    if (!applyMask.admit(image, metadata, data)) throw new RasterComputeError('resource-limit');
+    setImageMask(image, null);
+    canvas.setActiveObject(image);
+  }
+  invalidateImagePlane(image);
   image.filters = [];
   image.setElement(baked, { width: crop.width, height: crop.height });
-  applyEditorRasterEffects(image, []);
+  applyEditorRasterEffects(image, remaining);
   for (const field of EDITOR_RASTER_BINARY_FIELDS) Reflect.deleteProperty(image, field);
   delete image.sniptaleRasterTiles;
   Object.assign(image, metadata);

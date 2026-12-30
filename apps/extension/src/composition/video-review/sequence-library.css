@@ -33,8 +33,8 @@
   inset-block-end: 4px;
   padding-inline: 4px;
   border-radius: var(--sniptale-radius-sm);
-  color: white;
-  background: rgb(0 0 0 / 72%);
+  color: var(--sniptale-color-media-ink);
+  background: var(--sniptale-color-media-label);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 16px;
@@ -230,15 +230,15 @@
   inline-size: 28px;
   block-size: 28px;
   border-radius: 6px;
-  color: white;
-  background: rgb(0 0 0 / 62%);
+  color: var(--sniptale-color-media-ink);
+  background: var(--sniptale-color-media-button);
   transition:
     opacity 120ms ease,
     background-color 120ms ease;
 }
 
 .review-media-eye:hover {
-  background: rgb(0 0 0 / 80%);
+  background: var(--sniptale-color-media-button-hover);
 }
 
 @media (hover: hover) {
@@ -635,7 +635,7 @@
 }
 
 .review-source-picture video {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   object-fit: contain;
 }
 

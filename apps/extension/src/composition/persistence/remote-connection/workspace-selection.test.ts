@@ -303,3 +303,66 @@ it('binds the allocation key to its immutable native parent and workspace fields
     expect((await loadSyncWorkspaceSelection())?.bindingKey).not.toBe(planned?.bindingKey);
   }
 });
+
+const s3 = {
+  endpoint: 'https://store.example.test',
+  region: 'eu-west-1',
+  bucket: 'library',
+  addressing: 'path',
+};
+const s3Parent = 'https://store.example.test/library/selected/';
+const s3Root = `${s3Parent}Sniptale-${bootstrapId}/`;
+const s3Address = { provider: 's3', s3, rootUrl: s3Root, accountId: 's3' };
+
+it('binds S3 workspace selection to the complete native location', async () => {
+  for (const intent of [
+    { ...allocation(), ...s3Address, parentUrl: s3Parent },
+    { ...join(), ...s3Address },
+  ]) {
+    const f = setup();
+    f.rows.set(intent.key, intent);
+    const planned = await loadSyncWorkspaceSelection();
+    expect(planned).toMatchObject({ s3, accountId: 's3', rootUrl: s3Root, phase: 'planned' });
+    expect(planned?.s3).not.toBe(s3);
+    const advanced = {
+      ...intent,
+      phase: intent.key === 'workspace-join' ? 'checking' : 'allocated',
+      identity: { ...intent.identity, revision: intent.identity.revision + 1 },
+    };
+    f.rows.set(intent.key, advanced);
+    expect((await loadSyncWorkspaceSelection())?.bindingKey).toBe(planned?.bindingKey);
+    const changed = { ...s3, region: 'eu-west-2' };
+    f.rows.set(intent.key, { ...advanced, s3: changed });
+    const replaced = await loadSyncWorkspaceSelection();
+    expect(replaced?.rootUrl).toBe(planned?.rootUrl);
+    expect(replaced?.s3).toEqual(changed);
+    expect(replaced?.bindingKey).not.toBe(planned?.bindingKey);
+  }
+});
+
+it('refuses inconsistent provider and S3 address records without repair', async () => {
+  const create = { ...allocation(), ...s3Address, parentUrl: s3Parent };
+  const existing = { ...join(), ...s3Address };
+  const f = setup();
+  for (const invalid of [
+    { ...allocation(), s3 },
+    { ...join(), s3: undefined },
+    { ...create, phase: 'allocating' },
+    { ...create, parentUrl: 'https://store.example.test/other/' },
+    { ...create, s3: { ...s3, bucket: 'other' } },
+    { ...create, accountId: 'test-client' },
+    { ...existing, s3: undefined },
+    { ...existing, s3: { ...s3, addressing: 'virtual' } },
+    { ...existing, s3: { ...s3, sessionToken: 'secret' } },
+    { ...existing, rootUrl: 'https://foreign.example.test/library/' },
+    { ...existing, rootUrl: 'https://store.example.test/library/%2F/' },
+    { ...existing, accountId: 'test-client' },
+    { ...existing, provider: 'webdav' },
+  ]) {
+    f.rows.clear();
+    f.rows.set(invalid.key, invalid);
+    const before = structuredClone(f.rows);
+    await expect(loadSyncWorkspaceSelection()).rejects.toThrow('refused');
+    expect(f.rows).toEqual(before);
+  }
+});

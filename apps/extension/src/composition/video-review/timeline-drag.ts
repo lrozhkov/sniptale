@@ -88,6 +88,38 @@ export function useReviewGestureCancellation(cancel: () => void) {
   });
 }
 
+/** Capture modifier changes even when the pointer is stationary. Cancel on blur and disposal. */
+export function listenForReviewDragKeys(key: (event: KeyboardEvent) => void, cancel: () => void) {
+  window.addEventListener('keydown', key, true);
+  window.addEventListener('keyup', key, true);
+  window.addEventListener('blur', cancel);
+  return () => {
+    window.removeEventListener('keydown', key, true);
+    window.removeEventListener('keyup', key, true);
+    window.removeEventListener('blur', cancel);
+    cancel();
+  };
+}
+
+/** Escape can still cancel a released overlay gesture waiting for admission. */
+export function listenForOverlayDragKeys<T extends { ended: boolean }>(
+  drag: MutableRefObject<T | null>,
+  cancel: () => void,
+  update: (current: T, event: KeyboardEvent) => void
+) {
+  return listenForReviewDragKeys((event) => {
+    const current = drag.current;
+    if (!current) return;
+    if (event.key === 'Escape' && event.type === 'keydown') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    } else if (!current.ended && ['Control', 'Meta', 'Shift'].includes(event.key)) {
+      update(current, event);
+    }
+  }, cancel);
+}
+
 /** Escape owns cancellation and pointer release for one active timeline-item drag. */
 export function useReviewDragEscape<T extends CapturedPointerDrag>(
   drag: MutableRefObject<T | null>,

@@ -63,7 +63,16 @@ describe('candidate image cache identity', () => {
     expect(paths).toContain('tooling/ci/install-toolchain.mjs');
     expect(paths).toContain('tooling/ci/runtime-parity.mjs');
     expect(paths).toContain('tooling/configs/ci/toolchain.lock.json');
-    expect(paths).toContain('tooling/configs/ci/npm/package-lock.json');
+    expect(paths.filter((file) => file.startsWith('tooling/configs/ci/npm/')).sort()).toEqual([
+      'tooling/configs/ci/npm/package-lock.json',
+      'tooling/configs/ci/npm/package.json',
+    ]);
+    expect(paths.filter((file) => file.startsWith('tooling/ci/npm-adapter/')).sort()).toEqual([
+      'tooling/ci/npm-adapter/consumers.patch',
+      'tooling/ci/npm-adapter/init-template.cjs.txt',
+      'tooling/ci/npm-adapter/inputs.json',
+      'tooling/ci/npm-adapter/verify.mjs',
+    ]);
     expect(paths).toContain('tooling/configs/ci/playwright/package-lock.json');
     expect(paths).toContain('tooling/test/mutation/package-lock.json');
     expect(paths.some((entry) => entry.includes('semgrep'))).toBe(false);

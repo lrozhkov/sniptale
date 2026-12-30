@@ -1,5 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { createGuideProject, createGuideStep } from '../../../features/scenario/project/factories';
+import {
+  createGuideProject,
+  createGuideStep,
+  createTourDocument,
+  createTourImageSlide,
+} from '../../../features/scenario/project/factories';
 import { createTranslator } from '../../../platform/i18n';
 const io = vi.hoisted(() => ({
   snapshot: vi.fn(),
@@ -13,7 +18,7 @@ vi.mock('../../../composition/persistence/scenario/projects/viewing', () => ({
   readScenarioViewingAsset: io.asset,
 }));
 vi.mock('./html-export', () => ({ prepareGuideHtml: io.guide }));
-vi.mock('./tour-html', () => ({ prepareTourHtml: io.tour }));
+vi.mock('./tour-html', () => ({ prepareTourView: io.tour }));
 vi.mock('../../../composition/persistence/scenario/export-artifacts', () => ({
   readScenarioHtmlArtifact: io.stored,
 }));
@@ -68,6 +73,28 @@ it('binds guide preparation to a committed revision and uses a read-only asset l
     name: 'Saved',
   });
 });
+it('opens a saved tour through local viewing without creating a downloadable artifact', async () => {
+  const project = createGuideProject('Saved');
+  project.tour = createTourDocument();
+  project.tour.slides = [createTourImageSlide('first')];
+  const blob = new Blob(['tour']);
+  io.snapshot.mockResolvedValue({ project, revision: 5 });
+  io.tour.mockImplementation(async (args) => {
+    await args.readAsset('tour-image');
+    return blob;
+  });
+  const view = await prepareScenarioView({
+    projectId: project.id,
+    mode: 'tour',
+    t: createTranslator('en'),
+    theme: 'light',
+    signal: new AbortController().signal,
+  });
+  expect(view).toEqual({ status: 'ready', mode: 'tour', revision: 5, name: 'Saved', blob });
+  expect(io.asset).toHaveBeenCalledWith(project.id, 'tour-image');
+  expect(io.guide).not.toHaveBeenCalled();
+});
+
 it('does not publish preparation completed after cancellation', async () => {
   const project = createGuideProject('Saved');
   project.items = [createGuideStep('Step')];

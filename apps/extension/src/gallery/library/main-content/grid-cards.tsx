@@ -1,4 +1,14 @@
-import { AudioLines } from 'lucide-react';
+import {
+  FolderCardLocation,
+  MoveCard,
+  GalleryFolderContext,
+  shouldShowFolderPath,
+} from '../folders/navigation';
+import { canSelectGalleryCard } from '../folders/items';
+import { AudioLines, ArrowUpRight, BookOpen } from 'lucide-react';
+import { IrisImageEditor } from '../../../ui/application-icons';
+import { useLibraryPage } from '../actions/library-page';
+import { canOpenGalleryProject } from '../items/types';
 import { GalleryAudioButton } from './audio-preview';
 import { formatDurationLabel } from '../../../composition/audio-recording/format';
 import { useReviewMenu } from './review-menu';
@@ -17,13 +27,9 @@ import {
   getGalleryGridCardWidth,
   isAudioCollection,
 } from '../grid-layout';
+import { isGalleryMediaItem, isGalleryRemoteItem, type GalleryItem } from '../items';
 import {
-  isGalleryMediaItem,
-  isGalleryRemoteItem,
-  isGallerySelectableItem,
-  type GalleryItem,
-} from '../items';
-import {
+  isImageKind,
   getGalleryItemKindLabel,
   getGalleryItemIcon,
   getRecordingGroupRoleLabel,
@@ -39,7 +45,7 @@ import {
 import type { GalleryMainContentProps } from './types';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import { GALLERY_LIST_LAYOUT_STYLE } from './list-header';
-import { memo, useMemo, type MouseEventHandler, type ReactNode } from 'react';
+import { memo, useContext, useMemo, type MouseEventHandler, type ReactNode } from 'react';
 import { useCardActions } from './use-card-actions';
 import { formatBytes, formatCompactBytes } from '../../../platform/i18n/format-bytes';
 import { GallerySelectionButton } from './selection-button';
@@ -98,14 +104,65 @@ function getGalleryGridCardClassName(
   );
 }
 
+function useCardEditorActions(item: GalleryItem, enabled: boolean, isList: boolean) {
+  const library = useLibraryPage();
+  const editable =
+    library &&
+    enabled &&
+    !item.folderVersionConflict &&
+    item.lifecycle?.trashedAt === undefined &&
+    ((isGalleryMediaItem(item) && (item.kind === 'web-archive' || isImageKind(item.kind))) ||
+      (item.type === 'image-project' && canOpenGalleryProject(item)));
+  if (!editable) return null;
+  const label = translate(
+    item.kind === 'web-archive' ? 'gallery.preview.openSnapshot' : 'gallery.preview.openInEditor'
+  );
+  const Icon = item.kind === 'web-archive' ? BookOpen : IrisImageEditor;
+  return (
+    <div
+      className={cx(
+        'flex shrink-0 items-center rounded-[4px]',
+        !isList && 'bg-[var(--sniptale-color-surface-panel)]'
+      )}
+    >
+      <ProductActionButton
+        compact
+        tone="secondary"
+        type="button"
+        aria-label={label}
+        title={label}
+        data-ui="gallery.libraryPage.enter"
+        className="h-8 w-8 !p-0"
+        onClick={() => library.edit(item)}
+      >
+        <Icon className="h-4 w-4" aria-hidden="true" />
+      </ProductActionButton>
+      <ProductActionButton
+        compact
+        tone="secondary"
+        type="button"
+        aria-label={translate('gallery.preview.reviewNewTab')}
+        title={translate('gallery.preview.reviewNewTab')}
+        data-ui="gallery.libraryPage.newTab"
+        className="h-8 w-8 !p-0"
+        onClick={() => library.edit(item, true)}
+      >
+        <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+      </ProductActionButton>
+    </div>
+  );
+}
+
 function GalleryGridCardMedia(
   props: Pick<
     GalleryGridCardProps,
     'viewMode' | 'item' | 'onPreviewOpen' | 'onProjectOpen' | 'previewRecoveryAllowed'
-  > & { menu?: ReactNode }
+  > & { menu?: ReactNode; editorActions?: ReactNode }
 ) {
   const isList = props.viewMode === 'list';
   const { item } = props;
+  const folders = useContext(GalleryFolderContext);
+  const showingPath = shouldShowFolderPath(folders, item);
   const audio = item.kind === 'audio';
   const duration =
     'duration' in item &&
@@ -196,14 +253,16 @@ function GalleryGridCardMedia(
           )}
         </>
       )}
-      {props.menu ? (
+      {props.menu || folders || props.editorActions ? (
         <div
           className={cx(
-            'absolute z-10 opacity-0 transition-opacity duration-150',
+            'absolute z-10 flex items-center gap-1 opacity-0 transition-opacity duration-150',
             'group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100',
             isList ? 'right-1 top-1' : 'right-2 top-2'
           )}
         >
+          {props.editorActions}
+          <MoveCard item={item} />
           {props.menu}
         </div>
       ) : null}
@@ -214,7 +273,8 @@ function GalleryGridCardMedia(
             : {})}
         />
       ) : null}
-      {!isList && context ? (
+      {!isList && <FolderCardLocation item={item} />}
+      {!isList && context && !showingPath ? (
         <span
           className={cx(
             'gallery-media-label pointer-events-none absolute bottom-1.5 left-1.5 truncate',
@@ -236,7 +296,7 @@ function GalleryGridCardSelectionControl(props: {
   selected: boolean;
 }) {
   const icon = <GalleryGridCardKindBadge item={props.item} />;
-  if (!isGallerySelectableItem(props.item))
+  if (!canSelectGalleryCard(props.item))
     return (
       <button
         type="button"
@@ -297,6 +357,7 @@ const GalleryGridCard = memo(
   function GalleryGridCard(props: GalleryGridCardProps) {
     useAppLocale();
     const isList = props.viewMode === 'list';
+    const editorActions = useCardEditorActions(props.item, props.previewRecoveryAllowed, isList);
     const menu = useReviewMenu(
       props.item,
       props.previewRecoveryAllowed ? props.onProjectOpen : undefined
@@ -312,6 +373,7 @@ const GalleryGridCard = memo(
     const media = (
       <GalleryGridCardMedia
         menu={menu.trigger}
+        editorActions={isList ? null : editorActions}
         item={props.item}
         onPreviewOpen={props.onPreviewOpen}
         {...(props.onProjectOpen ? { onProjectOpen: props.onProjectOpen } : {})}
@@ -347,7 +409,7 @@ const GalleryGridCard = memo(
         {isList ? (
           <>
             <div className="flex items-center justify-center" role="cell">
-              {isGallerySelectableItem(props.item) ? (
+              {canSelectGalleryCard(props.item) ? (
                 <GallerySelectionButton
                   alwaysVisible
                   selected={props.selected}
@@ -365,6 +427,7 @@ const GalleryGridCard = memo(
             <GalleryListKindCell item={props.item} />
             {media}
             <GalleryListDetails
+              editorActions={editorActions}
               item={props.item}
               onPreviewOpen={props.onPreviewOpen}
               {...(props.onProjectOpen ? { onProjectOpen: props.onProjectOpen } : {})}
@@ -534,11 +597,11 @@ type GalleryRecordingGroupGridCardProps = {
 const GalleryRecordingGroupGridCard = memo(
   function GalleryRecordingGroupGridCard(props: GalleryRecordingGroupGridCardProps) {
     useAppLocale();
-    const selectableItems = props.items.filter(isGallerySelectableItem);
+    const selectableItems = props.items.filter(canSelectGalleryCard);
     const allSelected =
       selectableItems.length > 0 && selectableItems.every((item) => props.selectedIds.has(item.id));
     const firstItem = props.items[0];
-    const groupId = props.items.find(isGalleryMediaItem)?.recordingGroupView?.groupId;
+    const groupId = firstItem?.recordingGroupView?.groupId;
     const menu = useReviewMenu(firstItem, props.onRecordingGroupOpen, groupId, props.items);
     if (!firstItem) return null;
 
@@ -574,21 +637,19 @@ const GalleryRecordingGroupGridCard = memo(
             gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, props.items.length))}, minmax(0, 1fr))`,
           }}
         >
-          {menu.trigger ? (
-            <div
-              className="absolute right-2 top-2 z-10 opacity-0 transition-opacity duration-150
+          <FolderCardLocation item={firstItem} />
+          <div
+            className="absolute right-2 top-2 z-10 flex gap-1 opacity-0 transition-opacity duration-150
                 group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100"
-            >
-              {menu.trigger}
-            </div>
-          ) : null}
+          >
+            <MoveCard item={firstItem} group />
+            {menu.trigger}
+          </div>
           {props.items.map((item) => {
-            const role = isGalleryMediaItem(item)
+            const role = item.recordingGroupView
               ? getRecordingGroupRoleLabel(item.recordingGroupView?.role ?? 'display')
               : getCardKindLabel(item);
-            const sourceLabel = isGalleryMediaItem(item)
-              ? item.recordingGroupView?.sourceLabel
-              : null;
+            const sourceLabel = item.recordingGroupView?.sourceLabel;
 
             return (
               <button
@@ -725,7 +786,7 @@ export function GalleryMediaList(
         const firstVisible = unit.items.indexOf(visibleMembers[0]!);
         const editorItem = unit.items[0];
         const projectName = unit.items.find(isGalleryMediaItem)?.recordingGroupView?.projectName;
-        const selectableItems = unit.items.filter(isGallerySelectableItem);
+        const selectableItems = unit.items.filter(canSelectGalleryCard);
         const allSelected =
           selectableItems.length > 0 &&
           selectableItems.every((item) => props.selectedIds.has(item.id));
@@ -771,6 +832,7 @@ export function GalleryMediaList(
                     {translate('gallery.preview.recordingGroup')} {unit.memberCount}
                   </span>
                 </div>
+                {!props.trashMode && editorItem && <MoveCard item={editorItem} group />}
                 {!props.trashMode && props.onRecordingGroupOpen && editorItem ? (
                   <RecordingGroupListActions
                     groupId={unit.groupId}
@@ -859,10 +921,9 @@ export function GalleryGridCanvas(
     >
       {props.visibleItems.map((item, index) => {
         const absoluteIndex = gridMetrics.startRow * gridMetrics.columnCount + index;
-        const groupItems =
-          isGalleryMediaItem(item) && item.recordingGroupView
-            ? groups.get(item.recordingGroupView.groupId)
-            : undefined;
+        const groupItems = item.recordingGroupView
+          ? groups.get(item.recordingGroupView.groupId)
+          : undefined;
         const style = resolveGalleryGridCardStyle({
           absoluteIndex,
           cardHeight: getGalleryGridCardHeight(gridMode, cardWidth, audioOnly),
@@ -874,7 +935,7 @@ export function GalleryGridCanvas(
         if (groupItems && groupItems.length > 0) {
           return (
             <GalleryRecordingGroupGridCard
-              key={`recording-group:${isGalleryMediaItem(item) ? item.recordingGroupView?.groupId : item.id}`}
+              key={`recording-group:${item.recordingGroupView?.groupId}`}
               items={groupItems}
               representativeId={item.id}
               {...(props.navigation ? { navigation: props.navigation } : {})}

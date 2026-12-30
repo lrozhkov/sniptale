@@ -23,6 +23,10 @@
       image.src = source.getAttribute('href');
       image.alt = button.dataset.alt;
       caption.textContent = button.dataset.caption;
+      const sourceCaption = button.closest('figure')?.querySelector('figcaption');
+      caption.style.fontFamily = sourceCaption
+        ? globalThis.getComputedStyle(sourceCaption).fontFamily
+        : '';
       const alignment = button.dataset.captionAlignment;
       caption.style.textAlign = alignment === 'start' || alignment === 'end' ? alignment : 'center';
       setZoom(false);

@@ -1,370 +1,282 @@
 # Runtime contexts
 
-`tooling/qa/guards/architecture/runtime-topology/runtime-topology.data.json` owns runtime roots, manifest ownership, entrypoints, and documentation markers. This document owns runtime coordination rules.
+The [runtime registry](../../tooling/qa/guards/architecture/runtime-topology/runtime-topology.data.json) lists extension roots and entry points. See [generated project facts](../engineering/project-facts.md) for the current inventory. Use this page to identify who starts an operation, who can authorize it and who must finish it.
 
 ## Coordination
 
-Apply the runtime dependency rule in [code organization](code-organization.md#dependency-direction) and the residency rules in [shared topology](shared-topology.md). Put runtime-specific coordination rules in this document.
+| Initiator | Owner and boundary | Completion or refusal |
+| --- | --- | --- |
+| Popup, Settings or an editor | The service worker checks typed requests for privileged work. | The caller shows the owner's result. Closing a view does not prove cancellation. |
+| A page control | Content owns the DOM. The worker checks access to the page and the requested action. | Content restores the page and releases temporary UI. |
+| A recording control | Background owns the recording lease. Offscreen owns the sources and encoder. | Background publishes `IDLE` only after cleanup. |
+| A Library tool | The tool owns its document. The storage owner controls writes and recovery. | The tool resolves pending edits before it closes. |
+| A synchronization command | Background admits the operation. Offscreen runs it against the selected workspace. | A missing response cannot prove that network activity stopped. |
 
-Parse cross-runtime messages at the receiver. Treat sender identity as context proof, not operation authority. Require a trusted local gesture or owner-scoped short-lived capability for privileged actions started by page DOM events. Check capability or lease scope, owner, operation, identity, generation, purpose, freshness, expiry, and replay state before side effects.
+Parse messages at the receiver. Sender identity establishes the context. Each operation requires its own authorization. A privileged action from a DOM event requires a trusted local gesture or a short-lived capability from the owner. Check the owner, operation, purpose, target, generation, expiry and replay state before any side effect.
+
+Follow [dependency direction](code-organization.md#dependency-direction), [package roles](code-organization.md#package-roles) and [app-core residency](code-organization.md#app-core-residency). Keep durable state with its [storage owner](storage-state-authority.md#owners). See [permissions](../security/manifest-permissions.md) and [data handling](../security/data-handling.md) for access, recipients, retention and diagnostics.
 
 ## Background
 
-`apps/extension/src/background/index.ts` is the service-worker entrypoint. The background runtime owns privileged APIs, lifecycle, route authorization and dispatch, capture and recording orchestration, and background-local state.
+The [MV3 service worker](../../apps/extension/src/background/index.ts) controls privileged browser APIs, routing, capture and lifecycle transitions. The [ingress descriptors](../../apps/extension/src/contracts/messaging/contracts/runtime/background-ingress.data.ts) identify each route. Match every route to its parser, sender policy, authorization, handler and failure response. The [action kernel](../../apps/extension/src/background/runtime/routing/action-kernel/dispatcher.ts) dispatches the request. The domain owner decides the outcome. Legacy routers only adapt messages.
 
-`apps/extension/src/contracts/messaging/contracts/runtime/background-ingress.data.ts` owns background-ingress descriptors. Keep runtime handler and authorization bindings exhaustive over its IDs. Keep dispatch policy in the action kernel and domain behavior in named route or lifecycle owners. Keep legacy family routers as adapters.
+The worker can stop between messages. A new worker must check the current document and durable state before it resumes work. A cached status cannot grant access. The [capture state machine](../../apps/extension/src/background/capture/jobs/state-machine.ts) owns capture and download jobs. The [export ledger](../../apps/extension/src/composition/persistence/export-ledger/index.ts) retains prior project export records.
+
+### Browser context menu
+
+Settings saves the [layout](../../apps/extension/src/contracts/settings/context-menu-layout.ts) and keeps a local draft if the write fails. The [menu owner](../../apps/extension/src/background/runtime/context-menu/service.ts) maps available actions to Chrome menu items. It hides empty branches and preserves unavailable entries for later use. An imported title or position cannot add a command or grant access. Reject an invalid import before changing the saved menu.
 
 ## Content
 
-`apps/extension/src/content/index.tsx` is the content entrypoint. Content owns page DOM access, Shadow DOM UI, capture preparation, parsing, export preparation, and apply-back. Treat host DOM as untrusted. Restore page state changed for capture.
+[Page access](../../apps/extension/src/background/page-access/registration.ts) injects content into the current tab. Site and all-sites grants can use persistent `chrome.scripting` registration. Keep static `content_scripts` out of the manifest.
 
-`apps/extension/src/features/drawing` owns renderer-neutral drawing documents, geometry, and transforms. `apps/extension/src/content/drawing` owns DOM and Canvas rendering, input, session lifecycle, and reversible page-preparation effects. Persist palette and tool preferences only. Keep the active tool and drawing document disposable.
+The launcher reads preferences without writing defaults. It can check status without loading the full [content runtime](../../apps/extension/src/content/index.tsx). A trusted action starts the required workflow. The full runtime owns page preparation, parsing, capture, export preparation and changes to the page. Treat the host DOM as untrusted.
 
-Screenshot area selection with a countdown keeps the page interactive during the countdown, then freezes a viewport raster before activating selection. Content selection owns the disposable geometry and raster overlay. Content screenshot orchestration crops that same retained raster. If the page stays stable during capture, reuse existing selection frames, manual rectangle controls and element hover/click selection. Retain hit regions for rounded, clipped, transformed and bounded SVG areas at screenshot-pixel precision.
+Close waits for page restoration, unpinning and Scenario shutdown. Active work prevents disposal. After success or rollback, remove listeners before removing the host. [Page recovery](storage-state-authority.md#page-recovery) requires the current tab and document. A URL alone cannot restore authority.
 
-Include exposed background pixels. SVG bounds that exceed the shared pixel-sampling budget use manual rectangle selection locally. Ordinary HTML outside those bounds retains element targeting. Uncached pixel probes also have a cumulative browser-probe time budget. Exhausted pixels remain manual-only while ordinary HTML targeting continues.
+### Page controls and capture
 
-A bounded geometry traversal retains completed hit regions and leaves unvisited regions manual-only instead of discarding the raster. Acquisition and budget fallbacks emit fixed diagnostic codes without page content. Removing or moving a source element after freezing must not change its saved bounds. Acquisition treats host DOM mutations, scroll, viewport and tracked layout changes during the privileged frame request as uncertainty. Only metadata changes proven not to change visible geometry or generated content retain element targeting.
+Keep the extension theme on the Shadow DOM root, portals and detached roots. Host styles must not control the extension UI. One owner handles focus, Escape and pointer capture for each layer. On dismissal, release capture and listeners. Restore the previous interaction mode and shortcuts. Ignore delayed responses from a previous editor.
 
-When acquisition is uncertain, the captured raster remains available for manual rectangle selection. For that session, disable element hover/click targeting. The frozen surface keeps the selection crosshair in both modes. Manual-only selection shows an accessible drag instruction until the session ends. A viewport size or scale change ends the frozen selection.
+Content owns drawing input and Canvas rendering. The drawing feature owns geometry and transforms. Keep the active tool and drawing disposable. Save only tool and palette preferences.
 
-Cancellation, replacement and runtime disposal release the session. Do not persist geometry or an extra raster. Untimed area selection and local capture adapters retain their dynamic behavior. Mount the raster image inside a dedicated non-serializable, non-clonable closed shadow tree. Create that tree with native DOM APIs in the content isolated world.
+During a timed area capture, the page stays interactive until the countdown ends. [Selection](../../apps/extension/src/content/selection/selection-mode/frozen.ts) and cropping then use the same frozen raster. Keep the image in a closed shadow tree that the page cannot clone or serialize. Expose no image, URL or bytes through the open UI root.
 
-The shared open UI root remains page-readable: its raster host exposes no image, URL, bytes or private-root reference. This isolation relies on Chromium's isolated-world API wrappers and closed-root retargeting. Privileged extension inspection and browser debugging are outside the host-page threat model.
+- If a page change makes geometry uncertain during acquisition, offer manual selection with an accessible drag instruction. Disable element targeting for that session.
+- When sampling reaches a geometry, pixel or time limit, keep completed regions. Limit unsampled areas to manual selection.
+- Keep the original bounds if an element moves after capture. End selection on a viewport size or scale change.
+- Release the raster and geometry on cancellation, replacement or disposal. Untimed selection remains dynamic.
+
+### Quick-action screenshot appearance
+
+The popup, corner group and toolbar have independent placement settings. The content menu closes before it sends a capture command. The tab transaction retains the accepted appearance and output settings. Its ID grants no capture permission.
+
+Background checks the tab and transaction before preparation and publication. Offscreen renders only the window header through `OFFSCREEN_QUICK_ACTION_HEADER`. Background composes the raster and uses the same bytes for delivery and the Gallery copy.
+
+On composition failure, keep the raw source in temporary storage and report the error. Cancellation, replacement or erasure blocks late publication and fallback writes.
+
+### Design Review sessions
+
+The [session owner](../../apps/extension/src/background/design-review-session/service.ts) serializes commands for each tab. Closing the tab detaches its session. Resume explicitly selects a detached session. Opening a page alone creates no session.
+
+Content checks current page access and matches each target against the saved page and its semantic evidence. A missing or ambiguous match preserves feedback and previews without applying changes elsewhere. Navigation mode releases input without closing the session. Each preview capture requires a new trusted gesture. Copy, download and PDF use one snapshot. PDF uses retained previews without navigation.
 
 ## Extension and editing pages
 
-Extension and editing page runtimes own their page shells and page-local workflows. [Generated project facts](../engineering/project-facts.md) projects the changing inventory from the [machine runtime registry](../../tooling/qa/guards/architecture/runtime-topology/runtime-topology.data.json). Durable state remains in named persistence owners. Apply the [video-editor layering rules](video-editor-layering.md) inside the video-editor runtime.
+Each page owns its shell and workflows. Follow the [video editor rules](video-editor-layering.md) for Review. The [build layout](../../apps/extension/build/layout.data.json) excludes the component catalog from release builds.
 
-Private source retirement uses a shared native asset-resource reader gate. Gallery acquires it before source/workspace admission and releases it after ordered session disposal drains. Standalone Review and Image, including embedded Image, admit their mounted page children only after acquiring a reader. Scenario editing sessions and complete backup reads additionally hold the same gate through their existing project/resource adapters. Gallery export holds a separate reader through preparation and output settlement.
+### Tools in the Library
 
-Causal maintenance requests an exclusive gate with `ifAvailable` and never waits on mounted readers. Browser termination releases native leases. Canceled beforeunload does not release them.
+Gallery opens Image, Scenario or the web archive viewer in a dialog. Each tool can also open in a tab. Gallery owns selection and the return destination. The tool must finish pending saves or ask whether to discard edits before closing.
 
-These leases protect source identity and bytes, and introduce no second document authority.
+The [frame check](../../apps/extension/src/platform/navigation/extension-pages/library-frame.ts) matches the Gallery tab and its only child extension page by extension, URL, frame and document IDs. An Image editor inside Scenario cannot reuse Gallery authority. The popup sends preparation and export requests through the [current viewer Port](../../apps/extension/src/background/capture/page-preparation/viewer-ports.ts). A replacement document cannot receive pending requests.
 
-Settings documents that complete targeted recording-device enable keep one-time browser access valid during recording. The Settings root owns this disposable session across section navigation. It observes authoritative recording state, not control capabilities. Only admitted active or paused recording sessions can retain selected devices.
+### Source lifetime
 
-Each retained device has a disabled native track in Settings. These tracks have no consumer and supply no samples to the application. Native per-kind locks prevent duplicate Settings resources across windows. Offscreen remains the recording source and encoder owner. Idle, terminal state, revocation, disposal and stale acquisition release the Settings resources. A bounded state heartbeat releases them after observation failure. No durable grant flag, idle capture or browser permission override exists. Closing the Settings tab still ends temporary browser access.
+Gallery, Review, Image, Scenario and backup readers hold [resource leases](../../apps/extension/src/composition/persistence/assets/resource-sessions.ts) while they need source bytes. Gallery export holds its own lease through delivery or failure. Release readers after session cleanup. A cancelled `beforeunload` keeps the reader.
 
-## Recording media permissions
+Gallery reads committed metadata before it schedules [maintenance](../../apps/extension/src/workflows/media-hub/maintenance.ts). Focus and visibility changes can schedule another pass after the five-minute interval. Reader release can resume blocked work sooner. Unmount cancels the pass. Project usage queries use the reverse index and expire after eight seconds.
 
-`apps/extension/src/media-permission/index.html` owns microphone and camera permission requests inside an extension-origin child frame. Content mounts this frame after an explicit recording-toolbar enable or device-menu action. It does not navigate to Settings or start recording.
+Maintenance skips busy resources. It checks up to 32 orphan candidates under available locks. Recheck references and active writes before recording deletion intent. A failed pass must preserve that intent for recovery.
 
-The frame owns one private `MessagePort`, its permission stream and resource cleanup. Shared contracts parse the bootstrap, cancellation and bounded results. Content retains toolbar interaction ownership. The frame returns results only through the private port. Host code receives no capability token or device label.
+### Captions and subtitles
 
-The dynamic resource URL can differ from the loaded extension origin. Content uses the canonical extension origin for bootstrap and explicit camera/microphone delegation. Sender checks bind the canonical extension origin and exact frame path. Chrome alone shows the pending permission prompt. The frame remains hidden during the request and after success, and shows a card only after failure.
+Video metadata can arrive before the first usable frame. If `VideoFrame` raises `InvalidStateError` at startup, the presentation session waits for a cancellable frame callback. Other capture or decoder errors remain failures.
 
-Before `getUserMedia`, the frame submits the existing read-only surface command with `requestPermission: false`. Background checks the exact extension document, child frame/document metadata and sender-owned tab. The existing surface owner checks the complete lease. The frame cannot mutate recording state or settings. Its readiness acknowledgement proves transport readiness, not permission.
+Review [prepares cue geometry](../../apps/extension/src/workflows/video-review/render-captions.ts) once for preview and export. It releases the 1 × 1 measurement surface before frame sampling. Apply the full edit time map to the main sequence. Keep captions off the intro and outro. Refuse unsafe layouts before encoding.
 
-After native permission succeeds, content retries the original enable or device-list command. It does not enable a device optimistically. The frame retains its stream during countdown, including a cancelled start. Content releases that stream after recording acquires its sources, accepted disable, toolbar deactivation or disposal. Live enable also releases its probe after the recording owner accepts the source. Recording completion releases remaining recording probes. Offscreen remains the recording source and encoder owner.
+[Subtitle files](../../apps/extension/src/features/video/review/subtitle-export.ts) use temporary cues. Normalizing SRT overlaps must preserve authored text and timing. A hidden video caption can still appear in the subtitle file.
 
-Cancellation stops pending acquisition and any late stream. Denial or host policy failure leaves the requested device disabled and shows a localized error. The flow grants no permission to the host site. It does not bypass host policy or automatically open another tab.
+### Sandboxes
 
-After native denial, the frame checks the extension permission state. A blocked permission exposes an explicit action that opens Chrome site details for this extension. Prompt dismissal and host policy failure do not expose this action. Opening settings does not grant access, enable a source or start recording. Navigation failure preserves the action for retry.
+The [effect sandbox](video-effect-bundles.md#runtime) renders checked Lottie frames. The tour sandbox previews an unchanged HTML file from a [committed Scenario](scenario-library-viewing.md). Neither sandbox has extension API authority.
 
-## Recording clock
+The Scenario route `view=guide|tour` uses a read-only snapshot without autosave or export history writes. The [preview frame](../../apps/extension/src/tour-preview-sandbox/index.ts) checks its parent, origin and nonce before it accepts a bounded HTML Blob. It owns the temporary URL. Readiness and failure messages carry no commands. Keep archive content in the viewer's separate sandbox.
 
-TAB recording calibration stays in the offscreen source/encoder owner. Before countdown, it samples an original frame from the same freshly acquired track. It bounds the native epoch offset by acquisition and receipt. It maps initial/resumed source timestamps to the encoder’s chosen PTS. Reader cancellation never stops the borrowed track.
+### Interface colors
 
-Content reuses the four-timestamp context exchange. Input observation starts before optional calibration. Missing or over-budget calibration never removes observations or disables listeners. Persisted document/phase descriptors keep original observation time separate from media mapping. Presentation consumers derive source-media copies, show approximate timing and its measured or unknown accuracy, and omit proven pause-excluded tails without rewriting facts.
+The [theme service](../../apps/extension/src/ui/theme/index.ts) resolves the saved mode and both palette profiles. In System mode, it follows `prefers-color-scheme`. Each surface uses the profile for the effective mode. Keep the draft in its original mode if the system mode changes.
 
-Real pause/stop still stop observation. The implementation uses no helper tab, frame transfer or alternate capture source.
+The [script for the first paint](../../apps/extension/public/popup-theme-paint.js) can read a local hint before the extension page loads. Version 2 contains 18 fixed color slots per mode. It contains no property names. The script checks the format and the contrast of the initial surfaces. The [page reader](../../apps/extension/src/ui/theme/paint-hint.ts) checks the full palette. Ignore invalid hints and hints from earlier versions. Replace temporary values with the [saved state](storage-state-authority.md#interface-palettes) when it becomes available.
+
+If either selected palette has a contrast warning, remove the color hint under the existing storage permit. Keep the mode preference. Show standard colors until the saved state is available. Replace the hint when both selections pass the strict checks.
+
+Settings can temporarily use the standard Sniptale colors in one document and its portals. Ignore edits to the Sniptale preset for these colors. Protect the recovery controls, the palette dialog and the contrast confirmation during import. The local sample still shows the draft.
+
+At startup, Settings can wait up to three seconds for shared storage access before it enables the palette and import controls. This check cannot create a profile or an import marker. Each user action still needs a separate check. Do not retry an action automatically after data removal.
+
+The connected editor sends the palette version with each palette request. Reject a version mismatch before access to the profiles. The appearance response includes only the selected preset and its edits for each mode. Keep the previous profile and contrast approval out of the draft that passes between frames.
+
+Apply changes to the existing interface root. Release the subscription when the surface closes. Include the popup, content overlays, the camera window and the editor. Keep the host page styles and the project separate. An interface update must preserve playback, selection and undo history. Use the authorized settings connection for a connected editor. After an uncertain write, check the current state before the next user action.
 
 ## Offscreen
 
-`apps/extension/src/offscreen/offscreen.ts` owns delegated media capture, recording, viewport, clipboard image delivery, and voice-input work. `apps/extension/src/background/offscreen-document` owns document lifecycle.
+The [lifecycle service](../../apps/extension/src/background/offscreen-document/service.ts) creates and checks the [offscreen document](../../apps/extension/src/offscreen/offscreen.ts). `OFFSCREEN_READY` and a matching challenge response establish that listeners can receive commands. Storage readiness requires a separate check. A caller can cancel its wait without cancelling shared startup. An inconclusive probe cannot authorize closing a possibly active document.
 
-Offscreen `READY` and challenge-bound readiness probes attest to installed command listeners. They do not await IndexedDB admission, publication recovery, or Library maintenance. Each caller owns its readiness timeout and abort. Only a checked runtime failure or an explicit lifecycle close invalidates the document. An inconclusive probe does not authorize closing a potentially active document.
+Accept commands only from the checked background channel. Check the command binding, freshness and rate limit before recording replay state. Match repeated requests by binding generation and request, job or recording ID. See [platform tradeoffs](platform-patterns-and-tradeoffs.md#security-tradeoffs) for legacy fields.
 
-Page Package downloads explicitly prepare offscreen admission and publication recovery before collecting pages or holding staged/output publication leases. Preparation has a caller-owned deadline and cancellation. It does not cancel shared data readiness. Lease creation requires completed preparation on the current connection and rejects a cold connection or a connection after termination without queuing admission under publication locks.
+The [data owner](../../apps/extension/src/offscreen/runtime/data-readiness.ts) shares database preparation and publication recovery within one connection. Connection loss invalidates both. Failed preparation permits retry. Page Package downloads must finish preparation before collecting pages or acquiring publication leases. A cold connection must refuse a lease without waiting under publication locks.
 
-Storage-backed commands prepare data lazily. Admission and publication recovery coalesce within one database connection. Termination invalidates them. Failed flights can retry. Recording registers its source binding and reserves `BEGIN` before preparation, with a bounded deadline and immediate STOP cancellation.
+Offscreen handles clipboard images, viewport work and delegated media. One [media lease](../../apps/extension/src/offscreen/media-activity/lease.ts) coordinates recording, desktop capture and voice input. For desktop screenshots, offscreen uses `getDisplayMedia` for source selection and captures the frame after countdown. Closing the popup does not cancel an accepted capture. Background delivers the result and releases preparation on success or failure.
 
-At startup, the background worker marks interrupted Montage exports as failed before it removes their temporary inputs. If a running job remains, the worker verifies offscreen closure during local data erasure. The worker then checks the terminal status of that job in the session ledger. Raster commands clean expired jobs locally rather than clearing all jobs on startup.
+The [legacy Montage routes](../../apps/extension/src/background/media/video/runtime/authorization/project-export.ts) refuse new exports. At startup, [recovery](../../apps/extension/src/background/media/video/runtime/handlers/export/reconcile.ts) marks interrupted jobs as failed before removing temporary inputs. If a running job remains during erasure, check offscreen termination and the terminal session record. Raster commands remove expired jobs without clearing unrelated work.
 
-Gallery schedules one cancellable maintenance pass after the first successful snapshot of its mounted library. Presentation refreshes, focus and maintenance sync events do not restart or cancel that pass. Unmount cancels it. Orphan discovery reads object IDs, reference keys and active writing/ready claims without parsing domain documents or holding a lifecycle lock. Up to 32 candidates acquire the existing lifecycle and available object locks without waiting.
+## Recording media permissions
 
-One fresh retention snapshot checks the batch before durable intent for physical deletion and deletion. Aborted passes and busy locks defer maintenance. Failure is advisory and durable deletion intent remains replayable. Ordinary publication recovery preserves its existing full-maintenance contract. New recording preparation admits the database and reconciles only the previous recording completion outbox.
+1. A toolbar action opens the [permission frame](../../apps/extension/src/media-permission/session.ts) for the extension origin. Content delegates only the requested device and uses a private `MessagePort`. Page scripts receive no device labels or capabilities.
+2. Before `getUserMedia`, the frame requests a read-only surface check with `requestPermission: false`. Background checks the child document, tab and lease. Transport readiness cannot enable a device.
+3. After permission succeeds, content repeats the original device command. The frame retains its stream during countdown, even if the user cancels the start. Release it after source acquisition, accepted disable, toolbar closure or disposal. Cancellation also stops any late stream.
+4. Denial leaves the device disabled. Only a blocked extension permission exposes the action to open Chrome site details. Dismissal or host policy denial cannot open another tab automatically.
 
-It does not join global publication, archive or deletion recovery. Other asset-consuming offscreen commands retain explicit publication recovery.
+[Settings](../../apps/extension/src/settings/runtime/recording-media-access/session.ts) can retain disabled tracks for selected devices during preparation, countdown, recording and pause. These tracks preserve temporary access across section changes and supply no samples. A lock for each device type prevents duplicates across windows. Terminal state, revocation, a failed heartbeat or tab closure releases the tracks.
 
-Desktop screenshots delegate source selection, countdown, and frame capture to the offscreen document using `getDisplayMedia`. Popup dismissal must not end an accepted capture. The shared document declares `DISPLAY_MEDIA` alongside `USER_MEDIA` and `CLIPBOARD`. Background owns delivery and releases its preparation on completion or failure.
+### Recording clock
 
-Accept offscreen commands only from the checked background channel. Check freshness, command binding, and rate limits before updating idempotency state. Key side-effect deduplication by binding generation and request, job, or recording identity. [Platform tradeoffs](platform-patterns-and-tradeoffs.md#security-tradeoffs) owns the legacy field-name semantics.
+Offscreen reserves `BEGIN` and binds the recording source before data preparation. It checks the previous recording completion record without waiting for global maintenance. Stop can cancel preparation. Offscreen owns the encoder and the camera recorder page owns its controls.
 
-Keep reusable voice input under `workflows/voice-input`, `background/voice-input`, and `offscreen/voice-input`. Register each consumer policy explicitly. Scope events to the active consumer Port. Translate the private offscreen session nonce to consumer identity in background. Serialize video recording, desktop capture, and speech recognition through one offscreen media-activity lease.
+Before countdown, offscreen samples the same tab track to relate native timestamps to the encoder clock. Map initial and resumed timestamps to the encoder's presentation timestamps. Reader cancellation must leave the track active. Content starts observation before the optional [four-timestamp exchange](../../apps/extension/src/content/overlay/video-telemetry/clock-synchronization.ts). Keep original timestamps and report approximate timing if calibration exceeds its budget or fails.
 
-Background freezes canonical voice preferences at admission. Offscreen records the acquired microphone track without a second hardware request. It releases the microphone and media lease before audio conversion, publication, or provider processing. Private capture events carry the scoped history identity, never audio bytes or filesystem paths. Public voice Ports cannot receive these events.
+On `pagehide` or disable, the outgoing document sends its final observations. Background checks the recording ID, source tab and top document. It merges duplicates by phase and observation identity. Pause and Stop release observers even if finalization fails. Exclude pauses from media time without rewriting original timestamps. Use [recording telemetry](video-editor-layering.md#recording-telemetry) and the [original blocks](storage-state-authority.md#cursor-trajectory-blocks) for projection.
 
-Background owns pending recognition and correction after capture release. Expected offscreen completion does not invalidate this processing phase. Delayed offscreen responses cannot replace background processing state. Cleanup recovery rechecks capture authority before each offscreen effect and before resetting session state.
+### Recording completion
 
-Stop permits completion. Cancel, disconnect, and privacy erasure abort and drain owned jobs. Chrome without correction retains streaming delivery. Model recognition and optional correction deliver one final insertion. Chrome recognition errors retain usable captured audio without starting provider processing.
+The [completion owner](../../apps/extension/src/background/media/video/runtime/recording-completion.ts) records Stop intent in the browser session lease before dispatch. Version 2 retains the source binding, disposition, outcome and remaining cleanup step. Version 1 prepared and active entries remain readable. Concurrent events and replies share one completion. Startup rollback cannot remove a lease while Stop owns it.
 
-Only the exact top-level Settings document can use the private history Port. Retry reads current configured models and repeats source and provider checks before each POST. Correction uses the dedicated local prompt. Provider failure never permits an implicit retry. Field owners retain insertion targets through Stop and clear them on invalidation or Cancel.
+After offscreen reports completion, background releases the capture surface, clears the camera grant and removes the lease, in that order. Only then can it publish `IDLE`. On failure, retain the identity and show `STOPPING` with the error. A retry from the original popup requires its unexpired capability and continues from the remaining step.
 
-## Effect sandbox
-
-`apps/extension/src/effect-runtime-sandbox/index.html` is the manifest sandbox for checked Lottie frame rendering. It has no extension API authority. [Effect runtime](video-effect-bundles.md#runtime) owns its runtime contract.
+Terminal evidence cannot restore live controls or extend permission. An idle response cannot resolve an unknown outcome. A verified saved result can release its own lease. Only explicit erasure can force termination and drain remaining work before storage cleanup. Preserve the [recording safety copy](storage-state-authority.md#recording-recovery) under its own recovery rules.
 
 ## State and egress
 
-`apps/extension/src/background/capture/jobs/state-machine.ts` owns capture and download jobs. `apps/extension/src/composition/persistence/export-ledger/index.ts` owns project-export ledger state. Tie advisory runtime maps to these durable or revisioned owners.
-
-Use `apps/extension/src/features/ai/privacy/index.ts` and the content egress pipeline for sanitized AI payloads. Apply [data handling](../security/data-handling.md) to secrets, retention, diagnostics, and headers.
-
 ### AI providers, catalogs and selections
 
-The background [provider factory](../../apps/extension/src/background/ai/providers.ts) admits ready-made SDK providers for each supported operation. Text uses SDK core with an explicit provider model object. Native speech, transcription and audio-chat use admitted SDK methods. Pages and content retain typed request clients. Chrome AI retains its local content and browser-session owners. The SDK does not own catalog discovery, capability evidence, model lifecycle or product authorization.
+Content and extension pages send typed requests. The [provider factory](../../apps/extension/src/background/ai/providers.ts) selects the SDK adapter for the requested operation. Chrome AI runs in a local browser session. Apply [privacy rules](../../apps/extension/src/features/ai/privacy/index.ts) before sending page content.
 
-[Catalog runtime](../../apps/extension/src/background/ai/settings/catalog-runtime.ts) owns explicit metadata egress through provider-specific readers. Automatic maintenance runs from active Settings and model-selection flows. It checks a 24-hour successful refresh period and a five-minute failure cooldown. Explicit refresh can bypass those periods. Maintenance never requests an origin grant or unlocks a secret.
+Active Settings and model selectors can request [catalog maintenance](../../apps/extension/src/background/ai/settings/catalog-runtime.ts). Automatic refresh waits 24 hours after success or five minutes after failure. Manual refresh can bypass these delays. Maintenance cannot request access or unlock a secret. Failed discovery keeps the saved configuration.
 
-MV3 suspension gives no guaranteed refresh time. Failed discovery preserves saved configuration and permits explicit retry.
+[Each mounted selector](../../apps/extension/src/workflows/ai-settings/use-scenario-model-selection.ts) retains one choice. Opening it writes no preference. Actual use or explicit selection records the choice. If the saved model becomes unavailable, require a new selection. A catalog entry or another window cannot authorize a replacement. See [AI settings](storage-state-authority.md#ai-settings-graph-and-alpha-reset) for identity and refresh rules.
 
-Eligibility combines registered adapter support with declared model operations, input/output types and feature states. Missing evidence stays unknown. Names, IDs and generic image input do not establish image generation, editing or specialized audio support. Provider metadata supplies evidence, not permission to send source data.
+Before each provider request, check the source, selected operation, destination, credentials and origin permission. Keep SDK transport retries separate from bounded JSON validation. Set `maxRetries` to zero for SDK text requests. Do not retry audio automatically. A provider failure must not switch models or start another paid request.
 
-[Scenario selection](../../apps/extension/src/workflows/ai-settings/use-scenario-model-selection.ts) owns one frozen choice per mounted interface. Opening does not write a scenario preference. First use can propose an eligible model from the latest configured connection. Actual use records that choice. Explicit selection records a replacement. No global default participates in runtime selection.
+### Voice input
 
-An unavailable saved identity retains its name without an execution context. Refresh cannot authorize recreated records or adopt another window's preference. The user must select an eligible replacement. Background repeats current source and destination admission before egress.
+Background binds the consumer Port and current preferences. Offscreen records from the acquired microphone and releases the track and lease before conversion or provider work. Background then owns recognition and optional correction. Background maps the private nonce to the consumer. Only top-level Settings can open the private history Port. Public Ports receive no history events.
 
-SDK text calls set maxRetries to zero. Direct audio SDK calls add no retry loop. Existing bounded JSON-validation attempts remain separate from SDK transport retries. Provider failure never selects another model or provider. Result parsing, preview, Apply and durable publication retain their existing owners.
-
-## Runtime changes
-
-For a new or changed runtime, update the runtime registry, manifest or build input, and entrypoint ownership. For that runtime change, update the documentation marker and drift proof. Declare a privileged background route once beside its parser. Include handler, authorization, sender, freshness and replay, policy-state, failure-response, and owner metadata for that route.
-
-## Tour preview sandbox
-
-`apps/extension/src/tour-preview-sandbox/index.html` is a manifest sandbox for exact prepared guide and tour HTML preview. It receives one bounded HTML Blob with an explicit representation from its parent with source, origin and per-mount nonce validation. It owns its child Blob URL and has no extension APIs, storage, automatic network or mutation authority. The child executes the unchanged standalone file under its hashed CSP. Readiness and failure messages are bound to the current opaque frame and nonce and carry no commands.
-
-The existing effect sandbox retains its stricter head CSP. Extension-page CSP remains unchanged.
-
-The scenario-page `view=guide|tour` route loads a committed project through the read-only scenario persistence owner before preparing a disposable HTML artifact. It does not mount editor state or invoke publication recovery, autosave or export-history writes. Library links pass only project identity and representation. [Scenario viewing from Library](scenario-library-viewing.md) owns opening and refresh semantics.
-
-## Browser context menu
-
-The background context-menu owner projects preferences into Chrome menu descriptors and routes existing action IDs. Settings owns the editor. The composition settings owner persists preferences in sync storage under `sniptale_settings`. The composition settings owner compresses and splits a large v2 layout into quota-safe sync items. A manifest in that settings item references them.
-
-Load reconstructs and checks all parts before exposing the layout. The editor saves valid tree changes after a short debounce, serializes writes, and offers retry after failure. The editor journals a pending valid draft in extension-page local storage until the sync write succeeds. Thus, closing settings during a failed write does not discard the draft. Local-data erasure removes this journal.
-
-Other settings remain unchanged.
-
-### Audit and recommended configuration
-
-| Block | Available scenario | Recommendation |
-| --- | --- | --- |
-| Screenshots | Page preparation and enabled screenshot quick actions, including desktop capture | On: primary capture entry point |
-| Video | Tab, area, viewport preset, screen/window recording | On: primary recording entry point |
-| Export | Page export and JSON/Markdown copy | On: page capture and structured reuse |
-| Image editor | Open standalone image editor | Off: also accessible from popup and Library |
-| Video editor | Open standalone video editor | Off: also accessible from popup and Library |
-| Library | Open saved files and projects | On: retrieve results |
-| Copy title and link | Rich, Markdown and plain-text formats | On: lightweight page sharing |
-| Window size | Enabled window-target viewport presets | Off: specialist workflow. No menu when no presets exist |
-| Settings | Open settings | On: discovery and recovery |
-
-All commands retain their existing action handlers. Screenshot quick actions and window presets come from their respective authoritative catalogs. The recommended v2 tree groups screenshots, video, export, copy title and link, and optional window presets in coherent submenus. Individual available actions can be placed in custom nested sections.
-
-Camera-only recording, scenario authoring, drawing and AI interaction remain in their existing popup/editor/page surfaces: they need additional input or an active editing session. The audit does not identify a missing one-click command necessary for the accepted browser-menu workflow. No arbitrary commands, scripts or URLs can be configured. The editor does not request permissions or start actions.
-
-New profiles use the recommendations above. Preserve existing explicit boolean preferences. Restore replaces the tree with the recommended hierarchy and order. It preserves the master enabled switch and saves automatically.
-
-### Structure and behavior
-
-There is one Sniptale root. A v2 tree supports up to 64 named sections at up to 64 levels and 1024 total nodes. The editor shows the active tree beside available unused actions. Drag and drop or keyboard controls reorder and nest nodes. Removing a section requires confirmation and moves its descendant actions to the section's parent in their original order.
-
-Stored disabled or temporarily unavailable commands remain in the data for recovery. Omit empty sections from the browser menu. An empty configured menu has no root item. Page capabilities continue to control capture, export, recording and link commands. A section with no visible descendants is hidden for that page.
-
-### Configuration and transfer
-
-`ContextMenuSettings` retains `enabled` and its nine `show*` booleans. Its optional `layout` is a versioned object:
-
-```json
-{
-  "version": 1,
-  "sections": [
-    { "id": "root", "title": "", "items": ["showScreenshots", "showVideo", "showExport", "showGallery", "showPageLinkCopy", "showSettings"] },
-    { "id": "tools", "title": "Tools", "items": ["showImageEditor", "showVideoEditor", "showWindowResize"] }
-  ]
-}
-```
-
-This v1 shape remains supported for existing settings. Its array order is authoritative. Require exactly one `root` section and exactly one occurrence of every known block. Include disabled blocks. Other section IDs match `[a-z][a-z0-9-]{0,31}`.
-
-Titles contain trimmed plain text of 1–40 characters without control characters. The root title is empty. Unknown fields, unknown block identities, duplicate or missing identities, invalid titles, excessive sections and unsupported versions are invalid. A v2 layout contains recursive `section` nodes (`id`, `title`, `enabled`, `children`) and `command` leaves (`command`, `enabled`, optional `title`). Section and command IDs must each be unique.
-
-Legacy blocks project into the recommended command hierarchy without changing explicit v2 tree positions.
-
-Settings transfer includes this value in `interface.preferences.contextMenu`, using the existing v1 envelope and domain. A missing layout projects the recommended tree. Missing booleans use current defaults on normalization. Explicit old booleans retain their values. A supplied layout is atomic: an incomplete or malformed tree rejects import before mutation, preserving the saved menu.
-
-A missing contextMenu field leaves the current setting unchanged during selective import. Stored v2 layouts can be fixed on read by dropping invalid nodes and retaining valid descendants. Imported layouts use strict validation. Each save checks the full tree again before writing.
-
-Action availability remains an independent runtime decision. Section titles and positions convey no action authority, and action/preset IDs cannot be introduced by imported section data.
+Stop permits completion. Cancel, disconnect and erasure abort pending work. Chrome can stream text without correction. Model recognition or correction returns one final insertion. Preserve usable audio or the raw transcript on failure. Retry requires fresh source and provider checks.
 
 ### Audio operations
 
-`background/ai/audio` owns the `sniptale-gallery-audio-job` Port for Gallery, standalone Review and Scenario pages. The transport retains its existing name. Background checks the exact top-level extension document and binds its consumer for the Port lifetime. Both Review hosts permit transcription and video speech. Scenario permits only authored Scenario speech. A trusted sender cannot submit another consumer's scope.
+The [audio Port](../../apps/extension/src/background/ai/audio/port.ts) `sniptale-gallery-audio-job` binds one consumer for its lifetime. Gallery and standalone Review support transcription and speech. Scenario can request speech only for saved action text. An embedded Scenario requires the Gallery frame check.
 
-For Gallery, background replays the durable workspace. It checks the workspace revision and discriminated original/voiceover target.
+- For transcription, check the workspace revision, source identity and continuous interval. Original transcription includes Cut intervals. A one-use ticket binds the staged mono PCM16 WAV. Check its shape, length and scope before dispatch. Multimodal recognition uses one complete interval. Review the proposed timing before Apply.
+- For speech, check the saved phrase, revision, text and voice. A direct Review draft grants no source access. Each nonblank line has its own job.
+- Scenario saves the source before generation. Check the slide, action and exact text before dispatch and staging. Apply checks the current project and narration again. A later failure preserves earlier imports.
 
-It admits only a continuous authorized native interval. Original transcription includes Cut intervals. Timeline projection remains independent. Original jobs bind the current Library immutable locator and physical object to the workspace source identity, MIME and size. A caller-supplied asset ID alone grants no access.
+The Port carries scoped handles, timing, text and fixed errors. Keep audio bytes and credentials outside it. The audio job has one 120-second deadline. A disconnect cancels pending admission and active requests. Worker restart invalidates tickets. Never resume paid work automatically.
 
-Original mute and gain do not suppress explicit recognition, while original transcription admits cuts and synthesis retains its existing retained-interval policy. Speech additionally binds the saved phrase identity, revision, text and explicitly selected voice parameters. Transcription receives a fresh one-use ticket before Gallery extracts mono PCM16 WAV into local staging. Execute must present the same ticket and bounded handle. Gallery is the trusted byte-extraction owner.
+### Text editing
 
-The receiver checks staging scope, WAV shape and duration before egress.
+The [Review service](../../apps/extension/src/background/ai/llm/review-text-job.ts) binds `sniptale-gallery-review-text` to the top Gallery document and the approved context. It checks committed text and timing before dispatch. Gallery owns the editable proposal. Only Apply changes the document.
 
-Before the POST, recheck provider configuration, secret availability and optional origin permission. One deadline covers authorization, upload preparation and response. Disconnect, cancel and local-data erasure abort active jobs. Erasure reserves exclusion before cancellation and waits for writes. Worker restart loses all tickets and the page observes Port interruption.
+The [content service](../../apps/extension/src/background/ai/llm/content-text-job.ts) binds `sniptale-content-text-rewrite` to the selected text and document. Before QuickEdit writes `textContent`, check the target, markup, text and frame ancestry. Stop, Close or replacement must preserve the source.
 
-No automatic retry or resumable paid job exists. Ports carry only parsed text, timing data, fixed errors and scoped handles, never audio bytes or credentials.
+Erasure blocks new jobs before cancellation. It waits for active requests and metadata writes before it removes data.
 
-Scenario speech binds the saved project revision, slide, action and SHA256 of the exact authored text. The canonical gate uses `readScenarioViewingSnapshot`, without publication recovery or editor writes. It checks the source before egress, after response and at temporary staging boundaries. Scenario requires an approved provider identity before permission or secret activation. The shared runtime-neutral client resides under `workflows/audio-jobs`. Review and Scenario retain separate workflow and UI owners.
+### Diagnostics
 
-The Scenario page explicitly saves the source before generation without changing its autosave preference. The mounted form owns sequential requests, cancellation and disposable preview Blobs. Apply remains unavailable until generation settles. Each explicit Apply uses the current page snapshot and aggregate revision through the existing narration import. It checks frozen source text and expected narration after asynchronous preparation. Serial Apply uses each accepted snapshot for the next import, without another writer or atomic batch operation. Earlier accepted imports survive a later failure. Project replacement or page disposal ends the form lifetime.
+The [diagnostic Port](../../apps/extension/src/background/application/diagnostics/ports.ts) `sniptale:diagnostic-summary:v1` accepts bounded reports from checked content and offscreen documents. Background assigns the runtime label and closes the Port after three seconds. Only the exact offscreen document can submit maintenance records or request local queue history delivery. A report grants no command authority and supplies no durable receipt.
 
-`background/ai/llm/review-text-job` and its typed `sniptale-gallery-review-text` Port own Gallery AI text editing. They use the existing one-shot LLM capability authority with purpose `review-text`. It does not masquerade as a DOM, scenario or audio operation. Consume the exact top-level Gallery document and disclosed context/destination binding once. Recheck committed workspace text and result-time projection before POST.
+## WebDAV and S3 synchronization lifecycle
 
-A connection owns cancellation before authorization starts. Disconnect, deadline, and erasure cancel the same request. Worker interruption does not resume a request. Runtime wiring reserves the audio, Gallery text, and content text services before erasure cancellation. Erasure waits for their active requests and metadata writes before it removes stored data. The existing LLM transport and metadata history remain the provider and diagnostic owners.
+Settings identifies the provider, host and workspace. The [coordinator](../../apps/extension/src/background/sync-connection/coordinator.ts) checks the selected connection and admits work. The [offscreen executor](../../apps/extension/src/offscreen/sync-connection/executor.ts) owns the queue workflow and HTTP requests. Native records preserve [pending work](storage-state-authority.md#synchronization) across restarts. Commands carry identities. Keep file bodies outside command messages.
 
-Gallery alone owns the disposable editable proposal and explicit text-only durable Apply through the current review session.
+Start acknowledges admission. Inspect returns a bounded snapshot without waiting for network traffic. Stop closes admission and aborts requests. It must wait for response bodies, workflows and locks to drain. A timeout cannot establish termination. After restart, challenge the surviving document and check its identity, revision and current authorization before reuse.
 
-`background/ai/llm/content-text-job` owns the `sniptale-content-text-rewrite` Port for page text replacement. It uses the existing `content-ai-pick` capability and privacy normalization. The capability binds the selected text to the content document. The service checks the approved provider destination before POST. It returns plain text through the existing LLM transport.
+The worker accepts a permission query only from the offscreen document. Check the connection and HTTPS origin before and after the permission query. Avoid the coordinator queue and the admission lock that the caller holds. For S3, recheck authority after signing each request, including multipart completion and abort.
 
-Content checks the original target, text, markup, and current frame ancestry before it applies a response. QuickEdit owns the synchronous DOM mutation, annotation evidence, and Undo/Redo history. The response enters `textContent` only. Stop, Close, mode exit, and stale targets preserve the accepted source. Chrome AI uses a cancellable browser session and the same text bounds.
-
-Prompt dictation uses the public content voice session and transcript insertion.
-
-Gallery caption appearance belongs to the authored scene and individual text fragments. `features/video/review/caption-plan` owns disposable cue projection and stable overlap slots. `workflows/video-review/render-captions` uses the existing bundled font and canonical output geometry for manual preview and both final render paths. Text visibility on the timeline is independent from burn-in. Fragment export receives the full edit time map from export lifecycle and samples global main time.
-
-Intro/outro do not inherit main captions. Enabled unsafe layouts report affected fragment identities and reject final rendering before encoder/output writes. Watermark, camera, key and comment geometry stays with existing painters. Disclose conservative motion bounds as possible conflicts. Editor-only comments retain their original burn-in flags even when shown in the manual preview.
-
-The existing Gallery presentation session owns first-frame readiness and capture cleanup. A native `VideoFrame` constructor `InvalidStateError` can precede the first capturable frame despite video metadata readiness. It waits on one cancellable native frame callback. Other capture, decoder and allocation failures remain failures. Caption layout preparation leases and releases a 1×1 measurement surface through existing render-resource admission, then retains only layout data.
-
-Frame sampling does not remeasure authored text.
-
-Gallery reads committed metadata before scheduling provenance rewriting, scenario backfill, draft/trash cleanup and publication recovery as advisory background maintenance. Check cancellation between maintenance stages and cleanup candidates. Selected-object integrity and deletion revalidation remain authoritative. Storage estimation updates separately and discards results from superseded refreshes. Video project listing parses metadata without opening or hashing every project resource.
-
-Gallery project-usage requests use the native advisory reverse index, coalesce invalidations while pending, and bound loading to eight seconds. They do not invoke global project listing or scenario recovery. After-render maintenance fills missing legacy keys and publishes the existing library sync event when it completes. Media switches and unmount discard stale results. Routine lookup and maintenance failures do not emit extension error-log entries.
-
-The internal `sniptale:diagnostic-summary:v1` Port carries only bounded logger summaries from content and offscreen to background. The diagnostics port owner checks the extension sender ID, tab/frame/document metadata and document protocol. It admits offscreen only for the exact extension offscreen document without a tab. It assigns content/offscreen labels itself. It limits concurrent ports and messages.
-
-It closes connections after three seconds. It has no query or action response authority. Content connects only on a log event with a per-second budget and no reconnect timer. The background advisory storage owner performs privacy-erasure admission and bounded batched writes. Offscreen uses the same runtime-only client and never requires chrome.storage.
-
-Extension pages and background install the logger observer directly with their runtime labels. Structured maintenance uses an explicit maintenance envelope on that same bounded Port only from the exact offscreen document. Background checks the fixed operation/reason catalog and numeric metrics, then appends through the existing erasure-admitted maintenance owner. Content cannot submit maintenance facts. Submission is advisory, with no remote durability acknowledgement.
-
-Console verbosity and external tracing remain independent.
-
-Gallery subtitle sidecars use `features/video/review/subtitle-export` with the existing editor time map and frame-quantized presentation main offset. Local file options occupy the exclusive text inspector. They never mutate authored text, anchors, visibility or audio. Hidden burn-in phrases remain eligible by default. Explicit SRT overlap normalization affects disposable cues only.
-
-Literal payload escaping and bounded cue/text expansion precede the existing Gallery Blob download owner, which reports completion/interruption independently from backing-file release failures.
-
-Multimodal audio transcription is an explicitly declared transcription transport. The background audio owner builds the fixed timed schema and calls the admitted SDK language model. The ready-made adapter constructs the wire request. The SDK transformation hook maps explicitly selected Bothub proxy fields. Existing transcript parsers check the unknown result before returning it.
-
-Gallery prepares one complete native interval, including original Cuts, within the existing byte budget. It does not silently chunk or fall back to another paid transport. Mode, granularity and bounded operation instructions are frozen into the disposable job identity. User-editable additional instructions use the serialized AI-settings authority and existing Settings query/mutation routes. Model supplied timing remains coarse and requires proposal review before Apply.
-
-On pagehide or explicit disable, outgoing recording documents publish their final observation snapshot through the existing runtime message transport. They publish before the old tab response channel disappears. The background recording owner admits only its current recording UUID and top source-tab document. The existing telemetry aggregator deduplicates stable phase/fact identities when navigation also returns the same snapshot. Observation seconds count active recording time rather than document age.
-
-Descriptors retain original document timestamps for media projection. Pause/stop release observers even if finalization fails.
-
-## Recording completion
-
-`background/media/video/runtime/recording-completion.ts` owns Stop admission, terminal outcomes, recovery projection, retries, and publication of IDLE. Start rollback, activation timers, and lifecycle routes submit results to this owner. They do not independently clear an accepted Stop. The lease module serializes storage mutations and supplies cache snapshots. Offscreen performs recorder cleanup. The popup displays the resulting runtime state.
-
-Legacy lease removal fails if Stop owns the recording. If Stop starts during pending removal, the lease module restores the removed lease before returning failure. Confirmed completion, an authorized durable saved result, and verified local-data erasure supply explicit deletion authority. Start cleanup joins an existing Stop operation. A failed cleanup retains the original identity and permits no rollback to IDLE.
-
-Commanded Stop records terminal intent in the existing browser-session lease before dispatch to offscreen. Version2 terminal entries retain the source binding, disposition, outcome and remaining cleanup step. Existing version1 prepared and active entries remain readable.
-
-Terminal intent does not prove successful cleanup. Confirmed offscreen completion permits surface cleanup, camera-grant cleanup and lease removal, in that order. Background publishes IDLE only after those steps complete. Concurrent event and ACK consumers share the pending completion. A retry resumes the remaining cleanup steps.
-
-Terminal recovery projects STOPPING with an error. It never restores active recording from terminal evidence. The original trusted popup can retry Stop with its unexpired capability. Terminal authority does not permit pause, resume, settings changes or camera control after grant revocation.
-
-Unknown offscreen state cannot prove successful deletion. Offscreen retains the exact terminal outcome for repeated commands within its lifetime. Missing or failed evidence does not become success through an idle Stop. Terminal evidence remains for the browser session after capability expiry, without extending control authority. Explicit local-data erasure contains failed or unknown terminal state through the existing recovery owner. It verifies offscreen termination, drains side effects, and removes verified surface and lease authority before storage erasure. Ordinary Stop cannot use this erasure recovery.
-
-
-## Quick-action screenshot appearance
-
-The existing per-tab surface transaction retains the accepted appearance and output settings. Native capture and gallery requests carry its transaction identifier. The background checks the native tab and current transaction before preparation and publication. This identifier does not grant capture authority. Desktop capture uses its existing accepted reservation and media permit.
-
-The background composes the completed raster before its existing publication and delivery. The existing offscreen document renders only the bounded window header through `OFFSCREEN_QUICK_ACTION_HEADER`. This command uses the canonical background capability and completion contract. It does not use IndexedDB admission or retain screenshot jobs. Worker composition uses the existing gradient renderer. Selection delivery uses the same transformed bytes that gallery save returns.
-
-A composition failure retains the raw source through the existing temporary media sink and returns an error. Cancellation, a replaced transaction, or media erasure prevents late publication and fallback writes.
-
-### Page launcher and quick-action placement
-
-The content shim reads `pageLaunch` preferences from the existing sync settings key. It does not write defaults on opening. Its native DOM group uses the same corner gesture controller as the collapsed content toolbar. The Settings owner serializes corner writes through the existing settings queue and persistence permit. The background route checks the media erasure generation inside that write.
-
-The shim keeps its mount observer while the full content runtime is present. Initial passive wakeup completes before the launcher appears. The full runtime owns active UI and capture. Status and preset availability reads check page access without loading the full runtime. Explicit Close waits for page restoration, the unpin response, and scenario shutdown responses. The App owner then checks committed UI state before the existing cleanup callback can release the runtime. The callback removes the full host after it disposes listeners. A completed quick action requests the same guarded cleanup. Failed native commands request it after rollback. Active work prevents release.
-
-Quick-action placement has three independent settings: popup, corner group, and page toolbar. A corner menu requires the launcher group or a collapsed toolbar group. Menu commands use the existing trusted content capability flow. The full menu commits dismissal before it sends the capture command. The shim has no React, app persistence, parser, or full content service dependency. Its existing build limits and forbidden-input checks still apply.
-
-
-## WebDAV synchronization lifecycle
-
-The background sync coordinator controls admission, executor observation and erasure exclusion. The shared offscreen document owns each detached queue workflow and its HTTP requests. Queue commands carry native connection and queue identities. Workspace creation carries an allocation identity and bounded authentication through the same authenticated command channel. Neither command carries file bodies.
-
-Start returns a short acknowledgement. Inspect returns a bounded disposable snapshot without waiting for IO. Stop aborts requests and waits for response bodies, workflows and native locks to drain. A timeout or missing response cannot prove containment.
-
-The executor identity lasts for one document. Its revision changes after a binding change or Stop reservation. Delayed commands must match both values. Native queue records remain authoritative after runtime termination. Worker restart requires a fresh startup challenge and a check of current durable authorization.
-
-The background origin-permission query accepts only the exact offscreen sender. It checks the native identity and canonical HTTPS origin before and after the browser permission query. It does not enter the coordinator queue or acquire the connection admission lock. The coordinator attempts durable revocation before Stop. Failed revocation still requires an observation and containment attempt. It cannot produce successful privacy completion. Erasure must drain sync before mutation waits and media cleanup.
-
-Production pages cannot start synchronization in this slice. The separate provider suite uses a security-only control Port for lifecycle proof. Each lifecycle command closes its Port after its response. The driver never attaches to the worker.
-
-
-Build the lifecycle fixture with `npm run qa:e2e:build:security`. Run it with the separate configuration:
-
-```sh
-npm exec playwright test -- --config tooling/test/e2e/providers/webdav-lifecycle.config.ts
-```
-
-The lifecycle suite uses `.tmp/e2e-builds/security` by default. `SNIPTALE_WEBDAV_LIFECYCLE_BUILD_DIR` selects another security build. The existing provider command retains its test-e2e build and fixture list. Both suites require the explicit loopback server variables. Neither suite runs in the main pipeline.
-
+On permission loss, attempt durable revocation before Stop. Even if revocation fails, locate and stop active work. A failed drain or revocation blocks privacy completion. Keep local files and pending work. See the [WebDAV](../tooling/webdav-e2e.md) and [S3](../tooling/s3-e2e.md) test procedures.
 
 ### Pre-enrollment workspace execution
 
-The same coordinator and offscreen executor own CREATE and JOIN before enrollment. The executor reserves one workspace execution handle before acknowledgement. A running queue job excludes workspace execution. A running or unsafe workspace excludes queue execution.
+Settings can request CREATE or JOIN. The executor reserves one workspace operation before it replies. Queue work and workspace preparation exclude each other. Check the source kind and original intent across phase changes. If the intent disappears, changes identity or becomes unreadable, stop the old operation before proceeding.
 
-A strict source contains kind and exact native identity. Native allocation and JOIN intents remain authoritative. Worker restart challenges the surviving document and checks source kind and current incarnation. Phase revisions can advance during execution. Missing, abandoned, replaced or unreadable authority requires containment before adoption fails.
-
-Stop closes workspace request admission synchronously. It waits for workflow and response bodies to drain. A stopped source kind and incarnation cannot restart in that document. A new native intent requires its own identity. Safe terminal failure permits an explicit retry against the current native revision.
-
-Permission queries check source kind, incarnation and selected origin without the coordinator queue or connection lock. The native reader selects both intents in one readonly transaction. Its immutable binding token preserves allocation parent and workspace checks. The token grants no authorization. Exact phase and revision admission remains with the request owner.
-
-Permission removal and erasure revoke the selected intent lifetime across phase revisions. Ordinary native commands retain exact revision checks. The security-only lifecycle fixture can start and explicitly enroll either source. Production Settings and public Start ingress remain disabled.
+Stop prevents that intent from restarting in the same document. A new intent needs a new identity. A failure permits explicit retry only after cleanup and a check of the current revision.
 
 ### Workspace enrollment handoff
 
-Coordinator enrollment requires exact native ready evidence. It refuses running workspace or queue execution and unsafe executor state. Challenge-bound positive absence or acknowledged stop must precede installation. Unknown observation or failed containment refuses enrollment.
+The user approves enrollment after the workspace check. Require current readiness and either proof of executor absence or an acknowledged Stop. Recheck permission and the mutation generation before installation. The storage owner installs credentials and records the result atomically. Replaying a receipt cannot replace credentials. Readiness alone cannot start the queue.
 
-After containment, the coordinator checks current readiness, origin permission and its mutation-exclusion generation. The existing native installer owns credential protection, final source checks, atomic publication and receipt replay. A repeated source cannot replace installed credentials. A native ready source alone never starts a queue operation.
+For an enrolled workspace with a saved marker, check the marker before the first remote effect. A temporary failure uses the queue retry schedule. A missing or mismatched identity requires user action. Never initialize, overwrite or clean a different root. Legacy connections without a checked marker retain their existing policy.
 
-Checked queue execution verifies its retained marker identity before the first remote operation effect. This check runs after native claim, through the existing tracked provider. Concurrent effect admission shares one verification promise. Each effect still checks current connection authority. The check reads no catalog or original file.
+### Folder synchronization and file selection
 
-Temporary marker refusal follows existing durable delayed retries. Invalid or missing identity records invalid-workspace and requires explicit action. No mismatch can initialize, overwrite or clean the selected server root. Legacy experimental connections without checked workspace metadata retain their previous behavior.
+Folder edits follow pause and checkpoint rules. Sync now makes pending changes due. Reuse the same bytes and digest for a saved attempt. Check the workspace, complete listing and batch digests before replacing the local tree. A failed check preserves the previous tree. Incoming batches cannot create outgoing edits.
 
-This verifies an observed identity. It cannot guarantee that a server remains unchanged after the check.
+Resolve competing locations explicitly against both versions. A backup with folders needs a current listing and no unresolved conflicts. A backup without folder data skips that check.
 
+Pickers request a specific version and, for saved HTML, an export ID. Review also binds each selection to the initiating document. Offscreen checks the selection and sends the Blob through a single-use `BroadcastChannel`. Check the completion record, size and digest before use. Count every download attempt against the selection limit.
 
-## Sync retry wake-up
+To disconnect, Settings first prepares a complete local copy. Background pauses the connection and drains the executor. The final transaction checks the catalog digest, live versions, local receipts and pending work. On refusal, keep the connection, queue and local files. Successful disconnection leaves remote files in place.
 
-The background sync owner composes bounded retry maintenance through the existing coordinator. The coordinator still selects the offscreen executor. That executor retains complete transfer, verification and cancellation ownership. No alarm owns credentials or an independent transfer client.
+### Sync retry wake-up
 
-A distinct periodic alarm wakes retry maintenance. A synchronous browser startup listener also supplies a wake-up when that alarm is absent. Startup recreates a missing alarm and reads the native schedule. Overlapping passes coalesce. Each pass bounds initialization, discovery and dispatch. The history alarm delivers local history only. It cannot start transfer work.
+The [retry owner](../../apps/extension/src/background/sync-connection/retry-wakeup.ts) uses a periodic alarm and a browser startup listener. Startup restores a missing alarm. Overlapping requests share a bounded pass. Only the coordinator can dispatch work to the executor. The history alarm cannot start transfers.
 
-A running executor job causes native metadata deferral. Missing execution permits recovery only through the workflow operation lock. Elapsed time cannot establish containment. Failed observation preserves work for a later wake-up.
+Defer work while its job runs. If observation fails, preserve the schedule. To recover an abandoned operation, acquire its workflow lock. Elapsed time cannot prove that the previous owner stopped.
 
-Automatic execution remains inside the security qualification boundary. This change does not activate production enrollment or unrestricted start ingress.
+### Shared secret runtime authority
 
+Background creates one [secret service](../../apps/extension/src/background/secret-protection/composition.ts) for AI and synchronization. Its `webdav` participant covers both WebDAV and S3. Offscreen requests credentials through the worker bridge for each HTTP attempt. Check the current protection epoch before dispatch. Never include a credential lease in a status snapshot.
 
-## Shared secret runtime authority
+Lock and startup recovery must stop and drain the executor before issuing replacement leases. Preserve the user's pause. A normal unlock resumes eligible work without changing checkpoint deadlines. Only the original one-use sync request can bypass an interval. Refuse an expired, cancelled or replaced request.
 
-Background constructs one shared secret service with explicit AI and WebDAV participant dependencies. The service owns the only unlocked phrase-derived key. Runtime constructors receive its narrow admission or command ports. Domain adapters preserve native identities, AAD and metadata ownership. No WebDAV consumer imports AI settings as its security authority.
+## Local server for extension video export
 
-The sync runtime issues worker-bound credential leases outside disposable status snapshots. Offscreen resolves authentication through the trusted background bridge for each HTTP attempt. The final dispatch checks the durable protection epoch under the existing connection admission lock. The background bridge does not acquire that caller-held lock or enter the coordinator queue. Lock and startup recovery stop and drain the existing executor before they report containment. They preserve the separate user pause.
+The user starts `sniptale-editor render-server` in a terminal. The process uses IPv4 loopback and its own job directory. It opens no editor session. The managed editor has a private renderer for CLI and MCP requests. [Desktop](native-app-integration.md#background-export-on-windows) uses Native Messaging and a separate job record.
 
-The unlock route accepts a bounded sync purpose from the canonical popup document. Settings submission remains bound to the request identity. After derivation, the common service checks that request before it publishes the unlocked key. The route consumes the exact sync intent before it requests a native checkpoint flush. Cancellation, expiry, replacement and stale native selection refuse that continuation. A normal unlock resumes blocked work without changing checkpoint deadlines.
-## Design Review sessions
+For a separate HTTPS server, the operator runs `sniptale-editor render-server --port N --https-origin https://host[:port]`. A [trusted proxy](../security/data-handling.md#paired-local-render-server) handles the TLS connection. The Node process still listens only on 127.0.0.1. The extension sends an HTTPS origin instead of a private port during pairing. The reply includes that origin and the listener port. Only the public origin can receive HTTPS requests.
 
-Design Review stores one local session for each active browser tab. The background session owner serializes native document commands. Local records retain feedback and bounded PNG previews across page navigation. Session storage binds native tabs to local session identities. A closed tab detaches its session. Explicit Resume selects the last detached session. Opening a page does not create or update a session.
+1. Settings or Gallery requests [host access](../security/manifest-permissions.md#local-render-server) on user action. The worker owns `RENDER_SERVER` and checks the address, port and initiating document.
+2. For HTTPS, the user first compares the address and extension ID with the operator. The user compares the terminal and extension codes. If they match, the user approves in the extension. The user also enters `yes` on a separate line in the terminal. Both approvals must arrive within 60 seconds. A mismatch or timeout requires a new request.
+3. The connection expires after 24 hours or when the server stops. After a server restart, use the same address and listener port and repeat pairing. A connection check sends no media.
+4. Only Gallery can submit a job. Each transfer needs separate user approval. The worker checks the saved revision, source and current connection. The CLI and MCP cannot approve a Gallery transfer.
 
-Content owns DOM access and target matching. Each restored target must match its saved page and semantic evidence. A cached page closes its old Port before it reads the current session. A missing or ambiguous target keeps its feedback and preview. It does not permit a different target to receive the saved changes. Navigation mode releases page input without ending the review session. Feedback visibility and position remain part of that session.
+The server accepts one job at a time. For balanced export, both local renderers accept one complete 12-second AVC/AAC MP4 at 160 × 90 and 10 fps. A solid background must be the only effect. Use the balanced preset. The source and recipe together must fit in 16 MiB. The result has a separate 16 MiB limit.
 
-The navigation restoration path requires existing page access. Stored review data grants no host permission or capture authority. A trusted content gesture authorizes each preview capture through the existing capture capability flow. Copy, download and PDF use one immutable session snapshot. Multipage PDF output uses retained previews without visiting source pages.
+The [standard offer](../../packages/runtime-contracts/src/video/render-jobs/local-server.ts) supports WebM with VP9 and Opus at 10 or 30 fps. Normal WebM export does not start FFmpeg. Older clients can still use WebM. An older host can refuse the MP4 check without disabling WebM. Never change an explicit MP4 request to WebM or browser export.
+
+### Managed MP4 size target
+
+The managed editor and a paired Gallery use the [same size planner](../../apps/extension/src/composition/video-review/size-export.ts) and private WebCodecs renderer. The [command](video-editor-layering.md#export-commands) with only `version` checks the default profiles. Desktop keeps its existing profile.
+
+The editor checks the saved project, source and audio budget locally. A disposable context encodes a synthetic frame at the planned bitrate. The probe has a 12-second limit. Each managed export repeats the check with a new ticket. The renderer uses the same composition and bitrate calculation as the editor. It copies every source AAC packet into the final MP4. The host checks the frame times and compares the audio with the source before publication.
+
+For a static track window, the renderer builds one sequence from the saved rectangle and the verified video. The shared decoder reads the file from memory. It uses no source URL. Other preview and export sessions keep their usual source readers.
+
+### Paired size target
+
+In Gallery, **Check MP4 size target** sends the numeric plan and bitrate through the approved connection. The [server](../../apps/editor/render-state.mjs) returns a separate `size-v1` offer after the encoder check. The offer expires with the connection or after 60 seconds, whichever comes first. The worker binds the selection to the document and project revision. A different target requires another check, even for the same bitrate.
+
+**Export MP4 on server** authorizes one transfer. The host checks the plan and bitrate at preparation. The renderer checks the budget again with the complete original. A retry of a partial transfer requires the original plan and the same job. A lost start reply requires a status check before another transfer. A completed file needs no new encoder check.
+
+### System MP4 check
+
+Only the host can call `probeSystemMp4`. The [Linux check](../../apps/editor/render-ffmpeg.mjs) uses `/usr/bin/ffmpeg` and `/usr/bin/ffprobe` with matching builds and configurations. It uses synthetic media, compares AAC packets and timestamps, and checks both decoded tracks. Each engine permits one check at a time. The system check has a 15-second limit. Shutdown cancels the check and waits for cleanup.
+
+MP4 requires the original full mono AAC-LC track at 48 kHz. Keep the 10 fps source rate.
+
+- In the managed editor, `export.capabilities` checks the saved version and source. Its ticket cannot start an export or write a file. [`export.start`](video-editor-layering.md#export-commands) needs a new ticket for the current document, version and profile.
+- In Gallery, **Check MP4 support** requests `mp4-v1` on the approved connection. The check sends no project data. **Export MP4 on server** requires another user action.
+- The [server](../../apps/editor/render-state.mjs) retains the encoder approval in memory for up to 60 seconds for one connection and one job. A restart, new pairing or profile change invalidates it. Recheck access before starting or resuming an upload. The host checks each grant and block.
+
+Before encoding, the host checks the system programs again. The isolated renderer sends 120 opaque RGBA frames. The host returns a video-only MP4 with AVC packets. The renderer copies the original AAC packets into the final file and checks the result. The host compares the output with the encoded video.
+
+### Delivery and recovery
+
+After the server accepts Start, the user can close the browser. Preserve the approved profile even if the dialog settings change. After a lost reply, check the original job before repeating any upload. Cancellation and retrieval of a completed file require the same owner and job ID. Neither action needs a live encoder.
+
+After restart, [Gallery](../../apps/extension/src/workflows/video-review/server-delivery.ts) checks all video frames, audio packets and timestamps against the saved request. For MP4, compare the AAC packets with the original track. A failed result check blocks publication and acknowledgement. The worker acknowledges delivery only after the Library commits the file and checks the record. A retry must never create a second recording.
+
+## Runtime changes
+
+For a runtime change, update the registry, entry points and applicable [manifest](../../apps/extension/manifest.json) or build inputs. Check [runtime topology](../../tooling/qa/guards/architecture/runtime-topology/check.mjs) and the affected callers. For a new privileged route, declare its owner and policy state with its parser. Cover authorization, replay, failure, cancellation and restart where they apply.

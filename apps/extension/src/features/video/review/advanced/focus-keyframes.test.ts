@@ -9,6 +9,8 @@ import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../project/scene/focus-appearance';
+import { SpeedRamp } from '../speed-ramp';
+import { quickEditMotionBlurKeyRanges } from './motion-blur';
 import { buildReviewTimeMap } from '../timeline';
 import { projectReviewFocus } from '../focus-edits';
 import { anchorReviewVisual, anchorReviewVisualSource } from '../visual-anchor';
@@ -1087,4 +1089,45 @@ it('keeps focus keys on the authored clock after cutting off the tail', () => {
   expect(resolveQuickEditFocusKeyPresentedTime(region, 0.8, map)).toBeNull();
   expect(resolveQuickEditFocusPhaseAtResultTime(region, 4, map)).toBeCloseTo(0.4);
   expect(projectReviewFocus([region], map)[0]?.phaseClock?.duration).toBe(10);
+});
+
+it('retains the captured smooth phase for camera keys and blur after removing a ramp', () => {
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, curve: 'smooth', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 2 }
+  );
+  const accelerated = buildReviewTimeMap(3, [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 0,
+      end: 3,
+      requestedStart: 0,
+      requestedEnd: 3,
+      audio: 'speed',
+      rate: 2,
+      ramp: ramp.store(),
+    },
+  ]);
+  const region = anchorReviewVisual(
+    {
+      ...createQuickEditZoomRegion({ id: 'shot', at: 0, duration: 1 }),
+      enter: { type: 'none' as const, duration: 0 },
+      exit: { type: 'none' as const, duration: 0 },
+      keys: [
+        { ...zoomKey('first', 0, 2), motionBlur: { enabled: true, strength: 0.6 } },
+        zoomKey('second', 0.5, 3),
+        zoomKey('last', 1, 2),
+      ],
+    },
+    accelerated
+  );
+  const normal = buildReviewTimeMap(3, []);
+  expect(resolveQuickEditFocusKeyPresentedTime(region, 0.5, accelerated)).toBe(0.5);
+  expect(resolveQuickEditFocusKeyPresentedTime(region, 0.5, normal)).toBe(0.59375);
+  expect(resolveQuickEditFocusPhaseAtResultTime(region, 0.59375, normal)).toBe(0.5);
+  const projected = projectReviewFocus([region], normal);
+  expect(evaluateQuickEditFocusPhase(projected[0]!, 0.59375)).toBe(0.5);
+  expect(resolveQuickEditFocusKeyPresentedTime(projected[0]!, 0.5)).toBe(0.59375);
+  expect(quickEditMotionBlurKeyRanges(projected)).toEqual([{ start: 0, end: 0.59375 }]);
 });

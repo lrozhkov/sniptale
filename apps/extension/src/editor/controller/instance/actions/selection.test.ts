@@ -156,12 +156,18 @@ function runEditorControllerInstanceSelectionHistorySuite() {
     ).toBe(true);
     finalizeSelectionNudgeForController(typedController, 'ArrowRight');
 
-    expect(mocks.applyEditorSelectionSettingsViaControllerMock).toHaveBeenCalledWith({
-      id: 'adapter',
-    });
-    expect(mocks.previewEditorSelectionSettingsViaControllerMock).toHaveBeenCalledWith({
-      id: 'adapter',
-    });
+    expect(mocks.applyEditorSelectionSettingsViaControllerMock).toHaveBeenCalledWith(
+      {
+        id: 'adapter',
+      },
+      undefined
+    );
+    expect(mocks.previewEditorSelectionSettingsViaControllerMock).toHaveBeenCalledWith(
+      {
+        id: 'adapter',
+      },
+      undefined
+    );
     expect(mocks.applyEditorTextSelectionStyleMock).toHaveBeenCalledWith({ id: 'adapter' }, 'bold');
     expect(mocks.undoEditorControllerSnapshotMock).toHaveBeenCalledWith({ id: 'adapter' });
     expect(mocks.redoEditorControllerSnapshotMock).toHaveBeenCalledWith({ id: 'adapter' });

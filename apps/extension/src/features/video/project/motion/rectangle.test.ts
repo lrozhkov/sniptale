@@ -1,10 +1,13 @@
 import { expect, it } from 'vitest';
 import {
   changeNativeRectangle,
+  localRectanglePose,
+  nativeRectangleValues,
   parseRectangleKeys,
   rectangleTransform,
   sampleRectangle,
   validNativeRectangle,
+  validRectangleOuterTransform,
 } from './rectangle';
 
 const base = {
@@ -19,6 +22,56 @@ const base = {
 };
 const a = { id: 'a', at: 0, value: 0, transition: 'linear' } as const;
 const b = { id: 'b', at: 2, value: 1, transition: 'hold' } as const;
+
+it('applies one outer pose after independent curves and retains it when the last key is removed', () => {
+  const plane = { width: 800, height: 400 };
+  const outer = { x: 0.8, y: -0.5, rotation: 90, scale: 1.5, aspect: 2 };
+  const previous = {
+    duration: 3,
+    enabled: true,
+    id: 'motion',
+    fullFrame: false,
+    outer,
+    keys: { x: [{ ...a, value: 0.25 }] },
+  };
+  const target = {
+    rectangle: previous,
+    transform: rectangleTransform(base, plane),
+    style: { fillColor: base.fill, borderRadius: base.radius },
+  };
+  const frame = nativeRectangleValues(target, plane, 0);
+  expect(
+    changeNativeRectangle(target, plane, { property: 'x', at: 1, value: 3, previous })
+  ).toBeNull();
+  expect(frame.x + frame.width / 2).toBeCloseTo(0.8 - (1.5 * 0.5) / 2, 12);
+  expect(frame.y + frame.height / 2).toBeCloseTo(-0.5 + 1.5 * 0.45 * 2, 12);
+  expect(frame).toMatchObject({ rotation: 105, radius: 18 });
+  const local = localRectanglePose(frame, outer);
+  expect(local.x).toBeCloseTo(0.25, 12);
+  expect(local.y).toBeCloseTo(base.y, 12);
+  const result = changeNativeRectangle(target, plane, {
+    property: 'x',
+    at: 0,
+    value: null,
+    previous,
+  })!;
+  expect(result.rectangle).not.toHaveProperty('keys');
+  expect(result.transform.x).toBe(200);
+  expect(nativeRectangleValues(result, plane, 0)).toEqual(frame);
+});
+
+it('rejects invalid post-animation transforms and bounds independently timed extrema', () => {
+  const outer = { x: 0.7, y: -0.5, rotation: 90, scale: 1, aspect: 2 };
+  const motion = { duration: 3, enabled: true, id: 'm', fullFrame: false, outer };
+  expect(validNativeRectangle(motion)).toBe(true);
+  expect(validRectangleOuterTransform(outer, { ...base, keys: { x: [a, b] } })).toBe(true);
+  expect(
+    validRectangleOuterTransform(outer, { ...base, keys: { x: [a, { ...b, value: 3 }] } })
+  ).toBe(false);
+  for (const change of [{ scale: 0 }, { aspect: NaN }, { rotation: 361 }, { y: 100 }, { z: 0 }])
+    expect(validNativeRectangle({ ...motion, outer: { ...outer, ...change } })).toBe(false);
+  expect(validNativeRectangle({ ...motion, headSize: 321 })).toBe(false);
+});
 
 it('samples sparse shape motion and preserves the authored box under full frame', () => {
   const keys = parseRectangleKeys(

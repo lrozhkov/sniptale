@@ -1,18 +1,16 @@
-import { collectDeadCommentedCodeViolations } from '../../quality/dead-commented-code.mjs';
-import { filterImportOrMockOnlyDiffFiles } from '../../../analysis/imports/import-only-diff/check.mjs';
+import { collectSourceQualitySteps, runSecurityStep } from './source-quality.mjs';
+import { runFocusedCodeSteps } from './source-guardrails.mjs';
+export { resolveFocusedCodeStepFiles } from './source-guardrails.mjs';
 import {
   createFailureStep,
   createOkStep,
   createSkippedStep,
   createViolationStep,
 } from '../focused-qa-results.mjs';
-import { runCodeStep } from '../focused-qa-helpers.mjs';
-import { filterAllowedViolations } from '../../../policy/baselines/shared-baseline.mjs';
 import { runFocusedDeadExportsCheck } from './dead-exports.mjs';
 import { runFocusedOxlintWithProjections } from './oxlint-step.mjs';
 import { requiresFullOxlintClosure } from '../../../guards/quality/verify-oxlint.mjs';
 import { formatDeadExportsReport } from '../../../guards/quality/dead-code/dead-exports/check.mjs';
-import { FOCUSED_CODE_VIOLATION_STEPS, FOCUSED_CONTEXTUAL_VIOLATION_STEPS } from './code-steps.mjs';
 import { runFocusedUnitTests } from './test-steps.mjs';
 import {
   runDependencyGraphTriggeredChecks,
@@ -21,99 +19,12 @@ import {
 } from '../focused-triggered/execution.mjs';
 import { collectScheduledFocusedStepResults } from './scheduler.mjs';
 import { collectOwnerGuardStep } from '../../shared/owner-guard-step-helpers.mjs';
-import { runLineLengthCheck } from '../../../guards/quality/readability/line-length/check.mjs';
 import { runManifestPermissionsCheck } from '../../../guards/architecture/manifest-permissions/check.mjs';
 import { runRuntimeTopologyCheck } from '../../../guards/architecture/runtime-topology/check.mjs';
-import { runHtmlSanitizerOwnershipCheck } from '../../../guards/security/html-sanitizer-ownership/check.mjs';
-import { runUnifiedAstGrepReceipt } from '../../../audits/ast-grep/unified-ast-grep.mjs';
-import { runMessagingCheck } from '../../../guards/boundaries/verify-messaging.mjs';
-import { runStructuralRiskCheck } from '../../../analysis/structural-risk/check.mjs';
 import {
   timeAsyncStep,
   timeSyncStep,
 } from '../../../runtime/observability/step-timing.helpers.mjs';
-
-function runDeadCommentedCodeStep(codeFiles, baseline) {
-  const behavioralCodeFiles = filterImportOrMockOnlyDiffFiles(codeFiles);
-  const result =
-    behavioralCodeFiles.length === 0
-      ? { skipped: true, violations: [] }
-      : {
-          skipped: false,
-          violations: filterAllowedViolations(
-            collectDeadCommentedCodeViolations(behavioralCodeFiles),
-            baseline
-          ),
-        };
-
-  return createViolationStep('Dead commented code', 'Dead commented code found:', result);
-}
-
-/** Check structural risk within the supplied code population. */
-export function runStructuralRiskStep(codeFiles, baseline) {
-  if (codeFiles.length === 0) {
-    return {
-      ...createSkippedStep('Structural risk'),
-      structuralReport: { violations: [], advisories: [] },
-    };
-  }
-  const result = runStructuralRiskCheck({
-    files: codeFiles,
-    reportScope: 'current-diff',
-    enforce: true,
-  });
-  return {
-    ...createViolationStep('Structural risk', 'Structural risk violations found:', {
-      ...result,
-      violations: filterAllowedViolations(result.violations, baseline),
-    }),
-    structuralReport: {
-      violations: result.report.violations,
-      advisories: result.report.advisories,
-    },
-  };
-}
-
-export function resolveFocusedCodeStepFiles(options, codeFiles, behavioralCodeFiles) {
-  return options?.preserveImportOnly ? codeFiles : behavioralCodeFiles;
-}
-
-async function runFocusedCodeSteps(codeFiles, targetFiles, baseline) {
-  const behavioralCodeFiles = filterImportOrMockOnlyDiffFiles(codeFiles);
-  const astGrepReceipt =
-    codeFiles.length > 0 ? runUnifiedAstGrepReceipt({ files: codeFiles }) : null;
-  const steps = [];
-  for (const [label, header, runner, options] of FOCUSED_CODE_VIOLATION_STEPS) {
-    const stepCodeFiles = resolveFocusedCodeStepFiles(
-      { preserveImportOnly: true, ...options },
-      codeFiles,
-      behavioralCodeFiles
-    );
-    steps.push(
-      await timeAsyncStep(async () => {
-        const result = await runCodeStep(stepCodeFiles, () =>
-          runner({ astGrepReceipt, files: stepCodeFiles, scope: 'workspace' })
-        );
-        return createViolationStep(label, header, {
-          ...result,
-          violations: filterAllowedViolations(result.violations, baseline),
-        });
-      })
-    );
-  }
-  for (const { label, header } of FOCUSED_CONTEXTUAL_VIOLATION_STEPS) {
-    steps.push(
-      await timeAsyncStep(async () => {
-        const result = runMessagingCheck({ astGrepReceipt, files: codeFiles, targetFiles });
-        return createViolationStep(label, header, {
-          ...result,
-          violations: filterAllowedViolations(result.violations, baseline),
-        });
-      })
-    );
-  }
-  return steps;
-}
 
 function runConditionalViolationStep(label, shouldRun, header, runner) {
   if (!shouldRun) {
@@ -121,29 +32,6 @@ function runConditionalViolationStep(label, shouldRun, header, runner) {
   }
 
   return createViolationStep(label, header, runner());
-}
-
-async function runSecurityStep(codeFiles) {
-  if (codeFiles.length === 0) {
-    return createSkippedStep('HTML sanitizer ownership');
-  }
-
-  const securityResult = runHtmlSanitizerOwnershipCheck(codeFiles);
-  return createViolationStep(
-    'HTML sanitizer ownership',
-    'HTML sanitizer ownership violations found:',
-    {
-      violations: securityResult.violations,
-    }
-  );
-}
-
-function runChangedLineReadabilityStep(codeFiles) {
-  return createViolationStep(
-    'Changed-line readability',
-    'Changed-line length violations found:',
-    runLineLengthCheck({ files: codeFiles, scope: 'workspace' })
-  );
 }
 
 function runDeadExportsStep(targetFiles, { deadExportsRunner = runFocusedDeadExportsCheck } = {}) {
@@ -202,9 +90,7 @@ export async function collectFocusedLightLane({
 }) {
   return {
     qualitySteps: [
-      timeSyncStep(() => runChangedLineReadabilityStep(qualityCodeFiles)),
-      timeSyncStep(() => runDeadCommentedCodeStep(qualityCodeFiles, baseline)),
-      timeSyncStep(() => runStructuralRiskStep(qualityCodeFiles, baseline)),
+      ...(await collectSourceQualitySteps({ qualityCodeFiles, baseline })),
       ...(await runFocusedCodeSteps(qualityCodeFiles, targetFiles, baseline)),
     ],
     triggeredStaticSteps: runFocusedTriggeredStaticChecks({
@@ -221,7 +107,7 @@ export async function collectFocusedLightLane({
 }
 
 export function collectFocusedOwnerLane({ lane }) {
-  return { ownerStep: collectOwnerGuardStep(lane) };
+  return { ownerStep: collectOwnerGuardStep(lane, { reuseSyntax: true }) };
 }
 
 export async function collectFocusedLintLane({
@@ -241,14 +127,15 @@ export async function collectFocusedLintLane({
 }
 
 export async function collectFocusedGraphLane(
-  { existingTargetFiles, targetFiles },
+  { targetFiles },
   {
     deadExportsRunner = runFocusedDeadExportsCheck,
     dependencyGraphRunner = runDependencyGraphTriggeredChecks,
   } = {}
 ) {
   return {
-    dependencySteps: await dependencyGraphRunner(existingTargetFiles),
+    // A deleted or moved module can break an import in an unchanged consumer.
+    dependencySteps: await dependencyGraphRunner(targetFiles),
     deadExportsStep: timeSyncStep(() => runDeadExportsStep(targetFiles, { deadExportsRunner })),
   };
 }

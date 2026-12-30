@@ -9,6 +9,7 @@ import { OVERLAY_BACKGROUND } from '../../constants';
 import {
   createSelectionModeDragOverlay,
   createSelectionModeFinalOverlay,
+  paintSelectionModeDragMask,
   resolveSelectionModeDragMaskBackground,
 } from './overlay';
 import type { ResolvedBorderPresetVisual } from '../../../../../features/highlighter/style';
@@ -95,6 +96,27 @@ describe('selection-mode final overlay', () => {
     expect(overlay.querySelector('.sniptale-selection-event-catcher')).toBeNull();
     expect(overlay.style.display).toBe('none');
     expect(overlay.dataset['overlayBackground']).toBe('rgba(0, 0, 0, 0.55)');
+  });
+
+  it('keeps the selection clear when repainting a drag mask with a missing background', () => {
+    const canvas = createSelectionModeDragOverlay();
+    const context = canvas.getContext('2d')!;
+    const alpha = (x: number) => context.getImageData(x, 15, 1, 1).data[3]!;
+    expect(canvas.dataset['overlayBackground']).toBe('rgba(0, 0, 0, 0.45)');
+    paintSelectionModeDragMask(canvas, { x: 10, y: 10, width: 10, height: 10 });
+    const shaded = alpha(35);
+    expect(shaded / 255).toBeCloseTo(0.45, 2);
+    expect(alpha(15)).toBe(0);
+
+    canvas.dataset['overlayBackground'] = '#ff00ff';
+    paintSelectionModeDragMask(canvas, { x: 30, y: 10, width: 10, height: 10 });
+    expect(alpha(15)).toBe(255);
+    expect(alpha(35)).toBe(0);
+
+    delete canvas.dataset['overlayBackground'];
+    paintSelectionModeDragMask(canvas, { x: 10, y: 10, width: 10, height: 10 });
+    expect(alpha(15)).toBe(0);
+    expect(alpha(35)).toBe(shaded);
   });
 
   it('creates shades and a reset catcher', () => {

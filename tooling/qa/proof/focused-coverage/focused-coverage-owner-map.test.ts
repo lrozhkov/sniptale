@@ -15,6 +15,104 @@ it('keeps committed focused coverage owner maps valid', async () => {
   expect(module.collectFocusedCoverageOwnerMappingViolations()).toEqual([]);
 });
 
+it.each([
+  ['color-selector/picker-toolbar.tsx', 'color-selector/picker-sections.test.tsx'],
+  ['curve-fields.tsx', 'background-keys.test.tsx'],
+  ['surface-style-selector/preset-grid.tsx', 'surface-style-selector/index.test.tsx'],
+  ['surface-style-selector/trigger.tsx', 'surface-style-selector/index.test.tsx'],
+])('selects the interaction suite for %s', async (production, consumer) => {
+  const module = await importOwnerMap();
+  const root = 'apps/extension/src/ui';
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/${production}`)).toContain(
+    `${root}/${consumer}`
+  );
+});
+
+it.each([
+  ['ai/pick/runtime/overlay.controller.ts', 'ai/pick/runtime/overlay.test.ts'],
+  ['design-review/action-catalog.ts', 'design-review/popover/view.test.tsx'],
+])('selects the page overlay suite for %s', async (owner, test) => {
+  const module = await importOwnerMap();
+  const root = 'apps/extension/src/content/overlay';
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/${owner}`)).toContain(`${root}/${test}`);
+});
+
+it.each([
+  {
+    input: 'packages/ui/src/styles/design-tokens.css',
+    readers: [
+      'apps/extension/src/content/overlay/annotation-markers/view.test.tsx',
+      'apps/extension/src/content/overlay/design-review/popover/comment.test.tsx',
+      'apps/extension/src/design-system/catalog/registry/token-groups.test.ts',
+      'packages/ui/src/styles/overlays/ai-modal-overrides/root.contract.test.ts',
+      'packages/ui/src/styles/toolbar/menu-surface.contract.test.ts',
+    ],
+  },
+  {
+    input: 'apps/extension/src/composition/library-preview/video-player.css',
+    readers: ['apps/extension/src/design-system/catalog/registry/token-groups.test.ts'],
+  },
+  {
+    input: 'apps/extension/src/composition/video-review/structure.css',
+    readers: ['apps/extension/src/design-system/catalog/registry/token-groups.test.ts'],
+  },
+  {
+    input: 'apps/extension/src/settings/shell/page/interface.css',
+    readers: [
+      'apps/extension/src/settings/shell/page/interface.contract.test.ts',
+      'apps/extension/src/settings/section-surface/subpage-tabs.test.tsx',
+    ],
+  },
+  {
+    input: 'apps/extension/src/ui/color-selector/picker.css',
+    readers: [
+      'apps/extension/src/design-system/catalog/registry/token-groups.test.ts',
+      'apps/extension/src/content/public/preparation-surface/styles.test.ts',
+    ],
+  },
+  {
+    input: 'packages/ui/src/default-colors/constants.ts',
+    readers: [
+      'apps/extension/src/ui/drawing-tools/selection-chrome.test.ts',
+      'apps/extension/src/content/drawing/simplify-layer.test.tsx',
+      'apps/extension/src/editor/drawing/object/simplify.test.ts',
+      'apps/extension/src/editor/drawing/object/controls/chrome.test.ts',
+      'apps/extension/src/editor/controller/document/interaction-border-controls.test.ts',
+      'apps/extension/src/editor/controller/instance/actions/lifecycle/selection-chrome.test.ts',
+    ],
+  },
+  {
+    input: 'apps/extension/public/popup-theme-paint.js',
+    readers: ['apps/extension/src/ui/theme/paint-hint.test.ts'],
+  },
+  {
+    input: 'apps/extension/src/contracts/settings/palette-colors.ts',
+    readers: [
+      'apps/extension/src/design-system/catalog/registry/token-groups.test.ts',
+      'apps/extension/src/ui/theme/paint-hint.test.ts',
+    ],
+  },
+  {
+    input: 'apps/extension/src/ui/theme/paint-hint.ts',
+    readers: ['apps/extension/src/design-system/catalog/registry/token-groups.test.ts'],
+  },
+])('selects every palette consumer for $input', async ({ input, readers }) => {
+  const module = await importOwnerMap();
+  expect(module.resolveMappedCoverageOwnerTests(input)).toEqual([...readers].sort());
+});
+
+it('selects discard, loading and badge tests for settings classes', async () => {
+  const module = await importOwnerMap();
+  const root = 'apps/extension/src/settings/section-surface';
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/classes.ts`)).toEqual(
+    expect.arrayContaining([
+      `${root}/editor-dialog.test.tsx`,
+      `${root}/loading-state.test.tsx`,
+      'apps/extension/src/design-system/catalog/registry/token-groups.test.ts',
+    ])
+  );
+});
+
 it('selects Scenario archive publication and native identity proof despite a generic exclusive mapping', async () => {
   const module = await importOwnerMap();
   const tests = module.resolveMappedCoverageOwnerTests(
@@ -54,6 +152,17 @@ it.each([
   const root = 'apps/extension/src/composition/persistence';
   expect(module.resolveMappedCoverageOwnerTests(`${root}/${production}`)).toContain(
     `${root}/${consumer}`
+  );
+});
+
+it('selects recording snapshot and native publication tests for telemetry', async () => {
+  const module = await importOwnerMap();
+  const root = 'apps/extension/src/composition/persistence/recordings';
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/telemetry.ts`)).toEqual(
+    expect.arrayContaining([
+      `${root}/telemetry.snapshot.test.ts`,
+      `${root}/native-history/publication.test.ts`,
+    ])
   );
 });
 
@@ -683,6 +792,23 @@ it.each([
   { paths: ['data/missing.json'], rule: 'focused-coverage-owner-mapping-missing-data-file' },
   { paths: ['data/*.json'], rule: 'focused-coverage-owner-mapping-data-path' },
   { paths: ['data/en.ts'], rule: 'focused-coverage-owner-mapping-data-path' },
+  { paths: ['data/theme.css'], rule: 'focused-coverage-owner-mapping-data-path' },
+  { paths: ['data/theme.js'], rule: 'focused-coverage-owner-mapping-data-path' },
+  { paths: ['apps/extension/src/view.ts'], rule: 'focused-coverage-owner-mapping-data-path' },
+  {
+    paths: ['packages/ui/src/default-colors/other.constants.ts'],
+    rule: 'focused-coverage-owner-mapping-data-path',
+  },
+  {
+    paths: ['packages/ui/src/default-colors/constants.test.ts'],
+    rule: 'focused-coverage-owner-mapping-data-path',
+  },
+  { paths: ['apps/extension/src/theme.d.ts'], rule: 'focused-coverage-owner-mapping-data-path' },
+  { paths: ['packages/ui/src/styles/*.css'], rule: 'focused-coverage-owner-mapping-data-path' },
+  {
+    paths: ['packages/ui/src/default-colors/../default-colors/constants.ts'],
+    rule: 'focused-coverage-owner-mapping-data-path',
+  },
   { paths: ['data/../en.json'], rule: 'focused-coverage-owner-mapping-data-path' },
 ])('rejects invalid data proof targets: $paths', async ({ paths, rule }) => {
   const root = createTempRoot('focused-data-target-');

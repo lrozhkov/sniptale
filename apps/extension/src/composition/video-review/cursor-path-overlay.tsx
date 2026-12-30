@@ -138,7 +138,7 @@ export function ReviewCursorPathOverlay(input: ReviewCursorOverlayProps) {
             cx={key.x * props.width}
             cy={key.y * props.height}
             r={handleRadius * (key.id === selected.id ? 1 : 0.7)}
-            fill="#fff"
+            fill="var(--sniptale-color-marker-ink)"
             stroke="var(--sniptale-color-canvas-selection)"
             strokeWidth={key.id === selected.id ? 2 : 1.25}
             vectorEffect="non-scaling-stroke"
@@ -247,7 +247,7 @@ function ReviewCursorTangents({
               width={handleRadius * 0.8}
               height={handleRadius * 0.8}
               rx={handleRadius * 0.15}
-              fill="#fff"
+              fill="var(--sniptale-color-marker-ink)"
               stroke="var(--sniptale-color-canvas-selection)"
               strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"

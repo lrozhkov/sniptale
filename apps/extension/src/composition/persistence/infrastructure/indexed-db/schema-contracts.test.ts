@@ -170,6 +170,10 @@ it('admits source mute bindings without reading or rewriting workspace rows and 
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
     [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
+    ['font_library', { keyPath: 'key' }],
+    ['library_folders', { keyPath: 'id' }],
+    ['library_placements', { keyPath: 'key' }],
+    ['library_folder_state', { keyPath: 'key' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   const olderContracts = Object.entries(betaV14Fixture.domainVersions).map(
@@ -243,6 +247,10 @@ it('admits speech without rewriting workspace history or the durable asset graph
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
     [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
+    ['font_library', { keyPath: 'key' }],
+    ['library_folders', { keyPath: 'id' }],
+    ['library_placements', { keyPath: 'key' }],
+    ['library_folder_state', { keyPath: 'key' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(transaction.objectStore.mock.calls).toEqual(
@@ -363,6 +371,16 @@ it('upgrades each retained source contract only after all required stores valida
           keyPath: 'aggregateId',
         }
       );
+    else if (migration.toDatabaseVersion === 102)
+      expect(db.createObjectStore).toHaveBeenCalledExactlyOnceWith('font_library', {
+        keyPath: 'key',
+      });
+    else if (migration.toDatabaseVersion === 103)
+      expect(db.createObjectStore.mock.calls).toEqual([
+        ['library_folders', { keyPath: 'id' }],
+        ['library_placements', { keyPath: 'key' }],
+        ['library_folder_state', { keyPath: 'key' }],
+      ]);
     else expect(db.createObjectStore).not.toHaveBeenCalled();
     names.clear();
     expect(() => migration.validate(db, transaction)).toThrow();
@@ -420,6 +438,10 @@ it('admits compact source gain without workspace migration and refuses incompati
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
     [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
+    ['font_library', { keyPath: 'key' }],
+    ['library_folders', { keyPath: 'id' }],
+    ['library_placements', { keyPath: 'key' }],
+    ['library_folder_state', { keyPath: 'key' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(
@@ -470,6 +492,10 @@ it('annotation admission preserves rows and aborts before publishing contracts o
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
     [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
+    ['font_library', { keyPath: 'key' }],
+    ['library_folders', { keyPath: 'id' }],
+    ['library_placements', { keyPath: 'key' }],
+    ['library_folder_state', { keyPath: 'key' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(tx.objectStore.mock.calls).toEqual(
@@ -538,6 +564,7 @@ it.each([
   [36, 'Camera project stores are unavailable.'],
   [37, 'Camera project stores are unavailable.'],
   [38, 'Camera project stores are unavailable.'],
+  [102, 'Library folder indexes are unavailable.'],
 ] as const)(
   'preserves released migration %i admission and its exact missing-store diagnostic',
   (from, diagnostic) => {
@@ -670,7 +697,10 @@ it('creates the complete fresh schema with empty unindexed connection authority'
   const tx = { abort: vi.fn(), objectStore: vi.fn() };
   handleDatabaseUpgrade(db, 0, DB_VERSION, tx);
   expect([...names].sort()).toEqual([...EXPECTED_STORES].sort());
-  expect(names).toHaveLength(54);
+  expect(names).toHaveLength(58);
+  expect(db.createObjectStore).toHaveBeenCalledWith('library_folders', { keyPath: 'id' });
+  expect(db.createObjectStore).toHaveBeenCalledWith('library_placements', { keyPath: 'key' });
+  expect(db.createObjectStore).toHaveBeenCalledWith('library_folder_state', { keyPath: 'key' });
   expect(db.createObjectStore).toHaveBeenCalledWith('sync_connection', { keyPath: 'key' });
   expect(db.createObjectStore).toHaveBeenCalledWith('secret_protection', { keyPath: 'key' });
   expect(connectionIndex).not.toHaveBeenCalled();
@@ -1018,7 +1048,7 @@ it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'
 );
 
 it('admits format 7 via 98->99 without rewriting format 6 and refuses old binary', async () => {
-  expect(DB_VERSION).toBe(101);
+  expect(DB_VERSION).toBe(103);
   const plan = buildDatabaseMigrationPlan(98, 99);
   expect(plan).toHaveLength(1);
   expect(plan![0]).toMatchObject({
@@ -1108,7 +1138,7 @@ it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'
 );
 
 it('admits timeline insertion history and fences older writers', () => {
-  expect(DB_VERSION).toBe(101);
+  expect(DB_VERSION).toBe(103);
   expect(buildDatabaseMigrationPlan(99, 100)).toMatchObject([
     {
       risk: 'additive',

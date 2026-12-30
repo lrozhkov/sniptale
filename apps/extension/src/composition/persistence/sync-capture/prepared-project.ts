@@ -19,6 +19,11 @@ import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review
 import { isBoundedImageMetadata } from './image-snapshot';
 import { MAX_CAPTURE_ROWS } from './contracts';
 import {
+  createProjectExportParts,
+  parseProjectExportParts,
+  type ProjectExportParts,
+} from './project-export-parts';
+import {
   parsePersistedVideoProjectHistory,
   videoProjectHistoryAssetBindings,
   videoProjectHistoryChangeRefs,
@@ -42,6 +47,7 @@ export interface PreparedProjectReplicaExport {
 export interface PreparedVideoProjectReplicaRoot {
   assets: PreparedVideoProjectRevision['assets'];
   exports?: PreparedProjectReplicaExport[];
+  exportParts?: ProjectExportParts<PreparedProjectReplicaExport>;
   entry: VideoProjectMetadataEntry;
   history?: { head: PersistedVideoProjectHistory; refs: AssetRef[] };
   snapshotRefs?: { snapshotId: string; assetId: string; ref: AssetRef }[];
@@ -234,11 +240,7 @@ function parsePresentation(
   };
 }
 
-function parseExports(
-  value: unknown,
-  projectId: string
-): PreparedProjectReplicaExport[] | undefined {
-  if (value === undefined) return undefined;
+function parseExports(value: unknown, projectId: string): PreparedProjectReplicaExport[] {
   const ids = new Set<string>();
   return mapPreparedProjectBindings(value, (raw) => {
     assertKeys(raw, ['entry', 'ref', 'remote', 'reuseExisting', 'thumbnail', 'videoReview']);
@@ -270,11 +272,30 @@ function parseExports(
   });
 }
 
+function parseExportInventory(
+  root: Record<string, unknown>,
+  projectId: string
+): Pick<PreparedVideoProjectReplicaRoot, 'exports' | 'exportParts'> {
+  if ('exportParts' in root) {
+    if ('exports' in root) return invalid();
+    const parts = parseProjectExportParts(projectId, root['exportParts']);
+    const exports = parts.flatMap((rows) => parseExports(rows, projectId));
+    return { exportParts: createProjectExportParts(projectId, exports) };
+  }
+  return root['exports'] === undefined ? {} : { exports: parseExports(root['exports'], projectId) };
+}
+
+function preparedExports(root: PreparedVideoProjectReplicaRoot) {
+  return root.exportParts?.parts.flatMap((part) => part.rows) ?? root.exports;
+}
+
 function boundRefs(root: PreparedVideoProjectReplicaRoot): AssetRef[] {
   const refs = [
     ...root.assets.map((asset) => asset.ref),
     ...(root.history?.refs ?? []),
-    ...(root.exports ?? []).flatMap((item) => (item.thumbnail ? [item.thumbnail.ref] : [])),
+    ...(preparedExports(root) ?? []).flatMap((item) =>
+      item.thumbnail ? [item.thumbnail.ref] : []
+    ),
     ...(root.snapshotRefs ?? []).map((binding) => binding.ref),
     ...(root.thumbnail ? [root.thumbnail.ref] : []),
     ...preparedPresentationRefs(root.presentation),
@@ -326,6 +347,7 @@ export function parsePreparedVideoProjectReplicaRoot(
   assertKeys(value, [
     'assets',
     'exports',
+    'exportParts',
     'entry',
     'snapshotRefs',
     'thumbnail',
@@ -343,7 +365,7 @@ export function parsePreparedVideoProjectReplicaRoot(
   if (!entry) return invalid();
   const assets = parseAssets(value['assets']);
   const history = parseHistory(value['history']);
-  const exports = parseExports(value['exports'], entry.id);
+  const inventory = parseExportInventory(value, entry.id);
   const snapshotRefs = parseSnapshots(value['snapshotRefs'], entry);
   const thumbnail = parseThumbnail(value['thumbnail'], entry.id);
   const presentation = parsePresentation(value['presentation'], entry.id);
@@ -351,7 +373,7 @@ export function parsePreparedVideoProjectReplicaRoot(
     entry,
     assets,
     ...(history ? { history } : {}),
-    ...(exports === undefined ? {} : { exports }),
+    ...inventory,
     ...(snapshotRefs === undefined ? {} : { snapshotRefs }),
     ...(thumbnail ? { thumbnail } : {}),
     ...(presentation ? { presentation } : {}),
@@ -442,11 +464,12 @@ export async function hydratePreparedVideoProjectReplicaRoot(
       })
     : undefined;
   if (thumbnail === null || presentation === null) return invalid();
+  const saved = preparedExports(root);
   const exports =
-    root.exports === undefined
+    saved === undefined
       ? undefined
       : await Promise.all(
-          root.exports.map(async (item) => {
+          saved.map(async (item) => {
             const thumbnail = item.thumbnail
               ? parseMediaThumbnailEntry({
                   ...item.thumbnail.entry,

@@ -1,4 +1,5 @@
-import { Download, Film, Library, X } from 'lucide-react';
+import { Download, X, type LucideIcon } from 'lucide-react';
+import { IrisLibrary, IrisVideoEditor } from '../../../../ui/application-icons';
 import { useRef, useState } from 'react';
 import { PostRecordDeleteButton } from './delete-button';
 import type { VideoPostRecordResult } from '@sniptale/runtime-contracts/video/types/types';
@@ -17,7 +18,7 @@ function PostRecordActionButton({
   onClick,
   prominent = false,
 }: {
-  icon: typeof Library;
+  icon: LucideIcon;
   disabled: boolean;
   label: string;
   onClick: () => void;
@@ -160,7 +161,7 @@ function PostRecordActionGrid({
       <div className="grid grid-cols-2 gap-2">
         <PostRecordActionButton
           disabled={isBusy}
-          icon={Film}
+          icon={IrisVideoEditor}
           prominent
           label={translate('popup.video.postRecordOpenEditor')}
           onClick={() => runDecision(() => openSavedRecordingInVideoEditor(result))}
@@ -168,7 +169,7 @@ function PostRecordActionGrid({
         <PostRecordActionButton
           disabled={isBusy}
           prominent
-          icon={Library}
+          icon={IrisLibrary}
           label={translate('popup.video.postRecordOpenGallery')}
           onClick={() => runDecision(() => openLatestRecordingInGallery(result.primaryRecordingId))}
         />

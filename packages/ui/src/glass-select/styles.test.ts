@@ -42,6 +42,14 @@ function expectTriggerVariants() {
 }
 
 function expectSurfaceAndChevronStates() {
+  for (const popup of [true, false]) {
+    const classes = getGlassSelectMenuSurfaceClassName(popup).split(' ');
+    expect(classes).toContain('bg-surface-panel');
+    const token = popup
+      ? '--sniptale-control-popup-menu-gradient'
+      : '--sniptale-control-menu-gradient';
+    expect(classes).toContain('[background-image:var(' + token + ')]');
+  }
   expect(getGlassSelectMenuSurfaceClassName(true)).toContain('rounded-[12px]');
   expect(getGlassSelectMenuSurfaceClassName(false)).toContain('rounded-lg');
   expect(getGlassSelectChevronClassName(true)).toContain('rotate-180');

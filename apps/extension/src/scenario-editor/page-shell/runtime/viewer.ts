@@ -4,7 +4,7 @@ import {
 } from '../../../composition/persistence/scenario/projects/viewing';
 import type { Translate } from '../../../platform/i18n';
 import { prepareGuideHtml } from './html-export';
-import { prepareTourHtml } from './tour-html';
+import { prepareTourView } from './tour-html';
 import { tourPlayerLabels } from '../tour/labels';
 import { readScenarioHtmlArtifact } from '../../../composition/persistence/scenario/export-artifacts';
 
@@ -83,15 +83,13 @@ export async function prepareScenarioView(
   const blob =
     args.mode === 'guide'
       ? await prepareGuideHtml({ ...args, project, readAsset })
-      : (
-          await prepareTourHtml({
-            project,
-            readAsset,
-            labels: tourPlayerLabels(args.t),
-            options: { optimize: false, maxEdge: 1920, quality: 0.85 },
-            signal: args.signal,
-          })
-        ).blob;
+      : await prepareTourView({
+          project,
+          readAsset,
+          labels: tourPlayerLabels(args.t),
+          options: { optimize: false, maxEdge: 1920, quality: 0.85 },
+          signal: args.signal,
+        });
   args.signal.throwIfAborted();
   return { status: 'ready', blob, name: project.name, revision, mode: args.mode } as const;
 }

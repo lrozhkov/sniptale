@@ -2,11 +2,17 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
 import type {
   EffectRuntimeFrameResult,
   EffectRuntimeRenderCommand,
 } from '../../contracts/effect-runtime/types';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
+import * as graphics from '../../features/video/composition/draw/annotation-graphics';
+import {
+  createReviewRectangle,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
@@ -20,7 +26,10 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewPreviewRenderer } from './render-preview';
 import { reviewPresentedGeometry } from './gpu-preview-geometry';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
-import { createPreviewRenderResources } from './preview-render-resources';
+import {
+  createPreviewRenderResources,
+  PreviewRenderResourceError,
+} from './preview-render-resources';
 import { resolvePreviewRenderAllocation } from './preview-render-allocation';
 
 const io = vi.hoisted(() => ({
@@ -39,7 +48,12 @@ const io = vi.hoisted(() => ({
   background: vi.fn(),
   captionPreparation: vi.fn(),
   textFonts: vi.fn(),
+  libraryFonts: vi.fn(),
   gpu: vi.fn(),
+}));
+vi.mock('../fonts/prepare', () => ({
+  prepareLibraryFonts: io.libraryFonts,
+  getPreparedFont: () => ({ minWeight: 100, maxWeight: 900, italic: false }),
 }));
 vi.mock('../../features/video/review/advanced/camera-plan-preparation', async (original) => {
   const actual =
@@ -137,12 +151,14 @@ function frame(): Parameters<ReturnType<typeof createReviewPreviewRenderer>['ren
     source: { timestamp: 0.98, backing: dimensions.backing, draw: vi.fn() },
   };
 }
-function setup() {
+function setup(refuseBackdrop = false) {
   const leases: { release: ReturnType<typeof vi.fn>; context: CanvasRenderingContext2D }[] = [];
   const reservations: ReturnType<typeof vi.fn>[] = [];
   const resources: RenderResources = {
-    canvas: vi.fn((_role, bounds) => {
+    canvas: vi.fn((role, bounds) => {
+      if (refuseBackdrop && role === 'graphics-backdrop') throw new PreviewRenderResourceError();
       const context = {
+        globalAlpha: 1,
         save: vi.fn(),
         restore: vi.fn(),
         translate: vi.fn(),
@@ -152,6 +168,14 @@ function setup() {
         fillRect: vi.fn(() => io.order.push('outer-fade')),
         measureText: vi.fn((text: string) => ({ width: text.length * 8 })),
         beginPath: vi.fn(),
+        rotate: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        quadraticCurveTo: vi.fn(),
+        closePath: vi.fn(),
+        arc: vi.fn(),
+        stroke: vi.fn(),
+        strokeText: vi.fn(),
         roundRect: vi.fn(),
         fill: vi.fn(),
         fillText: vi.fn(() => io.order.push('captions')),
@@ -194,8 +218,253 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+});
+
+function graphicsGesture(count: number) {
+  const shapeClips = Array.from({ length: count }, (_, order) => {
+    const shape = createReviewRectangle(0, 4, order);
+    return order === 2 ? switchReviewShape(shape, 'arrow') : shape;
+  }).filter((clip) => clip.order !== 1);
+  const textClips = count > 1 ? [createReviewAnnotationTextClip('fixed', 'Title', 0, 4, 1)] : [];
+  const lane = { enabled: true, instances: [], shapeClips, textClips };
+  const annotationEffects = { segments: buildReviewTimeMap(4, []), snapshots: [], lane };
+  const baseline = { ...scene(), annotationEffects };
+  function move(x: number) {
+    return {
+      ...baseline,
+      annotationEffects: {
+        ...annotationEffects,
+        lane: { ...lane, shapeClips: shapeClips.map((clip) => ({ ...clip, x })) },
+      },
+    };
+  }
+  return { baseline, move };
+}
+
+it.each([1, 5, 20])(
+  'reuses one clean paused canvas behind %i ordered graphics and redraws the exact frame',
+  async (count) => {
+    const { resources, leases } = setup();
+    const paint = vi.spyOn(graphics, 'drawReviewGraphic');
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+    const { baseline, move } = graphicsGesture(count);
+    const signal = new AbortController().signal;
+    const captured = frame();
+    captured.source.pausedSampleIdentity = {};
+    captured.source.videoFrame = vi.fn();
+    captured.source.prepare = vi.fn(async () => {});
+    (await renderer.prepare(baseline, dimensions, signal)).release();
+    const plans = io.cameraPlanPrepare.mock.calls.length;
+    for (const x of [0.1, 0.3]) {
+      const prepared = renderer.prepareGraphicsMove(baseline, move(x), dimensions, signal)!;
+      expect(prepared.allocationAssets.graphicsBackdrop).toEqual(dimensions.backing);
+      const output = await renderer.render(prepared, captured);
+      expect(output.sceneGeneration).toBe(prepared.generation);
+      expect(paint.mock.calls.map(([, clip]) => clip.order)).toEqual(
+        Array.from({ length: count }, (_, index) => index)
+      );
+      for (const [, clip] of paint.mock.calls) {
+        if ('kind' in clip) expect(clip.frame.x).toBeCloseTo(x);
+        else expect(clip.id).toBe('fixed');
+      }
+      paint.mockClear();
+      output.release();
+      prepared.release();
+    }
+    expect(io.frame).toHaveBeenCalledOnce();
+    expect(captured.source.prepare).toHaveBeenCalledOnce();
+    expect(captured.source.videoFrame).not.toHaveBeenCalled();
+    expect(io.cameraPlanPrepare).toHaveBeenCalledTimes(plans);
+    expect(io.overlays.mock.calls[0]![0].annotationText.includeViewport).toBe(false);
+    const allocations = vi.mocked(resources.canvas);
+    const backdrop = allocations.mock.calls.findIndex(([role]) => role === 'graphics-backdrop');
+    expect(leases[backdrop]!.context.drawImage).toHaveBeenCalledOnce();
+    expect(leases.at(-1)!.context.drawImage).toHaveBeenCalledWith(
+      allocations.mock.results[backdrop]!.value.canvas,
+      0,
+      0
+    );
+    expect(leases[backdrop]!.release).not.toHaveBeenCalled();
+    const exact = await renderer.prepare(move(0.3), dimensions, signal);
+    expect(leases[backdrop]!.release).toHaveBeenCalledOnce();
+    expect(exact.allocationAssets.graphicsBackdrop).toBeUndefined();
+    (await renderer.render(exact, captured)).release();
+    expect(io.frame).toHaveBeenCalledTimes(2);
+    expect(io.overlays.mock.calls[1]![0].annotationText.includeViewport).toBe(true);
+    exact.release();
+    renderer.dispose();
+    expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+  }
+);
+
+it('invalidates paused pixels on source, project time and camera changes', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const { baseline, move } = graphicsGesture(1);
+  baseline.sourceFilters = { version: 1, filters: [createSourceImageFilter('grain', 'grain')] };
+  const signal = new AbortController().signal;
+  (await renderer.prepare(baseline, dimensions, signal)).release();
+  const prepared = renderer.prepareGraphicsMove(baseline, move(0.2), dimensions, signal)!;
+  const captured = frame();
+  const draw = async () => (await renderer.render(prepared, captured)).release();
+  captured.source.pausedSampleIdentity = {};
+  await draw();
+  captured.source.pausedSampleIdentity = {};
+  await draw();
+  captured.resultTime += 0.1;
+  await draw();
+  captured.sourceTime += 0.1;
+  await draw();
+  captured.cameraTransform = { scale: 1.2, centerX: 0.5, centerY: 0.5 };
+  await draw();
+  delete captured.source.pausedSampleIdentity;
+  await draw();
+  await draw();
+  expect(io.frame).toHaveBeenCalledTimes(7);
+  expect(io.frame.mock.calls[2]![1]).toMatchObject({
+    sourceFilters: baseline.sourceFilters,
+    currentTime: 2.1,
+  });
+  expect(io.overlays.mock.calls.at(-1)![0].annotationText.includeViewport).toBe(true);
+  prepared.release();
+  renderer.dispose();
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('reclaims the paused backdrop on every commit and resumes playback with two surfaces', async () => {
+  const f = setup();
+  const bytes = dimensions.backing.width * dimensions.backing.height * 4;
+  const limits = (count: number) => ({
+    maximumManagedBytes: count * bytes,
+    maximumCanvases: count,
+  });
+  const resources = createPreviewRenderResources({
+    ...limits(2),
+    createCanvas: () => {
+      const lease = f.resources.canvas('test', { width: 1, height: 1 });
+      return Object.assign(lease.canvas, { getContext: () => lease.context });
+    },
+  });
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const captured = frame();
+  captured.source.pausedSampleIdentity = {};
+  const { baseline, move } = graphicsGesture(1);
+  let current = baseline;
+  const ready = await renderer.prepare(current, dimensions, signal);
+  let front = await renderer.render(ready, captured);
+  ready.release();
+  for (const x of [0.1, 0.3, 0.4]) {
+    resources.replaceLimits(limits(3));
+    const draft = move(x);
+    const prepared = renderer.prepareGraphicsMove(current, draft, dimensions, signal)!;
+    const preview = await renderer.render(prepared, captured);
+    prepared.release();
+    front.release();
+    current = draft;
+    const exact = await renderer.prepare(current, dimensions, signal);
+    resources.replaceLimits(limits(2));
+    front = await renderer.render(exact, { ...captured, playback: true });
+    expect(front.canvas).not.toBe(preview.canvas);
+    preview.release();
+    exact.release();
+    expect(resources.counters.peakManagedBytes).toBe(3 * bytes);
+    expect(resources.counters.managedBytes).toBe(2 * bytes);
+  }
+  front.release();
+  renderer.dispose();
+  resources.dispose();
+  expect(resources.counters.managedBytes).toBe(0);
+});
+
+it('cancels a pending source without retaining or publishing its stale backdrop', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const { baseline, move } = graphicsGesture(1);
+  const signal = new AbortController().signal;
+  (await renderer.prepare(baseline, dimensions, signal)).release();
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const captured = frame();
+  captured.source.pausedSampleIdentity = {};
+  captured.source.prepare = () => {
+    started.resolve();
+    return gate.promise;
+  };
+  const controller = new AbortController();
+  const stale = renderer.prepareGraphicsMove(baseline, move(0.1), dimensions, controller.signal)!;
+  const pending = renderer.render(stale, captured, controller.signal);
+  await started.promise;
+  controller.abort();
+  const latest = renderer.prepareGraphicsMove(baseline, move(0.4), dimensions, signal)!;
+  gate.resolve();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(io.frame).not.toHaveBeenCalled();
+  (await renderer.render(latest, captured)).release();
+  expect(io.frame).toHaveBeenCalledOnce();
+  latest.release();
+  renderer.dispose();
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('refuses dependent or incompatible graphics and discards a superseded pose', async () => {
+  const { resources } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const { baseline, move } = graphicsGesture(5);
+  const signal = new AbortController().signal;
+  (await renderer.prepare(baseline, dimensions, signal)).release();
+  const prepare = (draft: ReturnType<typeof scene>) =>
+    renderer.prepareGraphicsMove(baseline, draft, dimensions, signal);
+  const draft = move(0.5);
+  const shape = draft.annotationEffects.lane.shapeClips[0]!;
+  shape.layerStyle = { blend: 'screen' };
+  expect(prepare(draft)).toBeNull();
+  delete shape.layerStyle;
+  shape.sourceX = 0.1;
+  expect(prepare(draft)).toBeNull();
+  delete shape.sourceX;
+  shape.order = 9;
+  expect(prepare(draft)).toBeNull();
+  const changedText = move(0.2);
+  changedText.annotationEffects.lane.textClips = changedText.annotationEffects.lane.textClips.map(
+    (clip) => ({ ...clip, text: 'Changed' })
+  );
+  expect(prepare(changedText)).toBeNull();
+  expect(prepare({ ...move(0.2), source: dimensions.backing })).toBeNull();
+  expect(renderer.prepareGraphicsMove({ ...baseline }, move(0.2), dimensions, signal)).toBeNull();
+  expect(
+    renderer.prepareGraphicsMove(baseline, move(0.2), { ...dimensions, backing: size }, signal)
+  ).toBeNull();
+  const previous = prepare(move(0.2))!;
+  const latest = prepare(move(0.4))!;
+  await expect(renderer.render(previous, frame())).rejects.toThrow('stale');
+  (await renderer.render(latest, frame())).release();
+  expect(io.frame).toHaveBeenCalledOnce();
+  previous.release();
+  latest.release();
+  renderer.dispose();
+});
+
+it('keeps painting viewport graphics if clean canvas admission is refused', async () => {
+  const { resources } = setup(true);
+  const paint = vi.spyOn(graphics, 'drawReviewGraphic');
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const { baseline, move } = graphicsGesture(1);
+  const signal = new AbortController().signal;
+  const captured = frame();
+  captured.source.pausedSampleIdentity = {};
+  (await renderer.prepare(baseline, dimensions, signal)).release();
+  for (const x of [0.2, 0.3]) {
+    const prepared = renderer.prepareGraphicsMove(baseline, move(x), dimensions, signal)!;
+    (await renderer.render(prepared, captured)).release();
+    prepared.release();
+  }
+  expect(io.frame).toHaveBeenCalledTimes(2);
+  expect(paint).toHaveBeenCalledTimes(2);
+  renderer.dispose();
 });
 
 it('does not traverse immutable camera trajectories again for the next preview frame', async () => {
@@ -560,6 +829,45 @@ it('admits retained GPU allocations while preparing the next scene', async () =>
   expect(retained).toBeNull();
   resources.dispose();
   expect(resources.counters.managedBytes).toBe(0);
+});
+
+it('publishes the ready title while a font is pending and retires a superseded request', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources });
+  const title = createReviewAnnotationTextClip('title', 'На экране', 0, 4, 0);
+  const input = (family: 'golos' | 'face-literata' | 'face-jetbrains') => ({
+    ...scene(),
+    annotationEffects: {
+      segments: buildReviewTimeMap(4, []),
+      snapshots: [],
+      lane: {
+        enabled: true,
+        instances: [],
+        textClips: [{ ...title, appearance: { ...legacyReviewTextAppearance, family } }],
+      },
+    },
+  });
+  const signal = new AbortController().signal;
+  const ready = await renderer.prepare(input('golos'), dimensions, signal);
+  const deferred = Promise.withResolvers<void>();
+  io.libraryFonts.mockReturnValueOnce(deferred.promise);
+  const pending = renderer.prepare(input('face-literata'), dimensions, signal);
+  expect(io.libraryFonts).toHaveBeenCalledOnce();
+  const current = await renderer.render(ready, frame());
+  expect(io.frame).toHaveBeenCalledOnce();
+  current.release();
+  ready.release();
+  const latest = await renderer.prepare(input('face-jetbrains'), dimensions, signal);
+  deferred.resolve();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  for (const resultTime of [2, 2.1, 2.2]) {
+    const output = await renderer.render(latest, { ...frame(), resultTime });
+    output.release();
+  }
+  latest.release();
+  renderer.dispose();
+  expect(io.libraryFonts).toHaveBeenCalledTimes(2);
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
 });
 
 it('reuses camera plans, captions, and text fonts on control-only edits with the same key', async () => {

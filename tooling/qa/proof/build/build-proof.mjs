@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildIdentity } from '../../../release/package/build-identity.mjs';
 
 import {
   createProofDigest,
@@ -71,6 +72,7 @@ export function createBuildProofInputs({ cwd = process.cwd() } = {}) {
   }));
   const execution = {
     architecture: process.arch,
+    build: buildIdentity(cwd),
     node: process.version,
     platform: process.platform,
     productionEnvironment: Object.fromEntries(

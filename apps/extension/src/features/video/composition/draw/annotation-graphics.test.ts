@@ -1,5 +1,6 @@
+import { drawStyledLayer, figureBounds, paintCombination, type Matte } from './layer-mask';
 import { expect, it, vi } from 'vitest';
-import { reorderGraphicLayers } from '../../review/annotation-effects/types';
+import { removeReviewGraphics, reorderGraphicLayers } from '../../review/annotation-effects/types';
 import { createReviewRectangle } from '../../review/annotation-effects/shape';
 import { createReviewAnnotationTextClip } from '../../review/annotation-effects/text-animation';
 import { buildReviewTimeMap } from '../../review/timeline';
@@ -91,6 +92,7 @@ it.each(['ellipse', 'line', 'arrow'] as const)(
         ],
       },
       ...(kind === 'ellipse' ? {} : { strokeWidth: 5 }),
+      ...(kind === 'arrow' ? { headSize: 6 } : {}),
     };
     const graphics = reviewGraphicsAt({ enabled: true, instances: [], shapeClips: [shape] }, 1.5);
     const context = {
@@ -123,7 +125,11 @@ it.each(['ellipse', 'line', 'arrow'] as const)(
     expect(context.globalAlpha).toBeCloseTo(0.5);
     expect(context.stroke).toHaveBeenCalledTimes(kind === 'line' ? 1 : 0);
     expect(context.fill).toHaveBeenCalledTimes(kind === 'line' ? 0 : 1);
-    if (kind === 'arrow') expect(context.moveTo).toHaveBeenLastCalledWith(160, 0);
+    if (kind === 'arrow') {
+      expect(context.moveTo).toHaveBeenLastCalledWith(160, 0);
+      expect(context.lineTo).toHaveBeenCalledWith(154, 3);
+      expect(context.lineTo).toHaveBeenCalledWith(154, -3);
+    }
   }
 );
 
@@ -196,4 +202,134 @@ it('samples the video even when an opaque rectangle covers the entire source', (
     })
   );
   expect(graphics).toContainEqual(expect.objectContaining({ id: cover.id }));
+});
+
+it('samples a moving source only once and keeps the lower shape editable', () => {
+  const oval = {
+    ...createReviewRectangle(0, 4, 1),
+    kind: 'ellipse' as const,
+    keys: {
+      x: [
+        { at: 0, id: 'left', value: 0, transition: 'linear' as const },
+        { at: 2, id: 'right', value: 0.6, transition: 'linear' as const },
+      ],
+    },
+  };
+  const target = {
+    ...createReviewRectangle(0, 4, 0),
+    layerStyle: { combine: { sourceId: oval.id, operation: 'subtract' as const } },
+  };
+  const lane = { enabled: true, instances: [], shapeClips: [target, oval] };
+  const stack = reviewAnnotationLayers([], reviewGraphicsAt(lane, 1), 1);
+  expect(stack).toHaveLength(1);
+  expect(stack[0]?.matte?.frame.x).toBeCloseTo(0.3);
+  expect(lane.shapeClips[1]).toBe(oval);
+});
+
+it('detaches a deleted matte without resetting the target blend', () => {
+  const matte = createReviewRectangle(0, 4, 1);
+  const target = {
+    ...createReviewRectangle(0, 4, 0),
+    layerStyle: {
+      blend: 'screen' as const,
+      mask: { sourceId: matte.id, feather: 0, inverted: true },
+    },
+  };
+  const lane = { enabled: true, instances: [], shapeClips: [target, matte] };
+  const result = removeReviewGraphics(lane, new Set([matte.id]));
+  expect(result.shapeClips?.[0]?.layerStyle).toEqual({ blend: 'screen' });
+  expect(target.layerStyle.mask.sourceId).toBe(matte.id);
+});
+
+it('isolates feathered masks, handles missing frames and releases surfaces on errors', () => {
+  const size = { width: 100, height: 100 };
+  const frame = createReviewRectangle(0, 2, 0);
+  const matte: Matte = { kind: 'ellipse', id: frame.id, frame, attachment: 'viewport', order: 0 };
+  const ctx = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  const context = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    scale: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    beginPath: vi.fn(),
+    ellipse: vi.fn(),
+    fill: vi.fn(),
+    roundRect: vi.fn(),
+    fillRect: vi.fn(),
+  };
+  const release = vi.fn();
+  const resources = { canvas: () => ({ context, canvas: {}, release }) } as unknown as Parameters<
+    typeof drawStyledLayer
+  >[1];
+  const draw = vi.fn();
+  for (const inverted of [false, true]) {
+    const mask = { sourceId: frame.id, inverted, feather: 6 };
+    draw.mockClear();
+    drawStyledLayer(ctx, resources, { mask }, undefined, size, size, draw);
+    expect(draw).toHaveBeenCalledTimes(inverted ? 1 : 0);
+    drawStyledLayer(ctx, resources, { mask }, matte, size, size, draw);
+    expect(draw).toHaveBeenLastCalledWith(context);
+    expect(context).toMatchObject({
+      filter: 'blur(6px)',
+      globalCompositeOperation: inverted ? 'destination-out' : 'destination-in',
+    });
+  }
+  expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+  expect(() =>
+    drawStyledLayer(
+      ctx,
+      resources,
+      { mask: { sourceId: frame.id, inverted: false, feather: 0 } },
+      matte,
+      size,
+      size,
+      () => {
+        throw new Error('paint');
+      }
+    )
+  ).toThrow('paint');
+  expect(release).toHaveBeenCalledTimes(3);
+  expect(ctx.restore).toHaveBeenCalledTimes(5);
+  drawStyledLayer(ctx, resources, { blend: 'screen' }, undefined, size, size, draw);
+  expect(draw).toHaveBeenLastCalledWith(ctx);
+  expect(ctx.globalCompositeOperation).toBe('screen');
+  for (const operation of ['union', 'xor', 'intersect', 'subtract'] as const) {
+    const style = { combine: { operation, sourceId: frame.id } };
+    const base: Matte = {
+      ...matte,
+      kind: 'rectangle',
+      id: 'target',
+      frame: { ...frame, x: 0, width: 0.1 },
+      layerStyle: style,
+    };
+    const far = { ...matte, frame: { ...frame, x: 0.8, width: 0.1 } };
+    const bounds = figureBounds(base, far, size);
+    expect(bounds.width > 80).toBe(operation === 'union' || operation === 'xor');
+    context.fillRect.mockClear();
+    paintCombination(context as unknown as CanvasRenderingContext2D, base, undefined, size, size);
+    expect(context.fillRect).toHaveBeenCalledTimes(operation === 'intersect' ? 0 : 1);
+    draw.mockClear();
+    drawStyledLayer(ctx, resources, style, far, size, size, draw, base);
+    expect(draw).not.toHaveBeenCalled();
+    expect(context.fillRect).toHaveBeenLastCalledWith(0, 0, 100, 100);
+  }
+});
+
+it('keeps a converted connector visible when a video track references its old outline', () => {
+  const shape = {
+    ...createReviewRectangle(0, 3, 0),
+    graphicTrack: null,
+    kind: 'arrow' as const,
+    strokeWidth: 4,
+  };
+  const clips = reviewGraphicsAt(
+    { enabled: true, instances: [], shapeClips: [shape], trackMattes: new Set([shape.id]) },
+    1
+  );
+  expect(reviewAnnotationLayers([], clips, 1)).toHaveLength(1);
 });

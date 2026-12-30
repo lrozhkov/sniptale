@@ -1,3 +1,5 @@
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { SpeedRamp } from '../../../features/video/review/speed-ramp';
 import { expect, it } from 'vitest';
 import {
   createQuickEditAdvancedContent,
@@ -61,6 +63,40 @@ it('purges baseline resources and preserves authored content', () => {
   expect(stripped.baseline!.advancedContent.audio.voiceover).toEqual([]);
   expect(stripped.history).toHaveLength(1);
   expect(workspace).toEqual(untouched);
+  const ramp = SpeedRamp.create(
+    { sourceStart: 4, sourceEnd: 6, curve: 'smooth', inSeconds: 0.2, outSeconds: 0.3 },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  const versioned: VideoWorkspace = {
+    ...workspace,
+    formatVersion: 6,
+    project: { name: 'Speed', lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 } },
+    history: [
+      ...workspace.history,
+      {
+        target: 'edit',
+        id: 'motion',
+        at: 2,
+        before: null,
+        after: {
+          kind: 'speed',
+          id: 'speed',
+          rate: 2,
+          start: 4,
+          end: 6,
+          requestedStart: 4,
+          requestedEnd: 6,
+          audio: 'speed',
+          ramp,
+        },
+      },
+    ],
+  };
+  expect(inspectVideoWorkspace(versioned, readSpeedRamps).failure).toBeNull();
+  const result = stripReviewAssetReference(versioned, removed, 3);
+  expect(result).toMatchObject({ formatVersion: 6, cursor: versioned.cursor });
+  expect(result.history.at(-1)).toMatchObject({ after: { ramp } });
+  expect(collectReviewAssetReferences(result)).toEqual(new Set([retained]));
 });
 
 it.each([

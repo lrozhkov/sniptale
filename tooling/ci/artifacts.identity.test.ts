@@ -5,7 +5,10 @@ import path from 'node:path';
 
 import { afterEach, expect, it } from 'vitest';
 
-import { copyAdmittedReleaseInput } from './artifacts.mjs';
+import fastGatePolicy from '../configs/ci/fast-gate-inputs.json';
+import { writeFile, writeJson } from '../qa/test-support/test-helpers';
+import { collectLaneArtifacts, copyAdmittedReleaseInput } from './artifacts.mjs';
+import { createFastGateInputDigest, FAST_GATE_INPUT_POLICY_PATH } from './fast-gate-inputs.mjs';
 
 const temporaryRoots: string[] = [];
 
@@ -53,6 +56,60 @@ it('binds pull-request proof paths and manifests to the candidate rather than th
     trustedControlDigest: `sha256:${'d'.repeat(64)}`,
     controlDigest: `sha256:${'d'.repeat(64)}`,
   });
+});
+
+function gateCandidate(files: string[]) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gate-policy-'));
+  temporaryRoots.push(root);
+  for (const dir of fastGatePolicy.roots) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  for (const file of [...fastGatePolicy.files, 'candidate-only.txt']) writeFile(root, file, '{}\n');
+  writeJson(root, FAST_GATE_INPUT_POLICY_PATH, { ...fastGatePolicy, files });
+  const semantics = 'tooling/configs/ci/proof-semantics.json';
+  fs.copyFileSync(semantics, path.join(root, semantics));
+  return root;
+}
+
+function sealGate(root: string, kind: 'locked-container' | 'host-wsl') {
+  const output = collectLaneArtifacts({
+    repositoryRoot: root,
+    lane: 'proof',
+    startedAtMs: 0,
+    status: 'failed',
+    command: [],
+    executionEnvironment: { kind, digest: `sha256:${'a'.repeat(64)}` },
+    trustedControlDigest: `sha256:${'b'.repeat(64)}`,
+    controlDigest: `sha256:${'c'.repeat(64)}`,
+  });
+  const manifest: unknown = JSON.parse(
+    fs.readFileSync(path.join(root, output, 'proof-manifest.json'), 'utf8')
+  );
+  return manifest;
+}
+
+const reducedFiles = fastGatePolicy.files.filter((file) => file !== 'package-lock.json');
+
+it.each([
+  { change: 'adds', files: [...fastGatePolicy.files, 'candidate-only.txt'] },
+  { change: 'removes', files: reducedFiles },
+])('uses trusted gate inputs when the candidate $change a policy entry', ({ files }) => {
+  const cwd = gateCandidate(files);
+  const gateInputDigest = createFastGateInputDigest({ cwd, policyRoot: process.cwd() });
+  expect(createFastGateInputDigest({ cwd })).not.toBe(gateInputDigest);
+  expect(sealGate(cwd, 'locked-container')).toMatchObject({ gateInputDigest });
+});
+
+it('refuses to seal a missing trusted input even when the candidate omits it', () => {
+  const cwd = gateCandidate(reducedFiles);
+  fs.unlinkSync(path.join(cwd, 'package-lock.json'));
+  expect(() => sealGate(cwd, 'locked-container')).toThrow(
+    'Fast gate input is missing: package-lock.json'
+  );
+});
+
+it('keeps host-wsl gate inputs local to the workspace', () => {
+  const cwd = gateCandidate(reducedFiles);
+  const gateInputDigest = createFastGateInputDigest({ cwd });
+  expect(sealGate(cwd, 'host-wsl')).toMatchObject({ gateInputDigest });
 });
 
 it('does not require evidence for the skipped npm signature audit', () => {

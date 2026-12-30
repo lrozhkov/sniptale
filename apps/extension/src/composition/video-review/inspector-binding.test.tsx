@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { createGraphicSelection } from './annotation-effects-editor';
+import type { GraphicLayoutSelection } from './graphic-selection';
 import { useZoomPreviewSource } from './use-zoom-preview-source';
 import { createReviewTransportController } from './transport';
 import type { ReviewTextDocumentPanel } from './text-panel';
@@ -16,6 +18,10 @@ import {
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+} from '../../features/video/review/annotation-effects/shape';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import type { ReviewActionHistory } from './action-history';
@@ -117,6 +123,7 @@ vi.mock('./speech-panel', () => ({
     </>
   ),
 }));
+const headerProbe = vi.hoisted(() => vi.fn());
 const selectedProbe = vi.hoisted(() => vi.fn());
 const retainedProbe = vi.hoisted(() => ({ enabled: false, mounted: vi.fn(), disposed: vi.fn() }));
 function RetainedSelectedResources(props: ComponentProps<typeof ReviewSelectedProperties>) {
@@ -142,7 +149,10 @@ vi.mock('./selected-properties', () => ({
       ...args: Parameters<ReturnType<typeof import('./use-edits').useReviewEdits>['apply']>
     ) => read().apply(...args),
   }),
-  reviewSelectionLabel: () => 'Voiceover',
+  reviewSelectionLabel: (props: { annotation?: unknown }) => {
+    headerProbe(props.annotation);
+    return 'Voiceover';
+  },
   reviewSelectionIcon: () => undefined,
   ReviewSelectedProperties: (props: ComponentProps<typeof ReviewSelectedProperties>) => {
     selectedProbe(props);
@@ -191,10 +201,6 @@ function ReviewInspectorBinding(props: FixtureProps) {
           aggregateId: state.snapshot.snapshot.workspace.aggregateId,
           sourceAssetId: state.snapshot.snapshot.workspace.sourceAssetId,
           effectSnapshots: state.snapshot.snapshot.workspace.effectSnapshots,
-        },
-        save: {
-          error: state.snapshot.error,
-          advancedFailed: state.advancedFailed,
         },
         advanced: state.advanced,
         scene: {
@@ -272,7 +278,6 @@ function ReviewInspectorBinding(props: FixtureProps) {
         selectComment: state.selectComment,
         add: state.add,
         leaveNewNote: state.leaveNewNote,
-        retryAdvanced: state.retryAdvanced,
         drainAdvanced: state.drainAdvanced,
         flushAdvanced: state.flushAdvanced,
         registerSpeechFlush: state.registerSpeechFlush,
@@ -383,6 +388,172 @@ function inspectorFixture(
     navigation: { setSection: vi.fn() },
   } as unknown as ComponentProps<typeof ReviewInspectorBinding>;
 }
+
+it('passes the selected rectangle or privacy mode to the inspector heading across mode switches', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const props = inspectorFixture(advanced, [], vi.fn(), vi.fn(), vi.fn(), vi.fn());
+  const plain = createReviewRectangle(0, 3, 0);
+  const area = createReviewPrivacy(0, 3, 1, 'blur');
+  try {
+    for (const kind of ['blur', 'cover', 'rectangle'] as const) {
+      const current =
+        kind === 'rectangle' ? plain : { ...area, privacy: { ...area.privacy!, mode: kind } };
+      const lane = {
+        enabled: true,
+        instances: [],
+        shapeClips: [plain, ...(current === plain ? [] : [current])],
+      };
+      const state: FixtureState = {
+        ...props.state,
+        activeSelection: { kind: 'annotation-effect', id: current.id },
+        annotationEffects: { ...props.state.annotationEffects, lane },
+      };
+      await act(async () =>
+        root.render(
+          <ReviewInspectorBinding
+            {...props}
+            state={state}
+            resource={{
+              ...props.resource,
+              source: { ...props.resource.source, width: 640, height: 360, duration: 4 },
+            }}
+          />
+        )
+      );
+      expect(headerProbe).toHaveBeenLastCalledWith(
+        expect.objectContaining({ shapeKind: kind, isLive: false, isTextClip: false })
+      );
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('routes grouping and alignment across source-bound privacy area selections', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const props = inspectorFixture(advanced, [], vi.fn(), vi.fn(), vi.fn(), vi.fn());
+  const cover = createReviewPrivacy(0, 3, 0, 'cover');
+  const blur = createReviewPrivacy(0, 3, 1, 'blur');
+  const lane = { enabled: true, instances: [], shapeClips: [cover, blur] };
+  const layout = createGraphicSelection<GraphicLayoutSelection>();
+  const run = vi.fn();
+  const release = layout.show({
+    ids: [cover.id, blur.id],
+    units: 2,
+    visible: 2,
+    canOrder: false,
+    canGroup: true,
+    group: undefined,
+    inside: undefined,
+    pose: undefined,
+    change: vi.fn(),
+    run,
+  });
+  const state: FixtureState = {
+    ...props.state,
+    activeSelection: { kind: 'annotation-effect', id: cover.id },
+    annotationEffects: {
+      ...props.state.annotationEffects,
+      lane,
+      layout,
+      geometry: { read: () => null, subscribe: () => () => {} },
+    },
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewInspectorBinding
+          {...props}
+          state={state}
+          resource={{
+            ...props.resource,
+            source: { ...props.resource.source, width: 640, height: 360, duration: 4 },
+          }}
+        />
+      )
+    );
+    const panel = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.graphicLayoutInspector"]'
+    )!;
+    expect(panel).not.toBeNull();
+    const group = (repeat: boolean) =>
+      panel.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          code: 'KeyG',
+          key: 'g',
+          repeat,
+        })
+      );
+    group(false);
+    group(true);
+    expect(run).toHaveBeenCalledExactlyOnceWith('group');
+    const placement = panel.querySelector('[data-section="placement"]')!;
+    const alignment = placement.querySelector('[data-ui="gallery.videoReview.graphicLayout"]')!;
+    const align = (label: string) =>
+      alignment.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    expect(alignment.closest('details')?.open).toBe(true);
+    expect(placement.querySelector('[role="status"]')?.textContent).toBe(
+      translate('gallery.videoReview.graphicSeparatePlanes')
+    );
+    expect(align(translate('gallery.videoReview.graphicDistributeX'))).toBeNull();
+    const left = align(translate('gallery.videoReview.graphicAlignLeft'));
+    act(() => left.click());
+    expect(run).toHaveBeenLastCalledWith('left', false);
+    act(() => align(translate('gallery.videoReview.graphicLayoutFrame')).click());
+    act(() => left.click());
+    expect(run).toHaveBeenLastCalledWith('left', true);
+    for (const action of ['duplicate', 'delete']) {
+      const button = panel.querySelector<HTMLButtonElement>(`[data-selection-action="${action}"]`)!;
+      act(() => button.click());
+      expect(run).toHaveBeenLastCalledWith(action);
+    }
+    const pair = layout.read()!;
+    await act(async () => release());
+    expect(panel.isConnected).toBe(false);
+    await act(async () => {
+      layout.show({ ...pair, ids: [cover.id], units: 1, visible: 1, canGroup: false });
+    });
+    const placementTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (tab) =>
+        (tab.getAttribute('aria-label') ?? tab.textContent) ===
+        translate('gallery.videoReview.annotationPlacement')
+    );
+    expect(placementTab).toBeDefined();
+    act(() => placementTab!.click());
+    const target = translate('gallery.videoReview.graphicLayoutTarget');
+    expect(host.querySelector(`[aria-label="${target}"]`)).toBeNull();
+    const right = translate('gallery.videoReview.graphicAlignRight');
+    act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${right}"]`)!.click());
+    expect(run).toHaveBeenLastCalledWith('right', true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('reuses recorded action projections until the markers or track change', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -543,7 +714,7 @@ it('joins every editor buffer for either recognition source and guards related-t
     expect(backupExport).toHaveBeenCalledTimes(2);
     const download = vi.fn().mockRejectedValueOnce(Error('closed'));
     await act(async () => backupReview(backupProps.state, download));
-    expect(backupProps.state.setMessage).toHaveBeenCalledWith(expect.any(String));
+    expect(backupProps.state.setMessage).toHaveBeenCalledWith(expect.any(String), 'error');
     expect(download).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'selected' }),
       workspace.revision
@@ -833,6 +1004,7 @@ async function checkTextTemporalActions(
     alignment: 'manual',
     showInVideo: true,
   }));
+  let unavailable = false;
   let allowed = false,
     admitted = true;
   const apply = vi.fn(),
@@ -846,8 +1018,8 @@ async function checkTextTemporalActions(
         ...props.state.text,
         document: { version: 1 as const, fragments },
         sourceInterval: (fragment: ReviewTextFragment) => ({
-          start: fragment.start,
-          end: fragment.end,
+          start: unavailable && fragment.id === 'a' ? 0 : fragment.start,
+          end: unavailable && fragment.id === 'a' ? 0 : fragment.end,
         }),
       },
       editing: { ...props.state.editing, canApply, apply },
@@ -879,6 +1051,13 @@ async function checkTextTemporalActions(
     expect(apply).not.toHaveBeenCalled();
     expect(order).toEqual([]);
     allowed = true;
+    unavailable = true;
+    expect(panel.canCut?.(['a', 'b'])).toBe(false);
+    panel.onCut?.(['a', 'b']);
+    panel.onPlay?.(fragments[0]!);
+    expect(order).toEqual([]);
+    expect(apply).not.toHaveBeenCalled();
+    unavailable = false;
     panel.onCut?.(['a', 'd']);
     expect(apply).not.toHaveBeenCalled();
     admitted = false;

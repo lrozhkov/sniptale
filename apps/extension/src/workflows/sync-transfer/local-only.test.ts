@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { LocalOnlySwitchError, switchLibraryToLocalOnly } from './local-only';
-import type { RetainedLibraryPlan } from './retained-library';
+import type { LocalOnlyPlan } from './retained-library';
 const io = vi.hoisted(() => ({
   prepare: vi.fn(),
+  refresh: vi.fn(),
   roots: vi.fn(),
   native: vi.fn(),
   detach: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('../../composition/persistence/assets/resource-sessions', () => ({
   },
 }));
 vi.mock('./retained-library', () => ({
+  planLocalOnly: io.refresh,
   prepareRetainedLibrary: io.prepare,
   readRetainedNativeRoots: io.roots,
 }));
@@ -26,7 +28,9 @@ vi.mock('./editing-admission', () => ({ ensureNativeBackupRootAvailable: io.nati
 vi.mock('../../platform/runtime-messaging/sync-product-client', () => ({
   createSyncProductClient: () => ({ switchToLocalOnly: io.detach }),
 }));
-const plan: RetainedLibraryPlan = {
+const plan: LocalOnlyPlan = {
+  snapshotDigest: 'a'.repeat(64),
+  checkedAt: 1,
   binding: {
     provider: 'webdav',
     rootUrl: 'https://dav.test/root/',
@@ -48,6 +52,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   io.reading = false;
   io.prepare.mockResolvedValue(undefined);
+  io.refresh.mockResolvedValue({ ...plan, checkedAt: 2 });
   io.roots.mockResolvedValue(roots);
   io.native.mockResolvedValue(undefined);
   io.detach.mockResolvedValue({ kind: 'local-only', history: 'delivered' });
@@ -67,10 +72,74 @@ it('prepares catalog-only and every retained native backup closure under one rea
     events.push('detach');
     return { kind: 'local-only', history: 'delivered' };
   });
+  io.refresh.mockImplementation(async () => {
+    expect(io.reading).toBe(true);
+    events.push('refresh');
+    return { ...plan, checkedAt: 2 };
+  });
   await switchLibraryToLocalOnly(plan);
-  expect(events).toEqual(['catalog', 'saved', 'trash', 'detach']);
-  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization);
+  expect(events).toEqual(['catalog', 'saved', 'trash', 'refresh', 'detach']);
+  expect(io.refresh).toHaveBeenCalledExactlyOnceWith(plan.authorization, undefined);
+  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization, plan.snapshotDigest);
   expect(io.reading).toBe(false);
+});
+it('requests fresh confirmation when the server changes during preparation', async () => {
+  const updated: LocalOnlyPlan = {
+    ...plan,
+    checkedAt: 2,
+    snapshotDigest: 'b'.repeat(64),
+    missing: [
+      { rootKind: 'media', rootId: 'other', operationId: 'v2', sourceDigest: 'c'.repeat(64) },
+    ],
+    remoteBytesUpperBound: 512,
+  };
+  io.refresh.mockResolvedValueOnce(updated);
+  await expect(switchLibraryToLocalOnly(plan)).resolves.toEqual({ kind: 'review', plan: updated });
+  expect(io.detach).not.toHaveBeenCalled();
+  io.refresh.mockResolvedValueOnce({ ...updated, missing: [], checkedAt: 3 });
+  await expect(switchLibraryToLocalOnly(updated)).resolves.toEqual({
+    kind: 'local-only',
+    history: 'delivered',
+    checkedAt: 3,
+  });
+  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization, updated.snapshotDigest);
+});
+it('refuses a new edit before sending the retirement command', async () => {
+  io.refresh.mockRejectedValueOnce(new Error('pending-outgoing'));
+  await expect(switchLibraryToLocalOnly(plan)).rejects.toThrow('pending-outgoing');
+  expect(io.detach).not.toHaveBeenCalled();
+  expect(io.reading).toBe(false);
+});
+it('requests new consent when the background refresh observes a later catalog', async () => {
+  const revised = { ...plan, snapshotDigest: 'c'.repeat(64), checkedAt: 3 };
+  io.refresh.mockResolvedValueOnce({ ...plan, checkedAt: 2 }).mockResolvedValueOnce(revised);
+  io.detach.mockResolvedValueOnce({ kind: 'local-only-refused', code: 'catalog-changed' });
+  await expect(switchLibraryToLocalOnly(plan)).resolves.toEqual({ kind: 'review', plan: revised });
+  expect(io.refresh).toHaveBeenCalledTimes(2);
+  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization, plan.snapshotDigest);
+  expect(io.reading).toBe(false);
+});
+it('forwards cancellation during the trusted listing and ignores a late refusal', async () => {
+  const abort = new AbortController();
+  io.detach.mockImplementationOnce(async (_identity, _digest, signal) => {
+    expect(signal).toBe(abort.signal);
+    abort.abort();
+    return { kind: 'local-only-refused', code: 'catalog-changed' };
+  });
+  await expect(switchLibraryToLocalOnly(plan, abort.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(io.refresh).toHaveBeenCalledOnce();
+  expect(io.reading).toBe(false);
+});
+it('requires confirmation even when a changed version needs no additional bytes', async () => {
+  const replacement = { ...plan, snapshotDigest: 'b'.repeat(64) };
+  io.refresh.mockResolvedValueOnce(replacement);
+  await expect(switchLibraryToLocalOnly(plan)).resolves.toEqual({
+    kind: 'review',
+    plan: replacement,
+  });
+  expect(io.detach).not.toHaveBeenCalled();
 });
 it.each(['catalog', 'native'])(
   'preserves authority after %s preparation refuses',
@@ -105,7 +174,11 @@ it('reports a committed detach even if cancellation arrives after its atomic bou
     abort.abort();
     return { kind: 'local-only', history: 'delivered' };
   });
-  await expect(switchLibraryToLocalOnly(plan, abort.signal)).resolves.toBe('delivered');
+  await expect(switchLibraryToLocalOnly(plan, abort.signal)).resolves.toEqual({
+    kind: 'local-only',
+    history: 'delivered',
+    checkedAt: 2,
+  });
 });
 
 it('preserves the native refusal code and releases the preparation reader', async () => {
@@ -126,8 +199,12 @@ it('refuses an unexpected runtime result without retaining the reader', async ()
 
 it('reports an incomplete history after a successful native detach', async () => {
   io.detach.mockResolvedValue({ kind: 'local-only', history: 'incomplete' });
-  await expect(switchLibraryToLocalOnly(plan)).resolves.toBe('incomplete');
-  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization);
+  await expect(switchLibraryToLocalOnly(plan)).resolves.toEqual({
+    kind: 'local-only',
+    history: 'incomplete',
+    checkedAt: 2,
+  });
+  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization, plan.snapshotDigest);
   expect(io.reading).toBe(false);
 });
 
@@ -137,5 +214,5 @@ it('retains broad all-retained preparation for local-only including draft and Tr
   await switchLibraryToLocalOnly(plan);
   expect(io.prepare).toHaveBeenCalledExactlyOnceWith(plan, undefined);
   expect(io.native.mock.calls.map(([root]) => root)).toEqual(retained);
-  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization);
+  expect(io.detach).toHaveBeenCalledExactlyOnceWith(plan.authorization, plan.snapshotDigest);
 });

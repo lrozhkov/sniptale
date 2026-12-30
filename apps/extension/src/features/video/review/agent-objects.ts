@@ -1,3 +1,4 @@
+import { readSpeedRamps } from './speed-ramp-storage';
 import { editProperties } from './agent-edit-properties';
 import { presentationCatalog, patchPresentation } from './agent-presentation';
 import { createNeutralPresentationSettings } from './advanced/presentation';
@@ -71,6 +72,8 @@ import {
   graphicKinds,
   isGraphicKind,
   connectorWidth,
+  privacyBlurRadius,
+  privacyBox,
   liveFields,
   isLiveField,
   rectangleFields as paintFields,
@@ -97,7 +100,6 @@ import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
 import { audioFadeField, getAudioFadeLimitSeconds } from '../audio/fades';
 import { audioClipFields, reviewMusicRoles, type QuickEditUiState } from './advanced/types';
-import { moveQuickEditAudioClip } from './advanced/audio';
 import { copyReviewFocus, removeReviewFocusRegions } from './advanced/zoom';
 import {
   createQuickEditFocusKeyAtPhase,
@@ -125,11 +127,14 @@ import { equalAdvancedContentValue } from './document';
 import { REVIEW_SPEED_RATES } from './speed';
 import {
   patchTrackContent,
+  publicCaptionTracks,
   placePatchedFocus,
   placePatchedGraphic,
   isCueMetadata,
   patchTrackValue,
   normalizeEditScope,
+  planExistingEdit,
+  publicSpeedEdit,
   trackMemberKey,
   readTrackValue,
 } from './track-editing';
@@ -177,6 +182,7 @@ function objects(document: ReviewDocument, source?: CanvasSource) {
   }
   for (const [name, value] of Object.entries({
     ...document.advancedContent,
+    ...publicCaptionTracks(document.advancedContent),
     edits: document.edits,
     annotations: document.annotations,
   }))
@@ -305,6 +311,7 @@ function canDuplicate(item: Item) {
 
 const protectedFields = new Set([
   'easeWeights',
+  'ramp',
   'id',
   'ref',
   'clipId',
@@ -714,9 +721,41 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           min: 0,
           max: Number.MAX_SAFE_INTEGER,
           step: 1,
-          ...annotationOrderBounds(document.advancedContent.annotationEffects),
+          ...annotationOrderBounds(
+            document.advancedContent.annotationEffects,
+            typeof value['id'] === 'string' ? value['id'] : undefined
+          ),
         });
         continue;
+      }
+      if (shape?.privacy && path.length === 3) {
+        if (parents[0] === 'privacy') {
+          result.push({
+            path: fields,
+            current,
+            type: typeof current,
+            animation: 'none',
+            write: 'validate-with-dry-run',
+            ...(name === 'mode'
+              ? { values: ['cover', 'blur'] }
+              : { ...privacyBlurRadius, active: shape.privacy.mode === 'blur' }),
+          });
+          continue;
+        }
+        if (!parents.length && ['kind', 'radius', 'opacity', 'fullFrame'].includes(name)) continue;
+        if (!parents.length && name === 'fill') {
+          result.push({
+            path: fields,
+            current,
+            type: 'string',
+            format: '#RRGGBBff',
+            initial: rectangleFields.fill.initial,
+            active: shape.privacy.mode === 'cover',
+            animation: 'none',
+            write: 'validate-with-dry-run',
+          });
+          continue;
+        }
       }
       if (shape && path.length === 3 && !parents.length) {
         if (name === 'kind' && shape.sourceX === undefined && !shape.fullFrame) {
@@ -859,6 +898,9 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           current,
           type: typeof current,
           ...rectangleFields[name],
+          ...(shape.privacy && Object.hasOwn(privacyBox, name)
+            ? { initial: privacyBox[name as keyof typeof privacyBox] }
+            : {}),
           write: 'validate-with-dry-run',
           ...(pinned
             ? { animation: 'none', reason: 'full-frame' }
@@ -1104,7 +1146,14 @@ export function inspectReviewObjects(
               .map((c) => address(['annotationEffects', 'textClips', '@' + c.id])) ?? [],
         }
       : {}),
-    value: structuredClone(item.value),
+    value: structuredClone(
+      item.path[0] === 'edits' && item.value['kind'] === 'speed'
+        ? publicSpeedEdit(
+            document.edits.find((edit) => edit.id === item.value['id'])!,
+            document.edits
+          )
+        : item.value
+    ),
     properties:
       id === 'canvas' && source
         ? canvasProperties(source, document)
@@ -1173,6 +1222,20 @@ export function planObjectEdit(
         before,
         after,
       },
+    };
+  }
+  if (path[0] === 'edits' && path.length === 2 && value['kind'] === 'speed') {
+    const { operation } = planExistingEdit(
+      document,
+      duration,
+      remove
+        ? { kind: 'delete', id: edit.id }
+        : { kind: duplicate ? 'duplicate' : 'update', id: edit.id, changes: edit.changes ?? [] }
+    );
+    if (operation.target !== 'edit') throw Error('invalid-item');
+    return {
+      id: duplicate && operation.after ? address(['edits', '@' + operation.after.id]) : edit.id,
+      operation,
     };
   }
   // Compare protected fields against the exact identities allocated by the catalog.
@@ -1323,7 +1386,7 @@ export function planObjectEdit(
       (c) => c.action === 'set' && c.path.length === 1 && c.path[0] === 'kind'
     );
     if (select && isGraphicKind(select.value)) {
-      const changed = switchReviewShape(checkedShape(value), select.value);
+      const changed = switchReviewShape(checkedShape(value, readSpeedRamps), select.value);
       base = { ...changed };
     }
   }
@@ -1399,7 +1462,7 @@ export function planObjectEdit(
     );
   }
   if (isFocus(path) && duplicate) {
-    const parsed = parseZoomRegion(next);
+    const parsed = parseZoomRegion(next, readSpeedRamps);
     if (!parsed || !equalAdvancedContentValue(parsed, next)) throw new Error('invalid-track');
     const copy = copyReviewFocus(parsed, copyId, () => crypto.randomUUID());
     // Only IDs created here can inherit a dormant focus setting from the copied pose.
@@ -1446,7 +1509,10 @@ export function planObjectEdit(
   }
   if (shape && !remove) {
     if (duplicate || keys)
-      Object.assign(next, editRectangleKeys(checkedShape(next), keys ?? [], duplicate));
+      Object.assign(
+        next,
+        editRectangleKeys(checkedShape(next, readSpeedRamps), keys ?? [], duplicate)
+      );
   }
   if (path[1] === 'shapeClips' && path.length === 6 && path[3] === 'keys') {
     const owner = content.annotationEffects?.shapeClips?.find((c) => '@' + c.id === path[2]);
@@ -1491,19 +1557,6 @@ export function planObjectEdit(
   const linked: Parameters<typeof patchTrackContent>[1] = [];
   if (root === 'audio' && path[1] === 'voiceover' && path.length === 3) {
     const audio = content.audio;
-    const source = audio.voiceover.find((clip) => clip.id === value['id']);
-    const start = next['timelineStart'];
-    if (
-      source?.sourceAnchor &&
-      next['binding'] !== 'timeline' &&
-      typeof start === 'number' &&
-      start !== source.timelineStart
-    ) {
-      if (start < 0 || start > duration) throw new Error('invalid-range');
-      const moved = moveQuickEditAudioClip(source, start, duration, audio.voiceoverSegments);
-      next['sourceAnchor'] = moved.sourceAnchor;
-      next['timelineStart'] = moved.timelineStart;
-    }
     const mute = audio.original.mutes?.find((m) => m.kind === 'take' && m.clipId === value['id']);
     if (mute && (duplicate || remove)) {
       const list = ['audio', 'original', 'mutes'];
@@ -1518,6 +1571,10 @@ export function planObjectEdit(
       );
     }
   }
+  const copies =
+    duplicate && (shape || camera || root === 'text' || isExternalAudio(path))
+      ? new Map([[copyId, String(value['id'])]])
+      : undefined;
   const after = patchTrackContent(
     content,
     [
@@ -1528,9 +1585,7 @@ export function planObjectEdit(
           ? { path: parent, action: 'insert', value: next }
           : { path, action: 'set', value: next },
     ],
-    duplicate && (camera || root === 'text' || isExternalAudio(path))
-      ? new Map([[copyId, String(value['id'])]])
-      : undefined,
+    copies,
     root === 'audio'
       ? {
           duration,
@@ -1550,6 +1605,10 @@ export function planObjectEdit(
   }
   return {
     id,
+    ...(copies &&
+      root === 'text' &&
+      path[1] === 'fragments' &&
+      path.length === 3 && { cueCopies: copies }),
     operation: {
       ...metadata,
       target: 'advancedContent' as const,

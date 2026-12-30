@@ -193,6 +193,20 @@ it('recognizes only the exact packaged Lottie inline WASM query', async () => {
   expect(await unresolvedResourceViolations([resource])).toEqual([]);
 });
 
+it('recognizes only the exact packaged Brotli inline WASM query', async () => {
+  const resource = 'brotli-dec-wasm/web/bg.wasm?url&inline';
+  expect(fs.existsSync(require.resolve('brotli-dec-wasm/web/bg.wasm'))).toBe(true);
+  const rejected = [
+    'brotli-dec-wasm/web/other.wasm?url&inline',
+    'other/web/bg.wasm?url&inline',
+    'https://example.com/brotli-dec-wasm/web/bg.wasm?url&inline',
+    resource + '&remote=1',
+    resource + '/other',
+  ];
+  expect(await unresolvedResourceViolations([resource])).toEqual([]);
+  expect(await unresolvedResourceViolations(rejected)).toEqual(expect.arrayContaining(rejected));
+});
+
 it('recognizes only the four fixed audio modules owned by the Vite build plugin', async () => {
   const admitted = [
     'sniptale:audio-runtime/faust',

@@ -8,6 +8,7 @@ import {
   type AudioWorkletProcessorMessage,
 } from '@sniptale/runtime-contracts/audio-effects';
 import { prepareAudioProcessing } from './assets';
+import { AUDIO_METER_PROCESSOR, type AudioMeterWindow } from './meter';
 import { createAudioProcessingRenderer, type AudioProcessingRenderer } from './prepare';
 import type { CanonicalAudioSource } from './source';
 
@@ -321,4 +322,66 @@ class ProcessingWorklet extends AudioWorkletProcessor {
     return true;
   }
 }
+/** A zero-output tap reads every post-gain sample without adding a second audible path. */
+class MeterWorklet extends AudioWorkletProcessor {
+  private generation = 0;
+  private pending: AudioMeterWindow | null = null;
+  private alerted = false;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (typeof data !== 'number' || !Number.isSafeInteger(data) || data < 0) return;
+      this.flush();
+      this.generation = data;
+      this.alerted = false;
+    };
+  }
+
+  private flush() {
+    if (!this.pending) return;
+    this.port.postMessage(this.pending);
+    this.pending = null;
+  }
+
+  process(inputs: Float32Array[][]) {
+    if (!this.generation) return true;
+    const input = inputs[0];
+    const channels = Math.min(input?.length || 1, 2);
+    if (
+      this.pending &&
+      (this.pending.channels.length !== channels || this.pending.end !== currentFrame)
+    )
+      this.flush();
+    const block: AudioMeterWindow = (this.pending ??= {
+      generation: this.generation,
+      start: currentFrame,
+      end: currentFrame,
+      channels: Array.from({ length: channels }, () => ({ value: 0, frame: currentFrame })),
+      overload: null,
+    });
+    const length = input?.[0]?.length ?? 128;
+    block.end = currentFrame + length;
+    for (let channel = 0; channel < channels; channel++) {
+      const plane = input?.[channel];
+      if (!plane) continue;
+      const peak = block.channels[channel]!;
+      for (let i = 0; i < length; i++) {
+        const value = Math.abs(plane[i]!);
+        if (!(value > peak.value)) continue;
+        const frame = currentFrame + i;
+        peak.value = value;
+        peak.frame = frame;
+        if (value > 1 && (!block.overload || frame < block.overload.frame))
+          block.overload = { channel: channel === 0 ? 0 : 1, value, frame };
+      }
+    }
+    // The first overload needs a prompt alert even if the user pauses within this window.
+    const firstAlert = !!block.overload && !this.alerted;
+    if (firstAlert) this.alerted = true;
+    if (firstAlert || block.end - block.start >= sampleRate / 25) this.flush();
+    return true;
+  }
+}
+registerProcessor(AUDIO_METER_PROCESSOR, MeterWorklet);
 registerProcessor('sniptale-audio-processing-v1', ProcessingWorklet);

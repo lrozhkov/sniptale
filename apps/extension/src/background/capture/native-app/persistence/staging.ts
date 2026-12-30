@@ -1,3 +1,4 @@
+import { setMemberKey } from '../../../../composition/persistence/recordings/native-set/identity';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { canExpireNativeRecordingHistoryParent } from '../../../../composition/persistence/recordings/native-history/guards';
 import { abortIndexedDbMutation } from '../../../../composition/persistence/infrastructure/indexed-db/transaction';
@@ -5,6 +6,8 @@ import {
   initDB,
   NATIVE_TRANSFER_CHUNKS_STORE,
   NATIVE_TRANSFER_SESSIONS_STORE,
+  VIDEO_REVIEW_IDENTITIES_STORE,
+  type IndexedDbWriteTransaction,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../../../../composition/persistence/infrastructure/indexed-db/mutation';
 import type { NativeTransferChunkEntry, NativeTransferSessionEntry } from './contracts';
@@ -15,22 +18,51 @@ export function createNativeTransferExpiry(now = Date.now()): number {
   return now + NATIVE_TRANSFER_TTL_MS;
 }
 
+async function writeSingleSession(
+  tx: IndexedDbWriteTransaction,
+  entry: NativeTransferSessionEntry
+) {
+  try {
+    const key = setMemberKey(entry.id);
+    if ((await tx.objectStore(VIDEO_REVIEW_IDENTITIES_STORE).getKey(key)) !== undefined)
+      throw new Error('Reserved native recording.');
+    await tx.objectStore(NATIVE_TRANSFER_SESSIONS_STORE).put(entry);
+  } catch (error) {
+    await abortIndexedDbMutation(tx, error);
+  }
+}
+
 export async function putNativeTransferSession(entry: NativeTransferSessionEntry): Promise<void> {
-  await runWithIndexedDbMutation((db) => db.put(NATIVE_TRANSFER_SESSIONS_STORE, entry));
+  await runWithIndexedDbMutation(async (db) => {
+    const tx = db.transaction(
+      [NATIVE_TRANSFER_SESSIONS_STORE, VIDEO_REVIEW_IDENTITIES_STORE],
+      'readwrite'
+    );
+    await writeSingleSession(tx, entry);
+    await tx.done;
+  });
+}
+
+function isSingleSession(value: unknown): value is NativeTransferSessionEntry {
+  return (
+    isPlainRecord(value) &&
+    value['kind'] !== 'recording-set' &&
+    value['kind'] !== 'recording-set-history'
+  );
 }
 
 export async function getNativeTransferSession(
   id: string
 ): Promise<NativeTransferSessionEntry | undefined> {
   const db = await initDB();
-  return db.get(NATIVE_TRANSFER_SESSIONS_STORE, id) as Promise<
-    NativeTransferSessionEntry | undefined
-  >;
+  const entry: unknown = await db.get(NATIVE_TRANSFER_SESSIONS_STORE, id);
+  return isSingleSession(entry) ? entry : undefined;
 }
 
 export async function listNativeTransferSessions(): Promise<NativeTransferSessionEntry[]> {
   const db = await initDB();
-  return db.getAll(NATIVE_TRANSFER_SESSIONS_STORE) as Promise<NativeTransferSessionEntry[]>;
+  const entries = await db.getAll(NATIVE_TRANSFER_SESSIONS_STORE);
+  return entries.filter(isSingleSession);
 }
 
 export async function putNativeTransferChunkAndSession(args: {
@@ -39,11 +71,11 @@ export async function putNativeTransferChunkAndSession(args: {
 }): Promise<void> {
   await runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(
-      [NATIVE_TRANSFER_CHUNKS_STORE, NATIVE_TRANSFER_SESSIONS_STORE],
+      [NATIVE_TRANSFER_CHUNKS_STORE, NATIVE_TRANSFER_SESSIONS_STORE, VIDEO_REVIEW_IDENTITIES_STORE],
       'readwrite'
     );
+    await writeSingleSession(tx, args.session);
     await tx.objectStore(NATIVE_TRANSFER_CHUNKS_STORE).put(args.chunk);
-    await tx.objectStore(NATIVE_TRANSFER_SESSIONS_STORE).put(args.session);
     await tx.done;
   });
 }
@@ -63,7 +95,13 @@ export async function deleteNativeTransferSession(id: string): Promise<void> {
       [NATIVE_TRANSFER_SESSIONS_STORE, NATIVE_TRANSFER_CHUNKS_STORE],
       'readwrite'
     );
-    await tx.objectStore(NATIVE_TRANSFER_SESSIONS_STORE).delete(id);
+    const sessions = tx.objectStore(NATIVE_TRANSFER_SESSIONS_STORE);
+    const existing: unknown = await sessions.get(id);
+    if (existing !== undefined && !isSingleSession(existing)) {
+      await tx.done;
+      return;
+    }
+    await sessions.delete(id);
     const chunkKeys = await tx
       .objectStore(NATIVE_TRANSFER_CHUNKS_STORE)
       .index('sessionId')
@@ -80,10 +118,10 @@ export async function completeNativeTransferSession(
 ): Promise<void> {
   await runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(
-      [NATIVE_TRANSFER_SESSIONS_STORE, NATIVE_TRANSFER_CHUNKS_STORE],
+      [NATIVE_TRANSFER_SESSIONS_STORE, NATIVE_TRANSFER_CHUNKS_STORE, VIDEO_REVIEW_IDENTITIES_STORE],
       'readwrite'
     );
-    await tx.objectStore(NATIVE_TRANSFER_SESSIONS_STORE).put(entry);
+    await writeSingleSession(tx, entry);
     const chunkKeys = await tx
       .objectStore(NATIVE_TRANSFER_CHUNKS_STORE)
       .index('sessionId')

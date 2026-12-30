@@ -435,6 +435,9 @@ it(
       // Playing fullscreen stays visible while the pointer remains over the controls,
       // then auto-hides after moving to the stage without rerendering stage children.
       await mountFrame(true);
+      act(() => {
+        transport.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
+      });
       const stageCount = children.mock.calls.length;
       expect(transport.getAttribute('data-visible')).toBe('true');
       act(() => vi.advanceTimersByTime(2100));

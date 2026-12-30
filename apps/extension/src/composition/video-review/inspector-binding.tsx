@@ -1,4 +1,8 @@
 import { GraphicTransfer } from './graphic-transfer';
+import { ReviewProjectSound } from './project-sound';
+import { GraphicInspector } from './graphic-inspector';
+import { graphicGroupingCommand, type GraphicLayoutSelection } from './graphic-selection';
+import { reviewOwnsKeys } from './keyboard-context';
 import { VideoTrackActions } from './sequence-clip';
 import { videoItemOwner } from './sequence-rows';
 import { SequenceControlsContext } from './sequence-controls';
@@ -14,8 +18,40 @@ import type { ReviewCommandPort, ReviewCommandContext } from './command-context'
 import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
-import { Info, Layers2, Monitor } from 'lucide-react';
-import type { ReviewInspectorSection } from './inspector-sections';
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceBetween,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceBetween,
+  AudioLines,
+  BringToFront,
+  Copy,
+  Info,
+  Layers2,
+  Monitor,
+  Move,
+  SendToBack,
+  Trash2,
+} from 'lucide-react';
+import {
+  ReviewInspectorActionTrayContext,
+  ReviewInspectorSections,
+  reviewInspectorActions,
+  type ReviewInspectorSection,
+} from './inspector-sections';
+import { SegmentedRow } from '../../ui/compact-inspector-controls';
+import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
+import {
+  ReviewButton,
+  ReviewDetails,
+  reviewDeleteButtonClassName,
+  reviewIconButtonClassName,
+  reviewTextButtonClassName,
+} from './controls';
 import {
   ReviewTrackHeaderSectionSlotContext,
   ReviewTrackWorkspace,
@@ -45,6 +81,11 @@ import {
   createMediaHubBackupExportOptions,
 } from '../../workflows/media-hub-backup';
 import { ReviewCursorPathEditor, ReviewCursorPathSettings } from './cursor-path-editor';
+import { AudioTemplateHeader, type ReviewAudioAuditionSource } from './audio-preset-drawer';
+import type { ReviewAudioRole } from '../../features/video/review/advanced/types';
+import { ReviewToolTemplates } from './tool-templates';
+import { createTemplateMemory } from './use-tool-templates';
+import type { TemplatePreview } from './tool-template-preview';
 import { ReviewAnnotationTextInspector } from './annotation-text-inspector';
 import {
   createReviewTextTemplateIdentityStore,
@@ -80,6 +121,7 @@ import type { ReviewAnnotation } from '../../features/video/review/types';
 import { ReviewInspector } from './inspector';
 import {
   createReviewInspectorTrackView,
+  isSourceAppearanceSection,
   type ReviewInspectorNavigation,
   type ReviewInspectorTrackView,
 } from './inspector-navigation';
@@ -88,7 +130,7 @@ import { exportReviewReport } from './report-actions';
 
 import { ReviewSceneProperties } from './advanced-panels';
 import type { useReviewAudio } from './use-review-audio';
-import { reviewErrorMessage } from './feedback';
+import { SpeechAccessContext } from './use-speech-enhancement';
 import {
   useId,
   useContext,
@@ -131,10 +173,6 @@ type ReviewInspectorModel = {
     aggregateId: string;
     sourceAssetId: string;
     effectSnapshots: SessionView['snapshot']['workspace']['effectSnapshots'];
-  };
-  save: {
-    error: SessionView['error'];
-    advancedFailed: boolean;
   };
   advanced: QuickEditAdvancedState;
   scene: Pick<
@@ -231,14 +269,13 @@ type ReviewInspectorCommands = Pick<
   setMode(mode: 'basic' | 'advanced'): void;
   setHovered(annotation: ReviewAnnotation | null): void;
   setBusy(value: boolean): void;
-  setMessage(value: string | null): void;
+  setMessage(value: string | null, tone?: 'success' | 'error'): void;
   selectComment(
     annotation: ReviewAnnotation,
     options?: { edit?: boolean; seek?: boolean; intent?: ReviewSelectionSeekIntent }
   ): void;
   add(marker?: ReviewTelemetryMarker): void;
   leaveNewNote(): void;
-  retryAdvanced(): Promise<void>;
   drainAdvanced?: (() => Promise<void>) | undefined;
   flushAdvanced(): Promise<void>;
   registerSpeechFlush(owner: ReviewSpeechFlushRegistration): () => void;
@@ -285,6 +322,8 @@ type ReviewInspectorAudio = Pick<
   | 'setLaneVolume'
   | 'setRoleMode'
   | 'setRoleProcessing'
+  | 'speechTrack'
+  | 'setSpeechEnhancement'
 >;
 
 type ReviewInspectorAccess = {
@@ -298,7 +337,10 @@ type ReviewInspectorAccess = {
 };
 
 type ReviewInspectorBindingProps = {
+  onTemplatePreview?: ((draft: TemplatePreview | null) => void) | undefined;
+  readTemplateContent?: (() => SessionView['document']['advancedContent']) | undefined;
   recording?: ReactNode;
+  recordingTitle?: string | undefined;
   inspectorTrack?: QuickEditTrack;
   trackView?: ReviewInspectorTrackView;
   projectView?: ReviewInspectorTrackView | null;
@@ -355,6 +397,8 @@ function normalizePresetDrawerSelection(selection: ReviewSelection) {
 }
 
 export function ReviewInspectorBinding({
+  onTemplatePreview,
+  readTemplateContent,
   onRenameProject,
   onSetProjectCover,
   onConfirmExit,
@@ -379,6 +423,7 @@ export function ReviewInspectorBinding({
   editHistory,
   onJoinPreview,
   recording,
+  recordingTitle,
   onProject,
   backLabel,
 }: ReviewInspectorBindingProps) {
@@ -394,7 +439,6 @@ export function ReviewInspectorBinding({
   const locale = useAppLocale();
   const { busy } = model;
   const { composer } = editors;
-  const { run } = commands;
   const workspaceId = useId();
   const selectedAnnotationClip =
     state.model.activeSelection.kind === 'annotation-effect'
@@ -417,20 +461,19 @@ export function ReviewInspectorBinding({
         (item) => item.id === selectedAnnotationInstance.snapshotId
       )
     : undefined;
+  const selectedShape =
+    state.model.activeSelection.kind === 'annotation-effect'
+      ? state.editors.annotationEffects.lane?.shapeClips?.find(
+          (item) =>
+            state.model.activeSelection.kind === 'annotation-effect' &&
+            item.id === state.model.activeSelection.id
+        )
+      : undefined;
   const selectedAnnotationMeta =
     state.model.activeSelection.kind === 'annotation-effect'
       ? {
-          isLive: !!state.editors.annotationEffects.lane?.shapeClips?.some(
-            (item) =>
-              item.sourceX !== undefined &&
-              state.model.activeSelection.kind === 'annotation-effect' &&
-              item.id === state.model.activeSelection.id
-          ),
-          shapeKind: state.editors.annotationEffects.lane?.shapeClips?.find(
-            (item) =>
-              state.model.activeSelection.kind === 'annotation-effect' &&
-              item.id === state.model.activeSelection.id
-          )?.kind,
+          isLive: selectedShape?.sourceX !== undefined,
+          shapeKind: selectedShape?.privacy?.mode ?? selectedShape?.kind,
           isTextClip: Boolean(selectedAnnotationClip),
           documentLabel: selectedAnnotationSnapshot
             ? trackEffectLabel(selectedAnnotationSnapshot)
@@ -440,6 +483,14 @@ export function ReviewInspectorBinding({
       : undefined;
   const [localTrackView] = useState(createReviewInspectorTrackView);
   const trackView = suppliedTrackView ?? localTrackView;
+  const [audioRole, setAudioRole] = useState<ReviewAudioRole>(
+    () => state.model.advanced.audio.music[0]?.role ?? 'music'
+  );
+  const [originalAudition, setOriginal] = useState<ReviewAudioAuditionSource>();
+  const audioTemplates = useMemo(() => ({ setRole: setAudioRole, setOriginal }), []);
+  const templateMemory = useMemo(createTemplateMemory, [resource.session]);
+  const [canvasMenu, setCanvasMenu] = useState<HTMLSpanElement | null>(null);
+  const [watermarkMenu, setWatermarkMenu] = useState<HTMLSpanElement | null>(null);
   const [textTemplateIdentity] = useState(createReviewTextTemplateIdentityStore);
   const [trackHeaderSectionHost, setTrackHeaderSectionHost] = useState<HTMLSpanElement | null>(
     null
@@ -488,6 +539,21 @@ export function ReviewInspectorBinding({
           sequenceControls.range
         )
       : undefined;
+  const graphicLayoutStore = state.editors.annotationEffects.layout;
+  const rawGraphicLayout = useSyncExternalStore(
+    graphicLayoutStore?.subscribe ?? subscribeEmptyGraphicLayout,
+    graphicLayoutStore?.read ?? readEmptyGraphicLayout
+  );
+  const graphicLayout =
+    !batch &&
+    !selectedItem &&
+    state.model.activeSelection.kind === 'annotation-effect' &&
+    rawGraphicLayout &&
+    rawGraphicLayout.ids.length > 0 &&
+    rawGraphicLayout.ids[0] === state.model.activeSelection.id
+      ? rawGraphicLayout
+      : null;
+  const graphicMulti = !!graphicLayout && graphicLayout.ids.length > 1;
   const pendingMarker: ReviewTelemetryMarker | undefined =
     model.pendingKeyPress &&
     model.activeSelection.kind === 'telemetry' &&
@@ -505,6 +571,7 @@ export function ReviewInspectorBinding({
     ? [...model.projected.markers, pendingMarker]
     : model.projected.markers;
   const active = useRef(true);
+  const speechComparison = useRef<(() => void) | null>(null);
   const live = useRef({ session: state.session, resource });
   live.current = { session: state.session, resource };
   useEffect(() => {
@@ -521,10 +588,26 @@ export function ReviewInspectorBinding({
   };
   const renderTrackItems = (key: string, layers = false) => (
     <ReviewTrackItemsInspector
-      key={styleLane ? 'style:' + sequenceControls?.track?.id : key}
+      key={
+        styleLane
+          ? 'style:' + sequenceControls?.track?.id
+          : inspectorTrack === 'originalAudio'
+            ? key + ':' + audio.speechTrack?.id
+            : key
+      }
       styleLane={styleLane}
       canvasGraphics={state.editors.annotationEffects.canvasActive}
       reorderLayers={layers ? state.editors.annotationEffects.reorderLayers : undefined}
+      readGraphicPose={() => {
+        const viewport = state.editors.annotationEffects.geometry.read()?.viewport;
+        return (
+          viewport && {
+            viewport,
+            segments: state.model.segments,
+            time: state.media.readPosition().resultTime,
+          }
+        );
+      }}
       track={inspectorTrack}
       document={state.model.document}
       advanced={state.model.advanced}
@@ -587,15 +670,13 @@ export function ReviewInspectorBinding({
               content: renderTrackItems('layers', true),
             },
           ]
-        : styleLane
-          ? sections.filter((section) => section.id === 'style')
-          : inspectorTrack === 'source'
-            ? sections.filter(
-                (section) =>
-                  section.id === 'track-timing' ||
-                  (section.id === 'style' && !sequenceControls?.track)
-              )
-            : sections;
+        : inspectorTrack === 'source'
+          ? sections.filter((section) =>
+              styleLane || !sequenceControls
+                ? isSourceAppearanceSection(section.id)
+                : section.id === 'track-timing'
+            )
+          : sections;
     return (
       <ReviewTrackWorkspace
         key={styleLane ? 'style:' + sequenceControls?.track?.id : inspectorTrack}
@@ -629,9 +710,25 @@ export function ReviewInspectorBinding({
             icon: Monitor,
             content: preview,
           },
-          ...sections.filter((section) =>
-            ['canvas', 'presentation', 'watermark'].includes(section.id)
-          ),
+          {
+            id: 'sound',
+            label: translate('gallery.videoReview.mixSound'),
+            icon: AudioLines,
+            content: <ReviewProjectSound />,
+          },
+          ...sections
+            .filter((section) => ['canvas', 'presentation', 'watermark'].includes(section.id))
+            .map((section) => {
+              const slot =
+                section.id === 'canvas'
+                  ? setCanvasMenu
+                  : section.id === 'watermark'
+                    ? setWatermarkMenu
+                    : null;
+              return slot
+                ? { ...section, disclosureActions: <span className="contents" ref={slot} /> }
+                : section;
+            }),
           {
             id: 'information',
             label: translate('gallery.videoReview.aboutProject'),
@@ -652,7 +749,7 @@ export function ReviewInspectorBinding({
       file={resource.file}
       telemetry={resource.telemetry}
       state={state}
-      source={resource.source}
+      source={resource.sequenceMedia ? resource.snapshot.workspace.source : resource.source}
       audio={audio}
       onJoinPreview={onJoinPreview}
       renderSections={renderSections}
@@ -697,11 +794,74 @@ export function ReviewInspectorBinding({
     },
     duration: resource.source.duration,
   };
-  return (
+  const inspector = (
     <ReviewIntervalMap.Provider value={state.model.segments}>
       <ReviewTextTemplateIdentityContext value={textTemplateIdentity}>
         <ReviewInspector
           recording={recording}
+          recordingTitle={recordingTitle}
+          templates={
+            !(recording && navigation.recordingShown) && (
+              <ReviewToolTemplates
+                workspace={model.workspace.aggregateId}
+                effects={model.workspace.effectSnapshots}
+                memory={templateMemory}
+                basis={model.document}
+                ui={model.advanced.ui}
+                busy={
+                  busy ||
+                  output.phase !== 'idle' ||
+                  editors.annotationEffects.placementGestureActive
+                }
+                shown={navigation.shown}
+                view={trackView}
+                projectView={projectView}
+                projectMenus={{ canvas: canvasMenu, watermark: watermarkMenu }}
+                styleLane={styleLane}
+                track={inspectorTrack}
+                sequenceItem={
+                  navigation.shown === 'selected' &&
+                  !!selectedItem &&
+                  selectedItem.family !== 'sequence-clip' &&
+                  selectedItem.family !== 'sequence-group'
+                }
+                selection={{
+                  active: model.activeSelection,
+                  clips:
+                    navigation.shown !== 'selected'
+                      ? undefined
+                      : selectedItem?.family === 'sequence-group'
+                        ? sequenceControls?.focus.group?.ids
+                        : selectedItem?.family === 'sequence-clip' && sequenceControls?.focus.clipId
+                          ? [sequenceControls.focus.clipId]
+                          : undefined,
+                  timeline: batch ? multiSelection?.keys : undefined,
+                  graphics: graphicMulti ? graphicLayout.ids : undefined,
+                  styleTrack: sequenceControls?.track?.id,
+                  audioTrack:
+                    inspectorTrack === 'originalAudio' ? audio.speechTrack?.id : undefined,
+                  audioRole:
+                    inspectorTrack === 'voiceover'
+                      ? 'voiceover'
+                      : inspectorTrack === 'music'
+                        ? audioRole === 'voiceover'
+                          ? 'music'
+                          : audioRole
+                        : undefined,
+                }}
+                onMessage={(message) => commands.setMessage(message, 'success')}
+                onPreview={onTemplatePreview}
+                readCurrentContent={readTemplateContent}
+                original={originalAudition}
+                commands={{
+                  session: resource.session,
+                  canStart: commands.canStart,
+                  run: commands.run,
+                  flush: commands.drainAdvanced ?? commands.flushAdvanced,
+                }}
+              />
+            )
+          }
           trackReveal={<ReviewTrackRevealSlot track={inspectorTrack} />}
           trackHeader={
             <ReviewTrackWorkspaceHeading
@@ -802,20 +962,29 @@ export function ReviewInspectorBinding({
                   '{count}',
                   String(multiSelection!.keys.length)
                 )
-              : reviewSelectionLabel({
-                  selection: state.model.activeSelection,
-                  markers: selectedMarkers,
-                  advanced: state.model.advanced,
-                  editing: state.editors.editing,
-                  annotation: selectedAnnotationMeta,
-                }))
+              : graphicMulti
+                ? translate('gallery.videoReview.timelineSelectionCount').replace(
+                    '{count}',
+                    String(graphicLayout.ids.length)
+                  )
+                : reviewSelectionLabel({
+                    selection: state.model.activeSelection,
+                    markers: selectedMarkers,
+                    advanced: state.model.advanced,
+                    editing: state.editors.editing,
+                    annotation: selectedAnnotationMeta,
+                  }))
           }
           selectionPreferenceScope={
-            selectedItem?.family ??
-            (state.model.activeSelection.kind === 'annotation-effect' &&
-            selectedAnnotationMeta?.isTextClip
-              ? 'annotation-text'
-              : state.model.activeSelection.kind)
+            (selectedShape?.privacy && !graphicMulti
+              ? 'annotation-privacy'
+              : selectedItem?.family) ??
+            (graphicMulti
+              ? 'annotation-layout'
+              : state.model.activeSelection.kind === 'annotation-effect' &&
+                  selectedAnnotationMeta?.isTextClip
+                ? 'annotation-text'
+                : state.model.activeSelection.kind)
           }
           listScope={JSON.stringify([
             resource.url,
@@ -827,6 +996,7 @@ export function ReviewInspectorBinding({
             resource.url,
             inspectorTrack,
             batch,
+            graphicMulti,
             normalizePresetDrawerSelection(state.model.activeSelection),
           ])}
           presetDrawerScope={JSON.stringify([
@@ -834,12 +1004,13 @@ export function ReviewInspectorBinding({
             state.model.advanced.ui.mode,
             inspectorTrack,
             batch,
+            graphicMulti,
             normalizePresetDrawerSelection(state.model.activeSelection),
             state.editors.sourceStyles?.selected?.id ?? null,
           ])}
           selectionIcon={
             selectedItem?.icon ??
-            (batch
+            (batch || graphicMulti
               ? Layers2
               : reviewSelectionIcon({
                   selection: state.model.activeSelection,
@@ -854,14 +1025,11 @@ export function ReviewInspectorBinding({
               file={resource.file}
               telemetry={resource.telemetry}
               state={state}
-              source={resource.source}
+              source={resource.sequenceMedia ? resource.snapshot.workspace.source : resource.source}
               audio={audio}
               onJoinPreview={onJoinPreview}
             />
           }
-          saveStatus={model.save.advancedFailed || model.save.error ? 'failed' : 'saved'}
-          onRetry={() => void run(state.commands.retryAdvanced)}
-          message={model.save.error ? reviewErrorMessage(model.save.error) : null}
           onBack={() => leave(onBack)}
           onClose={() => leave(onClose)}
           rangeSelected={!!state.model.playbackRange}
@@ -879,7 +1047,7 @@ export function ReviewInspectorBinding({
           <ReviewDeferredSelection
             selectionKey={JSON.stringify([
               resource.url,
-              selectedItem?.family ?? (batch ? 'batch' : 'single'),
+              selectedItem?.family ?? (batch ? 'batch' : graphicMulti ? 'graphic-multi' : 'single'),
               state.model.activeSelection.kind,
             ])}
           >
@@ -936,6 +1104,7 @@ export function ReviewInspectorBinding({
                   state={state}
                   resource={resource}
                   audio={audio}
+                  graphicLayout={graphicLayout}
                 />
               </ReviewTimelineCloneScope>
             )}
@@ -943,6 +1112,32 @@ export function ReviewInspectorBinding({
         </ReviewInspector>
       </ReviewTextTemplateIdentityContext>
     </ReviewIntervalMap.Provider>
+  );
+  return (
+    <SpeechAccessContext
+      value={{
+        resource,
+        model,
+        position: media.readPosition,
+        flush: commands.flushAdvanced,
+        comparison: speechComparison,
+        pause() {
+          commands.actionSoundPreview.stopAudition();
+          media.pause();
+        },
+        index: output.index,
+        track: audio.speechTrack,
+        change: audio.setSpeechEnhancement,
+        disabled: busy || output.phase !== 'idle',
+        clipName: audio.selected
+          ? audio.assets.get(audio.selected.clip.assetId)?.filename
+          : undefined,
+      }}
+    >
+      <AudioTemplateHeader value={model.advanced.ui.mode === 'advanced' ? audioTemplates : null}>
+        {inspector}
+      </AudioTemplateHeader>
+    </SpeechAccessContext>
   );
 }
 
@@ -972,8 +1167,10 @@ function reviewInspectorTextDocument(state: ReviewInspectorAccess) {
       snapshots={state.editors.text.snapshots}
       onPlay={(fragment) =>
         state.commands.beforeAction(() => {
+          const range = state.editors.text.sourceInterval(fragment);
+          if (!(range.end > range.start)) return;
           state.media.pause();
-          state.media.seek(state.editors.text.sourceInterval(fragment).start, false);
+          state.media.seek(range.start, false);
           void state.media.play();
         })
       }
@@ -1125,7 +1322,10 @@ function ReviewRecordedHistory({
 
 /** Backup joins accepted edits and recovery before reading the exact saved snapshot. */
 export async function backupReview(
-  state: ReviewInspectorBuffers & { session: Session; setMessage(value: string | null): void },
+  state: ReviewInspectorBuffers & {
+    session: Session;
+    setMessage(value: string | null, tone?: 'success' | 'error'): void;
+  },
   download?: DownloadReviewBackup | null
 ) {
   await flushReviewTextVoiceBuffers(state);
@@ -1152,7 +1352,7 @@ export async function backupReview(
     });
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'AbortError'))
-      state.setMessage(translate('gallery.videoReview.backupFailed'));
+      state.setMessage(translate('gallery.videoReview.backupFailed'), 'error');
   }
 }
 
@@ -1182,9 +1382,10 @@ function reviewInspectorNoteActions(
       state.commands.beforeAction(() => {
         if (busy) return;
         state.commands.setBusy(true);
-        state.commands.setMessage(null);
         void exportReviewReport(resource, action, state.output.result?.receipt)
-          .catch(() => state.commands.setMessage(translate('gallery.videoReview.reportFailed')))
+          .catch(() =>
+            state.commands.setMessage(translate('gallery.videoReview.reportFailed'), 'error')
+          )
           .finally(() => state.commands.setBusy(false));
       }),
   };
@@ -1369,17 +1570,258 @@ function ReviewScenePropertiesBinding({
 const readEmptyCutTransitionPreview = () => null;
 const subscribeEmptyCutTransitionPreview = () => () => {};
 
+const readEmptyGraphicLayout = () => null;
+const subscribeEmptyGraphicLayout = () => () => {};
+
+const GRAPHIC_ALIGN_ACTIONS = [
+  {
+    action: 'left',
+    labelKey: 'gallery.videoReview.graphicAlignLeft',
+    icon: AlignStartVertical,
+  },
+  {
+    action: 'centerX',
+    labelKey: 'gallery.videoReview.graphicAlignCenterX',
+    icon: AlignCenterVertical,
+  },
+  {
+    action: 'right',
+    labelKey: 'gallery.videoReview.graphicAlignRight',
+    icon: AlignEndVertical,
+  },
+  {
+    action: 'top',
+    labelKey: 'gallery.videoReview.graphicAlignTop',
+    icon: AlignStartHorizontal,
+  },
+  {
+    action: 'centerY',
+    labelKey: 'gallery.videoReview.graphicAlignCenterY',
+    icon: AlignCenterHorizontal,
+  },
+  {
+    action: 'bottom',
+    labelKey: 'gallery.videoReview.graphicAlignBottom',
+    icon: AlignEndHorizontal,
+  },
+] as const;
+
+const GRAPHIC_DISTRIBUTE_ACTIONS = [
+  {
+    action: 'spreadX',
+    labelKey: 'gallery.videoReview.graphicDistributeX',
+    icon: AlignHorizontalSpaceBetween,
+  },
+  {
+    action: 'spreadY',
+    labelKey: 'gallery.videoReview.graphicDistributeY',
+    icon: AlignVerticalSpaceBetween,
+  },
+] as const;
+
+function ReviewGraphicAlignment({
+  layout,
+  disabled,
+}: {
+  layout: GraphicLayoutSelection;
+  disabled: boolean;
+}) {
+  const [target, setTarget] = useState<'selection' | 'frame'>('selection');
+  const frame = target === 'frame' || layout.units === 1;
+  const actionButtons = (
+    actions: typeof GRAPHIC_ALIGN_ACTIONS | typeof GRAPHIC_DISTRIBUTE_ACTIONS,
+    label: string
+  ) => (
+    <InspectorParameterRow label={label}>
+      <div
+        role="group"
+        aria-label={label}
+        className={
+          actions === GRAPHIC_ALIGN_ACTIONS
+            ? 'grid w-full grid-cols-6 gap-0.5'
+            : 'flex justify-end gap-1'
+        }
+      >
+        {actions.map(({ action, labelKey, icon: Icon }) => (
+          <ReviewButton
+            key={action}
+            className={`${reviewIconButtonClassName} !min-w-0 !max-w-full !px-0`}
+            label={translate(labelKey)}
+            disabled={disabled || layout.visible === 0}
+            onClick={() => layout.run(action, frame)}
+          >
+            <Icon size={16} aria-hidden="true" />
+          </ReviewButton>
+        ))}
+      </div>
+    </InspectorParameterRow>
+  );
+  return (
+    <ReviewDetails
+      preferenceId="annotation.graphic.alignment"
+      label={translate('gallery.videoReview.framingAlignment')}
+      initiallyOpen
+    >
+      <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.graphicLayout">
+        {layout.units > 1 && (
+          <SegmentedRow<'selection' | 'frame'>
+            label={translate('gallery.videoReview.graphicLayoutTarget')}
+            ariaLabel={translate('gallery.videoReview.graphicLayoutTarget')}
+            columns={2}
+            value={target}
+            onChange={setTarget}
+            options={[
+              {
+                value: 'selection',
+                label: translate('gallery.videoReview.graphicLayoutSelection'),
+                disabled,
+              },
+              {
+                value: 'frame',
+                label: translate('gallery.videoReview.graphicLayoutFrame'),
+                disabled,
+              },
+            ]}
+          />
+        )}
+        {actionButtons(GRAPHIC_ALIGN_ACTIONS, translate('gallery.videoReview.graphicLayout'))}
+        {layout.units >= 3 &&
+          actionButtons(
+            GRAPHIC_DISTRIBUTE_ACTIONS,
+            translate('gallery.videoReview.graphicDistribute')
+          )}
+      </div>
+    </ReviewDetails>
+  );
+}
+
+/** Shared layout and batch commands for multiple visible graphics selected on the preview. */
+function ReviewGraphicMultiLayoutInspector({
+  layout,
+  disabled,
+  trackField,
+}: {
+  layout: GraphicLayoutSelection;
+  trackField: ReactNode;
+  disabled: boolean;
+}) {
+  const countLabel = translate('gallery.videoReview.timelineSelectionCount').replace(
+    '{count}',
+    String(layout.ids.length)
+  );
+  return (
+    <div
+      data-ui="gallery.videoReview.graphicLayoutInspector"
+      className="review-inspector-section-body"
+      onKeyDown={(event) => {
+        const action = graphicGroupingCommand(event.nativeEvent);
+        if (
+          !action ||
+          disabled ||
+          !(event.target instanceof HTMLElement) ||
+          reviewOwnsKeys(event.target, true)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) layout.run(action);
+      }}
+    >
+      <p className="sr-only" role="status">
+        {countLabel}
+      </p>
+      <ReviewInspectorActionTrayContext value={null}>
+        <ReviewInspectorSections
+          sectionsOwnDisclosures
+          sections={[
+            {
+              id: 'placement',
+              label: translate('gallery.videoReview.annotationPlacement'),
+              icon: Move,
+              content: (
+                <div className="sniptale-inspector-columns">
+                  <ReviewDetails
+                    preferenceId="annotation.graphic.geometry"
+                    label={translate(
+                      layout.pose
+                        ? 'gallery.videoReview.annotationGeometry'
+                        : 'gallery.videoReview.graphicGroupName'
+                    )}
+                    initiallyOpen
+                  >
+                    <GraphicInspector layout={layout} disabled={disabled} />
+                    {layout.group && trackField}
+                  </ReviewDetails>
+                  <ReviewGraphicAlignment layout={layout} disabled={disabled} />
+                </div>
+              ),
+            },
+            reviewInspectorActions(
+              <>
+                {layout.canOrder ? (
+                  <>
+                    <ReviewButton
+                      className={`${reviewTextButtonClassName} !w-full justify-start`}
+                      label={translate('gallery.videoReview.shapeFront')}
+                      disabled={disabled}
+                      onClick={() => layout.run('front')}
+                    >
+                      <BringToFront size={15} aria-hidden="true" />
+                      <span>{translate('gallery.videoReview.shapeFront')}</span>
+                    </ReviewButton>
+                    <ReviewButton
+                      className={`${reviewTextButtonClassName} !w-full justify-start`}
+                      label={translate('gallery.videoReview.shapeBack')}
+                      disabled={disabled}
+                      onClick={() => layout.run('back')}
+                    >
+                      <SendToBack size={15} aria-hidden="true" />
+                      <span>{translate('gallery.videoReview.shapeBack')}</span>
+                    </ReviewButton>
+                  </>
+                ) : null}
+                <ReviewButton
+                  selectionAction="duplicate"
+                  label={translate('gallery.videoReview.annotationDuplicate')}
+                  disabled={disabled || layout.visible === 0}
+                  className={`${reviewTextButtonClassName} !w-full justify-start`}
+                  onClick={() => layout.run('duplicate')}
+                >
+                  <Copy size={15} aria-hidden="true" />
+                  <span>{translate('gallery.videoReview.annotationDuplicate')}</span>
+                </ReviewButton>
+                <ReviewButton
+                  selectionAction="delete"
+                  label={translate('gallery.videoReview.deleteSelected')}
+                  disabled={disabled}
+                  className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+                  onClick={() => layout.run('delete')}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  <span>{translate('gallery.videoReview.deleteSelected')}</span>
+                </ReviewButton>
+              </>
+            ),
+          ]}
+        />
+      </ReviewInspectorActionTrayContext>
+    </div>
+  );
+}
+
 /** Wires selected-object controls to the existing state writers and preview clock. */
 function ReviewSelectionBinding({
   selectedMarkers,
   state,
   resource,
   audio,
+  graphicLayout,
 }: {
   selectedMarkers: readonly ReviewTelemetryMarker[];
   state: ReviewInspectorAccess;
   resource: LoadedReview;
   audio: ReviewInspectorAudio;
+  graphicLayout: GraphicLayoutSelection | null;
 }) {
   const cutTransitionPreview = useSyncExternalStore(
     state.editors.editing.cutTransitionPreview?.subscribe ?? subscribeEmptyCutTransitionPreview,
@@ -1429,8 +1871,13 @@ function ReviewSelectionBinding({
       />
     );
   if (state.model.activeSelection.kind === 'annotation-effect') {
+    const graphicBusy =
+      state.model.busy ||
+      state.output.phase !== 'idle' ||
+      state.editors.annotationEffects.pending ||
+      state.editors.annotationEffects.placementGestureActive;
     const selection = state.model.activeSelection;
-    const target = (
+    const target = graphicLayout?.inside ? null : (
       <GraphicTransfer
         editor={state.editors.annotationEffects}
         id={selection.id}
@@ -1438,50 +1885,63 @@ function ReviewSelectionBinding({
         busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
       />
     );
+    if (graphicLayout && graphicLayout.ids.length > 1) {
+      return (
+        <ReviewGraphicMultiLayoutInspector
+          layout={graphicLayout}
+          disabled={graphicBusy}
+          trackField={target}
+        />
+      );
+    }
     const shape = state.editors.annotationEffects.lane?.shapeClips?.find(
       (item) => item.id === selection.id
     );
-    if (shape)
-      return (
-        <ReviewShapeInspector
-          key={shape.id}
-          trackField={target}
-          advanced={state.model.advanced}
-          layout={liveLayout(resource.source, state.model.scene.canvas)}
-          resource={resource}
-          clip={shape}
-          editor={state.editors.annotationEffects}
-          busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
-          time={position.resultTime}
-          segments={state.model.segments}
-          seek={state.media.seekResult}
-        />
-      );
-    const clip = state.editors.annotationEffects.lane?.textClips?.find(
-      (item) => item.id === selection.id
-    );
-    if (clip)
-      return (
-        <ReviewAnnotationTextInspector
-          trackField={target}
-          time={position.resultTime}
-          segments={state.model.segments}
-          key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
-          clip={clip}
-          editor={state.editors.annotationEffects}
-          history={state.session.getSnapshot().snapshot.workspace}
-          busy={state.model.busy || state.output.phase !== 'idle'}
-        />
-      );
-    const instance = state.editors.annotationEffects.lane?.instances.find(
-      (item) => item.id === selection.id
-    );
-    const snapshot = state.model.workspace.effectSnapshots?.find(
-      (item) => item.id === instance?.snapshotId
-    );
-    return (
+    const clip = !shape
+      ? state.editors.annotationEffects.lane?.textClips?.find((item) => item.id === selection.id)
+      : undefined;
+    const instance =
+      !shape && !clip
+        ? state.editors.annotationEffects.lane?.instances.find((item) => item.id === selection.id)
+        : undefined;
+    const snapshot = instance
+      ? state.model.workspace.effectSnapshots?.find((item) => item.id === instance.snapshotId)
+      : undefined;
+    const alignment = graphicLayout ? (
+      <ReviewGraphicAlignment layout={graphicLayout} disabled={graphicBusy} />
+    ) : null;
+    return shape ? (
+      <ReviewShapeInspector
+        key={shape.id}
+        trackField={target}
+        alignment={alignment}
+        advanced={state.model.advanced}
+        layout={liveLayout(resource.source, state.model.scene.canvas)}
+        resource={resource}
+        clip={shape}
+        editor={state.editors.annotationEffects}
+        busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
+        time={position.resultTime}
+        segments={state.model.segments}
+        seek={state.media.seekResult}
+      />
+    ) : clip ? (
+      <ReviewAnnotationTextInspector
+        headerTemplates
+        trackField={target}
+        alignment={alignment}
+        time={position.resultTime}
+        segments={state.model.segments}
+        key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
+        clip={clip}
+        editor={state.editors.annotationEffects}
+        history={state.session.getSnapshot().snapshot.workspace}
+        busy={state.model.busy || state.output.phase !== 'idle'}
+      />
+    ) : (
       <ReviewAnnotationInspector
         trackField={target}
+        alignment={alignment}
         key={`${state.model.workspace.sourceAssetId}:${state.model.activeSelection.id}`}
         editor={state.editors.annotationEffects}
         id={state.model.activeSelection.id}
@@ -1748,6 +2208,7 @@ function reviewTextCutRange(editor: ReviewInspectorEditors['text'], ids: readonl
   const selected = indexes.map((index) => fragments[index]!);
   if (selected.some((fragment) => fragment.timeDomain !== selected[0]!.timeDomain)) return null;
   const intervals = selected.map(editor.sourceInterval);
+  if (intervals.some(({ start, end }) => !(end > start))) return null;
   return {
     kind: 'range' as const,
     start: Math.min(...intervals.map((range) => range.start)),

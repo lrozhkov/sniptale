@@ -1,27 +1,49 @@
 import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
-import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
+import { EnhanceSpeech } from './speech-enhancement';
+import { useRoleAudition } from './tool-template-audio';
+import {
+  AudioTemplateHeader,
+  ReviewAudioPresetControls,
+  renderReviewAudioEffectAdd,
+} from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { WindowHeaderScaleField } from '../../workflows/browser-frame/scale-field';
 import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
 import { AudioMixModeRow } from '../../ui/audio/take-fields';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import { translate } from '../../platform/i18n';
 import { SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow as ReviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
-import { reviewSelectFieldClassName } from './controls';
+import { Crop } from 'lucide-react';
+import { ReviewAddButton, reviewSelectFieldClassName } from './controls';
 import {
   quickEditCanvasPreset,
   nativeQuickEditCanvas,
   fitQuickEditSourceCrop,
 } from '../../features/video/review/advanced/canvas';
 import { ReviewSourceCropEditor } from './source-crop-editor';
-import { ReviewButton } from './controls';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import { ProjectCanvasDrafts } from './track-workspace';
+import { useAllInspectorSections } from './inspector-sections';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
+import { SequenceControlsContext } from './use-sequence-controls';
+import { SequenceFramingDefault } from './sequence-framing';
 import { useSequenceSounds } from './sequence-audio';
 import type {
   QuickEditAudioState,
   ReviewAudioRole,
+  ReviewMusicRole,
   QuickEditCanvasSize,
+  QuickEditRect,
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
 
@@ -34,6 +56,13 @@ const FORMATS = [
 ] as const;
 const RESOLUTIONS = [720, 1080, 1440, 2160] as const;
 
+/** A collapsed canvas must release its frame decoder and Escape handler. */
+function ProjectCropEditor(props: ComponentProps<typeof ReviewSourceCropEditor>) {
+  const [open] = useInspectorDisclosure('group:canvas', true);
+  const drafts = useContext(ProjectCanvasDrafts);
+  return open ? <ReviewSourceCropEditor {...props} initialCrop={drafts?.crop?.rect} /> : null;
+}
+
 /** Explicit output canvas choices; native restores source dimensions without an override. */
 export function ReviewCanvasSettings(props: {
   source: QuickEditCanvasSize;
@@ -41,12 +70,36 @@ export function ReviewCanvasSettings(props: {
   cropPreview?: { file: ReviewOriginal; time: number } | undefined;
   onChange(canvas: QuickEditCanvasSize | undefined): void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const controls = useContext(SequenceControlsContext);
+  const cropMode = translate(
+    controls ? 'gallery.videoReview.framingCanvasCrop' : 'gallery.videoReview.sourceCropMode'
+  );
+  const drafts = useContext(ProjectCanvasDrafts);
+  const all = useAllInspectorSections();
+  const CropEditor = drafts && all ? ProjectCropEditor : ReviewSourceCropEditor;
+  const [session, setSession] = useState(() => drafts?.crop);
+  const editing =
+    session &&
+    session.file === props.cropPreview?.file &&
+    sameReviewValue(session.canvas, props.canvas)
+      ? session
+      : undefined;
+  useLayoutEffect(() => {
+    if (editing) return;
+    if (drafts) drafts.crop = undefined;
+    if (session) setSession(undefined);
+  }, [editing, drafts, session]);
+  const rememberCrop = useCallback(
+    (rect: QuickEditRect) => {
+      if (drafts && session) drafts.crop = { ...session, rect };
+    },
+    [drafts, session]
+  );
   const section = useRef<HTMLElement>(null);
   const restoreFocus = useRef(false);
   const closeCrop = () => {
     restoreFocus.current = true;
-    setEditing(false);
+    setSession(undefined);
   };
   useEffect(() => {
     if (editing || !restoreFocus.current) return;
@@ -58,7 +111,7 @@ export function ReviewCanvasSettings(props: {
   const native = nativeQuickEditCanvas(props.source);
   const size = props.canvas ?? native;
   const changeSize = (next: QuickEditCanvasSize | undefined) => {
-    setEditing(false);
+    setSession(undefined);
     const selected = next ?? native;
     props.onChange(
       props.canvas?.crop
@@ -117,31 +170,36 @@ export function ReviewCanvasSettings(props: {
           if (next) changeSize(next.canvas);
         }}
       />
-      <SegmentedRow
-        columns={2}
-        label={translate('gallery.videoReview.sourceCropMode')}
-        ariaLabel={translate('gallery.videoReview.sourceCropMode')}
-        value={props.canvas?.crop ? 'crop' : 'fit'}
-        options={[
-          { value: 'fit', label: translate('gallery.videoReview.sourceCropFit') },
-          { value: 'crop', label: translate('gallery.videoReview.sourceCropEnable') },
-        ]}
-        onChange={(mode) => {
-          setEditing(false);
-          props.onChange({
-            width: size.width,
-            height: size.height,
-            ...(mode === 'crop' ? { crop: fitQuickEditSourceCrop(props.source, size) } : {}),
-          });
-        }}
-      />
+      {controls && <SequenceFramingDefault controls={controls} outerCrop={!!props.canvas?.crop} />}
+      {(!controls || props.canvas?.crop) && (
+        <SegmentedRow
+          columns={2}
+          label={cropMode}
+          ariaLabel={cropMode}
+          value={props.canvas?.crop ? 'crop' : 'fit'}
+          options={[
+            { value: 'fit', label: translate('gallery.videoReview.sourceCropFit') },
+            { value: 'crop', label: translate('gallery.videoReview.sourceCropEnable') },
+          ]}
+          onChange={(mode) => {
+            setSession(undefined);
+            props.onChange({
+              width: size.width,
+              height: size.height,
+              ...(mode === 'crop' ? { crop: fitQuickEditSourceCrop(props.source, size) } : {}),
+            });
+          }}
+        />
+      )}
       {props.canvas?.crop && props.cropPreview ? (
         <>
           {editing ? (
-            <ReviewSourceCropEditor
+            <CropEditor
               file={props.cropPreview.file}
               source={props.source}
-              sourceTime={props.cropPreview.time}
+              sourceTime={editing.time}
+              initialCrop={editing.rect}
+              onDraftChange={rememberCrop}
               canvas={props.canvas}
               onCancel={closeCrop}
               onApply={(crop) => {
@@ -150,11 +208,11 @@ export function ReviewCanvasSettings(props: {
               }}
             />
           ) : (
-            <ReviewButton
+            <ReviewAddButton
+              icon={<Crop size={16} aria-hidden="true" />}
               label={translate('gallery.videoReview.sourceCropEdit')}
               data-ui="gallery.videoReview.sourceCropEdit"
-              className="review-inspector-parameter-command"
-              onClick={() => setEditing(true)}
+              onClick={() => setSession({ ...props.cropPreview!, canvas: props.canvas! })}
             />
           )}
         </>
@@ -195,7 +253,10 @@ export function ReviewSceneAudio(props: {
         if (role === 'voiceover') return props.lane === role || props.audio.voiceover.length > 0;
         return (
           props.audio.music.some((clip) => (clip.role ?? 'music') === role) ||
-          (role === 'music' && props.lane === 'music' && !props.audio.music.length)
+          (props.lane === 'music' &&
+            ((role === 'music' && !props.audio.music.length) ||
+              props.audio.laneVolumes?.[role] !== undefined ||
+              props.audio.roleModes?.[role] !== undefined))
         );
       })
       .map((role) => ({
@@ -262,6 +323,7 @@ export function ReviewWindowHeaderSettings(props: {
       <WindowHeaderSettings
         key={props.identity}
         header={props.header}
+        disabled={!props.onChange}
         onChange={(header) => props.onChange?.(header)}
         renderGroup={(group, fields) => {
           const header = props.header;
@@ -289,7 +351,8 @@ const roleLabels = {
 } as const;
 
 export function ReviewRoleProcessing(props: {
-  lane: 'voiceover' | 'music';
+  role: ReviewAudioRole;
+  onSelectMusicRole(role: ReviewMusicRole): void;
   audio: QuickEditAudioState;
   disabled: boolean;
   onChange(
@@ -297,15 +360,18 @@ export function ReviewRoleProcessing(props: {
     value: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing | undefined
   ): void;
 }) {
-  const [role, setRole] = useState<ReviewAudioRole>(() =>
-    props.lane === 'music' ? (props.audio.music[0]?.role ?? 'music') : 'voiceover'
-  );
+  const { role } = props;
+  const templates = useContext(AudioTemplateHeader);
+  useLayoutEffect(() => {
+    templates?.setRole(role);
+  }, [templates, role]);
   const chain = props.audio.roleProcessing?.[role];
+  const audition = useRoleAudition(props.audio, role);
   const ownerKey = 'review-role-' + role;
   const presets = useAudioPresets(ownerKey, chain);
   return (
     <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.role-processing">
-      {props.lane === 'music' && (
+      {role !== 'voiceover' && (
         <SelectField
           className={reviewSelectFieldClassName}
           label={translate('gallery.videoReview.audioRole')}
@@ -315,9 +381,10 @@ export function ReviewRoleProcessing(props: {
             value,
             label: translate(roleLabels[value]),
           }))}
-          onChange={setRole}
+          onChange={props.onSelectMusicRole}
         />
       )}
+      {role === 'voiceover' && <EnhanceSpeech scope={{ kind: 'lane' }} disabled={props.disabled} />}
       <ReviewAudioPresetControls
         key={ownerKey}
         {...presets}
@@ -330,7 +397,7 @@ export function ReviewRoleProcessing(props: {
         value={chain}
         disabled={props.disabled}
         createDefaultProcessing={presets.createDefaultProcessing}
-        renderAdd={(controls) => renderReviewAudioEffectAdd(controls, undefined, chain)}
+        renderAdd={(controls) => renderReviewAudioEffectAdd(controls, audition, chain)}
         onChange={(value) => props.onChange(role, value)}
       />
     </div>

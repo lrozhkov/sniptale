@@ -69,11 +69,17 @@ export function restoreTransaction(
     put: async () => undefined,
     index: () => ({ getAll: async () => [] }),
   };
+  const revisions = new Map<string, unknown>();
   const stores = {
     scenario_assets: target.assets,
     scenario_exports: target.exports,
     scenario_projects: target.projects,
-    scenario_project_revisions: graph,
+    scenario_project_revisions: {
+      get: async (projectId: string) => revisions.get(projectId),
+      put: async (row: { projectId: string }) => {
+        revisions.set(row.projectId, row);
+      },
+    },
     scenario_step_editor_documents: target.stepDocuments,
     asset_owners: target.owners,
     asset_refs: target.refs,

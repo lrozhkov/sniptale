@@ -1,3 +1,8 @@
+import {
+  createPerformanceGraphics,
+  watchGraphicPositions,
+  type GraphicWorkload,
+} from './preview-performance-graphics';
 import { persistedReviewContent } from './voiceover-speech-fixture';
 import { DEFAULT_VIDEO_EDITOR_PREVIEW_PREFERENCES } from '../../../../apps/extension/src/composition/persistence/video-editor-preview-preferences/model';
 import { captureVisiblePreview, measureVisibleDragSteps } from './preview-visible-frames';
@@ -68,7 +73,7 @@ export async function measurePerformanceDrag(
   info: TestInfo,
   options: {
     recipe: string;
-    target: 'border' | 'lens' | 'annotation';
+    target: 'border' | 'lens' | 'annotation' | GraphicWorkload;
     sourceProfile: { width: number; height: number; fps: number; name: string };
     composition: { width: number; height: number };
     fixtureManifest: unknown;
@@ -80,9 +85,15 @@ export async function measurePerformanceDrag(
     };
   }
 ) {
+  const observeVisible = process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1';
+  const workload =
+    options.target === 'annotation' || options.target === 'border' || options.target === 'lens'
+      ? null
+      : options.target;
+  const copy = workload === 'copy';
   if (options.target === 'annotation') {
     await page.locator('[data-review-removal-key="annotation:performance-annotation-0"]').click();
-  } else {
+  } else if (!workload) {
     const id = options.target === 'border' ? 'border-0' : 'mask-0';
     await page.locator(`[data-review-removal-key="focus:${id}"]`).click();
   }
@@ -94,25 +105,38 @@ export async function measurePerformanceDrag(
   await dialog
     .getByRole('button', { name: translate('gallery.videoReview.pause', 'en'), exact: true })
     .click();
-  if (options.target !== 'annotation') {
+  if (!workload && options.target !== 'annotation') {
     const id = options.target === 'border' ? 'border-0' : 'mask-0';
     await page.locator(`[data-review-removal-key="focus:${id}"]`).click();
   }
+  const witness = workload && observeVisible ? await watchGraphicPositions(page, copy) : undefined;
+  const created = workload ? await createPerformanceGraphics(page, workload) : null;
   const selector =
-    options.target === 'annotation'
+    created?.selector ??
+    (options.target === 'annotation'
       ? '[data-annotation-id="performance-annotation-0"]'
-      : '[data-ui="gallery.videoReview.stage"] [data-focus-frame]';
-  const target = page.locator(selector).first();
+      : '[data-ui="gallery.videoReview.stage"] [data-focus-frame]');
+  const target = page.locator(selector).nth(created?.index ?? 0);
   await expect(target).toBeVisible();
   const authoredGeometry = async () => {
     const content = await persistedReviewContent(page);
     if (!content) throw new Error('Missing authored Gallery performance content');
     return JSON.stringify(
-      options.target === 'annotation'
-        ? content.annotationEffects?.instances.map((entry) => entry.transform)
-        : content.zoom.regions.map((entry) => entry.border?.area ?? entry.spotlight?.area)
+      workload
+        ? [content.annotationEffects?.shapeClips, content.annotationEffects?.textClips]
+        : options.target === 'annotation'
+          ? content.annotationEffects?.instances.map((entry) => entry.transform)
+          : content.zoom.regions.map((entry) => entry.border?.area ?? entry.spotlight?.area)
     );
   };
+  if (created) {
+    await expect
+      .poll(async () => {
+        const lane = (await persistedReviewContent(page))?.annotationEffects;
+        return (lane?.shapeClips?.length ?? 0) + (lane?.textClips?.length ?? 0);
+      })
+      .toBe(workload === 'dense' ? 20 : workload === 'mixed' ? 5 : 1);
+  }
   const authoredBefore = await authoredGeometry();
   const before = await target.boundingBox();
   if (!before || before.width < 20 || before.height < 20)
@@ -167,106 +191,126 @@ export async function measurePerformanceDrag(
     };
   }, previewSelector);
   await installGalleryPublicationObserver(page);
-  const probe = await page.evaluateHandle((selector) => {
-    const target = document.querySelector(selector);
-    const host = document.querySelector('[data-ui="gallery.videoReview.manualPreview"]');
-    if (!target) throw new Error('Missing drag measurement target');
-    const stageSelector = '[data-ui="gallery.videoReview.stage"]';
-    const stage = document.querySelector(stageSelector);
-    if (!stage) throw new Error('Missing drag measurement stage');
-    let sequence = 0,
-      geometryAck = 0,
-      publicationAck = 0,
-      inputAt = 0,
-      releasedAt: number | null = null;
-    const inputs: number[] = [],
-      geometryLatency: number[] = [],
-      publicationLatency: number[] = [],
-      publications: number[] = [];
-    const controller = new AbortController();
-    const input = (event: PointerEvent) => {
-      if (!event.isTrusted || !event.buttons) return;
-      if (inputs.length >= 10000) return;
-      inputAt = performance.now();
-      sequence++;
-      inputs.push(inputAt);
-    };
-    document.addEventListener('pointermove', input, { capture: true, signal: controller.signal });
-    document.addEventListener(
-      'pointerup',
-      () => {
-        releasedAt = performance.now();
-      },
-      { once: true, signal: controller.signal }
-    );
-    const geometry = new MutationObserver((records) => {
-      const current = document.querySelector(selector);
-      const relevant =
-        current &&
-        records.some(
-          (record) =>
-            record.target === current ||
-            [...record.addedNodes].some((node) => node === current || node.contains(current))
-        );
-      if (relevant && sequence > geometryAck && geometryLatency.length < 10000) {
-        geometryAck = sequence;
-        geometryLatency.push(performance.now() - inputAt);
-      }
-    });
-    geometry.observe(stage, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['style', 'points'],
-    });
-    const publish = () => {
-      const now = performance.now();
-      if (publications.length < 10000) publications.push(now);
-      if (sequence > publicationAck && publicationLatency.length < 10000) {
-        publicationAck = sequence;
-        publicationLatency.push(now - inputAt);
-      }
-    };
-    const stopPublications = host
-      ? window.sniptaleTestWatchGalleryPublications!(host, publish)
-      : undefined;
-    const started = performance.now();
-    const stop = () => {
-      const stopped = performance.now();
-      controller.abort();
-      geometry.disconnect();
-      stopPublications?.();
-      clearTimeout(timeout);
-      return {
-        inputs,
-        geometryLatency,
-        publicationLatency,
-        publications,
-        releasedAt,
-        clockWindow: {
-          start: performance.timeOrigin + started,
-          end: performance.timeOrigin + stopped,
-        },
-        timeOrigin: performance.timeOrigin,
-        durationMs: stopped - started,
-        valid:
-          stage.isConnected &&
-          stage === document.querySelector(stageSelector) &&
-          !!document.querySelector(selector)?.isConnected &&
-          document.visibilityState === 'visible',
-        publicationObservedAfterLatestInput: publicationAck === sequence,
-        geometryUpdatesAfterInput: geometryLatency.length,
-        publicationsAfterInput: publicationLatency.length,
-        measurement:
-          'Time from latest trusted input to next observed geometry mutation / canvas publication. ' +
-          'Publication can contain earlier input. Physical display latency and causal frame attribution ' +
-          'are not measured. Pointer delivery is paced by Playwright.',
+  if (witness)
+    await expect
+      .poll(() => witness.evaluate((handle, selector) => handle.start(selector), selector))
+      .toBe(true);
+  const probe = await page.evaluateHandle(
+    ({ selector, index, copy }) => {
+      const target = document.querySelectorAll(selector)[index];
+      const host = document.querySelector('[data-ui="gallery.videoReview.manualPreview"]');
+      if (!target) throw new Error('Missing drag measurement target');
+      const stageSelector = '[data-ui="gallery.videoReview.stage"]';
+      const stage = document.querySelector(stageSelector);
+      if (!stage) throw new Error('Missing drag measurement stage');
+      let sequence = 0,
+        geometryAck = 0,
+        publicationAck = 0,
+        inputAt = 0,
+        releasedAt: number | null = null;
+      const inputs: number[] = [],
+        geometryLatency: number[] = [],
+        publicationLatency: number[] = [],
+        publications: number[] = [];
+      const controller = new AbortController();
+      const input = (event: PointerEvent) => {
+        if (!event.isTrusted || !event.buttons) return;
+        if (inputs.length >= 10000) return;
+        inputAt = performance.now();
+        sequence++;
+        inputs.push(inputAt);
       };
-    };
-    const timeout = setTimeout(stop, 30000);
-    return { stop };
-  }, selector);
-  const observeVisible = process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1';
+      document.addEventListener('pointermove', input, { capture: true, signal: controller.signal });
+      document.addEventListener(
+        'pointerup',
+        () => {
+          releasedAt = performance.now();
+        },
+        { once: true, signal: controller.signal }
+      );
+      const geometry = new MutationObserver((records) => {
+        const targets = document.querySelectorAll(selector);
+        const current = targets[copy ? targets.length - 1 : index];
+        const relevant =
+          current &&
+          records.some(
+            (record) =>
+              record.target === current ||
+              record.target === current.parentNode ||
+              current.contains(record.target) ||
+              [...record.addedNodes].some((node) => node === current || node.contains(current))
+          );
+        if (relevant && sequence > geometryAck && geometryLatency.length < 10000) {
+          geometryAck = sequence;
+          geometryLatency.push(performance.now() - inputAt);
+        }
+      });
+      geometry.observe(stage, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: [
+          'style',
+          'points',
+          'transform',
+          'x',
+          'y',
+          'cx',
+          'cy',
+          'width',
+          'height',
+          'd',
+        ],
+      });
+      const publish = () => {
+        const now = performance.now();
+        if (publications.length < 10000) publications.push(now);
+        if (sequence > publicationAck && publicationLatency.length < 10000) {
+          publicationAck = sequence;
+          publicationLatency.push(now - inputAt);
+        }
+      };
+      const stopPublications = host
+        ? window.sniptaleTestWatchGalleryPublications!(host, publish)
+        : undefined;
+      const started = performance.now();
+      const stop = () => {
+        const stopped = performance.now();
+        controller.abort();
+        geometry.disconnect();
+        stopPublications?.();
+        clearTimeout(timeout);
+        return {
+          inputs,
+          geometryLatency,
+          publicationLatency,
+          publications,
+          releasedAt,
+          clockWindow: {
+            start: performance.timeOrigin + started,
+            end: performance.timeOrigin + stopped,
+          },
+          timeOrigin: performance.timeOrigin,
+          durationMs: stopped - started,
+          valid:
+            stage.isConnected &&
+            stage === document.querySelector(stageSelector) &&
+            !!document.querySelector(selector)?.isConnected &&
+            document.visibilityState === 'visible',
+          publicationObservedAfterLatestInput: publicationAck === sequence,
+          geometryUpdatesAfterInput: geometryLatency.length,
+          publicationsAfterInput: publicationLatency.length,
+          measurement:
+            'Time from latest trusted input to next observed geometry mutation / canvas publication. ' +
+            'Publication can contain earlier input. Physical display latency and causal frame attribution ' +
+            'are not measured. Pointer delivery is paced by Playwright.',
+        };
+      };
+      const timeout = setTimeout(stop, 30000);
+      return { stop };
+    },
+    { selector, index: created?.index ?? 0, copy }
+  );
   const movements = observeVisible ? 12 : 60;
   const pacingMs = observeVisible ? 140 : 16;
   let visibleCapture: Awaited<ReturnType<typeof captureVisiblePreview>> | undefined;
@@ -274,6 +318,8 @@ export async function measurePerformanceDrag(
     const x = before.x + before.width * 0.5,
       y = before.y + before.height * 0.5;
     await page.mouse.move(x, y);
+    if (workload) await page.keyboard.down('Control');
+    if (copy) await page.keyboard.down('Alt');
     await page.mouse.down();
     const materialChanged: boolean[] = [];
     const readInk = () =>
@@ -303,6 +349,8 @@ export async function measurePerformanceDrag(
       }
     }
     await page.mouse.up();
+    if (copy) await page.keyboard.up('Alt');
+    if (workload) await page.keyboard.up('Control');
     await page.waitForTimeout(1000);
     const metrics = await probe.evaluate((handle) => handle.stop());
     const screen = await visibleCapture?.finish(metrics.clockWindow, undefined, {
@@ -317,7 +365,18 @@ export async function measurePerformanceDrag(
             materialChanged
           )
         : undefined;
-    const after = await target.boundingBox();
+    const positions = await witness?.evaluate((handle) => handle.stop());
+    const matched = positions?.rows.flatMap(({ inputAt, frameAt, inkAt }) =>
+      frameAt === undefined || inkAt === undefined
+        ? []
+        : [
+            {
+              age: Math.max(frameAt, inkAt) - inputAt,
+              skew: inkAt - frameAt,
+            },
+          ]
+    );
+    const after = await (copy ? page.locator(selector).last() : target).boundingBox();
     const authoredCommitted = await expect
       .poll(authoredGeometry, { message: 'Drag must commit authored geometry' })
       .not.toBe(authoredBefore)
@@ -334,6 +393,11 @@ export async function measurePerformanceDrag(
       );
     const errors = options.runtimeErrors();
     const acceptance = {
+      ...(positions
+        ? {
+            positionsVerified: matched?.length === movements && positions.rows.length === movements,
+          }
+        : {}),
       stageValid: metrics.valid,
       errorFree: errors.pageErrorNames.length === 0 && !errors.pageErrorOverflow,
       trustedInputsReceived: metrics.inputs.length > 0,
@@ -361,6 +425,18 @@ export async function measurePerformanceDrag(
       operation: 'drag',
       valid: validPerformanceDrag(acceptance),
       acceptance,
+      ...(positions && matched
+        ? {
+            matchedPositions: matched.length,
+            positionLatencyMs: performancePercentiles(matched.map((item) => item.age)),
+            pictureMinusGeometryMs: performancePercentiles(matched.map((item) => item.skew)),
+            firstPositionMs: matched[0]?.age ?? null,
+            finalPublicationAfterReleaseMs:
+              positions.exactAt !== undefined && positions.releasedAt !== undefined
+                ? positions.exactAt - positions.releasedAt
+                : null,
+          }
+        : {}),
       receivedInputs: metrics.inputs.length,
       inputIntervalMs: performancePercentiles(
         metrics.inputs.slice(1).map((time, index) => time - metrics.inputs[index]!)
@@ -375,7 +451,10 @@ export async function measurePerformanceDrag(
       publicationsAfterInput: metrics.publicationsAfterInput,
       measurement: metrics.measurement,
     };
-    await writeFile(info.outputPath('drag.json'), JSON.stringify({ summary, metrics }, null, 2));
+    await writeFile(
+      info.outputPath('drag.json'),
+      JSON.stringify({ summary, metrics, positions }, null, 2)
+    );
     await info.attach('preview-performance-sample', {
       contentType: 'application/json',
       body: Buffer.from(JSON.stringify(summary)),
@@ -384,6 +463,10 @@ export async function measurePerformanceDrag(
     await page.screenshot({ path: info.outputPath('drag.png'), fullPage: false });
   } finally {
     await page.mouse.up().catch(() => undefined);
+    if (copy) await page.keyboard.up('Alt').catch(() => undefined);
+    if (workload) await page.keyboard.up('Control').catch(() => undefined);
+    await witness?.evaluate((handle) => handle.stop()).catch(() => undefined);
+    await witness?.dispose();
     await probe.evaluate((handle) => handle.stop()).catch(() => undefined);
     await probe.dispose();
     await visibleCapture?.dispose();

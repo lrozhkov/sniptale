@@ -1,6 +1,7 @@
-import { Reader, TextWriter, ZipReader, type Entry } from '@zip.js/zip.js';
+import { Reader, ZipReader } from '@zip.js/zip.js';
 import type { ArchiveEntrySource, ArchiveReader, ArchiveResourceProfile } from './contracts';
 import { MAX_MEDIA_ARCHIVE_CENTRAL_DIRECTORY_BYTES } from './contracts';
+import { createZipEntry, type CheckedZipEntry } from './entry';
 import { assertSafeArchivePath } from './path';
 import {
   admitArchiveEntry,
@@ -37,36 +38,17 @@ export function createBoundedArchiveBlobReader(file: Blob): Reader<Blob> {
   return new BoundedArchiveBlobReader(file);
 }
 
-function createEntrySource(entry: Entry): ArchiveEntrySource {
-  const size = entry.uncompressedSize;
-  if (entry.crc32 === undefined) {
-    throw new Error(`Archive entry has no CRC-32 identity: ${entry.filename}.`);
-  }
+function createEntrySource(entry: CheckedZipEntry): ArchiveEntrySource {
   return {
     compressedSize: entry.compressedSize,
     crc32: entry.crc32,
-    directory: entry.directory,
+    directory: false,
     path: entry.filename,
-    size,
-    async pipeTo(writable, signal) {
-      if (entry.directory || !('getData' in entry)) {
-        throw new Error(`Archive entry is not a file: ${entry.filename}.`);
-      }
-      await entry.getData(writable, {
-        checkCrc32: true,
-        checkLocalDirectory: true,
-        ...(signal ? { signal } : {}),
-      });
-    },
+    size: entry.uncompressedSize,
+    pipeTo: entry.pipeTo,
     async text(maxBytes) {
-      assertArchiveTextSize(size, maxBytes);
-      if (entry.directory || !('getData' in entry)) {
-        throw new Error(`Archive entry is not readable: ${entry.filename}.`);
-      }
-      return entry.getData(new TextWriter(), {
-        checkCrc32: true,
-        checkLocalDirectory: true,
-      });
+      assertArchiveTextSize(entry.uncompressedSize, maxBytes);
+      return entry.text();
     },
   };
 }
@@ -79,7 +61,6 @@ export async function openArchiveReader(
   assertArchiveFileSize(file.size, resourceProfile);
   const zip = new ZipReader(createBoundedArchiveBlobReader(file), {
     checkAmbiguity: true,
-    checkCrc32: true,
     strictness: 'strict',
   });
   try {
@@ -88,9 +69,6 @@ export async function openArchiveReader(
     const canonicalPaths = new Set<string>();
     for await (const rawEntry of zip.getEntriesGenerator({ checkAmbiguity: true })) {
       if (rawEntry.directory) throw new Error('Media archive directory entries are not supported.');
-      if (rawEntry.encrypted || rawEntry.symlink) {
-        throw new Error('Encrypted and symbolic-link media archive entries are not supported.');
-      }
       assertSafeArchivePath(rawEntry.filename);
       const canonicalPath = rawEntry.filename.toLocaleLowerCase('en-US');
       if (entries.has(rawEntry.filename) || canonicalPaths.has(canonicalPath)) {
@@ -98,7 +76,7 @@ export async function openArchiveReader(
       }
       admitArchiveEntry(budget, rawEntry.uncompressedSize, resourceProfile);
       canonicalPaths.add(canonicalPath);
-      entries.set(rawEntry.filename, createEntrySource(rawEntry));
+      entries.set(rawEntry.filename, createEntrySource(createZipEntry(file, rawEntry)));
     }
     return {
       entries: () => Array.from(entries.values()),

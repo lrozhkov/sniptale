@@ -7,8 +7,6 @@ import {
 import { readCaptureSurfaceJournal } from '../../storage/capture-surface';
 import { getCaptureSurfaceService } from '../../capture-surface';
 import { getScreenshotSurfaceSessionTabIds } from '../../capture-surface/screenshot-session';
-import { getQuickActionSurfaceTransactionTabIds } from '../../capture/quick-actions/flow/surface';
-import { erasePopupExportJobState } from '../../capture/page-package/job';
 
 export type BackgroundRuntimeScreenshotCleanupPort = {
   disableScreenshotMode(tabId: number, state: BackgroundRuntimeState): Promise<void>;
@@ -39,17 +37,24 @@ function failed(error: string): readonly ErasureParticipantResult[] {
   ];
 }
 
-export const backgroundRuntimeCleanupAdapter = {
-  async cleanup(state: BackgroundRuntimeState): Promise<readonly ErasureParticipantResult[]> {
+interface CaptureCleanupPort {
+  getQuickActionSurfaceTransactionTabIds(): number[];
+  erasePopupExportJobState(): Promise<void>;
+}
+
+export function createBackgroundRuntimeCleanupAdapter(capture: CaptureCleanupPort) {
+  async function cleanup(
+    state: BackgroundRuntimeState
+  ): Promise<readonly ErasureParticipantResult[]> {
     const tabIds = new Set([
       ...state.screenshotModeState.keys(),
       ...state.viewportState.keys(),
       ...(state.webSnapshotViewerPorts?.keys() ?? []),
       ...getScreenshotSurfaceSessionTabIds(),
-      ...getQuickActionSurfaceTransactionTabIds(),
+      ...capture.getQuickActionSurfaceTransactionTabIds(),
     ]);
     try {
-      await erasePopupExportJobState();
+      await capture.erasePopupExportJobState();
       for (const tabId of tabIds) {
         await screenshotCleanupPort.disableScreenshotMode(tabId, state);
       }
@@ -61,7 +66,7 @@ export const backgroundRuntimeCleanupAdapter = {
         service.hasOwnerLease('screenshot') ||
         journal.some((entry) => entry.owner === 'quick-action' || entry.owner === 'screenshot') ||
         getScreenshotSurfaceSessionTabIds().length > 0 ||
-        getQuickActionSurfaceTransactionTabIds().length > 0
+        capture.getQuickActionSurfaceTransactionTabIds().length > 0
       ) {
         return failed('background-capture-surface-verification-failed');
       }
@@ -77,5 +82,7 @@ export const backgroundRuntimeCleanupAdapter = {
         status: 'verified-empty',
       },
     ];
-  },
-};
+  }
+
+  return { cleanup };
+}

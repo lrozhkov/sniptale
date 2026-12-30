@@ -24,8 +24,8 @@ import {
   type QuickEditSpotlight,
 } from '../../project/scene/focus-appearance';
 import { projectSourceFocusPhases } from '../../project/motion/source-phase-projection';
-import { projectReviewVisualRange } from '../timeline-placement';
-import { projectReviewVisualAnchor, focusAnchorDuration } from '../visual-anchor';
+import { projectReviewFocusClock, projectReviewVisualRange } from '../timeline-placement';
+import { visualPhaseAt, resultAtVisualPhase, type ProjectedVisualClock } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import { quickEditFocusType } from './focus-layout';
 import type {
@@ -63,7 +63,9 @@ export function evaluateQuickEditFocusPhase(
   time: number
 ): number {
   const clock = region.phaseClock ?? region.spatialClock ?? region.borderClock;
-  const phaseTime = clock ? clock.offset + (time - region.start) * clock.rate : time - region.start;
+  const phaseTime = clock
+    ? visualPhaseAt({ start: region.start, end: region.end, ...clock }, time)
+    : time - region.start;
   const duration = clock ? clock.duration : region.end - region.start;
   if (!(duration > 0) || !Number.isFinite(phaseTime)) return 0;
   return clamp01(phaseTime / duration);
@@ -308,10 +310,7 @@ export function deleteQuickEditFocusKey(
   return { ...region, keys: validated };
 }
 
-interface VisiblePhaseSlice {
-  start: number;
-  end: number;
-  offset: number;
+interface VisiblePhaseSlice extends ProjectedVisualClock {
   rate: number;
   duration: number;
 }
@@ -331,21 +330,16 @@ function visibleFocusPhaseSlices(
             end: region.end,
             offset: clock?.offset ?? 0,
             rate: clock?.rate ?? 1,
+            ...(clock?.motion && { motion: clock.motion }),
             duration,
           },
         ]
       : [];
   }
-  if (region.visualAnchor) {
-    const duration = focusAnchorDuration(region);
-    if (!(duration > 0)) return [];
-    return projectReviewVisualAnchor(region.visualAnchor, segments).map((slice) => ({
-      start: slice.start,
-      end: slice.end,
-      offset: slice.offset,
-      rate: slice.rate,
-      duration,
-    }));
+  const projection = projectReviewFocusClock(region, segments);
+  if (projection) {
+    if (!(projection.duration > 0)) return [];
+    return projection.slices.map((slice) => ({ ...slice, duration: projection.duration }));
   }
   const anchor = region.timeDomain === 'result' ? undefined : region.sourceAnchor;
   if (!anchor) {
@@ -413,14 +407,14 @@ export function resolveQuickEditFocusKeyPresentedTime(
   for (let index = 0; index < slices.length; index++) {
     const slice = slices[index]!;
     if (!(slice.end > slice.start) || !(slice.rate > 0)) continue;
-    const sliceEndOffset = slice.offset + (slice.end - slice.start) * slice.rate;
+    const sliceEndOffset = visualPhaseAt(slice, slice.end);
     const atFinalEnd =
       keyAt >= 1 - eps &&
       index === slices.length - 1 &&
       Math.abs(sliceEndOffset - duration) <= 1e-7 &&
       Math.abs(phaseTime - sliceEndOffset) <= 1e-7;
     if (phaseTime >= slice.offset - eps && (phaseTime < sliceEndOffset - eps || atFinalEnd)) {
-      const raw = slice.start + (phaseTime - slice.offset) / slice.rate;
+      const raw = resultAtVisualPhase(slice, phaseTime);
       return Math.min(slice.end - 1e-6, Math.max(slice.start, raw));
     }
   }
@@ -445,7 +439,7 @@ function nearestVisibleFocusPhase(
   for (const [index, slice] of slices.entries()) {
     if (!(slice.end > slice.start) || !(slice.rate > 0)) continue;
     const low = clamp01(slice.offset / duration);
-    const rawHigh = clamp01((slice.offset + (slice.end - slice.start) * slice.rate) / duration);
+    const rawHigh = clamp01(visualPhaseAt(slice, slice.end) / duration);
     const finalEnd =
       input.acceptFinalEnd && index === slices.length - 1 && Math.abs(rawHigh - 1) <= 1e-7;
     const high = finalEnd ? 1 : Math.max(low, rawHigh - input.endInset);
@@ -515,7 +509,7 @@ export function resolveQuickEditFocusPhaseAtResultTime(
       (resultTime < slice.end - eps || (isFinal && resultTime <= slice.end + eps))
     ) {
       const clampedResult = Math.max(slice.start, Math.min(slice.end, resultTime));
-      const phaseTime = slice.offset + (clampedResult - slice.start) * slice.rate;
+      const phaseTime = visualPhaseAt(slice, clampedResult);
       return clamp01(phaseTime / duration);
     }
   }

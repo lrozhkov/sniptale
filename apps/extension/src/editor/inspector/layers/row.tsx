@@ -7,6 +7,7 @@ import { cx } from '../../chrome/ui';
 import { LayerActionRail, LayerExpandedActions } from './actions';
 import { LayerName, useEditableLayerName } from './editable-name';
 import { useExpandedActionsVisibility } from './hover-visibility';
+import { LayerMaskControls } from './layer-mask-controls';
 import { LayerPreview } from './preview';
 import {
   getLayerRowClassName,
@@ -231,12 +232,15 @@ export const LayerRow = React.memo(function LayerRow(props: {
             'ring-[var(--sniptale-color-border-strong)]'
       )}
     >
-      <LayerSelectionToggle
-        canDrag={props.layer.selected && !isDragDisabled && !props.dragBlocked}
-        {...(props.onPointerStart ? { onPointerStart: props.onPointerStart } : {})}
-        autoNavigateSelectedLayer={props.autoNavigateSelectedLayer === true}
-        layer={props.layer}
-      />
+      <div className="flex items-center gap-1">
+        <LayerSelectionToggle
+          canDrag={props.layer.selected && !isDragDisabled && !props.dragBlocked}
+          {...(props.onPointerStart ? { onPointerStart: props.onPointerStart } : {})}
+          autoNavigateSelectedLayer={props.autoNavigateSelectedLayer === true}
+          layer={props.layer}
+        />
+        {props.layer.layerMask ? <LayerMaskControls layer={props.layer} /> : null}
+      </div>
       <LayerInlineActionsSlot
         editableName={editableName}
         expandedActionsVisible={

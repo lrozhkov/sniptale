@@ -15,6 +15,7 @@ import type {
 } from '../../features/video/review/advanced/types';
 import { buildReviewTimeMap, createReviewTimeMap } from '../../features/video/review/timeline';
 import { FakeEngine, renderRuntime } from './review-audio-runtime.test-support';
+import { createReviewMaster } from '../../workflows/video-review/audio-master';
 import type { ReviewPlaybackPresentationClock } from './playback-presentation-clock';
 import type {
   ReviewTransportAudioRequest,
@@ -343,6 +344,64 @@ it('uses the accepted controller position at sixteen seconds before the React se
   expect(engine.stops).toBe(stops);
   act(() => f.controls.stopPlayback());
   expect(engine.stops).toBeGreaterThan(stops);
+});
+
+it('arms the output meter before dry native playback and isolates temporary comparisons', async () => {
+  const request = transportRequest(1, 3);
+  const output = {
+    prepare: vi.fn(async () => {}),
+    start: vi.fn(),
+    stop: vi.fn(),
+  };
+  const engine = Object.assign(new FakeEngine(), { master: output });
+  const master = createReviewMaster();
+  const f = renderRuntime({
+    master,
+    createEngine: () => engine,
+    transportControl: { readPosition: () => request.position },
+  });
+  await act(async () => root.render(<f.Harness />));
+  expect(await f.controls.preparePlayback(request)).toBe(true);
+  expect(output.prepare).toHaveBeenCalledOnce();
+  expect(output.start).toHaveBeenCalledExactlyOnceWith(3, false);
+  act(() => f.controls.startPlayback(request));
+  expect(engine.scheduled).toHaveLength(0);
+  act(() => f.controls.stopPlayback());
+  expect(output.stop).toHaveBeenCalledOnce();
+  await act(async () => root.render(<f.Harness masterAudition />));
+  expect(await f.controls.preparePlayback(request)).toBe(true);
+  expect(output.start).toHaveBeenLastCalledWith(3, true);
+});
+
+it('cannot arm the output meter after a transport abort during registration', async () => {
+  const request = transportRequest(1, 4);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const output = {
+    prepare() {
+      entered.resolve();
+      return release.promise;
+    },
+    start: vi.fn(),
+    stop: vi.fn(),
+  };
+  const engine = Object.assign(new FakeEngine(), { master: output });
+  const controller = new AbortController();
+  const failure = vi.fn();
+  const f = renderRuntime({
+    master: createReviewMaster(),
+    createEngine: () => engine,
+    transportControl: { readPosition: () => request.position },
+    onFailure: failure,
+  });
+  await act(async () => root.render(<f.Harness />));
+  const pending = f.controls.preparePlayback(request, controller.signal);
+  await entered.promise;
+  controller.abort();
+  release.resolve();
+  expect(await pending).toBe(false);
+  expect(output.start).not.toHaveBeenCalled();
+  expect(failure).not.toHaveBeenCalled();
 });
 
 it('does not start controlled audio from React playing or seek updates', async () => {
@@ -2947,4 +3006,53 @@ it('reports audio playStart subphases during preparePlayback and suppresses late
   });
   expect(lateStages).toEqual(['audio-admit-start']);
   act(() => f.controls.stopPlayback());
+});
+
+it('refuses native fallback when a speed ramp needs an independent PCM clock', async () => {
+  const engine = Object.assign(new FakeEngine(), {
+    supportsMappedOriginal: vi.fn(async () => false),
+  });
+  const edits = [
+    {
+      id: 'ramp',
+      kind: 'speed',
+      start: 2,
+      end: 10,
+      requestedStart: 2,
+      requestedEnd: 10,
+      rate: 4,
+      audio: 'speed',
+      ramp: {
+        version: 1,
+        mode: 'speed',
+        curve: 'smooth',
+        sourceStart: 2,
+        sourceEnd: 10,
+        seconds: 2.45,
+        inSeconds: 0.4,
+        outSeconds: 0.8,
+        windowStart: 0,
+        windowEnd: 2.45,
+      },
+    },
+  ] as const;
+  const onFailure = vi.fn();
+  const f = renderRuntime({
+    createEngine: () => engine,
+    mappedOriginal: false,
+    onFailure,
+    originalSource: {
+      file: new Blob(['original']),
+      segments: buildReviewTimeMap(12, edits),
+      edits,
+    },
+  });
+  await act(async () => root.render(<f.Harness />));
+  await act(async () => {
+    expect(
+      await f.controls.preparePlayback(transportRequest(1, 2.2), new AbortController().signal)
+    ).toBe(false);
+  });
+  expect(engine.supportsMappedOriginal).toHaveBeenCalledOnce();
+  expect(onFailure).toHaveBeenCalledOnce();
 });

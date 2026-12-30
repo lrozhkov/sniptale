@@ -5,22 +5,28 @@
 import { spawn } from 'node:child_process';
 
 import {
+  collectSensitiveEnvironmentValues,
+  sanitizeBoundedConsoleOutput,
+} from '../../runtime/observability/sanitize.mjs';
+import {
   emitCommandResult,
   getOptionValue,
   isExecutedAsScript,
   parseFilesArgument,
 } from '../../runtime/process/shared-cli.mjs';
-import { runRepoNodeEntry } from '../../runtime/process/shared-process.mjs';
+import { runCommand, runRepoNodeEntry } from '../../runtime/process/shared-process.mjs';
 import { fromRelativePath } from '../../analysis/repository/shared-paths.mjs';
 import {
   HARNESS_QA_SUITE,
   PRODUCT_QA_SUITE,
   normalizeQaSuite,
 } from '../../composition/scope/qa-scope.mjs';
+import { requireUnitExecution } from './unit-execution.mjs';
 import { createUnitTestPlan, expandRelatedTestScope } from './unit-test-plan.mjs';
 
 const testEnv = {
   SNIPTALE_QA_LANE_PROCESS: null,
+  SNIPTALE_UNIT_EXECUTION_REPORT: null,
   SNIPTALE_HARNESS_VITEST_PARTITION: null,
   SNIPTALE_PRODUCT_VITEST_PARTITION: null,
   SNIPTALE_PRODUCT_VITEST_POOL: null,
@@ -70,11 +76,7 @@ export function createUnitTestArgs({
   ];
   const operands = directFiles.length > 0 ? directFiles : relatedFiles;
 
-  if (directFiles.length > 0) {
-    if (allowNoTests) {
-      args.push('--passWithNoTests');
-    }
-  } else if (relatedFiles.length > 0) {
+  if (!directFiles.length && relatedFiles.length > 0) {
     args.push('--run');
     if (allowNoTests) {
       args.push('--passWithNoTests');
@@ -105,6 +107,7 @@ export function createUnitTestArgs({
 }
 
 export function createUnitTestEnv({
+  localToolsOnly = false,
   coverage = false,
   coverageMode = DEFAULT_COVERAGE_MODE,
   coverageTargets = [],
@@ -119,6 +122,8 @@ export function createUnitTestEnv({
     ...testEnv,
     SNIPTALE_VITEST_TIMEOUT_MODE: WRAPPER_TIMEOUT_MODE,
     SNIPTALE_VITEST_SUITE: normalizedSuite,
+    SNIPTALE_VITEST_LOCAL_TOOLS_ONLY:
+      normalizedSuite === HARNESS_QA_SUITE && localToolsOnly ? '1' : null,
     ...(pool ? { SNIPTALE_PRODUCT_VITEST_POOL: pool } : {}),
     ...(harnessPartition ? { SNIPTALE_HARNESS_VITEST_PARTITION: harnessPartition } : {}),
     ...(productPartition ? { SNIPTALE_PRODUCT_VITEST_PARTITION: productPartition } : {}),
@@ -151,14 +156,111 @@ export function resolveHarnessUnitTestPartitions({
     : [null];
 }
 
-function combineUnitTestResults(results) {
-  const failed = results.find((result) => result.status !== 0);
+// A crash confined to one worker does not cancel the caller's other test suites.
+const WORKER_FAULTS = new Set(['SIGABRT', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGSEGV']);
+
+export function isTestExecutionInterrupted(error) {
+  return (
+    error?.name === 'AbortError' ||
+    ['ABORT_ERR', 'ENOMEM', 'ENFILE', 'EMFILE', 'EAGAIN'].includes(error?.code) ||
+    isInterrupted(error)
+  );
+}
+
+function executionError(error) {
+  return {
+    status: null,
+    signal: error?.signal,
+    interrupted: isTestExecutionInterrupted(error),
+    stderr: sanitizeBoundedConsoleOutput(error?.message ?? 'Test process execution failed.', {
+      sensitiveValues: collectSensitiveEnvironmentValues(),
+    }),
+  };
+}
+
+function runIndependentTest(run) {
+  try {
+    const result = run();
+    return typeof result?.then === 'function' ? result.then(undefined, executionError) : result;
+  } catch (error) {
+    return executionError(error);
+  }
+}
+
+function isInterrupted(result) {
+  if (result?.interrupted || result?.resourceExhausted) return true;
+  if (result?.outputOverflow && result.signal === 'SIGKILL') return false;
+  // A wrapper can translate a terminating signal into an exit code (e.g. 137).
+  return result?.signal ? !WORKER_FAULTS.has(result.signal) : result?.status >= 128;
+}
+
+function joinOutput(parts) {
+  return parts.filter(Boolean).reduce((text, part) => {
+    const separator = text && !text.endsWith('\n') ? '\n' : '';
+    return text + separator + part;
+  }, '');
+}
+
+function describeTestProcess(name, result) {
+  if (!result) return `[${name}] execution error`;
+  const status = result.signal
+    ? `signal ${result.signal}`
+    : result.status == null
+      ? 'execution error'
+      : `exit ${result.status}`;
+  return joinOutput([`[${name}] ${status}`, result.stderr]);
+}
+
+function combineUnitTestResults(names, results) {
+  const interruption = results.find(isInterrupted);
+  // A local failure can leave other workers runnable, but cannot authorize a diagnostic audit.
+  const abnormal = results.findIndex(
+    (result) => result?.error || ![0, 1, 2].includes(result?.status)
+  );
+  const failed =
+    abnormal >= 0
+      ? abnormal
+      : results.findIndex(
+          (result) => result.status !== 0 || result.signal || isInterrupted(result)
+        );
+  const incomplete = results.some(
+    (result) => result?.error || (!result?.signal && !Number.isInteger(result?.status))
+  );
+  const signal = interruption?.signal ?? results.find((result) => result?.signal)?.signal;
+  // Checkpoint and CI forward text and a single exit code. Keep each result in the failure report.
+  const stderr =
+    failed >= 0 && names.length > 1
+      ? names.map((name, index) =>
+          index < results.length
+            ? describeTestProcess(name, results[index])
+            : `[${name}] not run (interrupted)`
+        )
+      : results.map((result) => result?.stderr);
   return {
     ...results.at(-1),
-    status: failed?.status ?? 0,
-    stderr: results.map((result) => result.stderr ?? '').join(''),
-    stdout: results.map((result) => result.stdout ?? '').join(''),
+    ...(signal ? { signal } : {}),
+    ...(interruption || incomplete ? { interrupted: true } : {}),
+    status: failed < 0 ? 0 : interruption?.status || results[failed]?.status || 1,
+    stderr: joinOutput(stderr),
+    stdout: joinOutput(results.map((result) => result?.stdout)),
   };
+}
+
+export function runTestsInOrder(tests) {
+  const results = [];
+  const next = () => {
+    const { run } = tests[results.length];
+    const pending = tests.length === 1 ? run() : runIndependentTest(run);
+    return withProcessResult(pending, (result) => {
+      results.push(result);
+      if (results.length < tests.length && !isInterrupted(result)) return next();
+      return combineUnitTestResults(
+        tests.map((test) => test.name),
+        results
+      );
+    });
+  };
+  return next();
 }
 
 function terminateChildProcessGroup(child) {
@@ -226,6 +328,7 @@ export function runRepoNodeEntryAsync(
     child.once('close', (status, signal) => {
       resolve({
         status: overflowed ? 1 : (status ?? 1),
+        ...(overflowed ? { outputOverflow: true } : {}),
         signal,
         stdout,
         stderr: overflowed
@@ -254,33 +357,83 @@ export async function runFullHarnessUnitTests({
   const concurrency = Math.min(workerBudget, HARNESS_PARTITIONS.length);
   const maxWorkers = Math.max(1, Math.floor(workerBudget / concurrency));
   const args = createUnitTestArgs({ allowNoTests: false });
+  const run = (harnessPartition) =>
+    execute(args[0], args.slice(1), {
+      cwd,
+      env: {
+        ...createUnitTestEnv({ harnessPartition, suite: HARNESS_QA_SUITE }),
+        SNIPTALE_QA_VITEST_MAX_WORKERS: String(maxWorkers),
+      },
+    });
   const results = [];
   for (let offset = 0; offset < HARNESS_PARTITIONS.length; offset += concurrency) {
     const wave = HARNESS_PARTITIONS.slice(offset, offset + concurrency);
-    results.push(
-      ...(await Promise.all(
-        wave.map((harnessPartition) =>
-          execute(args[0], args.slice(1), {
-            cwd,
-            env: {
-              ...createUnitTestEnv({
-                harnessPartition,
-                suite: HARNESS_QA_SUITE,
-                pool: null,
-              }),
-              SNIPTALE_QA_VITEST_MAX_WORKERS: String(maxWorkers),
-            },
-          })
-        )
-      ))
-    );
+    const pending = [];
+    for (const partition of wave) {
+      const result = runIndependentTest(() => run(partition));
+      pending.push(result);
+      if (isInterrupted(result)) break;
+    }
+    const completed = await Promise.all(pending);
+    results.push(...completed);
+    if (completed.some(isInterrupted)) break;
   }
-  return combineUnitTestResults(results);
+  return combineUnitTestResults(HARNESS_PARTITIONS, results);
+}
+
+const EDITOR_TEST_PATH = /^(?:\.\/)?(apps\/editor\/[\w.-]+\.test\.mjs)$/u;
+const EDITOR_TEST_ENV = new Set([
+  'HOME',
+  'PATH',
+  'XDG_CACHE_HOME',
+  'PLAYWRIGHT_BROWSERS_PATH',
+  'LOCALAPPDATA',
+  'SYSTEMROOT',
+  'USERPROFILE',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+]);
+
+function withProcessResult(result, next) {
+  return typeof result?.then === 'function' ? result.then(next) : next(result);
+}
+
+function runSelectedEditorTests(files, { cwd, executeNode }) {
+  // runCommand merges its environment. Remove inherited clients, credentials and Node hooks.
+  const env = Object.fromEntries(
+    Object.keys(process.env)
+      .filter((name) => !EDITOR_TEST_ENV.has(name.toUpperCase()))
+      .map((name) => [name, null])
+  );
+  const args = ['--test', '--test-concurrency=1', '--test-reporter=tap', ...files];
+  const result = executeNode(process.execPath, args, { cwd, env, stdio: 'pipe' });
+  return withProcessResult(result, (node) => {
+    // Successful process output is otherwise discarded by the focused checkpoint.
+    const counts = node.stdout?.match(/^# (?:tests|pass|fail|cancelled|skipped|todo) \d+$/gmu);
+    if (counts)
+      process.stdout.write('node:test ' + files.join(' ') + '\n' + counts.join('\n') + '\n');
+    return node;
+  });
+}
+
+function splitDirectTests(directFiles, suite) {
+  if (suite !== PRODUCT_QA_SUITE) return { vitest: directFiles, editor: [] };
+  const editor = new Set();
+  const vitest = [];
+  for (const file of directFiles) {
+    const match = EDITOR_TEST_PATH.exec(file);
+    if (match) editor.add(match[1]);
+    else vitest.push(file);
+  }
+  return { vitest, editor: [...editor] };
 }
 
 export function runUnitTests({
+  localToolsOnly = false,
   coverage = false,
   coverageMode,
+  coverageDirectory,
   coverageTargets = [],
   directFiles = [],
   maxWorkers = null,
@@ -291,6 +444,7 @@ export function runUnitTests({
   cwd,
   env = process.env,
   execute = runRepoNodeEntry,
+  executeNode = runCommand,
 } = {}) {
   const normalizedSuite = normalizeQaSuite(suite);
   const inheritedProductPool =
@@ -303,51 +457,56 @@ export function runUnitTests({
     pool: effectivePool,
     suite: normalizedSuite,
   });
-  const partitions =
-    normalizedSuite === 'harness'
-      ? harnessPartitions.map((harnessPartition) => ({ harnessPartition, productPartition: null }))
-      : [{ harnessPartition: null, productPartition: null }];
-  const run = (args, { harnessPartition, productPartition }) =>
-    execute(args[0], args.slice(1), {
-      cwd,
-      env: createUnitTestEnv({
-        coverage,
-        coverageMode,
-        coverageTargets,
-        harnessPartition,
-        pool: effectivePool,
-        productPartition,
-        productProjects: !focused && effectivePool == null && normalizedSuite === PRODUCT_QA_SUITE,
-        suite: normalizedSuite,
-      }),
-      stdio: 'pipe',
-    });
-  const runPartitions = (args) => {
-    if (partitions.length === 1) {
-      const result = run(args, partitions[0]);
-      return typeof result?.then === 'function'
-        ? result.then((value) => combineUnitTestResults([value]))
-        : combineUnitTestResults([result]);
-    }
-    const results = [];
-    for (const partition of partitions) {
-      const result = run(args, partition);
-      results.push(result);
-      if (result.status !== 0) break;
-    }
-    const combined = combineUnitTestResults(results);
-    return combined;
-  };
+  const vitestTests = (args, runVitest = execute) =>
+    harnessPartitions.map((harnessPartition) => ({
+      name: harnessPartition ?? 'vitest',
+      run: () =>
+        runVitest(
+          args[0],
+          coverage && coverageDirectory
+            ? [
+                ...args.slice(1),
+                '--coverage.reportOnFailure=true',
+                '--coverage.reportsDirectory=' + coverageDirectory,
+              ]
+            : args.slice(1),
+          {
+            cwd,
+            env: createUnitTestEnv({
+              localToolsOnly,
+              coverage,
+              coverageMode,
+              coverageTargets,
+              harnessPartition,
+              pool: effectivePool,
+              productProjects:
+                !focused && effectivePool == null && normalizedSuite === PRODUCT_QA_SUITE,
+              suite: normalizedSuite,
+            }),
+            stdio: 'pipe',
+          }
+        ),
+    }));
   if (directFiles.length > 0) {
-    const args = createUnitTestArgs({
-      allowNoTests: true,
-      coverage,
-      directFiles,
-      maxWorkers,
-      pool: effectivePool,
-    });
-
-    return runPartitions(args);
+    const { vitest, editor } = splitDirectTests(directFiles, normalizedSuite);
+    const tests = vitest.length
+      ? vitestTests(
+          createUnitTestArgs({
+            coverage,
+            directFiles: vitest,
+            maxWorkers,
+            pool: effectivePool,
+          }),
+          requireUnitExecution(execute, { directFiles: vitest })
+        )
+      : [];
+    if (editor.length) {
+      tests.push({
+        name: 'node:test',
+        run: () => runSelectedEditorTests(editor, { cwd, executeNode }),
+      });
+    }
+    return runTestsInOrder(tests);
   }
 
   const plan = createUnitTestPlan({ relatedFiles, coverage, requireTests });
@@ -359,7 +518,14 @@ export function runUnitTests({
     relatedFiles: plan.expandedRelatedFiles,
   });
 
-  return runPartitions(args);
+  const runVitest =
+    focused && !plan.allowNoTests
+      ? requireUnitExecution(execute, {
+          relatedFiles: plan.expandedRelatedFiles,
+          suite: normalizedSuite,
+        })
+      : execute;
+  return runTestsInOrder(vitestTests(args, runVitest));
 }
 
 if (isExecutedAsScript(import.meta.url)) {

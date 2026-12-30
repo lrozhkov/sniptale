@@ -4,9 +4,25 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ScenarioRecorderSidebar } from '.';
+import { resolvePrivateContentInput } from '../../../platform/dom-host/ui-roots';
+import { dispatchBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import type { ScenarioRecorderSidebarPosition } from './position';
 import type { ScenarioRecorderSidebarStep } from './types';
 import type { ScenarioSidebarControlsProps } from './controls';
+import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+
+const trusted = vi.hoisted(() => new WeakSet<Event>());
+vi.mock('../../../platform/trusted-events', () => ({
+  isTrustedDomEvent: (event: Event) => event.isTrusted || trusted.has(event),
+}));
+vi.mock('@sniptale/ui/styles?inline', () => ({
+  default: '.sniptale-select-menu { max-height: 16rem }',
+}));
+
+const send = vi.hoisted(() => vi.fn());
+vi.mock('../../../application/runtime-services/services', () => ({
+  getContentRuntimeServices: () => ({ messaging: { sendRuntimeMessage: send } }),
+}));
 
 vi.mock('../../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../platform/i18n')>()),
@@ -16,6 +32,33 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
 const onDeleteStep = vi.fn();
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
+const privateRoots = new WeakMap<Element, ShadowRoot>();
+
+function projectButton() {
+  return container!.querySelector<HTMLButtonElement>(
+    '[data-ui="content.scenario.sidebar.project-button"]'
+  )!;
+}
+
+function pickerHost() {
+  return container!.querySelector<HTMLElement>(
+    '[data-ui="content.scenario.sidebar.project-picker"]'
+  );
+}
+
+function pickerRoot() {
+  const root = privateRoots.get(pickerHost()!);
+  if (!root) throw new Error('Missing private recorder menu');
+  return root;
+}
+
+async function activate(button: Element) {
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+  trusted.add(event);
+  await act(async () => {
+    button.dispatchEvent(event);
+  });
+}
 
 const DEFAULT_STEPS: ScenarioRecorderSidebarStep[] = [
   {
@@ -63,7 +106,9 @@ async function renderSidebar(
   forcedHighlightStepId: string | null = null,
   forcedHighlightVersion = 0,
   position: ScenarioRecorderSidebarPosition = { x: 300, y: 96 },
-  controls: Partial<ScenarioSidebarControlsProps & { pendingProjectSelection: boolean }> = {}
+  controls: Partial<
+    ScenarioSidebarControlsProps & { pendingProjectSelection: boolean; projectName: string }
+  > = {}
 ) {
   if (!container) {
     container = document.createElement('div');
@@ -80,6 +125,7 @@ async function renderSidebar(
         onProjectSelect={vi.fn(async () => undefined)}
         onSetCaptureMode={vi.fn(async () => undefined)}
         projectId="project-1"
+        projectName="Scenario"
         projects={[]}
         pendingProjectSelection={false}
         {...controls}
@@ -93,7 +139,6 @@ async function renderSidebar(
         onMoveStep={vi.fn()}
         finishBusy={false}
         onSidebarHeaderMouseDown={vi.fn()}
-        projectName="Scenario"
         position={position}
         recentSteps={recentSteps}
         sidebarRef={{ current: null }}
@@ -106,9 +151,170 @@ async function renderSidebar(
 }
 
 beforeEach(() => {
+  const attach = Element.prototype.attachShadow;
+  vi.spyOn(Element.prototype, 'attachShadow').mockImplementation(function (
+    this: Element,
+    init: ShadowRootInit
+  ) {
+    const shadow = attach.call(this, init);
+    if (init.mode === 'closed') privateRoots.set(this, shadow);
+    return shadow;
+  });
+  send.mockReset().mockResolvedValue({ success: false });
   onDeleteStep.mockClear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
+});
+
+it('ignores a page click on the project button or capture mode', async () => {
+  const onSetCaptureMode = vi.fn();
+  await renderSidebar([], 0, null, 0, { x: 300, y: 96 }, { onSetCaptureMode });
+  await act(async () => {
+    projectButton().click();
+    container!
+      .querySelector<HTMLButtonElement>(
+        '[data-ui="content.scenario.sidebar.capture-mode.by-click"]'
+      )!
+      .click();
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(pickerHost()).toBeNull();
+  expect(onSetCaptureMode).not.toHaveBeenCalled();
+});
+
+it('requests project paths only when the picker opens and keeps its portal and folder navigation inside', async () => {
+  const onProjectSelect = vi.fn(async () => undefined);
+  const overlay = document.createElement('div');
+  overlay.setAttribute('data-theme', 'dark');
+  document.body.append(overlay);
+  const open = overlay.attachShadow({ mode: 'open' });
+  container = open.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  send.mockResolvedValue({
+    success: true,
+    projectPicker: {
+      enabled: true,
+      incomplete: false,
+      folders: [{ id: 'one', name: 'Private course', parentId: null }],
+      projects: [
+        { id: 'two', name: 'Private guide', folderId: 'one' },
+        { id: 'three', name: 'Other guide', folderId: 'one' },
+      ],
+    },
+  });
+  const checkPublicDom = () => {
+    expect(open.innerHTML).not.toMatch(/Private course|Private guide|Other guide/u);
+    expect(document.body.outerHTML).not.toMatch(/Private course|Private guide|Other guide/u);
+  };
+  try {
+    await renderSidebar([], 0, null, 0, { x: 300, y: 96 }, { onProjectSelect });
+    expect(send).not.toHaveBeenCalled();
+    await activate(projectButton());
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: MessageType.SCENARIO_LIST_PROJECTS });
+    checkPublicDom();
+    const host = pickerHost()!;
+    expect(host.shadowRoot).toBeNull();
+    expect(Element.prototype.attachShadow).toHaveBeenCalledWith({
+      mode: 'closed',
+      clonable: false,
+      serializable: false,
+    });
+    const picker = pickerRoot();
+    expect(picker.querySelector('style')?.textContent).toContain('max-height: 256px');
+    expect(picker.querySelector('[data-ui$="picker.project"]')).toBeNull();
+    const directory = picker.querySelector('[data-ui="library-picker.directories"] button')!;
+    expect(directory.textContent).toContain('Private course');
+    await activate(directory);
+    expect(onProjectSelect).not.toHaveBeenCalled();
+    const project = picker.querySelector<HTMLButtonElement>('[data-ui$="picker.project"]')!;
+    expect(project.title).toBe('Private guide');
+    expect(picker.textContent).toContain('Other guide');
+    await act(async () => project.click());
+    expect(onProjectSelect).not.toHaveBeenCalled();
+    const path = picker.querySelector<HTMLButtonElement>(
+      '[aria-label="shared.libraryPicker.path"]'
+    )!;
+    act(() =>
+      path.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowDown',
+          bubbles: true,
+          composed: true,
+        })
+      )
+    );
+    const portal = picker.getElementById(path.getAttribute('aria-controls')!)!;
+    expect(portal.textContent).toContain('Private course');
+    expect(portal.getAttribute('data-theme')).toBe('dark');
+    expect(portal.contains(picker.activeElement)).toBe(true);
+    checkPublicDom();
+    const option = portal.querySelector('[role="option"]')!;
+    act(() => {
+      option.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+    });
+    expect(portal.isConnected).toBe(true);
+    act(() =>
+      option.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          composed: true,
+        })
+      )
+    );
+    expect(portal.isConnected).toBe(false);
+    expect(picker.activeElement).toBe(path);
+    expect(pickerHost()).toBe(host);
+    await activate(project);
+    expect(onProjectSelect).toHaveBeenCalledExactlyOnceWith('two');
+    expect(pickerHost()).toBeNull();
+    expect(open.activeElement).toBe(projectButton());
+    checkPublicDom();
+    await renderSidebar(
+      [],
+      0,
+      null,
+      0,
+      { x: 300, y: 96 },
+      {
+        projectId: 'two',
+        projectName: 'Private guide',
+      }
+    );
+    expect(projectButton().title).toBe('Private guide');
+    expect(projectButton().textContent).toContain('Private guide');
+    expect(open.innerHTML).not.toMatch(/Private course|Other guide/u);
+    expect(document.body.outerHTML).not.toMatch(/Private course|Other guide/u);
+  } finally {
+    overlay.remove();
+  }
+});
+
+it('accepts a private bridge activation but ignores synthetic mode changes in the picker portal', async () => {
+  send.mockResolvedValue({
+    success: true,
+    projectPicker: { enabled: true, incomplete: false, folders: [], projects: [] },
+  });
+  await renderSidebar();
+  await act(async () => {
+    dispatchBridgedMouseEvent(projectButton(), 'click', new MouseEvent('pointerdown'));
+  });
+  const picker = pickerRoot();
+  const mode = picker.querySelector<HTMLButtonElement>('[aria-label="shared.libraryPicker.mode"]')!;
+  await activate(mode);
+  const portal = picker.getElementById(mode.getAttribute('aria-controls')!)!;
+  const option = portal.querySelector<HTMLButtonElement>('[role="option"]')!;
+  await act(async () => option.click());
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: MessageType.SCENARIO_LIST_PROJECTS });
+  expect(portal.isConnected).toBe(true);
+  await activate(option);
+  expect(send).toHaveBeenLastCalledWith({
+    type: MessageType.SCENARIO_LIST_PROJECTS,
+    folderMode: false,
+  });
+  expect(portal.isConnected).toBe(false);
+  expect(picker.activeElement).toBe(mode);
 });
 
 it('keeps project selection and capture mode inside the panel', async () => {
@@ -128,34 +334,16 @@ it('keeps project selection and capture mode inside the panel', async () => {
   );
 
   expect(container?.textContent).toContain('scenario.content.sidebarEmpty');
-  await act(async () => {
-    container
-      ?.querySelector<HTMLButtonElement>(
-        '[data-ui="content.scenario.sidebar.capture-mode.by-click"]'
-      )
-      ?.click();
-  });
+  await activate(
+    container!.querySelector('[data-ui="content.scenario.sidebar.capture-mode.by-click"]')!
+  );
   expect(onSetCaptureMode).toHaveBeenCalledWith('by-click');
 
-  act(() => {
-    container
-      ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
-      ?.click();
-  });
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).not.toBeNull();
-  await act(async () => {
-    container
-      ?.querySelector<HTMLButtonElement>(
-        '[data-ui="content.scenario.sidebar.project-picker.project"]'
-      )
-      ?.click();
-  });
+  await activate(projectButton());
+  expect(pickerHost()).not.toBeNull();
+  await activate(pickerRoot().querySelector('[data-ui$="picker.project"]')!);
   expect(onProjectSelect).toHaveBeenCalledWith('project-2');
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).toBeNull();
+  expect(pickerHost()).toBeNull();
 });
 
 it('opens project selection when a captured step awaits a project', async () => {
@@ -167,12 +355,13 @@ it('opens project selection when a captured step awaits a project', async () => 
     { x: 300, y: 96 },
     {
       pendingProjectSelection: true,
+      projects: [{ id: 'pending', name: 'Private fallback' }],
     }
   );
 
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).not.toBeNull();
+  expect(pickerHost()).not.toBeNull();
+  expect(pickerRoot().textContent).toContain('Private fallback');
+  expect(container!.outerHTML).not.toContain('Private fallback');
 });
 
 it('retains the chooser on a failed project switch and disables by-click during editing', async () => {
@@ -197,68 +386,38 @@ it('retains the chooser on a failed project switch and disables by-click during 
     )?.disabled
   ).toBe(true);
 
-  act(() => {
-    container
-      ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
-      ?.click();
-  });
-  await act(async () => {
-    container
-      ?.querySelector<HTMLButtonElement>(
-        '[data-ui="content.scenario.sidebar.project-picker.project"]'
-      )
-      ?.click();
-  });
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).not.toBeNull();
+  await activate(projectButton());
+  await activate(pickerRoot().querySelector('[data-ui$="picker.project"]')!);
+  expect(pickerHost()).not.toBeNull();
   expect(container?.textContent).toContain('Scenario');
 });
 
 it('dismisses the project chooser with Escape or an outside pointer press', async () => {
   await renderSidebar();
-  const trigger = container?.querySelector<HTMLButtonElement>(
-    '[data-ui="content.scenario.sidebar.project-button"]'
-  );
-  act(() => trigger?.click());
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).not.toBeNull();
+  await activate(projectButton());
+  expect(pickerHost()).not.toBeNull();
 
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).toBeNull();
+  expect(pickerHost()).toBeNull();
 
-  act(() => trigger?.click());
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).not.toBeNull();
+  expect(document.activeElement).toBe(projectButton());
+  await activate(projectButton());
+  expect(pickerHost()).not.toBeNull();
   act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).toBeNull();
+  expect(pickerHost()).toBeNull();
 });
 
 it('closes project selection before opening step confirmation so Escape closes the dialog', async () => {
   await renderSidebar();
-  act(() =>
-    container
-      ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
-      ?.click()
-  );
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).not.toBeNull();
+  await activate(projectButton());
+  expect(pickerHost()).not.toBeNull();
 
   await act(async () => {
     container
       ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.step-delete"]')
       ?.click();
   });
-  expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker"]')
-  ).toBeNull();
+  expect(pickerHost()).toBeNull();
   expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
 
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
@@ -273,6 +432,7 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -600,12 +760,9 @@ it('preserves deliberate outside focus when the preview closes', async () => {
 it('clears the controlled project query, restores field focus, and does not create a project', async () => {
   const onCreateProject = vi.fn(async () => undefined);
   await renderSidebar(DEFAULT_STEPS, 0, null, 0, { x: 300, y: 96 }, { onCreateProject });
-  act(() =>
-    container
-      ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.project-button"]')
-      ?.click()
-  );
-  const input = container?.querySelector<HTMLInputElement>(
+  await activate(projectButton());
+  const picker = pickerRoot();
+  const input = picker.querySelector<HTMLInputElement>(
     '[data-ui="content.scenario.sidebar.project-picker.search-input"]'
   );
   if (!input) throw new Error('Missing project search input');
@@ -616,13 +773,18 @@ it('clears the controlled project query, restores field focus, and does not crea
     );
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const clear = container?.querySelector<HTMLButtonElement>('.sniptale-field-clear');
+  const clear = picker.querySelector<HTMLButtonElement>('.sniptale-field-clear')!;
   expect(clear?.getAttribute('title')).toContain('scenario.content.projectSearchPlaceholder');
-  act(() => clear?.click());
+  await activate(clear);
   expect(input.value).toBe('');
-  expect(document.activeElement).toBe(input);
+  expect(picker.activeElement).toBe(input);
+  const host = pickerHost()!;
+  expect(resolvePrivateContentInput(host)).toBe(input);
   expect(
-    container?.querySelector('[data-ui="content.scenario.sidebar.project-picker.create-button"]')
+    picker.querySelector('[data-ui="content.scenario.sidebar.project-picker.create-button"]')
   ).toBeNull();
   expect(onCreateProject).not.toHaveBeenCalled();
+  await activate(projectButton());
+  expect(pickerHost()).toBeNull();
+  expect(resolvePrivateContentInput(host)).toBeNull();
 });

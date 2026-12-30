@@ -1,10 +1,17 @@
+import { parseS3Location, s3Prefix, S3_ACCOUNT_ID, type S3Location } from '../../../sync-s3';
 import { isSyncWorkspaceDiscoveryName, parseSyncWorkspaceIdentity } from '../../../sync-workspace';
+import {
+  MAX_MEDIA_ARCHIVE_ENTRIES,
+  MAX_MEDIA_ARCHIVE_INFLATED_BYTES,
+} from '../../../../composition/archive-transfer/contracts';
 import type { SyncCheckpointReceipt } from '../../../../composition/persistence/sync-capture/checkpoint-contracts';
 import { SYNC_CHECKPOINT_INTERVALS } from '../../../../composition/persistence/sync-capture/checkpoint-contracts';
 import type {
   SyncCacheStatus,
   SyncCacheRootStatus,
   SyncCacheReleaseResult,
+  SyncCacheRepairResult,
+  SyncCacheRepairTarget,
   SyncCacheTrimResult,
 } from '../../../sync-cache';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
@@ -12,14 +19,17 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   connectionUuid,
   parseConnectionAuthentication,
+  parseUnboundSyncAuthentication,
   parseConnectionRootUrl,
   parseSyncConnectionIdentity,
   parseSyncWorkspaceSource,
   parseSyncStoragePolicy,
+  sameSyncConnectionIdentity,
 } from '../../../../composition/persistence/remote-connection/model';
 import { parseSyncQueueScope } from '../../../../composition/persistence/sync-capture/queue-model';
 import type {
   SyncNativeEditingRoot,
+  SyncOriginalDownloadUsage,
   SyncLibraryBackupOptions,
   SyncCredentialLease,
   SyncProductCommand,
@@ -77,12 +87,12 @@ export function parseSyncCredentialLease(input: unknown): SyncCredentialLease | 
       }
     : null;
 }
-function authentication(value: unknown, accountId?: string) {
-  if (!isRecord(value)) return null;
-  return parseConnectionAuthentication(
-    value,
-    accountId ?? (typeof value['username'] === 'string' ? value['username'] : '')
-  );
+function addressFields(value: Record<string, unknown>, url: string): { s3?: S3Location } | null {
+  if (!Object.hasOwn(value, 's3')) return {};
+  const location = parseS3Location(value['s3']);
+  if (!location || value['accountId'] !== S3_ACCOUNT_ID || s3Prefix(location, url) === null)
+    return null;
+  return { s3: location };
 }
 /** Parse an exact logical version, without accepting remote keys or native counters. */
 export function parseSyncRemoteSelection(value: unknown): SyncRemoteSelection | null {
@@ -141,6 +151,7 @@ export function parseSyncLibraryBackupOptions(value: unknown): SyncLibraryBackup
     !isRecord(value) ||
     (value['scope'] !== 'all' && value['scope'] !== 'selected') ||
     !exact(value, [
+      ...(value['requireFolders'] === true ? ['requireFolders'] : []),
       'includeDrafts',
       'includeSourceMetadata',
       'includeTelemetry',
@@ -171,6 +182,7 @@ export function parseSyncLibraryBackupOptions(value: unknown): SyncLibraryBackup
     selected = { mediaAssetIds, scenarioProjectIds, videoProjectIds };
   }
   return {
+    ...(value['requireFolders'] === true ? { requireFolders: true as const } : {}),
     includeDrafts: value['includeDrafts'],
     includeSourceMetadata: value['includeSourceMetadata'],
     includeTelemetry: value['includeTelemetry'],
@@ -180,24 +192,91 @@ export function parseSyncLibraryBackupOptions(value: unknown): SyncLibraryBackup
   };
 }
 
+function originalDownloadUsage(value: unknown): SyncOriginalDownloadUsage | null {
+  if (!isRecord(value) || !exact(value, ['bytes', 'objects'])) return null;
+  const { bytes, objects } = value;
+  return ordinal(bytes) &&
+    bytes <= MAX_MEDIA_ARCHIVE_INFLATED_BYTES &&
+    ordinal(objects) &&
+    objects <= MAX_MEDIA_ARCHIVE_ENTRIES &&
+    (objects > 0 || bytes === 0)
+    ? { bytes, objects }
+    : null;
+}
+
+function scenarioExportFields(value: Record<string, unknown>) {
+  const usage = originalDownloadUsage(value['originalUsage']);
+  if (
+    !exact(value, ['kind', 'projectId', 'exportId', ...(usage ? ['originalUsage'] : [])]) ||
+    !text(value['projectId']) ||
+    !text(value['exportId'])
+  )
+    return null;
+  return {
+    projectId: value['projectId'],
+    exportId: value['exportId'],
+    ...(usage ? { originalUsage: usage } : {}),
+  };
+}
+
+function repairTarget(value: unknown): SyncCacheRepairTarget | null {
+  if (!isRecord(value) || !exact(value, ['expected', 'operationId']) || !text(value['operationId']))
+    return null;
+  const expected = parseSyncConnectionIdentity(value['expected']);
+  return expected ? { expected, operationId: value['operationId'] } : null;
+}
+
 export function parseSyncProductWork(value: unknown): SyncProductWork | null {
   if (!isRecord(value)) return null;
+  if (
+    value['kind'] === 'native-repair' &&
+    exact(value, ['kind', 'root', 'expected', 'operationId'])
+  ) {
+    const root = nativeRoot(value['root']);
+    const target = repairTarget({ expected: value['expected'], operationId: value['operationId'] });
+    return root && target ? { kind: 'native-repair', root, ...target } : null;
+  }
   if (value['kind'] === 'library-backup-prepare' && exact(value, ['kind', 'expected', 'options'])) {
     const expected = parseSyncConnectionIdentity(value['expected']);
     const options = parseSyncLibraryBackupOptions(value['options']);
     return expected && options ? { kind: 'library-backup-prepare', expected, options } : null;
   }
   if (
-    value['kind'] === 'scenario-export-prepare' &&
-    exact(value, ['kind', 'projectId', 'exportId']) &&
-    text(value['projectId']) &&
-    text(value['exportId'])
-  )
-    return {
-      kind: 'scenario-export-prepare',
-      projectId: value['projectId'],
-      exportId: value['exportId'],
-    };
+    value['kind'] === 'native-prepare' &&
+    value['fromPicker'] === true &&
+    exact(value, ['kind', 'root', 'fromPicker'])
+  ) {
+    const root = nativeRoot(value['root']);
+    return root?.rootKind === 'media' || root?.rootKind === 'video-review'
+      ? { kind: 'native-prepare', root, fromPicker: true }
+      : null;
+  }
+  if (
+    value['kind'] === 'file-read' &&
+    exact(value, ['kind', 'selection', 'exportId', 'channelId', 'usage'])
+  ) {
+    const selection = parseSyncRemoteSelection(value['selection']);
+    const usage = originalDownloadUsage(value['usage']);
+    const exportId = value['exportId'];
+    if (!selection || !usage || !connectionUuid(value['channelId'])) return null;
+    if (
+      (selection.rootKind === 'media' && exportId === null) ||
+      (selection.rootKind === 'scenario-project' && text(exportId))
+    )
+      return { kind: 'file-read', selection, exportId, channelId: value['channelId'], usage };
+    return null;
+  }
+  if (value['kind'] === 'scenario-export-prepare') {
+    const fields = scenarioExportFields(value);
+    return fields ? { kind: 'scenario-export-prepare', ...fields } : null;
+  }
+  if (value['kind'] === 'backup-prepare' && exact(value, ['kind', 'root', 'originalUsage'])) {
+    const root = nativeRoot(value['root']);
+    const originalUsage = originalDownloadUsage(value['originalUsage']);
+    return root?.rootKind === 'media' && originalUsage
+      ? { kind: 'backup-prepare', root, originalUsage }
+      : null;
+  }
   if (
     value['kind'] === 'backup-prepare' &&
     exact(value, ['kind', 'root', 'includeMontageHistory'])
@@ -306,15 +385,22 @@ export function parseSyncProductCommand(value: unknown): SyncProductCommand | nu
     exact(value, ['kind', 'expected', 'authentication'])
   ) {
     const expected = parseSyncConnectionIdentity(value['expected']);
-    const auth = authentication(value['authentication']);
+    const auth = parseUnboundSyncAuthentication(value['authentication']);
     return expected && auth
       ? { kind: 'connection-authentication', expected, authentication: auth }
       : null;
   }
   if (
-    (value['kind'] === 'connection-local-only' || value['kind'] === 'connection-resume') &&
-    exact(value, ['kind', 'expected'])
+    value['kind'] === 'connection-local-only' &&
+    exact(value, ['kind', 'expected', 'snapshotDigest'])
   ) {
+    const expected = parseSyncConnectionIdentity(value['expected']);
+    const snapshotDigest = value['snapshotDigest'];
+    return expected && typeof snapshotDigest === 'string' && /^[a-f0-9]{64}$/u.test(snapshotDigest)
+      ? { kind: 'connection-local-only', expected, snapshotDigest }
+      : null;
+  }
+  if (value['kind'] === 'connection-resume' && exact(value, ['kind', 'expected'])) {
     const expected = parseSyncConnectionIdentity(value['expected']);
     return expected ? { kind: value['kind'], expected } : null;
   }
@@ -375,17 +461,26 @@ export function parseSyncProductCommand(value: unknown): SyncProductCommand | nu
     const fields = [
       'kind',
       field,
+      ...(Object.hasOwn(value, 's3') ? ['s3'] : []),
       'accountId',
       'authentication',
       ...(value['kind'] === 'workspace-discover' ? ['previous'] : []),
     ];
     if (!exact(value, fields) || !text(value['accountId'], 1024)) return null;
     const url = parseConnectionRootUrl(value[field]);
-    const auth = authentication(value['authentication'], value['accountId']);
-    if (!url || !auth) return null;
+    if (!url) return null;
+    const address = addressFields(value, url);
+    if (!address) return null;
+    const auth = parseConnectionAuthentication(
+      value['authentication'],
+      value['accountId'],
+      address.s3 ? 's3' : 'webdav'
+    );
+    if (!auth) return null;
     if (value['kind'] === 'workspace-create')
       return {
         kind: 'workspace-create',
+        ...address,
         parentUrl: url,
         accountId: value['accountId'],
         authentication: auth,
@@ -395,6 +490,7 @@ export function parseSyncProductCommand(value: unknown): SyncProductCommand | nu
     if (value['previous'] !== null && previous?.kind !== 'join') return null;
     return {
       kind: 'workspace-discover',
+      ...address,
       rootUrl: url,
       accountId: value['accountId'],
       authentication: auth,
@@ -407,7 +503,7 @@ export function parseSyncProductCommand(value: unknown): SyncProductCommand | nu
   ) {
     const source = parseSyncWorkspaceSource(value['source']);
     const expected = workspaceIdentity(value['expected']);
-    const auth = authentication(value['authentication']);
+    const auth = parseUnboundSyncAuthentication(value['authentication']);
     if (
       source?.kind !== 'join' ||
       !isSyncWorkspaceDiscoveryPrefix(value['prefix']) ||
@@ -433,7 +529,7 @@ export function parseSyncProductCommand(value: unknown): SyncProductCommand | nu
     ])
   ) {
     const source = parseSyncWorkspaceSource(value['source']);
-    const auth = authentication(value['authentication']);
+    const auth = parseUnboundSyncAuthentication(value['authentication']);
     if (
       !source ||
       !auth ||
@@ -453,7 +549,7 @@ export function parseSyncProductCommand(value: unknown): SyncProductCommand | nu
     exact(value, ['kind', 'source', 'authentication', 'storagePolicy'])
   ) {
     const source = parseSyncWorkspaceSource(value['source']);
-    const auth = authentication(value['authentication']);
+    const auth = parseUnboundSyncAuthentication(value['authentication']);
     const storagePolicy = parseSyncStoragePolicy(value['storagePolicy']);
     return source && auth && storagePolicy
       ? { kind: 'workspace-enroll', source, authentication: auth, storagePolicy }
@@ -525,6 +621,8 @@ export function parseSyncProductExecutorRequest(value: unknown): SyncProductExec
       !scope ||
       !authorization ||
       !work ||
+      (work.kind === 'native-repair' &&
+        !sameSyncConnectionIdentity(work.expected, authorization)) ||
       (Object.hasOwn(cmd, 'credentialLease') && !credentialLease)
     )
       return null;
@@ -562,8 +660,10 @@ export function parseSyncProductJob(value: unknown): SyncProductJobSnapshot | nu
     !connectionUuid(value['requestId']) ||
     (value['kind'] !== 'backup-prepare' &&
       value['kind'] !== 'native-release' &&
+      value['kind'] !== 'native-repair' &&
       value['kind'] !== 'cache-trim' &&
       value['kind'] !== 'native-prepare' &&
+      value['kind'] !== 'file-read' &&
       value['kind'] !== 'scenario-export-prepare' &&
       value['kind'] !== 'library-backup-prepare' &&
       value['kind'] !== 'catalog-refresh' &&
@@ -590,6 +690,8 @@ export function parseSyncProductJob(value: unknown): SyncProductJobSnapshot | nu
     failureCode !== 'internal' &&
     failureCode !== 'selection-changed' &&
     failureCode !== 'unavailable' &&
+    failureCode !== 'catalog-storage' &&
+    failureCode !== 'metadata-limit' &&
     failureCode !== 'invalid-data'
   )
     return null;
@@ -629,13 +731,22 @@ function cacheStatus(value: unknown): SyncCacheStatus | null {
 function cacheRootStatus(value: unknown): SyncCacheRootStatus | null {
   if (
     !isRecord(value) ||
-    !exact(value, ['root', 'configured', 'pinned', 'ready', 'releaseAllowed']) ||
+    !exact(value, [
+      'root',
+      'configured',
+      'pinned',
+      'ready',
+      'releaseAllowed',
+      ...(Object.hasOwn(value, 'repair') ? ['repair'] : []),
+    ]) ||
     typeof value['configured'] !== 'boolean' ||
     typeof value['pinned'] !== 'boolean' ||
     typeof value['ready'] !== 'boolean' ||
     typeof value['releaseAllowed'] !== 'boolean'
   )
     return null;
+  const repair = Object.hasOwn(value, 'repair') ? repairTarget(value['repair']) : null;
+  if (Object.hasOwn(value, 'repair') && (!repair || !value['configured'])) return null;
   const root = nativeRoot(value['root']);
   return root
     ? {
@@ -644,8 +755,34 @@ function cacheRootStatus(value: unknown): SyncCacheRootStatus | null {
         pinned: value['pinned'],
         ready: value['ready'],
         releaseAllowed: value['releaseAllowed'],
+        ...(repair ? { repair } : {}),
       }
     : null;
+}
+function cacheRepair(value: unknown): SyncCacheRepairResult | null {
+  if (!isRecord(value) || !exact(value, ['checked', 'restored', 'unavailable', 'firstUnavailable']))
+    return null;
+  const checked = value['checked'];
+  const restored = value['restored'];
+  const unavailable = value['unavailable'];
+  const firstUnavailable = value['firstUnavailable'];
+  if (
+    !ordinal(checked) ||
+    !ordinal(restored) ||
+    !ordinal(unavailable) ||
+    restored + unavailable > checked ||
+    (firstUnavailable !== null && !ordinal(firstUnavailable))
+  )
+    return null;
+  if (firstUnavailable === null) {
+    if (unavailable !== 0) return null;
+  } else if (
+    unavailable === 0 ||
+    firstUnavailable < 1 ||
+    firstUnavailable > checked - unavailable + 1
+  )
+    return null;
+  return { checked, restored, unavailable, firstUnavailable };
 }
 function cacheRelease(value: unknown): SyncCacheReleaseResult | null {
   if (
@@ -698,17 +835,22 @@ function completion(value: unknown): SyncProductCompletion | null {
     const options = parseSyncLibraryBackupOptions(value['options']);
     return expected && options ? { kind: 'library-backup', expected, options } : null;
   }
-  if (
-    value['kind'] === 'scenario-export' &&
-    exact(value, ['kind', 'projectId', 'exportId']) &&
-    text(value['projectId']) &&
-    text(value['exportId'])
-  )
-    return {
-      kind: 'scenario-export',
-      projectId: value['projectId'],
-      exportId: value['exportId'],
-    };
+  if (value['kind'] === 'file' && exact(value, ['kind', 'size', 'digest', 'usage'])) {
+    const usage = originalDownloadUsage(value['usage']);
+    const { size, digest } = value;
+    return usage &&
+      usage.objects > 0 &&
+      ordinal(size) &&
+      size <= usage.bytes &&
+      typeof digest === 'string' &&
+      /^[a-f0-9]{64}$/u.test(digest)
+      ? { kind: 'file', usage, size, digest }
+      : null;
+  }
+  if (value['kind'] === 'scenario-export') {
+    const fields = scenarioExportFields(value);
+    return fields ? { kind: 'scenario-export', ...fields } : null;
+  }
   if (value['kind'] === 'cache-trim' && exact(value, ['kind', 'result'])) {
     const result = cacheTrim(value['result']);
     return result ? { kind: 'cache-trim', result } : null;
@@ -717,6 +859,18 @@ function completion(value: unknown): SyncProductCompletion | null {
     const root = nativeRoot(value['root']);
     const result = cacheRelease(value['result']);
     return root && result ? { kind: 'native-release', root, result } : null;
+  }
+  if (value['kind'] === 'native-repair' && exact(value, ['kind', 'root', 'result'])) {
+    const root = nativeRoot(value['root']);
+    const result = cacheRepair(value['result']);
+    return root && result ? { kind: 'native-repair', root, result } : null;
+  }
+  if (value['kind'] === 'native' && exact(value, ['kind', 'root', 'originalUsage'])) {
+    const root = nativeRoot(value['root']);
+    const originalUsage = originalDownloadUsage(value['originalUsage']);
+    return root?.rootKind === 'media' && originalUsage
+      ? { kind: 'native', root, originalUsage }
+      : null;
   }
   if (value['kind'] === 'native' && exact(value, ['kind', 'root'])) {
     const root = nativeRoot(value['root']);
@@ -742,13 +896,15 @@ function completion(value: unknown): SyncProductCompletion | null {
     connectionUuid(value['operationId'])
   )
     return { kind: 'resolution', operationId: value['operationId'] };
-  if (
-    value['kind'] === 'catalog' &&
-    exact(value, ['kind', 'count']) &&
-    ordinal(value['count']) &&
-    value['count'] <= 10000
-  )
-    return { kind: 'catalog', count: value['count'] };
+  if (value['kind'] === 'catalog' && ordinal(value['count']) && value['count'] <= 10000) {
+    if (exact(value, ['kind', 'count'])) return { kind: 'catalog', count: value['count'] };
+    const snapshotDigest = value['snapshotDigest'];
+    return exact(value, ['kind', 'count', 'snapshotDigest']) &&
+      typeof snapshotDigest === 'string' &&
+      /^[a-f0-9]{64}$/u.test(snapshotDigest)
+      ? { kind: 'catalog', count: value['count'], snapshotDigest }
+      : null;
+  }
   if (value['kind'] === 'replica' && exact(value, ['kind', 'selection'])) {
     const selection = parseSyncRemoteSelection(value['selection']);
     return selection ? { kind: 'replica', selection } : null;
@@ -913,7 +1069,13 @@ function status(value: unknown): SyncProductStatus | null {
     const c = value['connection'];
     if (
       !isRecord(c) ||
-      !exact(c, ['phase', 'rootUrl', 'accountId', 'expected']) ||
+      !exact(c, [
+        'phase',
+        'rootUrl',
+        'accountId',
+        'expected',
+        ...(Object.hasOwn(c, 's3') ? ['s3'] : []),
+      ]) ||
       !parseSyncConnectionIdentity(c['expected']) ||
       (c['phase'] !== 'active' && c['phase'] !== 'paused' && c['phase'] !== 'updating-auth') ||
       !parseConnectionRootUrl(c['rootUrl']) ||
@@ -922,14 +1084,27 @@ function status(value: unknown): SyncProductStatus | null {
     )
       return null;
     const expected = parseSyncConnectionIdentity(c['expected']);
-    if (!expected) return null;
-    connection = { expected, phase: c['phase'], rootUrl: c['rootUrl'], accountId: c['accountId'] };
+    const address = addressFields(c, c['rootUrl']);
+    if (!expected || !address) return null;
+    connection = {
+      ...address,
+      expected,
+      phase: c['phase'],
+      rootUrl: c['rootUrl'],
+      accountId: c['accountId'],
+    };
   }
   if (value['workspace'] !== null) {
     const w = value['workspace'];
     if (
       !isRecord(w) ||
-      !exact(w, ['source', 'phase', 'rootUrl', 'accountId']) ||
+      !exact(w, [
+        'source',
+        'phase',
+        'rootUrl',
+        'accountId',
+        ...(Object.hasOwn(w, 's3') ? ['s3'] : []),
+      ]) ||
       (w['phase'] !== 'planned' &&
         w['phase'] !== 'allocating' &&
         w['phase'] !== 'allocated' &&
@@ -941,8 +1116,15 @@ function status(value: unknown): SyncProductStatus | null {
     )
       return null;
     const source = parseSyncWorkspaceSource(w['source']);
-    if (!source) return null;
-    workspace = { source, phase: w['phase'], rootUrl: w['rootUrl'], accountId: w['accountId'] };
+    const address = addressFields(w, w['rootUrl']);
+    if (!source || !address) return null;
+    workspace = {
+      ...address,
+      source,
+      phase: w['phase'],
+      rootUrl: w['rootUrl'],
+      accountId: w['accountId'],
+    };
   }
   const parsedJob =
     value['workspaceJob'] === null ? null : parseSyncWorkspaceJobSnapshot(value['workspaceJob']);
@@ -1009,6 +1191,8 @@ export function parseSyncPopupRuntimeStatus(value: unknown): SyncPopupRuntimeSta
       'selection-changed',
       'unavailable',
       'invalid-data',
+      'catalog-storage',
+      'metadata-limit',
       'queue-problem',
       'permission-required',
       'index-coverage',
@@ -1100,6 +1284,7 @@ export function parseSyncProductResult(value: unknown): SyncProductResult | null
   if (value['kind'] === 'local-only-refused' && exact(value, ['kind', 'code'])) {
     const code = value['code'];
     return code === 'missing-bytes' ||
+      code === 'catalog-changed' ||
       code === 'local-changed' ||
       code === 'pending-outgoing' ||
       code === 'invalid-data'
@@ -1132,6 +1317,36 @@ export function parseSyncProductResult(value: unknown): SyncProductResult | null
   if (value['kind'] === 'operation' && exact(value, ['kind', 'job', 'completion'])) {
     const job = value['job'] === null ? null : parseSyncProductJob(value['job']);
     const done = value['completion'] === null ? null : completion(value['completion']);
+    if (
+      done?.kind === 'catalog' &&
+      done.snapshotDigest &&
+      (job?.kind !== 'catalog-refresh' || job.state !== 'ready' || job.failureCode !== null)
+    )
+      return null;
+    if (
+      done?.kind === 'native' &&
+      done.originalUsage &&
+      (job?.kind !== 'backup-prepare' || job.state !== 'ready' || job.failureCode !== null)
+    )
+      return null;
+    if (
+      done?.kind === 'scenario-export' &&
+      done.originalUsage &&
+      (job?.kind !== 'scenario-export-prepare' || job.state !== 'ready' || job.failureCode !== null)
+    )
+      return null;
+    if (job?.kind === 'file-read' || done?.kind === 'file') {
+      if (job?.kind !== 'file-read') return null;
+      if (job.state === 'ready') {
+        if (job.failureCode !== null || done?.kind !== 'file') return null;
+      } else if (done) return null;
+    }
+    if (job?.kind === 'native-repair' || done?.kind === 'native-repair') {
+      if (job?.kind !== 'native-repair') return null;
+      if (job.state === 'ready') {
+        if (job.failureCode !== null || done?.kind !== 'native-repair') return null;
+      } else if (done) return null;
+    }
     return (value['job'] === null || job) && (value['completion'] === null || done)
       ? { kind: 'operation', job, completion: done }
       : null;

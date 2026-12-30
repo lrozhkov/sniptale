@@ -3,10 +3,12 @@ import type { EffectBundleCatalogListItem } from '../../features/video/project/e
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
 import type { LibraryFilterItem } from '../../features/media-hub/library-filters';
 import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import type { PickerChoice } from '../library-preview/catalog';
 import type { MediaHubBackupExportOptions } from '../../workflows/media-hub-backup';
 
 export type ReviewAudioAsset = { filename: string; duration?: number };
 export type PresentationCard = LibraryFilterItem &
+  PickerChoice &
   Pick<MediaLibraryItem, 'kind' | 'id' | 'lifecycle' | 'savedIndependently'> & {
     microphone?: true;
   };
@@ -62,6 +64,7 @@ export type ReviewPresentationSource = {
     copy: boolean,
     signal: AbortSignal
   ): Promise<string>;
+  importAudio?(file: File, copy: boolean, signal: AbortSignal): Promise<string>;
   list(sequence?: true): Promise<[PresentationCard[], GallerySavedView[]]>;
   thumbnail(id: string, sequence?: true): Promise<string | null>;
 };

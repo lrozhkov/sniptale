@@ -21,7 +21,7 @@ import {
   type GpuPreviewRequest,
 } from './gpu-preview-plan';
 export { GPU_PREVIEW_LIMITS, GPU_PREVIEW_UNIFORM_BYTES } from './gpu-preview-plan';
-import { gpuPreviewShader } from './gpu-preview-shaders';
+import { blendShader, gpuPreviewShader } from './gpu-preview-shaders';
 import type {
   GpuPreviewFenceStateObserver,
   GpuPreviewMaterial,
@@ -92,27 +92,34 @@ function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat)
   ];
   const createEntry = (key: string, variant: PreviewPipelineVariant, advisory: boolean): Entry => {
     const { blend: _blend, ...shader } = variant;
-    const shaderKey = JSON.stringify(shader);
+    const shaderKey = JSON.stringify(variant.blend >= 6 ? variant : shader);
     let module = modules.get(shaderKey);
     if (!module) {
       module = device.createShaderModule({
-        code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
-          ...(variant.border ? { border: true } : {}),
-          ...(variant.backgroundWave ? { backgroundWave: true } : {}),
-          clip: variant.clip,
-          tint: variant.tint,
-        }),
+        code: blendShader(
+          gpuPreviewShader(variant.external, variant.effects, variant.masked, {
+            ...(variant.border ? { border: true } : {}),
+            ...(variant.backgroundWave ? { backgroundWave: true } : {}),
+            clip: variant.clip,
+            tint: variant.tint,
+          }),
+          variant.blend
+        ),
       });
       modules.set(shaderKey, module);
     }
     const blend = blends[variant.blend];
-    if (!blend) throw new Error('GPU preview blend is unavailable.');
+    if (!blend && variant.blend < 6) throw new Error('GPU preview blend is unavailable.');
     let entry!: Entry;
     const promise = device
       .createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module, entryPoint: 'vertex' },
-        fragment: { module, entryPoint: 'fragment', targets: [{ format, blend }] },
+        fragment: {
+          module,
+          entryPoint: 'fragment',
+          targets: [blend ? { format, blend } : { format }],
+        },
         primitive: { topology: 'triangle-list' },
       })
       .catch((error: unknown) => {
@@ -680,6 +687,22 @@ export async function createGpuPreviewRenderer(
         check(signal);
         return prepareGlProgram(selection, signal);
       },
+      prepareSourcePrepass(signal) {
+        check(signal);
+        const raster = { ...RASTER_EFFECTS_VARIANT, effects: false };
+        const video = { ...raster, external: true };
+        return compilePreparedVariants(
+          new Map([
+            [previewPipelineKey(raster), raster],
+            [previewPipelineKey(video), video],
+          ]),
+          [],
+          signal,
+          false,
+          false,
+          { includeBloom: false }
+        );
+      },
       async prepareSourceImageFilterPipeline(includeBloom = false, signal) {
         if (disposed || failure) return;
         pendingPreparations++;
@@ -728,7 +751,7 @@ export async function createGpuPreviewRenderer(
           const texture = device.createTexture({
             size: [width, height],
             format,
-            usage: 0x04 | 0x10, // TEXTURE_BINDING | RENDER_ATTACHMENT
+            usage: 0x01 | 0x04 | 0x10, // COPY_SRC | TEXTURE_BINDING | RENDER_ATTACHMENT
           });
           entry = { texture, reservation, ready: false, retired: false, readers: 1 };
           materials.set(source, entry);

@@ -97,6 +97,7 @@ function buildMultiItems(
   onClose: () => void
 ): CanvasContextMenuItem[] {
   return [
+    ...compoundItems(controller, onClose),
     ...buildVectorClipboardItems(controller, onClose, true),
     withMenuClose(
       {
@@ -151,6 +152,7 @@ function buildSingleItems(
   const singleLayerId = request.layer?.id ?? '';
 
   return [
+    ...compoundItems(controller, onClose),
     ...buildSinglePrimaryItems(controller, enabledSnapshot, onClose),
     ...buildSingleLayerStateItems(controller, onClose, request),
     {
@@ -252,6 +254,38 @@ function buildSingleDeleteItems(
       onClose
     ),
   ];
+}
+
+function compoundItems(
+  controller: CanvasContextMenuController,
+  onClose: () => void
+): CanvasContextMenuItem[] {
+  const createMask = controller.getCreateMaskAction?.();
+  if (createMask)
+    return [
+      withMenuClose(
+        {
+          id: 'create-mask',
+          label: translate('editor.toolbar.layerMaskCreate'),
+          onSelect: () => {
+            createMask();
+          },
+        },
+        onClose
+      ),
+    ];
+  const actions = controller.getCompoundActions?.();
+  return actions
+    ? [
+        {
+          id: 'contours',
+          label: translate('editor.toolbar.contours'),
+          type: 'submenu',
+          items: [],
+          compound: { actions, close: onClose },
+        },
+      ]
+    : [];
 }
 
 export function resolveCanvasContextMenuEnabledSnapshot(

@@ -7,6 +7,11 @@ import {
   type RecordingActionEvent,
   type VideoProjectCursorSample,
 } from '../../project/types';
+import { SpeedRamp } from '../speed-ramp';
+import { buildReviewTimeMap } from '../timeline';
+import { anchorReviewVisual } from '../visual-anchor';
+import { projectReviewCursorMotions, withReviewCursorMotionPath } from '../timeline-placement';
+import { evaluateReviewCursorFocus } from './cursor-focus-path';
 import { attachReviewRecordingWindow } from '../telemetry';
 import {
   DEFAULT_QUICK_EDIT_CURSOR_STYLE,
@@ -711,4 +716,30 @@ describe('Gallery cursor appearance capability gating and frame resolution', () 
       motionId: 'legacy',
     });
   });
+});
+
+it('shares the captured cursor easing with camera follow between keys after a ramp changes', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, curve: 'linear', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 2 }
+  );
+  const pointer = anchorReviewVisual(authoredMotion({ start: 0, end: 1 }), [
+    {
+      kind: 'speed',
+      rate: 2,
+      sourceStart: 0,
+      sourceEnd: 3,
+      resultStart: 0,
+      resultEnd: motion.profile.seconds,
+      ramp: motion.window(0, 3),
+    },
+  ]);
+  const cursorMotions = structuredClone(
+    projectReviewCursorMotions([pointer], buildReviewTimeMap(3, []))
+  );
+  const path = withReviewCursorMotionPath(undefined, cursorMotions);
+  const frame = resolveReviewCursorFrame({ cursorMotions, resultTime: 0.625, sourceTime: 0.625 });
+  expect(frame?.x).toBeCloseTo(0.5, 12);
+  expect(evaluateReviewCursorFocus(path!, 0.625)?.x).toBeCloseTo(0.5, 12);
+  expect(resolveReviewCursorFrame({ cursorMotions, resultTime: 1.5 })).toBeNull();
 });

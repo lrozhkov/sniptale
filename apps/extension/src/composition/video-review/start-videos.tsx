@@ -2,16 +2,19 @@ import { useMediaPreview } from './media-preview';
 import { useMediaBrowser } from './media-browser';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { matchesLibraryFilters } from '../../features/media-hub/library-filters';
-import { MediaDuration, ReviewSequenceLibrary } from './sequence-library';
+import { MediaDuration, ReviewSequenceLibrary, useLibraryFileDrop } from './sequence-library';
 import { Film } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { translate } from '../../platform/i18n';
 import type { EditorStartItem } from '../../ui/editor-start';
 import { EditorStartThumbnail } from '../../ui/editor-start/thumbnail';
 import { MediaLibraryList } from '../../ui/media-library-list';
+import { useFolderNavigation } from '../../ui/library-folders';
+import { usePickerFolders } from '../library-preview/folders';
 import type { ReviewStartSource, StartCatalog, StartVideo } from './start-source';
 import { reviewPlacementLabel } from './start-source';
 import { formatTime } from '../library-preview/time-format';
+import { partitionStartFiles, setPendingStartBatchFiles } from './batch-import';
 
 interface VideoPickerProps {
   anchor: HTMLElement | null;
@@ -156,9 +159,43 @@ function linkedProjects(props: VideoPickerProps, video: StartVideo) {
 export function ReviewStartVideos(props: VideoPickerProps) {
   const { action, catalog, status } = props;
   const [query, setQuery] = useState('');
+  const folders = useFolderNavigation(usePickerFolders('video-start'), catalog.videos, query, () =>
+    setQuery('')
+  );
   const [view, setView] = useState('all');
   const [group, setGroup] = useState<string | null>(props.groupId ?? null);
   const [selected, setSelected] = useState<StartVideo | null>(null);
+  const [stagedStartFiles, setStagedStartFiles] = useState<File[]>([]);
+  const [startBatchNotice, setStartBatchNotice] = useState<string | null>(null);
+
+  const handleStartFiles = (files: File[]) => {
+    if (!files.length || action.pending) return;
+    setStartBatchNotice(null);
+    const combined = [...stagedStartFiles, ...files];
+    const { primaryVideo, remainingFiles } = partitionStartFiles(combined);
+    if (!primaryVideo) {
+      setStagedStartFiles(combined);
+      setStartBatchNotice(
+        translate('gallery.videoReview.batchStartVideoRequired').replace(
+          '{count}',
+          String(combined.length)
+        )
+      );
+      return;
+    }
+    setStagedStartFiles([]);
+    setPendingStartBatchFiles(remainingFiles);
+    if (remainingFiles.length > 0) {
+      setStartBatchNotice(
+        translate('gallery.videoReview.batchStartQueuedNotice')
+          .replace('{name}', primaryVideo.name)
+          .replace('{count}', String(remainingFiles.length))
+      );
+    }
+    action.importVideo(primaryVideo);
+  };
+
+  const fileDrop = useLibraryFileDrop(action.pending, handleStartFiles);
   const active =
     selected &&
     catalog.videos.find((v) => v.id === selected.id && v.revision === selected.revision);
@@ -168,6 +205,7 @@ export function ReviewStartVideos(props: VideoPickerProps) {
       ? translate('gallery.videoReview.startMainScreen')
       : translate('gallery.videoReview.startChooseVideo');
   const back = () => {
+    setPendingStartBatchFiles([]);
     action.clear();
     if (selected) setSelected(null);
     else if (props.groupId) props.onClose();
@@ -175,7 +213,8 @@ export function ReviewStartVideos(props: VideoPickerProps) {
   };
   const select = (id: string) => {
     const video = catalog.videos.find((item) => item.id === id);
-    if (!video) return;
+    if (!video || video.remote?.conflict) return;
+    setPendingStartBatchFiles([]);
     action.clear();
     const groupId = video.recordingGroup?.groupId;
     if (
@@ -202,14 +241,21 @@ export function ReviewStartVideos(props: VideoPickerProps) {
   );
   const filter = views.find((entry) => view === 'view:' + entry.id);
   const videos =
-    filter && !group
-      ? catalog.videos.filter(
-          (video) =>
-            video.filters && matchesLibraryFilters(video.filters, filter.filters, Date.now())
-        )
-      : catalog.videos;
+    folders.enabled && !group
+      ? catalog.videos.filter(folders.accepts)
+      : filter && !group
+        ? catalog.videos.filter(
+            (video) =>
+              video.filters && matchesLibraryFilters(video.filters, filter.filters, Date.now())
+          )
+        : catalog.videos;
   const browser = useMediaBrowser(videos, (item) => item.filters, true);
-  const shown = visibleVideos(group ? videos : browser.rows, group, query, view);
+  const shown = visibleVideos(
+    group ? videos : browser.rows,
+    group,
+    query,
+    folders.enabled ? 'all' : view
+  );
   const preview = useMediaPreview(shown, (item) => item.filters, !!props.local);
   const thumbnail = (video: StartVideo) => <VideoThumbnail video={video} load={props.thumbnail} />;
   const content = (
@@ -218,6 +264,28 @@ export function ReviewStartVideos(props: VideoPickerProps) {
         <p role="status" className="px-5 pt-4 text-sm">
           {translate('common.states.loading')}
         </p>
+      )}
+      {startBatchNotice && (
+        <div
+          role={stagedStartFiles.length > 0 ? 'alert' : 'status'}
+          data-ui="gallery.videoReview.startBatchNotice"
+          className="flex flex-wrap items-center justify-between gap-2 px-5 pt-3 text-sm"
+        >
+          <span>{startBatchNotice}</span>
+          {stagedStartFiles.length > 0 && (
+            <ProductActionButton
+              compact
+              tone="secondary"
+              onClick={() => {
+                setStagedStartFiles([]);
+                setStartBatchNotice(null);
+                setPendingStartBatchFiles([]);
+              }}
+            >
+              {translate('gallery.videoReview.batchClearSelection')}
+            </ProductActionButton>
+          )}
+        </div>
       )}
       {action.duplicate && (
         <div role="alert" className="flex items-center gap-3 px-5 pt-4 text-sm">
@@ -256,6 +324,8 @@ export function ReviewStartVideos(props: VideoPickerProps) {
         <ProjectChoices video={active} action={action} projects={linkedProjects(props, active)} />
       ) : !selected || status !== 'ready' ? (
         <MediaLibraryList
+          navigation={group ? undefined : folders}
+          unavailable={(item) => !!item.remote?.conflict}
           label={title}
           items={shown}
           renderCard={preview.card}
@@ -277,11 +347,15 @@ export function ReviewStartVideos(props: VideoPickerProps) {
   );
   return (
     <ReviewSequenceLibrary
+      navigation={folders}
       controls={browser.controls}
       standalone="video.start.picker"
       anchor={props.anchor}
       title={title}
-      onClose={props.onClose}
+      onClose={() => {
+        setPendingStartBatchFiles([]);
+        props.onClose();
+      }}
       choosePreview={
         preview.item
           ? () => {
@@ -305,25 +379,34 @@ export function ReviewStartVideos(props: VideoPickerProps) {
       onViewChange={setView}
       busy={action.pending}
       onUpload={() => input.current?.click()}
+      {...fileDrop}
       step={
-        preview.item ? (
-          preview.render(thumbnail)
-        ) : group || selected ? (
-          <div className="review-media-results flex-col" data-size="medium">
-            {content}
-          </div>
+        group || selected || preview.item ? (
+          <>
+            {(group || selected) && (
+              <div
+                className={preview.item ? 'hidden' : 'review-media-results flex-col'}
+                inert={!!preview.item}
+                data-size="medium"
+              >
+                {content}
+              </div>
+            )}
+            {preview.render(thumbnail)}
+          </>
         ) : null
       }
     >
       <input
         type="file"
         hidden
+        multiple
         ref={input}
-        accept="video/webm,video/mp4,video/quicktime"
+        accept="video/webm,video/mp4,video/quicktime,image/*,audio/*"
         onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
+          const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = '';
-          if (file) action.importVideo(file);
+          handleStartFiles(files);
         }}
       />
       {!group && !selected && <div className="flex min-h-0 flex-1 flex-col">{content}</div>}

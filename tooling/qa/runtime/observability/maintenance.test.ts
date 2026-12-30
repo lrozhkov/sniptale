@@ -150,6 +150,75 @@ it('aggregates wrapper, control and opaque task statistics', () => {
   expect(stats.tasks).toMatchObject([{ id: 'task-17', problemsFound: 1 }]);
 });
 
+it('counts admitted inheritance as success without timing work that did not run', () => {
+  const rootDir = createRepository('qa-observability-outcomes-');
+  const run = createObservabilityRun({ wrapperId: 'ci:release', rootDir });
+  const control = { stepId: 'qa.rule.build', controlIds: ['qa.rule.build'] };
+  run.addStep({ ...control, outcome: 'passed', durationMs: 30 });
+  run.addStep({
+    ...control,
+    outcome: 'inherited',
+    inheritance: {
+      sourceProofSemanticDigest: `sha256:${'1'.repeat(64)}`,
+      sourceProofManifestDigest: `sha256:${'2'.repeat(64)}`,
+      sourceControlId: control.stepId,
+      sourceRunRecord: 'fast-proof/.tmp/qa-observability/runs/proof.json',
+      evidenceFiles: ['fast-proof/.tmp/qa-observability/runs/proof.json'],
+    },
+  });
+  run.addStep({ ...control, outcome: 'skipped', skipReasonId: 'no-applicable-targets' });
+  run.addStep({ ...control, outcome: 'blocked', problemIds: ['build.blocked'] });
+  run.addStep({
+    ...control,
+    outcome: 'problems-found',
+    problemIds: ['build.failed'],
+    durationMs: 40,
+  });
+  run.addStep({
+    ...control,
+    outcome: 'interrupted',
+    problemIds: ['build.stopped'],
+    durationMs: 50,
+  });
+  const record = run.finalize({ status: 'interrupted', exitCode: 130 });
+  expect(record.summary).toMatchObject({ passed: 2, skipped: 1, problemsFound: 2, interrupted: 1 });
+
+  const stats = collectRunStatistics({ rootDir });
+  for (const section of [stats.controls, stats.steps]) {
+    expect(section).toMatchObject([
+      {
+        id: control.stepId,
+        total: 6,
+        allPassed: 2,
+        problemsFound: 2,
+        interrupted: 1,
+        skipped: 1,
+        passRate: 0.4,
+        outcomes: {
+          passed: 1,
+          inherited: 1,
+          skipped: 1,
+          blocked: 1,
+          'problems-found': 1,
+          interrupted: 1,
+        },
+        timing: { minimumMs: 30, p50Ms: 40, maximumMs: 50 },
+      },
+    ]);
+  }
+  expect(stats.skipReasons).toEqual([{ id: 'no-applicable-targets', total: 1 }]);
+
+  const invalid = JSON.parse(fs.readFileSync(run.runPath, 'utf8'));
+  invalid.steps[1].inheritance = null;
+  fs.writeFileSync(run.runPath, JSON.stringify(invalid));
+  expect(collectRunStatistics({ rootDir })).toMatchObject({
+    invalidRecordCount: 1,
+    overall: { total: 0, passRate: null },
+    steps: [],
+    controls: [],
+  });
+});
+
 it('excludes skipped runs from aggregate pass rates', () => {
   const root = createRepository('qa-observability-skipped-stats-');
   const skipped = createObservabilityRun({

@@ -1,3 +1,6 @@
+import { inspectVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
@@ -1424,3 +1427,70 @@ it.each([
     }
   }
 );
+
+it('saves a complete ramp while undone and reopens redo after a lost acknowledgement', async () => {
+  const snapshot = initial();
+  snapshot.workspace.source.duration = 12;
+  let durable = snapshot;
+  const write = vi.fn(async () => snapshot);
+  const publish = vi.fn(async (args: { workspace: unknown; expectedRevision: number }) => {
+    const checked = inspectVideoWorkspace(args.workspace, readSpeedRamps);
+    if (!checked.workspace || durable.workspace.revision !== args.expectedRevision)
+      throw new Error('invalid');
+    durable = {
+      workspace: { ...checked.workspace, revision: args.expectedRevision + 1 },
+      draft: null,
+    };
+    if (args.expectedRevision === 1) throw new Error('lost acknowledgement');
+    return durable;
+  });
+  const deps = {
+    readVideoWorkspace: async () => durable,
+    commitVideoWorkspace: write,
+    moveVideoWorkspaceHistory: write,
+    saveVideoWorkspaceAdvanced: write,
+    saveVideoWorkspaceDraft: write,
+    saveVideoWorkspaceSnapshot: publish,
+  };
+  const session = createVideoReviewSession(snapshot, deps);
+  session.setAutosaveEnabled(false);
+  try {
+    const motion = SpeedRamp.create(
+      { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+      { mode: 'speed', rate: 4 }
+    );
+    const edit = {
+      id: 'typing',
+      kind: 'speed',
+      start: 2,
+      end: 10,
+      requestedStart: 2,
+      requestedEnd: 10,
+      rate: 4,
+      audio: 'speed',
+      ramp: motion.store(),
+    } as const;
+    await session.commit({ id: 'local-speed', at: 1, target: 'edit', before: null, after: edit });
+    await session.history('undo');
+
+    await expect(session.saveBuffered()).rejects.toThrow('lost acknowledgement');
+    expect(session.getSnapshot()).toMatchObject({ dirty: true, error: 'storage' });
+    await session.saveBuffered();
+    expect(publish).toHaveBeenCalledOnce();
+    expect(durable.workspace).toMatchObject({ formatVersion: 6, cursor: 0, revision: 2 });
+    const reopened = createVideoReviewSession(durable, deps);
+    reopened.setAutosaveEnabled(false);
+    try {
+      await reopened.history('redo');
+      expect(reopened.getSnapshot().document.edits).toEqual([edit]);
+      await reopened.saveBuffered();
+      expect(durable.workspace).toMatchObject({ formatVersion: 6, cursor: 1, revision: 3 });
+    } finally {
+      await reopened.dispose();
+    }
+    expect(write).not.toHaveBeenCalled();
+    expect(snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await session.dispose();
+  }
+});

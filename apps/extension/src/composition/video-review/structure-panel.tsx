@@ -1,3 +1,4 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
 import {
@@ -18,6 +19,7 @@ import {
   ArrowRight,
   BookOpen,
   CircleCheck,
+  Clapperboard,
   ChevronDown,
   GripVertical,
   EyeOff,
@@ -38,16 +40,20 @@ import {
   Bookmark,
   BookmarkPlus,
   Rows3,
+  List,
+  Merge,
 } from 'lucide-react';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
-import { ReviewInspectorColumns } from './inspector-sections';
+import { ReviewInspectorColumn, ReviewInspectorColumns } from './inspector-sections';
 import {
   ReviewButton,
+  ReviewHeadingIcon,
+  ReviewAddButton,
+  ReviewDetails,
   reviewIconButtonClassName,
   reviewTextButtonClassName,
   reviewNeutralCompactTrackButtonClassName,
 } from './controls';
-import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { SegmentedRow, SelectField } from '../../ui/compact-inspector-controls';
 import {
   chapterList,
@@ -62,6 +68,7 @@ import {
   sceneCreation,
   sceneItemDataAttributes,
   stamp,
+  structureFile,
   story,
   useStructure,
   type StoryModel,
@@ -183,31 +190,6 @@ function ScopeField({
       ]}
       onChange={(v) => change(v === 'move')}
     />
-  );
-}
-function Section({
-  label,
-  children,
-  group = false,
-  expanded = false,
-}: {
-  label: string;
-  children: ReactNode;
-  group?: boolean;
-  expanded?: boolean;
-}) {
-  const [open, setOpen] = useState(expanded);
-  return (
-    <InspectorDisclosureView
-      label={label}
-      level={group ? 'group' : 'section'}
-      open={open}
-      onOpenChange={setOpen}
-      dataUi="gallery.videoReview.disclosure"
-      bodyClassName="review-inspector-section-body"
-    >
-      {children}
-    </InspectorDisclosureView>
   );
 }
 export function Poster({ s, model }: { s: ProjectScene; model: StoryModel }) {
@@ -464,9 +446,13 @@ export function MarkerForm({
   input,
   confirm,
   cancel,
-}: { model: StoryModel; item: ProjectMarker } & MarkerPopupFields) {
+  onClose,
+}: { model: StoryModel; item: ProjectMarker; onClose?: () => void } & MarkerPopupFields) {
   const excluded = chapterClock(m.scenes, m.duration, m.intro)(item.time) === undefined;
-  const closeEditor = useCallback(() => m.edit(undefined), [m]);
+  const closeEditor = useCallback(() => {
+    onClose?.();
+    m.edit(undefined);
+  }, [m, onClose]);
   return (
     <MarkerFields
       {...item}
@@ -746,6 +732,12 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
         {m.gap && <p role="status">{story('groupGap')}</p>}
         {(!m.renaming || chosen.length > 1) && (
           <div className="story-line story-note-tools">
+            <EditorBackButton
+              label={story('backList')}
+              showLabel
+              onBack={() => m.setDetails(false)}
+            />
+            <span className="story-push" />
             <Tool
               neutral
               label={story('prev')}
@@ -792,10 +784,6 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                 )}
               </Tool>
             )}
-            <span className="story-push" />
-            <Tool label={story('backList')} onClick={() => m.setDetails(false)}>
-              <X size={15} />
-            </Tool>
           </div>
         )}
       </div>
@@ -803,14 +791,18 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
         <>
           <p className="story-scope">{m.scopeLabel}</p>
           <ReviewInspectorColumns>
-            <Section label={story('scope')}>
+            <ReviewDetails level="section" preferenceId="structure:scope" label={story('scope')}>
               <p>{story('lanes')}</p>
               <ScopeField label={story('graphics')} value={m.graphics} change={m.setGraphics} />
               <ScopeField label={story('music')} value={m.music} change={m.setMusic} />
               <p>{story('scopeNote')}</p>
-            </Section>
-            <div className="review-inspector-section-column">
-              <Section label={story('options')}>
+            </ReviewDetails>
+            <ReviewInspectorColumn>
+              <ReviewDetails
+                level="section"
+                preferenceId="structure:options"
+                label={story('options')}
+              >
                 <button
                   type="button"
                   className="story-action"
@@ -842,11 +834,16 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                       })
                     }
                   >
+                    <Merge size={15} aria-hidden />
                     {story('merge')}
                   </button>
                 )}
-              </Section>
-              <Section label={story('removeGroup')}>
+              </ReviewDetails>
+              <ReviewDetails
+                level="section"
+                preferenceId="structure:removeGroup"
+                label={story('removeGroup')}
+              >
                 {' '}
                 <button
                   type="button"
@@ -877,6 +874,7 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                         className="story-action"
                         onClick={() => ask(false)}
                       >
+                        <X size={14} aria-hidden />
                         {story('cancel')}
                       </button>
                       <button
@@ -888,6 +886,7 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                           void m.operate('delete', span);
                         }}
                       >
+                        <Trash2 size={14} aria-hidden />
                         {story('delete')}
                       </button>
                     </div>
@@ -903,8 +902,8 @@ function SceneForm({ model: m, s }: { model: StoryModel; s: ProjectScene }) {
                     {story('delete')}
                   </button>
                 )}
-              </Section>
-            </div>
+              </ReviewDetails>
+            </ReviewInspectorColumn>
           </ReviewInspectorColumns>
         </>
       )}
@@ -916,24 +915,50 @@ export function ExportChapters() {
   if (!m || (!m.scenes.length && !m.markers.length)) return null;
   return (
     <div className="story-export">
-      <Section label={story('chapters')}>
+      <ReviewDetails level="section" preferenceId="structure:chapters" label={story('chapters')}>
         <Chapters model={m} />
-      </Section>
+      </ReviewDetails>
     </div>
   );
 }
-function Chapters({ model: m, times = false }: { model: StoryModel; times?: boolean }) {
+function Chapters({
+  model: m,
+  times = false,
+  standalone = false,
+}: {
+  model: StoryModel;
+  times?: boolean;
+  standalone?: boolean;
+}) {
   const outputTime = chapterClock(m.scenes, m.duration, m.intro);
   const [copyError, setCopyError] = useState(false);
   const source = times ? 'times' : m.source;
   const [copied, mark] = useState('');
+  const scenes = times || source === 'markers' ? [] : m.scenes;
+  const markers = times || source === 'scenes' ? [] : m.markers;
+  const items = [
+    ...scenes.map((v) => ({
+      id: v.id,
+      title: v.title,
+      time: v.start,
+      on: v.chapter,
+      scene: true,
+      toggle: () => m.changeScene(v, { chapter: !v.chapter }),
+    })),
+    ...markers.map((v) => ({
+      id: v.id,
+      title: v.title || story('marker'),
+      time: v.time,
+      on: v.chapter,
+      scene: false,
+      toggle: () => m.updateMarker(v.id, { chapter: !v.chapter }),
+    })),
+  ].sort((a, b) => a.time - b.time);
   const rows =
     source === 'times'
       ? m.markers
       : chapterList({ scenes: m.scenes, markers: m.markers }, source, m.duration, m.intro);
-  const text = rows
-    .map(({ time, title }) => stamp(time, !times) + ' ' + (title || story('marker')))
-    .join('\n');
+  const text = structureFile(rows, times, false);
   const field = useRef<HTMLTextAreaElement>(null);
   async function copy() {
     setCopyError(false);
@@ -952,18 +977,7 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
     setTimeout(() => mark(''), 1600);
   }
   function download(csv: boolean) {
-    const file = csv
-      ? '\uFEFF' +
-        rows
-          .map(
-            ({ time, title }) =>
-              stamp(time, !times) +
-              ',"' +
-              (title || story('marker')).replace(/^([\s]*[=+@-])/, "'$1").replaceAll('"', '""') +
-              '"'
-          )
-          .join('\r\n')
-      : text;
+    const file = csv ? structureFile(rows, times, true) : text;
     const link = document.createElement('a');
     link.download = (source === 'times' ? 'markers' : 'chapters') + (csv ? '.csv' : '.txt');
     link.href = URL.createObjectURL(new Blob([file], { type: csv ? 'text/csv' : 'text/plain' }));
@@ -977,7 +991,6 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
       ) : (
         <>
           <strong>{story('publish')}</strong>
-          <p>{story('chapterHint')}</p>
           <SelectField<typeof m.source>
             label={story('chapterSource')}
             value={m.source}
@@ -988,32 +1001,16 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
               { value: 'markers', label: story('markers') },
             ]}
           />
-          <Section group label={story('chapterItems')} expanded>
-            <div>
-              {[
-                ...(source === 'markers'
-                  ? []
-                  : m.scenes.map((v) => ({
-                      id: v.id,
-                      title: v.title,
-                      time: v.start,
-                      on: v.chapter,
-                      scene: true,
-                      toggle: () => m.changeScene(v, { chapter: !v.chapter }),
-                    }))),
-                ...(source === 'scenes'
-                  ? []
-                  : m.markers.map((v) => ({
-                      id: v.id,
-                      title: v.title || story('marker'),
-                      time: v.time,
-                      on: v.chapter,
-                      scene: false,
-                      toggle: () => m.updateMarker(v.id, { chapter: !v.chapter }),
-                    }))),
-              ]
-                .sort((a, b) => a.time - b.time)
-                .map((item) => {
+          {items.length > 0 && <p>{story('chapterHint')}</p>}
+          {items.length > 0 && (
+            <ReviewDetails
+              level={standalone ? 'section' : 'group'}
+              preferenceId="structure:chapter-items"
+              label={story('chapterItems')}
+              initiallyOpen
+            >
+              <div>
+                {items.map((item) => {
                   const finalTime = outputTime(item.time);
                   const excluded = finalTime === undefined;
                   return (
@@ -1047,8 +1044,9 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
                     </button>
                   );
                 })}
-            </div>
-          </Section>
+              </div>
+            </ReviewDetails>
+          )}
         </>
       )}
       {rows.length ? (
@@ -1068,19 +1066,31 @@ function Chapters({ model: m, times = false }: { model: StoryModel; times?: bool
           <div className="story-line">
             {copyError && <p role="alert">{story('copyError')}</p>}
             <ReviewButton
+              leadingIcon={copied === text ? Check : Copy}
               label={story(copied === text ? 'copied' : times ? 'copyTimes' : 'copy')}
               onClick={() => void copy()}
             />
             <span className="story-push" />
-            {['TXT', 'CSV'].map((ext) => (
-              <ReviewButton key={ext} label={ext} onClick={() => download(ext === 'CSV')}>
-                {ext}
-              </ReviewButton>
-            ))}
+            <div className="story-line">
+              {['TXT', 'CSV'].map((ext) => (
+                <ReviewButton
+                  key={ext}
+                  leadingIcon={Download}
+                  label={ext + ' · ' + story(times ? 'times' : 'chapters')}
+                  onClick={() => download(ext === 'CSV')}
+                >
+                  {ext}
+                </ReviewButton>
+              ))}
+            </div>
           </div>
         </>
+      ) : times || (source === 'markers' && !markers.length) ? (
+        <p>{story('noMarkers')}</p>
+      ) : source === 'scenes' && !scenes.length ? (
+        <p>{story('empty')}</p>
       ) : (
-        <p>{story(times ? 'noMarkers' : 'emptyChapters')}</p>
+        <p>{story('emptyChapters')}</p>
       )}
     </div>
   );
@@ -1089,17 +1099,29 @@ export function StructurePanel({
   id,
   heightButton,
   taskName,
+  taskList,
+  separateInbox = false,
+  onHistoryBack,
   taskActions,
+  all = false,
+  presentationButton,
 }: {
+  all?: boolean;
+  presentationButton?: ReactNode;
   id: string;
   heightButton: ReactNode;
   taskName: ReactNode;
+  taskList?: ReactNode;
+  separateInbox?: boolean;
+  onHistoryBack?: (() => void) | undefined;
   taskActions: ReactNode;
 }) {
   const m = useStructure();
   const panel = useRef<HTMLElement>(null);
   const tab = m?.panel ?? (m?.tasksActive ? 'tasks' : null);
   const open = !!tab;
+  const taskPage = tab === 'tasks' && !taskList;
+  const taskInbox = taskPage && (all || separateInbox);
   const details = m?.panel === 'scenes' && m.details && m.chosen.length > 0;
   const previousView = useRef({ details, renaming: m?.renaming });
   useLayoutEffect(() => {
@@ -1129,7 +1151,7 @@ export function StructurePanel({
     chosenId = m?.chosen[0]?.id;
   useLayoutEffect(() => {
     const box = list.current,
-      row = box?.querySelector<HTMLElement>('[data-selected=true]');
+      row = box?.querySelector<HTMLElement>('.story-item[data-selected=true]');
     if (!box || !row || dragging) return;
     const rect = row.getBoundingClientRect(),
       viewport = box.getBoundingClientRect();
@@ -1140,23 +1162,204 @@ export function StructurePanel({
     if (!open) return;
     const previous = document.activeElement;
     panel.current
-      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?.querySelector<HTMLElement>(
+        all ? '.story-head button' : '[role="tab"][aria-selected="true"]'
+      )
       ?.focus({ preventScroll: true });
     return () => {
       if (previous instanceof HTMLElement && previous.isConnected)
         previous.focus({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, all]);
+  const markerRow = useRef<HTMLButtonElement>(null);
+  const markerFocus = useRef<'name' | HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const target = markerFocus.current;
+    markerFocus.current = null;
+    if (target !== 'name') {
+      target?.focus();
+      return;
+    }
+    const field = panel.current?.querySelector<HTMLInputElement>('[data-structure-marker] input');
+    field?.focus();
+    field?.select();
+  }, [m]);
   if (!m || !tab) return null;
+  const back = () => {
+    if (taskInbox && onHistoryBack) onHistoryBack();
+    else m.show(taskInbox ? 'scenes' : null);
+  };
   const inside = m.activeScene;
   const cuts = m.markers.filter((v) => v.chapter && v.time > 0 && v.time < m.duration);
   const selected = m.chosen[0];
   const create = sceneCreation(m);
+  const scenes = (
+    <>
+      <div className="story-line">
+        <ReviewAddButton
+          label={create.label}
+          icon={create.split ? <Scissors size={16} aria-hidden /> : undefined}
+          title={create.split && !m.canSplit ? story('splitInside') : create.label}
+          disabled={create.disabled}
+          onClick={() => void create.run()}
+        />
+        {!create.fromRange && m.free(m.clipRange) && (
+          <button
+            type="button"
+            className="story-action"
+            disabled={m.busy}
+            onClick={() => void m.create(m.clipRange)}
+          >
+            {story('fromClip')}
+          </button>
+        )}
+      </div>
+      {!m.scenes.length && <p>{story('empty')}</p>}
+      {!m.scenes.length && cuts.length > 0 && (
+        <button
+          type="button"
+          className="story-action"
+          disabled={m.busy}
+          onClick={() => {
+            const points = [...new Set([0, ...cuts.map((v) => v.time), m.duration])].sort(
+              (a, b) => a - b
+            );
+            void m.save({
+              scenes: points.slice(0, -1).map((t, i) => {
+                const s = m.make(t, points[i + 1]!, i);
+                return {
+                  ...s,
+                  title: m.markers.find((v) => v.time === t && v.chapter)?.title || s.title,
+                };
+              }),
+            });
+          }}
+        >
+          {story('auto')}
+        </button>
+      )}
+      {!!m.scenes.length && (
+        <div className="story-list">
+          {m.scenes.map((s) => (
+            <div key={s.id} {...sceneItemDataAttributes(m, s)} className="story-item">
+              {m.renaming && selected === s ? (
+                <div className="story-inline-name">
+                  <SceneName m={m} s={s} />
+                  <Tool label={story('play') + ' · ' + s.title} onClick={() => m.playScene(s)}>
+                    <Play size={13} />
+                  </Tool>
+                </div>
+              ) : (
+                <div className="story-line">
+                  <SceneButton
+                    model={m}
+                    scene={s}
+                    type="button"
+                    className="story-row"
+                    aria-keyshortcuts="F2"
+                    aria-current={inside === s}
+                    title={s.title + ' · ' + story('reorder')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'F2' && !e.repeat) {
+                        e.preventDefault();
+                        m.show('scenes');
+                        m.choose(s);
+                        m.rename(true);
+                      }
+                    }}
+                    onDoubleClick={() => m.fit(s)}
+                  >
+                    <GripVertical size={14} aria-label={story('reorder')} />
+                    <Poster s={s} model={m} />
+                    <span>{s.title}</span>
+                    {s.excluded && <EyeOff size={14} aria-label={story('excluded')} />}
+                    <time>{stamp(s.end - s.start)}</time>
+                  </SceneButton>
+                  <Tool label={story('play') + ' · ' + s.title} onClick={() => m.playScene(s)}>
+                    <Play size={13} />
+                  </Tool>
+                  <Tool
+                    label={story('sceneSettings') + ' · ' + s.title}
+                    onClick={() => m.inspect(s)}
+                  >
+                    <ChevronRight size={15} />
+                  </Tool>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+  const markers = (
+    <>
+      <div className="story-line">
+        <ReviewAddButton
+          label={story('add')}
+          disabled={m.busy}
+          aria-keyshortcuts="M"
+          onClick={() => {
+            markerFocus.current = 'name';
+            m.addMarker();
+          }}
+        />
+      </div>
+      {!m.markers.length && <p>{story('emptyMarkers')}</p>}
+      {m.markers.map((item) => (
+        <div
+          key={item.id}
+          className="story-item"
+          data-selected={m.marker === item}
+          data-structure-marker={item.id}
+        >
+          <button
+            ref={m.marker === item ? markerRow : undefined}
+            type="button"
+            aria-expanded={m.marker === item}
+            className="story-row"
+            onClick={() => {
+              if (m.marker === item) m.edit(undefined);
+              else {
+                markerFocus.current = 'name';
+                m.openMarker(item);
+              }
+            }}
+          >
+            <Flag size={14} fill="currentColor" data-ink={item.color} />
+            <span>{item.title || story('marker')}</span>
+            {item.clipId && <Link2 size={14} />}
+            <time>{stamp(item.time)}</time>
+            {m.marker === item ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+          {m.marker === item && (
+            <MarkerForm
+              model={m}
+              item={item}
+              onClose={() => {
+                markerFocus.current = markerRow.current;
+              }}
+            />
+          )}
+        </div>
+      ))}
+      {!!m.markers.length && (
+        <ReviewDetails
+          level={all ? 'group' : 'section'}
+          preferenceId="structure:times"
+          label={story('times')}
+        >
+          <Chapters model={m} times />
+        </ReviewDetails>
+      )}
+    </>
+  );
+  const chapters = <Chapters model={m} standalone={!all} />;
   return (
     <section
       ref={panel}
       className="structure-panel"
-      data-tasks={tab === 'tasks'}
+      data-tasks={taskPage}
       aria-label={story('title')}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -1164,194 +1367,117 @@ export function StructurePanel({
           if (m.renaming) m.rename(false);
           else if (details) m.setDetails(false);
           else if (tab === 'scenes' && m.chosen.length) m.clearScenes();
-          else m.show(null);
+          else back();
           e.stopPropagation();
         }
       }}
     >
-      <div className="story-line story-head">
-        <Tool label={story('close')} onClick={() => m.show(null)}>
-          <ArrowLeft size={17} />
-        </Tool>
-        <strong>{story('title')}</strong>
-        {tab === 'tasks' && taskName}
+      <header className="review-inspector-header story-line story-head">
+        <EditorBackButton label={taskInbox ? story('title') : story('close')} onBack={back} />
+        <h2 className="review-track-heading flex min-w-0 items-center gap-2 text-sm font-semibold">
+          <ReviewHeadingIcon icon={taskInbox ? CircleCheck : Clapperboard} />
+          <span className="review-track-heading-title truncate">
+            {taskInbox ? translate('gallery.videoReview.comments') : story('title')}
+          </span>
+        </h2>
+        {taskPage && taskName}
         <span className="story-push" />
-        {tab === 'tasks' && taskActions}
+        {taskPage && taskActions}
+        {!taskInbox && presentationButton}
         {heightButton}
-      </div>
-      <ReviewInspectorSectionNavigation
-        variant="track"
-        id={id}
-        label={story('title')}
-        value={tab}
-        items={[
-          { id: 'scenes', label: story('scenes'), icon: Rows3 },
-          { id: 'markers', label: story('markers'), icon: Flag },
-          { id: 'tasks', label: translate('gallery.videoReview.comments'), icon: CircleCheck },
-          { id: 'chapters', label: story('chapters'), icon: BookOpen },
-        ]}
-        onChange={(v) =>
-          m.show(v === 'tasks' || v === 'chapters' || v === 'markers' ? v : 'scenes')
-        }
-      />
-      {tab !== 'tasks' && (
+      </header>
+      {!all && !taskInbox && (
+        <ReviewInspectorSectionNavigation
+          variant="track"
+          id={id}
+          label={story('title')}
+          value={tab}
+          items={[
+            { id: 'scenes', label: story('scenes'), icon: Rows3 },
+            { id: 'markers', label: story('markers'), icon: Flag },
+            { id: 'tasks', label: translate('gallery.videoReview.comments'), icon: CircleCheck },
+            { id: 'chapters', label: story('chapters'), icon: BookOpen },
+          ]}
+          onChange={(v) =>
+            m.show(v === 'tasks' || v === 'chapters' || v === 'markers' ? v : 'scenes')
+          }
+        />
+      )}
+      {!taskPage && (
         <>
           {tab === 'scenes' && !details && m.gap && <p role="status">{story('groupGap')}</p>}
           <div
-            ref={tab === 'scenes' && !details ? list : undefined}
+            ref={(all || tab === 'scenes') && !details ? list : undefined}
             onScroll={(e) => {
-              if (tab === 'scenes' && !details) listTop.current = e.currentTarget.scrollTop;
+              if ((all || tab === 'scenes') && !details)
+                listTop.current = e.currentTarget.scrollTop;
             }}
             className="story-scroll"
-            role="tabpanel"
-            key={details ? 'detail' : tab}
-            id={id + '-' + tab}
-            aria-labelledby={id + '-' + tab + '-tab'}
+            role={all ? undefined : 'tabpanel'}
+            key={details ? 'detail' : all ? 'all' : tab}
+            id={all ? undefined : id + '-' + tab}
+            aria-labelledby={all ? undefined : id + '-' + tab + '-tab'}
             aria-busy={m.busy}
           >
-            {tab === 'chapters' ? (
-              <Chapters model={m} />
-            ) : details && selected ? (
+            {details && selected ? (
               <SceneForm model={m} s={selected} />
-            ) : tab === 'scenes' ? (
-              <>
-                <div className="story-line">
-                  <ReviewButton
-                    label={create.label}
-                    title={create.split && !m.canSplit ? story('splitInside') : create.label}
-                    className={reviewTextButtonClassName + ' min-w-0 flex-1 justify-start'}
-                    disabled={create.disabled}
-                    onClick={() => void create.run()}
+            ) : all ? (
+              <ReviewInspectorColumns>
+                <ReviewInspectorColumn>
+                  <ReviewDetails
+                    level="section"
+                    preferenceId="structure:scenes"
+                    label={story('scenes')}
+                    initiallyOpen
                   >
-                    {create.split ? <Scissors size={15} /> : <Plus size={16} />}
-                    {create.label}
-                  </ReviewButton>
-                  {!create.fromRange && m.free(m.clipRange) && (
-                    <button
-                      type="button"
-                      className="story-action"
-                      onClick={() => void m.create(m.clipRange)}
+                    {scenes}
+                  </ReviewDetails>
+                  {taskList ?? (
+                    <ReviewDetails
+                      level="section"
+                      preferenceId="structure:tasks"
+                      label={translate('gallery.videoReview.comments')}
                     >
-                      {story('fromClip')}
-                    </button>
+                      <ReviewButton
+                        data-structure-tasks=""
+                        className={
+                          reviewTextButtonClassName + ' review-inspector-parameter-command !w-full'
+                        }
+                        label={story('taskList')}
+                        onClick={() => m.show('tasks')}
+                      >
+                        <List size={16} aria-hidden />
+                        <span>{story('taskList')}</span>
+                        <ChevronRight className="ml-auto" size={16} aria-hidden />
+                      </ReviewButton>
+                    </ReviewDetails>
                   )}
-                </div>
-                {!m.scenes.length && <p>{story('empty')}</p>}
-                {!m.scenes.length && cuts.length > 0 && (
-                  <button
-                    type="button"
-                    className="story-action"
-                    onClick={() => {
-                      const points = [...new Set([0, ...cuts.map((v) => v.time), m.duration])].sort(
-                        (a, b) => a - b
-                      );
-                      void m.save({
-                        scenes: points.slice(0, -1).map((t, i) => {
-                          const s = m.make(t, points[i + 1]!, i);
-                          return {
-                            ...s,
-                            title:
-                              m.markers.find((v) => v.time === t && v.chapter)?.title || s.title,
-                          };
-                        }),
-                      });
-                    }}
+                </ReviewInspectorColumn>
+                <ReviewInspectorColumn>
+                  <ReviewDetails
+                    level="section"
+                    preferenceId="structure:markers"
+                    label={story('markers')}
+                    initiallyOpen
                   >
-                    {story('auto')}
-                  </button>
-                )}
-                <div className="story-list">
-                  {m.scenes.map((s) => (
-                    <div key={s.id} {...sceneItemDataAttributes(m, s)} className="story-item">
-                      {m.renaming && selected === s ? (
-                        <div className="story-inline-name">
-                          <SceneName m={m} s={s} />
-                          <Tool label={story('play')} onClick={() => m.playScene(s)}>
-                            <Play size={13} />
-                          </Tool>
-                        </div>
-                      ) : (
-                        <div className="story-line">
-                          <SceneButton
-                            model={m}
-                            scene={s}
-                            type="button"
-                            className="story-row"
-                            aria-keyshortcuts="F2"
-                            aria-current={inside === s}
-                            title={s.title + ' · ' + story('reorder')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'F2' && !e.repeat) {
-                                e.preventDefault();
-                                m.choose(s);
-                                m.rename(true);
-                              }
-                            }}
-                            onDoubleClick={() => m.fit(s)}
-                          >
-                            <GripVertical size={14} aria-label={story('reorder')} />
-                            <Poster s={s} model={m} />
-                            <span>{s.title}</span>
-                            {s.excluded && <EyeOff size={14} aria-label={story('excluded')} />}
-                            <time>{stamp(s.end - s.start)}</time>
-                          </SceneButton>
-                          <Tool label={story('play')} onClick={() => m.playScene(s)}>
-                            <Play size={13} />
-                          </Tool>
-                          <Tool
-                            label={story('sceneSettings') + ' · ' + s.title}
-                            onClick={() => m.inspect(s)}
-                          >
-                            <ChevronRight size={15} />
-                          </Tool>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </>
+                    {markers}
+                  </ReviewDetails>
+                  <ReviewDetails
+                    level="section"
+                    preferenceId="structure:chapters"
+                    label={story('chapters')}
+                    initiallyOpen={tab === 'chapters'}
+                  >
+                    {chapters}
+                  </ReviewDetails>
+                </ReviewInspectorColumn>
+              </ReviewInspectorColumns>
+            ) : tab === 'chapters' ? (
+              chapters
+            ) : tab === 'scenes' ? (
+              scenes
             ) : (
-              <>
-                <ReviewButton
-                  label={story('add')}
-                  className={reviewTextButtonClassName + ' w-full justify-start'}
-                  disabled={m.busy}
-                  aria-keyshortcuts="M"
-                  onClick={() => m.addMarker()}
-                >
-                  <Plus size={15} />
-                  {story('add')}
-                  <kbd>M</kbd>
-                </ReviewButton>
-                {!m.markers.length && <p>{story('emptyMarkers')}</p>}
-                {m.markers.map((item) => (
-                  <div
-                    key={item.id}
-                    className="story-item"
-                    data-selected={m.marker === item}
-                    data-structure-marker={item.id}
-                  >
-                    <button
-                      type="button"
-                      aria-expanded={m.marker === item}
-                      className="story-row"
-                      onClick={() => (m.marker === item ? m.edit(undefined) : m.openMarker(item))}
-                    >
-                      <Flag size={14} fill="currentColor" data-ink={item.color} />
-                      <span>{item.title || story('marker')}</span>
-                      {item.clipId && <Link2 size={14} />}
-                      <time>{stamp(item.time)}</time>
-                      {m.marker === item ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    </button>
-                    {m.marker === item && <MarkerForm model={m} item={item} />}
-                  </div>
-                ))}
-              </>
-            )}
-            {tab === 'markers' && !!m.markers.length && (
-              <Section label={story('times')}>
-                <Chapters model={m} times />
-              </Section>
+              markers
             )}
           </div>
           <div className="story-line story-footer">
@@ -1361,16 +1487,23 @@ export function StructurePanel({
               </span>
             ) : tab === 'scenes' && !details && m.chosen.length > 1 ? (
               <ReviewButton
+                leadingIcon={Pencil}
                 label={story('editGroup') + ' · ' + m.chosen.length}
                 onClick={() => m.setDetails(true)}
               />
             ) : (
               <>
-                <button type="button" className="story-action" onClick={() => m.fit()}>
-                  {story('all')}
-                </button>
-                <span className="story-push" />
-                {story('duration')} <time>{stamp(m.duration - m.skipped)}</time>
+                <ReviewButton
+                  className={reviewTextButtonClassName}
+                  label={story('all')}
+                  onClick={() => m.fit()}
+                >
+                  <Focus size={16} aria-hidden />
+                  <span>{story('all')}</span>
+                </ReviewButton>
+                <span className="story-footer-output">
+                  {story('duration')} <time>{stamp(m.duration - m.skipped)}</time>
+                </span>
               </>
             )}
           </div>

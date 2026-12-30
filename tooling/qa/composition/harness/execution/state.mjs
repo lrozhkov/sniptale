@@ -1,7 +1,15 @@
-import fs from 'node:fs';
+import { authenticBrowserResult, sealBrowserResult } from '../../../../test/e2e/bench/proof.mjs';
+import {
+  readRepositoryJson,
+  resolveRepositoryWritePath,
+} from '../../../policy/paths/repository-contained-paths.mjs';
+import { writeAtomicProofJson } from '../../../proof/contracts/proof-input.mjs';
 
-import { HARNESS_QA_GUIDANCE, createQaScopeFingerprint } from '../../scope/qa-scope.mjs';
-import { fromRelativePath } from '../../../analysis/repository/shared-paths.mjs';
+import {
+  HARNESS_QA_GUIDANCE,
+  createQaScopeFingerprint,
+  isBrowserSpecFile,
+} from '../../scope/qa-scope.mjs';
 import {
   hasValidProducerRunId,
   requireProducerRunId,
@@ -12,7 +20,7 @@ import {
 } from '../../../proof/contracts/qa-proof-runtime-identity.mjs';
 
 export const HARNESS_STATE_PATH = '.tmp/qa/release-harness-state.json';
-const HARNESS_WRAPPER_VERSION = 'qa-release-harness-v3';
+const HARNESS_WRAPPER_VERSION = 'qa-release-harness-v4';
 
 function collectHarnessTargetFiles(context) {
   return [
@@ -35,7 +43,7 @@ export function createHarnessState({
   producerRunId,
 }) {
   const targetFiles = collectHarnessTargetFiles(context);
-  return {
+  const state = {
     version: HARNESS_WRAPPER_VERSION,
     generatedAt: new Date().toISOString(),
     success,
@@ -46,22 +54,17 @@ export function createHarnessState({
     errorMessage,
     producerRunId: requireProducerRunId(producerRunId),
   };
+  return targetFiles.some(isBrowserSpecFile) ? sealBrowserResult('harness', state) : state;
 }
 
 export function writeHarnessState(state) {
-  const absolutePath = fromRelativePath(HARNESS_STATE_PATH);
-  fs.mkdirSync(fromRelativePath('.tmp/qa'), { recursive: true });
-  fs.writeFileSync(absolutePath, `${JSON.stringify(state, null, 2)}\n`);
+  const destination = resolveRepositoryWritePath(process.cwd(), HARNESS_STATE_PATH);
+  writeAtomicProofJson(destination, state);
 }
 
 export function readHarnessState() {
-  const absolutePath = fromRelativePath(HARNESS_STATE_PATH);
-  if (!fs.existsSync(absolutePath)) {
-    return null;
-  }
-
   try {
-    return JSON.parse(fs.readFileSync(absolutePath, 'utf8'));
+    return readRepositoryJson(process.cwd(), HARNESS_STATE_PATH);
   } catch {
     return null;
   }
@@ -76,7 +79,7 @@ export function assertFreshHarnessState(context, consumerLabel) {
   const state = readHarnessState();
   const mismatchReason = resolveHarnessMismatchReason(state, context);
   if (!mismatchReason) {
-    return;
+    return { producerRunId: state.producerRunId, targetCount: targetFiles.length };
   }
 
   throw new Error(
@@ -104,8 +107,8 @@ function resolveHarnessMismatchReason(state, context) {
   );
   if (runtimeMismatch) return `release-harness ${runtimeMismatch}`;
 
-  if (!state.success) {
-    return state.errorMessage
+  if (state.success !== true || state.skipped !== false) {
+    return state.success === false && state.errorMessage
       ? `last release-harness run failed: ${state.errorMessage}`
       : 'last release-harness run did not complete successfully';
   }
@@ -120,5 +123,11 @@ function resolveHarnessMismatchReason(state, context) {
     return 'release-harness state target files do not match current harness changes';
   }
 
+  if (
+    collectHarnessTargetFiles(context).some(isBrowserSpecFile) &&
+    !authenticBrowserResult('harness', state)
+  ) {
+    return 'unauthenticated tooling receipt';
+  }
   return null;
 }

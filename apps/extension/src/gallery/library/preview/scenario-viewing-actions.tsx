@@ -1,9 +1,12 @@
 import { ArrowUpRight, BookOpen, FileText, MousePointerClick } from 'lucide-react';
+import { IrisGuidesTours } from '../../../ui/application-icons';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { useCallback, useEffect, useRef, useState, type RefCallback, type RefObject } from 'react';
 import { readScenarioViewingSnapshot } from '../../../composition/persistence/scenario/projects/viewing';
 import { buildScenarioEditorUrl } from '../../../platform/navigation/extension-pages/scenario-editor';
 import { createTranslator, useAppLocale } from '../../../platform/i18n';
+import { useLibraryPage } from '../actions/library-page';
+import { ReviewActionPair } from './review-actions';
 import { openGalleryScenarioRevision } from '../actions/scenario-open';
 import type { ScenarioExportEntry } from '@sniptale/runtime-contracts/scenario/types/session';
 
@@ -26,6 +29,7 @@ const inlineLinkClassName = [
 function SavedExportLinks({
   entry,
   onOpenSource,
+  openSourceTab,
   sourceOpening,
   sourceKey,
   sourceButton,
@@ -37,6 +41,7 @@ function SavedExportLinks({
 }: {
   entry: ScenarioExportEntry;
   onOpenSource: (() => void) | null;
+  openSourceTab?: (() => Promise<void>) | undefined;
   sourceOpening: boolean;
   sourceKey: string;
   sourceButton: RefCallback<HTMLButtonElement>;
@@ -46,6 +51,7 @@ function SavedExportLinks({
   showIcons: boolean;
   t: ReturnType<typeof createTranslator>;
 }) {
+  const SourceIcon = openSourceTab ? IrisGuidesTours : ArrowUpRight;
   return (
     <>
       {entry.format === 'html' &&
@@ -72,18 +78,20 @@ function SavedExportLinks({
           </>
         ))}
       {onOpenSource && (
-        <button
-          key={sourceKey}
-          ref={sourceButton}
-          type="button"
-          className={sourceOpening ? `${className} cursor-wait opacity-60` : className}
-          aria-disabled={sourceOpening || undefined}
-          aria-busy={sourceOpening || undefined}
-          onClick={onOpenSource}
-        >
-          {showIcons ? <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
-          {t('gallery.preview.openCurrentProject')}
-        </button>
+        <ReviewActionPair library pending={sourceOpening} openTab={openSourceTab}>
+          <button
+            key={sourceKey}
+            ref={sourceButton}
+            type="button"
+            className={sourceOpening ? `${className} cursor-wait opacity-60` : className}
+            aria-disabled={sourceOpening || undefined}
+            aria-busy={sourceOpening || undefined}
+            onClick={onOpenSource}
+          >
+            {showIcons ? <SourceIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
+            {t('gallery.preview.openCurrentProject')}
+          </button>
+        </ReviewActionPair>
       )}
     </>
   );
@@ -107,6 +115,7 @@ export function ScenarioViewingActions({
   sourceLifecycleUpdatedAt?: number | undefined;
   layout?: 'inline' | 'inspector';
 }) {
+  const library = useLibraryPage();
   const canRead = !sourceInTrash && (availability === 'available' || availability === 'pending');
   const exactSourceRevision = exportEntry !== undefined;
   const t = createTranslator(useAppLocale());
@@ -169,7 +178,7 @@ export function ScenarioViewingActions({
     };
   }, [canRead, exactSourceRevision, key, projectId, revision]);
   const source = canRead && result?.key === key ? result : null;
-  const openSource = () => {
+  const openSource = async (tab = false) => {
     if (source?.status !== 'ready' || openingKey === key) return;
     setOpeningKey(key);
     const finish = (outcome: 'opened' | 'refused' | 'failed') => {
@@ -181,7 +190,11 @@ export function ScenarioViewingActions({
       });
       setOpeningKey((active) => (active === key ? null : active));
     };
-    void openGalleryScenarioRevision(projectId, source.revision).then(
+    await openGalleryScenarioRevision(
+      projectId,
+      source.revision,
+      library ? (target) => library.launch(target, tab) : undefined
+    ).then(
       (opened) => finish(opened ? 'opened' : 'refused'),
       () => finish('failed')
     );
@@ -196,7 +209,8 @@ export function ScenarioViewingActions({
       >
         <SavedExportLinks
           entry={exportEntry}
-          onOpenSource={source?.status === 'ready' ? openSource : null}
+          onOpenSource={source?.status === 'ready' ? () => void openSource() : null}
+          openSourceTab={library ? () => openSource(true) : undefined}
           sourceOpening={openingKey === key}
           sourceKey={key}
           sourceButton={sourceButton}

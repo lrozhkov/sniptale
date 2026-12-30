@@ -1,3 +1,4 @@
+import { libraryFontFamily } from '@sniptale/runtime-contracts/validation/text';
 import { reviewWatermarkAssets } from '../../../../workflows/video-review/asset-bytes';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createWatermarkRenderer, measureWatermark } from './watermark';
@@ -85,6 +86,22 @@ it('loads the selected bundled face and actual text once before measuring and re
   expect(contexts[0]!.fillStyle).toBe('#ffffff80');
   painter.dispose();
   expect(surfaces[0]!.width).toBe(0);
+});
+it('measures and paints a single library font with its italic and weight settings', async () => {
+  const value = settings();
+  value.text.font = 'face-literata';
+  value.text.italic = true;
+  const painter = await createWatermarkRenderer(
+    value,
+    { width: 1920, height: 1080 },
+    reviewWatermarkAssets()
+  );
+  expect(load).toHaveBeenCalledWith(
+    expect.stringContaining(`italic 700 24px ${libraryFontFamily('face-literata')}`),
+    value.text.value
+  );
+  expect(contexts[0]!.font).toBe(load.mock.calls[0]![0]);
+  painter.dispose();
 });
 it('refuses an unavailable bundled face instead of exporting fallback text', async () => {
   load.mockResolvedValue([]);

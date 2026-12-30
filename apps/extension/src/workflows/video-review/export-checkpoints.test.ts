@@ -31,8 +31,20 @@ it('binds the checkpoint identity to the content, generation, source and exact o
     { revision: 13 },
     { fps: 30 },
     { enhancement: 'off' },
+    { codec: 'av1', quality: 'HIGH' },
+    { codec: 'av1', quality: 'MEDIUM' },
   ])
     expect(await reviewExportCheckpointKey({ ...basis, ...patch })).not.toBe(key);
+  expect(await reviewExportCheckpointKey({ ...basis, codec: 'av1', quality: 'HIGH' })).not.toBe(
+    await reviewExportCheckpointKey({ ...basis, codec: 'av1', quality: 'MEDIUM' })
+  );
+  const target = { ...basis, renderSettings: { videoBitrate: 200000 } };
+  expect(await reviewExportCheckpointKey(target)).not.toBe(
+    await reviewExportCheckpointKey({ ...basis, renderSettings: { videoBitrate: 210000 } })
+  );
+  expect(await reviewExportCheckpointKey(target)).not.toBe(
+    await reviewExportCheckpointKey({ ...basis, renderSettings: { quality: 'HIGH' } })
+  );
   expect(reviewCheckpointFrameCount(60)).toBe(300);
   expect(reviewCheckpointFrameCount(30)).toBe(150);
 });

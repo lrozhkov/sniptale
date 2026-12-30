@@ -1,7 +1,16 @@
+import { sourceAtMovingTime, speedRamp, SpeedRamp, type RampInput } from './speed-ramp';
 import type { ReviewAnchor, ReviewEdit } from './types';
-import type { CoveredReviewFreeze, ReviewTimeSegment } from './time-segment';
+import {
+  hasVariableSpeed,
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  type CoveredReviewFreeze,
+  type ReviewTimeSegment,
+} from './time-segment';
 
-export type { ReviewTimeSegment } from './time-segment';
+export { reviewSegmentResultTime, reviewSegmentSourceTime, type ReviewTimeSegment };
+
+type ClockEdit = ReviewEdit & RampInput;
 
 /**
  * One conversion authority for playhead, action markers, snapping, preview, and export.
@@ -26,6 +35,14 @@ export function reviewVisibleEditBoundaries(edits: readonly ReviewEdit[]): numbe
         (time) => edit.kind === 'cut' || !cuts.some((cut) => cut.start < time && time < cut.end)
       )
     );
+}
+
+/** A cut may hide both edges. A hold never changes the motion on either side. */
+export function hasVisibleSpeedRamp(edits: readonly ReviewEdit[]) {
+  if (!edits.some((edit) => edit.kind === 'speed' && edit.ramp)) return false;
+  const motion = edits.filter((edit) => edit.kind === 'speed' || edit.kind === 'cut');
+  const end = motion.reduce((end, edit) => Math.max(end, edit.end), 0);
+  return buildReviewTimeMap(end, motion).some(hasVariableSpeed);
 }
 
 /** Cut and speed own disjoint source ranges. Transition placement can also occupy inserted time. */
@@ -68,20 +85,23 @@ function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdi
 }
 
 /** A cut has precedence within one disjoint source interval, without changing its speed edit. */
-function effectiveReviewInterval(start: number, end: number, edits: readonly ReviewEdit[]) {
+function effectiveReviewInterval(start: number, end: number, edits: readonly ClockEdit[]) {
   const covering = (kind: ReviewEdit['kind']) =>
     edits.find((edit) => edit.kind === kind && edit.start <= start && edit.end >= end);
   if (covering('cut')) return { kind: 'cut' as const, rate: 1 };
   const speed = covering('speed');
-  return speed?.kind === 'speed'
-    ? { kind: 'speed' as const, rate: speed.rate }
-    : { kind: 'keep' as const, rate: 1 };
+  if (speed?.kind !== 'speed') return { kind: 'keep' as const, rate: 1 };
+  const motion = speed.ramp
+    ? SpeedRamp.restore(speed.ramp, speed.rate, speed.start, speed.end)
+    : speed[speedRamp];
+  const ramp = motion?.window(start, end);
+  return { kind: 'speed' as const, rate: ramp?.profile.rate ?? speed.rate, ramp };
 }
 
 /** Single source-time lane; removed spans retain their source width and have zero result duration. */
 export function buildReviewTimeMap(
   duration: number,
-  edits: readonly ReviewEdit[]
+  edits: readonly ClockEdit[]
 ): ReviewTimeSegment[] {
   return buildReviewSegments(duration, edits, false, false);
 }
@@ -95,7 +115,7 @@ const detachedCameraTimeMaps = new WeakSet<readonly ReviewTimeSegment[]>();
 /** The camera needs covered hold identities. Its derived clock never changes stored audio. */
 export function buildReviewCameraTimeMap(
   duration: number,
-  edits: readonly ReviewEdit[]
+  edits: readonly ClockEdit[]
 ): readonly ReviewTimeSegment[] {
   const cached = cameraTimeMaps.get(edits);
   if (cached?.duration === duration) return cached.segments;
@@ -131,7 +151,7 @@ const independentAudioPlacements = new WeakMap<
 /** Returns the separate audio clock only while a visible Freeze is opted out. */
 export function buildReviewAudioTimeMap(
   duration: number,
-  edits: readonly ReviewEdit[],
+  edits: readonly ClockEdit[],
   sceneMap?: readonly ReviewTimeSegment[]
 ): readonly ReviewTimeSegment[] | undefined {
   const cached = audioTimeMaps.get(edits);
@@ -203,23 +223,41 @@ export function projectReviewFreezeLaneMap(
   const sourceParts = changed.filter((part) => part.kind !== 'freeze');
   const projected = scene.slice(0, first);
   let index = 0;
+  let elapsed = 0;
   let source = scene[first]!.sourceStart;
   let result = scene[first]!.resultStart;
 
   const advance = (until: number) => {
     while (index < sourceParts.length && result < until) {
       const part = sourceParts[index]!;
-      const partEnd = part.kind === 'cut' ? result : result + (part.sourceEnd - source) / part.rate;
+      const { ramp } = part;
+      const remaining = ramp ? ramp.duration - elapsed : (part.sourceEnd - source) / part.rate;
+      const partEnd = part.kind === 'cut' ? result : result + remaining;
       const resultEnd = Math.min(until, partEnd);
       const complete = resultEnd === partEnd;
-      const sourceEnd = complete ? part.sourceEnd : source + (resultEnd - result) * part.rate;
+      const duration = complete ? remaining : resultEnd - result;
+      const sourceEnd = complete
+        ? part.sourceEnd
+        : ramp
+          ? sourceAtMovingTime(ramp, elapsed + duration)
+          : source + duration * part.rate;
       projected.push({
         ...part,
         sourceStart: source,
         sourceEnd,
         resultStart: result,
         resultEnd,
+        ...(ramp && {
+          ramp: {
+            ...ramp,
+            sourceStart: source,
+            sourceEnd,
+            offset: ramp.offset + elapsed,
+            duration,
+          },
+        }),
       });
+      elapsed = complete ? 0 : elapsed + duration;
       index += complete ? 1 : 0;
       source = sourceEnd;
       result = resultEnd;
@@ -244,7 +282,7 @@ export function projectReviewFreezeLaneMap(
 
 function buildReviewSegments(
   duration: number,
-  edits: readonly ReviewEdit[],
+  edits: readonly ClockEdit[],
   retainHiddenFreezes: boolean,
   retainCoveredFreezes: boolean
 ): ReviewTimeSegment[] {
@@ -255,12 +293,11 @@ function buildReviewSegments(
   let resultEnd = 0;
   const append = (
     end: number,
-    kind: ReviewTimeSegment['kind'],
-    rate: number,
+    { kind, rate, ramp }: ReturnType<typeof effectiveReviewInterval>,
     coveredFreezes: CoveredReviewFreeze[]
   ) => {
     if (end <= sourceEnd) return;
-    const next = resultEnd + (kind === 'cut' ? 0 : (end - sourceEnd) / rate);
+    const next = resultEnd + (kind === 'cut' ? 0 : (ramp?.duration ?? (end - sourceEnd) / rate));
     segments.push({
       sourceStart: sourceEnd,
       sourceEnd: end,
@@ -268,6 +305,7 @@ function buildReviewSegments(
       resultEnd: next,
       kind,
       rate,
+      ...(ramp && { ramp }),
       ...(coveredFreezes.length ? { coveredFreezes } : {}),
     });
     sourceEnd = end;
@@ -313,17 +351,10 @@ function buildReviewSegments(
     const covered = holds(start);
     const end = boundaries[index]!;
     const interval = effectiveReviewInterval(start, end, edits);
-    append(end, interval.kind, interval.rate, covered);
+    append(end, interval, covered);
   }
   holds(duration);
   return segments;
-}
-
-/** Exact physical source sample; inserted project time never advances the held source. */
-export function reviewSegmentSourceTime(segment: ReviewTimeSegment, time: number): number {
-  return segment.kind === 'freeze'
-    ? (segment.frameTime ?? segment.sourceStart)
-    : segment.sourceStart + (time - segment.resultStart) * segment.rate;
 }
 
 /** Finds the emitted segment on an ordered Result clock, excluding zero-width cuts and the tail. */
@@ -344,7 +375,7 @@ export function reviewSegmentAtResult(
 }
 
 /** Wraps the segment builder in the shared conversion API for every timeline-time consumer. */
-export function createReviewTimeMap(duration: number, edits: readonly ReviewEdit[]): ReviewTimeMap {
+export function createReviewTimeMap(duration: number, edits: readonly ClockEdit[]): ReviewTimeMap {
   const segments = buildReviewTimeMap(duration, edits);
   const duration_ = segments.at(-1)?.resultEnd ?? 0;
   return {
@@ -369,9 +400,7 @@ export function sourceToReviewResult(
   const last = segments.at(-1);
   if (last && time === last.sourceEnd) return last.resultEnd;
   const segment = segments.find((part) => time >= part.sourceStart && time < part.sourceEnd);
-  return !segment || segment.kind === 'cut'
-    ? null
-    : segment.resultStart + (time - segment.sourceStart) / segment.rate;
+  return !segment || segment.kind === 'cut' ? null : reviewSegmentResultTime(segment, time);
 }
 
 /** Keeps every visible part of a range comment when cuts split its resulting interval. */
@@ -400,8 +429,8 @@ export function mapReviewAnchor(anchor: ReviewAnchor, segments: readonly ReviewT
       continue;
     }
     ranges.push({
-      start: segment.resultStart + (start - segment.sourceStart) / segment.rate,
-      end: segment.resultStart + (end - segment.sourceStart) / segment.rate,
+      start: reviewSegmentResultTime(segment, start),
+      end: reviewSegmentResultTime(segment, end),
     });
   }
   return {
@@ -412,7 +441,7 @@ export function mapReviewAnchor(anchor: ReviewAnchor, segments: readonly ReviewT
 }
 
 /** Timeline display retains cut widths and source speed widths, while insertions have their own width. */
-export function createReviewDisplayMap(duration: number, edits: readonly ReviewEdit[]) {
+export function createReviewDisplayMap(duration: number, edits: readonly ClockEdit[]) {
   const freezeWidths = new Map(
     edits.flatMap((edit) => (edit.kind === 'freeze' ? [[edit.id, edit.duration] as const] : []))
   );
@@ -479,6 +508,8 @@ export function createReviewSegmentDisplayMap(
   };
   const resultToDisplay = (time: number, edge: 'start' | 'end' = 'start') => {
     const part = findResult(time, edge);
+    if (part?.segment.ramp)
+      return part.start + (reviewSegmentSourceTime(part.segment, time) - part.segment.sourceStart);
     return part
       ? part.start +
           (time - part.segment.resultStart) *
@@ -489,6 +520,8 @@ export function createReviewSegmentDisplayMap(
   };
   const displayToResult = (time: number) => {
     const part = partAtDisplay(time);
+    if (part?.segment.ramp)
+      return reviewSegmentResultTime(part.segment, part.segment.sourceStart + (time - part.start));
     return part
       ? part.segment.resultStart +
           (part.segment.resultEnd === part.segment.resultStart

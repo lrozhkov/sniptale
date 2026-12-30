@@ -4,7 +4,11 @@ import { AST_GREP_CORE_GROUP_IDS } from './ast-grep.rules.mjs';
 export const UNIFIED_AST_GREP_RECEIPT_VERSION = 2;
 let pendingAuditReceipt = null;
 
-export function runUnifiedAstGrepReceipt({ files = [], runner = runAstGrepCheck } = {}) {
+export function runUnifiedAstGrepReceipt({
+  files = [],
+  runner = runAstGrepCheck,
+  publish = true,
+} = {}) {
   const admittedFiles = filterAstGrepAuditFiles(files, AST_GREP_CORE_GROUP_IDS);
   if (admittedFiles.length === 0) {
     return {
@@ -21,7 +25,7 @@ export function runUnifiedAstGrepReceipt({ files = [], runner = runAstGrepCheck 
     files: Object.freeze([...result.files]),
     violations: Object.freeze([...result.violations]),
   });
-  pendingAuditReceipt = receipt;
+  if (publish) pendingAuditReceipt = receipt;
   return receipt;
 }
 

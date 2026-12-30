@@ -8,10 +8,14 @@ import { startDraftMaintenance } from './draft-maintenance';
 
 const mocks = vi.hoisted(() => ({
   cleanup: vi.fn(),
+  cleanupFonts: vi.fn(),
   loadSettings: vi.fn(),
   publish: vi.fn(),
 }));
 
+vi.mock('../../../../composition/persistence/font-library/cleanup', () => ({
+  cleanupRetiredFonts: mocks.cleanupFonts,
+}));
 vi.mock('../../../../composition/persistence/library-lifecycle/cleanup', async (original) => ({
   ...(await original<
     typeof import('../../../../composition/persistence/library-lifecycle/cleanup')
@@ -51,6 +55,7 @@ beforeEach(() => {
   createAlarm.mockResolvedValue(undefined);
   mocks.loadSettings.mockResolvedValue({ localStoragePolicy: DEFAULT_LOCAL_STORAGE_POLICY });
   mocks.cleanup.mockResolvedValue(empty);
+  mocks.cleanupFonts.mockResolvedValue(undefined);
   lockRequest.mockImplementation(async (_name, _options, run) => run(lockAvailable ? {} : null));
   vi.stubGlobal('chrome', {
     alarms: {
@@ -73,6 +78,7 @@ it('does no draft work at worker wake when the hourly alarm already exists', asy
   expect(lockRequest).not.toHaveBeenCalled();
   expect(mocks.loadSettings).not.toHaveBeenCalled();
   expect(mocks.cleanup).not.toHaveBeenCalled();
+  expect(mocks.cleanupFonts).not.toHaveBeenCalled();
 });
 
 it.each([undefined, { ...alarm, periodInMinutes: 5 }])(
@@ -87,6 +93,7 @@ it.each([undefined, { ...alarm, periodInMinutes: 5 }])(
     expect(mocks.cleanup).toHaveBeenCalledExactlyOnceWith({
       policy: DEFAULT_LOCAL_STORAGE_POLICY,
     });
+    expect(mocks.cleanupFonts).toHaveBeenCalledOnce();
   }
 );
 
@@ -101,6 +108,7 @@ it('honors only its own alarm and reads current policy, including disabled expir
   await vi.waitFor(() =>
     expect(mocks.cleanup).toHaveBeenCalledExactlyOnceWith({ policy: current })
   );
+  expect(mocks.cleanupFonts).toHaveBeenCalledOnce();
 });
 
 it('defers a background alarm while Gallery cleans drafts and retries on the next alarm', async () => {

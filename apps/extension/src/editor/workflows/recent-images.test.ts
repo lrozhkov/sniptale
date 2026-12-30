@@ -82,7 +82,8 @@ it('reuses library-only image metadata and revision-matched edited previews', as
   mocks.presentation.mockResolvedValue({ presentationRevision: 3, previewBlob: preview });
   expect(await readRecentEditorThumbnail('target')).toBe(preview);
   mocks.presentation.mockResolvedValue({ presentationRevision: 2, previewBlob: preview });
-  expect(await readRecentEditorThumbnail('target')).toBe(await mocks.blob.mock.results[0]?.value);
+  expect(await readRecentEditorThumbnail('target')).toBeUndefined();
+  expect(mocks.blob).not.toHaveBeenCalled();
 });
 
 it('formats source and last edit for the chooser without changing start-page dimensions', async () => {
@@ -124,12 +125,14 @@ it('includes never-opened image captures and imports from the whole library', as
   ]);
 });
 
-it('uses a source thumbnail when no edited presentation exists and refuses a changed or deleted entry', async () => {
+it('leaves a placeholder without reading an original and refuses a changed or deleted entry', async () => {
   const original = new Blob(['base image']);
   mocks.entry.mockResolvedValue({ ...entry, workspaceRevision: 7 });
   mocks.presentation.mockResolvedValue(undefined);
   mocks.blob.mockResolvedValue(original);
-  expect(await readRecentEditorThumbnail('target')).toBe(original);
+  expect(await readRecentEditorThumbnail('target')).toBeUndefined();
+  expect(mocks.blob).not.toHaveBeenCalled();
+  mocks.thumbnail.mockResolvedValue({ blob: original });
   mocks.entry
     .mockResolvedValueOnce({ ...entry, workspaceRevision: 7 })
     .mockResolvedValueOnce(undefined);

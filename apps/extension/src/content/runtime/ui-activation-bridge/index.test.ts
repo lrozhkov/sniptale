@@ -15,6 +15,7 @@ vi.mock('../../platform/trusted-events', async (importOriginal) => ({
   isTrustedPointerEvent: trustedEventMocks.isTrustedPointerEvent,
 }));
 
+import { registerPrivateContentInputRoot } from '../../platform/dom-host/ui-roots';
 import { installContentUiActivationBridge } from '.';
 
 function mountBridgeRoot(): { root: ShadowRoot; host: HTMLDivElement } {
@@ -295,6 +296,109 @@ describe('content UI activation bridge deferred activation', () => {
 });
 
 describe('content UI activation bridge focus ownership', () => {
+  it('focuses the private input on trusted hits and preserves sibling button presses', () => {
+    const { root } = mountBridgeRoot();
+    const host = root.appendChild(document.createElement('div'));
+    const menu = host.attachShadow({ mode: 'closed' });
+    const unregister = registerPrivateContentInputRoot(menu);
+    const input = menu.appendChild(document.createElement('input'));
+    const button = menu.appendChild(document.createElement('button'));
+    const hit = vi.fn().mockReturnValue(input);
+    Object.defineProperty(menu, 'elementFromPoint', { value: hit });
+    trustedEventMocks.isTrustedPointerEvent.mockReturnValue(false);
+    dispatchPrimaryPointerDown(input);
+    expect(menu.activeElement).toBeNull();
+    trustedEventMocks.isTrustedPointerEvent.mockReturnValue(true);
+    dispatchPrimaryPointerDown(input);
+    expect(menu.activeElement).toBe(input);
+    dispatchPointerUp();
+    hit.mockReturnValue(button);
+    const received = vi.fn();
+    button.addEventListener('pointerdown', received);
+    dispatchPrimaryPointerDown(button);
+    expect(received).toHaveBeenCalledOnce();
+    unregister();
+  });
+
+  it('places and extends a selection in scrolled private search text under a scaled sidebar', () => {
+    const { root } = mountBridgeRoot();
+    const host = root.appendChild(document.createElement('div'));
+    const menu = host.attachShadow({ mode: 'closed' });
+    const unregister = registerPrivateContentInputRoot(menu);
+    const input = menu.appendChild(document.createElement('input'));
+    input.value = 'abcdefghij';
+    input.scrollLeft = 10;
+    Object.defineProperty(input, 'offsetWidth', { value: 80 });
+    Object.defineProperty(menu, 'elementFromPoint', { value: () => input });
+    // The sidebar starts at (800,96) with scale 1.5. The field starts 20 local pixels inside it.
+    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 830, y: 126, width: 120, height: 48 })
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const mirror = this.tagName === 'SPAN' ? this.parentElement : this;
+      if (!mirror || mirror.getRootNode() !== menu || !mirror.hasAttribute('aria-hidden'))
+        return DOMRect.fromRect();
+      const left = 800 + 1.5 * Number.parseFloat(mirror.style.left);
+      const top = 96 + 1.5 * Number.parseFloat(mirror.style.top);
+      if (this.tagName === 'SPAN' && this.previousSibling instanceof Text)
+        return DOMRect.fromRect({ x: left + this.previousSibling.length * 15, y: top, height: 24 });
+      return DOMRect.fromRect({
+        x: left,
+        y: top,
+        width: 1.5 * Number.parseFloat(mirror.style.width),
+        height: 48,
+      });
+    });
+    const dispatch = (type: string, x: number) =>
+      input.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          cancelable: true,
+          clientX: x,
+          clientY: 150,
+          composed: true,
+        })
+      );
+    expect(dispatch('pointerdown', 862)).toBe(false);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
+    dispatch('pointermove', 907);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 6]);
+    dispatchPointerUp();
+    unregister();
+  });
+
+  it.each(['detach', 'reparent'] as const)(
+    'ends private selection before measuring text after %s',
+    (action) => {
+      const { root } = mountBridgeRoot();
+      const host = root.appendChild(document.createElement('div'));
+      const menu = host.attachShadow({ mode: 'closed' });
+      const unregister = registerPrivateContentInputRoot(menu);
+      const input = menu.appendChild(document.createElement('input'));
+      input.value = 'private query';
+      Object.defineProperty(menu, 'elementFromPoint', { value: () => input });
+      dispatchPrimaryPointerDown(input);
+      expect(menu.activeElement).toBe(input);
+      unregister();
+      if (action === 'detach') input.remove();
+      else root.append(input);
+      const observer = new MutationObserver(() => {});
+      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(root, { childList: true, subtree: true });
+      const marker = vi.spyOn(input, 'setSelectionRange');
+      dispatchPointerMove(window, 44);
+      const records = observer.takeRecords();
+      observer.disconnect();
+      dispatchPointerUp();
+      expect(records).toHaveLength(0);
+      expect(marker).not.toHaveBeenCalled();
+    }
+  );
+
   it('focuses editable controls on pointerdown before host pages can cancel mousedown', () => {
     const { root } = mountBridgeRoot();
     const textarea = document.createElement('textarea');
@@ -508,6 +612,32 @@ describe('content UI activation bridge focus ownership', () => {
 });
 
 describe('content UI activation bridge controlled text input', () => {
+  it('recovers cancelled Ctrl+A and typing inside a closed input only for trusted keys', () => {
+    const { root } = mountBridgeRoot();
+    const host = root.appendChild(document.createElement('div'));
+    const menu = host.attachShadow({ mode: 'closed' });
+    const unregister = registerPrivateContentInputRoot(menu);
+    const input = menu.appendChild(document.createElement('input'));
+    const outsideInput = vi.fn();
+    root.addEventListener('input', outsideInput);
+    input.value = 'private query';
+    input.focus();
+    input.setSelectionRange(1, 1);
+    dispatchHostCancelledKeydown(input, { ctrlKey: true, key: 'a' });
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+    dispatchHostCancelledKeydown(input, { key: 'ф' });
+    expect(input.value).toBe('ф');
+    expect(outsideInput).not.toHaveBeenCalled();
+    expect(host.shadowRoot).toBeNull();
+    trustedEventMocks.isTrustedDomEvent.mockReturnValue(false);
+    dispatchHostCancelledKeydown(host, { key: 'x' });
+    expect(input.value).toBe('ф');
+    trustedEventMocks.isTrustedDomEvent.mockReturnValue(true);
+    unregister();
+    dispatchHostCancelledKeydown(input, { key: 'x' });
+    expect(input.value).toBe('ф');
+  });
+
   it('updates React state before a host document guard cancels the trusted keydown', () => {
     const { root } = mountBridgeRoot();
     const container = document.createElement('div');

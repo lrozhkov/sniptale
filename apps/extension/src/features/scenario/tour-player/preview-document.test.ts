@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { admitSavedScenarioHtml } from './preview-document';
 import { SCENARIO_PREVIEW_MAX_BYTES } from './preview-contract';
 import previousControls from './preview-document.retained-controls-tour.fixture.txt?raw';
+import previousFonts from './preview-document.retained-fonts-tour.fixture.txt?raw';
+import previousGuideFonts from './preview-document.retained-fonts-guide.fixture.txt?raw';
 import retainedTourRuntime from './preview-document.retained-tour.fixture.txt?raw';
 import retainedMarkerTourRuntime from './preview-document.retained-marker-tour.fixture.txt?raw';
 import retainedStageTourRuntime from './preview-document.retained-stage-tour.fixture.txt?raw';
@@ -328,26 +330,40 @@ const retainedCaptionGuideRuntime = `(() => {
 })();
 `;
 
-it('admits the retained caption-aware guide runtime while rejecting archive-selected trust', async () => {
-  const current = await fixture('guide');
-  const retained = await fixture('guide', retainedCaptionGuideRuntime);
-  expect(retained.hash).toBe('Om79Cdbfp0CYdQb8K01kOmAsY7YHTTtCrkrwSnNfFHo=');
-  expect(current.hash).not.toBe(retained.hash);
-  expect(await admitSavedScenarioHtml(retained.blob, 'guide', current.hash)).toBe(true);
-  expect(await retained.blob.text()).toBe(retained.html);
-  expect(document.querySelector('[data-guide-viewer]')).toBeNull();
-  for (const html of [
-    retained.html.replace('dialog.showModal();', 'globalThis.alert(1);'),
-    retained.html.replace("default-src 'none'", 'default-src *'),
-    retained.html.replace('img-src data:', 'img-src data: https:'),
-    retained.html.replace('</body>', '<script>alert(1)</script></body>'),
-  ])
-    expect(await admitSavedScenarioHtml(new Blob([html]), 'guide', current.hash)).toBe(false);
-  const unknown = await fixture('guide', retainedCaptionGuideRuntime + '\n// unknown executable');
-  expect(await admitSavedScenarioHtml(unknown.blob, 'guide', current.hash)).toBe(false);
-  const wrongMode = await fixture('tour', retainedCaptionGuideRuntime);
-  expect(await admitSavedScenarioHtml(wrongMode.blob, 'tour', current.hash)).toBe(false);
-});
+it.each([
+  {
+    name: 'caption-aware',
+    runtime: retainedCaptionGuideRuntime,
+    hash: 'Om79Cdbfp0CYdQb8K01kOmAsY7YHTTtCrkrwSnNfFHo=',
+  },
+  {
+    name: 'pre-font',
+    runtime: previousGuideFonts,
+    hash: '84CiCBWKaHTEoZSU+zw5ZfMtJscM/KWLi2zH9TqseYE=',
+  },
+])(
+  'admits the retained $name guide runtime while rejecting archive-selected trust',
+  async ({ runtime, hash }) => {
+    const current = await fixture('guide');
+    const retained = await fixture('guide', runtime);
+    expect(retained.hash).toBe(hash);
+    expect(current.hash).not.toBe(retained.hash);
+    expect(await admitSavedScenarioHtml(retained.blob, 'guide', current.hash)).toBe(true);
+    expect(await retained.blob.text()).toBe(retained.html);
+    expect(document.querySelector('[data-guide-viewer]')).toBeNull();
+    for (const html of [
+      retained.html.replace('dialog.showModal();', 'globalThis.alert(1);'),
+      retained.html.replace("default-src 'none'", 'default-src *'),
+      retained.html.replace('img-src data:', 'img-src data: https:'),
+      retained.html.replace('</body>', '<script>alert(1)</script></body>'),
+    ])
+      expect(await admitSavedScenarioHtml(new Blob([html]), 'guide', current.hash)).toBe(false);
+    const unknown = await fixture('guide', runtime + '\n// unknown executable');
+    expect(await admitSavedScenarioHtml(unknown.blob, 'guide', current.hash)).toBe(false);
+    const wrongMode = await fixture('tour', runtime);
+    expect(await admitSavedScenarioHtml(wrongMode.blob, 'tour', current.hash)).toBe(false);
+  }
+);
 
 // Immutable captured Tour bundles; never regenerate from current code.
 it.each([
@@ -419,21 +435,37 @@ it.each([
   }
 );
 
-it('admits only the original font policy for the pre-library controls Tour player', async () => {
-  const previous = await fixture('tour', previousControls);
-  const current = await fixture('tour');
-  expect(new TextEncoder().encode(previousControls)).toHaveLength(176599);
-  expect(previous.hash).toBe('eHF4m5wLo4mOGB7ec5XN2p3yv85lM2YXiVLALPqibtA=');
-  const html = previous.html.replace('media-src data:;', 'media-src data:; font-src data:;');
-  expect(await admitSavedScenarioHtml(new Blob([html]), 'tour', current.hash)).toBe(true);
-  for (const invalid of [
-    previous.html,
-    html.replace('font-src data:', 'font-src *'),
-    html.replace('<script>', '<script>/* modified */'),
-    html.replace('</body>', '<script>alert(1)</script></body>'),
-  ]) {
-    expect(await admitSavedScenarioHtml(new Blob([invalid]), 'tour', current.hash)).toBe(false);
+it.each([
+  {
+    name: 'pre-library controls',
+    runtime: previousControls,
+    bytes: 176599,
+    hash: 'eHF4m5wLo4mOGB7ec5XN2p3yv85lM2YXiVLALPqibtA=',
+  },
+  {
+    name: 'pre-authored fonts',
+    runtime: previousFonts,
+    bytes: 184615,
+    hash: '0cJfW8oT/xOPMRGkvkGVA9oZGUCTmhsXvhPHySYftWM=',
+  },
+])(
+  'admits only the original font policy for the $name Tour player',
+  async ({ runtime, bytes, hash }) => {
+    const previous = await fixture('tour', runtime);
+    const current = await fixture('tour');
+    expect(new TextEncoder().encode(runtime)).toHaveLength(bytes);
+    expect(previous.hash).toBe(hash);
+    const html = previous.html.replace('media-src data:;', 'media-src data:; font-src data:;');
+    expect(await admitSavedScenarioHtml(new Blob([html]), 'tour', current.hash)).toBe(true);
+    for (const invalid of [
+      previous.html,
+      html.replace('font-src data:', 'font-src *'),
+      html.replace('<script>', '<script>/* modified */'),
+      html.replace('</body>', '<script>alert(1)</script></body>'),
+    ]) {
+      expect(await admitSavedScenarioHtml(new Blob([invalid]), 'tour', current.hash)).toBe(false);
+    }
+    const guide = await fixture('guide', runtime);
+    expect(await admitSavedScenarioHtml(guide.blob, 'guide', current.hash)).toBe(false);
   }
-  const guide = await fixture('guide', previousControls);
-  expect(await admitSavedScenarioHtml(guide.blob, 'guide', current.hash)).toBe(false);
-});
+);

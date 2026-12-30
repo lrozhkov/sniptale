@@ -201,7 +201,7 @@ function OverlayComment(props: OverlayCommentProps) {
         aria-label={translate('gallery.videoReview.overlayPoint')}
         aria-pressed={props.selected}
         className="pointer-events-auto relative block h-3.5 w-3.5 cursor-grab touch-none
-            rounded-full border-2 border-[var(--sniptale-color-surface)]
+            rounded-full border-2 border-[var(--sniptale-color-text-on-accent)]
             bg-[var(--sniptale-color-accent)] shadow-sm"
         style={
           props.visualMode === 'handles'

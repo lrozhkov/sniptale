@@ -1,6 +1,7 @@
 import {
   resolveQuickEditWatermarkBounds,
   resolveQuickEditWatermarkTile,
+  watermarkFontFamily,
   type QuickEditWatermarkSettings,
 } from '../../project/scene/watermark';
 import type { RenderCanvasLease, RenderResources } from './render-resources';
@@ -69,8 +70,7 @@ function createCache(size: Size, raster?: Raster): RenderCanvasLease {
 }
 
 function textFont(text: QuickEditWatermarkSettings['text'], pixels: number) {
-  const family =
-    text.font === 'sans' ? '"Sniptale Text"' : text.font === 'serif' ? 'serif' : 'monospace';
+  const family = watermarkFontFamily(text.font);
   return `${text.italic ? 'italic ' : ''}${text.weight === 'bold' ? 700 : 400} ${pixels}px ${family}`;
 }
 

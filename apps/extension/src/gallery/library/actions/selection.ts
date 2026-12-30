@@ -1,3 +1,4 @@
+import { rampProjectTarget } from '../../../composition/persistence/review-workspaces/contracts';
 import { connectedLibraryChange } from './connected-library';
 import type { SyncNativeEditingRoot } from '../../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { runWithNativePublicationResources } from '../../../workflows/sync-transfer/editing-admission';
@@ -54,6 +55,7 @@ export function trashTarget(item: GalleryItem): LibraryTrashTarget {
     return {
       kind: 'quick-edit-project',
       id: item.entityId,
+      ...rampProjectTarget(item.project),
       expectedRevision: item.project.revision,
     };
   if (isGalleryScenarioExportItem(item)) return { kind: 'scenario-export', id: item.entityId };
@@ -173,6 +175,12 @@ export function createDeleteManyAction(
     withBusy: GalleryBusyAction,
     opening?: GalleryDeletionOpening
   ) => {
+    if (
+      targets.some(isGalleryRemoteItem) &&
+      opening?.intent !== 'all' &&
+      opening?.intent !== 'empty-trash'
+    )
+      return;
     const selectable = [
       ...new Map(
         targets
@@ -262,6 +270,7 @@ function getItemsMissingSelectionTag(
 
 export function createApplySelectionTagAction(controller: GallerySelectionController) {
   return async (withBusy: GalleryBusyAction, tag?: string) => {
+    if (controller.state.selection.selectedItems.some(isGalleryRemoteItem)) return;
     const normalizedTag = (tag ?? controller.state.selection.selectionTagDraft).trim();
     const targets = getItemsMissingSelectionTag(controller, normalizedTag);
     if (!normalizedTag || targets.length === 0) {

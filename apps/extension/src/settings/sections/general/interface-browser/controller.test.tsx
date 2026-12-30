@@ -11,7 +11,7 @@ import {
 const {
   getCurrentLocaleMock,
   getStoredLocalePreferenceMock,
-  getStoredThemePreferenceMock,
+  theme,
   setAppThemePreferenceMock,
   setLocalePreferenceMock,
   useAppLocaleMock,
@@ -22,7 +22,7 @@ const {
 } = vi.hoisted(() => ({
   getCurrentLocaleMock: vi.fn(() => 'ru'),
   getStoredLocalePreferenceMock: vi.fn<() => 'ru' | 'en' | null>(() => 'ru'),
-  getStoredThemePreferenceMock: vi.fn<() => 'system' | 'light' | null>(() => 'system'),
+  theme: { snapshot: { preference: null as string | null, theme: 'light' } },
   setAppThemePreferenceMock: vi.fn().mockResolvedValue('dark'),
   setLocalePreferenceMock: vi.fn().mockResolvedValue(undefined),
   useAppLocaleMock: vi.fn(() => 'ru'),
@@ -62,7 +62,11 @@ vi.mock('../../../../ui/theme', async () => {
   const actual = await vi.importActual('../../../../ui/theme');
   return {
     ...actual,
-    getStoredThemePreference: getStoredThemePreferenceMock,
+    getAppThemeSnapshot: () => theme.snapshot,
+    subscribeAppTheme: (listener: () => void) => {
+      window.addEventListener('storage', listener);
+      return () => window.removeEventListener('storage', listener);
+    },
     setAppThemePreference: setAppThemePreferenceMock,
   };
 });
@@ -292,7 +296,7 @@ it('ignores startup preference hydration after the settings section unmounts', a
 
 it('falls back to the current locale, persists theme and locale changes, and reacts to storage events', async () => {
   getStoredLocalePreferenceMock.mockReturnValueOnce(null);
-  getStoredThemePreferenceMock.mockReturnValueOnce(null);
+  theme.snapshot = { preference: null, theme: 'light' };
 
   await renderHarness();
 
@@ -307,7 +311,7 @@ it('falls back to the current locale, persists theme and locale changes, and rea
   expect(setAppThemePreferenceMock).toHaveBeenCalledWith('dark');
   expect(setLocalePreferenceMock).toHaveBeenCalledWith('en');
 
-  getStoredThemePreferenceMock.mockReturnValue('light');
+  theme.snapshot = { preference: 'light', theme: 'light' };
   getStoredLocalePreferenceMock.mockReturnValue('en');
   act(() => {
     window.dispatchEvent(new Event('storage'));
@@ -323,3 +327,20 @@ vi.mock('../../../../platform/i18n/catalog-transport', () => ({
 }));
 
 beforeAll(() => prepareSettingsTranslations('ru'));
+
+it('follows system changes and permits a fresh mode choice after denial', async () => {
+  theme.snapshot = { preference: 'system', theme: 'light' };
+  await renderHarness();
+  theme.snapshot = { preference: 'system', theme: 'dark' };
+  act(() => {
+    window.dispatchEvent(new Event('storage'));
+  });
+  expect(latestState?.preference).toBe('system');
+  expect(latestState?.resolvedTheme).toBe('dark');
+  expect(setAppThemePreferenceMock).not.toHaveBeenCalled();
+  setAppThemePreferenceMock.mockRejectedValueOnce(new Error('busy'));
+  await act(async () => latestState?.setPreference('light'));
+  expect(latestState?.preferenceFailed).toBe(true);
+  await act(async () => latestState?.setPreference('light'));
+  expect(latestState?.preferenceFailed).toBeUndefined();
+});

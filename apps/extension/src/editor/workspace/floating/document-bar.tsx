@@ -14,6 +14,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { FloatingChromeToolbar, floatingChromeClassNames } from '@sniptale/ui/floating-chrome';
 import { translate } from '../../../platform/i18n';
+import { LibraryEditorExit } from '../../../ui/library-editor-exit';
+import { isLibraryPage } from '../../../ui/library-page-navigation';
+import { flushEditorDocumentForExit } from '../../document/file-actions/checkpoint-exit';
+import { useEditorOpenStatus } from '../../runtime/open-status';
 import { useEditorStore } from '../../state/useEditorStore';
 import { useDocumentBarLayout } from './document-bar-layout';
 import {
@@ -423,13 +427,40 @@ function EditorDocumentRenameCommand(props: {
 function EditorFloatingDocumentSummary(props: {
   documentState: ReturnType<typeof useDocumentBarState>;
   hasImage: boolean;
+  renaming: boolean;
   onEdit: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const storage = useImageDocumentOperations();
+  const controller = useEditorController();
+  const open = useEditorOpenStatus();
   const promotionButtonRef = useRef<HTMLButtonElement>(null);
   return (
     <>
+      {props.hasImage && !props.renaming && isLibraryPage() && (
+        <LibraryEditorExit
+          key={props.documentState.sessionId}
+          disabled={
+            storage.promotionState === 'saving' ||
+            open?.status === 'loading' ||
+            open?.status === 'switching'
+          }
+          confirmSave={() => {
+            const autosave = controller.autosaveService;
+            return Boolean(autosave && !autosave.isEnabled() && autosave.hasUnsavedChanges());
+          }}
+          prepareExit={async () => {
+            const autosave = controller.autosaveService;
+            if (!autosave) return false;
+            await flushEditorDocumentForExit(
+              autosave,
+              () => controller.exportDocument(),
+              'save-and-return'
+            );
+            return controller.autosaveService === autosave;
+          }}
+        />
+      )}
       <EditorDocumentRenameCommand
         title={resolveDocumentTitle(props.documentState.pageTitle, props.hasImage)}
         disabled={!props.hasImage}
@@ -514,12 +545,13 @@ export function EditorFloatingDocumentBar(props: EditorFloatingDocumentBarProps)
           title={documentState.pageTitle}
           aggregateId={documentState.sessionId}
         >
-          {(onEdit, triggerRef) => (
+          {(onEdit, triggerRef, renaming) => (
             <>
               {standalone && (
                 <EditorFloatingDocumentSummary
                   documentState={documentState}
                   hasImage={props.hasImage}
+                  renaming={renaming}
                   onEdit={onEdit}
                   triggerRef={triggerRef}
                 />

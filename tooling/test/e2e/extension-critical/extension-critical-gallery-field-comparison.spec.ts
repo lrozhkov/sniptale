@@ -1,3 +1,8 @@
+import {
+  openGalleryPreviewBackgroundInspector,
+  openGalleryStyleTrack,
+  openGalleryProjectTab,
+} from '../support/inspector-utilities';
 import { numericControl } from '../support/inspector-numeric';
 import { writeFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
@@ -217,26 +222,12 @@ async function captureSourceVariants(
   info: TestInfo
 ) {
   const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
-  await review.locator('[data-review-header-track="source"] [data-review-track-select]').click();
-  const outerNav = inspector
-    .locator('[data-ui="gallery.videoReview.inspectorSectionNavigation"]:visible')
-    .first();
-  const tab = (name: string) =>
-    outerNav.locator(`[data-inspector-tab-motion="${name}"]`).getByRole('tab');
-  const openStyleTab = async (
-    id: 'background' | 'header' | 'filter',
-    key:
-      | 'gallery.videoReview.background'
-      | 'gallery.videoReview.styleHeader'
-      | 'videoEditor.sidebar.sourceFiltersEnabled'
-  ) => {
-    await tab('style').click();
-    const style = inspector.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
-    await style.getByRole('tab', { name: label(key), exact: true }).click();
+  const openStyleTab = async (id: 'header' | 'filter') => {
+    const style = await openGalleryStyleTrack(review);
+    await style.locator(`[role="tab"][aria-controls$="-${id}"]`).click();
     await expect(style.locator(`[data-style-tab="${id}"]`)).toBeVisible();
   };
-  await openStyleTab('background', 'gallery.videoReview.background');
-  const background = inspector.locator('[data-ui="gallery.videoReview.backgroundInspector"]');
+  const background = await openGalleryPreviewBackgroundInspector(review);
   await selectResponsiveChoice(
     page,
     background,
@@ -296,7 +287,7 @@ async function captureSourceVariants(
   await capture(page, paint, info, 'advanced-source-background-gradient-picker');
   await page.keyboard.press('Escape');
   await expect(paint).toBeHidden();
-  await tab('watermark').click();
+  await openGalleryProjectTab(review, 'watermark');
   const watermark = inspector.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
   await watermark
     .getByRole('button', { name: label('gallery.videoReview.watermarkText'), exact: true })
@@ -337,7 +328,7 @@ async function captureSourceVariants(
   await capture(page, inspector, info, 'advanced-source-watermark-precise-position');
   await addWatermarkImage(watermark);
   await capture(page, inspector, info, 'advanced-source-watermark-image');
-  await openStyleTab('header', 'gallery.videoReview.styleHeader');
+  await openStyleTab('header');
   const header = inspector.locator('[data-ui="gallery.videoReview.windowHeader"]');
   await selectResponsiveChoice(
     page,
@@ -355,7 +346,7 @@ async function captureSourceVariants(
     await expect(field).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   }
   await capture(page, inspector, info, 'advanced-source-window-header-browser');
-  await tab('presentation').click();
+  await openGalleryProjectTab(review, 'presentation');
   const presentation = inspector.locator('[data-ui="gallery.videoReview.presentationInspector"]');
   // Beginning and Ending share one segmented control; only the selected slot is mounted.
   for (const [slot, phase] of [
@@ -381,7 +372,7 @@ async function captureSourceVariants(
     }
   }
   await capture(page, inspector, info, 'advanced-source-presentation-both-fades');
-  await openStyleTab('filter', 'videoEditor.sidebar.sourceFiltersEnabled');
+  await openStyleTab('filter');
   const filters = inspector.locator('[data-ui="shared.ui.source-image-filter-fields"]');
   await filters
     .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })

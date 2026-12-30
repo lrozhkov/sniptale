@@ -87,6 +87,20 @@ it('centers the document title without a storage badge and keeps the library ico
   ).toBeNull();
 });
 
+it('cancels a pending Library exit when an image rename draft opens', async () => {
+  const saving = createDeferred<{ receipt: null; isCurrent: () => boolean }>();
+  mocks.libraryActive = true;
+  mocks.prepareExit.mockReturnValueOnce(saving.promise);
+  renderDocumentBar();
+  await act(async () => getButton('library.page.close').click());
+  expect(mocks.prepareExit).toHaveBeenCalledWith(expect.any(Function), 'save-and-return');
+  await act(async () => getButton('editor.floating.document-bar.title').click());
+  expect(container?.querySelector('[data-ui="library.page.close"]')).toBeNull();
+  await act(async () => saving.resolve({ receipt: null, isCurrent: () => true }));
+  expect(mocks.libraryExit).toHaveBeenCalledExactlyOnceWith(false);
+  expect(container?.querySelector('input')?.value).toBe('Captured page');
+});
+
 it('keeps library state and promotion unavailable before a file is opened', async () => {
   mocks.getMediaLibraryEntry.mockResolvedValue({
     lifecycle: { savedAt: 1, storageClass: 'library', updatedAt: 1 },
@@ -155,6 +169,48 @@ it('keeps the standalone quick-action order, keeps close only in menu, and opens
   });
   expect(controller.onCloseDocument).not.toHaveBeenCalled();
   expect(mocks.autosaveDiscard).toHaveBeenCalledOnce();
+});
+
+it('opens image commands before Close, copies full shortcuts and restores menu focus', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { platform: 'Win32', clipboard: { writeText } });
+  renderDocumentBar();
+  const trigger = getButton('editor.floating.document-bar.menu-button');
+  await act(async () => trigger.click());
+  const command = getButton('editor.floating.document-bar.menu.keyboard');
+  const closeFile = getButton('editor.floating.document-bar.close-file-button');
+  const switches = container!.querySelectorAll('[role="menuitemcheckbox"]');
+  expect(switches).toHaveLength(2);
+  expect(
+    command.compareDocumentPosition(switches[0]!) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    switches[1]!.compareDocumentPosition(closeFile) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+
+  await act(async () => command.click());
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain(translate('editor.toolbar.keyboardTitle'));
+  expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  const duplicate = [...dialog.querySelectorAll('dd')].find(
+    (cell) => cell.textContent === 'Ctrl+D'
+  );
+  expect([...duplicate!.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual([
+    'Ctrl',
+    'D',
+  ]);
+  const copy = dialog.querySelector<HTMLButtonElement>('footer button')!;
+  await act(async () => copy.click());
+  const text = writeText.mock.calls[0]![0];
+  expect(text).toContain('Ctrl+D');
+  expect(text).toContain('Ctrl+Shift+Z / Ctrl+Y');
+  expect(text).toContain(translate('editor.toolbar.gestureStrokeFree') + ' — Ctrl');
+  expect(text).toContain(translate('editor.toolbar.gestureArrow') + ' — Shift');
+  expect(text).toContain('Shift+Enter');
+  act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
 it('moves save actions into labeled menu rows on narrow viewports without duplication', async () => {
@@ -589,6 +645,7 @@ it('places visible scenario cancel and apply before local export actions', async
   const onApply = vi.fn(async () => undefined);
   const onClose = vi.fn();
   const onBeforeSelectionAwareAction = vi.fn();
+  mocks.libraryActive = true;
   mocks.embed.mode = 'scenario';
   mocks.embed.onApply = onApply;
   mocks.embed.onClose = onClose;
@@ -598,6 +655,7 @@ it('places visible scenario cancel and apply before local export actions', async
   const actionIds = Array.from(container?.querySelectorAll('button') ?? []).map((button) =>
     button.getAttribute('data-ui')
   );
+  expect(actionIds).not.toContain('library.page.close');
   expect(actionIds.indexOf('editor.floating.document-bar.cancel-scenario-button')).toBeLessThan(
     actionIds.indexOf('editor.floating.document-bar.apply-scenario-button')
   );

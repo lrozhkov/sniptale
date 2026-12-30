@@ -7,7 +7,12 @@ export async function runCheckpointCli({ runCheckpoint, argv = process.argv.slic
     label: 'QA checkpoint',
     argv,
     blocking: true,
-    execute: async ({ session }) => runCheckpoint({ argv, producerRunId: session.runId }),
+    execute: async ({ session }) =>
+      runCheckpoint({
+        argv,
+        producerRunId: session.runId,
+        refreshRepositoryContext: () => session.refreshRepositoryContext(),
+      }),
   });
   process.exitCode = outcome.exitCode;
   return outcome;

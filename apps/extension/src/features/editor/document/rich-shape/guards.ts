@@ -4,6 +4,7 @@ import {
   isRecord,
   isString,
 } from '@sniptale/runtime-contracts/validation/primitives';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
 import { isEditorRichShapeFamily } from './catalog/families';
 import { parseEditorCustomShapeGeometry } from './custom';
 import { EDITOR_RICH_SHAPE_OBJECT_TYPE } from './types';
@@ -67,6 +68,7 @@ function isText(value: unknown): boolean {
     isRecord(value) &&
     isString(value['content']) &&
     isString(value['fontFamily']) &&
+    (!value['fontFamily'].startsWith('face-') || isLibraryFont(value['fontFamily'])) &&
     isNumber(value['fontSize']) &&
     isRecord(value['insets'])
   );

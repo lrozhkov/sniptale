@@ -1,4 +1,5 @@
-import { Library, SearchX } from 'lucide-react';
+import { SearchX } from 'lucide-react';
+import { ApplicationMark } from '../../../ui/application-mark';
 import { translate } from '../../../platform/i18n';
 import type { GalleryMainContentProps } from './types';
 
@@ -29,7 +30,7 @@ export function GalleryEmptyState(props: {
           text-[var(--sniptale-color-text-secondary)]"
       >
         {isStartState ? (
-          <Library className="h-5 w-5" aria-hidden="true" />
+          <ApplicationMark name="library" size={20} />
         ) : (
           <SearchX className="h-5 w-5" aria-hidden="true" />
         )}

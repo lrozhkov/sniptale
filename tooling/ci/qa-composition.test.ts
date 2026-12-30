@@ -63,6 +63,8 @@ function gitOutput(root: string, ...args: string[]) {
 }
 
 it('assigns full product tests, coverage, and harness tests to Fast proof', async () => {
+  vi.stubEnv('SNIPTALE_CI_FULL_HARNESS', undefined);
+  const scope = { targetFiles: ['apps/extension/src/background/index.ts'] };
   let harnessFinished = false;
   const productProofCollector = vi.fn(async () => ({
     steps: [{ label: 'Oxlint', status: 'ok' as const }],
@@ -85,6 +87,7 @@ it('assigns full product tests, coverage, and harness tests to Fast proof', asyn
   }));
 
   const result = await collectCiProofResults({
+    scopeResolver: () => scope,
     productProofCollector,
     auditCollector,
     harnessTestCollector,
@@ -105,8 +108,10 @@ it('assigns full product tests, coverage, and harness tests to Fast proof', asyn
     profileId: 'pr',
     session: undefined,
   });
+  expect(productProofCollector).toHaveBeenCalledWith(scope);
+  expect(harnessTestCollector).toHaveBeenCalledOnce();
   expect(harnessTestCollector).toHaveBeenCalledWith(
-    expect.objectContaining({ full: true, reason: 'candidate base unavailable' })
+    expect.objectContaining({ full: true, relatedFiles: [] })
   );
 });
 
@@ -117,37 +122,57 @@ it.each([
   ['harness', 'blocked'],
   ['build', 'failed'],
   ['build', 'blocked'],
-])('rejects a %s prerequisite with status %s before audit execution', async (owner, status) => {
-  const auditCollector = vi.fn();
-  const writeLog = vi.fn();
-  const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  const errorOutput = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  const step = (kind: string, label: string) => ({
-    label,
-    status: owner === kind ? status : 'ok',
-    detail: owner === kind ? 'prerequisite failure detail' : '',
-    stderr: owner === kind ? 'prerequisite failure detail' : '',
-  });
-  try {
-    await expect(
-      collectCiProofResults({
-        session: { writeLog },
-        scopeResolver: () => ({ targetFiles: [] }),
-        productProofCollector: async () => ({ steps: [step('product', 'Oxlint')] }),
-        harnessTestCollector: async () => step('harness', 'Harness unit tests'),
-        productionBuildCollector: () => step('build', 'Production build'),
-        auditCollector,
-      })
-    ).rejects.toThrow('CI prerequisites failed. Audit and full product coverage did not run.');
-    expect(auditCollector).not.toHaveBeenCalled();
-    expect(writeLog.mock.calls.flat().join('')).toContain('prerequisite failure detail');
-    const diagnostics = status === 'blocked' ? output : errorOutput;
-    expect(diagnostics.mock.calls.flat().join('')).toContain('prerequisite failure detail');
-  } finally {
-    output.mockRestore();
-    errorOutput.mockRestore();
+])(
+  'reports a %s prerequisite with status %s and every independent audit failure',
+  async (owner, status) => {
+    const auditCollector = vi.fn(async () => ({
+      steps: [
+        { label: 'Full product coverage', status: 'failed', stderr: 'product test also failed' },
+        { label: 'OSV-Scanner', status: 'failed', stderr: 'dependency issue' },
+      ],
+    }));
+    const writeLog = vi.fn();
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const errorOutput = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const step = (kind: string, label: string) => ({
+      label,
+      status: owner === kind ? status : 'ok',
+      ...(owner === kind && status === 'failed' ? { exitCode: 1 } : {}),
+      detail: owner === kind ? 'prerequisite failure detail' : '',
+      stderr: owner === kind ? 'prerequisite failure detail' : '',
+    });
+    try {
+      await expect(
+        collectCiProofResults({
+          session: { writeLog },
+          scopeResolver: () => ({ targetFiles: [] }),
+          productProofCollector: async () => ({ steps: [step('product', 'Oxlint')] }),
+          harnessTestCollector: async () => step('harness', 'Harness unit tests'),
+          productionBuildCollector: () => step('build', 'Production build'),
+          auditCollector,
+        })
+      ).rejects.toThrow('CI prerequisites failed.');
+      if (status === 'failed') {
+        expect(auditCollector).toHaveBeenCalledExactlyOnceWith({
+          profileId: 'pr',
+          session: { writeLog },
+          diagnostic: true,
+        });
+        const messages = errorOutput.mock.calls.flat().join('');
+        expect(messages).toContain('product test also failed');
+        expect(messages).toContain('dependency issue');
+      } else {
+        expect(auditCollector).not.toHaveBeenCalled();
+      }
+      expect(writeLog.mock.calls.flat().join('')).toContain('prerequisite failure detail');
+      const diagnostics = status === 'blocked' ? output : errorOutput;
+      expect(diagnostics.mock.calls.flat().join('')).toContain('prerequisite failure detail');
+    } finally {
+      output.mockRestore();
+      errorOutput.mockRestore();
+    }
   }
-});
+);
 
 it('waits for every successful prerequisite before starting audit', async () => {
   let finishBuild!: (value: { label: string; status: string }) => void;
@@ -182,6 +207,7 @@ it('uses affected harness closure for product-only candidates and full harness f
   );
   expect(productPlan).toMatchObject({
     full: false,
+    relatedFiles: ['apps/extension/src/background/index.ts'],
     reason: 'product-only candidate affected closure',
   });
 
@@ -193,7 +219,19 @@ it('uses affected harness closure for product-only candidates and full harness f
         gitRunner: createCandidateGitRunner('M\0tooling/ci/qa-composition.mjs\0'),
       }
     )
-  ).toMatchObject({ full: true, reason: 'CI/tooling control changed' });
+  ).toEqual({ full: true, relatedFiles: [], reason: 'CI/tooling control changed' });
+});
+
+it('treats a composite action change alone as an executable CI control', () => {
+  expect(
+    resolveCiHarnessTestPlan(
+      { mode: 'commit' },
+      {
+        environment: { SNIPTALE_BASE_SHA: 'a'.repeat(40) },
+        gitRunner: createCandidateGitRunner('M\0.github/actions/setup-locked-node/action.yml\0'),
+      }
+    )
+  ).toEqual({ full: true, relatedFiles: [], reason: 'CI/tooling control changed' });
 });
 
 it('does not schedule harness tests for a baseline composition-only candidate', () => {
@@ -221,7 +259,7 @@ it.each([
         gitRunner: createCandidateGitRunner(stdout),
       }
     )
-  ).toMatchObject({ full: true, reason: 'candidate deletion, rename, or type change' });
+  ).toEqual({ full: true, relatedFiles: [], reason: 'candidate deletion, rename, or type change' });
 });
 
 it.each(['tooling/qa/line\nbreak.test.ts', 'tooling/qa/tab\tname.test.ts'])(
@@ -371,13 +409,20 @@ it('rejects malformed shallow metadata without treating it as complete history',
   ).toThrow('Malformed Git shallow repository status.');
 });
 
-it('allows an explicit periodic proof to force the full harness', () => {
-  expect(
-    resolveCiHarnessTestPlan(
-      {},
-      { environment: { SNIPTALE_CI_FULL_HARNESS: '1' }, gitRunner: vi.fn() }
-    )
-  ).toEqual({ full: true, relatedFiles: [], reason: 'explicit periodic/full proof' });
+it.each([
+  { environment: {}, reason: 'candidate base unavailable' },
+  {
+    environment: { SNIPTALE_CI_FULL_HARNESS: '1', SNIPTALE_BASE_SHA: 'a'.repeat(40) },
+    reason: 'explicit periodic/full proof',
+  },
+])('selects the full harness without reading Git for $reason', ({ environment, reason }) => {
+  const gitRunner = vi.fn();
+  expect(resolveCiHarnessTestPlan({}, { environment, gitRunner })).toEqual({
+    full: true,
+    relatedFiles: [],
+    reason,
+  });
+  expect(gitRunner).not.toHaveBeenCalled();
 });
 
 it('requires an admitted exact Fast proof and runs only the release delta', async () => {
@@ -623,4 +668,189 @@ it('records an immediate exception before a later failure and retains both in th
   expect(error.errors).toEqual([first, second]);
   expect(error.message).toContain(first.message);
   expect(error.message).toContain(second.message);
+});
+
+it('returns five independent causes without granting proof or crossing an unsafe boundary', async () => {
+  const failed = (label: string, stderr: string) => ({
+    label,
+    status: 'failed',
+    stderr,
+    ...(['Typecheck', 'Harness unit tests', 'Oxlint'].includes(label) ? { exitCode: 1 } : {}),
+  });
+  const auditCollector = vi.fn(async () => ({
+    steps: [
+      failed('OSV-Scanner', 'dependency finding'),
+      failed('Full product coverage', 'product assertion'),
+    ],
+  }));
+  const writeLog = vi.fn();
+  const common = {
+    scopeResolver: () => ({ targetFiles: [] }),
+    session: { writeLog },
+    harnessTestCollector: async () => failed('Harness unit tests', 'harness assertion'),
+    productionBuildCollector: () => ({ label: 'Production build', status: 'ok' }),
+    auditCollector,
+  };
+  const errorOutput = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  try {
+    await expect(
+      collectCiProofResults({
+        ...common,
+        productProofCollector: async () => ({
+          steps: [
+            failed('Typecheck', 'type diagnostic'),
+            failed('Repository readability', 'line diagnostic'),
+          ],
+        }),
+      })
+    ).rejects.toThrow('cannot grant Fast proof');
+    expect(auditCollector).toHaveBeenCalledOnce();
+    for (const error of [
+      'type diagnostic',
+      'line diagnostic',
+      'product assertion',
+      'harness assertion',
+      'dependency finding',
+    ]) {
+      expect(writeLog.mock.calls.flat().join('')).toContain(error);
+      expect(errorOutput.mock.calls.flat().join('')).toContain(error);
+    }
+    for (const unsafe of [
+      failed('Dependency admission', 'invalid dependencies'),
+      { ...failed('Typecheck', 'cancelled'), interrupted: true },
+      { ...failed('Oxlint', 'no memory'), exitCode: 137 },
+    ]) {
+      await expect(
+        collectCiProofResults({
+          ...common,
+          productProofCollector: async () => ({ steps: [unsafe] }),
+        })
+      ).rejects.toThrow('did not run');
+    }
+    expect(auditCollector).toHaveBeenCalledOnce();
+  } finally {
+    output.mockRestore();
+    errorOutput.mockRestore();
+  }
+});
+
+it('preserves typecheck and Oxlint interruption through the real worker step parser', async () => {
+  const processRunner = vi.fn();
+  const auditCollector = vi.fn(async () => ({ steps: [] }));
+  const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  vi.resetModules();
+  vi.doMock('../qa/runtime/process/shared-process.mjs', async (original) => ({
+    ...(await original<typeof import('../qa/runtime/process/shared-process.mjs')>()),
+    runCommand: processRunner,
+  }));
+  vi.doMock('./mediabunny/normalize.mjs', () => ({ normalizeMediabunny: () => {} }));
+  vi.doMock('../qa/proof/typecheck/verify-typecheck-cache.mjs', () => ({
+    resolveReusableTypecheckState: () => ({ matched: false }),
+    createTypecheckStateFingerprint: () => 'fixture',
+    recordSuccessfulTypecheck: () => {
+      throw new Error('Failure must not be cached');
+    },
+  }));
+  try {
+    expect((await import('../qa/runtime/process/shared-process.mjs')).runCommand).toBe(
+      processRunner
+    );
+    const { collectTypecheckStepResult } =
+      await import('../qa/composition/repository/full-verification/test-steps.mjs');
+    const { createProcessStep } =
+      await import('../qa/composition/checkpoint/focused-qa-results.mjs');
+    const { parseQaStep } = await import('../qa/runtime/workers/lane-worker-contract.mjs');
+    const attempt = (step: Record<string, unknown>) =>
+      collectCiProofResults({
+        scopeResolver: () => ({ targetFiles: [] }),
+        productProofCollector: async () => ({ steps: [parseQaStep(step, 'product')] }),
+        harnessTestCollector: async () => ({ label: 'Harness unit tests', status: 'ok' }),
+        productionBuildCollector: () => ({ label: 'Production build', status: 'ok' }),
+        auditCollector,
+      });
+    const check = () => collectTypecheckStepResult({ targetFiles: [], checkerCount: 1 });
+    const killed = { status: null, signal: 'SIGKILL', stdout: '', stderr: 'killed' };
+    processRunner.mockReturnValue(killed);
+    const type = check();
+    const lint = createProcessStep('Oxlint', { ...killed, signal: 'SIGTERM' });
+    for (const step of [type, lint]) {
+      expect(parseQaStep(step, 'product')).toMatchObject({ status: 'failed', interrupted: true });
+      await expect(attempt(step)).rejects.toThrow('did not run');
+    }
+    expect(processRunner).toHaveBeenCalledOnce();
+    processRunner
+      .mockReturnValueOnce({ status: 2, stdout: 'type error', stderr: '' })
+      .mockReturnValueOnce({ ...killed, status: 137, signal: null });
+    await expect(attempt(check())).rejects.toThrow('did not run');
+    await expect(attempt({ label: 'Oxlint', status: 'failed' })).rejects.toThrow('did not run');
+    expect(auditCollector).not.toHaveBeenCalled();
+    processRunner.mockReturnValue({ status: 2, stderr: 'type error', stdout: '' });
+    await expect(attempt(check())).rejects.toThrow('cannot grant Fast proof');
+    expect(auditCollector).toHaveBeenCalledOnce();
+    expect(() =>
+      parseQaStep({ label: 'Oxlint', status: 'ok', interrupted: true }, 'product')
+    ).toThrow();
+    expect(() =>
+      parseQaStep({ label: 'Oxlint', status: 'failed', interrupted: 'no' }, 'product')
+    ).toThrow();
+  } finally {
+    errors.mockRestore();
+    output.mockRestore();
+    vi.doUnmock('../qa/proof/typecheck/verify-typecheck-cache.mjs');
+    vi.doUnmock('../qa/runtime/process/shared-process.mjs');
+    vi.doUnmock('./mediabunny/normalize.mjs');
+    vi.resetModules();
+  }
+});
+
+it('blocks diagnostic audit after a harness wave loses a worker or reports a kill exit', async () => {
+  const { runFullHarnessUnitTests } = await import('../qa/proof/unit/verify-unit-tests.mjs');
+  const { createProcessStep } = await import('../qa/composition/checkpoint/focused-qa-results.mjs');
+  const auditCollector = vi.fn(async () => ({ steps: [] }));
+  const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    const run = async (execute: ReturnType<typeof vi.fn>) => {
+      const result = await runFullHarnessUnitTests({
+        env: { SNIPTALE_QA_VITEST_MAX_WORKERS: '2' },
+        execute,
+      });
+      const step = createProcessStep('Harness unit tests', result);
+      await expect(
+        collectCiProofResults({
+          scopeResolver: () => ({ targetFiles: [] }),
+          productProofCollector: async () => ({ steps: [] }),
+          harnessTestCollector: async () => step,
+          productionBuildCollector: () => ({ label: 'Production build', status: 'ok' }),
+          auditCollector,
+        })
+      ).rejects.toThrow('did not run');
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(step).toMatchObject({ status: 'failed', interrupted: true });
+      return result;
+    };
+    const lost = await run(
+      vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('out of memory'), { code: 'ENOMEM' }))
+        .mockResolvedValueOnce({ status: 0, stdout: 'sibling finished' })
+    );
+    expect(lost.stdout).toContain('sibling finished');
+    const killed = await run(
+      vi
+        .fn()
+        .mockResolvedValueOnce({ status: 1, stderr: 'first assertion' })
+        .mockResolvedValueOnce({ status: 137 })
+    );
+    expect(killed).toMatchObject({
+      status: 137,
+      stderr: expect.stringContaining('first assertion'),
+    });
+    expect(auditCollector).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+    output.mockRestore();
+  }
 });

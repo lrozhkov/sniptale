@@ -1,3 +1,4 @@
+import { useSequenceExecution } from './use-sequence';
 import type { SequenceAudioControls } from './use-sequence-audio';
 import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { timelineAudioFits } from '../../features/video/review/voiceover-edits';
@@ -113,6 +114,8 @@ export function useReviewEditorWiring(args: {
   video: RefObject<HTMLVideoElement | null>;
   pause?: (() => void) | undefined;
   seek(value: number, snap?: boolean): void;
+  seekResult?: (value: number) => void;
+  frameStepUnavailable?: () => void;
   setTimelineSelection(value: import('../../features/video/review/types').ReviewAnchor): void;
   setCutting(cutting: false): void;
   telemetry: LoadedReview['telemetry'];
@@ -316,7 +319,7 @@ export function useReviewEditorWiring(args: {
     flushStaged,
     reset: (sourceId) => resetReviewEditor(args, audio, cancelAnnotationTool, sourceId),
   });
-  useWiredReviewShortcuts(
+  const frameStep = useWiredReviewShortcuts(
     args,
     audio,
     comments,
@@ -326,6 +329,7 @@ export function useReviewEditorWiring(args: {
     manualSave
   );
   return {
+    frameStep,
     manualSave,
     annotationToolCancellation,
     text,
@@ -357,7 +361,12 @@ function useWiredReviewShortcuts(
   cancelAnnotationTool: () => boolean,
   save: () => void
 ) {
-  useReviewEditorShortcuts({
+  const execution = useSequenceExecution();
+  return useReviewEditorShortcuts({
+    execution,
+    seekResult: args.seekResult,
+    frameRate: args.exporter.renderSettings?.frameRate || args.exporter.index?.frameRate,
+    unavailable: args.frameStepUnavailable,
     save,
     sequenceSelected:
       args.activeSelection.kind === 'none' &&

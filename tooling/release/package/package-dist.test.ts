@@ -10,7 +10,13 @@ import JSZip from 'jszip';
 import { expect, it } from 'vitest';
 
 import { EXPECTED_SANDBOX_CSP } from '../artifact-security/artifact-security.mjs';
-import { createReleaseArchive } from './package-dist.mjs';
+import { buildIdentity } from './build-identity.mjs';
+import {
+  createReleaseArchive,
+  formatBuildDate,
+  readPackageMetadata,
+  verifyPackagedBuild,
+} from './package-dist.mjs';
 import { seedTestOssReleasePolicy } from '../policy/oss-release-policy.test-support';
 
 async function createReleaseRoot() {
@@ -21,6 +27,17 @@ async function createReleaseRoot() {
     JSON.stringify({ name: 'Sniptale Test', version: '0.1.0' })
   );
   await seedTestOssReleasePolicy(root);
+  const product = { version: '0.1.0', version_name: '0.1.0 alpha' };
+  await fs.mkdir(path.join(root, 'apps/extension'), { recursive: true });
+  await fs.writeFile(path.join(root, 'apps/extension/manifest.json'), JSON.stringify(product));
+  await fs.writeFile(
+    path.join(root, 'dist', 'build-info.json'),
+    JSON.stringify({
+      version: product.version,
+      versionName: product.version_name,
+      ...buildIdentity(root),
+    })
+  );
   await fs.mkdir(path.join(root, 'tooling/configs/qa'), { recursive: true });
   await fs.writeFile(
     path.join(root, 'tooling/configs/qa/manifest-permissions.data.json'),
@@ -40,6 +57,7 @@ async function createReleaseRoot() {
         sandbox: EXPECTED_SANDBOX_CSP,
       },
       manifest_version: 3,
+      ...product,
       sandbox: {
         pages: [
           'apps/extension/src/effect-runtime-sandbox/index.html',
@@ -83,21 +101,35 @@ it('writes the release archive into build while reading extension files from dis
   ).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
-it('accepts canonical SemVer prerelease/build metadata and uses the UTC build date', async () => {
+it('distinguishes npm prerelease metadata from a numeric extension version', async () => {
   const root = await createReleaseRoot();
   await fs.writeFile(
     path.join(root, 'package.json'),
     JSON.stringify({ name: 'Sniptale Test', version: '1.2.3-beta.1+build.5' })
   );
 
-  const archivePath = await createReleaseArchive({
-    date: new Date('2026-01-01T22:30:00.000Z'),
-    repoRoot: root,
-  });
-
-  expect(archivePath).toBe(
-    path.join(root, 'build', 'sniptale-test_1.2.3-beta.1+build.5_2026-01-01.zip')
+  expect((await readPackageMetadata(root)).version).toBe('1.2.3-beta.1+build.5');
+  expect(formatBuildDate(new Date('2026-01-02T01:30:00+03:00'))).toBe('2026-01-01');
+  await expect(createReleaseArchive({ repoRoot: root })).rejects.toThrow(
+    'Extension and package versions differ'
   );
+});
+
+it('checks the exact build and manifest in the ZIP and rejects stale dist on repack', async () => {
+  const root = await createReleaseRoot();
+  const archived = await fs.readFile(await createReleaseArchive({ repoRoot: root }));
+  const expected = { version: '0.1.0', versionName: '0.1.0 alpha', ...buildIdentity(root) };
+  await expect(verifyPackagedBuild(archived, expected)).resolves.toBeUndefined();
+  await expect(verifyPackagedBuild(archived, { ...expected, sha: 'c'.repeat(40) })).rejects.toThrow(
+    /build identity/u
+  );
+  const file = path.join(root, 'dist', 'manifest.json');
+  const manifest = JSON.parse(await fs.readFile(file, 'utf8'));
+  await fs.writeFile(file, JSON.stringify({ ...manifest, version: '0.1.1' }));
+  await expect(createReleaseArchive({ repoRoot: root })).rejects.toThrow(/manifest/u);
+  await fs.writeFile(file, JSON.stringify(manifest));
+  await fs.rm(path.join(root, 'dist', 'build-info.json'));
+  await expect(createReleaseArchive({ repoRoot: root })).rejects.toThrow(/build-info.json/u);
 });
 
 it.each([

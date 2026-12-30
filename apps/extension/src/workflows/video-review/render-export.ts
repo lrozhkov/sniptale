@@ -2,10 +2,6 @@ import { ownReviewOutputCancellation } from './render-output-lifetime';
 import type { ReviewFrameExportInput } from './render-export-input';
 import { writeReviewPresentationFrames } from './render-presentation-export';
 import type { createReviewPresentationMain } from './presentation-main';
-import {
-  createAdaptiveFrameWriter,
-  createAdaptiveComparisonBudget,
-} from '../../features/video/project/export/adaptive-frames';
 import { createReviewRenderTimeTracking } from './time-estimate-plan';
 import type { ReviewFrameWindow } from './render-schedule';
 import { planReviewCutTransitions } from '../../features/video/review/cuts';
@@ -29,7 +25,7 @@ import type { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { computeQuickEditSceneSize } from '../../features/video/review/advanced/scene';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
-import { supportedReviewVideoCodecs, type ReviewMediaIndex } from './media-index';
+import { supportedReviewVideoCodecs } from './media-index';
 import type { createReviewMediaOutput } from './media-output';
 import { chooseReviewAudioCodec, renderReviewAudio } from './audio-render';
 import { retainedAudio, type ReviewPacketReceipt } from './packet-export';
@@ -103,7 +99,6 @@ export async function writeReviewFrames(
   let outputLifetime: ReturnType<typeof ownReviewOutputCancellation> | undefined;
   const dispose = () => input.dispose();
   args.signal.addEventListener('abort', dispose, { once: true });
-  const adaptiveBudget = createAdaptiveComparisonBudget();
   let source: ReviewRenderSource | null = null;
   let main: Awaited<ReturnType<typeof createReviewPresentationMain>> | null = null;
   const clipRenderer = createReviewAudioClipRenderer();
@@ -113,7 +108,7 @@ export async function writeReviewFrames(
       openReviewRenderSource(args, input, preparation)
     );
     const checkpoint =
-      args.checkpoint && !args.frameProbe && args.renderSettings?.frameRateMode !== 'adaptive'
+      args.checkpoint && !args.frameProbe
         ? await openReviewExportCheckpoint({
             identity: args.checkpoint,
             settings: reviewFrameVideoSettings(args, preparation, source.dimensions),
@@ -134,7 +129,9 @@ export async function writeReviewFrames(
     const retainedRanges = checkpoint
       ? await checkpoint.retainedRanges(checkpointRanges())
       : new Set<number>();
-    const excludedRanges = reviewRetainedTimeRanges(checkpointRanges(), retainedRanges);
+    const excludedRanges = retainedRanges.size
+      ? reviewRetainedTimeRanges(checkpointRanges(), retainedRanges)
+      : [];
     if (retainedRanges.size) args.onCheckpointReuse?.();
     const decorations = await reviewExportPhase(args.signal, 'compose', () =>
       prepareReviewFrameDecorations(
@@ -222,7 +219,7 @@ export async function writeReviewFrames(
       excludedRanges
     );
     const rangeIterator = ranges();
-    let nextRange = rangeIterator.next();
+    let nextRange = checkpoint ? rangeIterator.next() : undefined;
     for (const [windowIndex, window] of preparation.windows.entries()) {
       const segment = window.segment;
       args.signal.throwIfAborted();
@@ -246,9 +243,8 @@ export async function writeReviewFrames(
         });
       timeTracking?.finishAudio(segment);
       const composedMain = main;
-      const adaptive = !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
-      const overlap = !adaptive && !args.frameProbe && !enhancement;
-      const allowDirectGpuOutput = !adaptive && !enhancement;
+      const overlap = !args.frameProbe && !enhancement;
+      const allowDirectGpuOutput = !enhancement;
       const render = (
         chunk: ReviewFrameWindow,
         output: { add(sample: VideoSample): Promise<void> }
@@ -259,17 +255,15 @@ export async function writeReviewFrames(
             main: composedMain,
             videoOut: output,
             fps: preparation.fps,
-            adaptive,
             overlap,
             allowDirectGpuOutput,
             ...(overlap && allowDirectGpuOutput ? { maximumInFlightCompose: 2 as const } : {}),
-            adaptiveBudget,
             resultDuration: receipt.resultDuration,
             onProgress: timeTracking?.renderProgress ?? args.onProgress,
             signal: args.signal,
           })
         );
-      if (checkpoint && tracks?.video.kind === 'copy') {
+      if (checkpoint && nextRange && tracks?.video.kind === 'copy') {
         while (!nextRange.done && nextRange.value.windowIndex === windowIndex) {
           const { range, window: chunkWindow } = nextRange.value;
           receipt.videoPackets += await checkpoint.write({
@@ -342,14 +336,10 @@ interface ReviewRenderSource {
 
 /** Opens the render media: verified source tracks, audio codec probe, canvas, background. */
 async function openReviewRenderSource(
-  args: {
-    montage?: ReviewFrameExportInput['montage'];
-    file: Blob;
-    index: ReviewMediaIndex;
-    signal: AbortSignal;
-    exportAudio?: ReviewExportClipPlan;
-    readProjectAsset(assetId: string): Promise<Blob | null>;
-  },
+  args: Pick<
+    ReviewFrameExportInput,
+    'montage' | 'index' | 'signal' | 'exportAudio' | 'renderSettings'
+  >,
   input: Input,
   preparation: ReviewRenderPreparation
 ): Promise<ReviewRenderSource> {
@@ -376,7 +366,7 @@ async function openReviewRenderSource(
         preparation.container
       )
     : null;
-  if (processing && !processedAudio) throw new Error('Audio processing is unavailable.');
+  if (processing && !processedAudio) throw new QuickEditExportUnavailable(['audio-encoder']);
   const sourceSize = args.montage?.canvas ?? {
     width: Math.round(await video.getDisplayWidth()),
     height: Math.round(await video.getDisplayHeight()),
@@ -395,12 +385,16 @@ async function openReviewRenderSource(
   };
 
   const supported = await supportedReviewVideoCodecs(preparation.container, {
+    ...(preparation.codec === 'av1' ? { av1Quality: preparation.quality } : {}),
     ...dimensions.backing,
     fps: preparation.fps,
-    bitrate: resolveReviewRenderBitrate(
-      { ...dimensions.backing, fps: preparation.fps },
-      preparation.quality
-    ),
+    ...(args.renderSettings?.videoBitrate ? { variableOnly: true } : {}),
+    bitrate:
+      args.renderSettings?.videoBitrate ??
+      resolveReviewRenderBitrate(
+        { ...dimensions.backing, fps: preparation.fps },
+        preparation.quality
+      ),
   });
   if (!supported.includes(preparation.codec))
     throw new QuickEditExportUnavailable(['video-encoder']);
@@ -485,137 +479,54 @@ export async function drainSegmentAudio(args: {
   }
 }
 
-type ReviewComposedFrame = {
-  canvas: HTMLCanvasElement;
-  context?: CanvasRenderingContext2D | undefined;
-};
-
-/** One window's frames: draws the scene and encodes at the fps lattice; returns the count. */
 /** Shared scene output preserves ordinary window timestamps and audio draining. */
 export async function renderSharedCompositionWindow(args: {
   window: ReviewFrameWindow;
   main: Pick<Awaited<ReturnType<typeof createReviewPresentationMain>>, 'renderAtTime'>;
   videoOut: { add(sample: VideoSample): Promise<void> };
   fps: number;
-  adaptive: boolean;
   overlap?: boolean;
   allowDirectGpuOutput?: boolean;
   maximumInFlightCompose?: 1 | 2;
-  adaptiveBudget: ReturnType<typeof createAdaptiveComparisonBudget>;
   resultDuration: number;
   onProgress: ((fraction: number) => void) | undefined;
   signal: AbortSignal;
 }) {
-  const directGpu = !!args.allowDirectGpuOutput && !args.adaptive;
-  const overlap = (args.overlap ?? true) && !args.adaptive;
+  const directGpu = !!args.allowDirectGpuOutput;
+  const overlap = args.overlap ?? true;
   const maximumInFlightCompose: 1 | 2 =
     overlap && directGpu && args.maximumInFlightCompose === 2 ? 2 : 1;
-  let writer: ReturnType<typeof createReviewFrameWriter> | undefined;
-  try {
-    await drainOrderedExportFrames({
-      items: args.window.timestamps.entries(),
-      signal: args.signal,
-      overlap,
-      maximumInFlightCompose,
-      render: ([, timestamp], renderSignal) =>
-        reviewExportPhase(renderSignal, 'compose', () =>
-          directGpu
-            ? args.main.renderAtTime(timestamp, overlap ? renderSignal : undefined, {
-                output: 'gpu-surface',
-              })
-            : overlap
-              ? args.main.renderAtTime(timestamp, renderSignal)
-              : args.main.renderAtTime(timestamp)
-        ),
-      consume: async ([index, timestamp], frame) => {
-        const frameContext = 'context' in frame ? frame.context : undefined;
-        writer ??= createReviewFrameWriter({
-          canvas: frame.canvas,
-          context: frameContext,
-          videoOut: args.videoOut,
-          signal: args.signal,
-          adaptive: args.adaptive,
-          adaptiveBudget: args.adaptiveBudget,
-        });
-        await writer.add(
-          timestamp,
-          Math.min(
-            args.window.segment.resultEnd,
-            args.window.timestamps[index + 1] ?? timestamp + 1 / args.fps
-          ),
-          Math.min(1 / args.fps, args.window.segment.resultEnd - timestamp),
-          { canvas: frame.canvas, context: frameContext }
-        );
-      },
-      onConsumed: ([, timestamp]) => {
-        args.onProgress?.(Math.min(1, (timestamp + 1 / args.fps) / args.resultDuration));
-      },
-    });
-    await writer?.flush();
-    return writer?.count() ?? 0;
-  } finally {
-    writer?.dispose();
-  }
-}
-
-/** Owns sample lifetime and optional VFR retention after scene composition is complete. */
-function createReviewFrameWriter(args: {
-  canvas: HTMLCanvasElement;
-  context?: CanvasRenderingContext2D | undefined;
-  videoOut: { add(sample: VideoSample): Promise<void> };
-  signal: AbortSignal;
-  adaptive: boolean | undefined;
-  adaptiveBudget: ReturnType<typeof createAdaptiveComparisonBudget> | undefined;
-}) {
   let emitted = 0;
-  const emit = async (
-    canvas: HTMLCanvasElement | VideoFrame,
-    timestamp: number,
-    duration: number
-  ) => {
-    const sample = new VideoSample(canvas, { timestamp, duration });
-    try {
-      await reviewExportPhase(args.signal, 'encode', () => args.videoOut.add(sample));
-      emitted++;
-    } finally {
-      sample.close();
-    }
-  };
-  const createAdaptive = (context: CanvasRenderingContext2D | undefined) => {
-    if (!args.adaptive) return null;
-    if (!context) throw new Error('Adaptive frame export requires a 2D canvas context.');
-    return createAdaptiveFrameWriter(
-      context,
-      (frame, timestampUs, durationUs) => emit(frame.clone(), timestampUs / 1e6, durationUs / 1e6),
-      args.signal,
-      args.adaptiveBudget
-    );
-  };
-  let context = args.context;
-  let adaptive = createAdaptive(context);
-  return {
-    async add(
-      timestamp: number,
-      end: number,
-      constantDuration: number,
-      frame: ReviewComposedFrame = args
-    ) {
-      if (args.adaptive && frame.context !== context) {
-        await adaptive?.flush();
-        adaptive?.dispose();
-        context = frame.context;
-        adaptive = createAdaptive(context);
+  await drainOrderedExportFrames({
+    items: args.window.timestamps.entries(),
+    signal: args.signal,
+    overlap,
+    maximumInFlightCompose,
+    render: ([, timestamp], renderSignal) =>
+      reviewExportPhase(renderSignal, 'compose', () =>
+        directGpu
+          ? args.main.renderAtTime(timestamp, overlap ? renderSignal : undefined, {
+              output: 'gpu-surface',
+            })
+          : overlap
+            ? args.main.renderAtTime(timestamp, renderSignal)
+            : args.main.renderAtTime(timestamp)
+      ),
+    consume: async ([, timestamp], frame) => {
+      const sample = new VideoSample(frame.canvas, {
+        timestamp,
+        duration: Math.min(1 / args.fps, args.window.segment.resultEnd - timestamp),
+      });
+      try {
+        await reviewExportPhase(args.signal, 'encode', () => args.videoOut.add(sample));
+        emitted++;
+      } finally {
+        sample.close();
       }
-      if (!adaptive) {
-        await emit(frame.canvas, timestamp, constantDuration);
-        return;
-      }
-      const startUs = Math.round(timestamp * 1e6);
-      const endUs = Math.round(end * 1e6);
-      if (endUs > startUs) await adaptive.add(startUs, endUs - startUs);
     },
-    flush: () => adaptive?.flush(),
-    dispose: () => adaptive?.dispose(),
-    count: () => emitted,
-  };
+    onConsumed: ([, timestamp]) => {
+      args.onProgress?.(Math.min(1, (timestamp + 1 / args.fps) / args.resultDuration));
+    },
+  });
+  return emitted;
 }

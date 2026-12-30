@@ -9,6 +9,52 @@ import { cleanupScreenshotModeAfterTabClose } from '../../tab-mode-router-screen
 import type { BackgroundModeState, RuntimeWiringLogger } from './shared';
 import { clearRecentCaptureEditorAssetCapabilitiesForTab } from '../../../capture/editor/recent-asset-capability';
 
+async function finishTabCleanup(
+  state: BackgroundModeState,
+  tabId: number,
+  logger: RuntimeWiringLogger
+): Promise<void> {
+  let failed = false;
+
+  async function attempt(message: string, cleanup: () => Promise<void>): Promise<boolean> {
+    try {
+      await cleanup();
+      return true;
+    } catch (error) {
+      failed = true;
+      logger.warn(message, error);
+      return false;
+    }
+  }
+
+  async function releaseTabState() {
+    await attempt('Failed to stop recording after tab close', () => handleTabClose(tabId));
+    const released = await attempt('Failed to restore screenshot state after tab close', () =>
+      cleanupScreenshotModeAfterTabClose(
+        tabId,
+        state.screenshotModeState,
+        state.viewportState,
+        state.viewportOwnerState,
+        state.webSnapshotViewerPorts
+      )
+    );
+    await attempt('Failed to clear Scenario state after tab close', () =>
+      clearBackgroundRuntimeTabState(state, tabId, released)
+    );
+  }
+
+  await Promise.all([
+    releaseTabState(),
+    attempt('Failed to clear pin-to-tab state after tab close', () =>
+      clearPinToTabSessionStorageState(tabId)
+    ),
+    attempt('Failed to clear annotation fork drafts after tab close', () =>
+      clearAnnotationForkSessionForTab(tabId)
+    ),
+  ]);
+  if (!failed) logger.log('Tab closed, state cleared', tabId);
+}
+
 export function registerTabLifecycleListeners(
   state: BackgroundModeState,
   logger: RuntimeWiringLogger
@@ -18,31 +64,8 @@ export function registerTabLifecycleListeners(
     handleRegionSelectionNavigationStart(tabId);
     clearRecentCaptureEditorAssetCapabilitiesForTab(tabId);
     clearPinnedToolbarOperationState(tabId);
-    void (async () => {
-      try {
-        await handleTabClose(tabId);
-      } catch (error) {
-        logger.warn('Failed to stop recording after tab close', error);
-      }
-      try {
-        await cleanupScreenshotModeAfterTabClose(
-          tabId,
-          state.screenshotModeState,
-          state.viewportState,
-          state.viewportOwnerState,
-          state.webSnapshotViewerPorts
-        );
-        await clearBackgroundRuntimeTabState(state, tabId);
-      } catch (error) {
-        logger.warn('Failed to restore screenshot state after tab close', error);
-      }
-    })();
-    void clearPinToTabSessionStorageState(tabId).catch((error) => {
-      logger.warn('Failed to clear pin-to-tab state after tab close', error);
+    void finishTabCleanup(state, tabId, logger).catch((error) => {
+      logger.warn('Unexpected tab cleanup failure', error);
     });
-    void clearAnnotationForkSessionForTab(tabId).catch((error) => {
-      logger.warn('Failed to clear annotation fork drafts after tab close', error);
-    });
-    logger.log('Tab closed, state cleared', tabId);
   });
 }

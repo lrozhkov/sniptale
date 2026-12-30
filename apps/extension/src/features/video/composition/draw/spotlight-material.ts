@@ -11,7 +11,7 @@ import {
 } from './spotlight';
 
 type Size = { width: number; height: number };
-type MaterialMode = 'stock' | 'gpu-dim' | 'gpu-masks';
+type MaterialMode = 'stock' | 'playback' | 'gpu-dim' | 'gpu-masks';
 const MAXIMUM_RETAINED_BYTES = 64 * 1024 * 1024;
 
 function isGpuDimEligible(frames: readonly SceneSpotlightLayer[]) {
@@ -72,18 +72,20 @@ export function createSceneSpotlightMaterialOwner() {
       mode === 'gpu-masks'
         ? supportsSceneSpotlightGpuMaterial(frames)
         : mode === 'gpu-dim' && isGpuDimEligible(frames);
-    const effectiveMode = supported ? mode : 'stock';
+    const effectiveMode = supported || mode === 'playback' ? mode : 'stock';
     const bytesPerPixel = effectiveMode === 'gpu-masks' && frames.length === 2 ? 16 : 8;
     const bytes =
       Math.max(1, Math.round(output.width)) *
       Math.max(1, Math.round(output.height)) *
       bytesPerPixel;
-    const prepare =
-      effectiveMode === 'stock' ? createSceneSpotlightMasks : createSceneSpotlightGpuDimMaterial;
+    const prepare = () =>
+      effectiveMode === 'stock' || effectiveMode === 'playback'
+        ? createSceneSpotlightMasks(output, frames, resources, effectiveMode)
+        : createSceneSpotlightGpuDimMaterial(output, frames, resources);
     const retainable = Number.isSafeInteger(bytes) && bytes <= MAXIMUM_RETAINED_BYTES;
     const paired = retainable && effectiveMode === 'gpu-masks' && frames.length === 2;
     if (!paired) clearApertures();
-    if (!retainable) return prepare(output, frames, resources);
+    if (!retainable) return prepare();
     const identity = resources ?? unmanaged;
     const borrowAperture: SceneSpotlightApertureBorrow = (role, geometry, allocate) => {
       const previous = apertures.get(role);
@@ -112,7 +114,7 @@ export function createSceneSpotlightMaterialOwner() {
       const revision = {};
       const masks = paired
         ? createSceneSpotlightGpuDimMaterial(output, frames, resources, borrowAperture)
-        : prepare(output, frames, resources);
+        : prepare();
       const dim = { key: `spotlight:${materialKey}:dim`, revision };
       const blur = { key: `spotlight:${materialKey}:blur`, revision };
       const value: SceneSpotlightMaterial =
@@ -137,12 +139,31 @@ export function createSceneSpotlightMaterialOwner() {
     return { ...lease.value, dispose: lease.release };
   };
   return {
+    releaseIdle: retained.releaseIdle,
+    /** Read a completed exact mask pair without replacing the producer's current material. */
+    borrowStock(
+      output: Size,
+      frames: readonly SceneSpotlightLayer[],
+      resources: RenderResources
+    ): SceneSpotlightMasks | undefined {
+      const lease = retained.borrowExisting(resources, contentKey('stock', output, frames));
+      if (!lease) return;
+      return { ...(lease.value as SceneSpotlightMasks), dispose: lease.release };
+    },
     acquire(
       output: Size,
       frames: readonly SceneSpotlightLayer[],
       resources?: RenderResources
     ): SceneSpotlightMasks {
       return acquireMaterial('stock', output, frames, resources) as SceneSpotlightMasks;
+    },
+    /** Canvas playback may composite a single opening directly. Keep exact export masks separate. */
+    acquirePlayback(
+      output: Size,
+      frames: readonly SceneSpotlightLayer[],
+      resources?: RenderResources
+    ): SceneSpotlightMasks {
+      return acquireMaterial('playback', output, frames, resources) as SceneSpotlightMasks;
     },
     acquireGpuDim(
       output: Size,

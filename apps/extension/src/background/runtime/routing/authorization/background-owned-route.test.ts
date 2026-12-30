@@ -7,6 +7,7 @@ import { resetAISecretUnlockRequestsForTests } from '../../../ai/settings/secret
 import { resetLlmSessionTokensForTests } from '../../../ai/llm/session-tokens';
 import { hasPreauthorizedAiSettingsMutationMessage } from '../../../ai/settings/authorization/preauthorization';
 import { hasPreauthorizedLlmSessionRequestMessage } from '../../../ai/llm/authorization/preauthorization';
+import { authorizeBackgroundOwnedRouteMaybeAsync } from './owned';
 import { authorizeIPCMessage } from './index';
 import { hasPreauthorizedPopupTabRouteCapabilityRequestMessage } from '../capabilities/popup-tab/preauthorization';
 
@@ -21,6 +22,7 @@ const VALID_CONTENT_HASH =
 vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/platform/browser/runtime')>()),
   runtimeInfo: {
+    getContexts: (filter: chrome.runtime.ContextFilter) => chrome.runtime.getContexts(filter),
     getURL: (path: string) => `chrome-extension://test/${path}`,
   },
 }));
@@ -337,16 +339,53 @@ it('rejects malformed product commands and untrusted or inactive product documen
 });
 
 function reviewSender(): chrome.runtime.MessageSender {
-  vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  const origin = 'chrome-extension://test';
+  const page = {
+    contextType: 'TAB',
+    frameId: 0,
+    tabId: 41,
+    documentId: 'editor',
+    documentUrl: REVIEW_URL,
+    documentOrigin: origin,
+  };
+  vi.stubGlobal('chrome', { runtime: { id: 'test', getContexts: async () => [page] } });
   return {
-    ...sender({ url: REVIEW_URL, frameId: 0, documentId: 'editor', tabId: 41 }),
+    ...sender({ url: REVIEW_URL, frameId: 0, documentId: 'editor' }),
+    tab: { id: 41, url: REVIEW_URL } as chrome.tabs.Tab,
     id: 'test',
+    origin,
+    documentLifecycle: 'active',
   };
 }
 
+it('rechecks the current Review document before each picker read and write', async () => {
+  const owner = reviewSender();
+  const actor = { ...owner, url: REVIEW_URL.split('?')[0]! };
+  const mutation = {
+    type: MessageType.AI_SETTINGS_MUTATION,
+    operation: 'remember-scenario-selection',
+    selection: { scenario: 'gallery-speech' },
+  };
+  const query = {
+    type: MessageType.AI_SETTINGS_QUERY,
+    operation: 'read-scenario-selection',
+    scenario: 'gallery-speech',
+  };
+  const request = (message: typeof mutation | typeof query) =>
+    authorizeBackgroundOwnedRouteMaybeAsync({ kind: 'background-owned', message, sender: actor });
+  expect(await request(query)).toMatchObject({ authorized: true });
+  expect(await request(mutation)).toEqual({ authorized: true });
+  expect(hasPreauthorizedAiSettingsMutationMessage(mutation)).toBe(true);
+  vi.stubGlobal('chrome', { runtime: { id: 'test', getContexts: async () => [] } });
+  const stale = { ...mutation };
+  expect(await request(query)).toMatchObject({ authorized: false });
+  expect(await request(stale)).toMatchObject({ authorized: false });
+  expect(hasPreauthorizedAiSettingsMutationMessage(stale)).toBe(false);
+});
+
 it.each([CONTENT_URL, REVIEW_URL])(
   'admits bounded picker maintenance without granting provider-edit authority for %s',
-  (url) => {
+  async (url) => {
     const maintenance = {
       type: MessageType.AI_SETTINGS_MUTATION,
       operation: 'refresh-managed-catalogs',
@@ -358,28 +397,38 @@ it.each([CONTENT_URL, REVIEW_URL])(
     };
     const contentSender = url === REVIEW_URL ? reviewSender() : sender({ url, tabId: 41 });
     expect(
-      authorizeIPCMessage({ kind: 'background-owned', message: maintenance, sender: contentSender })
+      await authorizeBackgroundOwnedRouteMaybeAsync({
+        kind: 'background-owned',
+        message: maintenance,
+        sender: contentSender,
+      })
     ).toEqual({ authorized: true });
     expect(
-      authorizeIPCMessage({
-        kind: 'background-owned',
-        message: providerCheck,
-        sender: contentSender,
-      }).authorized
+      (
+        await authorizeBackgroundOwnedRouteMaybeAsync({
+          kind: 'background-owned',
+          message: providerCheck,
+          sender: contentSender,
+        })
+      ).authorized
     ).toBe(false);
     expect(
-      authorizeIPCMessage({
-        kind: 'background-owned',
-        message: maintenance,
-        sender: sender({ url: SETTINGS_URL + '?aiUnlock=1', tabId: 41 }),
-      }).authorized
+      (
+        await authorizeBackgroundOwnedRouteMaybeAsync({
+          kind: 'background-owned',
+          message: maintenance,
+          sender: sender({ url: SETTINGS_URL + '?aiUnlock=1', tabId: 41 }),
+        })
+      ).authorized
     ).toBe(false);
     expect(
-      authorizeIPCMessage({
-        kind: 'background-owned',
-        message: maintenance,
-        sender: sender({ url: CONTENT_URL }),
-      }).authorized
+      (
+        await authorizeBackgroundOwnedRouteMaybeAsync({
+          kind: 'background-owned',
+          message: maintenance,
+          sender: sender({ url: CONTENT_URL }),
+        })
+      ).authorized
     ).toBe(false);
   }
 );
@@ -449,7 +498,7 @@ it.each([
   ],
 ] as const)(
   'scopes scenario selection reads and writes to %s and %s for %s',
-  (url, tabId, scenario, allowed) => {
+  async (url, tabId, scenario, allowed) => {
     const selection = {
       scenario,
       modelId: 'model',
@@ -473,10 +522,22 @@ it.each([
         ? reviewSender()
         : sender({ url, ...(tabId === undefined ? {} : { tabId }) });
     expect(
-      authorizeIPCMessage({ kind: 'background-owned', message: mutation, sender: actor }).authorized
+      (
+        await authorizeBackgroundOwnedRouteMaybeAsync({
+          kind: 'background-owned',
+          message: mutation,
+          sender: actor,
+        })
+      ).authorized
     ).toBe(allowed);
     expect(
-      authorizeIPCMessage({ kind: 'background-owned', message: query, sender: actor }).authorized
+      (
+        await authorizeBackgroundOwnedRouteMaybeAsync({
+          kind: 'background-owned',
+          message: query,
+          sender: actor,
+        })
+      ).authorized
     ).toBe(allowed);
   }
 );
@@ -619,7 +680,7 @@ it('keeps whole Library preparation in the Gallery product boundary', () => {
     });
 });
 
-it('refuses picker requests from an inactive or embedded editor even with a tab ID', () => {
+it('refuses picker requests from an inactive or embedded editor even with a tab ID', async () => {
   const owner = reviewSender();
   for (const patch of [
     { frameId: 1 },
@@ -632,24 +693,122 @@ it('refuses picker requests from an inactive or embedded editor even with a tab 
       { type: MessageType.AI_SETTINGS_QUERY, operation: 'read-model-selection-bootstrap' },
     ])
       expect(
-        authorizeIPCMessage({ kind: 'background-owned', message, sender: { ...owner, ...patch } })
-          .authorized
+        (
+          await authorizeBackgroundOwnedRouteMaybeAsync({
+            kind: 'background-owned',
+            message,
+            sender: { ...owner, ...patch },
+          })
+        ).authorized
       ).toBe(false);
   }
 });
 
-it('allows model selection in Review without granting access to the page prompt', () => {
+it('allows model selection in Review without granting access to the page prompt', async () => {
   const sender = reviewSender();
-  const query = (operation: string) =>
+  const query = async (operation: string) =>
+    (
+      await authorizeBackgroundOwnedRouteMaybeAsync({
+        kind: 'background-owned',
+        sender,
+        message: {
+          type: MessageType.AI_SETTINGS_QUERY,
+          operation,
+          ...(operation === 'read-chrome-ai-content-system-prompt' ? { modelId: 'model' } : {}),
+        },
+      })
+    ).authorized;
+  expect(await query('read-model-selection-bootstrap')).toBe(true);
+  expect(await query('read-chrome-ai-content-system-prompt')).toBe(false);
+});
+
+it('keeps Desktop rendering exclusive to the active top-level Gallery document', () => {
+  vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  const gallery: chrome.runtime.MessageSender = {
+    ...sender({ url: productGallery + '?review=1', tabId: 7, frameId: 0, documentId: 'gallery' }),
+    id: 'test',
+    origin: 'chrome-extension://test',
+    documentLifecycle: 'active',
+  };
+  const request = {
+    type: MessageType.NATIVE_APP_RENDER,
+    requestId: productRequestId,
+    action: { op: 'resume' },
+  };
+  const check = (actor: chrome.runtime.MessageSender, message = request) =>
+    authorizeIPCMessage({ kind: 'background-owned', sender: actor, message });
+  expect(check(gallery)).toMatchObject({
+    authorized: true,
+    preauthorization: {
+      routeContext: {
+        senderClassification: 'gallery-page',
+        messageBinding: { requestId: productRequestId, type: MessageType.NATIVE_APP_RENDER },
+      },
+    },
+  });
+  const actors: chrome.runtime.MessageSender[] = [
+    { ...gallery, id: 'another' },
+    { ...gallery, documentId: '' },
+    { ...gallery, frameId: 1 },
+    { ...gallery, origin: 'https://other.example' },
+    { ...gallery, documentLifecycle: 'cached' },
+    { ...gallery, url: SETTINGS_URL },
+    { ...gallery, url: REVIEW_URL },
+    { ...gallery, url: POPUP_URL },
+    { ...gallery, url: CONTENT_URL },
+    { ...gallery, url: productGallery.replace('test/', 'foreign/') },
+    { ...gallery, url: 'http://127.0.0.1/apps/extension/src/gallery/index.html' },
+    { id: 'test', documentId: 'gallery', url: productGallery, frameId: 0 },
+  ];
+  for (const actor of actors) expect(check(actor).authorized).toBe(false);
+  expect(check(gallery, { ...request, action: { op: 'prepare' } }).authorized).toBe(false);
+  for (const type of [MessageType.NATIVE_APP_QUERY, MessageType.NATIVE_APP_MUTATION]) {
+    const message = { type, requestId: productRequestId };
+    expect(
+      authorizeIPCMessage({ kind: 'background-owned', sender: gallery, message }).authorized
+    ).toBe(false);
+    expect(
+      authorizeIPCMessage({
+        kind: 'background-owned',
+        sender: sender({ url: SETTINGS_URL }),
+        message,
+      }).authorized
+    ).toBe(true);
+  }
+});
+
+it('binds local pairing to active extension documents and server jobs to Gallery only', () => {
+  vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  const actor: chrome.runtime.MessageSender = {
+    ...sender({ url: SETTINGS_URL, tabId: 7, frameId: 0, documentId: 'approved' }),
+    id: 'test',
+    origin: 'chrome-extension://test',
+    documentLifecycle: 'active',
+  };
+  const pair = { op: 'pair', port: 3121 };
+  const job = { op: 'render', action: { op: 'resume' } };
+  const check = (from: chrome.runtime.MessageSender, action: typeof pair | typeof job) =>
     authorizeIPCMessage({
       kind: 'background-owned',
-      sender,
-      message: {
-        type: MessageType.AI_SETTINGS_QUERY,
-        operation,
-        ...(operation === 'read-chrome-ai-content-system-prompt' ? { modelId: 'model' } : {}),
-      },
+      sender: from,
+      message: { type: MessageType.RENDER_SERVER, requestId: productRequestId, action },
     }).authorized;
-  expect(query('read-model-selection-bootstrap')).toBe(true);
-  expect(query('read-chrome-ai-content-system-prompt')).toBe(false);
+  expect(check(actor, pair)).toBe(true);
+  expect(check(actor, job)).toBe(false);
+  const gallery = { ...actor, url: productGallery };
+  expect(check(gallery, pair)).toBe(true);
+  expect(check(gallery, job)).toBe(true);
+  for (const change of [
+    { url: POPUP_URL },
+    { url: CONTENT_URL },
+    { frameId: 1 },
+    { id: 'other' },
+    { origin: 'https://other.invalid' },
+    { documentId: '' },
+    { documentLifecycle: 'cached' as const },
+  ]) {
+    expect(check({ ...gallery, ...change }, pair)).toBe(false);
+    expect(check({ ...gallery, ...change }, job)).toBe(false);
+  }
+  vi.unstubAllGlobals();
 });

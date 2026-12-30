@@ -1,4 +1,5 @@
 import type { NativeAppInboundMessage } from '../../../contracts/native-app';
+import { isNativeCompatibilityFailure } from '../../../contracts/native-app';
 import type { NativeAppRuntimeStatus } from '../../../contracts/native-app/runtime';
 import { applyNativeLeaseStatus } from './status-updates';
 import { getNativeIngestionAuthorityGeneration } from '../../capture/native-app/lifecycle-gate';
@@ -7,6 +8,29 @@ import type { NativeControllerAcquireReason } from './service-types';
 
 type ControllerLeaseMessage = Extract<NativeAppInboundMessage, { type: 'app.controller.lease' }>;
 type OperationFailedMessage = Extract<NativeAppInboundMessage, { type: 'app.operation.failed' }>;
+
+/** The bridge can refuse the pending hello before a controller or operation exists. */
+export function nativeHandshakeRefusal(message: NativeAppInboundMessage) {
+  if (
+    message.type !== 'app.operation.failed' ||
+    message.operation !== 'handshake' ||
+    message.phase !== 'version-negotiation' ||
+    Object.keys(message).some(
+      (key) =>
+        !['type', 'protocolVersion', 'operation', 'phase', 'error', 'occurredAtEpochMs'].includes(
+          key
+        )
+    )
+  )
+    return null;
+  const { code, recoverable } = message.error;
+  if (!isNativeCompatibilityFailure(code)) return null;
+  if (Object.keys(message.error).some((key) => !['code', 'recoverable', 'message'].includes(key)))
+    return null;
+  return recoverable === (code === 'app-upgrade-required' || code === 'extension-upgrade-required')
+    ? code
+    : null;
+}
 
 export class NativeServiceAuthorityState {
   private controllerLeaseGeneration: number | null = null;

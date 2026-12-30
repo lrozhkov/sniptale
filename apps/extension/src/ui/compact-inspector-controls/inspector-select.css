@@ -56,6 +56,8 @@ button.sniptale-inspector-select[aria-haspopup] > svg:last-child {
   color: var(--sniptale-color-text-muted-strong);
   stroke-width: var(--sniptale-control-icon-stroke, 1.75);
   transition:
+    rotate var(--sniptale-duration-fast, 160ms)
+      var(--sniptale-ease-standard, cubic-bezier(0.2, 0, 0.2, 1)),
     transform var(--sniptale-duration-fast, 160ms)
       var(--sniptale-ease-standard, cubic-bezier(0.2, 0, 0.2, 1)),
     color var(--sniptale-control-hover-duration, 120ms);
@@ -124,6 +126,18 @@ button.sniptale-inspector-select[aria-haspopup]:is(
   min-inline-size: 32px;
 }
 
+.sniptale-framed-segments[data-adaptive-icons] > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.sniptale-framed-segments[data-adaptive-icons] > button > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
 .sniptale-framed-segments[data-visible-icons] > button {
   display: grid;
   justify-items: center;
@@ -133,7 +147,7 @@ button.sniptale-inspector-select[aria-haspopup]:is(
 }
 
 .sniptale-framed-segments > button:enabled {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-framed-segments > button:disabled {
@@ -153,6 +167,6 @@ button.sniptale-inspector-select[aria-haspopup]:is(
 }
 
 [aria-busy='true'] .sniptale-framed-segments > button:disabled {
-  cursor: pointer;
+  cursor: default;
   opacity: 1;
 }

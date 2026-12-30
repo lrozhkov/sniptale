@@ -5,6 +5,7 @@ import {
   CODE_EXTENSIONS,
   collectModuleImportGraph,
 } from '../../../analysis/dependency-graph/module-import-graph.mjs';
+import { runOwnerCheck } from '../../../analysis/source-index/owner-syntax.mjs';
 import { contractLifecycleGlobalErrors, packageTypescriptConfigErrors } from './contracts.mjs';
 
 const PACKAGE_ROOTS = {
@@ -74,12 +75,17 @@ function sourcePackageName(file) {
   )?.[0];
 }
 
-function importGraphErrors(root, files, manifests) {
+function importGraphErrors(root, files, manifests, syntaxIndex) {
   const errors = [];
   const graph = collectModuleImportGraph({
     files,
     root,
     readFile: (file) => readFileSync(resolve(root, file), 'utf8'),
+    packageManifests: manifests,
+    syntaxIndex,
+    onSource(file, source) {
+      errors.push(...contractLifecycleGlobalErrors(file, sourcePackageName(file), source));
+    },
   });
   const edges = [...graph.codeEdges, ...graph.resourceEdges];
   for (const { importer, specifier, target } of edges) {
@@ -117,7 +123,7 @@ function importGraphErrors(root, files, manifests) {
   return errors;
 }
 
-export function packageBoundaryErrors(root = process.cwd()) {
+export function packageBoundaryErrors(root = process.cwd(), syntaxIndex) {
   const errors = [];
   if (existsSync(resolve(root, 'src/shared')))
     errors.push('retired shared root remains: src/shared');
@@ -140,22 +146,25 @@ export function packageBoundaryErrors(root = process.cwd()) {
       SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension))
     )
   );
-  errors.push(...importGraphErrors(root, sourceFiles, manifests));
-  for (const file of sourceFiles) {
-    errors.push(
-      ...contractLifecycleGlobalErrors(
-        file,
-        sourcePackageName(file),
-        readFileSync(resolve(root, file), 'utf8')
-      )
-    );
-  }
+  errors.push(...importGraphErrors(root, sourceFiles, manifests, syntaxIndex));
   return [...new Set(errors)].sort();
 }
 
 export function runPackageBoundaryCheck(options = {}) {
   const root = typeof options === 'string' ? options : (options.root ?? process.cwd());
-  return { violations: packageBoundaryErrors(root) };
+  return runOwnerCheck(
+    {
+      root,
+      owner: 'package-boundaries',
+      reuseSyntax: options.reuseSyntax,
+      implementation: [
+        new URL(import.meta.url),
+        new URL('../../../analysis/dependency-graph/module-import-graph.mjs', import.meta.url),
+        new URL('../../../analysis/structural-risk/ast.mjs', import.meta.url),
+      ],
+    },
+    (index) => packageBoundaryErrors(root, index)
+  );
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

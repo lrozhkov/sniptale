@@ -85,7 +85,7 @@
   margin-top: 2px;
   border-radius: var(--sniptale-radius-sm);
   overflow-wrap: anywhere;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .component-list button:hover,
 .component-title button:hover {
@@ -110,7 +110,7 @@
 }
 .component-title button {
   padding: 6px 10px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   border-radius: var(--sniptale-radius-sm);
   color: var(--muted);
   font-size: 12px;
@@ -142,7 +142,7 @@
   padding: 0;
   border-radius: var(--sniptale-radius-sm);
   list-style: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .component-example > details > summary:hover,
 .component-example > details[open] > summary {
@@ -308,5 +308,259 @@
   }
   .reference-toolbar {
     padding-inline: 10px;
+  }
+}
+
+.palette-preview {
+  display: grid;
+  gap: 14px;
+  padding: 20px 0 6px;
+}
+.palette-line,
+.palette-actions,
+.palette-choices button,
+.palette-states span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.palette-line {
+  justify-content: space-between;
+}
+.palette-title {
+  flex-wrap: wrap;
+}
+.palette-title h2 {
+  padding: 0;
+}
+.palette-title span,
+.palette-contrast,
+.palette-time {
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.palette-choices,
+.palette-states,
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.palette-choices {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.palette-choices button,
+.palette-controls,
+.palette-timeline,
+.palette-states {
+  background: var(--sniptale-color-surface-panel);
+  border: var(--line);
+  border-radius: var(--sniptale-radius-md);
+}
+.palette-choices button {
+  min-height: 46px;
+  padding: 8px 14px;
+  font-weight: 500;
+}
+.palette-choices svg {
+  color: var(--sniptale-color-accent);
+  margin-left: auto;
+}
+.palette-sample {
+  display: flex;
+  padding-left: 5px;
+}
+.palette-sample span {
+  width: 18px;
+  height: 18px;
+  margin-left: -5px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-subtle);
+}
+.palette-tracks button:enabled:hover,
+.palette-choices button:hover {
+  background: var(--sniptale-color-surface-hover);
+}
+.palette-tracks button[aria-pressed='true'],
+.palette-choices button[aria-pressed='true'] {
+  background: var(--sniptale-color-field-selected);
+  border-color: var(--sniptale-color-accent);
+}
+.palette-preview :is(button, input):focus-visible {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: 2px;
+}
+.palette-controls,
+.palette-timeline {
+  padding: 18px 20px;
+  display: grid;
+  gap: 12px;
+  align-content: space-between;
+  min-width: 0;
+}
+.palette-controls > .palette-line {
+  gap: 16px;
+}
+.palette-controls [data-ui='shared.ui.glass-select'] {
+  width: 55%;
+}
+.palette-actions {
+  gap: 6px;
+  margin-top: 8px;
+}
+.palette-input {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+.palette-input span {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.palette-input input {
+  padding-left: 32px;
+  font-variant-numeric: tabular-nums;
+}
+.palette-actions .palette-try {
+  background: var(--sniptale-color-accent-fill);
+  color: var(--sniptale-color-text-on-accent);
+  border-radius: var(--sniptale-control-radius);
+}
+.palette-feedback:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sniptale-color-text-danger);
+  padding-top: 6px;
+}
+.palette-feedback button {
+  text-decoration: underline;
+  color: var(--sniptale-color-accent);
+}
+.palette-timeline strong {
+  font-weight: 600;
+}
+.palette-tracks {
+  --track-start: 104px;
+  position: relative;
+  display: grid;
+  gap: 4px;
+}
+.palette-tracks button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 24px calc(var(--track-start) - 35px) 1fr;
+  text-align: left;
+  height: 36px;
+  border-radius: var(--sniptale-control-radius);
+  background: var(--sniptale-timeline-plate);
+  border: 1px solid transparent;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.palette-tracks button:disabled {
+  opacity: 0.5;
+}
+.palette-clip {
+  height: 22px;
+  background: repeating-linear-gradient(
+      90deg,
+      var(--sniptale-timeline-edge) 0 1px,
+      transparent 1px 18%
+    )
+    var(--sniptale-color-accent-soft-strong);
+  border-radius: 4px;
+}
+.palette-wave {
+  width: 76%;
+  margin-left: 12%;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--sniptale-timeline-tone-audio) 0 2px,
+    transparent 2px 4px
+  );
+  clip-path: polygon(
+    0 40%,
+    9% 12%,
+    17% 36%,
+    24% 4%,
+    29% 42%,
+    37% 19%,
+    48% 42%,
+    55% 0,
+    68% 32%,
+    74% 21%,
+    87% 35%,
+    97% 12%,
+    100% 44%,
+    100% 59%,
+    97% 83%,
+    91% 67%,
+    78% 92%,
+    70% 66%,
+    55% 100%,
+    45% 60%,
+    38% 80%,
+    27% 62%,
+    22% 95%,
+    17% 66%,
+    9% 88%,
+    0 66%
+  );
+}
+.palette-playback {
+  position: absolute;
+  inset: -4px 11px -3px var(--track-start);
+  pointer-events: none;
+}
+.palette-playback span {
+  position: absolute;
+  height: 100%;
+  border-left: 2px solid var(--sniptale-color-accent);
+}
+.palette-playback span::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  border: 4px solid transparent;
+  border-top: 6px solid var(--sniptale-color-accent);
+}
+.palette-states {
+  overflow: hidden;
+  gap: 0;
+  font-size: 12px;
+}
+.palette-states span {
+  padding: 12px 18px;
+}
+.palette-states [data-state='warning'] {
+  color: var(--sniptale-color-text-warning);
+  background: var(--sniptale-color-warning-soft);
+}
+.palette-states [data-state='danger'] {
+  color: var(--sniptale-color-text-danger);
+  background: var(--sniptale-color-danger-soft);
+}
+@media (max-width: 740px) {
+  .palette-grid,
+  .palette-states {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .palette-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .palette-choices button {
+    padding-inline: 8px;
+    gap: 6px;
   }
 }

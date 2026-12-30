@@ -1,3 +1,4 @@
+import { resultAtVisualPhase } from '../visual-anchor';
 import { fitQuickEditZoomTransitions } from './zoom';
 import { motionBlurSamples } from '../../composition/motion/blur';
 import { quickEditFocusType, resolveQuickEditFocusLink } from './focus-layout';
@@ -53,15 +54,11 @@ function* authoredKeyBlurSpans(
   if (firstEligible < 0) return;
 
   const clock = region.phaseClock;
-  let offset: number;
-  let rate: number;
   let duration: number;
   let enter: QuickEditZoomRegion['enter'];
   let exit: QuickEditZoomRegion['exit'];
   if (clock) {
     if (!(clock.duration > 0) || !(clock.rate > 0)) return;
-    offset = clock.offset;
-    rate = clock.rate;
     duration = clock.duration;
     enter = clock.enter;
     exit = clock.exit;
@@ -69,12 +66,14 @@ function* authoredKeyBlurSpans(
     duration = region.end - region.start;
     if (!(duration > 0)) return;
     const timed = fitQuickEditZoomTransitions(region, duration);
-    offset = 0;
-    rate = 1;
     enter = timed.enter;
     exit = timed.exit;
   }
 
+  const at = (phase: number) =>
+    clock
+      ? resultAtVisualPhase({ start: region.start, end: region.end, ...clock }, phase)
+      : region.start + phase;
   const hasEnter =
     enter.type !== 'none' &&
     enter.duration > 0 &&
@@ -87,13 +86,10 @@ function* authoredKeyBlurSpans(
   const hasExit =
     exit.type !== 'none' && exit.duration > 0 && !resolveQuickEditFocusLink(regions, region.id);
   const interiorStart = hasEnter
-    ? Math.max(region.start, Math.min(region.end, region.start + (enter.duration - offset) / rate))
+    ? Math.max(region.start, Math.min(region.end, at(enter.duration)))
     : region.start;
   const interiorEnd = hasExit
-    ? Math.max(
-        region.start,
-        Math.min(region.end, region.start + (duration - exit.duration - offset) / rate)
-      )
+    ? Math.max(region.start, Math.min(region.end, at(duration - exit.duration)))
     : region.end;
   if (!(interiorEnd > interiorStart)) return;
 
@@ -102,8 +98,8 @@ function* authoredKeyBlurSpans(
     const strength = keyMotionBlurStrength(from);
     if (!(strength > 0)) continue;
     const to = keys[index + 1]!;
-    const start = Math.max(interiorStart, region.start + (from.at * duration - offset) / rate);
-    const end = Math.min(interiorEnd, region.start + (to.at * duration - offset) / rate);
+    const start = Math.max(interiorStart, at(from.at * duration));
+    const end = Math.min(interiorEnd, at(to.at * duration));
     if (end > start) yield { start, end, strength };
   }
 }
@@ -156,16 +152,23 @@ export function quickEditMotionBlurCameras(
   const setting = owner.motionBlur?.[phase.phase];
   if (setting?.enabled && setting.strength > 0) {
     const timed = fitQuickEditZoomTransitions(owner, owner.end - owner.start);
+    const clock = owner.phaseClock;
+    const edge = (phase: number) =>
+      resultAtVisualPhase({ start: owner.start, end: owner.end, offset: 0, ...clock }, phase);
     const start = phase.from
       ? phase.from.end
       : phase.phase === 'exit'
-        ? owner.end - timed.exit.duration
+        ? clock
+          ? Math.max(owner.start, edge(clock.duration - clock.exit.duration))
+          : owner.end - timed.exit.duration
         : owner.start;
     const end = phase.from
       ? phase.to.start
       : phase.phase === 'exit'
         ? owner.end
-        : owner.start + timed.enter.duration;
+        : clock
+          ? Math.min(owner.end, edge(clock.enter.duration))
+          : owner.start + timed.enter.duration;
     if (time >= start && time < end) {
       return sampleCameraExposure(
         regions,

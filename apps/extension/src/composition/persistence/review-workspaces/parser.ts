@@ -1,4 +1,5 @@
 import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { reviewHistoryContent } from '../../../features/video/review/history-value';
 import { parseWorkspaceProject } from './project-metadata';
 import { isDiscardedHeaderChange, replayStoredReviewHistory } from './legacy-header-history';
@@ -47,6 +48,7 @@ import type {
 } from '../../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../../features/video/review/advanced/types';
 import type {
+  RampWorkspace,
   VideoWorkspace,
   VideoWorkspaceDiagnostic,
   VideoWorkspaceDraft,
@@ -267,7 +269,7 @@ export function workspaceOperationDuration(
   sourceDuration: number,
   operation: unknown
 ): number {
-  return format === 5 &&
+  return (format === 5 || format === 7) &&
     isRecord(operation) &&
     (operation['target'] === 'annotation' || operation['target'] === 'canvasComment')
     ? Number.MAX_SAFE_INTEGER
@@ -280,7 +282,8 @@ function parseWorkspaceHistory(
   source: ReviewSource,
   report: Report,
   operationLifetime: ReviewOperationLifetime,
-  alignedHistory?: readonly ReviewOperation[]
+  alignedHistory?: readonly ReviewOperation[],
+  reader?: RampFormat
 ): { history: ReviewOperation[]; discardedHeaderChanges: Set<number> } | null {
   const history: ReviewOperation[] = [];
   const ids = new Set<string>();
@@ -300,7 +303,8 @@ function parseWorkspaceHistory(
       : parseReviewOperation(
           value,
           workspaceOperationDuration(format, source.duration, value),
-          operationLifetime
+          operationLifetime,
+          reader
         );
     if (!operation || ids.has(operation.id)) {
       report({
@@ -329,6 +333,7 @@ function parseWorkspaceDocument(args: {
   cursor: number;
   source: ReviewSource;
   rawAdvanced: unknown;
+  reader: RampFormat | undefined;
   completeBaseline?: ReviewDocument;
   discardedHeaderChanges: ReadonlySet<number>;
   report: Report;
@@ -338,7 +343,7 @@ function parseWorkspaceDocument(args: {
   history: ReviewOperation[];
   cursor: number;
 } | null {
-  const currentAdvanced = loadQuickEditAdvancedState(args.rawAdvanced);
+  const currentAdvanced = loadQuickEditAdvancedState(args.rawAdvanced, undefined, args.reader);
   const baseline = currentAdvanced
     ? reviewAdvancedContentBaseline(currentAdvanced)
     : createQuickEditAdvancedContent();
@@ -428,7 +433,8 @@ function parseWorkspace(
   report: Report,
   operationLifetime: ReviewOperationLifetime,
   retainAdmittedSnapshot = false,
-  alignWith?: unknown
+  alignWith?: unknown,
+  reader?: RampFormat
 ): { workspace: VideoWorkspace; document: ReviewDocument } | null {
   if (
     !isRecord(value) ||
@@ -468,7 +474,7 @@ function parseWorkspace(
     return null;
   }
   const completeBaseline = complete
-    ? parseReviewDocumentBaseline(value['baseline'], source.duration)
+    ? parseReviewDocumentBaseline(value['baseline'], source.duration, reader)
     : undefined;
   if (
     completeBaseline === null ||
@@ -495,7 +501,8 @@ function parseWorkspace(
     source,
     report,
     operationLifetime,
-    alignedHistory
+    alignedHistory,
+    reader
   );
   if (!admitted) return null;
   const isEditOperation = (
@@ -591,6 +598,7 @@ function parseWorkspace(
     cursor: value['cursor'],
     source,
     rawAdvanced: value['advanced'],
+    reader,
     ...(completeBaseline ? { completeBaseline } : {}),
     report,
   });
@@ -652,23 +660,60 @@ function parseWorkspace(
   return { workspace, document: parsed.document };
 }
 
-/** Admits complete history and its selected document without storage writes; rejected values retain only a bounded diagnostic. */
+type WorkspaceInspection<T> =
+  | { workspace: T; document: ReviewDocument; failure: null }
+  | { workspace: null; document: null; failure: VideoWorkspaceDiagnostic };
+
+/** Full snapshot read. These versions never enter incremental admission. */
+export type RampWorkspaceInspection = WorkspaceInspection<RampWorkspace>;
+
+/** Check the whole retained history. The ramp reader never issues a reusable save admission. */
+export function inspectVideoWorkspace(value: unknown, reader: RampFormat): RampWorkspaceInspection;
 export function inspectVideoWorkspace(
   value: unknown,
-  operationLifetime: ReviewOperationLifetime = 'retained',
+  operationLifetime?: ReviewOperationLifetime,
   alignWith?: unknown
-) {
+): WorkspaceInspection<VideoWorkspace>;
+export function inspectVideoWorkspace(
+  value: unknown,
+  operationLifetime: ReviewOperationLifetime | RampFormat = 'retained',
+  alignWith?: unknown
+): WorkspaceInspection<VideoWorkspace | RampWorkspace> {
   let failure: VideoWorkspaceDiagnostic = { check: 'workspace-envelope', reason: 'invalid' };
-  const admitted = parseWorkspace(
-    value,
-    (detail) => {
-      failure = detail;
-    },
-    operationLifetime,
-    operationLifetime === 'retained',
-    alignWith
-  );
-  if (admitted) return { ...admitted, failure: null };
+  const report: Report = (detail) => {
+    failure = detail;
+  };
+  if (operationLifetime === readSpeedRamps) {
+    if (isRecord(value)) {
+      const version = value['formatVersion'];
+      if (version === 6 || version === 7) {
+        // Reuse the complete Review / Sequence layout only inside this transient check.
+        const checked = parseWorkspace(
+          { ...value, formatVersion: version === 6 ? 4 : 5 },
+          report,
+          'transient',
+          false,
+          undefined,
+          readSpeedRamps
+        );
+        if (checked)
+          return {
+            workspace: { ...checked.workspace, formatVersion: version },
+            document: checked.document,
+            failure: null,
+          };
+      }
+    }
+  } else {
+    const admitted = parseWorkspace(
+      value,
+      report,
+      operationLifetime,
+      operationLifetime === 'retained',
+      alignWith
+    );
+    if (admitted) return { ...admitted, failure: null };
+  }
   const count = (value: unknown) =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
       ? Math.min(value, 1_000_000)
@@ -1370,12 +1415,14 @@ function admitLocalHistoryTail(
  */
 export function parseRetainedVideoWorkspaceDraft(
   value: unknown,
-  workspace: Pick<VideoWorkspace, 'formatVersion' | 'source'> | null | undefined
+  workspace: Pick<VideoWorkspace | RampWorkspace, 'formatVersion' | 'source'> | null | undefined
 ) {
   return workspace
     ? parseVideoWorkspaceDraft(
         value,
-        workspace.formatVersion === 5 ? Number.MAX_SAFE_INTEGER : workspace.source.duration
+        workspace.formatVersion === 5 || workspace.formatVersion === 7
+          ? Number.MAX_SAFE_INTEGER
+          : workspace.source.duration
       )
     : null;
 }

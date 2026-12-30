@@ -1,4 +1,11 @@
-import { ActiveSelection, FabricImage, type Canvas, type FabricObject, type Group } from 'fabric';
+import {
+  ActiveSelection,
+  FabricImage,
+  util,
+  type Canvas,
+  type FabricObject,
+  type Group,
+} from 'fabric';
 import type { SourceState } from '../../document/model/source-state';
 import { carryEditorSimplifySourceContext } from '../simplify-runtime';
 import { createEditorDrawingSimplifyObject } from './simplify';
@@ -78,6 +85,29 @@ function replaceCanonicalGeometry(
   const replacement = createCanonicalObject(drawing, args.source, args.object);
   if (!replacement) return args.object;
   copyEditorDrawingRuntimeState(args.object, replacement);
+  if (replacement.sniptaleType === 'shape' && args.object.sniptaleType === 'shape') {
+    const original = args.object;
+    replacement.set({ opacity: original.opacity, shadow: original.shadow });
+    // A separated primitive retains its local dimensions. Reflection and shear belong
+    // to the native transform and cannot be recovered from drawing bounds and rotation.
+    if (
+      !args.synchronizeTransform &&
+      original.originX === 'center' &&
+      original.originY === 'center' &&
+      (original.flipX ||
+        original.flipY ||
+        original.skewX ||
+        original.skewY ||
+        original.scaleX !== 1 ||
+        original.scaleY !== 1)
+    ) {
+      replacement.set({
+        originX: 'center',
+        originY: 'center',
+        ...util.saveObjectTransform(original),
+      });
+    }
+  }
   const collection = args.object.parent ?? args.canvas;
   const index = collection.getObjects().indexOf(args.object);
   if (index < 0) return args.object;

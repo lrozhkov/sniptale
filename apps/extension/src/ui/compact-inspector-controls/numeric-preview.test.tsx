@@ -87,6 +87,30 @@ it.each([true, false])('clears an external stepper preview on Undo (echo=%s)', a
   });
   expect(commit).toHaveBeenCalledExactlyOnceWith(3);
 });
+it('treats each relative step as a new delta even if the command has the same value', async () => {
+  await act(async () =>
+    root.render(
+      <ReviewNumberRow
+        label="Move"
+        value={0}
+        min={-10}
+        max={10}
+        step={0.01}
+        precision={3}
+        stepperPlacement="sides"
+        relative
+        onChange={commit}
+      />
+    )
+  );
+  const step = increaseButton('Move')!;
+  for (let i = 0; i < 2; i++) {
+    act(() => step.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Move"]')!.value).toBe('0');
+  }
+  expect(commit.mock.calls).toEqual([[0.01], [0.01]]);
+});
 function key(type: string, key: string) {
   act(() => range().dispatchEvent(new KeyboardEvent(type, { key, bubbles: true })));
 }

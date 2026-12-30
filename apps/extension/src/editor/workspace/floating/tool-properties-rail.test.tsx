@@ -8,6 +8,7 @@ import type { CompactCommand } from '../../inspector/compact';
 import type { EditorToolbarSelectionState } from '../toolbar/types';
 import { useEditorStore } from '../../state/useEditorStore';
 import { cancelEditorTransientInteraction } from '../../controller/input/canvas-actions/transient';
+import { serializeEditorDrawingMetadata } from '../../document/import-boundary';
 
 const listeners = new Map<string, Set<() => void>>();
 const mocks = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ const controller = {
     }),
   getRasterRuntime: vi.fn(() => null),
   clearSelection: vi.fn(),
+  getCompoundActions: vi.fn(),
   groupSelectedLayers: vi.fn(),
   mergeSelectedLayers: vi.fn(),
   ungroupSelectedLayers: vi.fn(),
@@ -144,6 +146,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('shows a mixed family until the selected texts share the same font', () => {
+  const text = (id: string, fontFamily: 'face-literata' | 'serif') => ({
+    sniptaleId: id,
+    sniptaleDrawingJson: serializeEditorDrawingMetadata({
+      id,
+      kind: 'text',
+      text: 'Текст',
+      fontFamily,
+      fontSize: 24,
+      color: '#222222',
+      backgroundColor: null,
+      bounds: { x: 10, y: 30, width: 120, height: 40 },
+    }),
+  });
+  const selection = { hasSelection: true, selectedObjectCount: 2, selectedObjectType: 'text' };
+  activeCanvasObjects = [text('a', 'face-literata'), text('b', 'serif')];
+  renderRail({ activeTool: 'select', selection });
+  expect(mocks.drawingOptions.mock.lastCall?.[0]).toMatchObject({ selectedFontFamily: null });
+  activeCanvasObjects = [text('a', 'face-literata'), text('b', 'face-literata')];
+  renderRail({ activeTool: 'select', selection });
+  expect(mocks.drawingOptions.mock.lastCall?.[0]).toMatchObject({
+    selectedFontFamily: 'face-literata',
+  });
+  activeCanvasObjects = [];
+});
+
 it('anchors current drawing tools and renders their shared options directly', () => {
   renderRail({ activeTool: 'pencil', documentController: { compactCommandGroups: [] } });
   expect(container.querySelector('[data-ui="drawing-options.pencil"]')).not.toBeNull();
@@ -256,6 +284,24 @@ it('places selection actions beside drawing properties and allows deselection', 
       ?.click()
   );
   expect(controller.clearSelection).toHaveBeenCalledOnce();
+});
+
+it('shows a single contour button for eligible selections without expanding the layer commands', () => {
+  const selection = {
+    hasSelection: true,
+    selectedObjectCount: 2,
+    selectedObjectType: null,
+    selectedObjectsAreDrawing: true,
+  };
+  controller.getCompoundActions.mockReturnValueOnce({ operation: null, cancel: vi.fn() });
+  renderRail({ activeTool: 'select', selection });
+  expect(container.querySelectorAll('[data-ui="editor.contours"]')).toHaveLength(1);
+  expect(container.querySelector('[data-ui="editor.contours.union"]')).toBeNull();
+  renderRail({
+    activeTool: 'select',
+    selection: { ...selection, selectedObjectsAreDrawing: false },
+  });
+  expect(container.querySelector('[data-ui="editor.contours"]')).toBeNull();
 });
 
 it('omits empty properties and exposes group and merge for multiple selected layers', () => {

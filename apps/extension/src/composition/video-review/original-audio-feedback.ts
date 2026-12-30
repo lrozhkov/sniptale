@@ -1,11 +1,8 @@
 import { translate } from '../../platform/i18n';
-import type { useReviewAudio } from './use-review-audio';
+export type OriginalAudioFeedback = 'too-short' | 'overlap' | 'cut' | 'limit';
 
-/** Placement state stays with the audio owner; the editor owns its localized notice. */
-export function reviewOriginalAudioFeedbackMessage(
-  feedback: ReturnType<typeof useReviewAudio>['originalFeedback']
-): string | null {
-  if (!feedback) return null;
+/** A rejected audio gesture has no unresolved project action. */
+export function reviewOriginalAudioFeedbackMessage(feedback: OriginalAudioFeedback): string {
   const keys = {
     'too-short': 'gallery.videoReview.originalAudioTooShort',
     overlap: 'gallery.videoReview.originalAudioOverlap',

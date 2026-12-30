@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { createImageEditorController } from '../../../core/root';
 import type { EditorControllerInstance } from '../../types';
 import { executeRasterCompute } from '../../../../raster-editing/compute';
+import { setRasterPixelSource } from '../../../../raster-editing/pixel-projection';
 import {
   createEditorSnapshotHistory,
   flushDeferredEditorHistory,
@@ -183,10 +184,12 @@ async function mountedRasterController() {
     const pixels = context.createImageData(decoded.width, decoded.height);
     pixels.data.set(native.getImageData(0, 0, decoded.width, decoded.height).data);
     context.putImageData(pixels, 0, 0);
-    return new FabricImage(bitmap);
+    const image = new FabricImage(bitmap);
+    // Keep the loaded URL just like a browser image, without a second jsdom PNG encoding.
+    setRasterPixelSource(image, url);
+    return image;
   });
-  const bitmap = document.createElement('canvas');
-  bitmap.width = bitmap.height = 4;
+  const bitmap = createCanvas(4, 4);
   const brush = bitmap.getContext('2d')!;
   brush.fillStyle = '#ff0000';
   brush.fillRect(0, 0, 4, 4);
@@ -210,7 +213,8 @@ async function mountedRasterController() {
   const canvas = controller.canvas!;
   controller.canvasDocumentSize = { width: 20, height: 20 };
   canvas.setDimensions({ width: 20, height: 20 });
-  const source = new FabricImage(bitmap, { originX: 'left', originY: 'top', left: 2, top: 3 });
+  const source = await FabricImage.fromURL(original);
+  source.set({ originX: 'left', originY: 'top', left: 2, top: 3 });
   source.sniptaleId = 'mounted-source';
   source.sniptaleType = 'source-image';
   source.sniptaleRole = 'source';
@@ -339,6 +343,9 @@ it('publishes a prepared background edit through mounted frame history without r
     );
     expect(controller.history!.getState().index).toBe(before + 1);
     expect(source.getSrc()).toBe(original);
+    expect([...source.toCanvasElement().getContext('2d')!.getImageData(0, 0, 1, 1).data]).toEqual([
+      255, 0, 0, 255,
+    ]);
     expect(background.sniptaleRasterTiles?.tiles.length).toBeGreaterThan(0);
     expect(useEditorStore.getState().frame.backgroundImageData).toBe(original);
     const projected = background.toCanvasElement();
