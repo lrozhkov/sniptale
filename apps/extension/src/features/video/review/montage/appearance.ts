@@ -233,7 +233,7 @@ interface JoinWindow {
   end: number;
 }
 
-function joinWindows(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
+export function joinWindows(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
   const windows: JoinWindow[] = [];
   if (!track.joins.length) return windows;
   const byLeft = new Map(track.joins.map((join) => [join.leftId, join]));

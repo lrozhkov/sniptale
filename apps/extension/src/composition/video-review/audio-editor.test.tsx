@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AudioTakeLevelFields } from '../../ui/audio/take-fields';
+import { createAudioEffectInstance } from '../../features/video/audio/effects/catalog';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { ReviewSceneAudio } from './scene-inspector';
 import { ReviewAudioClipEditor, ReviewAudioInspectorSection } from './audio-editor';
@@ -12,6 +13,7 @@ import { createQuickEditAudioClip } from '../../features/video/review/advanced/a
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { ReviewIntervalMap } from './interval-timing';
+import { ReviewInspectorPresentation } from './inspector-sections';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -138,7 +140,7 @@ it('keeps track mute and inspector mute actions available and deletes the clip',
       .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.audioClipMute"]')!
       .click()
   );
-  expect(onPatch).toHaveBeenCalledWith({ volume: 0 });
+  expect(onPatch).toHaveBeenCalledWith({ muted: true });
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.audioClipDelete"]')!
@@ -236,7 +238,7 @@ it('keeps voiceover controls available under Cut without showing a cut overlap n
   expect(mute).not.toBeNull();
   expect(mute.disabled).toBe(false);
   act(() => mute.click());
-  expect(patchClip).toHaveBeenCalledWith('voiceover', 'voice', { volume: 0 });
+  expect(patchClip).toHaveBeenCalledWith('voiceover', 'voice', { muted: true });
   expect(removeClip).not.toHaveBeenCalled();
 });
 
@@ -329,49 +331,82 @@ it('bounds a short audio fade to its duration', () => {
 });
 
 it.each(['voiceover', 'music'] as const)(
-  'sets %s clip volume to zero from its shared Mute action',
+  'restores the %s clip level after muting, selecting another clip and returning',
   (lane) => {
-    const clip = createQuickEditAudioClip({
-      id: 'mute',
-      assetId: 'asset:mute',
-      timelineStart: 0,
-      duration: 2,
-      endMax: 10,
+    let clip = {
+      ...createQuickEditAudioClip({
+        id: 'mute',
+        assetId: 'asset:mute',
+        timelineStart: 0,
+        duration: 2,
+        endMax: 10,
+      }),
+      volume: 0.37,
+    };
+    const patchClip = vi.fn((_lane: string, _id: string, patch: Partial<QuickEditAudioClip>) => {
+      clip = { ...clip, ...patch };
     });
-    act(() =>
-      root.render(
-        <ReviewAudioClipEditor
-          clip={clip}
-          lane={lane}
-          busy={false}
-          onPatch={onPatch}
-          onDelete={onDelete}
-        />
-      )
-    );
-    const mute = host.querySelector<HTMLButtonElement>(
-      '[aria-label="gallery.videoReview.audioClipMute"]'
+    const select = (current: QuickEditAudioClip) => {
+      const selected = { lane, clip: current, cutSuppressed: false };
+      const audio = { selected, patchClip, removeClip: vi.fn() };
+      act(() => root.render(<ReviewAudioInspectorSection audio={audio} busy={false} />));
+    };
+    const button = (label: string) =>
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    const action = 'gallery.videoReview.audioClipMute';
+    select(clip);
+    expect(button(action).disabled).toBe(false);
+    act(() => button(lane === 'music' ? action : 'gallery.preview.player.mute').click());
+    expect(patchClip).toHaveBeenCalledOnce();
+    expect(patchClip).toHaveBeenCalledWith(lane, 'mute', { muted: true });
+
+    select({ ...clip, id: 'other', muted: false, volume: 1 });
+    select(clip);
+    expect(button(action).disabled).toBe(true);
+    expect(button('gallery.preview.player.unmute').getAttribute('aria-pressed')).toBe('true');
+    const volume = host.querySelector<HTMLInputElement>(
+      'input[aria-label="gallery.videoReview.audioClipVolume"]'
     )!;
-    expect(mute.disabled).toBe(false);
-    act(() => mute.click());
-    expect(onPatch).toHaveBeenCalledWith({ volume: 0 });
-    act(() =>
-      root.render(
-        <ReviewAudioClipEditor
-          clip={{ ...clip, volume: 0 }}
-          lane={lane}
-          busy={false}
-          onPatch={onPatch}
-          onDelete={onDelete}
-        />
-      )
+    const mixer = volume.closest('[data-ui="gallery.videoReview.disclosure"]')!;
+    const disclosure = mixer.querySelector('details')!;
+    const level = () => disclosure.querySelector('.sniptale-disclosure-value')?.textContent;
+    expect(disclosure.getAttribute('data-summary-layout')).toBe('inline');
+    expect(disclosure.querySelector('.sniptale-disclosure-label')?.textContent).toBe(
+      'videoEditor.sidebar.audioClipLabel'
     );
-    expect(
-      host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.audioClipMute"]')!
-        .disabled
-    ).toBe(true);
+    expect(level()).toBe('37%');
+    act(() => {
+      disclosure.open = false;
+      disclosure.dispatchEvent(new Event('toggle'));
+    });
+    expect(disclosure.open).toBe(false);
+    expect(level()).toBe('37%');
+    act(() => button('gallery.preview.player.unmute').click());
+    expect(patchClip).toHaveBeenCalledTimes(2);
+    expect(clip).toMatchObject({ muted: false, volume: 0.37 });
+    select(clip);
+    expect(volume.value).toBe('37');
+    expect(disclosure.open).toBe(false);
+    expect(level()).toBe('37%');
+    expect(button('gallery.preview.player.mute').getAttribute('aria-pressed')).toBe('false');
   }
 );
+
+it('restores a user-entered zero level from the last audible level in the same clip', () => {
+  const clip = createQuickEditAudioClip({
+    id: 'zero',
+    assetId: 'asset',
+    timelineStart: 0,
+    duration: 2,
+    endMax: 10,
+  });
+  renderEditor({ ...clip, volume: 0.37 });
+  renderEditor({ ...clip, volume: 0 });
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[aria-label="gallery.preview.player.unmute"]')!.click()
+  );
+  expect(onPatch).toHaveBeenCalledWith({ muted: false, volume: 0.37 });
+});
 
 it('offers voiceover tempo presets without replacing an authored custom tempo', async () => {
   const clip = {
@@ -401,6 +436,9 @@ it('offers voiceover tempo presets without replacing an authored custom tempo', 
   const trigger = host.querySelector<HTMLButtonElement>(
     'button[aria-label="gallery.videoReview.voiceoverTempoPreset"]'
   )!;
+  const tempoGroup = trigger.closest('details')!;
+  expect(tempoGroup.getAttribute('data-summary-layout')).toBe('inline');
+  expect(tempoGroup.querySelector('.sniptale-disclosure-value')?.textContent).toBe('1.37×');
   expect(trigger.textContent).toContain('1.37×');
   await act(async () => trigger.click());
   const choices = [
@@ -532,6 +570,76 @@ it.each(['voiceover', 'music'] as const)('separates processing from %s level fie
       denoise: expect.objectContaining({ enabled: true }),
     }),
   });
+});
+
+it('keeps bypass and clear in the closed audio group header and preserves the chain on bypass', async () => {
+  const clip = createQuickEditAudioClip({
+    id: 'effects',
+    assetId: 'asset',
+    timelineStart: 0,
+    duration: 4,
+    endMax: 10,
+  });
+  const effect = createAudioEffectInstance('eq', 'b1b80118-71a9-4e59-89d2-a95ba0139aa1');
+  const chain = { version: 1 as const, bypassed: false, effects: [effect] };
+  const show = (audioProcessing: typeof chain, busy = false) =>
+    act(async () =>
+      root.render(
+        <ReviewAudioClipEditor
+          clip={{ ...clip, audioProcessing }}
+          lane="voiceover"
+          busy={busy}
+          onPatch={onPatch}
+          onDelete={onDelete}
+        />
+      )
+    );
+  await show(chain);
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-effects"]')!.click()
+  );
+  const panel = host.querySelector('[data-section="audio-effects"]')!;
+  const header = panel.querySelector('.sniptale-disclosure-header')!;
+  const button = (key: string) =>
+    header.querySelector<HTMLButtonElement>(`button[aria-label="audioProcessing.${key}"]`)!;
+  expect(
+    panel.querySelectorAll('[role="switch"][aria-label="audioProcessing.title"]')
+  ).toHaveLength(1);
+  expect(panel.querySelector('[data-ui="audio.processing-fields"]')?.textContent).not.toContain(
+    'audioProcessing.title'
+  );
+  const disclosure = header.querySelector('details')!;
+  act(() => {
+    disclosure.open = false;
+    disclosure.dispatchEvent(new Event('toggle'));
+  });
+  expect(
+    panel.querySelector('[data-ui="audio.processing-fields"]')?.closest('[hidden]')
+  ).not.toBeNull();
+  expect(button('title').getAttribute('aria-checked')).toBe('true');
+  expect(button('resetAll').querySelector('.lucide-eraser')).not.toBeNull();
+  act(() => button('title').click());
+  const bypassed = { ...chain, bypassed: true };
+  expect(onPatch).toHaveBeenCalledExactlyOnceWith({ audioProcessing: bypassed });
+  await show(bypassed);
+  expect(button('title').getAttribute('aria-checked')).toBe('false');
+  act(() => button('title').click());
+  expect(onPatch).toHaveBeenLastCalledWith({ audioProcessing: chain });
+  await show(chain, true);
+  expect(button('title').disabled).toBe(true);
+  expect(button('resetAll').disabled).toBe(true);
+  await show(chain);
+  act(() => {
+    button('resetAll').focus();
+    button('resetAll').click();
+  });
+  const cleared = { ...bypassed, effects: [] };
+  expect(onPatch).toHaveBeenLastCalledWith({ audioProcessing: cleared });
+  await show(cleared);
+  expect(button('resetAll').disabled).toBe(true);
+  expect(button('title').disabled).toBe(false);
+  expect(document.activeElement).toBe(button('title'));
+  expect(disclosure.open).toBe(false);
 });
 
 it('keeps original gain and mute recovery hints while timeline owns range bounds', () => {
@@ -675,10 +783,42 @@ it('creates file points from speech, selects the next point and edits its level'
   expect(onPatch).toHaveBeenCalledWith({ gainPoints });
   clip.gainPoints = gainPoints;
   show();
+  expect(
+    host.querySelector('[data-ui="gallery.videoReview.duckingLevels"]')?.textContent
+  ).toContain('gallery.videoReview.gainMinimum');
+  const curve = host.querySelector<HTMLButtonElement>(
+    '[data-ui="audio.gain-curve"] button[aria-label="gallery.videoReview.gainCurve"]'
+  )!;
+  expect(curve.parentElement!.textContent).not.toContain('gallery.videoReview.gainCurve');
+  const svg = curve.querySelector('svg')!;
+  vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100));
+  curve.setPointerCapture = vi.fn();
+  const drag = (name: string, y: number) =>
+    act(() => {
+      curve.dispatchEvent(
+        new PointerEvent(name, { bubbles: true, clientX: 0, clientY: y, pointerId: 7 })
+      );
+    });
+  const calls = onPatch.mock.calls.length;
+  drag('pointerdown', 0);
+  drag('pointermove', 60);
+  drag('pointercancel', 60);
+  expect(onPatch).toHaveBeenCalledTimes(calls);
+  drag('pointerdown', 0);
+  drag('pointermove', 60);
+  expect(onPatch).toHaveBeenCalledTimes(calls);
+  drag('pointerup', 60);
+  expect(onPatch).toHaveBeenCalledTimes(calls + 1);
+  expect(onPatch).toHaveBeenLastCalledWith({
+    gainPoints: [{ at: 0.85, gain: 0.4 }, ...gainPoints.slice(1)],
+  });
   click('gainNext');
   const field = host.querySelector<HTMLInputElement>(
     'input[aria-label="gallery.videoReview.gainLevel"]'
   )!;
+  expect(field.closest('details')?.querySelector('summary')?.textContent).toContain(
+    'gallery.videoReview.gainCurve · 4'
+  );
   setValue(field, '40');
   act(() => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(onPatch).toHaveBeenLastCalledWith({
@@ -690,6 +830,66 @@ it('creates file points from speech, selects the next point and edits its level'
   expect(onPatch).toHaveBeenLastCalledWith({
     gainPoints: expect.arrayContaining([{ at: 0.925, gain: expect.closeTo(0.625) }]),
   });
+});
+
+it('keeps the active beat and gain point across tab and list changes only for the current take', () => {
+  const clip = {
+    ...createQuickEditAudioClip({
+      id: 'm',
+      assetId: 'music',
+      timelineStart: 0,
+      duration: 5,
+      endMax: 10,
+    }),
+    beatMarkers: [1, 2],
+    gainPoints: [
+      { at: 0.5, gain: 1 },
+      { at: 1.5, gain: 0.5 },
+      { at: 3, gain: 1 },
+    ],
+  };
+  const show = (mode: 'all' | 'sections', id = 'm') =>
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value={mode}>
+          <ReviewAudioClipEditor
+            key={id}
+            lane="music"
+            clip={{ ...clip, id }}
+            busy={false}
+            onPatch={onPatch}
+            onDelete={onDelete}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+  const click = (selector: string) =>
+    act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const tab = (id: string) => click(`[role="tab"][aria-controls$="-${id}"]`);
+  const button = (key: string) =>
+    click(
+      `button[title="gallery.videoReview.${key}"],button[aria-label="gallery.videoReview.${key}"]`
+    );
+  const checked = () => {
+    expect(host.textContent).toContain('2/2');
+    expect(host.textContent).toContain('2/3');
+  };
+  show('sections');
+  tab('animation');
+  button('beatNext');
+  button('gainNext');
+  checked();
+  tab('audio');
+  tab('animation');
+  checked();
+  show('all');
+  checked();
+  show('sections');
+  checked();
+  expect(onPatch).not.toHaveBeenCalled();
+  show('all', 'another');
+  expect(host.textContent).toContain('1/2');
+  expect(host.textContent).toContain('1/3');
 });
 
 it('adds a beat at the trimmed 2x playhead, refuses duplicates and removes it', () => {
@@ -726,12 +926,16 @@ it('adds a beat at the trimmed 2x playhead, refuses duplicates and removes it', 
         '"]'
     )!;
   show(1.75, []);
-  act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
-  );
+  const tab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!;
+  expect(tab.getAttribute('aria-label')).toContain('gallery.videoReview.beats');
+  expect(tab.getAttribute('aria-label')).toContain('gallery.videoReview.gainCurve');
+  act(() => tab.click());
   act(() => button('beatAdd').click());
   expect(onPatch).toHaveBeenLastCalledWith({ beatMarkers: [3.5] });
   show(1.75, [3.5]);
+  expect(button('beatAdd').closest('details')?.querySelector('summary')?.textContent).toContain(
+    'gallery.videoReview.beats · 1'
+  );
   expect(button('beatAdd').disabled).toBe(true);
   show(3, [3.5]);
   expect(button('beatAdd').disabled).toBe(true);

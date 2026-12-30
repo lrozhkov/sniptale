@@ -1,5 +1,6 @@
-import { useId, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, Eraser, RotateCcw, Trash2 } from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import {
   AUDIO_PROCESSING_MAX_EFFECTS,
@@ -16,7 +17,9 @@ import {
   unavailableAudioProcessor,
 } from '../../features/video/audio/effects/catalog';
 import { translate, useAppLocale, type TranslationKey } from '../../platform/i18n';
+import { useInspectorDisclosure } from '../../composition/inspector-disclosures/state';
 import { CompactStateButton, ToggleField, SelectField } from '../compact-inspector-controls';
+import { InspectorParameterRow } from '../compact-inspector-controls/layout';
 import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
 import '../compact-inspector-controls/disclosure.css';
 import type { CompactInspectorUnit } from '../compact-inspector-controls/shared';
@@ -54,6 +57,7 @@ export function AudioProcessingFields(props: {
   sourceScope?: boolean;
   createDefaultProcessing?: (() => AudioProcessing | null | undefined) | undefined;
   onChange(value: AudioProcessing | undefined): void;
+  renderGroup?(actions: ReactNode, fields: ReactNode): ReactNode;
   renderAdd?(controls: {
     options: { value: AudioEffectSettings['kind']; label: string }[];
     disabled: boolean;
@@ -62,6 +66,7 @@ export function AudioProcessingFields(props: {
 }) {
   useAppLocale();
   const [invalid, setInvalid] = useState(false);
+  const master = useRef<HTMLButtonElement>(null);
   const value: AudioProcessing = props.value ?? { version: 1, bypassed: false, effects: [] };
   const commit = (next: unknown) => {
     if (props.disabled) return;
@@ -96,16 +101,35 @@ export function AudioProcessingFields(props: {
       effects: [...value.effects, createAudioEffectInstance(kind, crypto.randomUUID())],
     });
   };
-  return (
-    <div className="sniptale-parameter-stack min-w-0" data-ui="audio.processing-fields">
-      <ToggleField
-        label={translate('audioProcessing.title')}
+  const cleared =
+    !props.value ||
+    (value.bypassed && value.effects.length === 0 && !value.denoise && !value.pitch);
+  const label = translate('audioProcessing.title');
+  const actions = (
+    <>
+      <ContentToolbarButton
+        type="button"
+        tone="utility"
+        size="compact"
+        title={translate('audioProcessing.resetAll')}
+        data-local-space-activation="true"
+        disabled={props.disabled || cleared}
+        onClick={(event) => {
+          if (props.disabled || cleared) return;
+          if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
+            master.current?.focus({ preventScroll: true });
+          setInvalid(false);
+          props.onChange(undefined);
+        }}
+      >
+        <Eraser size={16} aria-hidden="true" />
+      </ContentToolbarButton>
+      <CompactStateButton
+        ref={master}
+        aria-label={label}
         value={!!props.value && !value.bypassed}
         disabled={props.disabled ?? false}
         onChange={(enabled) => {
-          const cleared =
-            !props.value ||
-            (value.bypassed && value.effects.length === 0 && !value.denoise && !value.pitch);
           if (enabled && cleared && props.createDefaultProcessing) {
             const initial = props.createDefaultProcessing();
             if (initial === null) {
@@ -116,6 +140,19 @@ export function AudioProcessingFields(props: {
           } else commit({ ...value, bypassed: !enabled });
         }}
       />
+    </>
+  );
+  const fields = (
+    <div className="sniptale-parameter-stack min-w-0" data-ui="audio.processing-fields">
+      {!props.renderGroup && (
+        <InspectorParameterRow
+          label={label}
+          className="sniptale-boolean-parameter"
+          onActivate={() => master.current?.click()}
+        >
+          <div className="flex items-center justify-end gap-1">{actions}</div>
+        </InspectorParameterRow>
+      )}
       {props.mixed || props.sourceScope ? (
         <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
           {translate(props.mixed ? 'audioProcessing.mixed' : 'audioProcessing.sourceScope')}
@@ -124,11 +161,6 @@ export function AudioProcessingFields(props: {
       {unavailableAudioProcessor(value) ? (
         <p role="status" className="text-xs text-[var(--sniptale-color-danger)]">
           {translate('audioProcessing.unavailable')}
-        </p>
-      ) : null}
-      {invalid ? (
-        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
-          {translate('audioProcessing.invalid')}
         </p>
       ) : null}
       <ToggleField
@@ -167,6 +199,7 @@ export function AudioProcessingFields(props: {
       {value.pitch?.enabled ? (
         <DraftNumericRow
           label={translate('audioProcessing.pitch')}
+          rangePresentation="field"
           unit="semitones"
           min={-12}
           max={12}
@@ -193,6 +226,9 @@ export function AudioProcessingFields(props: {
         <AudioEffectFields
           key={effect.id}
           effect={effect}
+          occurrence={
+            value.effects.slice(0, index).filter((item) => item.kind === effect.kind).length
+          }
           disabled={props.disabled ?? false}
           first={index === 0}
           last={index === value.effects.length - 1}
@@ -213,28 +249,22 @@ export function AudioProcessingFields(props: {
           }
         />
       ))}
-      {props.value && (!value.bypassed || value.effects.length || value.denoise || value.pitch) ? (
-        <div className="flex min-w-0 justify-end">
-          <EditorIconButton
-            title={translate('audioProcessing.resetAll')}
-            variant="utility"
-            disabled={props.disabled ?? false}
-            onClick={() => {
-              if (!props.disabled) {
-                setInvalid(false);
-                props.onChange(undefined);
-              }
-            }}
-          >
-            <RotateCcw size={16} aria-hidden="true" />
-          </EditorIconButton>
-        </div>
-      ) : null}
     </div>
+  );
+  return (
+    <>
+      {props.renderGroup ? props.renderGroup(actions, fields) : fields}
+      {invalid && (
+        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
+          {translate('audioProcessing.invalid')}
+        </p>
+      )}
+    </>
   );
 }
 function AudioEffectFields(props: {
   effect: AudioEffectInstance;
+  occurrence: number;
   disabled: boolean;
   first: boolean;
   last: boolean;
@@ -243,9 +273,12 @@ function AudioEffectFields(props: {
   onMove(delta: number): void;
   onRemove(): void;
 }) {
-  const [open, setOpen] = useState(false);
   const bodyId = useId();
   const { effect } = props;
+  const [open, setOpen] = useInspectorDisclosure(
+    `audio:effect:${effect.kind}:${props.occurrence}`,
+    false
+  );
   const label = translate(names[effect.kind]);
   const definition = getAudioEffectDefinition(effect.kind);
   return (

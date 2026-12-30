@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseSyncProductResponse } from '../../contracts/messaging/contracts/runtime/sync-product';
 import { attachRuntimeMessageFreshness } from '@sniptale/platform/security/runtime-message-freshness';
 import { createRuntimeMessageFreshnessAuthorizer } from '@sniptale/platform/security/runtime-message-freshness-authorizer';
 import {
   createSyncProductClient,
+  openSyncFileChannel,
+  waitForSyncProductOperation,
   publishSyncProductSettled,
   subscribeToWorkspaceSettled,
   subscribeToSyncQueueSettled,
@@ -78,6 +81,56 @@ afterEach(() => {
 });
 
 describe('finite product observation', () => {
+  it('uses the injected owner inspection after a wakeup without dispatching a public command', async () => {
+    const requestId = ids[0]!;
+    const job = { requestId, kind: 'catalog-refresh' as const, failureCode: null };
+    const inspect = vi.fn(async () => ({
+      kind: 'operation' as const,
+      job: { ...job, state: ready ? ('ready' as const) : ('running' as const) },
+      completion: ready
+        ? { kind: 'catalog' as const, count: 0, snapshotDigest: 'a'.repeat(64) }
+        : null,
+    }));
+    const pending = waitForSyncProductOperation(requestId, inspect);
+    await vi.advanceTimersByTimeAsync(0);
+    publishSyncProductSettled(ids[1]!, 'product');
+    expect(inspect).toHaveBeenCalledOnce();
+    ready = true;
+    publishSyncProductSettled(requestId, 'product');
+    await expect(pending).resolves.toMatchObject({
+      completion: { snapshotDigest: 'a'.repeat(64) },
+    });
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('cancels the active local-only request and waits for its own result', async () => {
+    const controller = new AbortController();
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    send.mockImplementationOnce(async () => {
+      await wait;
+      return { success: false, error: 'Sync product command refused' };
+    });
+    send.mockResolvedValueOnce({
+      success: true,
+      result: { kind: 'cancelled', outcome: 'cancelled' },
+    });
+    const pending = createSyncProductClient().switchToLocalOnly(
+      { incarnation: ids[1]!, revision: 1 },
+      'a'.repeat(64),
+      controller.signal
+    );
+    const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    const requestId = send.mock.calls[0]![0].requestId;
+    controller.abort();
+    expect(send.mock.calls[1]![0].command).toEqual({ kind: 'cancel', requestId });
+    finish();
+    await rejected;
+  });
+
   it('keeps four operations within the 120-second freshness budget and rejects replay', async () => {
     const client = createSyncProductClient();
     const controllers = ids.map(() => new AbortController());
@@ -220,6 +273,26 @@ it('sends only logical cache commands through the existing transport', async () 
   ]);
 });
 
+it('submits only the displayed root, connection and head for explicit repair', async () => {
+  const receipt = { kind: 'accepted', requestId: ids[0] };
+  send.mockResolvedValue({ success: true, result: receipt });
+  const client = createSyncProductClient();
+  const root = { rootKind: 'media' as const, rootId: 'asset', source: 'private' };
+  const expected = { incarnation: ids[0]!, revision: 2, credentialId: 'private' };
+  const repair = { expected, operationId: 'head', remoteKey: 'private' };
+  await expect(client.repairNative(root, repair)).resolves.toEqual(receipt);
+  expected.revision++;
+  root.rootId = 'later';
+  expect(send.mock.calls[0]?.[0].command).toEqual({
+    kind: 'native-repair',
+    root: { rootKind: 'media', rootId: 'asset' },
+    expected: { incarnation: ids[0], revision: 2 },
+    operationId: 'head',
+  });
+  await expect(client.repairNative(root, { ...repair, operationId: '' })).rejects.toThrow();
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it('observes only product completion and releases its advisory subscription', () => {
   const changed = vi.fn();
   const dispose = subscribeToSyncProductSettled(changed);
@@ -244,18 +317,22 @@ it('sends local-only identity and native preparation without provider authority'
     operationId: 'selected-op',
     sourceDigest: 'a'.repeat(64),
   };
-  await expect(client.switchToLocalOnly(expected)).resolves.toEqual({
+  const snapshotDigest = 'a'.repeat(64);
+  await expect(client.switchToLocalOnly(expected, snapshotDigest)).resolves.toEqual({
     kind: 'local-only',
     history: 'incomplete',
   });
   await client.prepareNative(root);
   await client.prepareNativeBackup(root);
+  const originalUsage = { bytes: 128, objects: 2 };
+  await client.prepareMediaOriginal(root.rootId, originalUsage);
   await client.prepareReplica(selection, true);
   await client.prepareReplica(selection);
   expect(send.mock.calls.map(([request]) => request.command)).toEqual([
-    { kind: 'connection-local-only', expected },
+    { kind: 'connection-local-only', expected, snapshotDigest },
     { kind: 'native-prepare', root },
     { kind: 'backup-prepare', root },
+    { kind: 'backup-prepare', root, originalUsage },
     { kind: 'replica-prepare', selection, preserveNative: true },
     { kind: 'replica-prepare', selection },
   ]);
@@ -446,6 +523,56 @@ it('sends explicit search and selected JOIN with required atomic enrollment poli
   ]);
 });
 
+it('sends S3 locations only on create and discovery and keeps credentials out of status', async () => {
+  const client = createSyncProductClient();
+  send.mockResolvedValue({ success: true, result: { kind: 'accepted', requestId: ids[0] } });
+  const authentication = {
+    kind: 's3' as const,
+    accessKeyId: 'private-id',
+    secretAccessKey: 'private-key',
+    sessionToken: 'private-session',
+  };
+  const s3 = {
+    endpoint: 'https://storage.example',
+    bucket: 'library',
+    region: 'us-east-1',
+    addressing: 'path' as const,
+  };
+  const rootUrl = 'https://storage.example/library/drafts/';
+  const accountId = 's3';
+  const source = { kind: 'join' as const, identity: { incarnation: ids[0]!, revision: 1 } };
+  const expected = { spaceId: ids[0]!, bootstrapId: ids[1]!, fingerprint: 'a'.repeat(64) };
+  const target = { s3, accountId, authentication, draftKey: 'private-draft' };
+  const selected = { ...target, source, prefix: '', expected };
+  await client.createWorkspace({ ...target, parentUrl: rootUrl });
+  await client.discoverWorkspace({ ...target, rootUrl, previous: null });
+  await client.joinWorkspace(selected);
+  await client.retryWorkspace({ ...target, source });
+  const storagePolicy = { version: 1 as const, mode: 'on-demand' as const };
+  await client.enrollWorkspace({ ...target, source, storagePolicy });
+  await client.updateConnectionAuthentication({ ...target, expected: source.identity });
+  expect(send.mock.calls.map(([request]) => request.command)).toEqual([
+    { kind: 'workspace-create', parentUrl: rootUrl, s3, accountId, authentication },
+    { kind: 'workspace-discover', rootUrl, s3, accountId, authentication, previous: null },
+    { kind: 'workspace-join', source, prefix: '', expected, authentication },
+    { kind: 'workspace-retry', source, authentication },
+    { kind: 'workspace-enroll', source, authentication, storagePolicy },
+    { kind: 'connection-authentication', expected: source.identity, authentication },
+  ]);
+  const connection = { s3, rootUrl, accountId, expected: source.identity, phase: 'active' };
+  const status = { connection, workspace: null, workspaceJob: null, products: [] };
+  const response = { success: true, result: { kind: 'status', status } };
+  expect(parseSyncProductResponse(response)).toEqual(response);
+  for (const extra of [authentication, { authentication }, { s3: { ...s3, ...authentication } }]) {
+    expect(
+      parseSyncProductResponse({
+        success: true,
+        result: { kind: 'status', status: { ...status, connection: { ...connection, ...extra } } },
+      })
+    ).toBeNull();
+  }
+});
+
 it('prepares only the selected Scenario export using fresh product requests and existing receipts', async () => {
   const result = { kind: 'accepted', requestId: ids[0] };
   send.mockResolvedValue({ success: true, result });
@@ -462,6 +589,13 @@ it('prepares only the selected Scenario export using fresh product requests and 
       command: { kind: 'scenario-export-prepare', ...target },
     });
   expect(requests[0].requestId).not.toBe(requests[1].requestId);
+  const originalUsage = { bytes: 123, objects: 4 };
+  await client.prepareScenarioExport({ ...caller, originalUsage });
+  expect(send.mock.calls[2]?.[0].command).toEqual({
+    kind: 'scenario-export-prepare',
+    ...target,
+    originalUsage,
+  });
   send.mockResolvedValueOnce({ success: false, error: 'secrets-locked' });
   await expect(client.prepareScenarioExport(target)).rejects.toThrow(
     'Sync product command refused'
@@ -489,13 +623,18 @@ it(
       },
       budgetBytes: 1,
     };
-    const caller = { expected, options, rootUrl: 'https://private/' };
+    const caller = {
+      expected,
+      options: { ...options, requireFolders: true as const, folderIds: ['private'] },
+      rootUrl: 'https://private/',
+    };
     await client.prepareLibraryBackup(caller);
     const request = send.mock.calls[0]?.[0];
     expect(request.command).toEqual({
       kind: 'library-backup-prepare',
       expected: { incarnation: ids[0], revision: 1 },
       options: {
+        requireFolders: true,
         includeDrafts: true,
         includeSourceMetadata: false,
         includeTelemetry: true,
@@ -529,3 +668,23 @@ it(
     expect(send).toHaveBeenCalledTimes(2);
   }
 );
+
+it('delivers selected files only to the requesting transfer', () => {
+  const selected = openSyncFileChannel(ids[0]!);
+  const publisher = openSyncFileChannel(ids[0]!);
+  const other = openSyncFileChannel(ids[1]!);
+  const received = vi.fn();
+  const unrelated = vi.fn();
+  selected.onmessage = received;
+  other.onmessage = unrelated;
+  try {
+    const blob = new Blob(['one file']);
+    publisher.postMessage(blob);
+    expect(received).toHaveBeenCalledExactlyOnceWith({ data: blob });
+    expect(unrelated).not.toHaveBeenCalled();
+  } finally {
+    selected.close();
+    publisher.close();
+    other.close();
+  }
+});

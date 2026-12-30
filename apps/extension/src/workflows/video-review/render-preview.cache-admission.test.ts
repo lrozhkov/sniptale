@@ -237,3 +237,41 @@ it.each([false, true])(
     expect(reservations[0]).toHaveBeenCalledOnce();
   }
 );
+
+it('budgets one full canvas for the optional export shadow without changing ordinary preview', async () => {
+  vi.stubGlobal('document', { fonts: { ready: Promise.resolve() } });
+  io.background.mockImplementation(() => ({
+    draw: vi.fn(),
+    dispose: vi.fn(),
+    retainedCacheSize: null,
+  }));
+  const { calculatePreviewRenderAllocation } = await import('./preview-render-allocation');
+  for (const enabled of [false, true]) {
+    const input = allocationInput();
+    const replaceLimits = vi.fn();
+    const { resources } = setup();
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      ...(enabled ? { cacheExportShadow: true } : {}),
+      allocation: { describe: () => input, replaceLimits },
+    });
+    const snapshot = scene();
+    snapshot.background = {
+      enabled: true,
+      type: 'solid',
+      color: '#113355ff',
+      layout: { padding: 6, cornerRadius: 4, shadow: { color: '#000000ff', intensity: 44 } },
+    };
+    const prepared = await renderer.prepare(snapshot, dimensions, new AbortController().signal);
+    const expected = calculatePreviewRenderAllocation({
+      ...input,
+      assets: prepared.allocationAssets,
+    });
+    (await renderer.render(prepared, frame())).release();
+    expect(replaceLimits.mock.calls.at(-1)![0]).toEqual({
+      maximumManagedBytes: expected.maximumManagedBytes + (enabled ? 640 * 360 * 4 : 0),
+      maximumCanvases: expected.maximumCanvases + (enabled ? 1 : 0),
+    });
+    renderer.dispose();
+  }
+});

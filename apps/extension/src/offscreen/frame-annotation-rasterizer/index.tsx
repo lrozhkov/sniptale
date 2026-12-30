@@ -1,6 +1,9 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { snapdom } from '@zumer/snapdom';
+import { isLibraryFont, libraryFontFamily } from '@sniptale/runtime-contracts/validation/text';
+import { rasterLibraryFontCss } from '../../workflows/fonts/embed';
+import { getFrameCallouts } from '../../features/highlighter/frame-annotation/callout/collection';
 import { FrameAnnotationExportSurface } from '../../features/highlighter/frame-annotation/export-surface';
 import type {
   FrameAnnotationRasterInput,
@@ -10,6 +13,7 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import { blobToDataUrl } from '../../platform/media-utils/data-url';
 import {
   getFrameCalloutFontProbeText,
+  getFrameCalloutLibraryFonts,
   loadFrameCalloutHandwrittenFont,
   requiresFrameCalloutHandwrittenFont,
 } from '../../features/highlighter/frame-annotation/callout/font-readiness';
@@ -77,7 +81,16 @@ async function rasterizeAtScale(
     'overflow:hidden;flex:none';
   document.body.appendChild(host);
   let root: Root | null = null;
+  let fontStyle: HTMLStyleElement | undefined;
   try {
+    const ids = new Set(input.snapshots.flatMap((frame) => getFrameCalloutLibraryFonts(frame)));
+    if (ids.size) {
+      // SnapDOM embeds CSS font rules from the source document into its isolated SVG.
+      fontStyle = document.createElement('style');
+      fontStyle.textContent = await withRasterDeadline(rasterLibraryFontCss([...ids]), deadline);
+      document.head.append(fontStyle);
+      await withRasterDeadline(loadLibraryCalloutFonts(input, document), deadline);
+    }
     const imageUrl = await withRasterDeadline(blobToDataUrl(input.baseImage), deadline);
     const mountedRoot = createRoot(host);
     root = mountedRoot;
@@ -124,6 +137,7 @@ async function rasterizeAtScale(
     };
   } finally {
     root?.unmount();
+    fontStyle?.remove();
     host.remove();
   }
 }
@@ -210,11 +224,30 @@ async function loadRequiredFrameAnnotationFonts(
   deadline: number
 ): Promise<void> {
   const callouts = input.snapshots
-    .map((snapshot) => snapshot.callout)
+    .flatMap(getFrameCallouts)
     .filter(requiresFrameCalloutHandwrittenFont);
   if (callouts.length === 0) return;
   const text = callouts.map(getFrameCalloutFontProbeText).join(' ');
   await withRasterDeadline(installFrameCalloutHandwrittenFont(owner), deadline);
   const loaded = await withRasterDeadline(loadFrameCalloutHandwrittenFont(owner, text), deadline);
   if (!loaded) throw new Error('Frame annotation handwritten font failed to load');
+}
+
+async function loadLibraryCalloutFonts(
+  input: Pick<FrameAnnotationRasterInput, 'snapshots'>,
+  owner: Document
+): Promise<void> {
+  const loads = [owner.fonts.load('400 16px "Sniptale Text"', 'AaБб')];
+  for (const callout of input.snapshots.flatMap(getFrameCallouts)) {
+    if (!callout.enabled) continue;
+    const { typography, title } = callout.style;
+    for (const style of title.enabled ? [typography, title] : [typography]) {
+      if (!isLibraryFont(style.fontFamily)) continue;
+      const family = libraryFontFamily(style.fontFamily);
+      const font = `${style.fontStyle} ${style.fontWeight} 16px ${family}`;
+      loads.push(owner.fonts.load(font, getFrameCalloutFontProbeText(callout)));
+    }
+  }
+  const loaded = await Promise.all(loads);
+  if (loaded.some((faces) => !faces.length)) throw new Error('Frame annotation font unavailable');
 }

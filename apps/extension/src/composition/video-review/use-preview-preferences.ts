@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_QUICK_PREVIEW_PREFERENCES,
   type QuickPreviewPreferences,
@@ -27,10 +27,11 @@ export function useReviewPreviewPreferences(injected?: QuickPreviewPreferencesSt
   const lifetime = useRef(0);
   const mounted = useRef(false);
 
-  useEffect(() => {
-    mounted.current = true;
+  const load = useCallback(() => {
+    if (!mounted.current) return;
     const generation = ++lifetime.current;
     const requestedRevision = revision.current;
+    setStatus('loading');
     const current = () =>
       mounted.current && lifetime.current === generation && revision.current === requestedRevision;
     void storage.load().then(
@@ -44,11 +45,16 @@ export function useReviewPreviewPreferences(injected?: QuickPreviewPreferencesSt
         if (current()) setStatus('session-only');
       }
     );
+  }, [storage]);
+
+  useEffect(() => {
+    mounted.current = true;
+    load();
     return () => {
       mounted.current = false;
       lifetime.current += 1;
     };
-  }, [storage]);
+  }, [load]);
 
   const save = (next: QuickPreviewPreferences) => {
     if (!mounted.current) return;
@@ -80,6 +86,7 @@ export function useReviewPreviewPreferences(injected?: QuickPreviewPreferencesSt
     status,
     change: (patch: Partial<QuickPreviewPreferences>) => save({ ...selection.current, ...patch }),
     reset: () => save({ ...DEFAULT_QUICK_PREVIEW_PREFERENCES }),
-    retry: () => save({ ...selection.current }),
+    // A failed read has no user selection to publish. Never overwrite saved settings on retry.
+    retry: () => (revision.current === 0 ? load() : save({ ...selection.current })),
   };
 }

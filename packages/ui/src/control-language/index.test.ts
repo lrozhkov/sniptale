@@ -48,8 +48,8 @@ function expectMatteIconAndSegmentedControls() {
   );
   expect(segmented).toContain('hover:text-[var(--sniptale-color-accent-emphasis)]');
   expect(segmentedIdle).toContain('hover:text-[var(--sniptale-color-text-primary-strong)]');
-  expect(segmentedIdle).not.toContain(
-    'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_74%,transparent)]'
+  expect(segmentedIdle).toContain(
+    'enabled:hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_66%,transparent)]'
   );
 }
 

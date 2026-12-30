@@ -11,6 +11,7 @@ import {
   deleteReadyJournal,
   discardPreparedAsset,
   eraseAssetStorage,
+  hasReadyJournalData,
   isAssetReadyProtected,
   isTargetedObjectFailure,
   listAssetObjectIds,
@@ -584,6 +585,26 @@ it('uses an explicit asset id and the binary MIME fallback', async () => {
     mimeType: 'application/octet-stream',
   });
   await discardPreparedAsset(prepared.ref.assetId, harness.options);
+});
+
+it('blocks document retirement for unrecognized ready data until the file is removed', async () => {
+  const harness = createHarness();
+  const probe = () =>
+    runWithDurableAssetLifecycleLock((permit) => hasReadyJournalData(permit, harness.options));
+  expect(await probe()).toBe(false);
+  const root = await harness.root.getDirectoryHandle(ASSET_ROOT_DIRECTORY_NAME, { create: true });
+  const ready = await root.getDirectoryHandle('ready', { create: true });
+  const file = await ready.getFileHandle('future', { create: true });
+  expect(await probe()).toBe(false);
+  const writable = await file.createWritable();
+  await writable.write(
+    JSON.stringify({ version: 999, payload: { font: 'face-file-' + 'a'.repeat(64) } })
+  );
+  await writable.close();
+  expect(await listReadyJournals(harness.options)).toEqual([]);
+  expect(await probe()).toBe(true);
+  await ready.removeEntry('future');
+  expect(await probe()).toBe(false);
 });
 
 it('ignores non-journal entries and malformed journal payloads', async () => {

@@ -1,6 +1,8 @@
+import { useReviewToast } from './feedback';
 import { readPlacement, savePlacement, type PlacementKey } from './placement-preferences';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ClipPlacement } from '../../features/video/review/montage/clips';
+import type { SpeedSpacing } from '../../features/video/review/montage/speed-layout';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
@@ -69,15 +71,26 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined, fps?:
   );
   const positionLane = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Focus>();
-  const [moveNotice, setMoveNotice] = useState<{ message: string; info?: boolean } | null>(null);
-  useEffect(() => {
-    if (!moveNotice) return;
-    const timeout = window.setTimeout(() => setMoveNotice(null), 5000);
-    return () => window.clearTimeout(timeout);
-  }, [moveNotice]);
+  const toast = useReviewToast();
+  const setMoveNotice = useCallback(
+    (notice: { message: string; tone?: 'success' | 'info' } | null) => {
+      if (notice) toast(notice.tone ?? 'warning', notice.message);
+    },
+    [toast]
+  );
   const placementRows = useRef(new Map<string, HTMLDivElement>());
   const [placement, setPlacement] = usePlacement('clipPlacement');
-  const [speedSpacing, setSpeedSpacing] = usePlacement('speedSpacing');
+  // Keep the new spacing local to this session until all preference readers support it.
+  const [savedSpacing, saveSpacing] = usePlacement('speedSpacing');
+  const [continuous, setContinuous] = useState(false);
+  const speedSpacing: SpeedSpacing = continuous ? 'ripple' : savedSpacing;
+  const setSpeedSpacing = useCallback(
+    (mode: SpeedSpacing) => {
+      setContinuous(mode === 'ripple');
+      if (mode !== 'ripple') saveSpacing(mode);
+    },
+    [saveSpacing]
+  );
   const frameRate = fps && Number.isFinite(fps) && fps > 0 ? fps : 30;
   const select = useCallback(
     (
@@ -141,7 +154,6 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined, fps?:
   const positionId = picked?.trackId === trackId ? picked?.positionId : undefined;
   return useMemo(
     () => ({
-      moveNotice,
       sync,
       toggleSync,
       setMoveNotice,
@@ -164,7 +176,7 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined, fps?:
       selectStyleLane,
     }),
     [
-      moveNotice,
+      setMoveNotice,
       sync,
       toggleSync,
       trackId,

@@ -1,4 +1,4 @@
-import type { AudioTextJobScope } from '../../contracts/ai/audio';
+import type { AudioDraftJobScope, AudioTextJobScope } from '../../contracts/ai/audio';
 import {
   AUDIO_STAGING_TTL_MS,
   type AudioSourceJobScope,
@@ -351,7 +351,7 @@ async function applyReviewSpeechBatch(
 
 export async function readPreparedReviewSpeechAudio(
   staged: AudioStagedHandle,
-  scope: AudioSourceJobScope | AudioTextJobScope,
+  scope: AudioSourceJobScope | AudioTextJobScope | AudioDraftJobScope,
   signal: AbortSignal
 ) {
   const blob = await readAudioStaging(staged, scope);

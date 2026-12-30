@@ -26,11 +26,14 @@ describe('styles.foundation contract', () => {
     expect(foundationStylesheet).toContain('user-select: text;');
   });
 
-  it('keeps native cursors across extension-owned surfaces', () => {
+  it('scopes the action cursor to enabled controls and preserves editing and gesture cursors', () => {
     expect(foundationStylesheet).toMatch(/\.sniptale-extension-surface\s*{\s*cursor:\s*default;/);
-    expect(foundationStylesheet).toContain("[role='menuitem']:not([aria-disabled='true'])");
+    expect(foundationStylesheet).toContain("[role='menuitem']");
+    expect(foundationStylesheet).toContain("[aria-disabled='true']");
+    expect(foundationStylesheet).toContain('[data-sniptale-interactions]');
+    expect(foundationStylesheet).not.toContain('cursor: pointer;');
     expect(foundationStylesheet).toContain('a[href]');
-    expect(foundationStylesheet).toContain('cursor: pointer;');
+    expect(foundationStylesheet).toContain('cursor: var(--sniptale-action-cursor, pointer);');
     expect(foundationStylesheet).toContain('cursor: auto;');
   });
 });

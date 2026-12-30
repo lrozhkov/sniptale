@@ -9,6 +9,8 @@ import {
   type RasterComputeValue,
   RasterComputeError,
 } from './compute';
+import { preparePixelMask } from './mask-pixels';
+import { installRasterPixelProjection, prepareRasterPixelSource } from './pixel-projection';
 import { applyRasterTiles } from './pixel-history';
 import { createEditorRasterMetadata } from './image-state';
 import type { RasterPixelData } from './pixels';
@@ -25,6 +27,7 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}, usePixelHistory = f
   bitmap.width = 4;
   bitmap.height = 1;
   const object = new FabricImage(bitmap);
+  object.sniptaleType = 'image';
   const metadata = createEditorRasterMetadata(bitmap.toDataURL(), 4, 1);
   let target: RasterTarget = {
     identity: object,
@@ -108,6 +111,81 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}, usePixelHistory = f
   };
 }
 describe('raster mounted session authority', () => {
+  it('only commits explicit nonempty selections and keeps ordinary pixels untouched across mask strokes', async () => {
+    const { session, compute, adapter } = setup();
+    const write = vi.fn<Parameters<typeof session.createMask>[0]>((image, mask) => {
+      image.sniptaleLayerMask = mask;
+      return true;
+    });
+    const result = { kind: 'mask-png', dataUrl: 'data:image/png;base64,QUJDRA==' } as const;
+    vi.mocked(compute.run).mockResolvedValue(result);
+    session.setTool('select');
+    await session.createMask(write);
+    session.selectAll();
+    session.invertSelection();
+    await session.createMask(write);
+    expect(compute.run).not.toHaveBeenCalled();
+    session.selectAll();
+    await session.createMask(write);
+    await session.createMask(write);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot()).toMatchObject({
+      maskEditing: true,
+      selection: 'none',
+      tool: 'brush',
+    });
+    session.setMaskOpacity(50);
+    session.updateSettings({ brushSize: 1 });
+    const point = { x: 1.5, y: 0.5 };
+    session.selectTool('erase');
+    session.beginGesture(point);
+    session.cancel();
+    expect(write).toHaveBeenCalledTimes(1);
+    session.beginGesture(point);
+    await session.endGesture(point);
+    expect(compute.run).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'encode-mask',
+        coverage: new Uint8Array([255, 128, 255, 255]),
+      }),
+      expect.any(AbortSignal)
+    );
+    expect(write).toHaveBeenCalledTimes(2);
+    session.selectTool('brush');
+    session.setMaskOpacity(0);
+    session.beginGesture(point);
+    await session.endGesture(point);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(adapter.publish).not.toHaveBeenCalled();
+    session.exitEditing();
+    expect(session.getSnapshot().maskEditing).toBe(false);
+  });
+
+  it('retains the selection on mask refusal and discards late results after a target change', async () => {
+    const { session, compute, replace } = setup();
+    const write = vi.fn(() => false);
+    const result = { kind: 'mask-png', dataUrl: 'data:image/png;base64,QUJDRA==' } as const;
+    vi.mocked(compute.run).mockResolvedValue(result);
+    session.setTool('select');
+    session.selectAll();
+    await session.createMask(write);
+    expect(session.getSnapshot()).toMatchObject({
+      selection: 'active',
+      tool: 'select',
+      busy: false,
+      error: 'resource-limit',
+    });
+    const pending = session.createMask(write);
+    replace();
+    await pending;
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot()).toMatchObject({
+      selection: 'none',
+      busy: false,
+      maskEditing: false,
+    });
+  });
+
   it('publishes successive brush strokes as retained tiles without calling the encoder', async () => {
     const { session, adapter, compute, source } = setup({}, true);
     session.setTool('brush');
@@ -129,6 +207,34 @@ describe('raster mounted session authority', () => {
     expect([...applyRasterTiles(source, second).color]).toEqual([
       0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
     ]);
+    session.dispose();
+  });
+  it('keeps masked preview pixels on the live image after painting and releasing the prepared image', async () => {
+    const { session, adapter, source } = setup({}, true);
+    const image = adapter.resolve()?.identity;
+    if (!(image instanceof FabricImage)) throw new Error('Expected the mounted raster image');
+    const mask = preparePixelMask(4, 1, new Uint8Array([0, 255, 255, 0]), image.getSrc());
+    image.sniptaleFilterMask = mask;
+    image.sniptaleEffects = [{ id: 'invert', enabled: true }];
+    session.setTool('brush');
+    session.updateSettings({ brushSize: 1 });
+    const point = { x: 0.5, y: 0.5 };
+    session.beginGesture(point);
+    await session.endGesture(point);
+    const tiles = image.sniptaleRasterTiles;
+    if (!tiles) throw new Error('Missing accepted paint');
+    const pixels = applyRasterTiles(source, tiles);
+    const preview = await prepareRasterPixelSource(pixels, image.sniptaleEffects, undefined, mask);
+    const accepted = preview.getElement();
+    installRasterPixelProjection(image, preview, { width: 4, height: 1 });
+    preview.dispose();
+    expect(image.getElement()).toBe(accepted);
+    expect(image.sniptaleFilterMask).toBe(mask);
+    if (!(accepted instanceof HTMLCanvasElement)) throw new Error('Expected projected pixels');
+    expect([...accepted.getContext('2d')!.getImageData(0, 0, 4, 1).data]).toEqual([
+      0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+    ]);
+    expect(image._filteredEl).not.toBe(accepted);
     session.dispose();
   });
   it('reuses committed brush planes and decodes again after replacing the target', async () => {

@@ -346,6 +346,27 @@ it('publishes unavailable zero-block events without creating an archive', async 
   expect((await owner.read(recordingId))?.phase).toBe('complete');
 });
 
+it('does not publish a detached set journal or recover it as an ordinary source', async () => {
+  await acceptedEvents();
+  const failure = vi
+    .spyOn(eventsSnapshots, 'prepareRecordingEventsSnapshot')
+    .mockRejectedValueOnce(new Error('interrupted'));
+  await expect(saveNativeRecordingHistory(recordingId, 'events')).rejects.toThrow('interrupted');
+  failure.mockRestore();
+  const parent = await database.get(NATIVE_TRANSFER_SESSIONS_STORE, recordingId);
+  await database.put(NATIVE_TRANSFER_SESSIONS_STORE, {
+    ...parent,
+    kind: 'recording-set-history',
+    binding: 'e'.repeat(64),
+    metadata: { ...parent.metadata, openEditor: false },
+  });
+  expect(await recoverNativeRecordingHistories()).toBe(0);
+  await recoverStandaloneAssetPublications([recordingCursorTrajectoryPublicationAdapter]);
+  expect(await getRecordingTelemetry(recordingId)).toBeUndefined();
+  await expect(readPublishedNativeHistory(recordingId, 'events')).rejects.toThrow();
+  expect(await database.get(STORE_NAME, recordingId)).toMatchObject({ assetId: 'video' });
+});
+
 it('records the prepare intent before snapshot I/O and replays after that I/O fails', async () => {
   const { owner } = await acceptedEvents();
   const failure = vi

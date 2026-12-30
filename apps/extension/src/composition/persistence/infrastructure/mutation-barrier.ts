@@ -1,4 +1,5 @@
 // policyStateId: persistent-data-erasure-lease
+import { SECRET_PROTECTION_WRITER_LOCK } from '../secret-protection/constants';
 
 const PERSISTENCE_LOCK_NAME = 'sniptale:persistence:privacy-erasure';
 const PERSISTENCE_TRANSITION_LOCK_NAME = `${PERSISTENCE_LOCK_NAME}:transition`;
@@ -45,7 +46,7 @@ export interface PersistenceMutationTransitionLease {
 export interface PersistenceLockManager {
   request<T>(
     name: string,
-    options: { mode: PersistenceLockMode; ifAvailable?: boolean },
+    options: { mode: PersistenceLockMode; ifAvailable?: boolean; signal?: AbortSignal },
     operation: (lock?: unknown) => T | Promise<T>
   ): Promise<T>;
 }
@@ -71,19 +72,17 @@ const fallbackLockManager: PersistenceLockManager = {
       fallbackExclusiveRequests.set(name, (fallbackExclusiveRequests.get(name) ?? 0) + 1);
     const queue = fallbackQueues.get(name) ?? Promise.resolve();
     const execution = queue.then(operation);
-    const settled = execution.then(
-      () => undefined,
-      () => undefined
-    );
-    fallbackQueues.set(name, settled);
-    void settled.then(() => {
+    // Release on the operation itself so an immediate retry after await sees the new owner.
+    const release = (): void => {
       if (options.mode === 'exclusive') {
         const remaining = (fallbackExclusiveRequests.get(name) ?? 1) - 1;
         if (remaining) fallbackExclusiveRequests.set(name, remaining);
         else fallbackExclusiveRequests.delete(name);
       }
       if (fallbackQueues.get(name) === settled) fallbackQueues.delete(name);
-    });
+    };
+    const settled = execution.then(release, release);
+    fallbackQueues.set(name, settled);
     return execution;
   },
 };
@@ -153,6 +152,17 @@ export function runWithPersistenceMutationPermit<T>(
   return runWithPersistenceLock('shared', () => runWithActiveMutationPermit(operation));
 }
 
+/** Probe startup without granting a permit or carrying work across erasure. */
+export async function waitForPersistenceStartup(signal: AbortSignal): Promise<void> {
+  const locks = getPersistenceLockManager();
+  // The writer can still be preparing the database after the first ordinary read.
+  // Release each shared probe before requesting the next so they never nest.
+  for (const name of [SECRET_PROTECTION_WRITER_LOCK, PERSISTENCE_LOCK_NAME]) {
+    if (signal.aborted) return;
+    await locks.request(name, { mode: 'shared', signal }, () => undefined);
+  }
+}
+
 /** Refuses rather than queues a page-local draft across an active privacy erasure. */
 export function tryRunWithPersistenceMutationPermit<T>(
   operation: (permit: PersistenceMutationPermit) => T | Promise<T>
@@ -174,6 +184,35 @@ export function runWithAtomicPersistenceMutationPermit<T>(
   operation: (permit: PersistenceMutationPermit) => T | Promise<T>
 ): Promise<T> {
   return runWithPersistenceLock('exclusive', () => runWithActiveMutationPermit(operation));
+}
+
+/**
+ * Top-level preference writes can wait for an earlier palette edit, but not cross an erasure.
+ * Reserve the transition before joining the atomic write queue. The callback must reuse its permit.
+ */
+export function tryRunWithAtomicPersistenceMutationBeforeErasure<T>(
+  operation: (permit: PersistenceMutationPermit) => T | Promise<T>
+): Promise<T | null> {
+  return tryRunBeforeErasure(() => runWithAtomicPersistenceMutationPermit(operation));
+}
+
+function tryRunBeforeErasure<T>(operation: () => Promise<T>): Promise<T | null> {
+  return getPersistenceLockManager().request(
+    PERSISTENCE_TRANSITION_LOCK_NAME,
+    { mode: 'shared', ifAvailable: true },
+    (lock) => (lock === null ? null : runWithHeldPersistenceMutationTransition(operation))
+  );
+}
+
+/** Maintenance must not queue between a writer's shared admission and its nested reads. */
+export function tryRunWithAtomicPersistenceMutationPermit<T>(
+  operation: (permit: PersistenceMutationPermit) => T | Promise<T>
+): Promise<T | null> {
+  return getPersistenceLockManager().request(
+    PERSISTENCE_LOCK_NAME,
+    { mode: 'exclusive', ifAvailable: true },
+    (lock) => (lock === null ? null : runWithActiveMutationPermit(operation))
+  );
 }
 
 /**
@@ -368,6 +407,7 @@ export type PersistenceMutationDomain =
   | 'gradient-presets'
   | 'background-presets'
   | 'highlighter-settings'
+  | 'interface-palette-import'
   | 'popup-startup'
   | 'screenshot-setup'
   | 'step-badge-presets'
@@ -382,14 +422,44 @@ export function runWithPersistenceDomainMutationLock<T>(
   return runWithPersistenceDomainMutationLocks([domain], operation);
 }
 
+/** A cancellable opening can wait for an unrelated write, never for erasure or its own domain. */
+async function waitForSharedPermit<T>(
+  signal: AbortSignal,
+  operation: (permit: PersistenceMutationPermit) => Promise<T>
+): Promise<T | null> {
+  let admitted = false;
+  try {
+    return await getPersistenceLockManager().request(
+      PERSISTENCE_LOCK_NAME,
+      { mode: 'shared', signal },
+      () => {
+        if (signal.aborted) return null;
+        admitted = true;
+        return runWithActiveMutationPermit(operation);
+      }
+    );
+  } catch (error) {
+    if (!admitted && signal.aborted) return null;
+    throw error;
+  }
+}
+
 /** Refuses erasure overlap before waiting for other writers in the same domain. */
 export function tryRunWithPersistenceDomainMutationLock<T>(
   domain: PersistenceMutationDomain,
-  operation: (permit: PersistenceMutationPermit) => T | Promise<T>
+  operation: (permit: PersistenceMutationPermit) => T | Promise<T>,
+  admission: 'queue' | 'immediate' | { waitForPermit: AbortSignal } = 'queue'
 ): Promise<T | null> {
-  return tryRunWithPersistenceMutationPermit((permit) =>
-    acquireDomainLocks([domain], 0, () => operation(permit))
-  );
+  const acquire = (permit: PersistenceMutationPermit) => {
+    if (admission === 'queue') return acquireDomainLocks([domain], 0, () => operation(permit));
+    return getPersistenceLockManager().request(
+      PERSISTENCE_LOCK_NAME + ':' + domain,
+      { mode: 'exclusive', ifAvailable: true },
+      (lock) => (lock === null ? null : operation(permit))
+    );
+  };
+  if (typeof admission === 'string') return tryRunWithPersistenceMutationPermit(acquire);
+  return tryRunBeforeErasure(() => waitForSharedPermit(admission.waitForPermit, acquire));
 }
 
 export function runWithPersistenceDomainMutationLocks<T>(

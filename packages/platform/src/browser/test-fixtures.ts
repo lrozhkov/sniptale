@@ -1,4 +1,54 @@
-import { vi } from 'vitest';
+import { type Mock, vi } from 'vitest';
+
+type ListenerStub = {
+  addListener: Mock;
+  removeListener: Mock;
+};
+
+type StorageAreaStub = {
+  get: Mock;
+  remove: Mock;
+  set: Mock;
+};
+
+type ChromeStub = {
+  downloads: {
+    download: Mock;
+    onChanged: ListenerStub;
+    search: Mock;
+  };
+  offscreen: {
+    closeDocument: Mock;
+    createDocument: Mock;
+  };
+  permissions: {
+    contains: Mock;
+    onAdded: ListenerStub;
+    onRemoved: ListenerStub;
+    remove: Mock;
+    request: Mock;
+  };
+  runtime: {
+    connect: Mock;
+    getPlatformInfo: Mock;
+    getContexts: Mock;
+    getManifest: Mock<() => { name: string; version: string }>;
+    getURL: Mock<(path: string) => string>;
+    lastError: { message?: string } | undefined;
+    onConnect: ListenerStub;
+    onInstalled: ListenerStub;
+    onMessage: ListenerStub;
+  };
+  storage: {
+    local: StorageAreaStub;
+    onChanged: ListenerStub;
+    session: StorageAreaStub;
+    sync: StorageAreaStub;
+  };
+  tabCapture: {
+    getMediaStreamId: Mock;
+  };
+};
 
 function createListenerStub() {
   return { addListener: vi.fn(), removeListener: vi.fn() };
@@ -68,7 +118,7 @@ type ChromeStubWithContextMenus = ReturnType<typeof createChromeStub> & {
   };
 };
 
-export function createChromeStub() {
+export function createChromeStub(): ChromeStub {
   return {
     downloads: createChromeStubDownloads(),
     offscreen: createChromeStubOffscreen(),

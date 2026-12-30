@@ -88,7 +88,8 @@ export async function captureCheckpointReceiptInTransaction(
 export async function deferCheckpointInTransaction(
   tx: CheckpointWriteTransaction,
   root: Root,
-  now = Date.now()
+  now = Date.now(),
+  enrollmentFailure?: SyncPendingCheckpoint['enrollmentFailure']
 ): Promise<SyncPendingCheckpoint | null> {
   const store = tx.objectStore(SYNC_CAPTURE_STORE);
   const raw: unknown = await store.get('profile');
@@ -103,9 +104,11 @@ export async function deferCheckpointInTransaction(
     connectionGeneration: profile.connectionGeneration,
   };
   const previous = await readCheckpointInTransaction(tx, scope, root);
+  if (previous && enrollmentFailure) return previous;
   const rootKey = captureRootKey(scope.spaceId, root.rootKind, root.rootId);
-  const dueAt =
-    previous?.dueAt ?? now + (profile.checkpointIntervalMs ?? DEFAULT_SYNC_CHECKPOINT_INTERVAL);
+  const dueAt = enrollmentFailure
+    ? now
+    : (previous?.dueAt ?? now + (profile.checkpointIntervalMs ?? DEFAULT_SYNC_CHECKPOINT_INTERVAL));
   const pending: SyncPendingCheckpoint = {
     version: 1,
     kind: 'pending-checkpoint',
@@ -116,7 +119,8 @@ export async function deferCheckpointInTransaction(
     rootKey,
     revision: crypto.randomUUID(),
     dueAt,
-    ...(previous?.flushRequested ? { flushRequested: true } : {}),
+    ...(previous?.flushRequested || enrollmentFailure ? { flushRequested: true } : {}),
+    ...(enrollmentFailure ? { enrollmentFailure } : {}),
   };
   if (!parseSyncCaptureRecord(pending)) return invalid();
   await store.put(pending);

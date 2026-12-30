@@ -1,11 +1,12 @@
 import { useRef } from 'react';
-import { Captions, Mic, FileAudio } from 'lucide-react';
+import { Captions, Mic, FileAudio, AudioLines } from 'lucide-react';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import type { ReviewAnchor } from '../../features/video/review/types';
 import type { useReviewText } from './use-review-text';
 import type { ReviewAudioLane } from './use-review-audio';
 import { ReviewButton, ReviewToolGroup, reviewIconButtonClassName } from './controls';
 import { translate } from '../../platform/i18n';
+import { dispatchTimelineDrop } from './batch-import';
 
 type CreationInput = {
   sourceId: string | undefined;
@@ -14,7 +15,7 @@ type CreationInput = {
   atEnd: boolean;
   range: Extract<ReviewAnchor, { kind: 'range' }> | undefined;
   text: ReturnType<typeof useReviewText> | undefined;
-  onRecordVoiceover(): void;
+  onRecordVoiceover(mode?: 'ai'): void;
   onPrepareImportFile(
     lane: ReviewAudioLane,
     ready: (importFile: (file: File) => void) => void
@@ -74,13 +75,24 @@ function ReviewTrackCreationTools(
         ref={input}
         type="file"
         accept="audio/*"
+        multiple
         className="hidden"
         onChange={(event) => {
-          const file = event.target.files?.[0];
+          const files = Array.from(event.target.files ?? []);
           const intent = picker.current;
           event.target.value = '';
           picker.current = null;
-          if (file && intent && intent.sourceId === props.sourceId) intent.importFile(file);
+          if (!files.length || !intent || intent.sourceId !== props.sourceId) return;
+          if (files.length === 1) {
+            intent.importFile(files[0]!);
+            return;
+          }
+          const dispatched = dispatchTimelineDrop({
+            kind: 'files',
+            files,
+            audioLane: lane,
+          });
+          if (!dispatched) intent.importFile(files[0]!);
         }}
       />
       {lane === 'voiceover' && (
@@ -90,9 +102,21 @@ function ReviewTrackCreationTools(
           toolbarLabel={translate('gallery.videoReview.recordVoiceover')}
           className={reviewIconButtonClassName}
           disabled={props.blocked || props.atEnd}
-          onClick={props.onRecordVoiceover}
+          onClick={() => props.onRecordVoiceover()}
         >
           <Mic size={16} aria-hidden />
+        </ReviewButton>
+      )}
+      {lane === 'voiceover' && (
+        <ReviewButton
+          trackTool
+          label={translate('gallery.videoReview.aiVoiceover')}
+          toolbarLabel={translate('gallery.videoReview.aiVoiceover')}
+          className={reviewIconButtonClassName}
+          disabled={props.blocked || props.atEnd}
+          onClick={() => props.onRecordVoiceover('ai')}
+        >
+          <AudioLines size={16} aria-hidden />
         </ReviewButton>
       )}
       <ReviewButton

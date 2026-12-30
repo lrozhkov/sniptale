@@ -3,9 +3,16 @@ import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
 import { ReviewAudioLibraryDrawer } from './audio-library-drawer';
 import { ReviewPresetDrawerHost, ReviewPresetDrawerProvider } from './preset-drawer';
+import {
+  clearInternalDrag,
+  getInternalDrag,
+  subscribeTimelineDrop,
+  type TimelineDropRequest,
+} from './batch-import';
 
 const io = vi.hoisted(() => ({
   list: vi.fn(),
@@ -20,7 +27,8 @@ vi.mock('../persistence/gallery-saved-views', () => ({
 }));
 vi.mock('../../platform/i18n', () => ({
   formatDateTime: (value: number) => String(value),
-  translate: (key: string) => key,
+  translate: (key: string) =>
+    key === 'gallery.videoReview.musicAddPartial' ? 'Add {count} of {total}' : key,
   useAppLocale: () => 'en',
 }));
 
@@ -133,6 +141,60 @@ afterEach(async () => {
 });
 
 describe('ReviewAudioLibraryDrawer', () => {
+  it('keeps the connected audio row on refused insertion and retries the same selection', async () => {
+    const folderItem = { kind: 'media', id: 'audio-0' };
+    const prepared = vi
+      .fn()
+      .mockResolvedValueOnce({ id: 'different' })
+      .mockResolvedValue({ id: 'audio-0' });
+    const read = vi.fn(async (query: { kind: string }) => {
+      const { kind } = query;
+      if (kind === 'library-folders') return { snapshot: emptyFolderSnapshot(), enabled: true };
+      if (kind === 'audio-library') return [[{ ...makeAudio(0), id: 'opaque', folderItem }], []];
+      if (kind === 'prepare-library-item') return prepared(query);
+      throw new Error('Unexpected request');
+    });
+    vi.stubGlobal('sniptaleConnectedGallery', { read });
+    const onSelect = vi.fn(async () => undefined);
+    await act(async () =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            onClose={vi.fn()}
+            onSelect={onSelect}
+            onUpload={vi.fn(async () => undefined)}
+            onPreview={vi.fn(async () => undefined)}
+            onStopPreview={vi.fn()}
+            playingId={null}
+            loadingId={null}
+            unavailable={() => null}
+          />
+        </ReviewPresetDrawerProvider>
+      )
+    );
+    const folderMode = select<HTMLButtonElement>('.review-preset-tools button[data-folder-view]');
+    expect(folderMode.getAttribute('aria-pressed')).toBe('true');
+    const row = () => select<HTMLButtonElement>('[data-preset-value="opaque"]');
+    const apply = () => select<HTMLButtonElement>('.review-preset-footer-apply');
+    await act(async () => row().click());
+    expect(prepared).not.toHaveBeenCalled();
+    await act(async () => apply().click());
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(row().getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      window.dispatchEvent(new Event('sniptale-library-changed'));
+    });
+    expect(prepared).toHaveBeenCalledOnce();
+    await act(async () => apply().click());
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('audio-0');
+    const request = { kind: 'prepare-library-item', id: 'opaque' };
+    expect(prepared.mock.calls).toEqual([[request], [request]]);
+  });
+
   it('focuses search on open, filters by query and saved view, and excludes non-audio views', async () => {
     io.list.mockResolvedValue([
       makeAudio(0),
@@ -1104,5 +1166,507 @@ describe('ReviewAudioLibraryDrawer', () => {
     await act(async () => resolveSelect());
     expect(add.getAttribute('aria-disabled')).toBeNull();
     expect(add.getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('supports multi-select cards, multi-file upload, and internal drag payload for audio cards', async () => {
+    io.list.mockResolvedValue([makeAudio(0), makeAudio(1)]);
+    const onSelect = vi.fn(async () => undefined);
+    const onSelectMultiple = vi.fn(async () => undefined);
+    const onUploadMultiple = vi.fn(async () => undefined);
+
+    await act(async () =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div data-test-inspector>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            onClose={vi.fn()}
+            onSelect={onSelect}
+            onSelectMultiple={onSelectMultiple}
+            onUpload={vi.fn(async () => undefined)}
+            onUploadMultiple={onUploadMultiple}
+            onPreview={vi.fn(async () => undefined)}
+            onStopPreview={vi.fn()}
+            playingId={null}
+            loadingId={null}
+            unavailable={() => null}
+          />
+        </ReviewPresetDrawerProvider>
+      )
+    );
+
+    const card0 = select<HTMLButtonElement>('[data-preset-value="audio-0"]');
+    const card1 = select<HTMLButtonElement>('[data-preset-value="audio-1"]');
+    await act(async () => card0.click());
+    await act(async () => {
+      card1.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    });
+    const add = select<HTMLButtonElement>('.review-preset-footer-apply');
+    await act(async () => add.click());
+    expect(onSelectMultiple).toHaveBeenCalledWith(['audio-0', 'audio-1']);
+
+    const search = select<HTMLInputElement>('input[type="search"]');
+    setInputValue(search, 'Track 00');
+    press(search, 'Enter');
+    expect(host.querySelector('[data-preset-value="audio-1"]')).toBeNull();
+    expect(add.textContent).toBe('Add 1 of 2');
+    const status = select('.review-preset-notice [role="status"]');
+    expect(status.textContent).toBe('gallery.videoReview.musicSelectionSkipped');
+    expect(add.getAttribute('aria-describedby')).toBe(status.id);
+    await act(async () => add.click());
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('audio-0');
+    expect(onSelectMultiple).toHaveBeenCalledOnce();
+
+    const input = select<HTMLInputElement>('input[type="file"]');
+    expect(input.multiple).toBe(true);
+    const a1 = new File(['a1'], 'one.wav', { type: 'audio/wav' });
+    const a2 = new File(['a2'], 'two.wav', { type: 'audio/wav' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [a1, a2] });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(onUploadMultiple).toHaveBeenCalledWith([a1, a2]);
+
+    const dragStart = new Event('dragstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(dragStart, 'dataTransfer', {
+      value: { effectAllowed: '', setData: vi.fn() },
+    });
+    await act(async () => {
+      card0.dispatchEvent(dragStart);
+    });
+    expect(getInternalDrag()?.kind).toBe('inspector-media');
+    expect(
+      getInternalDrag()?.items.map((entry) => entry.kind === 'library' && entry.mediaId)
+    ).toEqual(['audio-0']);
+    await act(async () => {
+      card0.dispatchEvent(new Event('dragend', { bubbles: true }));
+    });
+    expect(getInternalDrag()).toBeNull();
+    clearInternalDrag();
+
+    setInputValue(search, 'no results');
+    press(search, 'Enter');
+    expect(add.textContent).toBe('Add 0 of 2');
+    expect(add.disabled).toBe(true);
+    await act(async () => select<HTMLButtonElement>('.review-preset-notice button').click());
+    expect(document.activeElement).toBe(search);
+    expect(add.hasAttribute('aria-describedby')).toBe(false);
+    setInputValue(search, '');
+    press(search, 'Enter');
+    expect(add.disabled).toBe(true);
+    expect(host.querySelector('.review-preset-card[aria-pressed="true"]')).toBeNull();
+  });
+
+  it('syncs mini-player playback times, handles toggle/close focus, and guards loading', async () => {
+    io.list.mockResolvedValue([makeAudio(0, { duration: 65 }), makeAudio(1, { duration: null })]);
+    const onStopPreview = vi.fn();
+    const onPreview = vi.fn(async () => undefined);
+    const audio = document.createElement('audio');
+    let currentTime = 5;
+    let duration = 65;
+    Object.defineProperty(audio, 'currentTime', { configurable: true, get: () => currentTime });
+    Object.defineProperty(audio, 'duration', { configurable: true, get: () => duration });
+
+    const renderDrawer = (playingId: string | null, loadingId: string | null) =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            onClose={vi.fn()}
+            onSelect={vi.fn(async () => undefined)}
+            onUpload={vi.fn(async () => undefined)}
+            onPreview={onPreview}
+            onStopPreview={onStopPreview}
+            getPreviewAudio={() => audio}
+            playingId={playingId}
+            loadingId={loadingId}
+            unavailable={() => null}
+          />
+        </ReviewPresetDrawerProvider>
+      );
+
+    await act(async () => renderDrawer('audio-0', null));
+    const mini = select<HTMLElement>('[data-ui="music.library.miniPlayer"]');
+    expect(mini.textContent).toContain('0:05 / 1:05');
+
+    // Identical timeupdate leaves state unchanged; changed values update formatted time.
+    await act(async () => {
+      audio.dispatchEvent(new Event('timeupdate'));
+    });
+    expect(mini.textContent).toContain('0:05 / 1:05');
+
+    currentTime = 12;
+    await act(async () => {
+      audio.dispatchEvent(new Event('timeupdate'));
+    });
+    expect(mini.textContent).toContain('0:12 / 1:05');
+
+    // Sub-second duration formats with two decimals.
+    duration = 0.5;
+    currentTime = 0.25;
+    await act(async () => {
+      audio.dispatchEvent(new Event('durationchange'));
+    });
+    expect(mini.textContent).toContain('0.25 / 0.50');
+
+    const toggleBtn = mini.querySelector<HTMLButtonElement>(
+      'button[aria-label="gallery.videoReview.musicStop"]'
+    )!;
+    toggleBtn.focus();
+    await act(async () => toggleBtn.click());
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(select('[data-audio-listen-id="audio-0"]'));
+
+    const closeBtn = mini.querySelector<HTMLButtonElement>(
+      'button[aria-label="common.actions.close"]'
+    )!;
+    closeBtn.focus();
+    await act(async () => closeBtn.click());
+    expect(onStopPreview).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(select('[data-audio-listen-id="audio-0"]'));
+
+    const search = select<HTMLInputElement>('input[type="search"]');
+    setInputValue(search, 'Track 01');
+    press(search, 'Enter');
+    expect(host.querySelector('[data-audio-listen-id="audio-0"]')).toBeNull();
+    closeBtn.focus();
+    await act(async () => closeBtn.click());
+    expect(onStopPreview).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe('Track 01');
+
+    // Unknown duration renders elapsed time only.
+    duration = Number.NaN;
+    currentTime = 3;
+    await act(async () => renderDrawer('audio-1', null));
+    expect(select('[data-ui="music.library.miniPlayer"]').textContent).toContain('0:03');
+
+    // Loading state ignores mini-player toggle clicks.
+    await act(async () => renderDrawer(null, 'audio-0'));
+    const loadingToggle = select<HTMLButtonElement>(
+      '[data-ui="music.library.miniPlayer"] button[aria-label="gallery.videoReview.musicPlay"]'
+    );
+    await act(async () => loadingToggle.click());
+    expect(onPreview).not.toHaveBeenCalled();
+    expect(onStopPreview).toHaveBeenCalledTimes(3);
+  });
+
+  it('handles row stop, preview failure alert, double-click, ctrl deselect, and upload button', async () => {
+    io.list.mockResolvedValue([makeAudio(0), makeAudio(1), makeAudio(2)]);
+    const onStopPreview = vi.fn();
+    const onPreview = vi.fn(async () => {
+      throw new Error('decode-failed');
+    });
+    let resolveSelect!: () => void;
+    const onSelect = vi.fn<(id: string) => Promise<void>>(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSelect = resolve;
+        })
+    );
+
+    await act(async () =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            onClose={vi.fn()}
+            onSelect={onSelect}
+            onUpload={vi.fn(async () => undefined)}
+            onPreview={onPreview}
+            onStopPreview={onStopPreview}
+            playingId="audio-0"
+            loadingId={null}
+            unavailable={(item) => (item.id === 'audio-2' ? 'Too long' : null)}
+          />
+        </ReviewPresetDrawerProvider>
+      )
+    );
+
+    // Clicking listen button on the currently playing row stops preview.
+    await act(async () => select<HTMLButtonElement>('[data-audio-listen-id="audio-0"]').click());
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+
+    // Failed preview surfaces an alert message.
+    await act(async () => select<HTMLButtonElement>('[data-audio-listen-id="audio-1"]').click());
+    expect(onPreview).toHaveBeenCalledWith('audio-1');
+    expect(select('[role="alert"]').textContent).toContain('gallery.videoReview.musicFailed');
+
+    // Ctrl-click toggles selection on and off.
+    const card0 = select<HTMLButtonElement>('[data-preset-value="audio-0"]');
+    const card1 = select<HTMLButtonElement>('[data-preset-value="audio-1"]');
+    await act(async () => card0.click());
+    await act(async () => {
+      card1.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    });
+    expect(card0.getAttribute('aria-pressed')).toBe('true');
+    expect(card1.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      card0.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    });
+    expect(card0.getAttribute('aria-pressed')).toBe('false');
+
+    // Upload button opens hidden file input when idle.
+    const fileInput = select<HTMLInputElement>('input[type="file"]');
+    const inputClick = vi.spyOn(fileInput, 'click').mockImplementation(() => {});
+    const uploadBtn = select<HTMLButtonElement>(
+      'button[aria-label="gallery.videoReview.musicUpload"]'
+    );
+    await act(async () => uploadBtn.click());
+    expect(inputClick).toHaveBeenCalledTimes(1);
+
+    // Double-click on unavailable card is ignored; available card commits and blocks upload while busy.
+    await act(async () => {
+      select('[data-preset-value="audio-2"]').dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true, cancelable: true })
+      );
+    });
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await act(async () => {
+      card1.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    expect(onSelect).toHaveBeenCalledWith('audio-1');
+
+    await act(async () => uploadBtn.click());
+    expect(inputClick).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveSelect());
+    inputClick.mockRestore();
+  });
+
+  it('shows library/view empty states, tracks IME composition, and handles file drag-and-drop', async () => {
+    io.list.mockResolvedValueOnce([]);
+    const onUpload = vi.fn(async () => undefined);
+
+    const renderDrawer = () =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            onClose={vi.fn()}
+            onSelect={vi.fn(async () => undefined)}
+            onUpload={onUpload}
+            onPreview={vi.fn(async () => undefined)}
+            onStopPreview={vi.fn()}
+            playingId={null}
+            loadingId={null}
+            unavailable={() => null}
+          />
+        </ReviewPresetDrawerProvider>
+      );
+
+    await act(async () => renderDrawer());
+    expect(select('.review-audio-library-empty').textContent).toBe(
+      'gallery.videoReview.musicLibraryEmpty'
+    );
+
+    const search = select<HTMLInputElement>('input[type="search"]');
+    await act(async () => {
+      search.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+      search.dispatchEvent(new Event('compositionend', { bubbles: true }));
+    });
+
+    // Non-file dragover/drop is ignored; file dragover/drop uploads.
+    const drawer = select<HTMLElement>('[data-ui="gallery.videoReview.presetDrawer"]');
+    const nonFileOver = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(nonFileOver, 'dataTransfer', {
+      value: { files: [], types: ['text/plain'], dropEffect: '' },
+    });
+    await act(async () => {
+      drawer.dispatchEvent(nonFileOver);
+    });
+    expect(nonFileOver.defaultPrevented).toBe(false);
+
+    const dropped = new File(['wav'], 'drop.wav', { type: 'audio/wav' });
+    const fileTransfer = { files: [dropped], types: ['Files'], dropEffect: '' };
+    const fileOver = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(fileOver, 'dataTransfer', { value: fileTransfer });
+    await act(async () => {
+      drawer.dispatchEvent(fileOver);
+    });
+    expect(fileOver.defaultPrevented).toBe(true);
+    expect(fileTransfer.dropEffect).toBe('copy');
+
+    const fileDrop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(fileDrop, 'dataTransfer', { value: fileTransfer });
+    await act(async () => {
+      drawer.dispatchEvent(fileDrop);
+    });
+    expect(fileDrop.defaultPrevented).toBe(true);
+    expect(onUpload).toHaveBeenCalledWith(dropped);
+
+    // Remount with untagged audio and select a tag-filtered view to trigger view-empty state.
+    await act(async () => root.render(null));
+    io.list.mockResolvedValueOnce([makeAudio(1)]);
+    await act(async () => renderDrawer());
+    const filterToggle = select<HTMLButtonElement>(
+      'button[aria-label="gallery.videoReview.mediaFilters"]'
+    );
+    await act(async () => filterToggle.click());
+    const views = select<HTMLButtonElement>(
+      'button[aria-label="settings.editor.backgrounds.filter"]'
+    );
+    await act(async () => views.click());
+    const musicTagged = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (node) => node.textContent === 'Music tagged'
+    )!;
+    await act(async () => musicTagged.click());
+    expect(select('.review-audio-library-empty').textContent).toBe(
+      'gallery.videoReview.musicViewEmpty'
+    );
+  });
+
+  it('transfers single and group audio drags and falls back to timeline drop or sequential adds', async () => {
+    io.list.mockResolvedValue([makeAudio(0), makeAudio(1), makeAudio(2)]);
+    const onSelect = vi.fn(async () => undefined);
+    const onUpload = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            lane="voiceover"
+            onClose={onClose}
+            onSelect={onSelect}
+            onUpload={onUpload}
+            onPreview={vi.fn(async () => undefined)}
+            onStopPreview={vi.fn()}
+            playingId={null}
+            loadingId={null}
+            unavailable={() => null}
+          />
+        </ReviewPresetDrawerProvider>
+      )
+    );
+
+    const card0 = select<HTMLButtonElement>('[data-preset-value="audio-0"]');
+    const card1 = select<HTMLButtonElement>('[data-preset-value="audio-1"]');
+    const card2 = select<HTMLButtonElement>('[data-preset-value="audio-2"]');
+
+    const startDrag = (card: HTMLButtonElement) => {
+      const ev = new Event('dragstart', { bubbles: true, cancelable: true });
+      const dataTransfer = { effectAllowed: '', setData: vi.fn() };
+      Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer });
+      act(() => {
+        card.dispatchEvent(ev);
+      });
+      return dataTransfer;
+    };
+
+    // Single card drag transfers only that card.
+    const singleDt = startDrag(card0);
+    expect(singleDt.effectAllowed).toBe('copy');
+    expect(getInternalDrag()).toEqual({
+      kind: 'inspector-media',
+      label: 'Track 00.wav',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'audio-0',
+          mediaKind: 'audio',
+          filename: 'Track 00.wav',
+          duration: 4,
+        },
+      ],
+    });
+    act(() => {
+      card0.dispatchEvent(new Event('dragend', { bubbles: true }));
+    });
+    expect(getInternalDrag()).toBeNull();
+
+    // Multi-selected group drag transfers all selected items; dragging unselected transfers only itself.
+    await act(async () => card0.click());
+    await act(async () => {
+      card1.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    });
+    startDrag(card0);
+    expect(getInternalDrag()).toEqual({
+      kind: 'inspector-media',
+      label: 'gallery.videoReview.batchSelectedCount',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'audio-0',
+          mediaKind: 'audio',
+          filename: 'Track 00.wav',
+          duration: 4,
+        },
+        {
+          kind: 'library',
+          mediaId: 'audio-1',
+          mediaKind: 'audio',
+          filename: 'Track 01.wav',
+          duration: 5,
+        },
+      ],
+    });
+    act(() => {
+      card0.dispatchEvent(new Event('dragend', { bubbles: true }));
+    });
+
+    startDrag(card2);
+    expect(
+      getInternalDrag()?.items.map((entry) => entry.kind === 'library' && entry.mediaId)
+    ).toEqual(['audio-2']);
+    act(() => {
+      card2.dispatchEvent(new Event('dragend', { bubbles: true }));
+    });
+
+    // Without onSelectMultiple/onUploadMultiple, timeline drop handler receives batch requests.
+    const received: TimelineDropRequest[] = [];
+    const unsubscribe = subscribeTimelineDrop((req) => received.push(req));
+    try {
+      await act(async () => select<HTMLButtonElement>('.review-preset-footer-apply').click());
+      expect(received).toHaveLength(1);
+      expect(received[0]).not.toHaveProperty('time');
+      expect(received[0]).toMatchObject({ kind: 'inspector', audioLane: 'voiceover' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      const input = select<HTMLInputElement>('input[type="file"]');
+      const f1 = new File(['a1'], 'one.wav', { type: 'audio/wav' });
+      const f2 = new File(['a2'], 'two.wav', { type: 'audio/wav' });
+      Object.defineProperty(input, 'files', { configurable: true, value: [f1, f2] });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(received).toHaveLength(2);
+      expect(received[1]).toEqual({ kind: 'files', files: [f1, f2], audioLane: 'voiceover' });
+      expect(onClose).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+
+    // Without a timeline drop handler, falls back to sequential onSelect / onUpload calls.
+    await act(async () => select<HTMLButtonElement>('.review-preset-footer-apply').click());
+    expect(onSelect).toHaveBeenNthCalledWith(1, 'audio-0');
+    expect(onSelect).toHaveBeenNthCalledWith(2, 'audio-1');
+
+    const input = select<HTMLInputElement>('input[type="file"]');
+    const f3 = new File(['a3'], 'three.wav', { type: 'audio/wav' });
+    const f4 = new File(['a4'], 'four.wav', { type: 'audio/wav' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [f3, f4] });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(onUpload).toHaveBeenNthCalledWith(1, f3);
+    expect(onUpload).toHaveBeenNthCalledWith(2, f4);
+    clearInternalDrag();
   });
 });

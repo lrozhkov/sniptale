@@ -123,12 +123,15 @@ export function FollowRegion({
           });
       if (!current()) throw Error('stale');
       const { keys, manualAt, through } = proposal.report;
-      if (keys)
-        await editor.changeShape(clip.id, (item) =>
+      if (keys) {
+        const staged = await editor.changeShape(clip.id, (item) =>
           current() && sameReviewValue(item, clip) && proposal.clip.keys
             ? { ...item, keys: proposal.clip.keys }
             : item
         );
+        if (signal.aborted) return;
+        if (!staged) throw Error('stale');
+      }
       setStatus(
         manualAt !== undefined
           ? { label: translate('gallery.videoReview.followManual'), manualAt }
@@ -146,11 +149,13 @@ export function FollowRegion({
       }
     }
   }
+  const restrictionLabel = restriction && progress === null ? reason(restriction) : undefined;
   return (
     <>
       <ReviewButton
         className={reviewTextButtonClassName}
         disabled={busy || !clip.enabled || (!!restriction && progress === null)}
+        aria-description={restrictionLabel}
         label={
           progress === null
             ? translate('gallery.videoReview.followRegion')
@@ -158,8 +163,8 @@ export function FollowRegion({
         }
         onClick={() => void follow()}
       />
-      {restriction && progress === null && status.label !== reason(restriction) && (
-        <div className="text-xs">{reason(restriction)}</div>
+      {restrictionLabel && status.label !== restrictionLabel && (
+        <div className="text-xs">{restrictionLabel}</div>
       )}
       {status.label && (
         <div role="status" className="text-xs">

@@ -1,3 +1,8 @@
+import {
+  canSelectGalleryCard,
+  scopeGalleryItems,
+  type GalleryFolderScope,
+} from '../library/folders/items';
 import { useMemo } from 'react';
 import {
   getActiveStorageBarClass,
@@ -52,7 +57,7 @@ function getSelectedGalleryItems(
   items: GalleryLibraryState['items'],
   selectedIds: GalleryFiltersState['state']['selectedIds']
 ) {
-  return items.filter((item) => isGallerySelectableItem(item) && selectedIds.has(item.id));
+  return items.filter((item) => canSelectGalleryCard(item) && selectedIds.has(item.id));
 }
 
 function getSelectedGallerySize(items: GalleryLibraryState['items']) {
@@ -62,8 +67,12 @@ function getSelectedGallerySize(items: GalleryLibraryState['items']) {
 function getGalleryTrashRootCount(items: GalleryLibraryState['items']): number {
   const roots = new Set<string>();
   for (const item of items) {
-    if (item.lifecycle?.trashedAt === undefined || !isGallerySelectableItem(item)) continue;
-    roots.add(`${item.kind}:${item.entityId ?? item.id}`);
+    if (item.lifecycle?.trashedAt === undefined) continue;
+    if (item.type === 'remote-root') {
+      roots.add(JSON.stringify([item.remote.selection.rootKind, item.remote.selection.rootId]));
+    } else if (isGallerySelectableItem(item)) {
+      roots.add(`${item.kind}:${item.entityId ?? item.id}`);
+    }
   }
   return roots.size;
 }
@@ -169,6 +178,7 @@ function useGallerySelectionDerivedState(props: {
 export function useGalleryDerivedState(props: {
   filters: GalleryFiltersState;
   library: GalleryLibraryState;
+  folderScope?: GalleryFolderScope | undefined;
   viewMode: GalleryViewMode;
   viewport: GalleryViewportState;
 }) {
@@ -182,7 +192,13 @@ export function useGalleryDerivedState(props: {
       }),
     [props.library.items, filters.state.trashMode]
   );
-  const library = { ...props.library, items: modeItems };
+  const scope = filters.state.trashMode ? undefined : props.folderScope;
+  const searching = Boolean(filters.state.appliedSearch.trim());
+  const scopedItems = useMemo(
+    () => (scope ? scopeGalleryItems(modeItems, scope, searching) : modeItems),
+    [modeItems, scope, searching]
+  );
+  const library = { ...props.library, items: scopedItems };
   const trashSummary = useMemo(
     () => ({
       count: getGalleryTrashRootCount(props.library.items),
@@ -204,7 +220,7 @@ export function useGalleryDerivedState(props: {
     : filters;
   const filterState = useGalleryFilterDerivedState({ filters: modeFilters, library });
   const selectionState = useGallerySelectionDerivedState({
-    items: library.items,
+    items: modeItems,
     selectedIds: filters.state.selectedIds,
   });
   const selectGridMetrics = useMemo(
@@ -228,8 +244,8 @@ export function useGalleryDerivedState(props: {
 
   return {
     activeStorageBarClass: getGalleryStoragePressureClass(library.storageInfo),
-    hasResultContext: hasGalleryResultContext(filters.state),
-    allItems: library.items,
+    hasResultContext: Boolean(scope) || hasGalleryResultContext(filters.state),
+    allItems: modeItems,
     allTags: filterState.allTags,
     counts: filterState.counts,
     facets: filterState.facets,

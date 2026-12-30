@@ -93,6 +93,21 @@ function fabricObject(object: DrawingObject) {
 }
 
 describe('editor drawing import boundary', () => {
+  it('round-trips font references and rejects forged identifiers without interpreting CSS', () => {
+    const text = objects.find((object) => object.kind === 'text')!;
+    const original = { ...text, fontFamily: 'face-literata' as const };
+    const serialized = serializeEditorDrawingMetadata(original);
+    expect(parseEditorDrawingMetadata(serialized)).toEqual(original);
+    for (const fontFamily of [
+      'face-missing',
+      'face-file-bad',
+      'face-golos", url(https://example.test/)',
+    ]) {
+      expect(
+        parseEditorDrawingMetadata({ version: 2, object: { ...original, fontFamily } })
+      ).toBeNull();
+    }
+  });
   it('accepts saved blur strength and rejects malformed strength', () => {
     const blur = objects[4]!;
     if (blur.kind !== 'blur') throw new Error('Expected blur fixture');

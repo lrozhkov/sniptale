@@ -3,6 +3,7 @@ import type {
   ScenarioRecorderSurfaceState,
   ScenarioSessionState,
 } from '@sniptale/runtime-contracts/scenario/types/session';
+import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { ScenarioStoredTabState } from './contracts';
 import {
   parseStoredPendingScenarioCapture,
@@ -11,10 +12,6 @@ import {
 } from './guards';
 
 const SCENARIO_SESSION_STORAGE_KEY = 'scenario-tab-sessions';
-
-type ScenarioStoredSessionMap =
-  | Record<string, ScenarioSessionState>
-  | Record<string, ScenarioStoredTabState>;
 
 function normalizeStoredSession(session: ScenarioSessionState): ScenarioSessionState {
   return {
@@ -33,57 +30,52 @@ function normalizeStoredSurface(
   };
 }
 
-function isStoredTabState(value: unknown): value is ScenarioStoredTabState {
-  return typeof value === 'object' && value !== null && 'session' in value;
+function parseStoredTab(entry: unknown): ScenarioStoredTabState | null {
+  if (!isPlainRecord(entry)) return null;
+  const legacy = !('session' in entry);
+  const session = parseStoredScenarioSessionState(legacy ? entry : entry['session']);
+  if (!session) return null;
+  return {
+    session: normalizeStoredSession(session),
+    pendingCapture: legacy ? null : parseStoredPendingScenarioCapture(entry['pendingCapture']),
+    surface: normalizeStoredSurface(
+      legacy ? null : parseStoredScenarioSurfaceState(entry['surface'])
+    ),
+  };
 }
 
-function isLegacyStoredSession(value: unknown): value is ScenarioSessionState {
-  return typeof value === 'object' && value !== null && !('session' in value);
+function hasCompleteOwnership(entry: unknown, tab: ScenarioStoredTabState): boolean {
+  if (!isPlainRecord(entry)) return false;
+  if (entry['pendingCapture'] == null) return !tab.session.pendingProjectSelection;
+  return Boolean(tab.pendingCapture?.pendingAssetId);
 }
 
-/**
- * Restores persisted per-tab scenario session state from chrome.storage.session.
- */
-export async function readStoredScenarioSessions(): Promise<Map<number, ScenarioStoredTabState>> {
+/** Restore readable sessions. Cleanup requires complete evidence of pending asset ownership. */
+export async function readStoredScenarioSessions(
+  options: { requireCompleteOwnership?: boolean } = {}
+): Promise<Map<number, ScenarioStoredTabState>> {
   const stored = await browserStorage.session.get(SCENARIO_SESSION_STORAGE_KEY);
   const rawSessions = stored[SCENARIO_SESSION_STORAGE_KEY];
-  if (typeof rawSessions !== 'object' || rawSessions === null) {
-    return new Map();
-  }
-
   const sessionMap = new Map<number, ScenarioStoredTabState>();
-  for (const [tabId, entry] of Object.entries(rawSessions as ScenarioStoredSessionMap)) {
-    const numericTabId = Number(tabId);
-    if (Number.isFinite(numericTabId)) {
-      if (isStoredTabState(entry)) {
-        const parsedSession = parseStoredScenarioSessionState(entry.session);
-        if (!parsedSession) {
-          continue;
-        }
-
-        sessionMap.set(numericTabId, {
-          pendingCapture: parseStoredPendingScenarioCapture(entry.pendingCapture),
-          session: normalizeStoredSession(parsedSession),
-          surface: normalizeStoredSurface(parseStoredScenarioSurfaceState(entry.surface)),
-        });
-        continue;
-      }
-
-      if (isLegacyStoredSession(entry)) {
-        const parsedSession = parseStoredScenarioSessionState(entry);
-        if (!parsedSession) {
-          continue;
-        }
-
-        sessionMap.set(numericTabId, {
-          pendingCapture: null,
-          session: normalizeStoredSession(parsedSession),
-          surface: normalizeStoredSurface(null),
-        });
-      }
-    }
+  if (rawSessions === undefined) return sessionMap;
+  if (!isPlainRecord(rawSessions)) {
+    if (options.requireCompleteOwnership) throw new Error('Invalid Scenario session inventory');
+    return sessionMap;
   }
 
+  for (const [tabId, entry] of Object.entries(rawSessions)) {
+    const numericTabId = Number(tabId);
+    const tab = parseStoredTab(entry);
+    if (
+      options.requireCompleteOwnership &&
+      (!Number.isSafeInteger(numericTabId) ||
+        String(numericTabId) !== tabId ||
+        !tab ||
+        !hasCompleteOwnership(entry, tab))
+    )
+      throw new Error('Incomplete Scenario pending asset ownership');
+    if (Number.isFinite(numericTabId) && tab) sessionMap.set(numericTabId, tab);
+  }
   return sessionMap;
 }
 

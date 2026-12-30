@@ -117,6 +117,7 @@ it.each(['default', 'swatch'] as const)(
       expect(trigger.querySelector('.lucide-palette')).not.toBeNull();
     }
     expect(trigger.textContent).toContain('#00000000');
+    expect(preview.style.backgroundImage).toMatch(/,\s*var\(--sniptale-swatch-checkerboard\)$/u);
     expect(preview.style.backgroundSize).toBe('100% 100%, 8px 8px');
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
     act(() => trigger.click());
@@ -644,6 +645,13 @@ it('cancels preview on repeated trigger, Escape and when disabled while open', (
     );
   act(() => render());
   act(() => host.querySelector<HTMLButtonElement>('button')!.click());
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.setAttribute('data-picker-local-escape', '');
+  document.body.append(search);
+  act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  search.remove();
+  expect(reset).not.toHaveBeenCalled();
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(reset).toHaveBeenCalledOnce();
   act(() => host.querySelector<HTMLButtonElement>('button')!.click());

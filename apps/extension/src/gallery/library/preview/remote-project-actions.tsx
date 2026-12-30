@@ -15,8 +15,13 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { createSyncProductClient } from '../../../platform/runtime-messaging/sync-product-client';
 import { loadGalleryLibrarySnapshot } from '../snapshot';
 import { isCurrentCatalogSelection } from '../../../workflows/sync-transfer/catalog-view';
+import { useLibraryPage } from '../actions/library-page';
 import { openInEditor } from '../actions/preview';
-import { canOpenGalleryProject, type GalleryRemoteRootItem } from '../items/types';
+import {
+  canOpenGalleryProject,
+  canPrepareRemoteTrash,
+  type GalleryRemoteRootItem,
+} from '../items/types';
 import { translate, type TranslationKey } from '../../../platform/i18n';
 import {
   createRemoteProjectController,
@@ -52,7 +57,15 @@ interface PreparedVideo {
 
 /** Keep the requested destination until the selected replica has been checked locally. */
 export function RemoteProjectActions(props: RemoteActionsProps) {
+  const { selection, versions, unavailable } = props.item.remote;
+  return (
+    <RemoteSelectionActions key={JSON.stringify([selection, versions, unavailable])} {...props} />
+  );
+}
+
+function RemoteSelectionActions(props: RemoteActionsProps) {
   const { item, menu } = props;
+  const library = useLibraryPage();
   const [prepared, setPrepared] = useState<PreparedVideo | null>(null);
   const latest = useRef(props);
   const selecting = useRef<AbortController | null>(null);
@@ -80,7 +93,14 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
     if (item.remote.auxiliaryRecording) return checkCurrent(signal);
     if (source.type === 'quick-edit-project' && canOpenReview(source))
       return launch(source, tab, signal, source.entityId);
-    if (!canEditVideo(source)) return openInEditor(source);
+    if (!canEditVideo(source)) {
+      if (!library) return openInEditor(source);
+      await openInEditor(source, async (target) => {
+        await checkCurrent(signal);
+        return library.launch(target, tab);
+      });
+      return;
+    }
     const projects = await videoProjects(source.entityId ?? source.id);
     signal.throwIfAborted();
     if (!projects.length) return launch(source, tab, signal);
@@ -180,12 +200,30 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
       </div>
     );
   const legacy = item.remote.selection.rootKind === 'video-project';
-  const separate = canOpenRemoteVideo(item) && canOpenReviewTab();
+  const inTrash = item.lifecycle?.trashedAt !== undefined;
+  const separate =
+    !inTrash &&
+    canOpenReviewTab() &&
+    (canOpenRemoteVideo(item) ||
+      (library &&
+        !item.remote.auxiliaryRecording &&
+        canOpenGalleryProject(item) &&
+        (item.remote.selection.rootKind === 'scenario-project' ||
+          item.remote.selection.rootKind === 'image-project' ||
+          item.kind === 'image' ||
+          item.kind === 'screenshot' ||
+          item.kind === 'web-archive')));
   return (
     <div className="space-y-2.5">
       {!menu ? (
         <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
-          {translate(legacy ? 'gallery.preview.legacyMontage' : 'gallery.app.remoteHint')}
+          {translate(
+            inTrash
+              ? 'gallery.app.remoteTrashHint'
+              : legacy
+                ? 'gallery.preview.legacyMontage'
+                : 'gallery.app.remoteHint'
+          )}
         </p>
       ) : null}
       {item.remote.conflict ? (
@@ -215,7 +253,7 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
           ))}
         </div>
       ) : null}
-      {!legacy ? (
+      {inTrash || !legacy ? (
         <div className="flex items-center gap-1">
           <ProductActionButton
             compact
@@ -223,13 +261,15 @@ export function RemoteProjectActions(props: RemoteActionsProps) {
             className="gallery-preview-action min-w-0 flex-1"
             tone="secondary"
             type="button"
-            disabled={pending || !canOpenGalleryProject(item)}
+            disabled={pending || !(canOpenGalleryProject(item) || canPrepareRemoteTrash(item))}
             onClick={() => void controller.start()}
           >
             {translate(
-              item.remote.auxiliaryRecording
-                ? 'gallery.preview.saveToLibrary'
-                : 'gallery.app.remoteDownloadOpen'
+              inTrash
+                ? 'gallery.app.remotePrepareTrash'
+                : item.remote.auxiliaryRecording
+                  ? 'gallery.preview.saveToLibrary'
+                  : 'gallery.app.remoteDownloadOpen'
             )}
           </ProductActionButton>
           {separate ? (

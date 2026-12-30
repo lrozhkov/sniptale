@@ -110,6 +110,35 @@ it('keeps latest failure after an older save succeeds and retries current select
   expect(storage.save.mock.calls[2]?.[0]).toEqual(current.preferences);
 });
 
+it('retries failed reads without saving defaults and honors edits during the retry', async () => {
+  const delayed = Promise.withResolvers<typeof loaded>();
+  const storage = {
+    load: vi.fn().mockRejectedValueOnce(Error('read')).mockReturnValueOnce(delayed.promise),
+    save: vi.fn().mockResolvedValue(undefined),
+  };
+  await mount(storage);
+  expect(current.status).toBe('session-only');
+  act(() => current.retry());
+  expect(storage.load).toHaveBeenCalledTimes(2);
+  expect(storage.save).not.toHaveBeenCalled();
+  await act(async () => current.change({ frameRate: '15' }));
+  await act(async () => delayed.resolve(loaded));
+  expect(current.preferences.frameRate).toBe('15');
+  expect(storage.save).toHaveBeenCalledOnce();
+});
+
+it('loads the saved selection after an initial read error', async () => {
+  const storage = {
+    load: vi.fn().mockRejectedValueOnce(Error('read')).mockResolvedValueOnce(loaded),
+    save: vi.fn(),
+  };
+  await mount(storage);
+  await act(async () => current.retry());
+  expect(current.status).toBe('ready');
+  expect(current.preferences).toEqual(saved);
+  expect(storage.save).not.toHaveBeenCalled();
+});
+
 it('keeps defaults editable when storage is unavailable', async () => {
   const storage = {
     load: vi.fn().mockRejectedValue(new Error('unavailable')),

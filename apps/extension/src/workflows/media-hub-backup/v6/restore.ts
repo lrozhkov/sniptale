@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { retireJournalRecordingEventStages } from '../../../composition/persistence/recordings/recording-events/staging';
 import type { DurableAssetLifecyclePermit } from '../../../composition/persistence/infrastructure/mutation-barrier';
 import { runWithDurableAssetLifecycleLock } from '../../../composition/persistence/infrastructure/mutation-barrier';
@@ -24,6 +25,10 @@ import {
   type ArchiveRootDescriptor,
 } from '../../../composition/archive-transfer';
 import { restoreGallerySavedViews } from '../../../composition/persistence/gallery-saved-views';
+import {
+  restoreArchiveFolders,
+  type ArchiveFolderRestore,
+} from '../../../composition/persistence/library-folders/restore';
 import { parseCatalog } from './catalog';
 import { parseBoundedJson } from './codec';
 import { parseBackupRootEnvelope } from './shared-object-envelope';
@@ -58,16 +63,20 @@ export interface ArchiveRootPublicationResult {
 export interface ArchiveRootPublisher {
   profile: string;
   prepareStaged?(args: {
+    reviewReader?: RampFormat;
     envelope: MediaHubBackupRootEnvelope;
     staged: StagedArchiveObject[];
     session?: ArchiveRestoreSession;
   }): Promise<{ envelope: MediaHubBackupRootEnvelope; staged: StagedArchiveObject[] }>;
   checkpointSkipIfExisting?(args: {
+    reviewReader?: RampFormat;
     envelope: MediaHubBackupRootEnvelope;
     session: ArchiveRestoreSession;
   }): Promise<boolean>;
   publish(args: {
+    reviewReader?: RampFormat;
     envelope: MediaHubBackupRootEnvelope;
+    folders?: ArchiveFolderRestore;
     journal: AssetReadyJournal;
     lifecyclePermit?: DurableAssetLifecyclePermit;
     session: ArchiveRestoreSession;
@@ -124,7 +133,8 @@ async function loadEnvelope(
   reader: Awaited<ReturnType<typeof openArchiveReader>>,
   descriptor: ArchiveRootDescriptor,
   manifest: MediaHubBackupManifestV6,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  reviewReader?: RampFormat
 ): Promise<MediaHubBackupRootEnvelope> {
   const entry = reader.entry(descriptor.metadataPath);
   if (!entry) throw new Error(`Media backup root metadata is missing: ${descriptor.metadataPath}.`);
@@ -137,20 +147,27 @@ async function loadEnvelope(
   }
   const decoded =
     manifest.layout === MEDIA_HUB_BACKUP_PAYLOAD_LAYOUT || isSharedBackupLayout(manifest.layout)
-      ? (await decodeBackupMetadata(reader, envelope, signal)).envelope
+      ? (await decodeBackupMetadata(reader, envelope, signal, reviewReader)).envelope
       : envelope;
-  assertArchiveRootMetadataIdentity(descriptor, decoded.metadata);
+  assertArchiveRootMetadataIdentity(descriptor, decoded.metadata, reviewReader);
   assertReviewProjectLayout(decoded.metadata, manifest.layout);
   assertCursorAttachmentLayout(decoded.metadata, manifest.layout);
   assertImageHistoryLayout(decoded.metadata, manifest.layout);
   assertLinkedLibraryLayout(decoded.metadata, manifest.layout);
   if (isSharedBackupLayout(manifest.layout))
-    await assertArchiveRootObjectInventory(decoded, reader, manifest.sharedObjects ?? []);
+    await assertArchiveRootObjectInventory(
+      decoded,
+      reader,
+      manifest.sharedObjects ?? [],
+      reviewReader
+    );
   return decoded;
 }
 
 async function restoreArchiveRoot(args: {
+  reviewReader?: RampFormat;
   manifest: MediaHubBackupManifestV6;
+  folders?: ArchiveFolderRestore;
   descriptor: ArchiveRootDescriptor;
   progress: ArchiveTransferProgress;
   publisher: ArchiveRootPublisher;
@@ -164,11 +181,20 @@ async function restoreArchiveRoot(args: {
   let staged: StagedArchiveObject[] = [];
   let journal: AssetReadyJournal | null = null;
   try {
-    let envelope = await loadEnvelope(args.reader, args.descriptor, args.manifest, args.signal);
+    const admission: Pick<typeof args, 'reviewReader'> = args.reviewReader
+      ? { reviewReader: args.reviewReader }
+      : {};
+    let envelope = await loadEnvelope(
+      args.reader,
+      args.descriptor,
+      args.manifest,
+      args.signal,
+      args.reviewReader
+    );
     if (
       session.strategy === 'skip' &&
       args.publisher.checkpointSkipIfExisting &&
-      (await args.publisher.checkpointSkipIfExisting({ envelope, session }))
+      (await args.publisher.checkpointSkipIfExisting({ envelope, session, ...admission }))
     ) {
       const current = await readArchiveRestoreSession(session.operationId);
       if (!current?.skippedRoots.includes(key)) {
@@ -180,6 +206,7 @@ async function restoreArchiveRoot(args: {
       return current;
     }
     staged = await stageArchiveRootObjects({
+      ...admission,
       envelope,
       reader: args.reader,
       onBytesRead(bytes, filename) {
@@ -191,7 +218,12 @@ async function restoreArchiveRoot(args: {
       ...(args.signal ? { signal: args.signal } : {}),
     });
     if (args.publisher.prepareStaged) {
-      const prepared = await args.publisher.prepareStaged({ envelope, staged, session });
+      const prepared = await args.publisher.prepareStaged({
+        envelope,
+        staged,
+        session,
+        ...admission,
+      });
       envelope = prepared.envelope;
       staged = prepared.staged;
     }
@@ -204,7 +236,9 @@ async function restoreArchiveRoot(args: {
     let result: ArchiveRootPublicationResult | null = null;
     await publishReadyJournalWithRetry(journal, async (readyJournal, lifecyclePermit) => {
       result = await args.publisher.publish({
+        ...admission,
         envelope,
+        ...(args.folders ? { folders: args.folders } : {}),
         journal: readyJournal,
         session,
         staged,
@@ -243,7 +277,7 @@ async function restoreArchiveRoot(args: {
         cause: error,
       });
     });
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (args.folders || (error instanceof DOMException && error.name === 'AbortError')) {
       await clearArchiveRestoreCurrentRoot(session.operationId);
     } else {
       await abortArchiveRestoreSession(session.operationId).catch(() => undefined);
@@ -253,6 +287,7 @@ async function restoreArchiveRoot(args: {
 }
 
 export async function restoreMediaHubBackupV6(args: {
+  reviewReader?: RampFormat;
   file: Blob;
   operationId: string;
   onProgress?: (progress: ArchiveTransferProgress) => void;
@@ -260,7 +295,11 @@ export async function restoreMediaHubBackupV6(args: {
   signal?: AbortSignal;
 }): Promise<ArchiveRestoreSession> {
   return runWithDurableAssetOperation(async (permit) => {
+    const admission: Pick<typeof args, 'reviewReader'> = args.reviewReader
+      ? { reviewReader: args.reviewReader }
+      : {};
     const { inspection, session: verifiedSession } = await verifyMediaHubRestoreResume({
+      ...admission,
       file: args.file,
       operationId: args.operationId,
       permit,
@@ -283,9 +322,16 @@ export async function restoreMediaHubBackupV6(args: {
         allDescriptors.push(...parseCatalog(await entry.text(MAX_CATALOG_SHARD_BYTES)));
       }
       const descriptors = await orderLibraryRestoreRoots(allDescriptors, async (descriptor) => {
-        const envelope = await loadEnvelope(reader, descriptor, inspection.manifest, args.signal);
+        const envelope = await loadEnvelope(
+          reader,
+          descriptor,
+          inspection.manifest,
+          args.signal,
+          args.reviewReader
+        );
         const metadata = parsePortableMediaMetadata(envelope.metadata, {
           allowLibraryRelationships: true,
+          reader: args.reviewReader,
         });
         const dependencies = (metadata.reviewAssets ?? []).flatMap((asset) =>
           [asset.libraryMediaId, asset.entry.originMediaId].filter(
@@ -297,6 +343,14 @@ export async function restoreMediaHubBackupV6(args: {
           if (source.libraryMediaId) dependencies.push(source.libraryMediaId);
         return dependencies;
       });
+      if (inspection.manifest.libraryFolders) args.signal?.throwIfAborted();
+      const folders = inspection.manifest.libraryFolders
+        ? await restoreArchiveFolders(
+            verifiedSession,
+            inspection.manifest.libraryFolders,
+            inspection.folderItems ?? new Set()
+          )
+        : undefined;
       for (const descriptor of descriptors) {
         if (args.signal?.aborted) {
           throw new DOMException('Media backup restore was cancelled.', 'AbortError');
@@ -307,7 +361,9 @@ export async function restoreMediaHubBackupV6(args: {
         if (!publisher)
           throw new Error(`Media backup root publisher is unavailable: ${profile(descriptor)}.`);
         session = await restoreArchiveRoot({
+          ...admission,
           manifest: inspection.manifest,
+          ...(folders ? { folders } : {}),
           descriptor,
           progress,
           publisher,
@@ -317,6 +373,7 @@ export async function restoreMediaHubBackupV6(args: {
           ...(args.signal ? { signal: args.signal } : {}),
         });
       }
+      if (folders) args.signal?.throwIfAborted();
       if (inspection.manifest.galleryViews) {
         await restoreGallerySavedViews(
           inspection.manifest.galleryViews,

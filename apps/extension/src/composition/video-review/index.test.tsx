@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { ReviewFeedbackHost } from './feedback';
+import * as duplication from '../../workflows/video-review/duplicate-project';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { ReviewHostContext } from './review-host';
@@ -102,6 +104,7 @@ vi.mock('./preview-binding', () => ({
     return (
       <>
         {previewOverlay}
+        <ReviewFeedbackHost />
         <button
           data-ui="gallery.videoReview.previewSettings"
           onClick={(event) => onOpenPreviewSettings?.(event.currentTarget)}
@@ -482,6 +485,62 @@ it('can add a video lane after removing the last one while detached audio remain
   expect(current().sounds).toEqual(sounds);
 });
 
+it('remembers the style lane filter independently of video timing and keeps one tab list', async () => {
+  setup(false, sequenceFixture(4));
+  observed.actualInspector = true;
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  const workspace = () => host.querySelector('[data-ui="gallery.videoReview.trackWorkspace"]')!;
+  const tab = (id: string) =>
+    workspace().querySelector<HTMLButtonElement>(`[role="tab"][aria-controls$="-${id}"]`)!;
+  const styleLane = () => state().sequenceSelection.selectStyleLane('screen');
+  await act(async () => tab('track-timing').click());
+  expect(tab('filter')).toBeNull();
+  await act(async () => styleLane());
+  expect(tab('track-timing')).toBeNull();
+  expect(tab('style')).toBeNull();
+  expect(tab('list').getAttribute('aria-selected')).toBe('true');
+  const list = workspace().querySelector('[data-track-panel="list"]');
+  await act(async () => tab('header').click());
+  expect(workspace().querySelectorAll('[role="tablist"]')).toHaveLength(1);
+  expect(
+    workspace().querySelector('[data-track-panel="header"] [data-style-tab="header"]')
+  ).not.toBeNull();
+  tab('header').focus();
+  await act(async () => {
+    tab('header').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(tab('filter'));
+  expect(tab('filter').getAttribute('aria-selected')).toBe('true');
+  const filter = () =>
+    workspace().querySelector<HTMLDetailsElement>('[data-style-tab="filter"] > details')!;
+  const group = filter();
+  expect(group.closest('[data-track-panel]')?.id).toBe(tab('filter').getAttribute('aria-controls'));
+  expect(workspace().querySelector('[data-track-panel="list"]')).toBe(list);
+  const presentation = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.inspectorPresentation"]'
+  )!;
+  await act(async () => presentation.click());
+  expect(workspace().querySelector('[role="tablist"]')).toBeNull();
+  expect(filter()).toBe(group);
+  expect(group.parentElement?.closest('.sniptale-disclosure')).toBeNull();
+  expect(workspace().querySelectorAll('[data-ui="gallery.videoReview.styleGroup"]')).toHaveLength(
+    2
+  );
+  await act(async () => {
+    group.open = false;
+    group.dispatchEvent(new Event('toggle'));
+  });
+  await act(async () => presentation.click());
+  expect(tab('filter').getAttribute('aria-selected')).toBe('true');
+  expect(filter().open).toBe(false);
+  await act(async () => state().sequenceSelection.select('screen'));
+  expect(tab('track-timing').getAttribute('aria-selected')).toBe('true');
+  await act(async () => styleLane());
+  expect(tab('filter').getAttribute('aria-selected')).toBe('true');
+  expect(filter().open).toBe(false);
+  expect(loaded.session.getSnapshot().dirty).toBe(false);
+});
+
 it('keeps first lane settings and local subsection navigation inside the actual inspector owner', async () => {
   setup();
   observed.actualInspector = true;
@@ -501,6 +560,8 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   expect(workspace().querySelector('[role="tab"]')).toBe(tab('preview'));
   expect(tab('preview').getAttribute('aria-selected')).toBe('true');
   expect(tab('style')).toBeNull();
+  expect(tab('header')).toBeNull();
+  expect(tab('filter')).toBeNull();
   const projectRenders = { ...observed.renders };
   await act(async () => tab('watermark').click());
   await act(async () => tab('canvas').click());
@@ -514,20 +575,17 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   expect(tab('preview').getAttribute('aria-selected')).toBe('true');
   await dismissSettings(host);
   const before = { ...observed.renders };
-  await act(async () => tab('style').click());
-  expect(tab('style').getAttribute('aria-selected')).toBe('true');
-  expect(observed.renders).toEqual(before);
-  const styleTab = (id: 'background' | 'header' | 'filter') =>
-    host.querySelector<HTMLButtonElement>(
-      `[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-${id}"]`
-    )!;
-  expect(styleTab('background')).toBeNull();
-  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
-  await act(async () => styleTab('filter').click());
-  expect(styleTab('filter').getAttribute('aria-selected')).toBe('true');
-  expect(observed.renders).toEqual(before);
-  await act(async () => styleTab('header').click());
-  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
+  expect(tab('style')).toBeNull();
+  expect(tab('background')).toBeNull();
+  for (const id of ['header', 'filter', 'header']) {
+    await act(async () => tab(id).click());
+    expect(tab(id).getAttribute('aria-selected')).toBe('true');
+    expect(workspace().querySelectorAll('[role="tablist"]')).toHaveLength(1);
+    expect(
+      workspace().querySelector(`[data-track-panel="${id}"] [data-style-tab="${id}"]`)
+    ).not.toBeNull();
+    expect(observed.renders).toEqual(before);
+  }
   await act(async () => tab('list').click());
   expect(tab('list').getAttribute('aria-selected')).toBe('true');
   expect(observed.renders).toEqual(before);
@@ -712,6 +770,7 @@ it('routes rare commands into one More menu in Basic and Advanced without perman
   for (const mode of ['basic', 'advanced'] as const) {
     await act(async () => state().setMode(mode));
     expect(host.querySelector('[data-ui="gallery.videoReview.newProject"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.duplicateProject"]')).toBeNull();
     const trigger = host.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.moreActions"]'
     )!;
@@ -721,6 +780,7 @@ it('routes rare commands into one More menu in Basic and Advanced without perman
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(
       [
         translate('videoEditor.app.newProjectAction'),
+        translate('gallery.videoReview.projectDuplicateAction'),
         translate('gallery.videoReview.save'),
         translate('gallery.app.selectionBackup'),
         translate('gallery.videoReview.editHistoryTitle'),
@@ -1053,11 +1113,43 @@ it('waits for the inspector edit to finish before opening an attached review', a
       );
     });
     expect(document.activeElement).toBe(field);
-    expect(host.querySelector<HTMLElement>('.review-inbox')?.hidden).toBe(true);
+    expect(host.querySelector('.review-inbox')).toBeNull();
     await act(async () => field.blur());
     expect(host.querySelector<HTMLElement>('.review-inbox')?.hidden).toBe(false);
   } finally {
     field.remove();
     act(() => review.detach());
+  }
+});
+
+it('opens the project copy with its new name and announces success without an error alert', async () => {
+  setup();
+  const name = 'Timeline — copy';
+  const aggregateId = 'recording:quick-project:copy';
+  const duplicate = vi.spyOn(duplication, 'duplicateReviewProject').mockImplementation(async () => {
+    const snapshot = structuredClone(loaded.snapshot);
+    snapshot.workspace.aggregateId = aggregateId;
+    observed.loaded = { ...loaded, snapshot };
+    return { snapshot, aggregateId, name, sourceMediaId: 'recording:r' };
+  });
+  try {
+    await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+    const click = async (key: string) =>
+      act(async () => {
+        document
+          .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.' + key + '"]')!
+          .click();
+      });
+    await click('moreActions');
+    await click('duplicateProject');
+    expect(duplicate).toHaveBeenCalledWith(
+      expect.objectContaining({ aggregateId: 'recording:r', expectedRevision: 1 })
+    );
+    expect(host.querySelector('.sniptale-toast-success[role="status"]')?.textContent).toContain(
+      name
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent ?? '').not.toContain(name);
+  } finally {
+    duplicate.mockRestore();
   }
 });

@@ -6,6 +6,7 @@ import type {
   SettingsTransferMessage,
   SettingsTransferResponse,
 } from '../../../contracts/settings-transfer';
+import type { SecretProtectionService } from '../../../composition/persistence/secret-protection/model';
 import { SettingsTransferPackageError } from '../../../contracts/settings-transfer';
 import {
   SettingsTransferQuotaError,
@@ -19,19 +20,40 @@ import { executeSettingsTransferOperation, SettingsTransferStalePlanError } from
 
 export function routeSettingsTransferMessage(
   message: unknown,
-  sendResponse: ResponseSender<SettingsTransferResponse>
+  sendResponse: ResponseSender<SettingsTransferResponse>,
+  protection?: Pick<SecretProtectionService, 'prepare'>
 ): boolean {
   if (!isSettingsTransferMessage(message)) return false;
-  executeSettingsTransferOperation(message).then(
+  const { operation } = message;
+  dispatchTransfer(message, protection).then(
     (result) =>
       sendResponse({
         success: true,
-        operation: message.operation,
+        operation,
         ...result,
       } as SettingsTransferResponse),
-    (error) => sendResponse(toFailure(message.operation, error))
+    (error) => sendResponse(toFailure(operation, error))
   );
   return true;
+}
+
+async function dispatchTransfer(
+  message: SettingsTransferMessage,
+  protection?: Pick<SecretProtectionService, 'prepare'>
+) {
+  if (message.operation === 'commit-import') {
+    // A cold worker can receive the confirmation while its startup writer still owns the lock.
+    // Wait outside the transfer transaction. Admission and the fingerprint are checked afterwards.
+    if (!protection) throw new Error('Settings protection is unavailable');
+    const request = {
+      ...message,
+      selectedNodeIds: [...message.selectedNodeIds],
+      decisions: { ...message.decisions },
+    };
+    await protection.prepare();
+    return executeSettingsTransferOperation(request);
+  }
+  return executeSettingsTransferOperation(message);
 }
 
 function isSettingsTransferMessage(message: unknown): message is SettingsTransferMessage {

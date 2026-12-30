@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CONTENT_ROOT_ID } from '@sniptale/ui/branding';
+import { disposeExistingContentRuntime } from './lifecycle';
 import { resolvePortalTheme } from '@sniptale/ui/theme/safe-portal';
 
 const {
@@ -113,6 +114,11 @@ function expectContentHostBaseStyles(host: HTMLElement | null): void {
   expect(host?.getAttribute('style')).not.toContain('all:');
   expect(host?.getAttribute('style')).not.toContain('color-scheme:');
   expect(host?.style.colorScheme).toBe('');
+  for (const mode of ['light', 'dark']) {
+    const input = '--sniptale-palette-' + mode + '-accent';
+    expect(host?.style.getPropertyValue(input)).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(document.documentElement.style.getPropertyValue(input)).toBe('');
+  }
 }
 
 function expectContentShadowStyles(shadowRoot: ShadowRoot | null | undefined): void {
@@ -143,7 +149,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(globalThis, '__sniptaleContentRuntimeCleanup');
+  disposeExistingContentRuntime();
   document.head.replaceChildren();
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -296,6 +302,9 @@ it('replaces a content host from a previous injected runtime build', async () =>
   );
   expect(runtimeCleanupMock).toHaveBeenCalledTimes(1);
   expect(activationBridgeCleanupMock).toHaveBeenCalledTimes(1);
+  mediaQuery.dispatchChange(true);
+  expect(oldHost?.getAttribute('data-theme')).toBe('light');
+  expect(nextHost?.getAttribute('data-theme')).toBe('dark');
   expect(rootUnmountMock).toHaveBeenCalledTimes(1);
   expect(createRootMock).toHaveBeenCalledTimes(2);
   expect(initializeTopLevelContentRuntimeMock).toHaveBeenCalledTimes(2);

@@ -50,7 +50,7 @@
   );
   text-align: left;
   outline: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition:
     border-color var(--sniptale-control-hover-duration, 120ms),
     box-shadow var(--sniptale-control-hover-duration, 120ms),
@@ -216,7 +216,7 @@
   border-radius: var(--sniptale-control-radius);
   background: transparent;
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-select-search-action:hover {
@@ -311,7 +311,7 @@
   background: transparent;
   color: var(--sniptale-color-text-primary);
   text-align: left;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition:
     border-color var(--sniptale-control-hover-duration, 120ms) ease,
     background-color var(--sniptale-control-hover-duration, 120ms) ease,

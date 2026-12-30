@@ -84,6 +84,48 @@ async function collectOwnedProofResults(collectors, session) {
   return results.map((result) => result.value);
 }
 
+// A normal source check can fail without invalidating the audit inputs.
+// Never continue through missing prerequisites, unknown controls or cancellation.
+const INDEPENDENT_PROCESS_FAILURES = new Set([
+  'Oxlint',
+  'Typecheck',
+  'Harness unit tests',
+  'Production build',
+]);
+const INDEPENDENT_FINDINGS = new Set([
+  'Changed-line readability',
+  'Repository readability',
+  'Logging policy',
+  'Format',
+]);
+
+function permitsAuditDiagnostics(step) {
+  if (step.status !== 'failed' || step.signal || step.interrupted || step.resourceExhausted)
+    return false;
+  if (INDEPENDENT_PROCESS_FAILURES.has(step.label)) return [1, 2].includes(step.exitCode);
+  return INDEPENDENT_FINDINGS.has(step.label) && step.exitCode == null;
+}
+
+async function diagnoseProofFailures(failures, auditCollector, session) {
+  for (const step of failures) printStepResult(step);
+  if (!failures.every(permitsAuditDiagnostics)) {
+    throw new Error('CI prerequisites failed. Audit and full product coverage did not run.');
+  }
+  const [diagnostic] = await collectOwnedProofResults(
+    [
+      {
+        label: 'Diagnostic audit',
+        collect: () => auditCollector({ profileId: 'pr', session, diagnostic: true }),
+      },
+    ],
+    session
+  );
+  for (const step of diagnostic.steps) {
+    if (step.status === 'failed' || step.status === 'blocked') printStepResult(step);
+  }
+  throw new Error('CI prerequisites failed. The diagnostic audit cannot grant Fast proof.');
+}
+
 export async function collectCiProofResults({
   session,
   productProofCollector = (verifyScope) =>
@@ -116,10 +158,7 @@ export async function collectCiProofResults({
   const failures = prerequisites.filter(
     ({ status }) => status === 'failed' || status === 'blocked'
   );
-  if (failures.length > 0) {
-    for (const step of failures) printStepResult(step);
-    throw new Error('CI prerequisites failed. Audit and full product coverage did not run.');
-  }
+  if (failures.length) return diagnoseProofFailures(failures, auditCollector, session);
   const [audit] = await collectOwnedProofResults(
     [{ label: 'Audit', collect: () => auditCollector({ profileId: 'pr', session }) }],
     session
@@ -150,22 +189,14 @@ export async function collectFullHarnessUnitTestStep({ full = true, relatedFiles
       ? runFullHarnessUnitTests()
       : runUnitTests({ relatedFiles, requireTests: false, suite: HARNESS_QA_SUITE })
   );
-  return value.status === 0
+  const step = createProcessStep('Harness unit tests', value);
+  return step.status === 'ok'
     ? {
-        ...createOkStep(
-          'Harness unit tests',
-          full ? 'full partitioned harness suite' : 'affected harness closure'
-        ),
+        ...step,
+        detail: full ? 'full partitioned harness suite' : 'affected harness closure',
         durationMs,
       }
-    : {
-        label: 'Harness unit tests',
-        status: 'failed',
-        summary: 'failed',
-        stdout: value.stdout ?? '',
-        stderr: value.stderr ?? '',
-        durationMs,
-      };
+    : { ...step, durationMs };
 }
 
 export function resolveCiHarnessTestPlan(
@@ -295,13 +326,17 @@ export function collectFreshProductionBuildStep({ commandRunner = runNpm } = {})
     },
     () => {
       const build = commandRunner(['run', 'build:release']);
-      if (build.status !== 0) return createProcessStep('Production build', build);
+      const buildStep = createProcessStep('Production build', build);
+      if (buildStep.status === 'failed') return buildStep;
       const ui = commandRunner(['run', 'qa:ui:release'], {
         env: { SNIPTALE_EXTENSION_BUILD_DIR: 'dist', PLAYWRIGHT_HEADLESS: '1' },
       });
-      return ui.status === 0
+      const uiStep = createProcessStep('Production build', ui, {
+        summary: 'release UI browser proof failed',
+      });
+      return uiStep.status === 'ok'
         ? createOkStep('Production build', 'release UI browser proof passed')
-        : createProcessStep('Production build', ui, { summary: 'release UI browser proof failed' });
+        : uiStep;
     }
   );
 }

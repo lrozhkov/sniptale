@@ -1,4 +1,5 @@
 import { createOutputFilename } from '../../../workflows/file-naming/index';
+import { guideDocumentFonts, GuideHtmlBudgetError } from '../document-appearance';
 import type { GuideReadingOptions } from '../reader-pages';
 import { createDirectFileSink, type ExportSink } from '../../../composition/archive-transfer';
 import { saveScenarioExportRecord } from '../../../composition/persistence/scenario/store/public';
@@ -19,13 +20,17 @@ export async function prepareGuideHtml(args: {
   args.signal.throwIfAborted();
   const { buildGuideHtml } = await import('../html-document');
   const media = await measureHtmlImages(args.project, args.signal, args.readAsset);
-  const document = await buildGuideHtml(args.project, args.t, args.theme, media);
+  const document = await buildGuideHtml(
+    args.project,
+    args.t,
+    args.theme,
+    media,
+    undefined,
+    'local-view'
+  );
   const chunks: Blob[] = [];
-  let bytes = 0;
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
-      bytes += chunk.byteLength;
-      if (bytes > SCENARIO_PREVIEW_MAX_BYTES) throw new Error('Guide preview budget exceeded');
       chunks.push(new Blob([new Uint8Array(chunk)]));
     },
   });
@@ -42,6 +47,7 @@ export async function exportGuideHtml(args: {
   theme: 'light' | 'dark';
   signal: AbortSignal;
 }): Promise<'saved' | 'history-failed'> {
+  guideDocumentFonts(args.project, true);
   const filename = await createOutputFilename({
     category: 'documents',
     type: 'guide',
@@ -77,9 +83,10 @@ export async function saveScenarioHtmlExport(args: {
     mimeType: 'text/html',
     description: 'HTML',
   });
-  const capture = await createScenarioHtmlCapture();
+  let capture: Awaited<ReturnType<typeof createScenarioHtmlCapture>> | undefined;
   let size = 0;
   try {
+    capture = await createScenarioHtmlCapture();
     size = await args.write(sink, capture.append);
     args.signal.throwIfAborted();
     await sink.close();
@@ -87,7 +94,7 @@ export async function saveScenarioHtmlExport(args: {
     try {
       await sink.abort(error);
     } finally {
-      await capture.abort();
+      await capture?.abort();
     }
     throw error;
   }
@@ -119,9 +126,10 @@ async function writeGuideHtml(
   const write = async (text: string) => {
     signal.throwIfAborted();
     const bytes = encoder.encode(text);
+    if (bytes.byteLength > SCENARIO_PREVIEW_MAX_BYTES - size) throw new GuideHtmlBudgetError();
+    size += bytes.byteLength;
     await writer.write(bytes);
     await retain?.(bytes);
-    size += bytes.byteLength;
   };
   try {
     let offset = 0;

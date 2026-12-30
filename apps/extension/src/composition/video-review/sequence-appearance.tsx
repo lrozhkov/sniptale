@@ -2,13 +2,18 @@ import { useContext, type ComponentProps } from 'react';
 import type { AppearanceOverride } from '../../features/video/review/montage/model';
 import { translate } from '../../platform/i18n';
 import { SequenceControlsContext } from './sequence-controls';
-import { ReviewSourceStyleInspector } from './source-style-inspector';
+import { ReviewSourceAppearance } from './source-style-inspector';
+import { useAllInspectorSections } from './inspector-sections';
 
-export function SequenceAppearance(canvas: ComponentProps<typeof ReviewSourceStyleInspector>) {
+export function SequenceAppearance(
+  canvas: ComponentProps<typeof ReviewSourceAppearance> & { pending: boolean }
+) {
   const controls = useContext(SequenceControlsContext);
-  if (!controls) return <ReviewSourceStyleInspector {...canvas} videoOnly />;
+  const all = useAllInspectorSections();
+  if (!controls) return <ReviewSourceAppearance {...canvas} />;
   const track = controls.track;
   if (!track) return null;
+  const notices = !all || canvas.section === 'header';
   const disabled = !!canvas.disabled || !!canvas.pending || track.locked || controls.blocked;
   const { background, windowHeader, sourceFilters } = track.appearance;
   const change = (patch: AppearanceOverride) => {
@@ -26,18 +31,20 @@ export function SequenceAppearance(canvas: ComponentProps<typeof ReviewSourceSty
   };
   return (
     <div data-ui="gallery.videoReview.sequenceAppearance" className="sniptale-parameter-stack">
-      {controls.failed && (
-        <p role="alert" className="text-xs">
+      {notices && controls.failed && (
+        <p role="alert" className="review-inspector-notice">
           {translate('gallery.videoReview.sequenceFailed')}
         </p>
       )}
-      <ReviewSourceStyleInspector
+      {notices && track.locked && (
+        <p role="status" className="review-inspector-notice">
+          {translate('gallery.videoReview.trackEditBlocked')}
+        </p>
+      )}
+      <ReviewSourceAppearance
         key={track.id}
-        videoOnly
-        time={controls.time}
+        section={canvas.section}
         disabled={disabled}
-        pending={canvas.pending}
-        background={background}
         windowHeader={windowHeader}
         sourceFilters={sourceFilters}
         headerIdentity={JSON.stringify([canvas.headerIdentity, track.id])}

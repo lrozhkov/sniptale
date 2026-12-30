@@ -1,3 +1,4 @@
+import { beginImageMove } from '../../../document/canvas-surface/layer-mask-transform';
 import { isManagedBackgroundObject } from '../../background/identity';
 import { FabricImage } from 'fabric';
 import { findObjectById, findRasterContentObject } from '../../document/layers';
@@ -42,6 +43,7 @@ export async function applyEditorLayerTransformation(
     return;
   }
 
+  const finishMove = beginImageMove([target]);
   switch (context.transformationId) {
     case 'flip-horizontal':
       target.set({ flipX: !target.flipX });
@@ -59,6 +61,7 @@ export async function applyEditorLayerTransformation(
       return;
   }
 
+  if (!finishMove()) return;
   target.setCoords();
   syncSourceFromObject(context, target);
   commitLayerMutation(context, context.canvas);

@@ -116,7 +116,7 @@ it('masks sensitive controls in light DOM and open shadow roots only while captu
   expect(sensitive[0]?.style.getPropertyValue('opacity')).toBe('1');
   expect(sensitive[0]?.style.getPropertyPriority('opacity')).toBe('important');
   expect(sensitive[0]?.style.getPropertyValue('transition')).toBe('opacity 10s');
-  expect(sensitive[0]?.style.getPropertyValue('animation')).toBe('pulse 10s');
+  expect(sensitive[0]?.style.getPropertyValue('animation')).toBe('10s pulse');
 });
 
 it('restores sensitive control markers without changing page styles when capture fails', async () => {

@@ -6,6 +6,10 @@ import {
 } from './prepared-scenario';
 import { captureProfileBounds } from '../../composition/persistence/sync-capture/contracts';
 import {
+  createProjectExportParts,
+  parseProjectExportParts,
+} from '../../composition/persistence/sync-capture/project-export-parts';
+import {
   parseSyncConnectionIdentity,
   type SyncConnectionIdentity,
 } from '../../composition/persistence/remote-connection/model';
@@ -25,7 +29,11 @@ import {
   parseVideoProjectMetadataEntry,
 } from '../../composition/persistence/projects/read-guards';
 import { collectReviewAssetReferences } from '../../composition/persistence/review-workspaces/asset-refs';
-import { prepareVideoReviewRestore } from '../../composition/persistence/review-workspaces/backup-restore';
+import { readSpeedRamps, type RampFormat } from '../../features/video/review/speed-ramp-storage';
+import {
+  isPortableRampReview,
+  prepareVideoReviewRestore,
+} from '../../composition/persistence/review-workspaces/backup-restore';
 import {
   type PreparedProjectReplicaExport,
   type PreparedVideoProjectReplicaRoot,
@@ -47,6 +55,7 @@ import { transformPortableVideoProjectReferences } from '../media-hub-backup/v6/
 import { verifyPreparedMediaReviewAnnotations } from '../media-hub-backup/v6/root-publication/media-review-assets';
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
 import {
+  type ArchiveMediaMetadata,
   parsePortableMediaMetadata,
   preparePortableMediaOriginal,
 } from '../media-hub-backup/v6/root-codecs/media';
@@ -79,65 +88,118 @@ function exactKeys(value: object, allowed: readonly string[]): void {
     throw new Error('Unsupported portable sync metadata.');
 }
 
-/** Parses the supported pilot and its complete typed object table without reading object bytes. */
-export async function parsePortableSyncRoot(value: unknown, reviewSourceMediaId?: string) {
+function checkedEnvelope(value: unknown) {
   const envelope = structuredClone(parseRootEnvelope(value));
   if (
     new TextEncoder().encode(JSON.stringify(envelope.metadata)).byteLength >
     captureProfileBounds(envelope.descriptor.rootKind).metadataBytes
   )
     throw new Error('Portable sync metadata exceeds the pilot limit.');
+  return envelope;
+}
+
+async function parseReviewRoot<Metadata extends ArchiveMediaMetadata>(
+  envelope: ReturnType<typeof parseRootEnvelope>,
+  metadata: Metadata,
+  reviewSourceMediaId: string,
+  reader?: RampFormat
+) {
+  const raw = envelope.metadata;
+  if (!isRecord(raw)) throw new Error('Invalid portable video review metadata.');
+  exactKeys(raw, [
+    'entry',
+    ...(reader === readSpeedRamps ? ['linkedSourceMediaId'] : []),
+    'projectAsset',
+    'projectExport',
+    'recording',
+    'originalObjectId',
+    'videoReview',
+    'reviewAssets',
+    'reviewSources',
+    'thumbnail',
+  ]);
+  if (Array.isArray(raw['reviewAssets']))
+    for (const asset of raw['reviewAssets']) {
+      if (!isRecord(asset)) throw new Error('Invalid portable video review resource.');
+      exactKeys(asset, [
+        'entry',
+        'filename',
+        'objectId',
+        'publishToLibrary',
+        'libraryMediaId',
+        'videoReview',
+      ]);
+    }
+  if (metadata.entry.id !== envelope.descriptor.rootId)
+    throw new Error('Portable video review identity differs from its root.');
+  validatePortableVideoReviewMetadata(metadata, reviewSourceMediaId, reader);
+  await assertArchiveRootObjectInventory(envelope, metadataOnlyReader, [], reader);
+  if (
+    metadata.thumbnail &&
+    !envelope.objects
+      .find((object) => object.objectId === metadata.thumbnail?.objectId)
+      ?.mimeType.startsWith('image/')
+  )
+    throw new Error('Portable video review thumbnail requires image bytes.');
+  return {
+    kind: 'video-review' as const,
+    envelope,
+    metadata,
+    sourceMediaId: reviewSourceMediaId,
+  };
+}
+
+/** A linked review always carries a separate original and a complete profile-aware snapshot. */
+export async function parseRampSyncRoot(
+  value: unknown,
+  reviewSourceMediaId: string,
+  reader: RampFormat
+) {
+  return parseLinkedReviewRoot(checkedEnvelope(value), reviewSourceMediaId, reader);
+}
+
+async function parseLinkedReviewRoot(
+  envelope: ReturnType<typeof checkedEnvelope>,
+  reviewSourceMediaId: string,
+  reader: RampFormat
+) {
+  if (
+    reader !== readSpeedRamps ||
+    envelope.descriptor.rootKind !== 'media' ||
+    envelope.descriptor.mediaSubtype !== 'library-item'
+  )
+    throw new Error('Unsupported portable review envelope.');
+  const metadata = parsePortableMediaMetadata(envelope.metadata, {
+    allowLibraryRelationships: true,
+    reader,
+  });
+  if (
+    !metadata.videoReview ||
+    !isPortableRampReview(metadata.videoReview) ||
+    metadata.linkedSourceMediaId !== reviewSourceMediaId
+  )
+    throw new Error('Invalid linked video review.');
+  return parseReviewRoot(envelope, metadata, reviewSourceMediaId, reader);
+}
+
+/** Parses the supported pilot and its complete typed object table without reading object bytes. */
+export async function parsePortableSyncRoot(value: unknown, reviewSourceMediaId?: string) {
+  const envelope = checkedEnvelope(value);
   if (
     envelope.descriptor.rootKind === 'media' &&
     envelope.descriptor.mediaSubtype === 'library-item'
   ) {
+    if (
+      reviewSourceMediaId !== undefined &&
+      isRecord(envelope.metadata) &&
+      'linkedSourceMediaId' in envelope.metadata
+    )
+      return parseLinkedReviewRoot(envelope, reviewSourceMediaId, readSpeedRamps);
     const metadata = parsePortableMediaMetadata(envelope.metadata, {
       allowLibraryRelationships: true,
     });
-    if (reviewSourceMediaId !== undefined) {
-      const raw = envelope.metadata;
-      if (!isRecord(raw)) throw new Error('Invalid portable video review metadata.');
-      exactKeys(raw, [
-        'entry',
-        'projectAsset',
-        'projectExport',
-        'recording',
-        'originalObjectId',
-        'videoReview',
-        'reviewAssets',
-        'reviewSources',
-        'thumbnail',
-      ]);
-      if (Array.isArray(raw['reviewAssets']))
-        for (const asset of raw['reviewAssets']) {
-          if (!isRecord(asset)) throw new Error('Invalid portable video review resource.');
-          exactKeys(asset, [
-            'entry',
-            'filename',
-            'objectId',
-            'publishToLibrary',
-            'libraryMediaId',
-            'videoReview',
-          ]);
-        }
-      if (metadata.entry.id !== envelope.descriptor.rootId)
-        throw new Error('Portable video review identity differs from its root.');
-      validatePortableVideoReviewMetadata(metadata, reviewSourceMediaId);
-      await assertArchiveRootObjectInventory(envelope, metadataOnlyReader, []);
-      if (
-        metadata.thumbnail &&
-        !envelope.objects
-          .find((object) => object.objectId === metadata.thumbnail?.objectId)
-          ?.mimeType.startsWith('image/')
-      )
-        throw new Error('Portable video review thumbnail requires image bytes.');
-      return {
-        kind: 'video-review' as const,
-        envelope,
-        metadata,
-        sourceMediaId: reviewSourceMediaId,
-      };
-    }
+    if (reviewSourceMediaId !== undefined)
+      return parseReviewRoot(envelope, metadata, reviewSourceMediaId);
     if (
       metadata.entry.source.kind === 'screenshot' ||
       (metadata.entry.source.kind === 'stored-asset' &&
@@ -206,7 +268,27 @@ export async function parsePortableSyncRoot(value: unknown, reviewSourceMediaId?
     throw new Error('A portable source binding requires a video review carrier.');
   if (envelope.descriptor.rootKind !== 'video-project')
     throw new Error('Unsupported portable sync root.');
-  const metadata = parsePortableVideoProjectMetadata(envelope.metadata);
+  if (!isRecord(envelope.metadata)) throw new Error('Unsupported portable project metadata.');
+  const projectExports = envelope.metadata['projectExports'];
+  if (
+    (Array.isArray(projectExports) && projectExports.length > MAX_CAPTURE_ROWS) ||
+    envelope.objects.length > captureProfileBounds('video-project').objects
+  )
+    throw new Error('Portable project inventory exceeds the pilot limit.');
+  // Keep the wire bytes intact. The backup codec sees only a complete checked inventory.
+  const archiveEnvelope = Array.isArray(projectExports)
+    ? envelope
+    : parseRootEnvelope({
+        ...envelope,
+        metadata: {
+          ...envelope.metadata,
+          projectExports: parseProjectExportParts(
+            envelope.descriptor.rootId,
+            projectExports
+          ).flat(),
+        },
+      });
+  const metadata = parsePortableVideoProjectMetadata(archiveEnvelope.metadata);
   exactKeys(metadata, [
     'entry',
     'projectAssets',
@@ -215,10 +297,7 @@ export async function parsePortableSyncRoot(value: unknown, reviewSourceMediaId?
     'presentation',
     'history',
   ]);
-  if (
-    metadata.projectAssets.length > MAX_CAPTURE_ROWS ||
-    metadata.projectExports.length > MAX_CAPTURE_ROWS
-  )
+  if (metadata.projectAssets.length > MAX_CAPTURE_ROWS)
     throw new Error('Portable project inventory exceeds the pilot limit.');
   for (const asset of metadata.projectAssets) {
     exactKeys(asset, [
@@ -274,8 +353,8 @@ export async function parsePortableSyncRoot(value: unknown, reviewSourceMediaId?
     !isSupportedCaptureProject(entry.project)
   )
     throw new Error('Unsupported portable project root.');
-  await assertArchiveRootObjectInventory(envelope, metadataOnlyReader, []);
-  return { kind: 'video-project' as const, envelope, metadata, entry };
+  await assertArchiveRootObjectInventory(archiveEnvelope, metadataOnlyReader, []);
+  return { kind: 'video-project' as const, envelope, archiveEnvelope, metadata, entry };
 }
 
 /** Local admission values come from the target owner, never from a sender's generation counters. */
@@ -381,6 +460,12 @@ export function portableSyncEditingObjectIds(
     return [
       parsed.metadata.originalObjectId,
       ...(parsed.metadata.webSnapshot ? [parsed.metadata.webSnapshot.screenshotObjectId] : []),
+      ...(parsed.metadata.recording?.cursorAttachment
+        ? [parsed.metadata.recording.cursorAttachment.objectId]
+        : []),
+      ...(parsed.metadata.recording?.eventsAttachment
+        ? [parsed.metadata.recording.eventsAttachment.objectId]
+        : []),
     ];
   if (parsed.kind === 'video-review')
     return [
@@ -450,6 +535,7 @@ function prepareMediaRows(
     const projectExport = parseProjectExportEntry({
       ...parsed.metadata.projectExport,
       assetId: ref.assetId,
+      mimeType: parsed.metadata.projectExport.mimeType ?? 'video/webm',
     });
     const rows = parseCapturedMediaRows({ ...original, projectExport });
     if (!rows) throw new Error('Unsupported portable export original.');
@@ -629,6 +715,11 @@ async function prepareVideoRoot(
   omitPresentation = false
 ): Promise<ApplyPreparedVideoProjectRevisionInput['root']> {
   const needed = new Set(portableSyncDependencyIds(parsed));
+  if (
+    parsed.metadata.projectExports.length > MAX_CAPTURE_ROWS &&
+    deferredExports?.size !== parsed.metadata.projectExports.length
+  )
+    throw new Error('The saved export inventory must be complete before admission.');
   // Later staging must not replace a predecessor child that another native root can retain.
   // The existing prepared journal persists these local private identities through recovery.
   const retainedExportIds = new Set(
@@ -773,7 +864,8 @@ async function prepareVideoRoot(
               assetId: deferred.ref.assetId,
               mimeType: item.entry.mimeType ?? 'video/webm',
             });
-          if (!entry) throw new Error('Retained export metadata is invalid.');
+          if (!entry || entry.id !== item.entry.id)
+            throw new Error('Retained export metadata is invalid.');
           const videoReview =
             !deferred.retainedEntry && item.videoReview
               ? prepareVideoReviewRestore({
@@ -814,7 +906,11 @@ async function prepareVideoRoot(
     entry: { ...parsed.entry, project },
     assets,
     ...(history ? { history } : {}),
-    ...(exports === undefined ? {} : { exports }),
+    ...(exports === undefined
+      ? {}
+      : exports.length > MAX_CAPTURE_ROWS
+        ? { exportParts: createProjectExportParts(parsed.entry.id, exports) }
+        : { exports }),
     ...(snapshotRefs.length ? { snapshotRefs } : {}),
     ...(thumbnail
       ? {
@@ -877,7 +973,14 @@ export async function preparePortableReplica(args: {
     local.dependencies.length > captureProfileBounds(parsed.kind).rows
   )
     throw new Error('Portable dependency inventory exceeds its profile.');
-  const declarations = await collectArchiveNativeMimeTypes(parsed.envelope);
+  const declarations = await collectArchiveNativeMimeTypes(
+    parsed.kind === 'video-project' ? parsed.archiveEnvelope : parsed.envelope,
+    parsed.kind === 'video-review' &&
+      parsed.metadata.videoReview &&
+      isPortableRampReview(parsed.metadata.videoReview)
+      ? readSpeedRamps
+      : undefined
+  );
   const borrowedAssetIds = new Set([
     ...local.dependencies.map((item) => item.ref.assetId),
     ...(local.rootDependencies ?? []).flatMap((item) =>

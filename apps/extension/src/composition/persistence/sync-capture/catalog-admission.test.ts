@@ -8,6 +8,7 @@ import { createGuideProject } from '../../../features/scenario/project/factories
 import { createScenarioProjectEntry } from '../scenario/projects/entry';
 import { deferCheckpointInTransaction } from './checkpoints';
 import { createNativeCapture } from './test-support/frozen-snapshot-database';
+import { initDB } from '../infrastructure/indexed-db/core';
 import { preparedOutgoingOperationKey } from './outgoing';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
@@ -19,6 +20,7 @@ import {
   loadCatalogNativeBases,
   hasCatalogReplicaReceipt,
   loadMaterializedCatalogSelections,
+  readMaterializedCatalogSelectionsInTransaction,
 } from './catalog-admission';
 import { parseSyncCaptureRecord } from './guards';
 import { captureRootKey } from './contracts';
@@ -215,6 +217,31 @@ it('matches materialized selections by generation and receipt without reading by
   expect(observe).toHaveBeenCalledWith(['sync_capture', 'sync_outbox'], 'readonly');
   expect(observe).toHaveBeenCalledTimes(1);
   expect(f.rows).toEqual(before);
+});
+
+it('matches only the causal evidence inside the caller-owned retirement transaction', async () => {
+  const f = setup();
+  await applyPreparedMediaReplica(f.input);
+  const selection = {
+    rootKind: 'media' as const,
+    rootId: f.input.rows.media.id,
+    operationId: f.input.operationId,
+    sourceDigest: f.input.sourceDigest,
+  };
+  const request = { scope, selections: [selection] };
+  const db = await initDB();
+  const tx = db.transaction(['sync_capture', 'sync_outbox'], 'readwrite');
+  const key = JSON.stringify(['applied-operation', scope.spaceId, selection.operationId]);
+  const observe = vi.spyOn(f.database, 'transaction');
+  await expect(readMaterializedCatalogSelectionsInTransaction(tx, request)).resolves.toEqual([
+    selection,
+  ]);
+  await tx.objectStore('sync_capture').delete(key);
+  await expect(readMaterializedCatalogSelectionsInTransaction(tx, request)).resolves.toEqual([]);
+  expect(observe).not.toHaveBeenCalled();
+  tx.abort();
+  await tx.done.catch(() => undefined);
+  expect(f.table('sync_capture').has(key)).toBe(true);
 });
 
 it.each([

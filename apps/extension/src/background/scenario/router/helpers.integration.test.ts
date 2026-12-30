@@ -3,10 +3,12 @@ import { createGuideProject } from '../../../features/scenario/project/public';
 
 const {
   getScenarioProjectRecordMock,
+  getScenarioProjectEntryMock,
   listScenarioProjectSummariesMock,
   saveScenarioCaptureStepToProjectMock,
 } = vi.hoisted(() => ({
   getScenarioProjectRecordMock: vi.fn(),
+  getScenarioProjectEntryMock: vi.fn(),
   listScenarioProjectSummariesMock: vi.fn(),
   saveScenarioCaptureStepToProjectMock: vi.fn(),
 }));
@@ -15,7 +17,6 @@ vi.mock('../../../composition/persistence/scenario/store/public', async (importO
   ...(await importOriginal<
     typeof import('../../../composition/persistence/scenario/store/public')
   >()),
-  getScenarioProjectRecord: getScenarioProjectRecordMock,
   listScenarioProjectSummaries: listScenarioProjectSummariesMock,
 }));
 
@@ -123,14 +124,27 @@ async function buildSessionPayload() {
   });
   listScenarioProjectSummariesMock.mockResolvedValue([
     {
+      availability: 'available',
+      id: 'hidden',
+      name: 'Other project',
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    {
       availability: 'available' as const,
       id: 'project-1',
+      tags: ['private'],
       name: 'Project 1',
       createdAt: 10,
       updatedAt: 20,
     },
   ]);
-  getScenarioProjectRecordMock.mockResolvedValue(createGuideProject('Project 1', 'project-1'));
+  getScenarioProjectRecordMock.mockResolvedValue({
+    project: createGuideProject('Project 1', 'project-1'),
+  });
+  getScenarioProjectEntryMock.mockResolvedValue({
+    project: createGuideProject('Project 1', 'project-1'),
+  });
 
   return {
     payload: await buildScenarioSessionPayload(11, scenarioSessionService),
@@ -177,7 +191,7 @@ it('loads session payload and project selection details through shared store sea
 });
 
 it('throws when the selected project cannot be resolved', async () => {
-  getScenarioProjectRecordMock.mockResolvedValue(undefined);
+  getScenarioProjectEntryMock.mockResolvedValue(undefined);
 
   await expect(resolveProjectSelection('missing')).rejects.toThrow(
     'Scenario project not found: missing'
@@ -267,5 +281,6 @@ vi.mock('../../../composition/persistence/scenario/store/capture-step', async (i
 
 vi.mock('../../../composition/persistence/scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../composition/persistence/scenario/projects')>()),
-  getScenarioProject: getScenarioProjectRecordMock,
+  readCommittedScenarioCurrentDocument: getScenarioProjectRecordMock,
+  getScenarioProjectEntry: getScenarioProjectEntryMock,
 }));

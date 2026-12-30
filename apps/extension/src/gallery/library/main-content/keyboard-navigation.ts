@@ -1,4 +1,5 @@
-import { isGallerySelectableItem, type GalleryItem } from '../items';
+import { canSelectGalleryCard } from '../folders/items';
+import { type GalleryItem } from '../items';
 import type { GalleryGridMetrics, GalleryViewMode } from '../types';
 import { buildGalleryListUnits } from './recording-units';
 
@@ -23,7 +24,7 @@ export function buildGalleryKeyboardUnits(
         {
           id: unit.item.id,
           item: unit.item,
-          selectableIds: isGallerySelectableItem(unit.item) ? [unit.item.id] : [],
+          selectableIds: canSelectGalleryCard(unit.item) ? [unit.item.id] : [],
         },
       ];
     }
@@ -31,7 +32,7 @@ export function buildGalleryKeyboardUnits(
       return unit.items.map((item) => ({
         id: item.id,
         item,
-        selectableIds: isGallerySelectableItem(item) ? [item.id] : [],
+        selectableIds: canSelectGalleryCard(item) ? [item.id] : [],
       }));
     }
     const item = unit.items[0];
@@ -40,7 +41,7 @@ export function buildGalleryKeyboardUnits(
           {
             id: unit.representativeId,
             item,
-            selectableIds: unit.items.filter(isGallerySelectableItem).map((member) => member.id),
+            selectableIds: unit.items.filter(canSelectGalleryCard).map((member) => member.id),
           },
         ]
       : [];

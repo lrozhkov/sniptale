@@ -7,6 +7,8 @@ import {
 } from './workspace';
 import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
 import { createSyncAttempt, hashSyncText } from './wire-record';
+import { attempt, mediaEnvelope, projectWithExportsAttempt } from './incoming.test-support';
+import { syncCatalogRootKey } from './catalog-graph';
 
 const spaceId = '10000000-0000-4000-8000-000000000001';
 const bootstrapId = '20000000-0000-4000-8000-000000000002';
@@ -83,6 +85,63 @@ it('discovers exact identity and fresh metadata without media reads or writes', 
   expect(io.stat.mock.calls.map(([key]) => key)).toEqual([markerKey, markerKey]);
   expect(io.read.mock.calls.map(([key]) => key)).toEqual([markerKey, entry.recordKey, markerKey]);
   expect(io.list).toHaveBeenCalledTimes(1);
+  expect(io.write).not.toHaveBeenCalled();
+});
+
+it('joins a v1 workspace with a v5 successor to a v1 project without reading bodies', async () => {
+  const io = fixture();
+  const records = [
+    await attempt(mediaEnvelope().envelope, 'media-op'),
+    await projectWithExportsAttempt(32, 'legacy', 2),
+    await projectWithExportsAttempt(33, 'next', 3),
+  ];
+  for (const { operation, attemptId } of records) {
+    const parents = operation.operationId === 'next' ? ['legacy'] : [];
+    const entry = await createSyncAttempt(
+      JSON.stringify({ ...operation, spaceId, parents }),
+      attemptId
+    );
+    io.data.set(entry.recordKey, new Blob([entry.recordText]));
+  }
+  const result = await prepareSyncWorkspaceJoin(io.remote, signal(), identity);
+  expect(result.identity).toEqual(identity);
+  expect(result.catalog.invalid).toEqual([]);
+  expect(result.catalog.roots.get(syncCatalogRootKey('video-project', 'project'))).toMatchObject({
+    heads: ['next'],
+    conflict: false,
+    blocked: false,
+    unavailableDependencies: [],
+  });
+  expect(result.catalog.operations.get('legacy')?.operation.version).toBe(1);
+  expect(result.catalog.operations.get('next')?.operation).toMatchObject({
+    version: 5,
+    parents: ['legacy'],
+    dependencies: [{ mediaId: 'project-asset:source', basis: ['media-op'] }],
+  });
+  expect(io.read.mock.calls.some(([key]) => key.startsWith('Files/'))).toBe(false);
+  expect(io.write).not.toHaveBeenCalled();
+});
+
+it('stops join only for a hash-bound future attempt, keeping corrupt records distinguishable', async () => {
+  const io = fixture();
+  const older = await record();
+  io.data.set(older.recordKey, new Blob([older.recordText]));
+  const attemptId = '40000000-0000-4000-8000-000000000004';
+  const future = JSON.stringify({
+    format: 'sniptale-sync-attempt',
+    version: 2,
+    attemptId,
+    added: 1,
+  });
+  const corruptKey = `${prefix}${attemptId}-${hashSyncText('other')}.json`;
+  io.data.set(corruptKey, new Blob([future]));
+  const partial = await prepareSyncWorkspaceJoin(io.remote, signal(), identity);
+  expect(partial.catalog.invalid).toEqual([{ key: corruptKey, code: 'invalid-manifest' }]);
+  expect(partial.catalog.operations.has('operation')).toBe(true);
+  io.data.set(`${prefix}${attemptId}-${hashSyncText(future)}.json`, new Blob([future]));
+  await expect(prepareSyncWorkspaceJoin(io.remote, signal(), identity)).rejects.toMatchObject({
+    code: 'unsupported-format',
+  });
   expect(io.write).not.toHaveBeenCalled();
 });
 

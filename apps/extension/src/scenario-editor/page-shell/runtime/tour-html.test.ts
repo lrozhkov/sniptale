@@ -5,8 +5,13 @@ import {
   createTourImageSlide,
 } from '../../../features/scenario/project/public';
 import { createTranslator } from '../../../platform/i18n';
+import { FontBudgetExceeded, LibraryGlyphUnavailable } from '../../../workflows/fonts/embed';
+import { SCENARIO_PREVIEW_MAX_BYTES } from '../../../features/scenario/tour-player/preview-contract';
 import { tourPlayerLabels } from '../tour/labels';
 const io = vi.hoisted(() => ({
+  embed: vi.fn(),
+  check: vi.fn(),
+  verify: vi.fn(),
   asset: vi.fn(),
   raster: vi.fn(),
   sink: vi.fn(),
@@ -15,6 +20,12 @@ const io = vi.hoisted(() => ({
   retain: vi.fn(),
   captureAbort: vi.fn(),
   finish: vi.fn(),
+}));
+vi.mock('../../../workflows/fonts/embed', async (original) => ({
+  ...(await original<typeof import('../../../workflows/fonts/embed')>()),
+  embedLibraryFonts: io.embed,
+  assertPortableText: io.check,
+  verifyFontApprovals: io.verify,
 }));
 vi.mock('../../../composition/persistence/scenario/store/public', () => ({
   getScenarioAssetBlob: io.asset,
@@ -28,7 +39,7 @@ vi.mock('./tour-html-images', () => ({ prepareTourRaster: io.raster }));
 vi.mock('../../../composition/persistence/scenario/export-artifacts', () => ({
   createScenarioHtmlCapture: io.capture,
 }));
-import { prepareTourHtml, saveTourHtml } from './tour-html';
+import { prepareTourHtml, prepareTourView, saveTourHtml } from './tour-html';
 function fixture() {
   const project = createGuideProject('Export');
   const tour = createTourDocument();
@@ -123,13 +134,114 @@ it('uses the supplied read-only media authority without invoking export persiste
   const readAsset = vi.fn(
     async (id: string) => new Blob([id], { type: id === 'image' ? 'image/png' : 'audio/wav' })
   );
-  const artifact = await prepareTourHtml({ ...args, readAsset });
-  expect(artifact.blob.size).toBeGreaterThan(0);
+  const blob = await prepareTourView({ ...args, readAsset });
+  expect(blob.size).toBeGreaterThan(0);
   expect(readAsset.mock.calls.map(([id]) => id)).toEqual(['image', 'audio']);
   expect(io.asset).not.toHaveBeenCalled();
   expect(io.sink).not.toHaveBeenCalled();
   expect(io.record).not.toHaveBeenCalled();
 });
+
+it('checks default caption glyphs for export without duplicating Golos or blocking local reading', async () => {
+  const args = fixture();
+  const slide = args.project.tour!.slides[0]!;
+  if (slide.kind !== 'image') throw new Error('Expected image');
+  slide.actions[0]!.object.text = '漢字';
+  io.check.mockRejectedValueOnce(new LibraryGlyphUnavailable('漢'));
+  await expect(prepareTourHtml(args)).rejects.toMatchObject({
+    blocker: { code: 'fontUnavailable', character: '漢' },
+  });
+  expect(io.check.mock.calls[0]?.[0].get('face-golos')).toContain('漢字');
+  expect(await (await prepareTourView(args)).text()).toContain('漢字');
+  expect(io.check).toHaveBeenCalledOnce();
+  slide.actions[0]!.object.text = 'Caption';
+  const artifact = await prepareTourHtml(args);
+  expect(io.check).toHaveBeenCalledTimes(2);
+  expect(io.embed).not.toHaveBeenCalled();
+  expect(artifact.approvals.size).toBe(0);
+  expect(io.sink).not.toHaveBeenCalled();
+});
+
+it('refuses unavailable tour fonts and retries using the library projection', async () => {
+  const args = fixture();
+  args.project.tour!.style.textAppearance.font = 'face-literata';
+  args.project.tour!.style.hotspotAppearance = args.project.tour!.style.textAppearance;
+  const slide = args.project.tour!.slides[0]!;
+  if (slide.kind !== 'image') throw new Error('Expected image');
+  slide.actions[0]!.object.text = 'Caption';
+  io.check.mockRejectedValueOnce(new Error('Unsupported glyph'));
+  await expect(prepareTourHtml(args)).rejects.toMatchObject({
+    blocker: { code: 'fontUnavailable' },
+  });
+  expect(io.embed).not.toHaveBeenCalled();
+  expect(io.check.mock.calls[0]?.[0].get('face-literata')).toContain('Caption');
+  io.embed.mockRejectedValueOnce(new FontBudgetExceeded());
+  await expect(prepareTourHtml(args)).rejects.toMatchObject({ blocker: { code: 'htmlBudget' } });
+  io.embed.mockRejectedValueOnce(new Error('private font metadata')).mockResolvedValue({
+    css: '@font-face{font-family:"Sniptale-face-literata";src:url("data:font/woff2;base64,AA==")}',
+    licenses: 'Sample license',
+    approvals: new Map(),
+  });
+  await expect(prepareTourHtml(args)).rejects.toMatchObject({
+    blocker: { code: 'fontUnavailable' },
+  });
+  expect(io.sink).not.toHaveBeenCalled();
+  expect(io.record).not.toHaveBeenCalled();
+  const artifact = await prepareTourHtml(args);
+  expect(io.embed).toHaveBeenLastCalledWith(['face-literata'], SCENARIO_PREVIEW_MAX_BYTES);
+  const html = await artifact.blob.text();
+  expect(html).toContain('data-tour-font-licenses>Sample license</pre>');
+  expect(html).toContain('font-family:"Sniptale-face-literata"');
+});
+
+it('checks the original font approvals on every save and again after the native picker', async () => {
+  const args = fixture();
+  const id = `face-file-${'a'.repeat(64)}` as const;
+  const tour = args.project.tour!;
+  tour.style.textAppearance.font = id;
+  const slide = tour.slides[0]!;
+  if (slide.kind !== 'image') throw new Error('Expected image');
+  slide.actions[0]!.object.text = 'Caption';
+  const approvals = new Map([[id, 'Original license']]);
+  io.embed.mockResolvedValue({
+    css: `@font-face{font-family:"Sniptale-${id}";src:url("data:font/woff2;base64,AA==")}`,
+    licenses: 'Original license',
+    approvals,
+  });
+  const artifact = await prepareTourHtml(args);
+  const preview = await artifact.blob.text();
+  const write = vi.fn<(bytes: Uint8Array) => void>();
+  const close = vi.fn();
+  const abort = vi.fn();
+  io.sink.mockImplementation(async () => ({
+    writable: new WritableStream<Uint8Array>({ write }),
+    close,
+    abort,
+  }));
+  expect(await saveTourHtml(artifact, args.signal)).toBe('saved');
+  expect(io.verify).toHaveBeenCalledWith(approvals);
+  expect(io.record).toHaveBeenCalledOnce();
+  write.mockClear();
+  io.retain.mockClear();
+  const denied = { blocker: { code: 'fontUnavailable', approvalChanged: true } };
+  io.verify.mockRejectedValueOnce(new Error('revoked'));
+  await expect(saveTourHtml(artifact, args.signal)).rejects.toMatchObject(denied);
+  expect(io.sink).toHaveBeenCalledOnce();
+  io.verify.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('changed license'));
+  await expect(saveTourHtml(artifact, args.signal)).rejects.toMatchObject(denied);
+  expect(write).not.toHaveBeenCalled();
+  expect(io.retain).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+  expect(abort).toHaveBeenCalledOnce();
+  expect(io.captureAbort).toHaveBeenCalledOnce();
+  expect(io.record).toHaveBeenCalledOnce();
+  expect(await artifact.blob.text()).toBe(preview);
+  expect(await saveTourHtml(artifact, args.signal)).toBe('saved');
+  expect(io.embed).toHaveBeenCalledOnce();
+  const saved = new Blob(write.mock.calls.map(([bytes]) => new Uint8Array(bytes)));
+  expect(await saved.text()).toBe(preview);
+});
+
 it('prepares unique media, sanitized shared pixels, object audio, and no capture metadata', async () => {
   const args = fixture();
   const artifact = await prepareTourHtml(args);

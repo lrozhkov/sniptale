@@ -27,6 +27,12 @@ import {
   SequenceControlsContext,
   useReviewSequenceControls,
 } from './sequence-controls';
+import {
+  clearInternalDrag,
+  dispatchTimelineDrop,
+  setPendingStartBatchFiles,
+  startInternalDrag,
+} from './batch-import';
 import type { SequenceEditing } from './use-sequence-editing';
 
 vi.mock('../../platform/i18n', async (original) => ({
@@ -46,7 +52,8 @@ function fixture(
   duration = 12,
   strip?: { trackId: string; compact: boolean },
   mode: 'advanced' | 'basic' = 'advanced',
-  sequence = sequenceFixture(duration)
+  sequence = sequenceFixture(duration),
+  libraryOverrides?: Partial<ReviewPresentationSource>
 ) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = mode;
@@ -234,6 +241,7 @@ function fixture(
       [],
     ],
     thumbnail: async () => null,
+    ...libraryOverrides,
   };
   async function render(at = time, empty = false) {
     time = at;
@@ -332,7 +340,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  clearInternalDrag();
+  vi.unstubAllGlobals();
+});
 
 it.each([false, true])(
   'draws a passive strip only for the selected audio owner, compact %s',
@@ -1551,6 +1562,696 @@ it('awaits async commit for inactive track styles across rejection, mismatch and
     ).toBe('true');
   } finally {
     clock.mockRestore();
+    await test.dispose();
+  }
+});
+
+it('commits a multi-material batch through commitSequence insert-batch with admission checks', async () => {
+  const test = fixture(12);
+  try {
+    const commitSpy = vi
+      .spyOn(test.session, 'commitSequence')
+      .mockResolvedValue(undefined as never);
+    vi.spyOn(test.session, 'previewSequenceInsert').mockImplementation(async (mediaId: string) => ({
+      id: `src-${mediaId}`,
+      duration: 4,
+      width: 1280,
+      height: 720,
+      hasAudio: true,
+      version: 'v-batch-1',
+    }));
+
+    await test.render();
+    await act(async () => {
+      dispatchTimelineDrop({
+        kind: 'inspector',
+        trackId: test.current().tracks[0]!.id,
+        time: 2,
+        audioLane: 'music',
+        items: [
+          {
+            kind: 'library',
+            mediaId: 'recording:v1',
+            mediaKind: 'video',
+            filename: 'v1.mp4',
+            duration: 4,
+          },
+          {
+            kind: 'library',
+            mediaId: 'project-asset:bgm',
+            mediaKind: 'audio',
+            filename: 'bgm.wav',
+            duration: 6,
+          },
+        ],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const confirm = document.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.batchConfirm"]'
+    );
+    expect(confirm).toBeTruthy();
+    expect(confirm?.disabled).toBe(false);
+
+    await act(async () => {
+      confirm!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    const [command, admission] = commitSpy.mock.calls[0]!;
+    expect(command).toMatchObject({
+      kind: 'insert-batch',
+      items: [
+        expect.objectContaining({
+          kind: 'insert',
+          mediaId: 'recording:v1',
+          time: 2,
+        }),
+      ],
+      audio: [
+        {
+          mediaId: 'project-asset:bgm',
+          lane: 'music',
+          time: 2,
+          duration: 6,
+        },
+      ],
+    });
+    expect(admission).toMatchObject({
+      version: 'v-batch-1',
+      available: expect.any(Function),
+      signal: expect.any(AbortSignal),
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
+async function waitUntil(condition: () => boolean, limit = 40) {
+  for (let i = 0; i < limit; i += 1) {
+    if (condition()) return;
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+function dispatchTrackDrag(
+  target: Element,
+  type: string,
+  options: { clientX?: number; altKey?: boolean; files?: File[]; types?: string[] } = {}
+) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: options.clientX ?? 0,
+    altKey: options.altKey ?? false,
+  });
+  const files = options.files ?? [];
+  const types = options.types ?? (files.length > 0 ? ['Files'] : []);
+  const dataTransfer = { files, types, dropEffect: '' };
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+  target.dispatchEvent(event);
+  return { event, dataTransfer };
+}
+
+it('handles video track drag/drop hover, cancel, blocked payloads, and file drops', async () => {
+  const importVideo = vi.fn(async () => 'recording:file-1');
+  const test = fixture(12, undefined, 'advanced', sequenceFixture(12), { importVideo });
+  try {
+    vi.spyOn(test.session, 'previewSequenceInsert').mockImplementation(async (mediaId: string) => ({
+      id: `src-${mediaId}`,
+      duration: 4,
+      width: 1280,
+      height: 720,
+      hasAudio: true,
+      version: 'v-drop',
+    }));
+    await test.render(0);
+
+    const scope = test.host.querySelector<HTMLDivElement>('[data-review-drop-scope]')!;
+    vi.spyOn(scope, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+    const overlay = () =>
+      test.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.batchDropOverlay"]');
+
+    // Unrelated drag without internal payload or files is ignored.
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 300 });
+    });
+    expect(overlay()).toBeNull();
+
+    // The browser may advertise files without revealing names until drop.
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { types: ['Files'] });
+      dispatchTrackDrag(scope, 'dragenter', { types: ['Files'] });
+      dispatchTrackDrag(scope, 'dragleave');
+    });
+    expect(overlay()?.textContent).toContain(translate('gallery.videoReview.batchDropFilesTitle'));
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(overlay()).toBeNull();
+    expect(importVideo).not.toHaveBeenCalled();
+
+    // Internal visual drag shows footprint overlay and dismisses on Escape and dragend.
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'recording:v1',
+          mediaKind: 'video',
+          filename: 'clip.mp4',
+          duration: 3,
+        },
+      ],
+      label: 'clip.mp4',
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 300 });
+      const over = dispatchTrackDrag(scope, 'dragover', { clientX: 300, altKey: true });
+      expect(over.dataTransfer.dropEffect).toBe('copy');
+    });
+    expect(overlay()?.querySelector('[data-review-batch-footprint]')).toBeTruthy();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(overlay()).toBeNull();
+
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 600 });
+    });
+    expect(overlay()).toBeTruthy();
+    await act(async () => {
+      window.dispatchEvent(new Event('dragend'));
+    });
+    expect(overlay()).toBeNull();
+
+    // Internal audio-only drag onto a video track is blocked and clears internal drag on drop.
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'project-asset:a1',
+          mediaKind: 'audio',
+          filename: 'bgm.mp3',
+          duration: 5,
+        },
+      ],
+      label: 'bgm.mp3',
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 400 });
+      const over = dispatchTrackDrag(scope, 'dragover', { clientX: 400 });
+      expect(over.dataTransfer.dropEffect).toBe('none');
+    });
+    expect(overlay()?.dataset['dropBlocked']).toBe('true');
+    expect(overlay()?.textContent).toContain(
+      translate('gallery.videoReview.batchDropAudioOnVideoBlocked')
+    );
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 400 });
+    });
+    expect(overlay()).toBeNull();
+    expect(document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]')).toBeNull();
+
+    // Locked track blocks external file drops.
+    const fileA = new File(['v1'], 'one.mp4', { type: 'video/mp4' });
+    const fileB = new File(['v2'], 'two.mp4', { type: 'video/mp4' });
+    await act(async () => {
+      await test.session.commitSequence({ kind: 'lock', trackId: 'screen', locked: true });
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 200, files: [fileA] });
+      const over = dispatchTrackDrag(scope, 'dragover', { clientX: 200, files: [fileA] });
+      expect(over.dataTransfer.dropEffect).toBe('none');
+    });
+    expect(overlay()?.dataset['dropBlocked']).toBe('true');
+    expect(overlay()?.textContent).toContain(translate('gallery.videoReview.trackEditBlocked'));
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 200, files: [fileA] });
+    });
+    expect(document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]')).toBeNull();
+
+    await act(async () => {
+      await test.session.commitSequence({ kind: 'lock', trackId: 'screen', locked: false });
+    });
+
+    // Single file hover shows filename and clears on dragleave.
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 200, files: [fileA] });
+    });
+    expect(overlay()?.textContent).toContain('one.mp4');
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragleave', { clientX: 200, files: [fileA] });
+    });
+    expect(overlay()).toBeNull();
+
+    // Multi-file drop shows count label and opens the batch panel, which can be cancelled.
+    await act(async () => {
+      dispatchTrackDrag(scope, 'dragenter', { clientX: 400, files: [fileA, fileB] });
+    });
+    expect(overlay()?.textContent).toContain(
+      translate('gallery.videoReview.batchSelectedCount').replace('{count}', '2')
+    );
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 400, files: [fileA, fileB] });
+    });
+    await waitUntil(
+      () => document.querySelectorAll('[data-ui="gallery.videoReview.batchList"] li').length === 2
+    );
+
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent === translate('common.actions.cancel')
+    )!;
+    await act(async () => cancel.click());
+    expect(document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]')).toBeNull();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('resolves a connected single drop before preview and commits the admitted id', async () => {
+  const test = fixture(12, undefined, 'advanced');
+  try {
+    const commit = vi.spyOn(test.session, 'commitSequence').mockResolvedValue(undefined as never);
+    const preview = vi.spyOn(test.session, 'previewSequenceInsert').mockResolvedValue({
+      id: 'src',
+      duration: 2,
+      width: 1280,
+      height: 720,
+      hasAudio: true,
+      version: 'v1',
+    });
+    await test.render(0);
+    const gate = Promise.withResolvers<{ id: string }>();
+    const read = vi.fn(() => gate.promise);
+    vi.stubGlobal('sniptaleConnectedGallery', { read });
+    const scope = test.host.querySelector<HTMLDivElement>('[data-review-drop-scope]')!;
+    vi.spyOn(scope, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [
+        {
+          kind: 'library',
+          mediaKind: 'video',
+          mediaId: 'opaque',
+          filename: 'clip.mp4',
+          duration: 2,
+          choice: { id: 'opaque', folderItem: { kind: 'media', id: 'recording:prepared' } },
+        },
+      ],
+      label: 'clip.mp4',
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 1200, altKey: true });
+    });
+    expect(read).toHaveBeenCalledWith({ kind: 'prepare-library-item', id: 'opaque' });
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => {
+      gate.resolve({ id: 'recording:prepared' });
+    });
+    expect(preview).toHaveBeenCalledWith('recording:prepared', expect.anything());
+    expect(commit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'insert', mediaId: 'recording:prepared' }),
+      expect.objectContaining({ version: 'v1' })
+    );
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('fast-paths single free video drop and falls back to batch on conflict or preview failure', async () => {
+  const base = sequenceFixture(12);
+  const offsetSequence = {
+    ...base,
+    tracks: [
+      {
+        ...base.tracks[0]!,
+        clips: [{ ...base.tracks[0]!.clips[0]!, start: 2, sourceEnd: 10 }],
+      },
+    ],
+  };
+  const test = fixture(12, undefined, 'advanced', offsetSequence);
+  try {
+    const commitSpy = vi
+      .spyOn(test.session, 'commitSequence')
+      .mockResolvedValue(undefined as never);
+    const previewSpy = vi.spyOn(test.session, 'previewSequenceInsert');
+
+    await test.render(0);
+    const scope = test.host.querySelector<HTMLDivElement>('[data-review-drop-scope]')!;
+    vi.spyOn(scope, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+
+    // 1. Free drop at t=12 commits directly without opening the batch panel.
+    previewSpy.mockResolvedValueOnce({
+      id: 'src-fast',
+      duration: 4,
+      width: 1280,
+      height: 720,
+      hasAudio: true,
+      version: 'v-fast',
+    });
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'recording:fast',
+          mediaKind: 'video',
+          filename: 'fast.mp4',
+          duration: 4,
+        },
+      ],
+      label: 'fast.mp4',
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 1200, altKey: true });
+    });
+    await waitUntil(() => commitSpy.mock.calls.length === 1);
+    expect(commitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'insert',
+        mediaId: 'recording:fast',
+        ripple: false,
+      }),
+      expect.objectContaining({ version: 'v-fast' })
+    );
+    expect(test.seek).toHaveBeenCalledWith(12);
+    expect(document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]')).toBeNull();
+
+    // 2. Estimated free gap [0..1.5] conflicts once actual duration (5s) is verified -> batch fallback.
+    previewSpy
+      .mockResolvedValueOnce({
+        id: 'src-long',
+        duration: 5,
+        width: 1280,
+        height: 720,
+        hasAudio: true,
+        version: 'v-long',
+      })
+      .mockResolvedValueOnce({
+        id: 'src-long',
+        duration: 5,
+        width: 1280,
+        height: 720,
+        hasAudio: true,
+        version: 'v-long',
+      });
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'recording:long',
+          mediaKind: 'video',
+          filename: 'long.mp4',
+          duration: 1.5,
+        },
+      ],
+      label: 'long.mp4',
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 0, altKey: true });
+    });
+    await waitUntil(
+      () => document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]') !== null
+    );
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+
+    // Close batch panel before testing rejection fallback.
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent === translate('common.actions.cancel')
+    )!;
+    await act(async () => cancel.click());
+
+    // 3. Preview error during fast-path falls back to batch panel.
+    previewSpy.mockRejectedValueOnce(new Error('transient')).mockResolvedValueOnce({
+      id: 'src-retry',
+      duration: 1.5,
+      width: 1280,
+      height: 720,
+      hasAudio: true,
+      version: 'v-retry',
+    });
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [
+        {
+          kind: 'library',
+          mediaId: 'recording:retry',
+          mediaKind: 'video',
+          filename: 'retry.mp4',
+          duration: 1.5,
+        },
+      ],
+      label: 'retry.mp4',
+    });
+    await act(async () => {
+      dispatchTrackDrag(scope, 'drop', { clientX: 0, altKey: true });
+    });
+    await waitUntil(
+      () => document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]') !== null
+    );
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('edits the batch, resolves duplicates, retries errors and handles commit failures', async () => {
+  const importVideo = vi
+    .fn<NonNullable<ReviewPresentationSource['importVideo']>>()
+    .mockResolvedValueOnce('recording:f1')
+    .mockRejectedValueOnce(new Error('storage quota'))
+    .mockResolvedValueOnce('recording:still-1')
+    .mockResolvedValueOnce('recording:f1-copy')
+    .mockResolvedValueOnce('recording:f2');
+  const test = fixture(12, undefined, 'advanced', sequenceFixture(12), { importVideo });
+  try {
+    vi.spyOn(test.session, 'previewSequenceInsert').mockImplementation(async (mediaId: string) => ({
+      id: `src-${mediaId}`,
+      duration: 3,
+      width: 1280,
+      height: 720,
+      hasAudio: true,
+      version: 'v-batch-2',
+    }));
+    const commitSpy = vi
+      .spyOn(test.session, 'commitSequence')
+      .mockRejectedValueOnce(new Error('commit-boom'))
+      .mockResolvedValueOnce(undefined as never);
+
+    await test.render(2);
+
+    const file1 = new File(['same-video'], 'clip.mp4', { type: 'video/mp4' });
+    const dupSkip = new File(['same-video'], 'clip.mp4', { type: 'video/mp4' });
+    const dupExisting = new File(['same-video'], 'clip.mp4', { type: 'video/mp4' });
+    const dupCopy = new File(['same-video'], 'clip.mp4', { type: 'video/mp4' });
+    const errFile = new File(['retry-video'], 'retry.mp4', { type: 'video/mp4' });
+    const badFile = new File(['bad'], 'broken.txt', { type: 'text/plain' });
+
+    await act(async () => {
+      dispatchTimelineDrop({
+        kind: 'inspector',
+        trackId: test.current().tracks[0]!.id,
+        time: 2,
+        items: [
+          { kind: 'file', file: file1 },
+          { kind: 'file', file: dupSkip },
+          { kind: 'file', file: dupExisting },
+          { kind: 'file', file: dupCopy },
+          { kind: 'file', file: errFile },
+          { kind: 'file', file: badFile },
+          { kind: 'library', mediaId: 'img-1', mediaKind: 'image', filename: 'slide.png' },
+          {
+            kind: 'library',
+            mediaId: 'project-asset:bgm',
+            mediaKind: 'audio',
+            filename: 'bgm.wav',
+            duration: 5,
+          },
+        ],
+      });
+    });
+
+    const listItems = () =>
+      Array.from(
+        document.querySelectorAll<HTMLLIElement>('[data-ui="gallery.videoReview.batchList"] li')
+      );
+    await waitUntil(
+      () =>
+        listItems().length === 8 &&
+        listItems().filter((li) => li.dataset['batchStatus'] === 'duplicate').length === 3 &&
+        listItems().filter((li) => li.dataset['batchStatus'] === 'error').length === 2
+    );
+
+    // 1. Skip first duplicate
+    const skipBtn = Array.from(listItems()[1]!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes(translate('gallery.videoReview.batchSkip'))
+    )!;
+    await act(async () => skipBtn.click());
+    expect(listItems()[1]!.dataset['batchStatus']).toBe('skipped');
+
+    // 2. Reuse existing for second duplicate
+    const existingBtn = Array.from(
+      listItems()[2]!.querySelectorAll<HTMLButtonElement>('button')
+    ).find((b) => b.textContent?.includes(translate('gallery.videoReview.batchUseExisting')))!;
+    await act(async () => existingBtn.click());
+    await waitUntil(() => listItems()[2]!.dataset['batchStatus'] === 'ready');
+
+    // 3. Add copy for third duplicate
+    const copyBtn = Array.from(listItems()[3]!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes(translate('gallery.videoReview.batchAddCopy'))
+    )!;
+    await act(async () => copyBtn.click());
+    await waitUntil(() => listItems()[3]!.dataset['batchStatus'] === 'ready');
+
+    // 4. Retry failed video row
+    const retryBtn = Array.from(listItems()[4]!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes(translate('gallery.videoReview.batchRetryRow'))
+    )!;
+    await act(async () => retryBtn.click());
+    await waitUntil(() => listItems()[4]!.dataset['batchStatus'] === 'ready');
+
+    // 5. Reorder, edit still duration, and switch audio lane
+    const moveUpButtons = document.querySelectorAll<HTMLButtonElement>(
+      `button[aria-label^="${translate('gallery.videoReview.batchMoveUp')}"]`
+    );
+    await act(async () => moveUpButtons[1]!.click());
+
+    const durationInput = document.querySelector<HTMLInputElement>('aside input[type="number"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        durationInput,
+        '4.5'
+      );
+      durationInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const laneSelect = document.querySelector<HTMLButtonElement>(
+      `aside button[aria-label^="${translate('gallery.videoReview.batchAudioTarget')}"]`
+    )!;
+    await act(async () => laneSelect.click());
+    const voiceoverOpt = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="option"]')
+    ).find((opt) => opt.textContent?.includes(translate('gallery.videoReview.audioVoiceover')))!;
+    await act(async () => voiceoverOpt.click());
+
+    // 6. Switch to Free mode on occupied track -> conflict alert via SequenceControlsContext
+    const modeSelect = document.querySelector<HTMLButtonElement>(
+      `aside [aria-label="${translate('gallery.videoReview.insertMode')}"]`
+    )!;
+    await act(async () => modeSelect.click());
+    const freeOpt = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="option"]')
+    ).find((opt) => opt.textContent?.includes(translate('gallery.videoReview.placeFree')))!;
+    await act(async () => freeOpt.click());
+    const confirm = () =>
+      document.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.batchConfirm"]')!;
+    expect(confirm().disabled).toBe(true);
+
+    // 7. Switch destination track to New Track -> clears conflict
+    const destSelect = document.querySelector<HTMLButtonElement>(
+      `aside [aria-label="${translate('gallery.videoReview.sequenceDestination')}"]`
+    )!;
+    await act(async () => destSelect.click());
+    const newTrackOpt = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="option"]')
+    ).find((opt) => opt.textContent?.includes(translate('gallery.videoReview.sequenceNewTrack')))!;
+    await act(async () => newTrackOpt.click());
+    expect(confirm().disabled).toBe(false);
+
+    // 8. Commit failure displays alert and keeps panel open for retry
+    await act(async () => confirm().click());
+    await waitUntil(() =>
+      Boolean(document.body.textContent?.includes(translate('gallery.videoReview.sequenceFailed')))
+    );
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+
+    // 9. Retry commit succeeds partially and retains the unresolved broken.txt error row
+    await act(async () => confirm().click());
+    await waitUntil(() => listItems().length === 1);
+    expect(commitSpy).toHaveBeenCalledTimes(2);
+    expect(listItems()[0]!.dataset['batchStatus']).toBe('error');
+
+    // 10. Removing the final remaining row exits the batch panel cleanly
+    const removeLast = listItems()[0]!.querySelector<HTMLButtonElement>(
+      `button[aria-label^="${translate('gallery.videoReview.batchRemoveRow')}"]`
+    )!;
+    await act(async () => removeLast.click());
+    expect(document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]')).toBeNull();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('consumes pending start files, selects composition row, and surfaces split and preview failures', async () => {
+  const importVideo = vi.fn(async () => 'recording:pending-1');
+  const test = fixture(12, undefined, 'advanced', sequenceFixture(12), { importVideo });
+  try {
+    const previewSpy = vi
+      .spyOn(test.session, 'previewSequenceInsert')
+      .mockResolvedValueOnce({
+        id: 'src-pending',
+        duration: 4,
+        width: 1280,
+        height: 720,
+        hasAudio: true,
+        version: 'v-pending',
+      })
+      .mockRejectedValueOnce(new Error('preview-boom'))
+      .mockResolvedValueOnce({
+        id: 'src-B',
+        duration: 4,
+        width: 1280,
+        height: 720,
+        hasAudio: true,
+        version: 'v-b',
+      });
+
+    setPendingStartBatchFiles([new File(['v'], 'pending.mp4', { type: 'video/mp4' })]);
+    await test.render(4);
+    await waitUntil(
+      () => document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]') !== null
+    );
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent === translate('common.actions.cancel')
+    )!;
+    await act(async () => cancel.click());
+    expect(document.querySelector('[data-ui="gallery.videoReview.batchConfirm"]')).toBeNull();
+
+    // Composition row selection
+    const compSelect = test.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="composition"] [data-review-track-select]'
+    )!;
+    await act(async () => compSelect.click());
+    expect(compSelect.getAttribute('aria-pressed')).toBe('true');
+
+    // Split failure renders alert
+    await act(async () => test.clips()[0]!.click());
+    vi.spyOn(test.session, 'commitSequence').mockRejectedValueOnce(new Error('split-boom'));
+    await act(async () => test.button('sequenceSplit').click());
+    await waitUntil(() => test.host.querySelector('[role="alert"]') !== null);
+
+    // Single insert preview failure exposes Retry button which recovers on second attempt
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    const retry = Array.from(document.querySelectorAll<HTMLButtonElement>('aside button')).find(
+      (btn) => btn.textContent?.includes(translate('settings.editor.backgrounds.retry'))
+    )!;
+    expect(retry).toBeTruthy();
+    await act(async () => retry.click());
+    await waitUntil(
+      () => document.querySelector('[data-ui="gallery.videoReview.sequenceConfirm"]') !== null
+    );
+    expect(previewSpy).toHaveBeenCalledTimes(3);
+  } finally {
     await test.dispose();
   }
 });

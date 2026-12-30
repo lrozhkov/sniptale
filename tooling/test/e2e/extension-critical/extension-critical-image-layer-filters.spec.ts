@@ -86,6 +86,51 @@ for (const { width, height, locale, theme } of variants) {
       await expect(layerName).toHaveText(label('editor.runtime.sourceImage'));
       await expect(layerName).toBeVisible();
       const layerTitleLeft = (await layerName.boundingBox())!.x;
+      const blend = panel.getByLabel(label('editor.layerEffects.blendMode'), { exact: true });
+      const opacity = panel.getByRole('textbox', {
+        name: label('editor.raster.opacity'),
+        exact: true,
+      });
+      await expect(blend).toBeInViewport();
+      await expect(opacity).toBeInViewport();
+      const blendBox = (await blend.boundingBox())!;
+      const opacityBox = (await opacity.boundingBox())!;
+      expect(blendBox.x + blendBox.width).toBeLessThan(opacityBox.x);
+      expect(Math.round(blendBox.y + blendBox.height / 2)).toBe(
+        Math.round(opacityBox.y + opacityBox.height / 2)
+      );
+      await expect(blend).toContainText(label('editor.layerEffects.blend.source-over'));
+      const history = () =>
+        page.evaluate(() => window.__sniptaleEditorHarness!.getInteractionState().historyIndex);
+      const originalIndex = await history();
+      await blend.click();
+      const difference = page.getByRole('option', {
+        name: label('editor.layerEffects.blend.difference'),
+        exact: true,
+      });
+      await difference.hover();
+      await page.keyboard.press('Escape');
+      await expect(difference).toBeHidden();
+      expect(await history()).toBe(originalIndex);
+      await blend.press('Enter');
+      await difference.click();
+      await expect(blend).toContainText(label('editor.layerEffects.blend.difference'));
+      await expect.poll(history).toBe(originalIndex + 1);
+      await opacity.fill('50');
+      await opacity.press('Escape');
+      await expect(opacity).toHaveValue('100');
+      expect(await history()).toBe(originalIndex + 1);
+      await opacity.fill('75');
+      await opacity.press('Enter');
+      await expect.poll(history).toBe(originalIndex + 2);
+      await page.screenshot({ path: info.outputPath('blend.png') });
+      await opacity.fill('100');
+      await opacity.press('Enter');
+      await blend.click();
+      await page
+        .getByRole('option', { name: label('editor.layerEffects.blend.source-over'), exact: true })
+        .click();
+      await expect.poll(history).toBe(originalIndex + 4);
       const modeNames =
         locale === 'ru'
           ? ['Коррекция', 'Геометрия', 'Фильтры']

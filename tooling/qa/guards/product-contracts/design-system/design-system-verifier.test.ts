@@ -29,6 +29,12 @@ function createFixture() {
   roots.push(root);
   write(
     root,
+    'packages/ui/src/styles/design-tokens.css',
+    `:root, .sniptale-theme-dark, [data-theme=dark], :host([data-theme=dark]),
+.sniptale-theme-light, [data-theme=light], :host([data-theme=light]) { --sniptale-color-sample: #abc; }`
+  );
+  write(
+    root,
     'packages/ui/package.json',
     JSON.stringify({
       exports: { './product-modal': './src/product-modal/index.tsx' },

@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  isFolderId,
+  MAX_FOLDER_COUNT,
+  MAX_PLACEMENTS,
+} from '../../features/media-hub/folders/model';
 import { runWithAssetResourceRead } from '../../composition/persistence/assets/resource-sessions';
 import { prepareLibraryBackup } from '../../workflows/sync-transfer/retained-library';
 import { exportMediaHubBackup, inspectLocalMediaHubBackup } from '../../workflows/media-hub-backup';
@@ -115,9 +120,21 @@ export function serverBackup() {
 }
 
 const ids = z.array(z.string().min(1).max(1024));
+const folderId = z.custom<string>(isFolderId);
+const folderItem = z.union([
+  z.strictObject({ kind: z.literal('scenario-export'), id: folderId, projectId: folderId }),
+  z.strictObject({
+    kind: z.enum(['media', 'video-review', 'video-project', 'image-project', 'scenario-project']),
+    id: folderId,
+  }),
+]);
 const optionsSchema = z
   .strictObject({
     includeDrafts: z.boolean(),
+    includeFolders: z.boolean().optional(),
+    folderItems: z.array(folderItem).max(MAX_PLACEMENTS).optional(),
+    folderIds: z.array(folderId).min(1).max(MAX_FOLDER_COUNT).optional(),
+    folderRevision: folderId.optional(),
     includeSourceMetadata: z.boolean(),
     includeTelemetry: z.boolean(),
     includeWebSnapshots: z.boolean(),
@@ -127,7 +144,34 @@ const optionsSchema = z
       .optional(),
   })
   .refine((value) => (value.scope === 'selected') === !!value.selected)
-  .transform(({ selected, ...flags }) => ({ ...flags, ...(selected ? { selected } : {}) }));
+  .refine((value) => !!value.folderIds === !!value.folderRevision)
+  .refine(
+    ({ folderItems, folderIds, selected, includeFolders }) =>
+      (!folderItems && !folderIds) || (!!selected && includeFolders === true && !!folderItems)
+  )
+  .refine(
+    ({ folderIds, selected }) =>
+      !!folderIds || !selected || Object.values(selected).some((roots) => roots.length > 0)
+  )
+  .refine(({ folderItems, selected }) => {
+    if (!selected || !folderItems) return true;
+    const media = new Set(selected.mediaAssetIds);
+    const scenarios = new Set(selected.scenarioProjectIds);
+    const videos = new Set(selected.videoProjectIds);
+    return folderItems.every((item) => {
+      if (item.kind === 'scenario-project') return scenarios.has(item.id);
+      if (item.kind === 'scenario-export') return scenarios.has(item.projectId);
+      if (item.kind === 'video-project') return videos.has(item.id);
+      return media.has(item.id);
+    });
+  })
+  .transform(({ selected, includeFolders, folderItems, folderIds, folderRevision, ...flags }) => ({
+    ...flags,
+    ...(selected ? { selected } : {}),
+    ...(includeFolders !== undefined ? { includeFolders } : {}),
+    ...(folderItems ? { folderItems } : {}),
+    ...(folderIds && folderRevision ? { folderIds, folderRevision } : {}),
+  }));
 
 export function inspectLibraryExport(raw: unknown) {
   return inspectLocalMediaHubBackup(optionsSchema.parse(raw));
@@ -150,6 +194,8 @@ export async function exportLibraryArchive(raw: unknown, signal: AbortSignal, sn
   if (snapshot) {
     const selection = options.selected;
     if (
+      options.folderIds ||
+      options.folderItems ||
       !selection ||
       selection.mediaAssetIds.length !== 1 ||
       selection.mediaAssetIds[0] !== snapshot.workspace.aggregateId ||
@@ -170,7 +216,11 @@ export async function exportLibraryArchive(raw: unknown, signal: AbortSignal, sn
   void blob.catch(() => undefined);
   try {
     await runWithAssetResourceRead(async () => {
-      const prepared = await prepareLibraryBackup(options, signal);
+      const emptyFolder =
+        options.folderIds &&
+        options.selected &&
+        Object.values(options.selected).every((roots) => roots.length === 0);
+      const prepared = !emptyFolder && (await prepareLibraryBackup(options, signal));
       if (!prepared && mode === 'library') await inspectLocalMediaHubBackup(options);
       await exportMediaHubBackup(options, {
         signal,

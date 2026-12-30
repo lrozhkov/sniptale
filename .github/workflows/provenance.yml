@@ -110,3 +110,14 @@ jobs:
           git-commit: ${{ github.sha }}
           fail-on-error: true
           coverage-reporter-version: v0.6.22
+
+  additional-reports:
+    name: Optional checks
+    needs: [canonical-proof, release-provenance-gate, diagnostic-gate]
+    if: >-
+      !cancelled() &&
+      needs.canonical-proof.result == 'success' &&
+      needs.canonical-proof.outputs.reports-ready == 'true' &&
+      (needs.release-provenance-gate.result == 'success' || needs.diagnostic-gate.result == 'success')
+    permissions: { contents: read }
+    uses: ./.github/workflows/_additional-reports.yml

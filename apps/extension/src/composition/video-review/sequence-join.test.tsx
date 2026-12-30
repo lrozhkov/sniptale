@@ -79,6 +79,8 @@ it('previews both sides and only publishes a transition for a current seam', asy
         />
       )
     );
+    const fades = host.querySelectorAll('.review-inspector-columns > [data-clip-fade]');
+    expect(Array.from(fades, (el) => el.getAttribute('data-clip-fade'))).toEqual(['end', 'start']);
     const preview = translate('gallery.videoReview.sequencePreviewJoin');
     host.querySelector<HTMLButtonElement>(`button[aria-label="${preview}"]`)!.click();
     expect(previewJoin).toHaveBeenCalledWith(5.5, 6.5);
@@ -130,6 +132,10 @@ it.each(['start', 'end'] as const)('previews and disables the free %s fade', (ed
         />
       )
     );
+    const label = translate(
+      edge === 'start' ? 'gallery.videoReview.clipFadeIn' : 'gallery.videoReview.clipFadeOut'
+    );
+    expect(host.querySelector('[role=group]')?.getAttribute('aria-label')).toBe(label);
     host
       .querySelector<HTMLButtonElement>(
         '[aria-label="' + translate('gallery.videoReview.clipFadePreview') + '"]'
@@ -140,6 +146,44 @@ it.each(['start', 'end'] as const)('previews and disables the free %s fade', (ed
     expect(apply).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'clip-fade', edge, seconds: 0 })
     );
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('names each joined edge by its caption and opens the corresponding seam', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const select = vi.fn();
+  const controls = { select } as unknown as Controls;
+  const left = track.clips[0]!;
+  const right = track.clips[1]!;
+  const join = {
+    leftId: left.id,
+    rightId: right.id,
+    settings: { type: 'dissolve' as const, before: 0.4, after: 0.4 },
+  };
+  const joined = { ...track, joins: [join] };
+  try {
+    act(() =>
+      root.render(
+        <>
+          <ClipFadeField controls={controls} track={joined} clip={left} edge="end" />
+          <ClipFadeField controls={controls} track={joined} clip={right} edge="start" />
+        </>
+      )
+    );
+    const buttons = host.querySelectorAll('button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]!.textContent).toContain(translate('gallery.videoReview.clipFadeOut'));
+    expect(buttons[1]!.textContent).toContain(translate('gallery.videoReview.clipFadeIn'));
+    for (const button of buttons) {
+      expect(button.getAttribute('aria-label')).toBe(button.textContent);
+      expect(button.title).toBe(translate('gallery.videoReview.clipFadeJoin'));
+      button.click();
+      expect(select).toHaveBeenLastCalledWith({ trackId, clipId: right.id, leftId: left.id }, 6);
+    }
+    expect(select).toHaveBeenCalledTimes(2);
   } finally {
     act(() => root.unmount());
   }

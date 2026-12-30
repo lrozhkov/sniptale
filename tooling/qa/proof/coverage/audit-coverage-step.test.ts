@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import { collectFullCoverageAuditStep } from './audit-coverage-step.mjs';
+import {
+  collectFullCoverageAuditStep,
+  collectDiagnosticProductCoverage,
+} from './audit-coverage-step.mjs';
 import { recordSuccessfulFullUnitProof } from '../unit/unit-test-proof.mjs';
 import {
   createCoverageProofInputs,
@@ -19,7 +22,7 @@ import { writeCanonicalCoverageArtifacts } from './coverage-audit-report.mjs';
 
 vi.mock('./coverage-audit-report.mjs', () => ({
   CANONICAL_COVERAGE_DIRECTORY: '.tmp/coverage/canonical',
-  collectCoverageAuditReport: vi.fn(() => ({ error: null })),
+  collectCoverageAuditReport: vi.fn(() => ({ error: null, prod: { missing: 0 } })),
   formatCoverageAuditReport: vi.fn(() => 'coverage accepted'),
   writeCanonicalCoverageArtifacts: vi.fn(),
 }));
@@ -156,4 +159,76 @@ it('refuses publication when the candidate changes after collection', async () =
   expect(result.status).toBe('failed');
   expect(writeCanonicalCoverageArtifacts).not.toHaveBeenCalled();
   expect(recordSuccessfulCoverageProof).not.toHaveBeenCalled();
+});
+
+it('runs diagnostic product coverage once without replacing the canonical artifacts', async () => {
+  const cwd = createTempRoot('proof-diagnostic-');
+  const file = 'apps/extension/src/example.test.ts';
+  const report = { files: [{ file, state: 'passed', tests: [{ state: 'passed' }] }] };
+  const inputs = { inputDigest: 'stable', testFiles: [file] };
+  vi.mocked(resolveReusableCoverageProof).mockReturnValue({ matched: false });
+  vi.mocked(createCoverageProofInputs).mockReturnValue(inputs);
+  const fs = await import('node:fs');
+  vi.mocked(runCoverageWithTimeoutRetry).mockImplementationOnce(async ({ root, expectedFiles }) => {
+    expect(expectedFiles).toEqual([file]);
+    const reportPath = root + '/coverage-final.json';
+    fs.writeFileSync(reportPath, '{}');
+    return { status: 0, reportPath, attempts: [{ report }], passedOnAttempt2: false };
+  });
+  const result = await collectDiagnosticProductCoverage({ cwd });
+  expect(result).toMatchObject({
+    step: { status: 'ok' },
+    testFiles: [file],
+    coverageReportText: '{}',
+  });
+  expect(runCoverageWithTimeoutRetry).toHaveBeenCalledOnce();
+  expect(writeCanonicalCoverageArtifacts).not.toHaveBeenCalled();
+  expect(recordSuccessfulCoverageProof).not.toHaveBeenCalled();
+  expect(recordSuccessfulFullUnitProof).not.toHaveBeenCalled();
+});
+
+it('refuses incomplete sealed tests and edits after a full run before local admission', async () => {
+  const file = 'apps/extension/src/selected.test.ts';
+  const inputs = { inputDigest: 'original', testFiles: [file] };
+  vi.mocked(resolveReusableCoverageProof).mockReturnValue({
+    matched: true,
+    inputs,
+    source: 'local proof',
+    proof: { proofDigest: 'proof' },
+  });
+  for (const [name, state] of [
+    ['other.test.ts', 'passed'],
+    [file, 'skipped'],
+    [file, 'passed'],
+  ]) {
+    vi.mocked(readUnitAttemptEvidence).mockReturnValue({
+      attempts: [{ report: { files: [{ file: name, state, tests: [{ state }] }] } }],
+    });
+    vi.mocked(createCoverageProofInputs).mockReturnValue({ inputDigest: 'modified' });
+    const result = await collectDiagnosticProductCoverage({ allowRun: false });
+    expect(result?.step.status).toBe('failed');
+  }
+  expect(runCoverageWithTimeoutRetry).not.toHaveBeenCalled();
+  expect(materializeReusableCoverageProof).not.toHaveBeenCalled();
+  expect(recordSuccessfulCoverageProof).not.toHaveBeenCalled();
+});
+
+it('retains a single rejected coverage launch as an interruption before any retry', async () => {
+  const { runUnitTests } = await import('../unit/verify-unit-tests.mjs');
+  const actual = await vi.importActual<typeof import('./coverage-timeout-retry.mjs')>(
+    './coverage-timeout-retry.mjs'
+  );
+  vi.mocked(resolveReusableCoverageProof).mockReturnValue({ matched: false });
+  vi.mocked(createCoverageProofInputs).mockReturnValue({
+    inputDigest: 'stable',
+    testFiles: ['apps/extension/src/example.test.ts'],
+  });
+  vi.mocked(runUnitTests).mockRejectedValueOnce(
+    Object.assign(new Error('abort'), { name: 'AbortError' })
+  );
+  vi.mocked(runCoverageWithTimeoutRetry).mockImplementationOnce(actual.runCoverageWithTimeoutRetry);
+  const result = await collectDiagnosticProductCoverage({ cwd: createTempRoot('proof-abort-') });
+  expect(result).toMatchObject({ attempted: true, interrupted: true, step: { status: 'failed' } });
+  expect(runUnitTests).toHaveBeenCalledOnce();
+  expect(recordSuccessfulFullUnitProof).not.toHaveBeenCalled();
 });

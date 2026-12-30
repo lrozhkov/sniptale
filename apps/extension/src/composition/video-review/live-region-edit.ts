@@ -16,7 +16,9 @@ import {
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import {
   rectangleProperties,
-  sampleRectangle,
+  localRectanglePose,
+  sampleLocalRectangle,
+  validRectangleOuterTransform,
   type RectangleValues,
 } from '../../features/video/project/motion/rectangle';
 
@@ -53,14 +55,17 @@ const whole = { left: 0, top: 0, right: 1, bottom: 1 };
 export type LiveLayout = { limits: typeof whole; aspect: number };
 export function liveLayout(
   source: { width?: number | undefined; height?: number | undefined },
-  canvas?: QuickEditCanvasSize
+  canvas?: QuickEditCanvasSize,
+  sourceCrop?: QuickEditRect
 ) {
   if (!source.width || !source.height || !canvas) return { limits: whole, aspect: 1 };
   const size = { width: source.width, height: source.height };
   const aspect = (size.width * canvas.height) / (size.height * canvas.width);
-  const limits = canvas.crop
-    ? liveSourceLimits(size, fitQuickEditSourceCrop(size, canvas, canvas.crop))
-    : whole;
+  const limits = sourceCrop
+    ? liveSourceLimits(size, sourceCrop)
+    : canvas.crop
+      ? liveSourceLimits(size, fitQuickEditSourceCrop(size, canvas, canvas.crop))
+      : whole;
   return { limits, aspect };
 }
 export function liveSample(frame: RectangleValues): QuickEditRect {
@@ -152,9 +157,10 @@ export function applyLiveArea(
   area: QuickEditRect,
   source: boolean,
   layout: LiveLayout,
-  locked: boolean
+  locked: boolean,
+  space: 'displayed' | 'local' = 'displayed'
 ) {
-  const frame = sampleRectangle(clip, clip, at);
+  const frame = sampleLocalRectangle(clip, clip, at);
   const sample = source ? constrainSample(area, layout) : liveSample(frame);
   if (!sample) return clip;
   const resized = sample.width !== frame.sourceWidth || sample.height !== frame.sourceHeight;
@@ -162,13 +168,15 @@ export function applyLiveArea(
     ? locked && resized && !clip.fullFrame
       ? fitLiveBox(frame, (layout.aspect * sample.width) / sample.height)
       : null
-    : area;
+    : space === 'displayed' && clip.outer
+      ? localRectanglePose({ ...frame, ...area }, clip.outer)
+      : area;
   const edits: RectangleEdits = [];
   let next = clip;
   for (const axis of liveAxes) {
     for (const name of [axis, fields[axis]] as const) {
       const value = name === axis ? box?.[axis] : source ? sample[axis] : undefined;
-      if (value === undefined || value === frame[name]) continue;
+      if (value === undefined || Math.abs(value - frame[name]!) < 1e-12) continue;
       if (!rectangleProperties[name].accepts(value)) return clip;
       const curve = clip.keys?.[name];
       if (!curve) {
@@ -181,5 +189,12 @@ export function applyLiveArea(
     }
   }
   if (!liveValues(next)) return clip;
-  return edits.length ? editRectangleKeys(next, edits) : next;
+  if (!edits.length)
+    return next.outer && !validRectangleOuterTransform(next.outer, next) ? clip : next;
+  try {
+    return editRectangleKeys(next, edits);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'invalid-shape') return clip;
+    throw error;
+  }
 }

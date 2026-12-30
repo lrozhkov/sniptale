@@ -3,6 +3,7 @@ import {
   findVideoExportSampleWindowIndex,
   normalizeVideoExportSample,
   projectVideoExportSize,
+  videoBitrateBudget,
   selectVideoExportSampleFrame,
   videoExportSampleWindows,
 } from './size-estimate';
@@ -180,4 +181,18 @@ it('selects a sample frame by converting microseconds, enforcing dimensions firs
       windows
     )
   ).toThrow('Sample dimensions changed');
+});
+
+it('reserves sound and the same mux allowance as the estimate before choosing a VBR target', () => {
+  const seconds = 3.12;
+  const target = 321456;
+  const budget = videoBitrateBudget(target, seconds, 128000)!;
+  expect(videoBitrateBudget(target, seconds, 0)).toEqual(budget + 128000);
+  const size = (rate: number) =>
+    projectVideoExportSize([{ bytes: (rate / 8) * seconds, seconds }], seconds, 128000).bytes;
+  expect(size(budget)).toBeLessThanOrEqual(target);
+  expect(size(budget + 1)).toBeGreaterThan(target);
+  expect(videoBitrateBudget(4096, seconds, 0)).toBeNull();
+  expect(videoBitrateBudget(4096 + 16320, 1, 128000)).toBeNull();
+  expect(videoBitrateBudget(target, 0, 0)).toBeNull();
 });

@@ -194,6 +194,7 @@ it('wires compact search, sort, and centered view-mode controls without manual r
   expect(props.onSearchChange).toHaveBeenCalled();
   expect(props.onSortModeChange).toHaveBeenCalledWith('name-asc');
   expect(props.onViewModeChange).toHaveBeenCalledWith('list');
+  expect(container?.querySelector('[data-application-mark="library"]')).not.toBeNull();
   expect(container?.textContent).toContain('gallery.app.title');
   expect(container?.textContent).not.toContain('gallery.app.description');
 });
@@ -205,6 +206,7 @@ it('keeps Trash search, sort and all view controls without Library actions', () 
     selectedItems: [createMediaItem({ id: 'selected' })],
   });
   const input = container?.querySelector<HTMLInputElement>('input');
+  expect(container?.querySelector('[data-application-mark]')).toBeNull();
   expect(container?.textContent).toContain('gallery.app.trashTitle');
   expect(input?.value).toBe('deleted');
   expect(input?.getAttribute('aria-label')).toBe('gallery.app.trashSearchLabel');

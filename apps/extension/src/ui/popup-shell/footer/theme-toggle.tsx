@@ -1,22 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { createLogger } from '@sniptale/platform/observability/logger';
-import { THEME_PREFERENCE_CHANGE_EVENT } from '@sniptale/ui/branding';
 import { translate } from '../../../platform/i18n/popup';
 import {
-  getStoredThemePreference,
-  resolveAppTheme,
+  getAppThemeSnapshot,
+  subscribeAppTheme,
   setAppThemePreference,
-  type AppTheme,
   type AppThemePreference,
 } from '../../theme/index';
 
 const logger = createLogger({ namespace: 'shared:ui:popup-footer' });
-function resolveFooterTheme(): AppTheme {
-  const preference = getStoredThemePreference() ?? 'system';
-
-  return resolveAppTheme(preference);
-}
 
 function getFooterThemeButtonClassName() {
   return [
@@ -69,44 +62,14 @@ function getThemeToggleIcon(preference: AppThemePreference) {
   return Monitor;
 }
 
-function usePopupFooterThemeState() {
-  const [theme, setTheme] = useState<AppTheme>(() => resolveFooterTheme());
-  const [preference, setPreference] = useState<AppThemePreference>(
-    () => getStoredThemePreference() ?? 'system'
-  );
-
-  useEffect(() => {
-    const updateTheme = () => {
-      setPreference(getStoredThemePreference() ?? 'system');
-      setTheme(resolveFooterTheme());
-    };
-
-    updateTheme();
-    window.addEventListener(THEME_PREFERENCE_CHANGE_EVENT, updateTheme);
-
-    return () => {
-      window.removeEventListener(THEME_PREFERENCE_CHANGE_EVENT, updateTheme);
-    };
-  }, []);
-
-  return {
-    preference,
-    setNextPreference: (nextPreference: AppThemePreference) => {
-      void setAppThemePreference(nextPreference)
-        .then((nextTheme) => {
-          setPreference(nextPreference);
-          setTheme(nextTheme);
-        })
-        .catch((error) => {
-          logger.error('Failed to persist popup footer theme preference', error);
-        });
-    },
-    theme,
-  };
-}
-
 export function PopupFooterThemeToggle() {
-  const { preference, setNextPreference, theme } = usePopupFooterThemeState();
+  const snapshot = useSyncExternalStore(
+    subscribeAppTheme,
+    getAppThemeSnapshot,
+    getAppThemeSnapshot
+  );
+  const preference = snapshot.preference ?? 'system';
+  const [failed, setFailed] = useState(false);
   const nextPreference = getNextThemePreference(preference);
   const ThemeIcon = getThemeToggleIcon(preference);
 
@@ -121,14 +84,27 @@ export function PopupFooterThemeToggle() {
     >
       <button
         type="button"
-        data-popup-hint={getThemeToggleTitle(preference)}
-        aria-label={translate('popup.common.footerThemeToggleAria')}
+        data-popup-hint={
+          failed ? translate('common.errors.saveFailed') : getThemeToggleTitle(preference)
+        }
+        aria-label={`${translate('popup.common.footerThemeToggleAria')} · ${getThemePreferenceLabel(preference)}`}
         data-theme-preference={preference}
-        data-resolved-theme={theme}
-        onClick={() => setNextPreference(nextPreference)}
+        data-resolved-theme={snapshot.theme}
+        onClick={() => {
+          setFailed(false);
+          void setAppThemePreference(nextPreference).catch((error) => {
+            setFailed(true);
+            logger.error('Failed to persist popup footer theme preference', error);
+          });
+        }}
         className={getFooterThemeButtonClassName()}
       >
         <ThemeIcon className="h-3.5 w-3.5" />
+        {failed && (
+          <span role="alert" className="sr-only">
+            {translate('common.errors.saveFailed')}
+          </span>
+        )}
       </button>
     </div>
   );

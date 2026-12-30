@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { fitQuickEditSourceCrop } from '../../features/video/review/advanced/canvas';
 import { liveSourceRect } from '../../features/video/project/motion/live-region';
+import { sampleRectangle } from '../../features/video/project/motion/rectangle';
 import {
   createReviewRectangle,
   editRectangleKeys,
@@ -17,6 +18,21 @@ const size = { width: 1920, height: 1080 };
 const canvas = { width: 720, height: 720, crop: { x: 0.5, y: 0.25, width: 0.25, height: 0.5 } };
 const layout = liveLayout(size, canvas);
 const crop = fitQuickEditSourceCrop(size, canvas, canvas.crop);
+it('edits the displayed live region without moving the sampled source after a group rotation', () => {
+  const clip = {
+    ...createReviewRectangle(0, 4, 0, true),
+    outer: { x: 0.7, y: -0.5, rotation: 90, scale: 1.5, aspect: 2 },
+  };
+  const frame = sampleRectangle(clip, clip, 1);
+  const moved = applyLiveArea(clip, 1, { ...frame, x: frame.x + 0.15 }, false, layout, true);
+  expect(moved.y).toBeCloseTo(clip.y - 0.2, 10);
+  expect(moved.x).toBe(clip.x);
+  expect(liveSample(moved)).toEqual(liveSample(clip));
+  const result = sampleRectangle(moved, moved, 1);
+  expect(result.x).toBeCloseTo(frame.x + 0.15, 10);
+  expect(result.y).toBeCloseTo(frame.y, 10);
+});
+
 it.each([0.5, 2])(
   'fits a new region to a square crop and edits at the source time at %sx',
   (rate) => {

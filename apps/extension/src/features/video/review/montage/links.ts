@@ -1,6 +1,7 @@
 import type { QuickEditAdvancedContent } from '../advanced/types';
 import { sameReviewValue } from '../history-value';
-import type { ReviewVisualPlacement } from '../visual-anchor';
+import { phaseAt, type ReviewVisualPlacement } from '../visual-anchor';
+import { SpeedRamp } from '../speed-ramp';
 import { anchorSequenceVisual, bindingKey, validateBindingOwners } from './anchors';
 import { clipEnd, endsAt } from './clock';
 import type { ReviewSequence, SequenceBinding, SequenceClip, SequenceTrack } from './model';
@@ -77,16 +78,29 @@ export function unchangedClock(a: VisualItem, b: VisualItem) {
 }
 
 function captureVisualClock(clip: SequenceClip, item: VisualItem) {
-  const intervals = item.visualAnchor ?? [{ start: item.start, end: item.end, rate: 1, offset: 0 }];
+  const intervals: NonNullable<ReviewVisualPlacement['visualAnchor']> = item.visualAnchor ?? [
+    { start: item.start, end: item.end, rate: 1, offset: 0 },
+  ];
   return intervals.flatMap((part) => {
     if (part.end <= clip.start || part.start >= clipEnd(clip)) return [];
     const placement: ReviewVisualPlacement = { start: part.start, end: part.end };
     const local = anchorSequenceVisual(clip, placement);
-    return local.visualAnchor!.map((span) => ({
-      ...span,
-      offset: part.offset + span.offset / part.rate,
-      rate: span.rate * part.rate,
-    }));
+    return local.visualAnchor!.map((span) => {
+      // Only a translation can carry an existing non-linear clock without changing its phase.
+      if (part.ramp) {
+        if (span.ramp || span.rate !== 1 || span.freezeId) throw new RangeError('invalid-anchor');
+        const origin = part.start + span.offset;
+        const parent = SpeedRamp.restore(part.ramp, part.rate, part.start, part.end);
+        const ramp = parent.translate(span.start - origin).store(span.start, span.end);
+        return { ...span, rate: part.rate, offset: phaseAt(part, origin), ramp };
+      }
+      if (span.ramp && part.rate !== 1) throw new RangeError('invalid-anchor');
+      return {
+        ...span,
+        offset: part.offset + span.offset / part.rate,
+        rate: span.rate * part.rate,
+      };
+    });
   });
 }
 

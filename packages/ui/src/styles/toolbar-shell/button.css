@@ -128,7 +128,7 @@
   color: var(--sniptale-text-muted);
   font-family: inherit;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition:
     var(--sniptale-control-surface-transition),
     box-shadow var(--sniptale-control-hover-duration, 120ms) ease,
@@ -417,6 +417,7 @@
 }
 .sniptale-dismiss-button:hover:not(:disabled),
 .sniptale-btn.sniptale-btn-close:hover:not(:disabled) {
+  background: var(--sniptale-color-surface-hover) !important;
   color: var(--sniptale-color-text-primary-strong) !important;
 }
 .sniptale-dismiss-button:focus-visible:not([data-focus-restoration='pointer']),
@@ -465,7 +466,7 @@
 }
 .sniptale-content-toolbar-adopted .sniptale-btn[data-content-tool='true']:hover:not(:disabled) {
   border-color: var(--sniptale-control-edge);
-  background: transparent;
+  background: var(--sniptale-color-surface-hover);
 }
 .sniptale-content-toolbar-adopted .sniptale-btn[data-content-tool='true'][data-active='true'] {
   border-color: var(--sniptale-control-focus-edge);
@@ -475,6 +476,7 @@
 }
 .sniptale-content-toolbar-adopted
   .sniptale-btn[data-content-tool='true'][data-active='true']:hover:not(:disabled) {
+  background: var(--sniptale-color-surface-hover);
   border-color: color-mix(
     in srgb,
     var(--sniptale-color-accent) 72%,

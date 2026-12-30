@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { GalleryFolderContext } from '../folders/navigation';
 import { GalleryAudioPreview } from './audio-preview';
 import { Skeleton } from '@sniptale/ui/skeleton';
 import { SearchX, Trash2 } from 'lucide-react';
@@ -77,6 +79,21 @@ function GalleryLoadingState({ viewMode }: { viewMode: GalleryMainContentProps['
   );
 }
 
+function GalleryEmptyContent(
+  props: Pick<GalleryMainContentProps, 'folderFilter' | 'libraryEmpty'>
+) {
+  const view = useContext(GalleryFolderContext);
+  if (!view?.folders.active) return <GalleryEmptyState {...props} />;
+  return (
+    <p
+      role="status"
+      className="py-6 text-center text-[13px] text-[var(--sniptale-color-text-secondary)]"
+    >
+      {translate(view.query.trim() ? 'gallery.folders.noMatches' : 'gallery.folders.empty')}
+    </p>
+  );
+}
+
 function renderGalleryGridContent(
   props: Pick<
     GalleryMainContentProps,
@@ -130,7 +147,7 @@ function renderGalleryGridContent(
       );
     }
     return (
-      <GalleryEmptyState folderFilter={props.folderFilter} libraryEmpty={props.libraryEmpty} />
+      <GalleryEmptyContent folderFilter={props.folderFilter} libraryEmpty={props.libraryEmpty} />
     );
   }
 

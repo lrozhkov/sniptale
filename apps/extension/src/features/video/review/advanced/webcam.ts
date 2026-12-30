@@ -1,3 +1,4 @@
+import type { RampFormat } from '../speed-ramp-storage';
 import { isCameraShadowDirection } from '../../project/camera/shadow-direction';
 import {
   getOrderedCameraHiddenRanges,
@@ -192,7 +193,7 @@ function parseItems<T extends { id: string }>(
 /** Strict persisted boundary: malformed present camera content never disappears silently. */
 export function parseQuickEditWebcam(
   value: unknown,
-  options?: { allowAnchors?: boolean }
+  options?: { allowAnchors?: boolean; format?: RampFormat | undefined }
 ): QuickEditWebcam | null {
   if (
     !isRecord(value) ||
@@ -211,7 +212,7 @@ export function parseQuickEditWebcam(
   const readSpans: ReadWebcamSpans = (raw, duration) => {
     if (raw === undefined) return undefined;
     if (!options?.allowAnchors || !Array.isArray(raw) || raw.length > remainingSpans) return null;
-    const spans = parseReviewVisualAnchor(raw, duration);
+    const spans = parseReviewVisualAnchor(raw, duration, { format: options?.format });
     if (!spans || !isCanonicalReviewVisualAnchor(spans)) return null;
     remainingSpans -= spans.length;
     return spans;

@@ -143,7 +143,9 @@ function isExportCodec(
     typeof value === 'string' &&
     (mimeType === 'video/mp4'
       ? /^(avc1\.[a-f0-9]{6}|hvc1\.[a-z0-9.]+|vp09\.[0-9.]+)$/iu.test(value)
-      : /^(vp8|vp09\.[0-9.]+)$/u.test(value)) &&
+      : /^(vp8|vp09\.[0-9.]+|av01\.0\.(?:00|01|04|05|08|09|12|13|14|16|17|18)M\.08)$/u.test(
+          value
+        )) &&
     value.length <= 128
   );
 }

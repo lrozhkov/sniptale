@@ -7,6 +7,7 @@ import type { createReviewDisplayMap } from '../../../../apps/extension/src/feat
 import type { ReviewEdit } from '../../../../apps/extension/src/features/video/review/types';
 import { reviewRenderFrameSchedule } from '../../../../apps/extension/src/workflows/video-review/render-schedule';
 import { translate } from './catalog-fixture';
+import { openGalleryPreviewBackgroundInspector } from './inspector-utilities';
 import { clickReviewExport } from './quick-editor-media-fixture';
 import type { staticTextControls } from './preview-performance-scenarios';
 import type { PreviewEffectWindow } from './preview-visible-frames';
@@ -358,16 +359,7 @@ async function saveGalleryExport(
   }
 }
 
-export async function openGalleryPreviewBackgroundInspector(dialog: Locator) {
-  await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
-  await dialog
-    .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-    .click();
-  await dialog
-    .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
-    .click();
-  return dialog.locator('[data-ui="gallery.videoReview.backgroundInspector"]');
-}
+export { openGalleryPreviewBackgroundInspector };
 
 async function pausedBackgroundEdit(page: Page, dialog: Locator, front: Locator, info: TestInfo) {
   const thumbnail = () =>

@@ -298,6 +298,7 @@ function SourceRangeEdge({
       type="button"
       role="slider"
       data-source-edge={edge}
+      aria-keyshortcuts={props.disabled ? undefined : 'ArrowLeft ArrowRight Home End'}
       disabled={props.disabled}
       aria-label={translate(
         edge === 'start' ? 'videoEditor.app.sourceMarkIn' : 'videoEditor.app.sourceMarkOut'

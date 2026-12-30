@@ -498,6 +498,10 @@ function convertSourceTake(args: {
   const baseReference =
     (args.playbackClock ? args.input.audioTimeline : args.audio.voiceoverSegments) ??
     source.reference;
+  // Native SourceVoiceover documents only admit constant-rate references.
+  // Never materialize a Cut using a ramp's plateau as the speed of the whole span.
+  if (baseReference.some((part) => part.ramp) || take.sourceAnchor?.some((span) => span.ramp))
+    return { issue: { kind: 'audio-input', lane, clipId: clip.id } };
   const hasRatedSpan = take.sourceAnchor?.some((span) => span.rate !== undefined) ?? false;
   let reference: ReviewTimeSegment[];
   if (hasRatedSpan) {

@@ -43,7 +43,14 @@ it('reads only Review projects and independently available videos from the serve
     { ...media, type: 'remote' },
   ]);
   const result = await source.list();
-  expect(result.projects).toEqual([{ ...project, thumbnailId: entry.id }]);
+  expect(result.projects).toEqual([
+    {
+      ...project,
+      thumbnailId: entry.id,
+      folderItem: { kind: 'video-review', id: 'p' },
+    },
+  ]);
+  expect(result.videos[0]?.folderItem).toEqual({ kind: 'media', id: 'recording:a' });
   expect(result.videos).toHaveLength(1);
   connection.read.mockResolvedValueOnce(null);
   await source.thumbnail(entry.id, controller.signal);

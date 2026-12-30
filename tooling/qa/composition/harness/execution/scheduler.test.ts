@@ -69,6 +69,61 @@ it('uses the bounded profile and assembles canonical results independent of comp
   });
 });
 
+it('limits full checkers at 7168 MiB without freeing a new slot for another lane', async () => {
+  const workerRunner = vi.fn(async ({ lane }: { lane: string }) => laneValue(lane));
+  const scheduler = vi.fn(runBoundedTasks);
+  await collectScheduledHarnessStepResults(
+    { ...context, harnessTargetFiles: ['package-lock.json'] },
+    {
+      profile: { ...profile, cpuTokens: 3, memoryMiB: 7168, vitestMaxWorkers: 2 },
+      scheduler,
+      workerRunner,
+    }
+  );
+
+  const tasks = scheduler.mock.calls[0]?.[0];
+  expect(tasks?.find(({ id }) => id === 'typecheck')).toMatchObject({
+    cpuTokens: 3,
+    memoryMiB: 5120,
+    exclusive: true,
+    workers: 1,
+    executionProfile: { checkerCount: 1 },
+  });
+  expect(workerRunner).toHaveBeenCalledWith(
+    expect.objectContaining({ lane: 'typecheck', typecheckCheckerCount: 1, singleThreadedGo: true })
+  );
+  expect(tasks?.find(({ id }) => id === 'static')).toMatchObject({ cpuTokens: 2, memoryMiB: 2048 });
+  expect(tasks?.find(({ id }) => id === 'tests')).toMatchObject({ cpuTokens: 2, workers: 2 });
+});
+
+it('isolates a constrained full typecheck but still overlaps eligible harness lanes', async () => {
+  const local = { ...profile, memoryMiB: 7168, vitestMaxWorkers: 2 };
+  async function overlaps(files: string[]) {
+    const active = new Set<string>();
+    const pairs = new Set<string>();
+    const workerRunner = vi.fn(async ({ lane }: { lane: string }) => {
+      for (const other of active) pairs.add([other, lane].sort().join('+'));
+      active.add(lane);
+      await Promise.resolve();
+      active.delete(lane);
+      return laneValue(lane);
+    });
+    await collectScheduledHarnessStepResults(
+      { ...context, harnessTargetFiles: files },
+      { profile: local, workerRunner }
+    );
+    expect(workerRunner).toHaveBeenCalledTimes(4);
+    return pairs;
+  }
+
+  const full = await overlaps(['tsconfig.json']);
+  expect([...full].some((pair) => pair.includes('typecheck'))).toBe(false);
+  expect(full.has('static+tests')).toBe(true);
+  expect((await overlaps(['tooling/qa/wrappers/checkpoint.test.ts'])).has('static+typecheck')).toBe(
+    true
+  );
+});
+
 it('adapts every lane to the smallest supported CPU profile', () => {
   expect(
     createHarnessLaneTasks({

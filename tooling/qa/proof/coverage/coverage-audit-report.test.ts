@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 
 import {
   collectCoverageAuditReport,
+  formatCoverageAuditReport,
   collectProductionCoverageFiles,
   getCoverageOwnerKey,
   writeCanonicalCoverageArtifacts,
@@ -103,4 +104,29 @@ it('blocks missing, malformed, and outside-root coverage inputs', () => {
   expect(collectCoverageAuditReport({ root: outsideRoot }).error).toContain(
     'outside repository root'
   );
+});
+
+it('distinguishes zero hits from missing files and code without executable lines', () => {
+  const root = createTempRoot('coverage-states-');
+  const [zero, empty, missing] = ['zero', 'empty', 'missing'].map(
+    (name) => 'apps/extension/src/background/' + name + '.ts'
+  );
+  for (const name of [zero, empty, missing]) writeFile(root, name, 'export const value = true;\n');
+  writeCoverage(root, [zero, empty]);
+  const file = root + '/.tmp/coverage/unit/coverage-final.json';
+  const map = JSON.parse(fs.readFileSync(file, 'utf8'));
+  map[root + '/' + zero].statementMap = {
+    0: { start: { line: 1, column: 0 }, end: { line: 1, column: 12 } },
+  };
+  map[root + '/' + zero].s = { 0: 0 };
+  fs.writeFileSync(file, JSON.stringify(map));
+  const result = collectCoverageAuditReport({ root });
+  expect(result.prod).toMatchObject({
+    missing: 1,
+    missingFiles: [missing],
+    zeroCoverage: [zero],
+    noExecutableLines: [empty],
+  });
+  expect(formatCoverageAuditReport(result)).toContain('Zero coverage: ' + zero);
+  expect(formatCoverageAuditReport(result)).toContain('Missing coverage: ' + missing);
 });

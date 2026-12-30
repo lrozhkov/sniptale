@@ -1,6 +1,7 @@
 import { inspectEditorVectorCanvas } from '../../../features/editor/document/vector-document';
+import { acceptsCanvasVersion } from '../../../features/editor/document/canvas-content';
 import {
-  EDITOR_RASTER_BINARY_FIELDS,
+  EDITOR_CANVAS_RASTER_RESOURCES,
   inspectEditorRasterCanvas,
 } from '../../../features/editor/document/raster-state';
 import { isEditorCompositionBase } from '../../../features/editor/document/guards';
@@ -30,7 +31,7 @@ const CANVAS_BINARY_FIELDS = new Set([
   'sniptaleBackgroundImageData',
   'sniptaleSimplifySourceData',
   'sniptaleBlurSourceData',
-  ...EDITOR_RASTER_BINARY_FIELDS,
+  ...EDITOR_CANVAS_RASTER_RESOURCES,
 ]);
 const ASSET_URL_PREFIX = 'sniptale-asset:';
 
@@ -290,7 +291,13 @@ function hasValidCanvasAssetUrls(value: unknown, declaredIds: ReadonlySet<string
 export function parsePersistedEditorDocument(value: unknown): PersistedEditorDocument | null {
   if (
     !isRecord(value) ||
-    (value['version'] !== 3 && value['version'] !== 4 && value['version'] !== 5)
+    (value['version'] !== 3 &&
+      value['version'] !== 4 &&
+      value['version'] !== 5 &&
+      value['version'] !== 6 &&
+      value['version'] !== 7 &&
+      value['version'] !== 8 &&
+      value['version'] !== 9)
   )
     return null;
   const sourceImage = parsePointer(value['sourceImage']);
@@ -298,7 +305,13 @@ export function parsePersistedEditorDocument(value: unknown): PersistedEditorDoc
   const browserFrame = parseBrowserFrame(value['browserFrame']);
   const assets = parseAssets(value['assets']);
   const vectorDefinitions: Record<string, PersistedEditorAssetPointer> = {};
-  if (value['version'] === 5) {
+  if (
+    value['version'] === 5 ||
+    value['version'] === 6 ||
+    value['version'] === 7 ||
+    value['version'] === 8 ||
+    value['version'] === 9
+  ) {
     if (
       !isRecord(value['vectorDefinitions']) ||
       Object.keys(value['vectorDefinitions']).length > 1000
@@ -339,6 +352,7 @@ export function parsePersistedEditorDocument(value: unknown): PersistedEditorDoc
   let canvas: unknown;
   try {
     canvas = JSON.parse(value['canvasJson']);
+    if (!acceptsCanvasVersion(canvas, value['version'] - 1)) return null;
     const raster = inspectEditorRasterCanvas(
       canvas,
       (resource): resource is string =>
@@ -378,8 +392,12 @@ export function parsePersistedEditorDocument(value: unknown): PersistedEditorDoc
   if (richShapes === null) return null;
 
   return {
-    ...(value['version'] === 5
-      ? { version: 5 as const, vectorDefinitions }
+    ...(value['version'] === 5 ||
+    value['version'] === 6 ||
+    value['version'] === 7 ||
+    value['version'] === 8 ||
+    value['version'] === 9
+      ? { version: value['version'], vectorDefinitions }
       : { version: value['version'] }),
     sourceImage: { assetId: sourceImage.assetId },
     ...(base === undefined

@@ -5,15 +5,15 @@ import {
   createGuideStep,
   createGuideImageBlock,
 } from '../../../features/scenario/project/public';
-const { blobToDataUrlMock, getScenarioAssetMock, getScenarioProjectMock } = vi.hoisted(() => ({
+const { blobToDataUrlMock, readAsset, readDocument } = vi.hoisted(() => ({
   blobToDataUrlMock: vi.fn(),
-  getScenarioAssetMock: vi.fn(),
-  getScenarioProjectMock: vi.fn(),
+  readAsset: vi.fn(),
+  readDocument: vi.fn(),
 }));
 vi.mock('../../../composition/persistence/scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../composition/persistence/scenario/projects')>()),
-  getScenarioAsset: getScenarioAssetMock,
-  getScenarioProject: getScenarioProjectMock,
+  readCommittedScenarioAsset: readAsset,
+  readCommittedScenarioCurrentDocument: readDocument,
 }));
 vi.mock('../../../platform/media-utils/data-url', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../platform/media-utils/data-url')>()),
@@ -25,7 +25,7 @@ import { buildScenarioProjectStepPayload } from './step-payload';
 beforeEach(() => {
   vi.clearAllMocks();
   blobToDataUrlMock.mockResolvedValue('data:image/png;base64,preview');
-  getScenarioAssetMock.mockResolvedValue(createScenarioAssetEntry());
+  readAsset.mockResolvedValue(createScenarioAssetEntry());
 });
 
 function projectWithCapture() {
@@ -61,7 +61,7 @@ function projectWithCapture() {
 }
 
 it('builds capture session previews from the canonical guide and durable image bytes', async () => {
-  getScenarioProjectMock.mockResolvedValue(projectWithCapture());
+  readDocument.mockResolvedValue({ project: projectWithCapture() });
   expect(await buildScenarioProjectStepPayload('project-1')).toEqual({
     recentSteps: [
       expect.objectContaining({
@@ -78,16 +78,16 @@ it('builds capture session previews from the canonical guide and durable image b
 
 it('returns empty previews for absent selection, missing project and missing image', async () => {
   expect(await buildScenarioProjectStepPayload(null)).toEqual({ recentSteps: [] });
-  getScenarioProjectMock.mockResolvedValue(undefined);
+  readDocument.mockResolvedValue(undefined);
   expect(await buildScenarioProjectStepPayload('missing')).toEqual({ recentSteps: [] });
-  getScenarioProjectMock.mockResolvedValue(projectWithCapture());
-  getScenarioAssetMock.mockResolvedValue(undefined);
+  readDocument.mockResolvedValue({ project: projectWithCapture() });
+  readAsset.mockResolvedValue(undefined);
   expect(await buildScenarioProjectStepPayload('project-1')).toEqual({ recentSteps: [] });
 });
 
 it('retains the image MIME type when stored bytes have an empty Blob type', async () => {
-  getScenarioProjectMock.mockResolvedValue(projectWithCapture());
-  getScenarioAssetMock.mockResolvedValue(
+  readDocument.mockResolvedValue({ project: projectWithCapture() });
+  readAsset.mockResolvedValue(
     createScenarioAssetEntry({ file: new File(['asset'], 'asset-1'), mimeType: 'image/png' })
   );
   blobToDataUrlMock.mockImplementation(async (blob: Blob) => `data:${blob.type};base64,preview`);

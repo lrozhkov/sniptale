@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -15,6 +16,7 @@ import {
 } from 'mediabunny';
 import { expect, it, vi } from 'vitest';
 import { inspectReviewMedia } from './media-index';
+import * as audioRendering from './audio-render';
 import { writeReviewPackets } from './packet-export';
 import type { ReviewEdit } from '../../features/video/review/types';
 
@@ -93,7 +95,7 @@ const edits: ReviewEdit[] = [
   { id: 'two', kind: 'cut', start: 6, end: 8, requestedStart: 6, requestedEnd: 8 },
 ];
 
-it('preserves delayed audio and retained gaps without copying audio across a source cut', async () => {
+async function delayedWebM(late: 'video' | 'audio') {
   const input = new Input({
     source: new BlobSource(
       new Blob([await readFile('tooling/test/e2e/fixtures/review-vp8-opus.webm')])
@@ -113,11 +115,14 @@ it('preserves delayed audio and retained gaps without copying audio across a sou
     const ac = (await a.getDecoderConfig())!;
     await output.start();
     for await (const packet of new EncodedPacketSink(v).packets()) {
-      await video.add(packet, { decoderConfig: vc });
+      await video.add(
+        late === 'video' ? packet.clone({ timestamp: packet.timestamp + 0.025 }) : packet,
+        { decoderConfig: vc }
+      );
     }
     for await (const packet of new EncodedPacketSink(a).packets()) {
-      const timestamp = packet.timestamp + 1;
-      if (timestamp >= 12 || (timestamp >= 6 && timestamp < 7)) continue;
+      const timestamp = packet.timestamp + (late === 'audio' ? 1 : 0);
+      if (late === 'audio' && (timestamp >= 12 || (timestamp >= 6 && timestamp < 7))) continue;
       await audio.add(packet.clone({ timestamp }), { decoderConfig: ac });
     }
     video.close();
@@ -126,7 +131,29 @@ it('preserves delayed audio and retained gaps without copying audio across a sou
   } finally {
     input.dispose();
   }
-  const file = new Blob([target.buffer!]);
+  return new Blob([target.buffer!]);
+}
+
+it('refuses a selection containing audio but no video before the first picture', async () => {
+  const file = await delayedWebM('video');
+  const signal = new AbortController().signal;
+  const index = await inspectReviewMedia(file, signal);
+  expect(index.boundaries.slice(0, 2)).toEqual([0, 0.025]);
+  const start = index.boundaries[1]!;
+  const end = index.duration;
+  await expect(
+    writeReviewPackets({
+      file,
+      index,
+      signal,
+      edits: [{ id: 'tail', kind: 'cut', start, end, requestedStart: start, requestedEnd: end }],
+      writer: { async writeAt() {} },
+    })
+  ).rejects.toThrow('The edited video is empty.');
+});
+
+it('preserves delayed audio and retained gaps without copying audio across a source cut', async () => {
+  const file = await delayedWebM('audio');
   const signal = new AbortController().signal;
   const index = await inspectReviewMedia(file, signal);
   let bytes = new Uint8Array(0);
@@ -156,18 +183,27 @@ it('preserves delayed audio and retained gaps without copying audio across a sou
       hashes.push(createHash('sha256').update(packet.data).digest('hex'));
     }
     const expected: string[] = [];
+    const expectedTimestamps: number[] = [];
     for await (const packet of new EncodedPacketSink(
       (await original.getPrimaryAudioTrack())!
     ).packets()) {
-      if (packet.timestamp < 2 || packet.timestamp >= 4)
-        expected.push(createHash('sha256').update(packet.data).digest('hex'));
+      // These 20 ms Opus packets straddle both cuts because of codec pre-skip.
+      // Keep the packet on the side that owns most of its samples.
+      const startMs = Math.round(packet.timestamp * 1000);
+      const centerMs = startMs + 10;
+      if (centerMs >= 2000 && centerMs < 4000) continue;
+      expected.push(createHash('sha256').update(packet.data).digest('hex'));
+      expectedTimestamps.push((centerMs < 2000 ? startMs : startMs - 2000) / 1000);
     }
+    expect(hashes).toHaveLength(401);
     expect(hashes).toEqual(expected);
-    expect(timestamps[0]).toBeCloseTo(1, 2);
+    expect(timestamps).toEqual(expectedTimestamps);
+    expect(timestamps[0]).toBe(0.993);
     expect(timestamps.some((time) => time >= 4.02 && time < 4.98)).toBe(false);
-    expect(receipt.audioRanges[0]!.sourceEnd).toBeLessThanOrEqual(2.022);
-    expect(receipt.audioRanges[0]!.resultStart).toBeCloseTo(1, 2);
-    expect(receipt.audioRanges.at(-1)!.sourceEnd).toBeLessThanOrEqual(12.022);
+    expect(receipt.audioRanges[0]!.sourceEnd).toBe(1.994);
+    expect(receipt.audioRanges[0]!.resultStart).toBe(timestamps[0]);
+    expect(receipt.audioRanges[1]!.sourceStart).toBe(3.994);
+    expect(receipt.audioRanges.at(-1)!.sourceEnd).toBe(12.014);
   } finally {
     result.dispose();
     original.dispose();
@@ -219,6 +255,15 @@ it.each(['avc-aac.mp4', 'hevc-aac.mp4', 'vp8-opus.webm', 'vp9-opus.webm', 'av1-o
     const result = await videoHashes(new Blob([bytes]));
     expect(result.hashes).toEqual((await videoHashes(file, true)).hashes);
     expect(result.hashes).toHaveLength(80);
+    if (name === 'av1-opus.webm') {
+      const imported = await inspectReviewMedia(new Blob([bytes]), controller.signal);
+      expect(imported).toMatchObject({
+        videoCodec: 'av1',
+        audioCodec: 'opus',
+        container: 'webm',
+        processedVideoCodec: null,
+      });
+    }
     expect(result.duration).toBeCloseTo(8, 2);
     expect(receipt.videoPackets).toBe(80);
     expect(receipt.audioPackets).toBeGreaterThan(0);
@@ -276,6 +321,41 @@ it('resolves exact cut boundaries when timestamp seeks return the preceding key 
     seek.mockRestore();
   }
 });
+
+it.each(['sequence', 'peak'] as const)(
+  'requires an encoder before copying video packets with %s processing',
+  async (kind) => {
+    const file = new Blob([await readFile('tooling/test/e2e/fixtures/review-vp8-opus.webm')]);
+    const signal = new AbortController().signal;
+    const index = await inspectReviewMedia(file, signal);
+    const probe = vi.spyOn(audioRendering, 'chooseReviewAudioCodec').mockResolvedValue(null);
+    const writer = { writeAt: vi.fn(async () => {}) };
+    try {
+      await expect(
+        writeReviewPackets({
+          file,
+          index,
+          signal,
+          writer,
+          edits: [],
+          exportAudio: {
+            ...(kind === 'sequence'
+              ? { sequenceMix: true as const, masterGain: 0.5 }
+              : { peakDips: [{ start: 48_000, end: 48_480, db: 6 }] }),
+            originalMuted: kind === 'sequence',
+            originalVolume: kind === 'sequence' ? 0 : 1,
+            entries: [],
+            buffers: new Map(),
+          },
+        })
+      ).rejects.toThrow('Audio processing is unavailable');
+      expect(probe).toHaveBeenCalledWith(kind === 'sequence' ? null : expect.anything(), 'webm');
+      expect(writer.writeAt).not.toHaveBeenCalled();
+    } finally {
+      probe.mockRestore();
+    }
+  }
+);
 
 it('rejects forged non-key cuts and propagates streamed quota failure', async () => {
   const file = new Blob([await readFile('tooling/test/e2e/fixtures/review-vp8-opus.webm')]);
@@ -428,4 +508,37 @@ it.each([0, 0.5])('retains variable-rate silent video with timestamp origin %s',
       ],
     })
   ).rejects.toThrow('empty');
+});
+
+it('refuses to write constant-rate packets for a visible speed ramp', async () => {
+  const file = new Blob([await readFile('tooling/test/e2e/fixtures/review-vp8-opus.webm')]);
+  const signal = new AbortController().signal;
+  const index = await inspectReviewMedia(file, signal);
+  const writeAt = vi.fn();
+  const ramp = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 4, inSeconds: 0, outSeconds: 0.4, curve: 'smooth' },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  await expect(
+    writeReviewPackets({
+      file,
+      index,
+      signal,
+      writer: { writeAt },
+      edits: [
+        {
+          id: 'speed',
+          kind: 'speed',
+          start: 2,
+          end: 4,
+          requestedStart: 2,
+          requestedEnd: 4,
+          rate: 2,
+          audio: 'mute',
+          ramp,
+        },
+      ],
+    })
+  ).rejects.toThrow('requires frame rendering');
+  expect(writeAt).not.toHaveBeenCalled();
 });

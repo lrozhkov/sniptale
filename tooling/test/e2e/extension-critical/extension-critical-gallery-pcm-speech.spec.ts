@@ -33,12 +33,13 @@ async function activate(button: Locator) {
   await button.press('Enter');
 }
 
-async function setup(
+async function openReview(
   page: Page,
   origin: string,
   locale: 'ru' | 'en',
   width: number,
-  height: number
+  height: number,
+  silent = false
 ) {
   await page.setViewportSize({ width, height });
   await applyHarnessBootstrap(page, {
@@ -53,7 +54,11 @@ async function setup(
     `${origin}${GALLERY_HARNESS_PATH}?pcmSpeechFixture=1&theme=${locale === 'ru' ? 'light' : 'dark'}`
   );
   await page.locator('[data-ui="gallery.page.root"]').waitFor();
-  await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+  await seedReviewVideo(page, silent ? 'review-cut-vfr.webm' : 'review-vp8-opus.webm', {
+    width: 160,
+    height: 90,
+    duration: silent ? 6 : 12,
+  });
   await page.reload();
   const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
   const open = async () => {
@@ -66,6 +71,17 @@ async function setup(
     dialog.getByRole('button', { name: label(key), exact: true });
   await expect(button('gallery.videoReview.advancedEditing')).toBeVisible();
   await activate(button('gallery.videoReview.advancedEditing'));
+  return { label, dialog, button };
+}
+
+async function setup(
+  page: Page,
+  origin: string,
+  locale: 'ru' | 'en',
+  width: number,
+  height: number
+) {
+  const { label, dialog, button } = await openReview(page, origin, locale, width, height);
   await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
   const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
   await activate(document.locator('[data-text-add-trigger]'));
@@ -141,6 +157,123 @@ async function inspectAcceptedWav(page: Page, reference: string) {
     }
   }, reference);
 }
+
+test('direct AI voiceover from the track with optional aligned subtitles', async ({
+  page,
+  browser,
+}, info) => {
+  test.setTimeout(90000);
+  const host = await startHostServer();
+  const voiceTrack = '[data-review-header-track="voiceover"] [data-review-track-select]';
+  const panel = '[data-ui="gallery.videoReview.aiVoiceover"]';
+  const requests = () => page.evaluate(() => Reflect.get(window, 'pcmSpeechFixture').requests);
+  try {
+    const { button, dialog, label } = await openReview(page, host.origin, 'ru', 1280, 560, true);
+    await dialog.locator(voiceTrack).click();
+    await button('gallery.videoReview.aiVoiceover').click();
+    const form = dialog.locator(panel);
+    const field = form.getByRole('textbox', { name: label('gallery.videoReview.aiVoiceoverText') });
+    await expect(field).toBeFocused();
+    const subtitles = form.getByRole('switch', {
+      name: label('gallery.videoReview.aiVoiceoverSubtitles'),
+    });
+    await expect(subtitles).toHaveAttribute('aria-checked', 'false');
+    await expect(
+      form.getByRole('switch', { name: label('gallery.videoReview.textVoiceMuteSource') })
+    ).toHaveCount(0);
+    await field.fill('  Первая строка.  \n\nВторая строка.');
+    const generate = button('gallery.videoReview.aiVoiceoverGenerate');
+    await expect(generate).toBeEnabled();
+    await expect(form).toContainText('Local speech fixture');
+    expect(await requests()).toEqual([]);
+    await page.screenshot({ path: info.outputPath('direct-entry-ru.png'), fullPage: false });
+    await generate.scrollIntoViewIfNeeded();
+    await expect(generate).toBeInViewport();
+    await generate.click();
+    const audio = form.locator('audio');
+    await expect(audio).toHaveCount(2);
+    await audio.first().evaluate(async (el) => {
+      await el.play();
+    });
+    await expect.poll(() => audio.first().evaluate((el) => el.currentTime)).toBeGreaterThan(0);
+    await audio.first().evaluate((el) => el.pause());
+    expect((await persistedReviewContent(page))?.audio.voiceover ?? []).toHaveLength(0);
+    await subtitles.click();
+    await expect(subtitles).toHaveAttribute('aria-checked', 'true');
+    const apply = button('gallery.videoReview.speechApply');
+    await apply.scrollIntoViewIfNeeded();
+    await expect(apply).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('direct-preview-ru.png'), fullPage: false });
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await expect(audio).toHaveCount(2);
+    await apply.click();
+    await expect(form).toHaveCount(0);
+    const read = () => persistedReviewContent(page);
+    await expect.poll(async () => (await read())?.audio.voiceover.length).toBe(2);
+    const content = (await read())!;
+    const clips = content.audio.voiceover;
+    expect(content.text?.fragments).toHaveLength(2);
+    for (const [index, clip] of clips.entries()) {
+      expect(clip.duration).toBeCloseTo(0.75, 6);
+      expect(clip.timelineStart).toBeCloseTo(index * 0.75, 6);
+      expect(content.text?.fragments[index]).toMatchObject({
+        id: clip.textSnapshot?.textId,
+        text: ['Первая строка.', 'Вторая строка.'][index],
+        timeDomain: 'result',
+        start: clip.timelineStart,
+        end: clip.timelineStart + clip.duration,
+      });
+    }
+    expect(await inspectAcceptedWav(page, clips[0]!.assetId)).toMatchObject({
+      duration: 0.75,
+      mimeType: 'audio/wav',
+    });
+    await page.screenshot({ path: info.outputPath('direct-applied-ru.png'), fullPage: false });
+    await activate(button('gallery.videoReview.undo'));
+    await expect.poll(async () => (await read())?.audio.voiceover.length).toBe(0);
+    expect((await read())?.text?.fragments ?? []).toHaveLength(0);
+    await activate(button('gallery.videoReview.redo'));
+    await expect.poll(async () => (await read())?.audio.voiceover).toEqual(clips);
+    expect(await requests()).toEqual([
+      { format: 'pcm', text: 'Первая строка.' },
+      { format: 'pcm', text: 'Вторая строка.' },
+    ]);
+    await page.reload();
+    await expect(dialog).toBeVisible();
+    expect((await read())?.text).toEqual(content.text);
+    expect((await read())?.audio.voiceover).toEqual(clips);
+    const second = await browser.newPage({ viewport: { width: 1920, height: 900 } });
+    try {
+      const english = await openReview(second, host.origin, 'en', 1920, 900);
+      await english.dialog.locator(voiceTrack).click();
+      await english.button('gallery.videoReview.aiVoiceover').click();
+      const entry = english.dialog.locator(panel);
+      const input = entry.getByRole('textbox', {
+        name: english.label('gallery.videoReview.aiVoiceoverText'),
+      });
+      await input.fill('Audio only');
+      await expect(
+        entry.getByRole('switch', {
+          name: english.label('gallery.videoReview.textVoiceMuteSource'),
+        })
+      ).toBeVisible();
+      await expect(english.button('gallery.videoReview.aiVoiceoverGenerate')).toBeEnabled();
+      await second.screenshot({ path: info.outputPath('direct-entry-en.png'), fullPage: false });
+      await english.button('gallery.videoReview.aiVoiceoverGenerate').click();
+      await english.button('gallery.videoReview.speechApply').click();
+      await expect(entry).toHaveCount(0);
+      await expect
+        .poll(async () => (await persistedReviewContent(second))?.audio.voiceover.length)
+        .toBe(1);
+      expect((await persistedReviewContent(second))?.text?.fragments ?? []).toHaveLength(0);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    host.server.closeAllConnections();
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
 
 for (const variant of [
   { locale: 'ru' as const, width: 1280, height: 560 },

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { Control, Point, Rect, Textbox } from 'fabric';
 import { createFrameAnnotationProxy } from '../../../../frame-annotation/proxy';
 import { EditorCanvas } from '../../../../document/canvas-surface/render-region';
@@ -174,6 +174,8 @@ it('leaves text selection visible and respects the workspace switch', () => {
 
 it('renders selection and magnet as sharp vectors while preserving the Fabric hit surface', () => {
   const container = document.createElement('div');
+  document.body.append(container);
+  onTestFinished(() => container.remove());
   const upperCanvasEl = document.createElement('canvas');
   upperCanvasEl.style.zIndex = '10';
   container.appendChild(upperCanvasEl);
@@ -220,6 +222,7 @@ it('renders selection and magnet as sharp vectors while preserving the Fabric hi
 
   mountEditorSelectionChrome(canvas as never, magnet as never);
   const svg = container.querySelector('svg')!;
+  expect(getComputedStyle(upperCanvasEl).zIndex).toBe('10');
   expect(Number(getComputedStyle(svg).zIndex)).toBeGreaterThan(
     Number(getComputedStyle(upperCanvasEl).zIndex)
   );

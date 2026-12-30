@@ -73,9 +73,13 @@ test('coalesces typing, keeps AI available, and retains the last edit through a 
   await page.getByRole('textbox', { name: 'Step title', exact: true }).focus();
   await expect.poll(readSaved).toEqual({ revision: 2, name: 'ABCD' });
   await name.fill('Latest draft');
-  await page.getByRole('button', { name: 'AI assistance', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
+  const ai = page.getByRole('button', { name: 'AI assistance', exact: true });
+  await ai.click();
+  const inspector = page.getByRole('complementary', { name: 'AI assistance', exact: true });
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole('button', { name: 'Back to inspector', exact: true }).press('Escape');
+  await expect(inspector).toBeHidden();
+  await expect(ai).toBeFocused();
   await name.fill('Final text before close');
   const dialogPromise = page.waitForEvent('dialog');
   const closeAttempt = page.close({ runBeforeUnload: true });
@@ -87,7 +91,7 @@ test('coalesces typing, keeps AI available, and retains the last edit through a 
   await expect.poll(async () => (await readSaved()).name).toBe('Final text before close');
   await page.close();
   const reopened = await context.newPage();
-  await reopened.goto(url);
+  await reopened.goto(url.toString());
   await expect(reopened.getByRole('textbox', { name: 'Scenario', exact: true })).toHaveValue(
     'Final text before close'
   );

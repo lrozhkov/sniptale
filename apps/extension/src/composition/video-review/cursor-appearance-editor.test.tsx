@@ -13,7 +13,7 @@ vi.mock('../../platform/i18n', async (original) => ({
 }));
 
 vi.mock('../../features/video/project/cursor-motion/paint', () => ({
-  appleCursorDataUrl: () => 'data:image/png;base64,cursor',
+  appleCursorDataUrl: (shape: string) => `data:image/png;base64,${shape}`,
 }));
 
 function mountEditor(args: {
@@ -82,6 +82,10 @@ it('shows recorded, dynamic, and fixed modes on separable history without writin
   try {
     expect(view.onChange).not.toHaveBeenCalled();
     const root = view.host.querySelector('[data-ui="gallery.videoReview.cursorAppearanceEditor"]')!;
+    expect(root.closest('details')).toBeNull();
+    const preview = () =>
+      view.host.querySelector('[data-ui="gallery.videoReview.cursorAppearancePreview"] img');
+    expect(preview()).toBeNull();
     expect(root.getAttribute('data-cursor-history-status')).toBe('ready');
     expect(root.getAttribute('data-cursor-recorded-supported')).toBe('true');
     expect(
@@ -110,6 +114,14 @@ it('shows recorded, dynamic, and fixed modes on separable history without writin
     expect(view.latest()?.mode).toBe('fixed');
     act(() => view.button('gallery.videoReview.cursorShapePointer').click());
     expect(view.latest()?.shape).toBe('pointer');
+    expect(preview()?.getAttribute('src')).toBe('data:image/png;base64,pointer');
+    act(() => view.button('gallery.videoReview.cursorAppearanceDynamic').click());
+    expect(preview()?.getAttribute('src')).toBe('data:image/png;base64,arrow');
+    act(() => view.button('gallery.videoReview.cursorAppearanceRecorded').click());
+    expect(preview()).toBeNull();
+    act(() => view.button('gallery.videoReview.cursorAppearanceFixed').click());
+    expect(view.latest()?.shape).toBe('pointer');
+    expect(preview()?.getAttribute('src')).toBe('data:image/png;base64,pointer');
   } finally {
     view.cleanup();
   }

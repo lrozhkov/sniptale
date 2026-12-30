@@ -1,4 +1,7 @@
-import { readCheckpointInTransaction } from './checkpoints';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { readCheckpointInTransaction, deferCheckpointInTransaction } from './checkpoints';
+import { parseVideoProjectEntry } from '../projects/read-guards';
+import { parseScenarioCatalogueHead } from '../scenario/read-guards';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
 import type { IDBPTransaction } from 'idb';
@@ -29,8 +32,8 @@ import {
   sameSyncConnectionIdentity,
 } from '../remote-connection/model';
 import { checkSyncConnectionAdmission } from '../remote-connection/store';
-import { captureRootKey, type CaptureRootKind } from './contracts';
-import { parseSyncCaptureRecord } from './guards';
+import { captureRootKey, type CaptureRootKind, type SyncPendingCheckpoint } from './contracts';
+import { identity, parseSyncCaptureRecord } from './guards';
 import {
   captureMediaInTransaction,
   captureImageInTransaction,
@@ -110,8 +113,37 @@ async function abort(tx: Transaction) {
   }
   await tx.done.catch(() => undefined);
 }
-async function captureMissingRoot(
-  tx: IDBPTransaction<unknown, string[], 'readwrite'>,
+type FailureReason = NonNullable<SyncPendingCheckpoint['enrollmentFailure']>['reason'];
+
+function independentRoot(kind: CaptureRootKind, raw: unknown) {
+  if (raw === undefined) return false;
+  if (kind === 'media') {
+    const media = parseMediaLibraryEntry(raw);
+    return media?.savedIndependently !== false && media?.lifecycle?.storageClass !== 'temporary';
+  }
+  if (kind === 'image-project') {
+    const workspace = parseImageWorkspaceEntry(raw);
+    // A legacy workspace is part of the media root, without a separate project.
+    return workspace === null || !!workspace.sourceMediaId;
+  }
+  if (kind === 'video-project')
+    return parseVideoProjectEntry(raw)?.lifecycle?.storageClass !== 'temporary';
+  if (kind === 'scenario-project') {
+    const head = parseScenarioCatalogueHead(raw);
+    return head?.purpose !== 'step-template' && head?.lifecycle?.storageClass !== 'temporary';
+  }
+  return true;
+}
+
+function sourceLabel(raw: unknown, fallback: string) {
+  if (!isRecord(raw)) return fallback;
+  const project = raw['project'];
+  const label = isRecord(project) ? project['name'] : raw['filename'];
+  return identity(label) && label.trim() ? label : fallback;
+}
+
+async function ownedRoot(
+  tx: Transaction,
   scope: SyncQueueScope,
   rootKind: CaptureRootKind,
   rootId: string
@@ -124,19 +156,25 @@ async function captureMissingRoot(
     if (!state || state.kind !== 'root-state' || state.key !== key || state.rootKey !== rootKey)
       throw new Error('Invalid initial sync root state.');
     // Incoming receipts, local writes and tombstones already own this exact space identity.
-    return false;
+    return true;
   }
-  // Pending native work owns the identity before its first causal capture.
-  if (await readCheckpointInTransaction(tx, scope, { rootKind, rootId })) return false;
-  if (rootKind === 'media')
-    return Boolean(await captureMediaInTransaction(tx, rootId, { checkpoint: 'freeze' }));
-  if (rootKind === 'image-project')
-    return Boolean(await captureImageInTransaction(tx, rootId, { checkpoint: 'freeze' }));
-  if (rootKind === 'video-project')
-    return Boolean(await captureVideoProjectInTransaction(tx, rootId, { checkpoint: 'freeze' }));
-  if (rootKind === 'scenario-project')
-    return Boolean(await captureScenarioProjectInTransaction(tx, rootId, { checkpoint: 'freeze' }));
-  return Boolean(await captureVideoReviewInTransaction(tx, rootId, { checkpoint: 'freeze' }));
+  return !!(await readCheckpointInTransaction(tx, scope, { rootKind, rootId }));
+}
+
+async function captureMissingRoot(
+  tx: IDBPTransaction<unknown, string[], 'readwrite'>,
+  rootKind: CaptureRootKind,
+  rootId: string
+) {
+  const capture = {
+    media: captureMediaInTransaction,
+    'image-project': captureImageInTransaction,
+    'video-project': captureVideoProjectInTransaction,
+    'scenario-project': captureScenarioProjectInTransaction,
+    'video-review': captureVideoReviewInTransaction,
+  }[rootKind];
+  const operation = await capture(tx, rootId, { checkpoint: 'freeze' });
+  return operation?.rootKind === rootKind && operation.rootId === rootId;
 }
 
 type EnrollmentResult = {
@@ -167,17 +205,15 @@ async function discoverRootPage(
   try {
     const connection = await admission(discovery, scope, authorization);
     previous = connection.enrollmentProgress;
-    if (
-      previous?.source === 'complete' &&
+    const continued =
+      previous?.scanVersion === 2 &&
       sameSyncConnectionIdentity(previous.authorization, authorization)
-    ) {
+        ? previous
+        : undefined;
+    if (continued?.source === 'complete') {
       await discovery.done;
       return null;
     }
-    const continued =
-      previous && sameSyncConnectionIdentity(previous.authorization, authorization)
-        ? previous
-        : undefined;
     source = sources.find((candidate) => candidate.kind === continued?.source) ?? sources[0];
     keys = await discovery
       .objectStore(source.store)
@@ -199,28 +235,36 @@ async function captureDiscoveredRoot(
   authorization: SyncConnectionIdentity,
   source: (typeof sources)[number],
   key: string
-): Promise<'captured' | 'existing' | 'refused'> {
+): Promise<'captured' | 'existing' | FailureReason> {
   const tx = db.transaction(captureStores, 'readwrite');
   try {
     await admission(tx, scope, authorization);
     // Deletion between discovery and capture must not become a resurrection.
     const exists: unknown = await tx.objectStore(source.store).get(key);
-    if (
-      exists === undefined ||
-      (source.kind === 'media' && parseMediaLibraryEntry(exists)?.savedIndependently === false) ||
-      (source.kind === 'image-project' && !parseImageWorkspaceEntry(exists)?.sourceMediaId)
-    ) {
+    if (!independentRoot(source.kind, exists) || (await ownedRoot(tx, scope, source.kind, key))) {
       await tx.done;
       return 'existing';
     }
-    const captured = await captureMissingRoot(tx, scope, source.kind, key);
+    // A failed freeze can have staged dependency writes. None may outlive that attempt.
+    let captured: boolean;
+    try {
+      captured = await captureMissingRoot(tx, source.kind, key);
+    } catch (error) {
+      if (!(error instanceof Error) || error instanceof DOMException) throw error;
+      await abort(tx);
+      return error instanceof UnsupportedSyncCaptureGraphError
+        ? 'unsupported-root'
+        : 'capture-failed';
+    }
+    if (!captured) {
+      await abort(tx);
+      return 'capture-failed';
+    }
     await tx.done;
-    return captured ? 'captured' : 'existing';
+    return 'captured';
   } catch (error) {
     await abort(tx);
-    if (!(error instanceof UnsupportedSyncCaptureGraphError)) throw error;
-    // A known unsupported native graph is reported; no partial dependency captures survive.
-    return 'refused';
+    throw error;
   }
 }
 
@@ -229,11 +273,12 @@ async function commitEnrollmentProgress(
   scope: SyncQueueScope,
   authorization: SyncConnectionIdentity,
   page: NonNullable<Awaited<ReturnType<typeof discoverRootPage>>>,
+  failures: ReadonlyMap<string, FailureReason>,
   result: EnrollmentResult
 ) {
   const { previous, keys, source } = page;
   const tx = db.transaction(
-    [SYNC_CAPTURE_STORE, SYNC_CONNECTION_STORE, SYNC_OUTBOX_STORE],
+    [SYNC_CAPTURE_STORE, SYNC_CONNECTION_STORE, SYNC_OUTBOX_STORE, source.store],
     'readwrite'
   );
   try {
@@ -242,10 +287,28 @@ async function commitEnrollmentProgress(
       await tx.done;
       return result;
     }
+    // A save or deletion after the aborted freeze supersedes its pending intent. Only
+    // freshly checked roots can acquire a retry revision in the same commit as the cursor.
+    for (const [rootId, reason] of failures) {
+      const current: unknown = await tx.objectStore(source.store).get(rootId);
+      if (
+        !independentRoot(source.kind, current) ||
+        (await ownedRoot(tx, scope, source.kind, rootId))
+      )
+        continue;
+      const pending = await deferCheckpointInTransaction(
+        tx,
+        { rootKind: source.kind, rootId },
+        Date.now(),
+        { reason, label: sourceLabel(current, rootId) }
+      );
+      if (!pending) throw new Error('Initial sync retry was not retained.');
+    }
     const revision = (previous?.revision ?? 0) + 1;
     if (!Number.isSafeInteger(revision)) throw new Error('Initial sync enrollment exhausted.');
     const next = sources[sources.indexOf(source) + 1];
     const progress: SyncQueueEnrollmentProgress = {
+      scanVersion: 2,
       authorization,
       revision,
       source: keys.length > 64 ? source.kind : (next?.kind ?? 'complete'),
@@ -254,7 +317,7 @@ async function commitEnrollmentProgress(
     await tx.objectStore(SYNC_OUTBOX_STORE).put({ ...connection, enrollmentProgress: progress });
     await tx.done;
     result.remaining = progress.source !== 'complete';
-    if (result.remaining && keys.length === 0) result.advanced = true;
+    if (result.remaining && (keys.length === 0 || failures.size > 0)) result.advanced = true;
     return result;
   } catch (error) {
     await abort(tx);
@@ -275,14 +338,14 @@ export async function discoverInitialSyncRoots(
     const page = await discoverRootPage(db, scope, authorization);
     const result: EnrollmentResult = { captured: 0, existing: 0, refused: 0, remaining: true };
     if (!page) return { ...result, remaining: false };
+    const failures = new Map<string, FailureReason>();
     for (const key of page.keys.slice(0, 64)) {
-      if (typeof key !== 'string' || !key || key.length > 256) {
-        result.refused += 1;
-        continue;
-      }
+      if (!identity(key)) throw new Error('Invalid initial sync root identity.');
       const outcome = await captureDiscoveredRoot(db, scope, authorization, page.source, key);
-      result[outcome] += 1;
+      if (outcome === 'captured' || outcome === 'existing') result[outcome] += 1;
+      else failures.set(key, outcome);
     }
-    return commitEnrollmentProgress(db, scope, authorization, page, result);
+    result.refused = failures.size;
+    return commitEnrollmentProgress(db, scope, authorization, page, failures, result);
   });
 }

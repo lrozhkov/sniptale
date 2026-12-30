@@ -19,6 +19,7 @@ import {
 } from '../../composition/persistence/infrastructure/indexed-db/core.stores';
 import { loadSyncConnection } from '../../composition/persistence/remote-connection/store';
 import {
+  sameConnectionBinding,
   sameConnectionScope,
   type SyncConnectionScope,
 } from '../../composition/persistence/remote-connection/model';
@@ -53,6 +54,13 @@ import {
 } from '../../composition/persistence/assets';
 import { restoreVerifiedAssetObject } from '../../composition/persistence/assets/residency-maintenance';
 import { stageRootObjects } from '../media-hub-backup/v6/staging';
+import { scanSyncCatalog } from './catalog';
+import {
+  catalogCopiesForDigest,
+  indexCatalogCopies,
+  isUnavailablePhysicalCopy,
+  type CatalogCopyIndex,
+} from './residency-copy';
 import type { SyncRemoteStore } from './remote-store';
 import {
   parseScenarioProjectEntry,
@@ -71,20 +79,41 @@ export function createSyncDownloadAllowance(
     maxBytes: MAX_MEDIA_ARCHIVE_INFLATED_BYTES,
     maxObjects: MAX_MEDIA_ARCHIVE_ENTRIES,
   }
-): SyncDownloadAllowance {
+) {
   const { maxBytes, maxObjects } = limits;
   const bytes = createAggregateAssetReservation(maxBytes);
   if (!Number.isSafeInteger(maxObjects) || maxObjects <= 0)
     throw new Error('Sync download object limit must be a positive safe integer.');
   let objects = 0;
+  function checkObject(size: number) {
+    if (!Number.isSafeInteger(size) || size < 0)
+      throw new Error('Sync download object size must be a non-negative safe integer.');
+    if (objects >= maxObjects || size > maxBytes - bytes.getReservedBytes())
+      throw new Error('Sync download allowance exceeded.');
+  }
   return {
-    reserveObject(size) {
-      if (!Number.isSafeInteger(size) || size < 0)
-        throw new Error('Sync download object size must be a non-negative safe integer.');
-      if (objects >= maxObjects || size > maxBytes - bytes.getReservedBytes())
-        throw new Error('Sync download allowance exceeded.');
+    checkObject,
+    reserveObject(size: number) {
+      checkObject(size);
       bytes.reserve(size);
       objects++;
+    },
+    usage: () => ({ bytes: bytes.getReservedBytes(), objects }),
+    /** A serial action can only advance its counters across the executor boundary. */
+    resume(usage: { bytes: number; objects: number }) {
+      const current = bytes.getReservedBytes();
+      if (
+        !Number.isSafeInteger(usage.bytes) ||
+        usage.bytes < current ||
+        usage.bytes > maxBytes ||
+        !Number.isSafeInteger(usage.objects) ||
+        usage.objects < objects ||
+        usage.objects > maxObjects ||
+        (usage.objects === objects && usage.bytes !== current)
+      )
+        throw new Error('Invalid sync download allowance receipt.');
+      bytes.reserve(usage.bytes - current);
+      objects = usage.objects;
     },
   };
 }
@@ -95,7 +124,7 @@ type Resource =
   | { kind: 'inline-image'; media: MediaLibraryEntry; copy: AssetResidencyCopy | null };
 const STORES = [...new Set([...NATIVE_EDITING_RESOURCE_STORES, ASSET_RESIDENCY_STORE])];
 
-type NativeResourcePurpose = 'editing' | 'backup' | 'cache';
+type NativeResourcePurpose = 'editing' | 'backup' | 'cache' | 'original';
 
 async function loadResources(
   db: Database,
@@ -151,12 +180,7 @@ function recoveryCopy(resource: Resource, binding: SyncConnectionBinding): Asset
   if (
     !copy ||
     (copy.phase !== 'unloaded' && (copy.phase !== 'unloading' || copy.target.kind !== 'opfs')) ||
-    copy.remote.binding.provider !== binding.provider ||
-    copy.remote.binding.rootUrl !== binding.rootUrl ||
-    copy.remote.binding.accountId !== binding.accountId ||
-    copy.remote.binding.spaceId !== binding.spaceId ||
-    copy.remote.binding.connectionGeneration !== binding.connectionGeneration ||
-    copy.remote.binding.profileCreatedAt !== binding.profileCreatedAt
+    !sameConnectionBinding(copy.remote.binding, binding)
   )
     throw new Error('Native editing recovery binding is unavailable.');
   if (
@@ -185,7 +209,8 @@ export async function hasUnloadedNativeEditingRoot(root: NativeEditingRoot): Pro
 /** Existing local creation and missing-document flows retain their own opening behavior. */
 export async function needsNativeEditingPreparation(
   root: NativeEditingRoot,
-  purpose: NativeResourcePurpose = 'editing'
+  purpose: NativeResourcePurpose = 'editing',
+  selectionAllowance?: Pick<ReturnType<typeof createSyncDownloadAllowance>, 'checkObject'>
 ): Promise<boolean> {
   const db = await initDB();
   const store =
@@ -203,7 +228,16 @@ export async function needsNativeEditingPreparation(
   if (!present && root.rootKind === 'video-review')
     present = (await tx.objectStore(MEDIA_LIBRARY_STORE).get(root.rootId)) !== undefined;
   await tx.done;
-  return present && !(await isNativeEditingRootReady(root, purpose));
+  if (!present) return false;
+  if (purpose !== 'original') return !(await isNativeEditingRootReady(root, purpose));
+  // Check the bound size before IPC. The executor charges every physical attempt.
+  const [resource] = await loadResources(db, root, purpose);
+  if (!resource?.copy || resource.copy.phase === 'resident') return false;
+  if (await localBytes(resource)) return false;
+  selectionAllowance?.checkObject(
+    resource.kind === 'opfs' ? resource.ref.size : resource.media.size
+  );
+  return true;
 }
 
 /** Local availability can admit an already committed editor opening without remote authorization or writes. */
@@ -254,7 +288,63 @@ export async function prepareNativeEditingRoot(
   }
 ): Promise<{ downloaded: number }> {
   const root = structuredClone(args.root);
-  return prepareNativeResources(args, (db) => loadResources(db, root, args.purpose));
+  if (args.purpose !== 'original')
+    return prepareNativeResources(args, (db) => loadResources(db, root, args.purpose));
+  // An ID can be reused during the GET. Only the original binding may consume the staged body.
+  let expected: string | undefined;
+  const load = async (db: Database) => {
+    const resources = await loadResources(db, root, 'original');
+    const resource = resources[0]!;
+    const stamp = JSON.stringify([
+      resource.kind === 'opfs'
+        ? resource.ref
+        : [
+            resource.media.id,
+            resource.media.createdAt,
+            resource.media.workspaceRevision,
+            resource.media.mimeType,
+            resource.media.size,
+          ],
+      resource.copy?.target,
+      resource.copy?.operationId,
+      resource.copy?.remote,
+    ]);
+    if (expected !== undefined && expected !== stamp)
+      throw new Error('Selected original source changed.');
+    expected = stamp;
+    return resources;
+  };
+  return prepareNativeResources(args, load, async (db) => {
+    await load(db);
+  });
+}
+
+/** A stored unload key can predate a repair. Retry only after clean staging failure. */
+async function stageNativeCopy(
+  remote: AssetResidencyCopy['remote'],
+  size: number,
+  signal: AbortSignal,
+  stage: (key: string) => ReturnType<typeof stageRootObjects>,
+  alternatives: () => Promise<CatalogCopyIndex>
+) {
+  try {
+    return await stage(remote.key);
+  } catch (original) {
+    signal.throwIfAborted();
+    if (!isUnavailablePhysicalCopy(original)) throw original;
+    const index = await alternatives();
+    for (const candidate of catalogCopiesForDigest(index, remote.sha256, size)) {
+      if (candidate.remoteKey === remote.key) continue;
+      signal.throwIfAborted();
+      try {
+        return await stage(candidate.remoteKey);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!isUnavailablePhysicalCopy(error)) throw error;
+      }
+    }
+    throw original;
+  }
 }
 
 async function prepareNativeResources(
@@ -264,6 +354,8 @@ async function prepareNativeResources(
 ): Promise<{ downloaded: number }> {
   const binding = structuredClone(args.binding);
   const authorization = structuredClone(args.authorization);
+  const allowance = args.downloadAllowance ?? createSyncDownloadAllowance();
+  let alternatives: CatalogCopyIndex | undefined;
   const db = await initDB();
   return runWithPersistenceMutationTransition((transition) =>
     runWithAssetResourceRead(async () => {
@@ -296,20 +388,35 @@ async function prepareNativeResources(
           mimeType: target.kind === 'opfs' ? target.ref.mimeType : target.mimeType,
           size: target.kind === 'opfs' ? target.ref.size : target.size,
         };
-        const staged = await stageRootObjects({
-          objects: [object],
-          expectedSha256: new Map([[object.objectId, copy.remote.sha256]]),
-          signal: args.signal,
-          transitionPermit: transition,
-          ...(args.onBytesRead ? { onBytesRead: (bytes) => args.onBytesRead?.(bytes) } : {}),
-          async readObject() {
+        const staged = await stageNativeCopy(
+          copy.remote,
+          object.size,
+          args.signal,
+          (key) =>
+            stageRootObjects({
+              objects: [object],
+              expectedSha256: new Map([[object.objectId, copy.remote.sha256]]),
+              signal: args.signal,
+              transitionPermit: transition,
+              ...(args.onBytesRead ? { onBytesRead: (bytes) => args.onBytesRead?.(bytes) } : {}),
+              async readObject() {
+                await assertCurrent?.(db);
+                args.signal.throwIfAborted();
+                allowance.reserveObject(object.size);
+                const stream = await args.remote.read(key, args.signal);
+                return { pipeTo: (sink, signal) => stream.pipeTo(sink, signal ? { signal } : {}) };
+              },
+            }),
+          async () => {
             await assertCurrent?.(db);
-            args.signal.throwIfAborted();
-            args.downloadAllowance?.reserveObject(object.size);
-            const stream = await args.remote.read(copy.remote.key, args.signal);
-            return { pipeTo: (sink, signal) => stream.pipeTo(sink, signal ? { signal } : {}) };
-          },
-        });
+            if (!alternatives)
+              alternatives = indexCatalogCopies(
+                await scanSyncCatalog(args.remote, binding.spaceId, args.signal),
+                binding.spaceId
+              );
+            return alternatives;
+          }
+        );
         let failed = false;
         let failure: unknown;
         try {
@@ -379,7 +486,6 @@ async function loadScenarioHtmlResource(db: Database, target: ScenarioHtmlTarget
   if (
     !project ||
     project.id !== target.projectId ||
-    project.lifecycle?.trashedAt !== undefined ||
     !entry ||
     entry.id !== target.exportId ||
     entry.projectId !== project.id ||
@@ -410,6 +516,19 @@ async function loadScenarioHtmlResource(db: Database, target: ScenarioHtmlTarget
     ]),
     resource: { kind: 'opfs' as const, ref, copy },
   };
+}
+
+/** Check a missing body before IPC. The executor reserves every physical attempt. */
+export async function inspectSelectedScenarioExport(
+  target: ScenarioHtmlTarget,
+  allowance?: Pick<ReturnType<typeof createSyncDownloadAllowance>, 'checkObject'>
+): Promise<string> {
+  const db = await initDB();
+  const current = await loadScenarioHtmlResource(db, target);
+  if (!current) throw new Error('Missing selected Scenario HTML.');
+  if (allowance && !(await localBytes(current.resource)))
+    allowance.checkObject(current.resource.ref.size);
+  return current.stamp;
 }
 
 /** The chosen historical body has its own immutable identity, independent of editing readiness. */

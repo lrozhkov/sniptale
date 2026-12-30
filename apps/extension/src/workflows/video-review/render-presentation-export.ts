@@ -109,10 +109,12 @@ async function prepare(args: Args, preview?: PresentationExportPreview) {
       }
     : profile;
   const supported = await supportedReviewVideoCodecs(profile.format, {
+    ...(codec === 'av1' ? { av1Quality: args.renderSettings?.quality ?? 'HIGH' } : {}),
     width: outputProfile.width,
     height: outputProfile.height,
     fps: outputProfile.fps,
     bitrate: profile.bitrate,
+    ...(profile.variableOnly ? { variableOnly: true } : {}),
   });
   args.signal.throwIfAborted();
   if (!supported.includes(codec)) throw new QuickEditExportUnavailable(['video-encoder']);
@@ -183,7 +185,7 @@ function provenance(args: Args, prepared: Preparation, audioReencoded: boolean) 
         videoCodec: prepared.codec,
         width: prepared.profile.width,
         height: prepared.profile.height,
-        frameRateMode: args.renderSettings?.frameRateMode ?? 'constant',
+        frameRateMode: 'constant',
       },
       includeBookends: args.includeBookends ?? true,
       watermarkBaked:
@@ -300,10 +302,8 @@ function createRenderer(
   retainedRanges: ReadonlySet<number> = new Set()
 ) {
   const renderer = preview?.renderer ?? 'gpu';
-  const adaptive =
-    !preview && !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
-  const allowDirectGpuOutput = !preview && !adaptive && !exportEnhancer && renderer === 'gpu';
-  const overlap = !preview && !args.frameProbe && !adaptive && !exportEnhancer;
+  const allowDirectGpuOutput = !preview && !exportEnhancer && renderer === 'gpu';
+  const overlap = !preview && !args.frameProbe && !exportEnhancer;
   const maximumInFlight: 1 | 2 = overlap && allowDirectGpuOutput ? 2 : 1;
   return createReviewPresentationRenderer({
     plan: prepared.plan,
@@ -314,6 +314,7 @@ function createRenderer(
     ...(maximumInFlight === 2 ? { maximumInFlight: 2 } : {}),
     main: {
       transitionFrameRetention: preview ? 'frame' : 'transition',
+      ...(!preview ? { requiredFonts: 'range' as const } : {}),
       validateTransitionEndpoints: !preview && !args.frameProbe,
       ...(exportEnhancer ? { exportEnhancer } : !preview ? { preparedScene: true } : {}),
       *plannedCandidates() {
@@ -341,15 +342,16 @@ function presentationVideoSettings(args: Args, prepared: Preparation): ReviewSam
   return {
     codec: prepared.codec,
     fullCodecString: resolveReviewVideoEncoderConfig(prepared.codec, {
+      bitrate: prepared.profile.bitrate,
       width: prepared.profile.width,
       height: prepared.profile.height,
       fps: prepared.profile.fps,
     }).codec,
     frameRate: prepared.profile.fps,
-    frameRateMode: args.renderSettings?.frameRateMode,
     preserveFrameTiming: true,
     bitrate: prepared.profile.bitrate,
     quality: args.renderSettings?.quality ?? 'HIGH',
+    ...(prepared.profile.variableOnly ? { variableOnly: true } : {}),
   };
 }
 
@@ -471,7 +473,7 @@ export async function writeReviewPresentationFrames(
   };
   try {
     const checkpoint =
-      args.checkpoint && !preview && !probe && args.renderSettings?.frameRateMode !== 'adaptive'
+      args.checkpoint && !preview && !probe
         ? await openReviewExportCheckpoint({
             identity: args.checkpoint,
             settings: presentationVideoSettings(args, prepared),
@@ -548,8 +550,7 @@ export async function writeReviewPresentationFrames(
     await reviewExportPhase(args.signal, 'encode', () => output!.start());
     const drainAudio = createAudioDrain(audioState, encoder, args.signal, preview);
     const composedRenderer = renderer;
-    const adaptive = !preview && args.renderSettings?.frameRateMode === 'adaptive';
-    const overlap = !preview && !args.frameProbe && !adaptive && !enhancement;
+    const overlap = !preview && !args.frameProbe && !enhancement;
     const maximumInFlightCompose: 1 | 2 = overlap ? 2 : 1;
     if (checkpoint && tracks.video.kind === 'copy') {
       for (const range of ranges()) {
@@ -583,7 +584,6 @@ export async function writeReviewPresentationFrames(
           plan: prepared.plan,
           renderer: composedRenderer,
           signal: args.signal,
-          adaptive,
           overlap,
           ...(maximumInFlightCompose === 2 ? { maximumInFlightCompose: 2 as const } : {}),
           ...(preview ? { window: preview.window } : {}),

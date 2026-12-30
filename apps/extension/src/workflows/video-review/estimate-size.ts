@@ -1,9 +1,8 @@
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { videoExportSampleWindows } from '../../features/video/project/export/size-estimate';
-import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { measureReviewExportSize } from './measure-export-size';
-import { resolveReviewOutputProfile } from './render-settings';
+import { resolveReviewOutputProfile, reviewRenderDuration } from './render-settings';
 import { writeReviewFrames } from './render-export';
 import { reviewCheckpointFrameCount } from './export-checkpoints';
 
@@ -26,26 +25,18 @@ function checkpointKeyframes(duration: number, fps: number) {
 export async function estimateReviewExportSize(
   args: Omit<Parameters<typeof writeReviewFrames>[0], 'writer' | 'frameProbe' | 'onProgress'>
 ) {
-  if (args.renderSettings?.frameRateMode === 'adaptive')
-    throw new Error('Adaptive export size estimate is unavailable.');
   const profile = resolveReviewOutputProfile(args.index, args.advanced, args.renderSettings);
   if (!profile.codec || !profile.dimensionsSupported) throw new Error('Size estimate unavailable');
   const segments = buildReviewTimeMap(args.index.duration, args.edits);
   const mainDuration = segments.at(-1)?.resultEnd ?? 0;
   const effective = resolveQuickEditEffectiveState(args.advanced, args.cursorFacts);
-  let duration = mainDuration;
-  if (effective.presentation) {
-    const sequence = planReviewPresentationSequence({
-      settings: effective.presentation,
-      mainDuration,
-      fragmentOffset: args.fragmentOffset,
-      includeBookends: args.includeBookends ?? true,
-      rate: profile.rate,
-    });
-    if (!sequence.ok)
-      throw new Error('Presentation cannot be represented on the output frame lattice');
-    duration = sequence.plan.totalDurationUs / 1_000_000;
-  }
+  const duration = reviewRenderDuration(
+    effective.presentation,
+    mainDuration,
+    args.fragmentOffset,
+    args.includeBookends ?? true,
+    profile.rate
+  );
   const frameBudget = Math.min(
     MAX_SAMPLE_FRAMES,
     Math.floor(REVIEW_ESTIMATE_PIXEL_FRAMES / (profile.width * profile.height))

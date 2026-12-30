@@ -37,9 +37,7 @@ vi.mock('../../workflows/video/preview-source', async (original) => {
   const actual = await original<typeof import('../../workflows/video/preview-source')>();
   return {
     ...actual,
-    createPreviewSourceProvider: (
-      ...args: Parameters<typeof actual.createPreviewSourceProvider>
-    ) =>
+    createPreviewSourceProvider: (...args: Parameters<typeof actual.createPreviewSourceProvider>) =>
       io.sourceProvider.getMockImplementation()
         ? io.sourceProvider(...args)
         : actual.createPreviewSourceProvider(...args),

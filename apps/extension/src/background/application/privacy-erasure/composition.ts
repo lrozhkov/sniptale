@@ -4,22 +4,19 @@ import type { AudioJobService } from '../../ai/audio/service';
 import type { LocalDataErasureMessage } from '../../../contracts/messaging/privacy-erasure';
 import { createPrivacyErasureStorageCleanupAdapter } from '../../../composition/persistence/privacy-erasure/cleanup';
 import { diagnosticsPrivacyErasureCleanupAdapter } from '../../diagnostics/privacy-erasure/cleanup';
-import { mediaPrivacyErasureCleanupAdapter } from '../../media/privacy-erasure/cleanup';
 import { extensionPageLocalStorageErasureAdapter } from './page-local-storage';
 import type { BackgroundRuntimeState } from '../runtime-state';
 import type {
   NativeIngestionCleanupPort,
+  PrivacyErasurePorts,
   SyncPrivacyErasurePort,
   SecretProtectionPrivacyErasurePort,
 } from './ports';
 import {
-  backgroundRuntimeCleanupAdapter,
   configureBackgroundRuntimeScreenshotCleanupPort,
   type BackgroundRuntimeScreenshotCleanupPort,
 } from './runtime-cleanup';
 import { PrivacyErasureUseCase } from './use-case';
-import { reservePopupExportErasureExclusion } from '../../capture/page-package/job/lifecycle-gate';
-import { requestActivePagePackageJobCancellationForPrivacyErasure } from '../../capture/page-package/job';
 
 const unavailableNativeIngestionCleanupPort: NativeIngestionCleanupPort = {
   async cleanup() {
@@ -103,7 +100,9 @@ export function configureDesignReviewSessionPrivacyErasurePort(
   designReviewSessions = port;
 }
 
-const privacyErasureUseCase = new PrivacyErasureUseCase({
+type WorkerPorts = Pick<PrivacyErasurePorts, 'media' | 'popupExport' | 'runtime'>;
+
+const applicationPorts = {
   audioJobs: {
     cancelActiveJob: () => (audioJobs ? audioJobs.cancelActiveJob() : Promise.resolve()),
     reserveErasureExclusion: () =>
@@ -137,12 +136,7 @@ const privacyErasureUseCase = new PrivacyErasureUseCase({
     },
   },
   diagnostics: diagnosticsPrivacyErasureCleanupAdapter,
-  media: mediaPrivacyErasureCleanupAdapter,
   nativeIngestion: nativeIngestionCleanupProxy,
-  popupExport: {
-    cancelActiveJob: requestActivePagePackageJobCancellationForPrivacyErasure,
-    reserveErasureExclusion: reservePopupExportErasureExclusion,
-  },
   pageRecovery: {
     async cleanup() {
       const recovery = await pageRecoveryService.cleanup();
@@ -163,9 +157,8 @@ const privacyErasureUseCase = new PrivacyErasureUseCase({
       };
     },
   },
-  runtime: backgroundRuntimeCleanupAdapter,
   storage: createPrivacyErasureStorageCleanupAdapter(extensionPageLocalStorageErasureAdapter),
-});
+} satisfies Omit<PrivacyErasurePorts, keyof WorkerPorts>;
 
 /** Installs the one runtime-owned shared secret session before erasure admission. */
 export function configureSecretProtectionPrivacyErasurePort(
@@ -191,15 +184,15 @@ export function configureScreenshotPrivacyErasureCleanupPort(
   configureBackgroundRuntimeScreenshotCleanupPort(port);
 }
 
-export function eraseLocalExtensionDataFromBackground(
-  message: LocalDataErasureMessage,
-  state: BackgroundRuntimeState
-) {
-  return privacyErasureUseCase.execute({
-    options: {
-      includeAiProviderSecrets: message.includeAiProviderSecrets,
-      preservePreferences: message.preservePreferences,
-    },
-    state,
-  });
+/** Bind once per worker. Every request reserves its exclusions before entering the shared queue. */
+export function createBackgroundErasure({ media, popupExport, runtime }: WorkerPorts) {
+  const useCase = new PrivacyErasureUseCase({ ...applicationPorts, media, popupExport, runtime });
+  return (message: LocalDataErasureMessage, state: BackgroundRuntimeState) =>
+    useCase.execute({
+      options: {
+        includeAiProviderSecrets: message.includeAiProviderSecrets,
+        preservePreferences: message.preservePreferences,
+      },
+      state,
+    });
 }

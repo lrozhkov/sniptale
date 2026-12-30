@@ -164,6 +164,23 @@ function createCompletedState(state, outcome, finishedAtMs) {
   };
 }
 
+function completedLaneStatus(result, fatalError) {
+  if (result.error) return fatalError ? 'interrupted' : 'failed';
+  return result.isolatedFailure ? 'failed' : 'completed';
+}
+
+function taskFailure(task, error, signal) {
+  if (task.collectFailure && !signal.aborted) {
+    try {
+      const value = task.collectFailure(error);
+      if (value != null) return { value, isolatedFailure: true };
+    } catch (failure) {
+      return { error: failure || new Error('QA failure collection failed.') };
+    }
+  }
+  return { error: error || new Error('QA task rejected without a reason.') };
+}
+
 function startTask(task, queuedAtMs, now, signal, activityId) {
   const startedAtMs = now();
   const state = { task, queuedAtMs, startedAtMs };
@@ -171,7 +188,7 @@ function startTask(task, queuedAtMs, now, signal, activityId) {
     .then(() => withTimelineActivity(activityId, () => task.run({ activityId, signal })))
     .then(
       (value) => createCompletedState(state, { value }, now()),
-      (error) => createCompletedState(state, { error }, now())
+      (error) => createCompletedState(state, taskFailure(task, error, signal), now())
     );
   return state;
 }
@@ -252,7 +269,7 @@ export async function runBoundedTasks(
     transition({
       activityId: timelineLaneId(schedulerId, result.id),
       kind: 'scheduler-lane',
-      state: result.error ? (fatalError ? 'interrupted' : 'failed') : 'completed',
+      state: completedLaneStatus(result, fatalError),
     });
     if (!fatalError && result.error) {
       fatalError = result.error;

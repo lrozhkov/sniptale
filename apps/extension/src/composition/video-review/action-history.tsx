@@ -1,3 +1,6 @@
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
+import { ReviewHistoryIssue } from './feedback';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import {
   HistoryFilters,
@@ -22,9 +25,10 @@ import {
   type ReviewKeyPatch,
 } from '../../features/video/project/action-feedback/key-animation';
 import { reviewKeySections } from './key-animation-fields';
+import { KeyboardShortcutSampleContext } from '../../ui/keyboard-feedback/fields';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, Keyboard, Mouse, RotateCcw } from 'lucide-react';
-import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
+import { ChevronDown, RefreshCw, Keyboard, Mouse, RotateCcw } from 'lucide-react';
+import { translate, useAppLocale } from '../../platform/i18n';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { RecordingTelemetryCapabilities } from '../../features/video/project/types';
 import { reviewHistoryCaptureStatus, reviewHistoryCaptureLabel } from './action-history-coverage';
@@ -35,7 +39,7 @@ import {
   type ReviewClickStyle,
 } from '../../features/video/review/advanced/click-animation';
 import { reviewClickSections } from './click-animation-fields';
-import { HistorySelection, ReviewHistoryRow } from './action-history-list';
+import { HistorySelection, HistorySelectionSummary, ReviewHistoryRow } from './action-history-list';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import './action-history.css';
 
@@ -87,7 +91,10 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
   const [count, setCount] = useState(50);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [editing, setEditing] = useState(false);
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [filtersExpanded, setFiltersExpanded] = useInspectorDisclosure(
+    'history:filters:' + (props.family ?? 'all'),
+    false
+  );
   const list = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLDivElement>(null);
   const restoration = useRef<{ top: number; pending: boolean }>({ top: 0, pending: false });
@@ -101,16 +108,18 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
   );
   const { ids, filtered, matching, checked, elementMarkers, visibleCount, normalizedFilters } =
     queryHistory(props.markers, settings, filters, selected, keySettings, props.family);
-  const { selectedKeys, keyIds, clickIds, audioTargets } = historyPresentationTargets(
-    props.markers,
-    ids
-  );
+  const { selectedKeys, keyIds, keySample, clickIds, gestureIds, audioTargets, clickNoPoint } =
+    historyPresentationTargets(props.markers, ids);
   const hidden = ids.length - checked;
   const hasActiveFilters = hasActiveHistoryFilters(normalizedFilters);
   const showToolbar = visibleCount > 0 || hasActiveFilters;
   const showSelection = visibleCount > 0 || ids.length > 0;
-  const showArchiveNotice =
-    visibleCount > 0 && Boolean(props.historyStatus?.failed || props.historyStatus?.incomplete);
+  const archiveNotice =
+    visibleCount > 0 &&
+    props.historyStatus &&
+    (props.historyStatus.failed || props.historyStatus.incomplete) ? (
+      <HistoryArchiveNotice status={props.historyStatus} />
+    ) : null;
   const changeView = (next: boolean) => {
     const scroll = list.current;
     if (next) restoration.current.top = scroll?.scrollTop ?? 0;
@@ -138,9 +147,17 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
             hidden={hidden}
             onBack={() => changeView(false)}
           />
+          {archiveNotice}
+          {clickNoPoint ? (
+            <p role="status" className="review-inspector-notice">
+              {translate('gallery.videoReview.clickNoPoint')}
+            </p>
+          ) : null}
           <HistoryAnimationFields
             clickIds={clickIds}
+            gestureIds={gestureIds}
             keyIds={keyIds}
+            keySample={keySample}
             settings={settings}
             keySettings={keySettings}
             audioTargets={audioTargets}
@@ -154,7 +171,7 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
               <HistoryFilters
                 family={props.family}
                 expanded={filtersExpanded}
-                onToggle={() => setFiltersExpanded((value) => !value)}
+                onToggle={() => setFiltersExpanded(!filtersExpanded)}
                 markers={props.markers}
                 elementMarkers={elementMarkers}
                 value={filters}
@@ -188,9 +205,7 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
             className="review-history-results"
             data-ui="gallery.videoReview.historyResults"
           >
-            {showArchiveNotice && props.historyStatus ? (
-              <HistoryArchiveNotice status={props.historyStatus} />
-            ) : null}
+            {archiveNotice}
             {!filtered.length ? (
               <HistoryEmptyState
                 family={props.family}
@@ -201,7 +216,7 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
                 canAdd={props.canAdd}
               />
             ) : (
-              <ol className="space-y-1">
+              <ol className="space-y-1" aria-label={translate('gallery.videoReview.telemetry')}>
                 {filtered.slice(0, count).map((marker) => (
                   <ReviewHistoryRow
                     key={`${marker.ref.kind}:${marker.ref.id}`}
@@ -230,6 +245,7 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
             )}
             {count < filtered.length ? (
               <ReviewButton
+                leadingIcon={ChevronDown}
                 className={`${reviewTextButtonClassName} review-history-more mt-1`}
                 label={translate('gallery.videoReview.historyMore')}
                 onClick={() => setCount((value) => value + 50)}
@@ -248,12 +264,27 @@ function historyPresentationTargets(
 ) {
   const selectedKeys = new Set(ids);
   const selected = markers.filter((marker) => selectedKeys.has(historySelectableKey(marker) ?? ''));
+  const keys = selected.filter(isReviewKey);
+  const clickIds: string[] = [];
+  const gestureIds: string[] = [];
+  for (const marker of selected) {
+    if (!isReviewClick(marker)) continue;
+    const { gesture, focusPoint, ref } = marker;
+    if (gesture && (gesture.type !== 'click' || gesture.completion !== 'released')) {
+      if (focusPoint || gesture.path?.length) gestureIds.push(ref.id);
+    } else if (focusPoint) clickIds.push(ref.id);
+  }
   return {
     selectedKeys,
-    keyIds: selected.filter(isReviewKey).map((marker) => marker.ref.id),
-    clickIds: selected
-      .filter((marker) => isReviewClick(marker) && marker.focusPoint)
-      .map((marker) => marker.ref.id),
+    keyIds: keys.map((marker) => marker.ref.id),
+    keySample: keys.length === 1 ? keys[0]?.target : undefined,
+    clickNoPoint:
+      selected.length > 0 &&
+      !clickIds.length &&
+      !gestureIds.length &&
+      selected.every(isReviewClick),
+    clickIds,
+    gestureIds,
     audioTargets: selected
       .map(reviewActionAudioTarget)
       .filter((target): target is ReviewActionAudioTarget => target !== null),
@@ -272,38 +303,28 @@ function HistoryBatchHeader({
   hidden: number;
   onBack(): void;
 }) {
-  const locale = useAppLocale();
   return (
-    <>
-      <div ref={navigation} className="review-history-navigation">
-        <ReviewButton
-          label={translate('gallery.videoReview.historyBack')}
-          className={`${reviewTextButtonClassName} !w-full justify-start`}
-          onClick={onBack}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          {translate('gallery.videoReview.historyBack')}
-        </ReviewButton>
-        <span className="px-2 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]">
-          {translate('gallery.videoReview.historySelected')}: {formatNumber(count, {}, locale)}
-        </span>
-      </div>
-      {hidden > 0 ? (
-        <p className="px-2 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]">
-          {formatNumber(hidden, {}, locale)}{' '}
-          {translate('gallery.videoReview.historyHiddenSelected')}
-        </p>
-      ) : null}
-    </>
+    <div
+      ref={navigation}
+      className="review-history-navigation grid-cols-[auto_minmax(0,1fr)] items-center pr-2"
+    >
+      <EditorBackButton
+        label={translate('gallery.videoReview.historyBack')}
+        showLabel
+        onBack={onBack}
+      />
+      <HistorySelectionSummary count={count} hidden={hidden} />
+    </div>
   );
 }
 
-/** Selected click and key settings remain separate even in a mixed batch. */
+/** Clicks, gestures and keys share audio, but have distinct visual controls. */
 function HistoryAnimationFields(props: {
-  markers: readonly ReviewTelemetryMarker[];
   keySettings: ReadonlyMap<string, ReviewKeyAnimation>;
   clickIds: readonly string[];
+  gestureIds: readonly string[];
   keyIds: readonly string[];
+  keySample: string | undefined;
   settings: ReadonlyMap<string, ReviewClickAnimation>;
   keyAnimations?: readonly ReviewKeyAnimation[];
   audioTargets: readonly ReviewActionAudioTarget[];
@@ -318,49 +339,46 @@ function HistoryAnimationFields(props: {
   onChange(ids: readonly string[], patch: Partial<ReviewClickStyle> | null): void;
   onKeyChange?(ids: readonly string[], patch: ReviewKeyPatch | null): void;
 }) {
-  const { clickIds, settings } = props;
-  const selectedClicks = props.markers.filter(
-    (marker) => marker.ref.kind === 'action' && clickIds.includes(marker.ref.id)
-  );
-  const clickSections = clickIds.length
-    ? reviewClickSections({
-        values: clickIds.map((id) => settings.get(id) ?? REVIEW_CLICK_DEFAULT),
-        gesture:
-          selectedClicks.length === clickIds.length &&
-          selectedClicks.every(
-            (marker) =>
-              !!marker.gesture &&
-              (marker.gesture.type !== 'click' || marker.gesture.completion !== 'released')
-          ),
-        onChange: (patch) => props.onChange(clickIds, patch),
-      })
-    : [];
+  const { clickIds, gestureIds, settings } = props;
+  const pointerIds = [...clickIds, ...gestureIds];
+  const pointerSections = (ids: readonly string[], gesture: boolean) =>
+    ids.length
+      ? reviewClickSections({
+          values: ids.map((id) => settings.get(id) ?? REVIEW_CLICK_DEFAULT),
+          gesture,
+          onChange: (patch) => props.onChange(ids, patch),
+        })
+      : [];
   const keySections = props.keyIds.length
     ? reviewKeySections({
         values: props.keyIds.map((id) => props.keySettings.get(id) ?? REVIEW_KEY_DEFAULT),
         onChange: (patch) => props.onKeyChange?.(props.keyIds, patch),
       })
     : [];
-  const mixed = clickSections.length > 0 && keySections.length > 0;
+  const groups = [
+    {
+      id: 'click',
+      label: translate('gallery.videoReview.historyClicks'),
+      fields: pointerSections(clickIds, false),
+    },
+    {
+      id: 'gesture',
+      label: translate('gallery.videoReview.gestureFeedback'),
+      fields: pointerSections(gestureIds, true),
+    },
+    { id: 'key', label: translate('gallery.videoReview.historyKeys'), fields: keySections },
+  ].filter((group) => group.fields.length);
+  const mixed = groups.length > 1;
   const sections = [
-    ...clickSections
-      .filter((section) => section.id !== 'actions')
-      .map((section) => ({
-        ...section,
-        id: `click:${section.id}`,
-        label: mixed
-          ? `${translate('gallery.videoReview.historyClicks')} · ${section.label}`
-          : section.label,
-      })),
-    ...keySections
-      .filter((section) => section.id !== 'actions')
-      .map((section) => ({
-        ...section,
-        id: `key:${section.id}`,
-        label: mixed
-          ? `${translate('gallery.videoReview.historyKeys')} · ${section.label}`
-          : section.label,
-      })),
+    ...groups.flatMap(({ id, label, fields }) =>
+      fields
+        .filter((section) => section.id !== 'actions')
+        .map((section) => ({
+          ...section,
+          id: `${id}:${section.id}`,
+          label: mixed ? `${label} · ${section.label}` : section.label,
+        }))
+    ),
     ...(props.onAudioChange && props.audioTargets.length
       ? [
           reviewActionAudioSection(
@@ -376,7 +394,7 @@ function HistoryAnimationFields(props: {
         ]
       : []),
   ];
-  if (clickIds.length || props.keyIds.length)
+  if (pointerIds.length || props.keyIds.length)
     sections.push(
       reviewInspectorActions(
         <ReviewButton
@@ -385,7 +403,7 @@ function HistoryAnimationFields(props: {
           disabled={props.busy}
           className={`${reviewTextButtonClassName} !w-full justify-start`}
           onClick={() => {
-            if (clickIds.length) props.onChange(clickIds, null);
+            if (pointerIds.length) props.onChange(pointerIds, null);
             if (props.keyIds.length) props.onKeyChange?.(props.keyIds, null);
           }}
         >
@@ -405,36 +423,34 @@ function HistoryAnimationFields(props: {
     <div
       className="min-w-0"
       data-ui={
-        clickIds.length
+        pointerIds.length
           ? 'gallery.videoReview.clickFields'
           : props.keyIds.length
             ? 'gallery.videoReview.keyFields'
             : 'gallery.videoReview.historyAudioFields'
       }
     >
-      <ReviewInspectorSections sections={displayedSections} />
+      <KeyboardShortcutSampleContext value={props.keySample}>
+        <ReviewInspectorSections
+          sections={displayedSections}
+          secondColumnFrom={keySections.length ? 'key:display' : 'gesture:animation'}
+        />
+      </KeyboardShortcutSampleContext>
     </div>
   );
 }
 
 /** Archive errors stay visible even when manual or partial events are already listed. */
 function HistoryArchiveNotice({ status }: { status: ReviewActionHistoryStatus }) {
-  const failed = Boolean(status.failed);
+  if (status.failed) return <ReviewHistoryIssue retry={status.retry} />;
   return (
-    <div
-      className="review-history-notice"
-      role={failed ? 'alert' : 'status'}
-      data-history-state={failed ? 'failed' : 'incomplete'}
-    >
+    <div className="review-history-notice" role="status" data-history-state="incomplete">
       <span className="min-w-0 flex-1">
-        {translate(
-          failed
-            ? 'gallery.videoReview.recordingHistoryFailed'
-            : 'gallery.videoReview.recordingHistoryIncomplete'
-        )}
+        {translate('gallery.videoReview.recordingHistoryIncomplete')}
       </span>
       {status.retry ? (
         <ReviewButton
+          leadingIcon={RefreshCw}
           className={reviewTextButtonClassName}
           label={translate('gallery.videoReview.retry')}
           onClick={status.retry}
@@ -498,28 +514,10 @@ function HistoryEmptyState(props: {
     );
   }
   if (props.status?.failed || props.status?.incomplete) {
-    const failed = Boolean(props.status.failed);
     return (
       <div className="review-history-empty" data-ui="gallery.videoReview.historyEmpty">
-        <p role={failed ? 'alert' : 'status'} data-history-state={failed ? 'failed' : 'incomplete'}>
-          {translate(
-            failed
-              ? 'gallery.videoReview.recordingHistoryFailed'
-              : 'gallery.videoReview.recordingHistoryIncomplete'
-          )}
-        </p>
-        {props.status.retry || addButton ? (
-          <div className="review-history-empty-actions">
-            {props.status.retry ? (
-              <ReviewButton
-                className={reviewTextButtonClassName}
-                label={translate('gallery.videoReview.retry')}
-                onClick={props.status.retry}
-              />
-            ) : null}
-            {addButton}
-          </div>
-        ) : null}
+        <HistoryArchiveNotice status={props.status} />
+        {addButton && <div className="review-history-empty-actions">{addButton}</div>}
       </div>
     );
   }

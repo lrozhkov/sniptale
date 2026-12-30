@@ -37,6 +37,7 @@ import type { MediaLibraryEntry } from '../media-library/contracts';
 import {
   parseProjectAssetEntry,
   parseProjectExportEntry,
+  withProjectExportMimeType,
   parseVideoProjectEntry,
 } from '../projects/read-guards';
 import type {
@@ -63,6 +64,7 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
 } from '../infrastructure/indexed-db/core.stores';
 import {
+  MAX_CAPTURE_PROJECT_EXPORTS,
   MAX_CAPTURE_ROWS,
   type CapturedVideoProjectRows,
   type CapturedMediaRows,
@@ -349,12 +351,14 @@ class NativeProjectSnapshot {
   private readonly thumbnails: MediaThumbnailEntry[] = [];
   private presentation: AggregatePresentationEntry | null = null;
   private readonly aggregateIds;
+  private readonly historyBindings;
 
   constructor(
     private readonly tx: IDBPTransaction<unknown, string[], 'readonly' | 'readwrite'>,
     private readonly project: VideoProjectEntry
   ) {
     this.aggregateIds = new Set([project.id, `video-project:${project.id}`]);
+    this.historyBindings = videoProjectHistoryAssetBindings(project.history);
   }
 
   async freeze(): Promise<CapturedVideoProjectRows> {
@@ -394,8 +398,7 @@ class NativeProjectSnapshot {
       ref = frozenNativeRow(await this.tx.objectStore(ASSET_REFS_STORE).get(assetId), admitRef);
       requireSupported(
         ref.assetId === assetId &&
-          this.refs.size <
-            MAX_CAPTURE_ROWS + videoProjectHistoryAssetBindings(this.project.history).length
+          this.refs.size < MAX_CAPTURE_ROWS + this.exports.size + this.historyBindings.length
       );
       this.refs.set(assetId, ref);
     }
@@ -426,7 +429,7 @@ class NativeProjectSnapshot {
 
   private async retainExport(entry: StoredProjectExportEntry): Promise<void> {
     requireSupported(entry.projectId === this.project.id && entry.mimeType !== undefined);
-    requireSupported(this.exports.size < MAX_CAPTURE_ROWS);
+    requireSupported(this.exports.size < MAX_CAPTURE_PROJECT_EXPORTS);
     this.exports.set(entry.id, entry);
     await this.retainRef(entry.assetId, entry.size, entry.mimeType);
     const mirrorId = `export:${entry.id}`;
@@ -470,7 +473,7 @@ class NativeProjectSnapshot {
     const draft =
       rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
     requireSupported(rawDraft === undefined || Boolean(draft && draft.aggregateId === aggregateId));
-    requireSupported(this.reviews.size < MAX_CAPTURE_ROWS);
+    requireSupported(this.reviews.size < MAX_CAPTURE_ROWS + this.exports.size);
     this.reviews.set(aggregateId, structuredClone({ workspace, draft }));
     for (const reference of collectReviewAssetReferences(workspace)) {
       requireSupported(reference.startsWith('project-asset:'));
@@ -483,7 +486,7 @@ class NativeProjectSnapshot {
     if (raw === undefined) return;
     const entry = parseMediaThumbnailEntry(raw);
     requireSupported(
-      entry !== null && entry.assetId === assetId && this.thumbnails.length < MAX_CAPTURE_ROWS
+      entry !== null && entry.assetId === assetId && this.thumbnails.length < this.exports.size + 1
     );
     if (entry) this.thumbnails.push(structuredClone(entry));
   }
@@ -539,7 +542,7 @@ class NativeProjectSnapshot {
   private async retainHistory(): Promise<void> {
     const history = this.project.history;
     if (!history) return;
-    for (const { assetId, role } of videoProjectHistoryAssetBindings(history)) {
+    for (const { assetId, role } of this.historyBindings) {
       await requireSourceOwner(
         this.tx,
         VIDEO_PROJECT_HISTORY_OWNER_KIND,
@@ -583,12 +586,12 @@ class NativeProjectSnapshot {
     const rawExports: unknown[] = await this.tx
       .objectStore(PROJECT_EXPORTS_STORE)
       .index('projectId')
-      .getAll(this.project.id, MAX_CAPTURE_ROWS + 1);
-    requireSupported(rawExports.length <= MAX_CAPTURE_ROWS);
+      .getAll(this.project.id, MAX_CAPTURE_PROJECT_EXPORTS + 1);
+    requireSupported(rawExports.length <= MAX_CAPTURE_PROJECT_EXPORTS);
     for (const raw of rawExports) {
       const entry = frozenNativeRow(raw, admitExport);
       requireSupported(!this.exports.has(entry.id));
-      await this.retainExport(entry);
+      await this.retainExport(withProjectExportMimeType(entry));
     }
   }
 
@@ -598,7 +601,7 @@ class NativeProjectSnapshot {
       await this.tx.objectStore(MEDIA_LIBRARY_STORE).get(id),
       admitMedia
     );
-    requireSupported(entry.id === id && this.media.size < MAX_CAPTURE_ROWS);
+    requireSupported(entry.id === id && this.media.size < MAX_CAPTURE_ROWS + this.exports.size);
     requireSupported(
       !entry.blob &&
         (entry.source.kind === 'recording' ||
@@ -658,18 +661,12 @@ class NativeProjectSnapshot {
   ): Promise<void> {
     let exported = this.exports.get(exportId);
     if (!exported) {
-      exported = frozenNativeRow(
-        await this.tx.objectStore(PROJECT_EXPORTS_STORE).get(exportId),
-        admitExport
+      exported = withProjectExportMimeType(
+        frozenNativeRow(await this.tx.objectStore(PROJECT_EXPORTS_STORE).get(exportId), admitExport)
       );
       requireSupported(exported.projectId === projectId && exported.mimeType !== undefined);
       this.sourceExports.push(exported);
-      await this.retainRef(exported.assetId, exported.size, exported.mimeType ?? 'video/webm');
-      const review = await readWorkspaceStorage(this.tx, entry.id);
-      if (review.logical !== undefined) {
-        await freezeMediaInTransaction(this.tx, entry.id, { allowIndependentReview: true });
-        this.independentReviews.add(entry.id);
-      }
+      await this.retainRef(exported.assetId, exported.size, exported.mimeType);
     }
     requireSupported(exported.projectId === projectId);
     requireSupported(
@@ -678,6 +675,11 @@ class NativeProjectSnapshot {
         JSON.stringify(entry.recordingMetadata) === JSON.stringify(exported.recordingMetadata)
     );
     if (entry.id.startsWith('export:')) requireSupported(entry.id === `export:${exported.id}`);
+    // Only materialize history for a present head. The final sidecar check rejects orphan rows.
+    if ((await this.tx.objectStore(VIDEO_WORKSPACES_STORE).get(entry.id)) !== undefined) {
+      await freezeMediaInTransaction(this.tx, entry.id, { allowIndependentReview: true });
+      this.independentReviews.add(entry.id);
+    }
   }
 
   private requireProjectAssetBindings(): void {

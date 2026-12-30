@@ -5,6 +5,7 @@ import type {
 } from '../../../composition/archive-transfer';
 import type { MediaHubBackupLayout } from './layout';
 import type { GallerySavedView } from '../../../composition/persistence/gallery-saved-views';
+import type { FolderItem, FolderNode } from '../../../features/media-hub/folders/model';
 
 export const MEDIA_HUB_BACKUP_FORMAT = 'sniptale-media-hub-backup';
 export const MEDIA_HUB_BACKUP_VERSION = 6;
@@ -71,6 +72,7 @@ export interface MediaHubBackupDataClassFlags {
 export interface MediaHubLocalBackupSummary {
   approximateSizeBytes: number;
   assetCount: number;
+  folderCount?: number;
   draftCount: number;
   dataClasses: MediaHubBackupDataClassFlags;
   recordingCount: number;
@@ -92,8 +94,21 @@ export interface MediaHubBackupSelectedScope {
 
 export interface MediaHubBackupExportOptions extends MediaHubBackupPrivacyFlags {
   includeDrafts: boolean;
+  includeFolders?: boolean;
+  /** Selected cards before dependency expansion and conversion to physical archive roots. */
+  folderItems?: FolderItem[];
+  folderIds?: string[];
+  folderRevision?: string;
   scope: 'all' | 'selected';
   selected?: MediaHubBackupSelectedScope;
+}
+
+/** Portable organization excludes native revisions, sync state and local incarnation proofs. */
+export interface ArchiveLibraryFolders {
+  version: 1;
+  scope: 'all' | 'selected';
+  folders: Omit<FolderNode, 'revision'>[];
+  placements: { item: FolderItem; folderId: string | null }[];
 }
 
 export interface MediaHubBackupCatalogShard {
@@ -111,6 +126,7 @@ export interface MediaHubBackupManifestV6 {
   exportedAt: string;
   format: typeof MEDIA_HUB_BACKUP_FORMAT;
   galleryViews?: GallerySavedView[];
+  libraryFolders?: ArchiveLibraryFolders;
   layout: MediaHubBackupLayout;
   /** V3 physical entries anchored by a direct root reference; no alias chains. */
   sharedObjects?: MediaHubBackupSharedObject[];

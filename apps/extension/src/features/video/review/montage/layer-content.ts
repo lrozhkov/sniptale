@@ -59,32 +59,36 @@ type Scene = {
 
 function layerTargets(sequence: ReviewSequence) {
   const targets = new Set<string>();
+  const trackMattes = new Set<string>();
   if (requiresLayerComposition(sequence)) {
-    for (const track of sequence.tracks)
+    for (const track of sequence.tracks) {
+      if (track.layerStyle?.mask) trackMattes.add(track.layerStyle.mask.sourceId);
       for (const owner of [track, ...track.clips]) {
         for (const link of owner.bindings ?? [])
           if (link.position === 'layer') targets.add(bindingKey(link.kind, link.itemId));
       }
+    }
   }
-  return targets;
+  return { targets, trackMattes };
 }
 
-const prepared = new WeakMap<ReviewSequence, Set<string>>();
+const prepared = new WeakMap<ReviewSequence, ReturnType<typeof layerTargets>>();
 
 /** The final canvas must never replay a layer's transformed or clipped content. */
 export function excludeLayerVisuals<T extends Scene>(scene: T, sequence?: ReviewSequence): T {
   if (!sequence) return scene;
-  let targets = prepared.get(sequence);
-  if (!targets) {
-    targets = layerTargets(sequence);
-    prepared.set(sequence, targets);
+  let preparedTargets = prepared.get(sequence);
+  if (!preparedTargets) {
+    preparedTargets = layerTargets(sequence);
+    prepared.set(sequence, preparedTargets);
   }
-  if (!targets.size) return scene;
+  const { targets, trackMattes } = preparedTargets;
+  if (!targets.size && !trackMattes.size) return scene;
   function keep(kind: string, id: string) {
     const key = kind + ':' + id;
-    if (targets!.has(key)) return false;
+    if (targets.has(key)) return false;
     // Focus generates additional slices while projecting one authored region.
-    return kind !== 'focus' || !targets!.has(key.replace(/:slice:\d+$/, ''));
+    return kind !== 'focus' || !targets.has(key.replace(/:slice:\d+$/, ''));
   }
   const regions = scene.zoomRegions.filter((item) => keep('focus', item.id));
   let result =
@@ -96,6 +100,7 @@ export function excludeLayerVisuals<T extends Scene>(scene: T, sequence?: Review
     const textClips = lane.textClips?.filter((item) => keep('label', item.id));
     const shapeClips = lane.shapeClips?.filter((item) => keep('shape', item.id));
     if (
+      trackMattes.size ||
       instances.length !== lane.instances.length ||
       textClips?.length !== lane.textClips?.length ||
       shapeClips?.length !== lane.shapeClips?.length
@@ -106,6 +111,7 @@ export function excludeLayerVisuals<T extends Scene>(scene: T, sequence?: Review
           ...annotation,
           lane: {
             ...lane,
+            ...(trackMattes.size ? { trackMattes } : {}),
             instances,
             ...(textClips ? { textClips } : {}),
             ...(shapeClips ? { shapeClips } : {}),

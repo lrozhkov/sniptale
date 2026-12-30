@@ -16,6 +16,8 @@ export function configuredReviewExportPlan(
     'audioProcessingAvailable' | 'videoRenderAvailable'
   > & {
     includeBookends?: boolean;
+    /** Compatible MP4 must not substitute Opus, including for a copied video track. */
+    requireAac?: boolean;
     /** A missing history fact cannot establish a complete no-growth window. */
     recordingHistory?: boolean;
     index: ReviewMediaIndex | null;
@@ -45,9 +47,18 @@ export function configuredReviewExportPlan(
   );
   const audioCodec =
     index && output
-      ? (index.outputAudioCodecs?.[output.format] ??
-        (output.format === index.container ? index.processedAudioCodec : null))
+      ? index.outputAudioCodecs
+        ? index.outputAudioCodecs[output.format]
+        : output.format === index.container
+          ? index.processedAudioCodec
+          : null
       : null;
+  const supportedAudio =
+    output?.format === 'webm'
+      ? audioCodec === 'opus'
+      : args.requireAac
+        ? audioCodec === 'aac'
+        : !!audioCodec;
   const sequence = args.document.sequence;
   const sequenceHasAudio = sequence?.sources.some((item) => item.hasAudio);
   const presentationAudioPresent =
@@ -60,12 +71,14 @@ export function configuredReviewExportPlan(
     sequenceHasAudio ||
     presentationAudioPresent === true ||
     (resolveQuickEditEffectiveState(advanced).actionsApplied && args.actionAudioPresent)
-      ? { audioProcessingAvailable: !!audioCodec }
+      ? { audioProcessingAvailable: supportedAudio }
       : {}),
     ...(presentationAudioPresent === undefined ? {} : { presentationAudioPresent }),
     videoRenderAvailable: videoAvailable,
   });
   if (plan.kind === 'unavailable') return plan;
+  const convertOpus = args.requireAac && index?.audioCodec === 'opus';
+  if (convertOpus && !supportedAudio) return { kind: 'unavailable', reasons: ['audio-encoder'] };
   const enhancementRequiresRender = !!(
     settings?.detailEnhancement &&
     settings.detailEnhancement !== 'off' &&
@@ -86,21 +99,27 @@ export function configuredReviewExportPlan(
       index &&
       output &&
       (settings.quality !== undefined ||
+        settings.videoBitrate !== undefined ||
         output.format !== index.container ||
         (settings.codec !== undefined && settings.codec !== index.videoCodec) ||
         (settings.resolution !== undefined &&
           settings.resolution !== 'SOURCE' &&
           (output.width !== (index.width ?? 1920) || output.height !== (index.height ?? 1080))) ||
-        settings.frameRate !== 0 ||
-        settings.frameRateMode === 'adaptive')
+        settings.frameRate !== 0)
     );
-  if (!profileRequiresRender) return plan;
+  if (!profileRequiresRender) return convertOpus ? { ...plan, audio: 'process' } : plan;
   if (!videoAvailable) return { kind: 'unavailable', reasons: ['video-encoder'] };
   const transcodeAudio =
+    convertOpus ||
     (output?.format === 'webm' && index?.audioCodec === 'aac') ||
     !!(sequence && sequenceHasAudio && !sequenceOutput(sequence).native);
-  if (transcodeAudio && !audioCodec) return { kind: 'unavailable', reasons: ['audio-encoder'] };
-  return { ...plan, video: 'render', audio: transcodeAudio ? 'process' : plan.audio };
+  if (transcodeAudio && !supportedAudio) return { kind: 'unavailable', reasons: ['audio-encoder'] };
+  return {
+    kind: 'ready',
+    video: 'render',
+    audio: transcodeAudio ? 'process' : plan.audio,
+    reasons: plan.reasons,
+  };
 }
 
 /** A main-video index cannot establish whether an uninspected bookend has audio. */

@@ -615,3 +615,79 @@ it('rejects staging against the initial original after removing its last clip', 
   expect(stagingSource.database).not.toHaveBeenCalled();
   expect(memory.files.size).toBe(0);
 });
+
+const draftScope = {
+  workspaceId: 'w',
+  workspaceRevision: 1,
+  workspaceGeneration: null,
+  target: { kind: 'voiceover-draft' as const, draftId: 'line-1' },
+  basisHash: 'sha256:' + 'a'.repeat(64),
+};
+
+it('rejects a delayed draft write after deletion or restore', async () => {
+  for (const change of ['delete', 'restore']) {
+    const memory = memoryStaging();
+    const snapshot = await readVideoWorkspace('w');
+    if (!snapshot) throw new Error('Missing fixture');
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const blob = audioBlob();
+    vi.spyOn(blob, 'stream').mockImplementation(
+      () =>
+        new ReadableStream<Uint8Array<ArrayBuffer>>({
+          async start(controller) {
+            entered.resolve();
+            await gate.promise;
+            controller.enqueue(new TextEncoder().encode('audio'));
+            controller.close();
+          },
+        })
+    );
+    const writing = writeAudioStaging({ id: stagingId, scope: draftScope, blob });
+    const refused = expect(writing).rejects.toThrow('Stale audio staging scope');
+    await entered.promise;
+    if (change === 'delete') vi.mocked(readVideoWorkspace).mockResolvedValue(null);
+    else snapshot.workspace.generation = 'restored';
+    gate.resolve();
+    await refused;
+    expect(memory.files.size).toBe(0);
+  }
+});
+
+it('checks draft authority under the ticket lock before creating temporary files', async () => {
+  const memory = memoryStaging();
+  const root = await memory.getDirectory();
+  const open = vi.spyOn(root, 'getFileHandle');
+  memory.getDirectory.mockImplementationOnce(async () => {
+    vi.mocked(readVideoWorkspace).mockResolvedValue(null);
+    return root;
+  });
+  await expect(
+    writeAudioStaging({ id: stagingId, scope: draftScope, blob: audioBlob() })
+  ).rejects.toThrow('Stale audio staging scope');
+  expect(open).not.toHaveBeenCalled();
+  expect(memory.files.size).toBe(0);
+});
+
+it('isolates staged draft lines and rechecks the owner after reading the audio', async () => {
+  const memory = memoryStaging();
+  const snapshot = await readVideoWorkspace('w');
+  if (!snapshot) throw new Error('Missing fixture');
+  const handle = await writeAudioStaging({ id: stagingId, scope: draftScope, blob: audioBlob() });
+  const metadata: unknown = JSON.parse(await memory.files.get(stagingId + '.json')!.text());
+  expect(metadata).toEqual({
+    scope: draftScope,
+    size: handle.size,
+    mimeType: handle.mimeType,
+    expiresAt: expect.any(Number),
+  });
+  expect(await (await readAudioStaging(handle, draftScope)).text()).toBe('audio');
+  const other = { ...draftScope, target: { ...draftScope.target, draftId: 'line-2' } };
+  await expect(readAudioStaging(handle, other)).rejects.toThrow('Stale audio staging');
+  await expect(discardAudioStaging(handle, other)).rejects.toThrow('scope mismatch');
+  vi.mocked(readVideoWorkspace).mockResolvedValueOnce(snapshot).mockResolvedValue(null);
+  await expect(readAudioStaging(handle, draftScope)).rejects.toThrow('Stale audio staging scope');
+  expect(memory.files.size).toBe(2);
+  await discardAudioStaging(handle, draftScope);
+  expect(memory.files.size).toBe(0);
+});

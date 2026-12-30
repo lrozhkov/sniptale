@@ -1,3 +1,8 @@
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { prepareRampWorkspaceStorage } from '../review-workspaces/storage-format';
+import { sequenceBackupWorkspace } from '../review-workspaces/backup-restore.test-support';
+import { reviewWorkspaceUsageKeys } from './usage-index-keys';
+import { deleteMediaAssetWithProjectCascade } from './delete-cascade';
 import { parseSyncCaptureRecord } from '../sync-capture/guards';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -596,4 +601,56 @@ it('commits original visibility and the WebDAV capture together across refusal a
     savedIndependently: true,
     originalSaveId: expect.any(String),
   });
+});
+
+it('keeps source claims on unreadable ramp history', async () => {
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  mocks.initDB.mockResolvedValue({
+    ...fixture.database,
+    transaction(stores: string[], mode: string, options?: IDBTransactionOptions) {
+      // The cascade owner requires strict durability. Keep the fixture's live done/abort pair.
+      return Object.assign(fixture.database.transaction(stores, mode), {
+        durability: options?.durability ?? 'default',
+      });
+    },
+  });
+  const id = 'recording:one';
+  fixture.rows.get('media_library')!.set(id, {
+    ...media,
+    id,
+    kind: 'recording',
+    mimeType: 'video/webm',
+    duration: 12,
+    source: { kind: 'recording', recordingId: 'one' },
+  });
+  const prepared = prepareRampWorkspaceStorage(
+    { ...sequenceBackupWorkspace(1), formatVersion: 7 },
+    reviewWorkspaceUsageKeys
+  );
+  if (!prepared) throw new Error('Invalid ramp fixture');
+  const project = prepared.head.aggregateId;
+  fixture.rows.get('video_workspaces')!.set(project, prepared.head);
+  const history = fixture.rows.get('video_workspace_history')!;
+  for (const row of prepared.rows) history.set(JSON.stringify([project, row.ordinal]), row);
+  expect(await listMediaAssetProjectUsage(id)).toEqual([
+    { id: project, kind: 'review', name: 'Sequence', primary: true },
+  ]);
+  expect(await listMediaAssetProjectUsageBatch([id], readSpeedRamps)).toEqual(
+    new Map([[id, [{ id: project, kind: 'review', name: 'Sequence', primary: true }]]])
+  );
+  const key = JSON.stringify([project, 2]);
+  expect(history.has(key)).toBe(true);
+  for (const broken of [undefined, { aggregateId: project, ordinal: 2, operation: null }]) {
+    if (broken) history.set(key, broken);
+    else history.delete(key);
+    const before = structuredClone(fixture.rows);
+    await expect(listMediaAssetProjectUsageBatch([id], readSpeedRamps)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await expect(deleteMediaAssetWithProjectCascade(id, [])).rejects.toMatchObject({
+      reason: 'invalid-graph',
+      graphDomain: 'quick-edit',
+    });
+    expect(fixture.rows).toEqual(before);
+  }
 });

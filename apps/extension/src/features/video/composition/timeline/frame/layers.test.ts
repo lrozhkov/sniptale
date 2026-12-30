@@ -48,6 +48,33 @@ function createInputPlan(target: EffectRuntimeFramePlan['target']): EffectRuntim
   };
 }
 
+it('still samples the outer pose when a Native shape has no local keys left', () => {
+  const project = createEmptyVideoProject();
+  const { width, height } = project;
+  const clip = createShapeClip(
+    project.tracks[0]!.id,
+    width,
+    height,
+    0,
+    VideoProjectShapeType.RECTANGLE
+  );
+  clip.rectangle = {
+    id: 'grouped',
+    duration: clip.duration,
+    enabled: true,
+    fullFrame: false,
+    outer: { x: 0.1, y: 0.2, scale: 0.75, rotation: 0, aspect: width / height },
+  };
+  project.clips = [clip];
+  const layer = resolveVideoCompositionFrame(project, 0).visualLayers.find(
+    (item) => item.kind === 'shape'
+  )!;
+  expect(layer.x).toBeCloseTo(clip.transform.x * 0.75 + width * 0.1, 8);
+  expect(layer.y).toBeCloseTo(clip.transform.y * 0.75 + height * 0.2, 8);
+  expect(layer.width).toBeCloseTo(clip.transform.width * 0.75, 8);
+  expect(layer.height).toBeCloseTo(clip.transform.height * 0.75, 8);
+});
+
 it('retains camera coordinates for effect inputs including transparent transition endpoints', () => {
   const project = createEmptyVideoProject();
   const asset = createMediaAsset('camera', 'Camera', VideoProjectAssetType.VIDEO, 4, false);

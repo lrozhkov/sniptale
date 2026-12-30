@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { GalleryFolderContext } from '../folders/navigation';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useState } from 'react';
 import { Check, ChevronDown, X } from 'lucide-react';
@@ -324,6 +326,7 @@ export function GalleryFacetFilters(props: GallerySidebarProps) {
 }
 
 export function GalleryFilterActions(props: GallerySidebarProps) {
+  const view = useContext(GalleryFolderContext);
   const hasFacetedFilters =
     props.scope !== 'all' ||
     props.activeTags.length > 0 ||
@@ -335,7 +338,9 @@ export function GalleryFilterActions(props: GallerySidebarProps) {
       className="mx-1 flex shrink-0 flex-wrap items-center gap-1 border-t
       border-[var(--sniptale-color-border-subtle)] py-1.5"
     >
-      <GallerySavedViewActions {...props} hasFacetedFilters={hasFacetedFilters} />
+      {!view?.folders.active && (
+        <GallerySavedViewActions {...props} hasFacetedFilters={hasFacetedFilters} />
+      )}
       <ProductActionButton
         tone="secondary"
         compact

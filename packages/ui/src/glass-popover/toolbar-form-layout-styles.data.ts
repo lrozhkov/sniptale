@@ -38,7 +38,7 @@ export const glassPopoverToolbarFormLayoutStyles = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-glass-toolbar-button:hover:not(:disabled) {

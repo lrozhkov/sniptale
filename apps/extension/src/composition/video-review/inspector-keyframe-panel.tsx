@@ -1,7 +1,14 @@
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
 import type { ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Diamond, DiamondPlus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Diamond, Trash2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
-import { SelectField } from '../../ui/compact-inspector-controls';
+import {
+  isReviewDeleteShortcut,
+  reviewKeyboardTarget,
+  reviewOwnsKeys,
+  reviewPrimaryModifierAriaKey,
+} from './keyboard-context';
+import { SelectField, StatusRow } from '../../ui/compact-inspector-controls';
 import {
   ReviewButton,
   reviewIconButtonClassName,
@@ -70,7 +77,7 @@ interface InspectorKeyframePanelProps {
 /** Shared Gallery Keyframes inspector block for 3D camera and graphic shapes. */
 export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
   const keyState = props.onKey ? 'on-key' : props.hasKeys ? 'between' : 'empty';
-  const firstKey = !props.hasKeys && props.scope.kind === 'fixed';
+  const firstKey = !props.hasKeys && !props.canPrevious && !props.canNext;
   const hasContents = Boolean(props.contentsItems?.length);
 
   return (
@@ -78,6 +85,18 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
       className={props.embedded ? 'sniptale-parameter-stack' : 'review-keyframe-panel'}
       data-ui="gallery.videoReview.keyframePanel"
       aria-label={translate('gallery.videoReview.focusPoints')}
+      tabIndex={props.scope.kind === 'select' ? -1 : undefined}
+      onKeyDown={(event) => {
+        if (props.scope.kind !== 'select' || !isReviewDeleteShortcut(event.nativeEvent)) return;
+        const target = reviewKeyboardTarget(event.nativeEvent);
+        if (!target || !event.currentTarget.contains(target) || reviewOwnsKeys(target)) return;
+        // The global shortcut removes the shape, even between keys and in the overview.
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || !props.canDelete || !props.onDelete) return;
+        event.currentTarget.focus({ preventScroll: true });
+        props.onDelete();
+      }}
     >
       <div className="review-keyframe-toolbar" data-ui="gallery.videoReview.keyframeToolbar">
         <div className="review-keyframe-title-group">
@@ -121,7 +140,7 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
             {props.onKey ? (
               <Diamond size={14} fill="currentColor" aria-hidden="true" />
             ) : (
-              <DiamondPlus size={14} aria-hidden="true" />
+              <InspectorAddIcon keyframe />
             )}
             {firstKey && <span>{translate('gallery.videoReview.focusAddKey')}</span>}
           </ReviewButton>
@@ -140,6 +159,7 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
             <ReviewButton
               data-ui={props.deleteDataUi}
               data-keyframe-action="delete"
+              aria-keyshortcuts={`Delete Backspace ${reviewPrimaryModifierAriaKey('Backspace')}`}
               className={`${reviewIconButtonClassName} review-inspector-danger`}
               label={translate('gallery.videoReview.focusDeleteKey')}
               disabled={!props.canDelete || !props.onDelete}
@@ -152,9 +172,8 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
       </div>
 
       {props.scope.kind === 'fixed' ? (
-        <div className="review-keyframe-meta-row" data-keyframe-scope="whole-pose">
-          <span className="review-keyframe-meta-label">{props.scope.label}</span>
-          <span className="review-keyframe-meta-value">{props.scope.value}</span>
+        <div data-keyframe-scope="whole-pose">
+          <StatusRow label={props.scope.label} value={props.scope.value} />
         </div>
       ) : (
         <div className="review-keyframe-scope-select" data-keyframe-scope={props.scope.value}>
@@ -188,7 +207,7 @@ export function InspectorKeyframePanel(props: InspectorKeyframePanelProps) {
                 : 'false'
           }
         >
-          <span className="review-keyframe-meta-label">{props.contentsLabel}</span>
+          {hasContents && <span className="review-keyframe-meta-label">{props.contentsLabel}</span>}
           {hasContents ? (
             <div className="review-keyframe-chips" role="group" aria-label={props.contentsLabel}>
               {props.contentsItems!.map((item) =>

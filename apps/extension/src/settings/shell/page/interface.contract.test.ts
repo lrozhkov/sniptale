@@ -138,6 +138,17 @@ it('keeps a single neutral focus rule for compact text inputs and textareas', ()
   expect(matches).toHaveLength(1);
 });
 
+it('respects page and inspector pointer focus inside the protected palette', () => {
+  const start = settings.indexOf('[data-sniptale-standard-palette]');
+  expect(start).toBeGreaterThan(0);
+  expect(settings.slice(0, start).trimEnd()).toMatch(/@media \(forced-colors: none\) \{$/u);
+  const rule = settings.slice(start, settings.indexOf('}', start));
+  expect(rule.replace(/\s+/gu, '')).toContain(
+    ":not([data-sniptale-input-modality='pointer']*,[data-focus-modality='pointer']*)"
+  );
+  expect(rule).toContain('1px solid var(--sniptale-color-field-focus)');
+});
+
 it('scopes neutral focus tokens, command-press overrides, and forced-colors preservation to Settings', () => {
   const normalized = settings.replace(/\s+/g, ' ');
   const settingsRoot = "html[data-sniptale-page='settings']";

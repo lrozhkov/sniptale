@@ -1,5 +1,11 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { isReviewSpeedRate } from './speed';
+import {
+  parseSpeedRamp,
+  parseSpeedWindow,
+  readSpeedRamps,
+  type RampFormat,
+} from './speed-ramp-storage';
+import { isReviewSpeedRate, isSequenceRate } from './speed';
 import type { QuickEditAudioClip, QuickEditVoiceoverAnchor } from './advanced/types';
 import type { ReviewTimeSegment } from './timeline';
 
@@ -32,7 +38,11 @@ export function heldAudioProjectionFits(
   // occupy a single interval, so its matching spans cannot be visited repeatedly.
   const freezeIds = new Set<string>();
   for (const segment of segments) {
-    if (segment.kind === 'speed' && !isReviewSpeedRate(segment.rate)) return false;
+    if (
+      segment.kind === 'speed' &&
+      !(segment.ramp ? isSequenceRate(segment.rate) : isReviewSpeedRate(segment.rate))
+    )
+      return false;
     if (segment.kind !== 'freeze') continue;
     if (!segment.freezeId || freezeIds.has(segment.freezeId)) return false;
     freezeIds.add(segment.freezeId);
@@ -42,6 +52,7 @@ export function heldAudioProjectionFits(
 
 interface ParseVoiceoverAnchorsOptions {
   allowRate?: boolean;
+  format?: RampFormat | undefined;
 }
 
 /** Validates complete, ordered anchor coverage; optional audio rate reception is opt-in. */
@@ -67,7 +78,15 @@ export function parseVoiceoverAnchors(
     )
       return null;
     const rate = allowRate ? raw['rate'] : undefined;
-    if (rate !== undefined && !isReviewSpeedRate(rate)) return null;
+    const hasRamp = 'ramp' in raw;
+    if (rate !== undefined && !(hasRamp ? isSequenceRate(rate) : isReviewSpeedRate(rate)))
+      return null;
+    const ramp =
+      hasRamp && options?.format === readSpeedRamps && isSequenceRate(rate)
+        ? parseSpeedRamp(raw['ramp'], rate, raw['start'], raw['end'], 172800)
+        : undefined;
+    // A later narration tempo edit keeps the native duration but changes its video footprint.
+    if (hasRamp && !ramp) return null;
     if (
       raw['start'] < previousEnd ||
       raw['end'] <= raw['start'] ||
@@ -80,7 +99,8 @@ export function parseVoiceoverAnchors(
       end: raw['end'],
       offset: raw['offset'],
       duration: raw['duration'],
-      ...(rate !== undefined ? { rate } : {}),
+      ...(typeof rate === 'number' ? { rate } : {}),
+      ...(ramp && { ramp }),
     });
     previousEnd = raw['end'];
     offset += raw['duration'];
@@ -89,7 +109,10 @@ export function parseVoiceoverAnchors(
 }
 
 /** Accepts only contiguous time-map segments with a consistent source/result rate. */
-export function parseVoiceoverSegments(value: unknown): ReviewTimeSegment[] | null {
+export function parseVoiceoverSegments(
+  value: unknown,
+  format?: RampFormat
+): ReviewTimeSegment[] | null {
   if (!Array.isArray(value) || !value.length || value.length > 20001) return null;
   const result: ReviewTimeSegment[] = [];
   let sourceEnd = 0;
@@ -105,6 +128,7 @@ export function parseVoiceoverSegments(value: unknown): ReviewTimeSegment[] | nu
     )
       return null;
     const kind = raw['kind'];
+    if ('ramp' in raw && (kind !== 'speed' || format !== readSpeedRamps)) return null;
     if (kind === 'freeze') {
       if (
         raw['sourceStart'] !== sourceEnd ||
@@ -144,8 +168,13 @@ export function parseVoiceoverSegments(value: unknown): ReviewTimeSegment[] | nu
       (kind !== 'speed' && raw['rate'] !== 1)
     )
       return null;
-    const expected =
-      resultEnd + (kind === 'cut' ? 0 : (raw['sourceEnd'] - sourceEnd) / raw['rate']);
+    const ramp =
+      'ramp' in raw
+        ? parseSpeedWindow(raw['ramp'], raw['rate'], sourceEnd, raw['sourceEnd'])
+        : undefined;
+    if (ramp === null) return null;
+    const movement = ramp?.duration ?? (raw['sourceEnd'] - sourceEnd) / raw['rate'];
+    const expected = resultEnd + (kind === 'cut' ? 0 : movement);
     if (!equal(raw['resultEnd'], expected)) return null;
     result.push({
       sourceStart: sourceEnd,
@@ -153,10 +182,16 @@ export function parseVoiceoverSegments(value: unknown): ReviewTimeSegment[] | nu
       resultStart: resultEnd,
       resultEnd: raw['resultEnd'],
       rate: raw['rate'],
+      ...(ramp && { ramp }),
       kind,
     });
     sourceEnd = raw['sourceEnd'];
     resultEnd = raw['resultEnd'];
   }
+  if (
+    format === readSpeedRamps &&
+    result.some((part) => part.ramp && part.ramp.profile.sourceEnd > sourceEnd)
+  )
+    return null;
   return result;
 }

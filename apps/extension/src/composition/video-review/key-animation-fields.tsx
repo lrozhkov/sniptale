@@ -1,6 +1,7 @@
 import { Keyboard, Palette, Clock3, Move, RotateCcw } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { translate } from '../../platform/i18n';
+import { reviewActionColumns } from './action-audio-section';
 import { KeyboardFeedbackFields } from '../../ui/keyboard-feedback/fields';
 import type {
   ReviewKeyStyle,
@@ -27,7 +28,7 @@ export function ReviewKeyFields(
         key={props.sectionResetKey ?? 'default'}
         rememberSection={props.rememberSection ?? true}
         rememberDisclosures={props.sectionResetKey === undefined}
-        sections={reviewKeySections(props)}
+        {...reviewActionColumns(reviewKeySections(props))}
       />
     </div>
   );

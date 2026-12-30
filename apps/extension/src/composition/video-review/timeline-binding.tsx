@@ -1,10 +1,13 @@
+import type { ReviewFrameStep } from './ruler-range';
 import { retainedActionTracks } from '../../features/video/review/montage/events';
 import { GraphicsRowContext } from './sequence-rows';
 import { ReviewTrackReveal } from './track-workspace';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import { appliedReviewMotion } from '../../features/video/review/advanced/effective';
-import { KeySpeedGraph } from '../../ui/key-speed';
 import { liveLayout } from './live-region-edit';
+import { isPrivacyTool, type GraphicTool } from './graphic-kind';
+import { graphicPlane } from './sequence-overlay';
+import { useSequenceExecution } from './use-sequence';
 import { reviewCommandInsertion, type ReviewCommandPort } from './command-context';
 import {
   reviewTrackEnabled,
@@ -25,7 +28,7 @@ import { useReviewTrackCreation } from './track-creation-tools';
 import { useReviewTrackSelection } from './timeline-track-selection';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { useReviewTrackOrder } from './track-order';
-import { ReviewTrackControlsProvider, revealSelectedTrackItem } from './track-row';
+import { ReviewTrackControlsProvider } from './track-row';
 import type {
   QuickEditTrack,
   ReviewTimelineTrack,
@@ -53,7 +56,6 @@ import type { ReviewPlaybackRange } from './playback-range';
 import type { ReviewBeforeAction } from './note-transitions';
 import {
   useLayoutEffect,
-  useSyncExternalStore,
   useCallback,
   useEffect,
   useMemo,
@@ -170,6 +172,7 @@ type TimelineBindingProps = ReviewTimelinePreviewCallbacks & {
     freezing?: boolean;
     cutting: Editing['cutting'];
     exporter: Exporter;
+    frameStep?: ReviewFrameStep | undefined;
   };
   sourceStyles?: ReviewSourceStyleEditor | undefined;
   onPreviewCutTransition?:
@@ -219,7 +222,7 @@ type TimelineBindingProps = ReviewTimelinePreviewCallbacks & {
     lane: ReviewAudioLane,
     ready: (importFile: (file: File) => void) => void
   ): void;
-  onRecordVoiceover(): void;
+  onRecordVoiceover(mode?: 'ai'): void;
   onOpenMusic?: ((anchor: HTMLElement, lane?: ReviewAudioLane) => void) | undefined;
   onOpenSpeech?: (() => void) | undefined;
   cursorFocusKeys?: readonly CursorFocusTimelineKey[];
@@ -417,41 +420,6 @@ function ReviewTimelineToolsBinding(
         setMode={props.setMode}
       />
     </fieldset>
-  );
-}
-
-const idleSpeed = () => () => {};
-const noSpeed = () => null;
-function TimelineSpeedEditor({
-  editor,
-  focus,
-  selectedId,
-}: {
-  selectedId: string | null;
-  editor: NonNullable<TimelineBindingProps['annotationEffects']>;
-  focus: TimelineBindingProps['zoom']['speedGraph'];
-}) {
-  const camera = useSyncExternalStore(focus?.subscribe ?? idleSpeed, focus?.read ?? noSpeed);
-  const selection = useSyncExternalStore(
-    editor.curveSelection.subscribe,
-    editor.curveSelection.read
-  );
-  const host = useRef<HTMLDivElement>(null);
-  const selected = camera ? selectedId : null;
-  useEffect(() => {
-    if (!selected) return;
-    const timeline = host.current?.closest('[data-ui="gallery.videoReview.timeline"]');
-    const item = timeline?.querySelector<HTMLDivElement>(
-      `[data-review-removal-key="focus:${CSS.escape(selected)}"]`
-    );
-    if (item) return revealSelectedTrackItem(item);
-  }, [selected]);
-  const speed = camera ?? selection?.speed;
-  if (!speed) return null;
-  return (
-    <div ref={host} className="shrink-0 border-b border-[var(--sniptale-color-border-soft)]">
-      <KeySpeedGraph wide key={camera ? 'camera' : selection?.selectedId} interval={speed} />
-    </div>
   );
 }
 
@@ -701,15 +669,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
       >
         <SequenceControlsContext.Provider value={sequenceControls}>
           <ReviewTimeline
-            speedEditor={
-              props.annotationEffects?.curveSelection && !blocked ? (
-                <TimelineSpeedEditor
-                  editor={props.annotationEffects}
-                  focus={props.zoom.speedGraph}
-                  selectedId={props.zoom.selection}
-                />
-              ) : null
-            }
+            onFrameStep={props.editing.frameStep}
             resultTime={props.outputTime}
             resultDuration={props.resultDuration}
             onSeekResult={props.onSeekResult}
@@ -1067,8 +1027,24 @@ const GALLERY_BUILTIN_STANDALONE_IDS: readonly string[] = [
   'sniptale-lower-third',
 ];
 
+function graphicInsertionRange(
+  insertion: ReturnType<typeof reviewResultInsertionContext>,
+  privacy: boolean
+) {
+  // Ordinary shapes start at the playhead. A privacy area must cover the entire selection.
+  const range = privacy ? insertion.range : null;
+  return reviewInsertionRange({
+    range,
+    time: range?.start ?? insertion.time,
+    duration: insertion.duration,
+    seconds: 3,
+    minimum: 0.001,
+  });
+}
+
 /** Source-qualified tool state is disposable; the annotation command owns resource acquisition and history. */
 function useAnnotationPlacement(props: TimelineBindingProps) {
+  const execution = useSequenceExecution();
   const locale = useAppLocale();
   const catalog = useReviewAnnotationCatalog(
     resolveQuickEditEffectiveFeatures(props.advanced).annotationEffectsTrackVisible ||
@@ -1198,24 +1174,35 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
     );
     clear();
   };
-  const addGraphic = (
-    shape: false | 'live' | import('@sniptale/runtime-contracts/video/rectangle').GraphicKind
-  ) => {
+  const addGraphic = (shape: false | 'live' | GraphicTool) => {
     const context = props.commands.capture();
     const editor = props.annotationEffects;
     if (!context || !editor) return;
     props.commands.admit(context, (captured) => {
       const insertion = reviewCommandInsertion(captured, 'result');
       if (!insertion) return;
-      const range = reviewInsertionRange({
-        time: insertion.time,
-        duration: insertion.duration,
-        seconds: 3,
-        minimum: 0.001,
-      });
+      const range = graphicInsertionRange(insertion, isPrivacyTool(shape));
       if (!range) return;
       clear();
-      if (shape === 'live')
+      if (isPrivacyTool(shape) && (props.sequence || execution)) {
+        const current = editor.geometry.read();
+        const outer = current?.layer?.outer ?? current;
+        const track = props.sequenceSelection?.trackId ?? execution?.sequence.tracks[0]?.id;
+        const time =
+          insertion.time >= range.start && insertion.time < range.end
+            ? insertion.time
+            : range.start;
+        const geometry =
+          execution && outer && track ? graphicPlane(execution, time, outer, track) : null;
+        void editor.addText(
+          range,
+          null,
+          captured,
+          undefined,
+          shape,
+          geometry && track ? { geometry, track } : null
+        );
+      } else if (shape === 'live')
         void editor.addText(range, null, captured, liveLayout(props.source, props.advanced.canvas));
       else if (shape) void editor.addText(range, null, captured, undefined, shape);
       else
@@ -1243,28 +1230,16 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       })),
       phase: catalog.phase,
       pending: !!props.annotationEffects?.pending,
-      failure: props.annotationEffects?.failure
-        ? translate('gallery.videoReview.annotationEffectsAddFailed')
-        : null,
-      retryable: props.annotationEffects?.failure !== 'unsupported',
       onChoose: placeChoice,
       onDismiss: discard,
       cancellation,
       addText: () => addGraphic(false),
-      addShape: (kind: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind) =>
-        addGraphic(kind),
+      addShape: (kind: GraphicTool) => addGraphic(kind),
       addRegion: () => addGraphic('live'),
-      textAvailable: !!reviewInsertionRange({
-        time: renderContext.time,
-        duration: renderContext.duration,
-        seconds: 3,
-        minimum: 0.001,
-      }),
+      textAvailable: !!graphicInsertionRange(renderContext, false),
+      privacyAvailable: !!graphicInsertionRange(renderContext, true),
       onReload: () => {
         void catalog.reload();
-      },
-      onRetry: () => {
-        void props.annotationEffects?.retry();
       },
       onToggle: (_node: HTMLElement) => {
         const target = capture();
@@ -1453,7 +1428,10 @@ function ReviewTimelineTrackControls({
   const editor = props.annotationEffects;
   if (props.sequence && editor && !editor.lane?.canvasGraphics?.enabled) {
     excludedTracks.push({
-      label: translate('gallery.videoReview.annotationEffects'),
+      label:
+        translate('gallery.videoReview.annotationEffects') +
+        ' · ' +
+        translate('gallery.videoReview.canvas'),
       icon: Layers,
       run: (settled) => {
         const action = editor.updateCanvas({ enabled: true });

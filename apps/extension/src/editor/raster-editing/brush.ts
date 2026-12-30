@@ -53,16 +53,23 @@ function contains(bounds: PixelBounds, x: number, y: number): boolean {
   );
 }
 
-function validateBrushOptions(options: RasterBrushOptions): number {
-  const { planes, geometry, diameter, hardness, mode } = options;
-  assertRasterPixelData(planes);
+type BrushPath = Pick<RasterBrushOptions, 'geometry' | 'diameter' | 'hardness' | 'selection'>;
+
+function validateBrushPath({ geometry, diameter, hardness, selection }: BrushPath) {
   const count = assertRasterSize(geometry);
-  if (geometry.width !== planes.width || geometry.height !== planes.height)
-    throw new RangeError('Brush geometry must match the source');
   if (!Number.isFinite(diameter) || diameter <= 0 || diameter > 32768)
     throw new RangeError('Brush diameter must be positive and bounded');
   if (!Number.isFinite(hardness) || hardness < 0 || hardness > 1)
     throw new RangeError('Brush hardness must be between zero and one');
+  assertSelectionMask(selection ?? null, count);
+  return count;
+}
+
+function validateBrushOptions(options: RasterBrushOptions): number {
+  const { planes, geometry, mode } = options;
+  assertRasterPixelData(planes);
+  if (geometry.width !== planes.width || geometry.height !== planes.height)
+    throw new RangeError('Brush geometry must match the source');
   if (mode !== 'erase' && mode !== 'restore' && mode !== 'paint')
     throw new TypeError('Invalid brush mode');
   const paint = options.mode === 'paint' ? options.color : null;
@@ -72,9 +79,7 @@ function validateBrushOptions(options: RasterBrushOptions): number {
       paint.some((value) => !Number.isInteger(value) || value < 0 || value > 255))
   )
     throw new RangeError('Brush color must contain integer byte channels');
-  const selection = options.selection ?? null;
-  assertSelectionMask(selection, count);
-  return count;
+  return validateBrushPath(options);
 }
 
 function prepareBrushGeometry(geometry: RasterSourceGeometry, diameter: number) {
@@ -140,7 +145,7 @@ function prepareBrushDistance(geometry: RasterSourceGeometry, from: SourcePoint,
 }
 
 function brushPixelStrength(
-  options: RasterBrushOptions,
+  options: BrushPath,
   metric: ReturnType<typeof prepareBrushGeometry>,
   distance: number,
   x: number,
@@ -242,15 +247,14 @@ function prepareBrushScanlines(
 }
 
 function sweepRasterBrush(
-  options: RasterBrushOptions,
-  draft: RasterPixelData,
+  options: BrushPath,
+  apply: (index: number, strength: number, px: number, py: number) => boolean,
   coverage: Uint8Array,
   metric: ReturnType<typeof prepareBrushGeometry>,
   from: SourcePoint,
   to: SourcePoint
 ): PixelBounds | null {
-  const { planes, geometry } = options;
-  if (options.mode === 'paint' && options.color[3] === 0) return null;
+  const { geometry } = options;
   const selection = options.selection ?? null;
   const { distanceToStroke, forwardX, forwardY } = prepareBrushDistance(geometry, from, to);
   const { firstY, lastY, columnsAt } = prepareBrushScanlines(metric, from, to, forwardX, forwardY);
@@ -267,15 +271,15 @@ function sweepRasterBrush(
         ((((y - geometry.crop.y) % geometry.crop.height) + geometry.crop.height) %
           geometry.crop.height)
       : y;
-    if (py < 0 || py >= planes.height) continue;
+    if (py < 0 || py >= geometry.height) continue;
     for (let x = columns.firstX; x <= columns.lastX; x++) {
       const px = geometry.periodic
         ? geometry.crop.x +
           ((((x - geometry.crop.x) % geometry.crop.width) + geometry.crop.width) %
             geometry.crop.width)
         : x;
-      if (px < 0 || px >= planes.width) continue;
-      const index = py * planes.width + px;
+      if (px < 0 || px >= geometry.width) continue;
+      const index = py * geometry.width + px;
       if (coverage[index] === 255 || (selection !== null && !selection[index])) continue;
       if (!contains(geometry.crop, px + 0.5, py + 0.5)) continue;
       const strength = brushPixelStrength(
@@ -288,7 +292,7 @@ function sweepRasterBrush(
       if (strength <= coverage[index]!) continue;
       // Each pixel derives from accepted planes and cumulative coverage, never from a prior preview.
       coverage[index] = strength;
-      applyBrushCoverage(options, draft, index, strength);
+      if (!apply(index, strength, px, py)) continue;
       left = Math.min(left, px);
       top = Math.min(top, py);
       right = Math.max(right, px + 1);
@@ -298,6 +302,23 @@ function sweepRasterBrush(
   return Number.isFinite(left)
     ? { x: left, y: top, width: right - left, height: bottom - top }
     : null;
+}
+
+/** Use the same circular footprint and cumulative strength on a single coverage channel. */
+export function createMaskBrushPath(
+  options: BrushPath,
+  apply: (index: number, strength: number, x: number, y: number) => boolean
+) {
+  const coverage = new Uint8Array(validateBrushPath(options));
+  const metric = prepareBrushGeometry(options.geometry, options.diameter);
+  let last: SourcePoint | null = null;
+  return (point: SourcePoint) => {
+    assertSourcePoint(point);
+    if (last?.x === point.x && last.y === point.y) return null;
+    const dirty = sweepRasterBrush(options, apply, coverage, metric, last ?? point, point);
+    last = point;
+    return dirty;
+  };
 }
 
 /** Sweeps a document-space circle between samples and publishes the latest cap immediately. */
@@ -322,7 +343,18 @@ export function createRasterBrushStroke(options: RasterBrushOptions): RasterBrus
   function append(point: SourcePoint): void {
     assertSourcePoint(point);
     if (last?.x === point.x && last.y === point.y) return;
-    const changed = sweepRasterBrush(options, draft, coverage, metric, last ?? point, point);
+    if (options.mode === 'paint' && options.color[3] === 0) return;
+    const changed = sweepRasterBrush(
+      options,
+      (index, strength) => {
+        applyBrushCoverage(options, draft, index, strength);
+        return true;
+      },
+      coverage,
+      metric,
+      last ?? point,
+      point
+    );
     last = { ...point };
     if (!changed) return;
     left = Math.min(left, changed.x);

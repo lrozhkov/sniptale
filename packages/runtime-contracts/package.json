@@ -1,6 +1,6 @@
 {
   "name": "@sniptale/runtime-contracts",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "author": "Lev Rozhkov",
@@ -56,6 +56,8 @@
     "./voice-input": "./src/voice-input/index.ts",
     "./video/background": "./src/video/background.ts",
     "./video/editing": "./src/video/editing.ts",
+    "./video/render-jobs": "./src/video/render-jobs/index.ts",
+    "./video/render-server": "./src/video/render-jobs/local-server.ts",
     "./video/rectangle": "./src/video/rectangle.ts",
     "./video/spatial": "./src/video/spatial.ts",
     "./video/messages": "./src/video/messages/index.ts",
@@ -81,12 +83,12 @@
     "./audio-effects": "./src/audio-effects/index.ts"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
-    "@sniptale/foundation": "0.5.3",
+    "@noble/hashes": "2.5.1",
+    "@sniptale/foundation": "0.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "scripts": {
     "test": "vitest run --root ../.. packages/runtime-contracts/src",

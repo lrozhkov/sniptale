@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../speed-ramp';
 import { expect, it } from 'vitest';
 import { planReviewActionEdits } from '../action-edits';
 import type { ReviewTelemetryMarker } from '../telemetry-types';
@@ -7,6 +8,7 @@ import {
   eventInRun,
   eventOnTimeline,
   needsSequenceEventProjection,
+  retainedActionTracks,
   sequenceEventId,
   sequenceEventRuns,
   sourceWindow,
@@ -114,4 +116,106 @@ it('maps speed, holds and physical correction in both directions without phantom
   expect(sourceWindow(run, { start: 3, end: 4 })).toEqual({ start: 3, end: 5 });
   expect(sourceWindow(run, { start: 0, end: 0.5 })).toBeUndefined();
   expect(eventOnTimeline(run, click(11))).toBeUndefined();
+});
+
+it('maps one physical click through a clipped ramp and a pause without a second attack', () => {
+  const ramp = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, inSeconds: 0.4, outSeconds: 0.8, curve: 'smooth' },
+    { mode: 'speed', rate: 4 }
+  ).store();
+  const hold = {
+    id: 'pause',
+    duration: 1,
+    at: 3,
+    frameTime: 2.99,
+    frameDuration: 0.04,
+    shiftAudio: false,
+    shiftCamera: false,
+  };
+  const part = {
+    ...clip,
+    sourceStart: 2,
+    sourceEnd: 10,
+    rate: 4,
+    ramp,
+    syncOffset: 2.3125,
+    holds: [hold],
+  };
+  const { runs } = sequenceEventRuns({ ...sequence, tracks: [{ ...track, clips: [part] }] });
+  expect(runs).toHaveLength(1);
+  const run = runs[0]!;
+  expect(run.start).toBeCloseTo(0.2, 12);
+  expect(eventOnTimeline(run, click(0))?.start).toBeCloseTo(0.2, 12);
+  expect(sourceWindow(run, { start: 0.3, end: 0.5 })?.end).toBeCloseTo(0.6875, 12);
+  expect(eventOnTimeline(run, click(0.6875))?.start).toBeCloseTo(1.4, 12);
+  expect(sourceWindow(run, { start: 0.5, end: 1.2 })).toEqual({ start: 0.6875, end: 0.6875 });
+  expect(eventOnTimeline(run, click(7.6875))).toBeUndefined();
+});
+
+it('keeps dragged action overrides on their ramp occurrence without replaying them on the canvas', () => {
+  const occurrenceId = 'typed-again';
+  const ramp = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  ).store();
+  const part = {
+    ...clip,
+    id: 'repeat',
+    occurrenceId,
+    sourceStart: 2,
+    sourceEnd: 10,
+    rate: 4,
+    ramp,
+  };
+  const project = { ...sequence, tracks: [track, { ...track, id: 'second', clips: [part] }] };
+  const event = eventOnTimeline(
+    sequenceEventRuns(project).runs.find((r) => r.occurrenceId === occurrenceId)!,
+    click(3)
+  )!;
+  expect(event.start).toBeCloseTo(0.4, 10);
+  const press = {
+    id: event.ref.id,
+    family: 'mouse' as const,
+    label: '',
+    button: 0,
+    x: 0.2,
+    y: 0.4,
+    start: 3,
+    end: 3.1,
+  };
+  const change = {
+    enabled: true,
+    source: press,
+    ref: { kind: 'action' as const, id: press.id },
+    start: 8,
+    end: 8.1,
+    timeDomain: 'result' as const,
+    sourceRange: { start: event.start, end: event.start + 0.1 },
+  };
+  const timeline = { presses: [], overrides: [change] };
+  const owners = retainedActionTracks(project, timeline);
+  expect(owners?.get(press.id)).toBe('second');
+  expect(retainedActionTracks(project, timeline)).toBe(owners);
+  const edited = { ...click(8), ref: change.ref };
+  expect(canvasEvents(project, [edited, click(1)], timeline)).toEqual([click(1)]);
+  expect(canvasEvents(project, [edited], { ...timeline, presses: [press] })).toEqual([edited]);
+  // Old overrides have no saved range. A unique occurrence still owns the displaced action.
+  const legacy = {
+    source: press,
+    ref: change.ref,
+    timeDomain: change.timeDomain,
+    start: 8,
+    end: 8.1,
+    enabled: true,
+  };
+  expect(retainedActionTracks(project, { presses: [], overrides: [legacy] })?.get(press.id)).toBe(
+    'second'
+  );
+  const stale = ['seq:[', 'seq:[1,2]', 'seq:["x"]', 'seq:digest', sequenceEventId('deleted', 'a')];
+  expect(
+    retainedActionTracks(project, {
+      presses: [],
+      overrides: stale.map((id) => ({ ...change, ref: { ...change.ref, id } })),
+    })?.size
+  ).toBe(0);
 });

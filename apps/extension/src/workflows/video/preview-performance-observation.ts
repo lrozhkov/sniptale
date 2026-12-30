@@ -12,6 +12,9 @@ export type PreviewPerformancePhase =
   | 'capture'
   | 'sourceReadWait'
   | 'sourceAcquire'
+  | 'sequenceDecode'
+  | 'sequenceDraw'
+  | 'sequenceFilter'
   | 'inputs'
   | 'admission'
   | 'render'
@@ -25,6 +28,15 @@ export type PreviewPerformancePhase =
 
 export type PreviewPerformanceOutcome = 'completed' | 'discarded' | 'aborted' | 'failed';
 export type PreviewGpuTransferKind = 'upload' | 'texture';
+/** Plane counts describe handoff to publication. A later Canvas read is counted separately. */
+export type SequenceFilterRoute =
+  | 'plane'
+  | 'planeFallback'
+  | 'gpu'
+  | 'software'
+  | 'deviceFallback'
+  | 'budgetFallback'
+  | 'shared';
 export type PreviewGlTransitionFixedSide = 'prepared-hit' | 'on-demand-reuse' | 'no-reuse';
 export type PreviewGlTransitionPrepare = 'prepared' | 'skipped';
 export type PreviewGpuBarrier = 'fence' | 'validation';
@@ -73,6 +85,7 @@ export type PreviewPerformanceObserver = {
     workingHeight?: number;
   }): PreviewGpuFrameHandle | undefined;
   recordGpuAllocation?(bytes: number): void;
+  recordSequenceFilter?(route: SequenceFilterRoute, width: number, height: number): void;
   recordGpuTransfer?(kind: PreviewGpuTransferKind, bytes: number): void;
   recordGlTransitionFrame?(
     fixedSide: PreviewGlTransitionFixedSide,

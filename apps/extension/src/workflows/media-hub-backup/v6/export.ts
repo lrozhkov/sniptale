@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import {
   createArchiveWriter,
   type ArchiveRootDescriptor,
@@ -17,6 +18,7 @@ import {
   MEDIA_HUB_BACKUP_VERSION,
   MAX_ROOT_METADATA_BYTES,
   MAX_EXPANDED_ARCHIVE_METADATA_BYTES,
+  type ArchiveLibraryFolders,
   type MediaHubBackupRootInventoryItem,
   type MediaHubBackupCatalogShard,
   type MediaHubBackupManifestV6,
@@ -27,6 +29,8 @@ import {
   MANIFEST_PATH,
   MEDIA_HUB_BACKUP_LAYOUT,
   MEDIA_HUB_BACKUP_PAYLOAD_LAYOUT,
+  MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT,
+  MEDIA_HUB_BACKUP_SHARED_LAYOUT,
   isSharedBackupLayout,
   assertReviewProjectLayout,
   assertCursorAttachmentLayout,
@@ -63,6 +67,11 @@ import { createRecordingMediaId } from '../../../features/media-hub/media-id';
 import { collectVideoProjectHistorySources } from '../../../features/video/project/history-capture';
 import type { GallerySavedView } from '../../../composition/persistence/gallery-saved-views';
 import type { JsonValue, MediaHubBackupRootEnvelope } from './contracts';
+import {
+  assertArchiveFolderItems,
+  collectArchiveFolderItems,
+  selectArchiveFolderMembers,
+} from './folders';
 
 export type {
   ArchiveRootObjectSource,
@@ -77,6 +86,7 @@ interface PlannedCatalog {
 
 export interface MediaHubBackupExportPlanV6 {
   catalogs: PlannedCatalog[];
+  explicitBranches?: ReadonlySet<string>;
   explicitRootKeys?: ReadonlySet<string>;
   manifest: MediaHubBackupManifestV6;
   roots: MediaHubBackupRootInventoryItem[];
@@ -127,7 +137,8 @@ interface RootDependencyInfo {
 
 function extractRootDependencies(
   descriptor: ArchiveRootDescriptor,
-  metadata: JsonValue
+  metadata: JsonValue,
+  reader?: RampFormat
 ): RootDependencyInfo {
   const dependencies = new Set<string>();
   const scenarioAssetDeps: string[] = [];
@@ -137,7 +148,10 @@ function extractRootDependencies(
     if (id) dependencies.add(mediaDependencyKey(id));
   };
   if (descriptor.rootKind === 'media' && descriptor.mediaSubtype === 'library-item') {
-    const parsed = parsePortableMediaMetadata(metadata, { allowLibraryRelationships: true });
+    const parsed = parsePortableMediaMetadata(metadata, {
+      allowLibraryRelationships: true,
+      reader,
+    });
     privateOrigin = parsed.savedIndependently === false;
     addMedia(parsed.linkedSourceMediaId);
     for (const source of parsed.reviewSources ?? []) addMedia(source.libraryMediaId);
@@ -259,6 +273,7 @@ export function buildMediaHubBackupExportPlanV6(args: {
   archiveId?: string;
   exportedAt?: string;
   galleryViews?: GallerySavedView[];
+  libraryFolders?: ArchiveLibraryFolders;
   privacy: MediaHubBackupPrivacyFlags;
   roots: MediaHubBackupRootInventoryItem[];
 }): MediaHubBackupExportPlanV6 {
@@ -316,7 +331,10 @@ export function buildMediaHubBackupExportPlanV6(args: {
     exportedAt: args.exportedAt ?? new Date().toISOString(),
     format: MEDIA_HUB_BACKUP_FORMAT,
     ...(args.galleryViews ? { galleryViews: structuredClone(args.galleryViews) } : {}),
-    layout: args.layout ?? MEDIA_HUB_BACKUP_LAYOUT,
+    ...(args.libraryFolders ? { libraryFolders: structuredClone(args.libraryFolders) } : {}),
+    layout: args.libraryFolders
+      ? MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT
+      : (args.layout ?? MEDIA_HUB_BACKUP_LAYOUT),
     privacy: args.privacy,
     totals: {
       bytes: roots.reduce((total, item) => total + item.descriptor.totalBytes, 0),
@@ -351,6 +369,7 @@ async function runWithBackupTransitionAdmission<T>(
 }
 
 async function exportPartialSharedMediaHubBackupV6(args: {
+  reviewReader?: RampFormat;
   onOmittedRoots?: (count: number) => void;
   onProgress?: (progress: ArchiveTransferProgress) => void;
   persistenceTransitionPermit?: PersistenceMutationTransitionPermit;
@@ -398,7 +417,11 @@ async function exportPartialSharedMediaHubBackupV6(args: {
           allKeys.push(key);
           try {
             const payload = await item.load(args.signal);
-            const depInfo = extractRootDependencies(item.descriptor, payload.metadata);
+            const depInfo = extractRootDependencies(
+              item.descriptor,
+              payload.metadata,
+              args.reviewReader
+            );
             depsByRoot.set(key, depInfo.dependencies);
             if (depInfo.scenarioAssetDeps.length > 0) {
               scenarioAssetDepsByRoot.set(key, depInfo.scenarioAssetDeps);
@@ -412,7 +435,8 @@ async function exportPartialSharedMediaHubBackupV6(args: {
             const encoded = await encodeBackupMetadata(
               { ...item, load: async () => payload },
               index + 1,
-              args.signal
+              args.signal,
+              args.reviewReader
             );
             const snapped = await snapshotBackupRoot(encoded.item, args.signal, {
               onSnapshot(snapshot) {
@@ -457,7 +481,11 @@ async function exportPartialSharedMediaHubBackupV6(args: {
           preparedByKey.delete(key);
         }
 
-        let layout: MediaHubBackupLayout = args.plan.manifest.layout;
+        const { libraryFolders, ...baseManifest } = args.plan.manifest;
+        let layout: MediaHubBackupLayout = libraryFolders
+          ? MEDIA_HUB_BACKUP_SHARED_LAYOUT
+          : baseManifest.layout;
+        const folderItems = new Set<string>();
         let expandedBytes = 0;
         const survivingItems: MediaHubBackupRootInventoryItem[] = [];
         for (const key of allKeys) {
@@ -465,13 +493,26 @@ async function exportPartialSharedMediaHubBackupV6(args: {
           const entry = preparedByKey.get(key);
           if (!entry) continue;
           layout = resolveMediaHubBackupMetadataLayout(layout, entry.rawMetadata);
+          if (libraryFolders?.placements.length)
+            collectArchiveFolderItems(
+              folderItems,
+              entry.item.descriptor,
+              entry.rawMetadata,
+              args.reviewReader
+            );
           expandedBytes += entry.expandedBytes;
           assertBackupByteBudget(expandedBytes, MAX_EXPANDED_ARCHIVE_METADATA_BYTES, 'encode');
           survivingItems.push(entry.item);
         }
 
+        const survivingFolders =
+          libraryFolders && omittedUserRootCount
+            ? selectArchiveFolderMembers(libraryFolders, folderItems, args.plan.explicitBranches)
+            : libraryFolders;
+        assertArchiveFolderItems(survivingFolders, folderItems);
         const survivorPlan = buildMediaHubBackupExportPlanV6({
-          ...args.plan.manifest,
+          ...baseManifest,
+          ...(survivingFolders ? { libraryFolders: survivingFolders } : {}),
           layout,
           roots: survivingItems,
         });
@@ -586,6 +627,7 @@ async function exportPartialSharedMediaHubBackupV6(args: {
 }
 
 export async function exportMediaHubBackupV6(args: {
+  reviewReader?: RampFormat;
   allowPartialLibraryBackup?: boolean;
   onOmittedRoots?: (count: number) => void;
   onProgress?: (progress: ArchiveTransferProgress) => void;
@@ -619,21 +661,31 @@ export async function exportMediaHubBackupV6(args: {
       isSharedBackupLayout(args.plan.manifest.layout)
     ) {
       const roots: MediaHubBackupRootInventoryItem[] = [];
+      const folderItems = new Set<string>();
       let expandedBytes = 0;
       let layout: MediaHubBackupLayout = args.plan.manifest.layout;
       for (const [index, item] of args.plan.roots.entries()) {
         throwIfAborted(args.signal);
         const payload = await item.load(args.signal);
+        if (args.plan.manifest.libraryFolders?.placements.length)
+          collectArchiveFolderItems(
+            folderItems,
+            item.descriptor,
+            payload.metadata,
+            args.reviewReader
+          );
         const encoded = await encodeBackupMetadata(
           { ...item, load: async () => payload },
           index + 1,
-          args.signal
+          args.signal,
+          args.reviewReader
         );
         layout = resolveMediaHubBackupMetadataLayout(layout, payload.metadata);
         expandedBytes += encoded.expandedBytes;
         assertBackupByteBudget(expandedBytes, MAX_EXPANDED_ARCHIVE_METADATA_BYTES, 'encode');
         roots.push(encoded.item);
       }
+      assertArchiveFolderItems(args.plan.manifest.libraryFolders, folderItems);
       args = {
         ...args,
         plan: buildMediaHubBackupExportPlanV6({ ...args.plan.manifest, layout, roots }),

@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import type { CameraSplitSide } from '../../features/video/project/camera/split';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cameraContentFrame } from '../../features/video/project/camera/appearance';
@@ -181,7 +182,11 @@ export function ReviewWebcamCropPreview(props: {
       </button>
       {failed ? (
         <div className={props.paneSide ? 'absolute bottom-1 right-1' : undefined}>
-          <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+          <ReviewButton
+            leadingIcon={RefreshCw}
+            label={translate('gallery.videoReview.retry')}
+            onClick={retry}
+          />
         </div>
       ) : null}
     </div>

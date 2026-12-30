@@ -2,6 +2,7 @@ import {
   isPlainRecord as isRecord,
   isNumber as isFiniteNumber,
 } from '@sniptale/runtime-contracts/validation/primitives';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
 
 function isSafeFrameCss(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 20_000) return false;
@@ -344,7 +345,16 @@ function isCalloutSurface(value: unknown): boolean {
   );
 }
 
-function isCalloutTypography(value: unknown): boolean {
+type FontScope = 'shared' | 'editor';
+
+function isCalloutFont(value: unknown, scope: FontScope): boolean {
+  return (
+    isOneOf(value, ['sans', 'serif', 'mono', 'cursive']) ||
+    (scope === 'editor' && isLibraryFont(value))
+  );
+}
+
+function isCalloutTypography(value: unknown, scope: FontScope): boolean {
   return (
     hasFields(
       value,
@@ -360,7 +370,7 @@ function isCalloutTypography(value: unknown): boolean {
         'wordBreak',
       ]
     ) &&
-    isOneOf(value['fontFamily'], ['sans', 'serif', 'mono', 'cursive']) &&
+    isCalloutFont(value['fontFamily'], scope) &&
     isOneOf(value['fontStyle'], ['normal', 'italic']) &&
     isOneOf(value['fontWeight'], ['normal', 'bold']) &&
     isOneOf(value['direction'], ['auto', 'ltr', 'rtl']) &&
@@ -371,7 +381,7 @@ function isCalloutTypography(value: unknown): boolean {
   );
 }
 
-function isCalloutTitle(value: unknown): boolean {
+function isCalloutTitle(value: unknown, scope: FontScope): boolean {
   const hasCurrentFill =
     isRecord(value) &&
     parsePaint(value['fillPaint']) !== null &&
@@ -397,7 +407,7 @@ function isCalloutTitle(value: unknown): boolean {
     hasSafeColorFields(value, ['dividerColor', 'textColor']) &&
     (hasCurrentFill || hasLegacyFill) &&
     isOneOf(value['dividerStyle'], ['solid', 'dashed', 'dotted']) &&
-    isOneOf(value['fontFamily'], ['sans', 'serif', 'mono', 'cursive']) &&
+    isCalloutFont(value['fontFamily'], scope) &&
     isOneOf(value['fontStyle'], ['normal', 'italic']) &&
     isOneOf(value['fontWeight'], ['normal', 'bold']) &&
     isOneOf(value['direction'], ['auto', 'ltr', 'rtl']) &&
@@ -483,41 +493,39 @@ function isCalloutConnector(value: unknown): boolean {
   );
 }
 
-export function isCalloutSettings(value: unknown): boolean {
+export function isCalloutSettings(value: unknown, scope: FontScope = 'shared'): boolean {
   if (value === undefined) return true;
   if (!isRecord(value)) return false;
   const content = value['content'];
   const placement = value['placement'];
   const style = value['style'];
-  if (
-    !(
-      typeof value['enabled'] === 'boolean' &&
-      isRecord(content) &&
-      typeof content['bodyHtml'] === 'string' &&
-      content['bodyHtml'].length <= 200_000 &&
-      typeof content['titleText'] === 'string' &&
-      content['titleText'].length <= 10_000 &&
-      isOptionalString(value['instanceId'], 256) &&
-      isRecord(placement) &&
-      isRecord(style) &&
-      isOptionalString(value['sourcePresetId'], 256) &&
-      isOneOf(placement['anchor'], FRAME_ANCHORS) &&
-      isOneOf(placement['side'], ['top', 'bottom', 'left', 'right', 'auto']) &&
-      isOptionalPoint(placement['manualPlacement'], ['centerOffsetX', 'centerOffsetY']) &&
-      isOptionalFinite(placement['connectorBasePosition']) &&
-      isOptionalFinite(placement['connectorBaseWidth']) &&
-      isOptionalFinite(placement['connectorFramePosition']) &&
-      isOptionalPoint(placement['connectorWaypoint'], ['centerOffsetX', 'centerOffsetY']) &&
-      isOptionalCalloutAttachments(placement['connectorAttachments']) &&
-      typeof style['customCss'] === 'string' &&
-      validateCalloutCustomCss(style['customCss']).error === null
-    )
-  )
+  if (!(
+    typeof value['enabled'] === 'boolean' &&
+    isRecord(content) &&
+    typeof content['bodyHtml'] === 'string' &&
+    content['bodyHtml'].length <= 200_000 &&
+    typeof content['titleText'] === 'string' &&
+    content['titleText'].length <= 10_000 &&
+    isOptionalString(value['instanceId'], 256) &&
+    isRecord(placement) &&
+    isRecord(style) &&
+    isOptionalString(value['sourcePresetId'], 256) &&
+    isOneOf(placement['anchor'], FRAME_ANCHORS) &&
+    isOneOf(placement['side'], ['top', 'bottom', 'left', 'right', 'auto']) &&
+    isOptionalPoint(placement['manualPlacement'], ['centerOffsetX', 'centerOffsetY']) &&
+    isOptionalFinite(placement['connectorBasePosition']) &&
+    isOptionalFinite(placement['connectorBaseWidth']) &&
+    isOptionalFinite(placement['connectorFramePosition']) &&
+    isOptionalPoint(placement['connectorWaypoint'], ['centerOffsetX', 'centerOffsetY']) &&
+    isOptionalCalloutAttachments(placement['connectorAttachments']) &&
+    typeof style['customCss'] === 'string' &&
+    validateCalloutCustomCss(style['customCss']).error === null
+  ))
     return false;
   return (
     isCalloutSurface(style['surface']) &&
-    isCalloutTypography(style['typography']) &&
-    isCalloutTitle(style['title']) &&
+    isCalloutTypography(style['typography'], scope) &&
+    isCalloutTitle(style['title'], scope) &&
     isCalloutBadge(style['badge']) &&
     isCalloutAccent(style['accentEdge']) &&
     isCalloutColorBindings(style['colorBindings']) &&
@@ -525,9 +533,9 @@ export function isCalloutSettings(value: unknown): boolean {
   );
 }
 
-export function normalizeCalloutSettings(value: unknown) {
+export function normalizeCalloutSettings(value: unknown, scope: FontScope = 'shared') {
   if (value === undefined) return undefined;
-  if (!isCalloutSettings(value) || !isRecord(value)) return null;
+  if (!isCalloutSettings(value, scope) || !isRecord(value)) return null;
   const style = value['style'] as Record<string, unknown>;
   const surface = style['surface'] as Record<string, unknown>;
   const title = style['title'] as Record<string, unknown>;

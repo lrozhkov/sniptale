@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { expect, it } from 'vitest';
 
+import repositoryPolicy from '../../configs/qa/oss-release.data.json';
 import { generateDependencyLegalClosure } from './index.mjs';
 import { createLegalFixture, TEST_INTERFACE_FONT } from './test-support';
 import { writeDependencyLegalClosure } from './output.mjs';
@@ -115,12 +116,8 @@ it('requires Text provenance in generated notices when the policy declares Text'
   const { closure, repoRoot } = await seedValidationFixture();
   const policyPath = path.join(repoRoot, 'tooling/configs/qa/oss-release.data.json');
   const policy = JSON.parse(await fs.readFile(policyPath, 'utf8'));
-  const repositoryPolicy = JSON.parse(
-    await fs.readFile('tooling/configs/qa/oss-release.data.json', 'utf8')
-  );
-  const documentFont = repositoryPolicy.bundledAssets.find(
-    (entry: { id: string }) => entry.id === 'golos-text'
-  );
+  const documentFont = repositoryPolicy.bundledAssets.find((entry) => entry.id === 'golos-text');
+  if (!documentFont) throw new Error('The golos-text legal metadata is missing.');
   policy.bundledAssets.push(documentFont);
   policy.legalFiles.push({
     archivePath: releaseLegalArchivePath(documentFont.licensePath),
@@ -279,18 +276,15 @@ it.each(['clark-x2', 'klecks-algorithms'])(
   'validates actual bundled asset and legal bytes in an isolated copy: %s',
   async (assetId) => {
     const { closure, repoRoot } = await seedValidationFixture();
-    const repositoryPolicy = JSON.parse(
-      await fs.readFile('tooling/configs/qa/oss-release.data.json', 'utf8')
-    );
     const asset = repositoryPolicy.dependencyLegal.bundledAssets.find(
-      (entry: { id: string }) => entry.id === assetId
+      (entry) => entry.id === assetId
     );
     if (!asset) throw new Error(`The ${assetId} legal metadata is missing.`);
     const paths: string[] = [
       asset.licensePath,
       asset.noticePath,
       asset.provenancePath,
-      ...asset.artifacts.map((entry: { path: string }) => entry.path),
+      ...asset.artifacts.map((entry) => entry.path),
     ];
     const originals = new Map<string, Buffer>();
     for (const file of paths) {

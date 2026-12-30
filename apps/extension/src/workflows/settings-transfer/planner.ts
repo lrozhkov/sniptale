@@ -75,7 +75,12 @@ function mergeValue(args: {
   if (Array.isArray(args.current) && Array.isArray(args.imported)) {
     return mergeArray(args);
   }
-  if (isRecord(args.current) && isRecord(args.imported)) {
+  // Colors in both modes were validated together. Merging sparse patches could break contrast.
+  if (
+    args.path !== 'interface.preferences.palettes' &&
+    isRecord(args.current) &&
+    isRecord(args.imported)
+  ) {
     const result: Record<string, SettingsTransferJsonValue> = { ...args.current };
     for (const [key, value] of Object.entries(args.imported)) {
       result[key] =

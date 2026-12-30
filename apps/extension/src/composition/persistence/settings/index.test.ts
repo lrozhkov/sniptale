@@ -391,6 +391,7 @@ async function verifyLoadMigration() {
     fullPageQuality: DEFAULT_FULL_PAGE_QUALITY,
     exportResourceLimits: DEFAULT_EXPORT_RESOURCE_LIMITS,
     pagePackageCaptureTiming: DEFAULT_PAGE_PACKAGE_CAPTURE_TIMING,
+    interaction: { hand: true, details: false, keys: true },
     voiceInput: DEFAULT_VOICE_INPUT,
     ...PRIVACY_DEFAULTS,
   });
@@ -412,6 +413,7 @@ async function verifyStoredSettings() {
     },
   ]);
   const storedSettings = {
+    interaction: { hand: false, details: true, keys: true, image: { keys: false } },
     captureAction: 'copy' as const,
     contentToolbar: {
       displayMode: 'vertical' as const,
@@ -543,6 +545,7 @@ const expectedInvalidStoredSettingsResult = {
   fullPageQuality: DEFAULT_FULL_PAGE_QUALITY,
   exportResourceLimits: DEFAULT_EXPORT_RESOURCE_LIMITS,
   pagePackageCaptureTiming: DEFAULT_PAGE_PACKAGE_CAPTURE_TIMING,
+  interaction: { hand: true, details: false, keys: true },
   voiceInput: DEFAULT_VOICE_INPUT,
   ...PRIVACY_DEFAULTS,
 };
@@ -582,6 +585,7 @@ async function verifyInvalidRootFallback() {
     fullPageQuality: DEFAULT_FULL_PAGE_QUALITY,
     exportResourceLimits: DEFAULT_EXPORT_RESOURCE_LIMITS,
     pagePackageCaptureTiming: DEFAULT_PAGE_PACKAGE_CAPTURE_TIMING,
+    interaction: { hand: true, details: false, keys: true },
     voiceInput: DEFAULT_VOICE_INPUT,
     ...PRIVACY_DEFAULTS,
   });

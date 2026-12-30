@@ -3,6 +3,8 @@ import { ALL_FORMATS, BlobSource, Input } from 'mediabunny';
 import { expect, test, type Page } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
+import { numericControl, openNumericControl } from '../support/inspector-numeric';
+import { openReviewExport } from '../support/inspector-utilities';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
@@ -33,11 +35,16 @@ for (const variant of [
       const button = (key: Parameters<typeof translate>[0]) =>
         dialog.getByRole('button', { name: label(key), exact: true });
       const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
-      const opener = toolbar.getByRole('button', {
+      const more = toolbar.locator('[data-ui="gallery.videoReview.moreActions"]');
+      const menu = page.locator('[data-ui="gallery.videoReview.utilityMenu"]');
+      const exportItem = menu.getByRole('menuitem', {
         name: label('gallery.videoReview.exportSection'),
         exact: true,
       });
-      const inspector = dialog.locator('aside');
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+      const clips = dialog.locator('[data-review-video-clip]');
+      await expect(clips).toHaveCount(1);
+      await clips.click();
       const exporting = inspector.locator('[data-ui="gallery.videoReview.exportSection"]');
       const close = inspector.getByRole('button', {
         name: label('common.actions.close'),
@@ -46,47 +53,75 @@ for (const variant of [
       const closeIdleColor = await close.evaluate((node) => getComputedStyle(node).color);
       await close.hover();
       await expect(close).not.toHaveCSS('color', closeIdleColor);
-      const foreground = await close.evaluate((node) => {
+      const hovered = await close.evaluate((node) => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--sniptale-color-text-primary)';
+        probe.style.color = 'var(--sniptale-color-text-primary-strong)';
+        probe.style.backgroundColor = 'var(--sniptale-color-surface-hover)';
         node.appendChild(probe);
-        const color = getComputedStyle(probe).color;
+        const { color, backgroundColor } = getComputedStyle(probe);
         probe.remove();
-        return color;
+        return { color, backgroundColor };
       });
-      await expect(close).toHaveCSS('color', foreground);
-      await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(close).toHaveCSS('color', hovered.color);
+      await expect(close).toHaveCSS('background-color', hovered.backgroundColor);
       await expect(close).toHaveCSS('border-color', 'rgba(0, 0, 0, 0)');
       await page.screenshot({ path: testInfo.outputPath('close-hover.png'), fullPage: false });
 
-      await expect(inspector.locator('header h2')).toHaveText('beta-v1.webm');
-      await expect(inspector.locator('header h2')).toHaveAttribute('title', 'beta-v1.webm');
-      await expect(inspector.locator('[title="beta-v1.webm"]')).toHaveCount(1);
-      await expect(inspector.locator('header h2')).toHaveCSS('text-overflow', 'ellipsis');
-      const navigation = inspector.locator('[data-ui="gallery.videoReview.inspectorNavigation"]');
-      await expect(
-        navigation.getByRole('button', {
-          name: label('gallery.videoReview.exportSection'),
-          exact: true,
-        })
-      ).toHaveCount(0);
-      await expect(opener).toHaveAttribute('aria-pressed', 'false');
-      await opener.focus();
-      await page.keyboard.press('Enter');
-      await expect(opener).toHaveAttribute('aria-pressed', 'true');
-      await expect(opener).toHaveCSS(
-        'color',
-        await opener.evaluate((node) => {
-          const swatch = document.createElement('span');
-          swatch.style.color = 'var(--sniptale-color-accent)';
-          node.appendChild(swatch);
-          const color = getComputedStyle(swatch).color;
-          swatch.remove();
-          return color;
-        })
+      const title = inspector.locator('header h2 .review-track-heading-title');
+      const clipName = (number: number) =>
+        label('gallery.videoReview.sequenceClip').replace('{number}', String(number));
+      await expect(title).toHaveText(clipName(1));
+      await expect(title).toHaveCSS('text-overflow', 'ellipsis');
+      await expect(title).not.toHaveAttribute('title');
+      const heading = inspector.locator('header h2:visible');
+      await expect(heading).toHaveAttribute('title', /^beta-v1\.webm\n/);
+      const hint = (await heading.getAttribute('title'))!;
+      await expect(heading).toHaveAttribute('aria-description', hint);
+      const exportLabel = label('gallery.videoReview.exportSection');
+      await expect(inspector.getByRole('button', { name: exportLabel, exact: true })).toHaveCount(
+        0
       );
-      await expect(exporting.locator('h3')).toHaveCount(0);
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await more.press('Enter');
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+      await expect(exportItem).toBeVisible();
+      await expect(exportItem).not.toHaveClass(/sniptale-popover-item-selected/);
+      const commands = menu.getByRole('menuitem').and(page.locator('button:enabled'));
+      await expect(commands.first()).toBeFocused();
+      const exportIndex = await commands.evaluateAll((items) =>
+        items.findIndex((item) => item.querySelector('[data-ui="gallery.videoReview.openExport"]'))
+      );
+      expect(exportIndex).toBeGreaterThanOrEqual(0);
+      for (let index = 0; index < exportIndex; index++) await page.keyboard.press('ArrowDown');
+      await expect(exportItem).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
       await expect(exporting).toBeVisible();
+      await expect(heading).toHaveText(exportLabel);
+      await expect(exporting.getByRole('heading', { name: exportLabel, exact: true })).toHaveCount(
+        0
+      );
+      const checkMenu = async (active: boolean) => {
+        await more.click();
+        await expect(exportItem).toBeInViewport({ ratio: 1 });
+        if (active) await expect(exportItem).toHaveClass(/sniptale-popover-item-selected/);
+        else await expect(exportItem).not.toHaveClass(/sniptale-popover-item-selected/);
+        await expect(exportItem).toHaveCSS(
+          'color',
+          await exportItem.evaluate((item) => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--sniptale-color-accent-emphasis)';
+            item.append(probe);
+            const color = getComputedStyle(probe).color;
+            probe.remove();
+            return color;
+          })
+        );
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
+        await expect(more).toBeFocused();
+      };
+      await checkMenu(true);
       await expect(exporting.locator('[data-ui="gallery.videoReview.exportSettings"]')).toHaveCount(
         0
       );
@@ -98,48 +133,38 @@ for (const variant of [
       await expect(button('gallery.videoReview.exportVideo')).toBeEnabled();
       await expect(button('gallery.videoReview.downloadVideo')).toBeEnabled();
       await expect(dialog.locator('[data-ui="gallery.videoReview.exportFooter"]')).toHaveCount(0);
-      await button('gallery.videoReview.cutMode').click();
-      const source = dialog.locator('[data-ui="gallery.videoReview.sourceLane"]');
+      const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
       const drag = async (start: number, end: number) => {
-        const bounds = (await source.boundingBox())!;
-        await page.mouse.move(bounds.x + bounds.width * start, bounds.y + bounds.height / 2);
+        const bounds = (await ruler.boundingBox())!;
+        const duration = Number(await ruler.getAttribute('aria-valuemax'));
+        const x = (seconds: number) => bounds.x + (bounds.width * seconds) / duration;
+        await page.mouse.move(x(start), bounds.y + 12);
         await page.mouse.down();
-        await page.mouse.move(bounds.x + bounds.width * end, bounds.y + bounds.height / 2, {
-          steps: 8,
-        });
+        await page.mouse.move(x(end), bounds.y + 12, { steps: 8 });
         await page.mouse.up();
+        await expect(dialog.locator('[data-ui="gallery.videoReview.loopSummary"]')).toBeVisible();
       };
-      await drag(2.1 / 12, 4.1 / 12);
-      const cut = dialog.getByRole('button', {
-        name: variant.locale === 'ru' ? /^Вырезано ·/ : /^Cut ·/,
-      });
-      await expect(cut).toHaveCount(1);
-      await cut.click();
-      await expect(
-        inspector.getByRole('textbox', {
-          name: label('gallery.videoReview.rangeStart'),
-          exact: true,
-        })
-      ).toBeVisible();
-      await opener.click();
+      const rateLabel = label('gallery.videoReview.rampAverage');
+      await drag(2.1, 4.1);
+      await toolbar.locator('[data-ui="gallery.videoReview.sequenceCut"]').click();
+      // A ripple cut discards the interval. Its two surviving clips meet at the cut.
+      await expect(clips).toHaveCount(2);
+      await expect
+        .poll(async () => Number(await ruler.getAttribute('aria-valuemax')))
+        .toBeLessThan(12);
+      const afterCut = clips.nth(1);
+      await afterCut.click();
+      await expect(title).toHaveText(clipName(2));
+      await expect(numericControl(inspector, rateLabel)).toBeVisible();
+      await openReviewExport(page);
       await expect(exporting).toBeVisible();
-      await cut.click();
+      await afterCut.click();
       await expect(exporting).toHaveCount(0);
-      await expect(opener).toHaveAttribute('aria-pressed', 'false');
-      await expect(
-        navigation.getByRole('button', {
-          name: label('gallery.videoReview.exportSection'),
-          exact: true,
-        })
-      ).toHaveCount(0);
-      await expect(
-        inspector.getByRole('textbox', {
-          name: label('gallery.videoReview.rangeStart'),
-          exact: true,
-        })
-      ).toBeVisible();
+      await checkMenu(false);
+      await expect(title).toHaveText(clipName(2));
+      await expect(numericControl(inspector, rateLabel)).toBeVisible();
       await button('gallery.videoReview.advancedEditing').click();
-      await opener.click();
+      await openReviewExport(page);
       const settings = exporting.locator('[data-ui="gallery.videoReview.exportSettings"]');
       await expect(settings).toBeVisible();
       await expect(exporting.locator('[data-ui="gallery.videoReview.exportActions"]')).toHaveCSS(
@@ -155,44 +180,83 @@ for (const variant of [
       );
       await button('gallery.videoReview.exportFrameRate').click();
       await page.getByRole('option', { name: '30', exact: true }).click();
-      await expect(navigation.getByRole('button')).toHaveCount(3);
-      const parameters = (await settings.boundingBox())!;
-      const navigationBounds = (await navigation.boundingBox())!;
+      const tabs = exporting.getByRole('tablist');
+      await expect(tabs).toHaveCount(1);
+      await expect(tabs.getByRole('tab')).toHaveCount(4);
+      await expect(tabs.locator('[role="tab"] svg')).toHaveCount(4);
+      const parameters = (await exporting.getByRole('tabpanel').boundingBox())!;
+      const navigationBounds = (await tabs.boundingBox())!;
       expect(parameters.y - navigationBounds.y - navigationBounds.height).toBeLessThanOrEqual(12);
-      await navigation
-        .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
-        .click();
-      await expect(opener).toHaveAttribute('aria-pressed', 'false');
-      await navigation
-        .getByRole('button', { name: label('gallery.videoReview.comments'), exact: true })
-        .click();
-      await expect(opener).toHaveAttribute('aria-pressed', 'false');
-      await navigation
-        .getByRole('button', { name: label('gallery.videoReview.exportSection'), exact: true })
-        .click();
-      await expect(opener).toHaveAttribute('aria-pressed', 'true');
+      const firstField = (await settings.locator('.sniptale-parameter-row').first().boundingBox())!;
+      expect(firstField.y - parameters.y).toBeLessThanOrEqual(8);
+      await expect(settings.locator('[role="tablist"]')).toHaveCount(0);
+      const destinations = exporting.locator('.review-export-destinations > button');
+      await expect(destinations).toHaveCount(2);
+      await expect
+        .poll(() =>
+          destinations.evaluateAll((nodes) => {
+            const [download, gallery] = nodes.map((node) => node.getBoundingClientRect());
+            return (
+              download?.top === gallery?.top &&
+              nodes.every((node) => node.scrollWidth <= node.clientWidth)
+            );
+          })
+        )
+        .toBe(true);
+      const codec = button('gallery.videoReview.exportCodec');
+      await expect(codec).toBeHidden();
+      await tabs.getByRole('tab').first().press('ArrowRight');
+      await expect(
+        exporting.locator('[data-ui="gallery.videoReview.materialExport.frame"]')
+      ).toBeVisible();
+      await tabs.getByRole('tab').nth(1).press('ArrowLeft');
+      await expect(settings).toBeVisible();
+      await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+      const project = inspector.locator('[data-ui="gallery.videoReview.projectWorkspace"]');
+      await project.locator('[role="tab"][aria-controls$="-canvas"]').click();
+      await expect(project.locator('[data-ui="gallery.videoReview.canvasSettings"]')).toBeVisible();
+      await checkMenu(false);
+      const structure = toolbar.locator('[data-structure-tools] button');
+      await structure.click();
+      const tasks = inspector.getByRole('tab', {
+        name: label('gallery.videoReview.comments'),
+        exact: true,
+      });
+      await tasks.click();
+      await expect(tasks).toHaveAttribute('aria-selected', 'true');
+      await checkMenu(false);
+      await openReviewExport(page);
+      await expect(heading).toHaveText(exportLabel);
+      await checkMenu(true);
       await expect(button('gallery.videoReview.exportFrameRate')).toContainText('30');
       await expect(button('gallery.videoReview.exportQuality')).toContainText(
         label('videoEditor.exportDialog.qualityMedium')
       );
-      await cut.click();
+      await afterCut.click();
       await expect(exporting).toHaveCount(0);
-      await opener.click();
+      await expect(title).toHaveText(clipName(2));
+      await inspector
+        .locator('summary')
+        .filter({ hasText: label('gallery.videoReview.clipTimingExact') })
+        .click();
+      const start = await openNumericControl(
+        inspector,
+        label('gallery.videoReview.sequenceTrimStart')
+      );
+      expect(Number(await start.inputValue())).toBeGreaterThan(0);
+      await openReviewExport(page);
       await expect(button('gallery.videoReview.exportQuality')).toContainText(
         label('videoEditor.exportDialog.qualityMedium')
       );
-      const notes = toolbar.getByRole('button', {
-        name: label('gallery.videoReview.addComment'),
-        exact: true,
-      });
-      expect(await notes.evaluate((node) => node.nextElementSibling?.getAttribute('data-ui'))).toBe(
-        'gallery.videoReview.toolbar.separator'
-      );
+      const history = toolbar.locator('[data-ui="gallery.videoReview.noteHistoryTools"]');
+      const historyButtons = history.getByRole('button');
+      await expect(historyButtons.first()).toHaveAccessibleName(label('gallery.videoReview.undo'));
+      await expect(historyButtons.nth(1)).toHaveAccessibleName(label('gallery.videoReview.redo'));
       expect(
-        await notes.evaluate((node) =>
-          node.nextElementSibling?.nextElementSibling?.getAttribute('aria-label')
-        )
-      ).toBe(label('gallery.videoReview.undo'));
+        await historyButtons
+          .first()
+          .evaluate((node) => node.previousElementSibling?.getAttribute('data-ui'))
+      ).toBe('gallery.videoReview.toolbar.separator');
       for (const [width, height, fullHeight] of [
         [1280, 560, false],
         [1920, 900, false],
@@ -202,48 +266,48 @@ for (const variant of [
         await page.setViewportSize({ width, height });
         if (fullHeight) await button('videoEditor.app.panelFullHeight').click();
         const scroll = dialog.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
-        if (width < 1280) {
-          await expect
-            .poll(() => scroll.evaluate((node) => node.scrollWidth - node.clientWidth))
-            .toBeGreaterThan(0);
-          await scroll.evaluate((node) => {
-            node.scrollLeft = node.scrollWidth;
-          });
-          await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-        } else {
-          await scroll.evaluate((node) => {
-            node.scrollLeft = 0;
-          });
-        }
+        // The flexible stage and inspector must fit together even below 1280 px.
+        await expect
+          .poll(() => scroll.evaluate((node) => node.scrollWidth - node.clientWidth))
+          .toBe(0);
+        await scroll.evaluate((node) => {
+          node.scrollLeft = node.scrollWidth;
+        });
+        expect(await scroll.evaluate((node) => node.scrollLeft)).toBe(0);
         await expect
           .poll(async () => toolbar.evaluate((node) => node.scrollWidth - node.clientWidth))
           .toBeLessThanOrEqual(1);
         expect(await toolbar.locator('button').last().getAttribute('data-ui')).toBe(
-          'gallery.videoReview.openExport'
+          'gallery.videoReview.moreActions'
         );
-        await expect(opener).toBeInViewport({ ratio: 1 });
-        expect(
-          await opener.evaluate((node) => node.previousElementSibling?.getAttribute('data-ui'))
-        ).toBe('gallery.videoReview.toolbar.separator');
-        await expect(opener).toHaveAttribute('title', label('gallery.videoReview.exportSection'));
+        await expect(more).toBeInViewport({ ratio: 1 });
+        await expect(more).toHaveAccessibleName(label('gallery.videoReview.moreActions'));
+        await expect(structure).toBeInViewport({ ratio: 1 });
         if (width === 1920)
-          await expect(opener.locator('[data-review-toolbar-label]')).toBeVisible();
+          await expect(structure.locator('[data-review-toolbar-label]')).toBeVisible();
+        await checkMenu(true);
         const autosaveSpacing = await toolbar.evaluate((node) => {
           const autosave = node.querySelector('[data-ui="autosave-control"]')!;
-          const zoom = node.querySelector('input[type="range"]')!;
+          const next = node.querySelector(
+            '[data-toolbar-viewport] :is(button,input[type="range"])'
+          );
           const divider = node.querySelector('[data-compact-only]')!;
           return {
-            compact: node.getAttribute('data-layout') !== 'balanced',
-            gap: zoom.getBoundingClientRect().left - autosave.getBoundingClientRect().right,
+            folded: node.getAttribute('data-viewport-folded') === 'true',
+            gap: next
+              ? next.getBoundingClientRect().left - autosave.getBoundingClientRect().right
+              : null,
             visible: getComputedStyle(divider).display !== 'none',
           };
         });
-        if (autosaveSpacing.compact && autosaveSpacing.gap <= 16)
-          expect(autosaveSpacing.visible).toBe(true);
-        if (!autosaveSpacing.compact || autosaveSpacing.gap >= 32)
-          expect(autosaveSpacing.visible).toBe(false);
+        if (autosaveSpacing.folded) expect(autosaveSpacing.visible).toBe(false);
+        else {
+          expect(autosaveSpacing.gap).not.toBeNull();
+          if (autosaveSpacing.gap! <= 16) expect(autosaveSpacing.visible).toBe(true);
+          if (autosaveSpacing.gap! >= 32) expect(autosaveSpacing.visible).toBe(false);
+        }
         expect(
-          await opener.evaluate((node) => {
+          await more.evaluate((node) => {
             const right = node.getBoundingClientRect().right;
             return Array.from(
               node.closest('[data-ui="gallery.videoReview.toolbar"]')!.querySelectorAll('button')
@@ -252,12 +316,12 @@ for (const variant of [
         ).toBe(true);
         const order = await exporting.evaluate((node) => {
           const settings = node.querySelector('[data-ui="gallery.videoReview.exportSettings"]')!;
-          return Array.from(node.querySelectorAll('button[aria-label]'))
-            .filter((button) => !settings.contains(button))
-            .every(
-              (button) =>
-                !!(settings.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
-            );
+          const mode = node.querySelector('[data-ui="gallery.videoReview.exportMode"]')!;
+          const actions = node.querySelector('[data-ui="gallery.videoReview.exportActions"]')!;
+          return (
+            !!(mode.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+            !!(settings.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING)
+          );
         });
         expect(order).toBe(true);
         for (const destination of [
@@ -270,40 +334,41 @@ for (const variant of [
           }).toPass({ timeout: 10_000 });
           await expect(button(destination)).toBeEnabled();
         }
-        await expect(inspector.locator('header h2')).toBeInViewport();
+        await expect(heading).toBeInViewport();
         await page.screenshot({
           path: testInfo.outputPath(`export-${width}-${fullHeight}.png`),
           fullPage: false,
         });
       }
       await button('videoEditor.app.panelRestoreHeight').click();
-      await button('gallery.videoReview.speedMode').click();
-      await drag(4 / 12, 6 / 12);
-      const speed = dialog.getByRole('button', {
-        name: variant.locale === 'ru' ? /^Скорость [0-9]/ : /^Speed [0-9]/,
-      });
+      await drag(4, 6);
+      const interval = inspector.locator('[data-ui="gallery.videoReview.sequenceSpeed"]');
+      const rate = await openNumericControl(interval, rateLabel);
+      await rate.fill('2');
+      await rate.press('Enter');
+      await interval.locator('[data-ui="gallery.videoReview.sequenceSpeedApply"]').click();
+      const speed = clips.and(dialog.locator('[aria-label*=" · 2× · "]'));
       await expect(speed).toHaveCount(1);
       await speed.click();
-      await expect(
-        inspector.getByRole('button', { name: label('gallery.videoReview.speedRate'), exact: true })
-      ).toBeVisible();
-      await opener.click();
+      await expect(await openNumericControl(inspector, rateLabel)).toHaveValue('2');
+      await openReviewExport(page);
       await speed.click();
       await expect(exporting).toHaveCount(0);
-      await expect(opener).toHaveAttribute('aria-pressed', 'false');
-      await expect(navigation.getByRole('button')).toHaveCount(3);
-      await expect(
-        navigation.getByRole('button', {
-          name: label('gallery.videoReview.exportSection'),
-          exact: true,
-        })
-      ).toHaveCount(0);
-      await opener.click();
+      await checkMenu(false);
+      await expect(await openNumericControl(inspector, rateLabel)).toHaveValue('2');
+      await expect(inspector.getByRole('button', { name: exportLabel, exact: true })).toHaveCount(
+        0
+      );
+      await openReviewExport(page);
       await expect(button('gallery.videoReview.exportQuality')).toContainText(
         label('videoEditor.exportDialog.qualityMedium')
       );
       await expect(button('gallery.videoReview.exportFrameRate')).toContainText('30');
-      await button('common.actions.close').click();
+      await more.click();
+      await page
+        .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+        .click();
+      await expect(dialog).toBeHidden();
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
@@ -337,14 +402,23 @@ test('quick editor export profiles preserve colors, padded edges and format-spec
     const button = (key: Parameters<typeof translate>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
     await button('gallery.videoReview.advancedEditing').click();
-    await button('gallery.videoReview.scene').click();
+    await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+    const project = dialog.locator('[data-ui="gallery.videoReview.projectWorkspace"]');
+    await project.locator('[role="tab"][aria-controls$="-canvas"]').click();
     await button('videoEditor.sidebar.canvasFormatLabel').click();
     await page.getByRole('option', { name: '16:9', exact: true }).click();
     await button('videoEditor.sidebar.canvasResolutionLabel').click();
     await page.getByRole('option', { name: '1920 × 1080', exact: true }).click();
+    await dialog
+      .locator('[data-review-header-track="composition"] [data-review-track-select]')
+      .click();
+    const composition = dialog.locator('[data-ui="gallery.videoReview.sequencePositionInspector"]');
+    await composition.locator('[role="tab"][aria-controls$="-sequence-background"]').click();
     const solid = button('gallery.videoReview.backgroundSolid');
-    if (await solid.count()) await solid.click();
-    else {
+    if (await solid.count()) {
+      await solid.click();
+      await expect(solid).toHaveAttribute('aria-pressed', 'true');
+    } else {
       const background = dialog.locator('.review-background-kinds').getByRole('button', {
         name: label('gallery.videoReview.background'),
         exact: true,
@@ -355,13 +429,21 @@ test('quick editor export profiles preserve colors, padded edges and format-spec
         .click();
       await expect(background).toContainText(label('gallery.videoReview.backgroundSolid'));
     }
-    const padding = dialog.getByRole('textbox', {
-      name: label('gallery.videoReview.backgroundPadding'),
-      exact: true,
-    });
-    await padding.fill('48');
+    await composition.locator('[role="tab"][aria-controls$="-sequence-layout"]').click();
+    await composition
+      .locator('summary')
+      .filter({ hasText: label('gallery.videoReview.sequenceSpacing') })
+      .click();
+    const padding = await openNumericControl(
+      composition,
+      label('gallery.videoReview.sequenceOuterPadding')
+    );
+    // Spacing accepts tenths of a percent of the short side. 48 px at 1080p rounds to 4.4%.
+    const paddingPercent = 4.4;
+    await padding.fill(String(paddingPercent));
     await padding.press('Enter');
-    await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
+    await expect(padding).toHaveValue(String(paddingPercent));
+    await openReviewExport(page);
     await dialog
       .locator('[data-ui="gallery.videoReview.exportSettings"]')
       .getByRole('button', { name: label('videoEditor.exportDialog.resolutionLabel'), exact: true })
@@ -387,13 +469,13 @@ test('quick editor export profiles preserve colors, padded edges and format-spec
       await page
         .getByRole('option', { name: format === 'mp4' ? 'MP4' : 'WebM', exact: true })
         .click();
+      await dialog.locator('[data-ui="gallery.videoReview.profileDetails"] summary').click();
       await expect(button('gallery.videoReview.exportCodec')).toContainText(
         format === 'mp4' ? 'H.264' : 'VP9'
       );
+      await dialog.locator('[data-ui="gallery.videoReview.profileDetails"] summary').click();
       await page.screenshot({ path: testInfo.outputPath(`export-profile-${format}.png`) });
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
       if (format === 'mp4' && !nativeAacSupported) {
-        await button('gallery.videoReview.downloadVideo').click();
         await expect(button('gallery.videoReview.downloadVideo')).toBeDisabled();
         await expect(
           dialog.getByRole('status').filter({
@@ -426,7 +508,8 @@ test('quick editor export profiles preserve colors, padded edges and format-spec
       const measured = await measureColorExport(
         page,
         bytes.toString('base64'),
-        sourceBytes.toString('base64')
+        sourceBytes.toString('base64'),
+        paddingPercent
       );
       expect(measured.width).toBe(1280);
       expect(measured.height).toBe(720);
@@ -450,9 +533,14 @@ test('quick editor export profiles preserve colors, padded edges and format-spec
   }
 });
 
-async function measureColorExport(page: Page, encoded: string, sourceEncoded: string) {
+async function measureColorExport(
+  page: Page,
+  encoded: string,
+  sourceEncoded: string,
+  paddingPercent: number
+) {
   return page.evaluate(
-    async ({ encoded, sourceEncoded }) => {
+    async ({ encoded, sourceEncoded, paddingPercent }) => {
       const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([data]));
       const video = document.createElement('video');
@@ -474,10 +562,14 @@ async function measureColorExport(page: Page, encoded: string, sourceEncoded: st
         context.drawImage(video, 0, 0);
         const pixel = (x: number, y: number) =>
           Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
-        const swatches = [255, 605, 955].map((x) =>
-          pixel(Math.round(32 + (x * 1216) / 1904), Math.round(45.78 + (230 * 1216) / 1904))
-        );
-        const edge = pixel(1000, 673);
+        const left = (720 * paddingPercent) / 100;
+        const width = 1280 - 2 * left;
+        const height = (984 * width) / 1904;
+        const top = (720 - height) / 2;
+        const sampleX = [255, 605, 955].map((x) => Math.round(left + (x * width) / 1904));
+        const sampleY = Math.round(top + (230 * width) / 1904);
+        const swatches = sampleX.map((x) => pixel(x, sampleY));
+        const edge = pixel(1000, Math.floor(top + height) - 1);
         const original = document.createElement('video');
         const originalUrl = URL.createObjectURL(
           new Blob([Uint8Array.from(atob(sourceEncoded), (c) => c.charCodeAt(0))])
@@ -505,17 +597,9 @@ async function measureColorExport(page: Page, encoded: string, sourceEncoded: st
           target.fillStyle = '#000';
           target.fillRect(0, 0, 1280, 720);
           target.imageSmoothingQuality = 'high';
-          const height = (984 * 1216) / 1904;
-          target.drawImage(c, 32, (720 - height) / 2, 1216, height);
-          reference = [255, 605, 955].map((x) =>
-            Array.from(
-              target.getImageData(
-                Math.round(32 + (x * 1216) / 1904),
-                Math.round((720 - height) / 2 + (230 * 1216) / 1904),
-                1,
-                1
-              ).data
-            ).slice(0, 3)
+          target.drawImage(c, left, top, width, height);
+          reference = sampleX.map((x) =>
+            Array.from(target.getImageData(x, sampleY, 1, 1).data).slice(0, 3)
           );
         } finally {
           original.removeAttribute('src');
@@ -542,7 +626,7 @@ async function measureColorExport(page: Page, encoded: string, sourceEncoded: st
         await audio.close();
       }
     },
-    { encoded, sourceEncoded }
+    { encoded, sourceEncoded, paddingPercent }
   );
 }
 
@@ -572,7 +656,7 @@ test('advanced export options and actions remain reachable in a short viewport',
         exact: true,
       })
       .click();
-    await review.locator('[data-ui="gallery.videoReview.openExport"]').click();
+    await openReviewExport(page);
     const section = review.locator('[data-ui="gallery.videoReview.exportSection"]');
     const settings = section.locator('[data-ui="gallery.videoReview.exportSettings"]');
     const quality = settings.getByRole('button', {

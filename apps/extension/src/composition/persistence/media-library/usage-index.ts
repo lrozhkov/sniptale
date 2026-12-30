@@ -1,6 +1,8 @@
+import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';
 import { getScenarioStoredProject } from '../scenario/storage';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { materializeWorkspaceHead } from '../review-workspaces/storage';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
+import { materializeWorkspaceHead, parseWorkspaceUsage } from '../review-workspaces/storage';
 import {
   initDB,
   MEDIA_LIBRARY_STORE,
@@ -14,7 +16,6 @@ import {
 import { parseMediaLibraryEntry } from './read-guards';
 import { parseProjectAssetEntry, parseVideoProjectEntry } from '../projects/read-guards';
 import { parseScenarioAssetEntry, parseScenarioProjectEntry } from '../scenario/read-guards';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
 import {
   isVideoPrimaryMediaSource,
   mediaDependencyTarget,
@@ -67,7 +68,8 @@ export async function isProjectUsageIndexReady(db: Database): Promise<boolean> {
 /** Inspector-only lookup: no global documents, recovery, hashing or mutation. */
 export async function readIndexedProjectUsage(
   mediaId: string,
-  includeReviewHistory = false
+  includeReviewHistory = false,
+  reader?: RampFormat
 ): Promise<IndexedProjectUsage[]> {
   const db = await initDB();
   const root = parseMediaLibraryEntry(await db.get(MEDIA_LIBRARY_STORE, mediaId));
@@ -103,7 +105,12 @@ export async function readIndexedProjectUsage(
     Promise.all(
       [...keys].map((key) => db.getAllFromIndex(VIDEO_PROJECTS_STORE, USAGE_REFERENCE_INDEX, key))
     ),
-    readIndexedReviews(db, [...keys], includeReviewHistory ? mediaId : undefined),
+    readIndexedReviews(
+      db,
+      [...keys],
+      includeReviewHistory ? mediaId : undefined,
+      reader ?? readSpeedRamps
+    ),
     Promise.all(
       [...new Set(children.map((child) => child.projectId))].map((id) =>
         getScenarioStoredProject(db, id)
@@ -191,7 +198,7 @@ async function projectUsageFromMatches(args: {
         primary: false,
       });
   }
-  for (const workspace of reviews.map(parseVideoWorkspace)) {
+  for (const workspace of reviews.map(parseWorkspaceUsage)) {
     if (!workspace) continue;
     const primary = activeReviewMedia(workspace).has(root.id);
     const active = primary || reviewWorkspaceUsesMedia(workspace, media, false);
@@ -217,21 +224,22 @@ async function projectUsageFromMatches(args: {
 async function readIndexedReviews(
   db: Database,
   keys: string[],
-  retainedId?: string
+  retainedId?: string,
+  reader?: RampFormat
 ): Promise<unknown[]> {
   const tx = db.transaction([VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE], 'readonly');
-  const store = tx.objectStore(VIDEO_WORKSPACES_STORE);
-  const reads = keys.map((key) => store.index(USAGE_REFERENCE_INDEX).getAll(key));
-  if (retainedId)
-    reads.push(store.index(ROW_REFERENCE_INDEX).getAll(rowReferenceKey('media', retainedId)));
-  const heads = new Map<string, unknown>();
-  for (const head of (await Promise.all(reads)).flat()) {
-    if (isRecord(head) && typeof head['aggregateId'] === 'string')
-      heads.set(head['aggregateId'], head);
-  }
-  const reviews = await Promise.all(
-    [...heads.values()].map((head) => materializeWorkspaceHead(tx, head))
-  );
-  await tx.done;
-  return reviews;
+  return readUntilIndexedDbTransactionEnds(tx, async () => {
+    const store = tx.objectStore(VIDEO_WORKSPACES_STORE);
+    const reads = keys.map((key) => store.index(USAGE_REFERENCE_INDEX).getAll(key));
+    if (retainedId)
+      reads.push(store.index(ROW_REFERENCE_INDEX).getAll(rowReferenceKey('media', retainedId)));
+    const heads = new Map<string, unknown>();
+    for (const head of (await Promise.all(reads)).flat()) {
+      if (isRecord(head) && typeof head['aggregateId'] === 'string')
+        heads.set(head['aggregateId'], head);
+    }
+    return Promise.all(
+      [...heads.values()].map((head) => materializeWorkspaceHead(tx, head, reader))
+    );
+  });
 }

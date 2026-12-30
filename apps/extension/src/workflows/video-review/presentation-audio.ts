@@ -4,6 +4,7 @@ import {
   type PresentationSequencePlan,
 } from '../../features/video/review/presentation-sequence';
 import type { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { sliceReviewSegment } from '../../features/video/review/time-segment';
 import { createReviewAudioClipRenderer } from './audio-clip-render';
 import {
   renderReviewAudio,
@@ -80,13 +81,15 @@ function hasOriginal(part: AudioPart): boolean {
 
 function* rawAudioParts(args: PresentationAudioInput, placement: Placement): Iterable<AudioPart> {
   if (placement.content.kind === 'main') {
+    const clips = args.main.exportAudio;
+    const main = clips?.masterGain === undefined ? clips : { ...clips, masterGain: undefined };
     for (const segment of args.main.segments) {
       if (segment.kind === 'cut' || segment.resultEnd <= segment.resultStart) continue;
       yield {
         track: args.main.track,
         segment,
         muted: args.main.isOriginalMuted(segment) || !!args.main.exportAudio?.originalMuted,
-        ...(args.main.exportAudio ? { exportAudio: args.main.exportAudio } : {}),
+        ...(main ? { exportAudio: main } : {}),
       };
     }
   } else if (placement.content.kind === 'video' && placement.name !== 'main') {
@@ -143,14 +146,7 @@ function* audioParts(args: PresentationAudioInput, placement: Placement): Iterab
     if (end <= start) continue;
     yield {
       ...part,
-      segment: {
-        ...part.segment,
-        sourceStart:
-          part.segment.sourceStart + (start - part.segment.resultStart) * part.segment.rate,
-        sourceEnd: part.segment.sourceStart + (end - part.segment.resultStart) * part.segment.rate,
-        resultStart: start,
-        resultEnd: end,
-      },
+      segment: sliceReviewSegment(part.segment, start, end),
     };
   }
 }
@@ -228,18 +224,23 @@ function stereoFrames(sample: AudioSample, offset: number, count: number): Float
 }
 
 function outputSample(
-  plan: PresentationSequencePlan,
+  args: PresentationAudioInput,
   start: number,
   data: Float32Array
 ): AudioSample {
   const count = data.length / 2;
+  const masterGain = args.main.exportAudio?.masterGain;
   for (let frame = 0; frame < count; frame++) {
-    const gain = presentationAudioGain(plan, start + frame);
+    const gain = presentationAudioGain(args.plan, start + frame);
     for (let side = 0; side < 2; side++) {
       const index = side * count + frame;
       const value = data[index]!;
       if (!Number.isFinite(value)) throw new Error('Invalid presentation audio PCM.');
-      data[index] = Math.max(-1, Math.min(1, value)) * gain;
+      // Analysis (unity) and normalized output retain over-range PCM until the final gain.
+      data[index] =
+        masterGain === undefined
+          ? Math.max(-1, Math.min(1, value)) * gain
+          : value * gain * masterGain;
     }
   }
   return new AudioSample({
@@ -255,7 +256,7 @@ async function* silence(args: PresentationAudioInput, start: number, end: number
   for (let frame = start; frame < end; frame += sampleRate) {
     args.signal.throwIfAborted();
     const sample = outputSample(
-      args.plan,
+      args,
       frame,
       new Float32Array(Math.min(sampleRate, end - frame) * 2)
     );
@@ -307,7 +308,7 @@ export async function* renderPresentationAudio(
             args.signal.throwIfAborted();
             const count = Math.min(sampleRate, end - frame);
             const sample = outputSample(
-              args.plan,
+              args,
               frame,
               stereoFrames(input, frame - inputStart, count)
             );

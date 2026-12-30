@@ -1,9 +1,13 @@
+import { SpeedRamp } from '../speed-ramp';
+import { changeSpeed, divideClip } from './clips';
+import { previousInstant } from './clock';
 import { expect, it } from 'vitest';
 import { sequenceFixture } from './test-support';
 import { captureTrackRange } from './composition-media';
 import { createSequenceProjection } from './projection';
 import { planSequenceEdit, applySequenceChange } from './history';
-import { parseReviewSequence, parseSequenceChange } from './parser';
+import { readSpeedRamps } from '../speed-ramp-storage';
+import { parseReviewSequence, parseSequenceChange, isSequenceComposition } from './parser';
 import { setJoin } from './appearance';
 import { defaultCarousel, carouselSequence } from './carousel';
 import type { SequenceTrack, CompositionFragment } from './model';
@@ -211,4 +215,89 @@ it.each([false, true])('slides the strip lead out without fading, vertical=%s', 
     expect(at(1.8).placement[axis]).toBeLessThan(at(1.6).placement[axis]);
     expect(view.frameAt(2).layers.some((layer) => layer.trackId === 'a')).toBe(false);
   }
+});
+
+it('retains the ramp only in the captured montage and computes its physical upper edge', () => {
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 2.45,
+  } as const;
+  const curved = { ...clip, sourceStart: 2, sourceEnd: 10, rate: 4, ramp };
+  const fragment = captureTrackRange({ ...base, clips: [curved] }, { start: 0, end: 0.2 })!;
+  expect(fragment.montage?.clips[0]?.ramp).toEqual(ramp);
+  const value = { initial: { items: [{ id: base.id, fragment }] }, points: [] };
+  const edit = planSequenceEdit(original, { kind: 'composition', value }, () => 'unused')!;
+  expect(isSequenceComposition(value)).toBe(false);
+  expect(parseReviewSequence(edit.after)).toBeNull();
+  expect(parseSequenceChange(edit.change)).toBeNull();
+  const restored = parseReviewSequence(JSON.parse(JSON.stringify(edit.after)), readSpeedRamps)!;
+  expect(restored).toEqual(edit.after);
+  const change = parseSequenceChange(edit.change, readSpeedRamps)!;
+  expect(applySequenceChange(restored, change, 'undo')).toEqual(original);
+  const layer = createSequenceProjection(restored).frameAt(0.1).layers[0]!;
+  expect(layer.address.sourceTime).toBeCloseTo(2.11640625, 12);
+  expect(layer.fragmentWindow?.end).toBeCloseTo(2.3125, 12);
+});
+
+it('plays an independent ramp snapshot across a dissolve in each fragment mode', () => {
+  let index = 0;
+  const ids = () => 'segment-' + ++index;
+  const ramp = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  ).store();
+  const curved = changeSpeed(base, { start: 2, end: 10 }, 4, ids, undefined, false, 'ripple', ramp);
+  const divided = divideClip(curved, curved.clips[1]!.id, 2.5, ids);
+  const joined = setJoin(divided, divided.clips[1]!.id, divided.clips[2]!.id, {
+    type: 'dissolve',
+    before: 0.15,
+    after: 0.15,
+    scope: 'video',
+  });
+  const fragment = captureTrackRange(joined, { start: 2.125, end: 3.125 })!;
+  const flat = changeSpeed(joined, { start: 2, end: 4.45 }, 1, ids);
+  expect(flat.clips.some((part) => !!part.ramp)).toBe(false);
+  const reference = createSequenceProjection({ ...original, tracks: [joined] });
+  const sample = (time: number) => reference.frameAt(time).layers[0]!;
+  const view = (mode: CompositionFragment['mode']) => {
+    const value = {
+      initial: { items: [{ id: base.id, fragment: { ...fragment, mode } }] },
+      points: [],
+    };
+    const stored = parseReviewSequence(
+      structuredClone({ ...original, tracks: [flat], composition: value }),
+      readSpeedRamps
+    )!;
+    expect(stored.composition!.initial.items[0]!.fragment!.montage).toEqual(fragment.montage);
+    return createSequenceProjection(stored);
+  };
+  const still = view('still').frameAt(2).layers[0]!;
+  expect(still.address.sourceTime).toBeCloseTo(sample(2.125).address.sourceTime, 12);
+  const repeat = view('repeat');
+  for (const time of [0, 0.375, 0.5, 1, 1.375, 2]) {
+    const expected = sample(2.125 + (time % 1));
+    const actual = repeat.frameAt(time).layers[0]!;
+    expect(actual.address.sourceTime).toBeCloseTo(expected.address.sourceTime, 12);
+    expect(actual.join?.blend).toEqual(expected.join?.blend);
+  }
+  expect(view('fit').frameAt(6).layers[0]?.address.sourceTime).toBeCloseTo(
+    sample(2.625).address.sourceTime,
+    12
+  );
+  const tail = view('hold').frameAt(1).layers[0]!;
+  expect(tail.address.sourceTime).toBeCloseTo(
+    sample(previousInstant(3.125)).address.sourceTime,
+    12
+  );
+  expect(tail.fragmentWindow?.retained).toBe(true);
+  expect(tail.fragmentWindow?.end).toBeCloseTo(sample(3.125).address.sourceTime, 12);
+  expect(view('hide').frameAt(1).layers).toEqual([]);
 });

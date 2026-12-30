@@ -23,7 +23,7 @@ export function renderCropControlsSection(props: {
             : translate('editor.compact.cropAreaWaiting')
         }
       >
-        <div className="text-[12px] leading-4 text-[color:var(--sc-text-secondary)]">
+        <div className="text-[12px] leading-4 text-[color:var(--sniptale-color-text-secondary)]">
           {props.cropReady
             ? translate('editor.compact.cropReadyDescription')
             : translate('editor.compact.cropWaitingDescription')}

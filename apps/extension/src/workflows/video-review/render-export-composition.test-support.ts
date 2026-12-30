@@ -7,7 +7,6 @@ import type { ReviewClickCue } from '../../features/video/review/click-animation
 import type { ReviewRecordingRenderSource } from './recording-render';
 import type { ReviewKeyCue } from '../../features/video/review/key-animation';
 import type { ReviewFrameWindow } from './render-schedule';
-import { createAdaptiveComparisonBudget } from '../../features/video/project/export/adaptive-frames';
 import type { VideoSample, VideoSampleSink } from 'mediabunny';
 import type { ReviewCutTransitionPlan } from '../../features/video/review/cuts';
 import type { createReviewTransitionFrames } from './cut-transition-frames';
@@ -40,8 +39,6 @@ export async function renderRenderWindowFrames(
     recordingHistory?: ReviewRecordingRenderSource;
     keyCues?: readonly ReviewKeyCue[] | undefined;
     window: ReviewFrameWindow;
-    adaptive?: boolean;
-    adaptiveBudget?: ReturnType<typeof createAdaptiveComparisonBudget>;
     fps: number;
     fragmentOffset: number;
     canvas: HTMLCanvasElement;
@@ -96,8 +93,6 @@ export async function renderRenderWindowFrames(
   try {
     return await renderSharedCompositionWindow({
       ...args,
-      adaptive: args.adaptive ?? false,
-      adaptiveBudget: args.adaptiveBudget ?? createAdaptiveComparisonBudget(),
       main: {
         async renderAtTime(timestamp: number) {
           const sample = (await samples.next()).value;

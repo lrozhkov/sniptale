@@ -120,27 +120,14 @@ it('rejects an unavailable profile before rendering', async () => {
   expect(mocks.measure).not.toHaveBeenCalled();
 });
 
-it('does not estimate adaptive output from constant-rate samples', async () => {
-  await expect(
-    estimateReviewExportSize({
-      file: new Blob(),
-      index: {
-        duration: 1,
-        boundaries: [0, 1],
-        container: 'webm',
-        videoCodec: 'vp9',
-        audioCodec: null,
-        rotation: 0,
-      },
-      advanced: createQuickEditAdvancedState(),
-      edits: [],
-      fragmentOffset: 0,
-      readProjectAsset: async () => null,
-      signal: new AbortController().signal,
-      renderSettings: { frameRate: 60, frameRateMode: 'adaptive', quality: 'HIGH' },
-    })
-  ).rejects.toThrow('Adaptive');
-  expect(mocks.measure).not.toHaveBeenCalled();
+it('estimates the full 60 fps profile', async () => {
+  await estimateReviewExportSize({
+    ...sourceFixture(),
+    renderSettings: { frameRate: 60, quality: 'HIGH' },
+  });
+  expect(mocks.measure).toHaveBeenCalledWith(
+    expect.objectContaining({ profile: expect.objectContaining({ fps: 60 }) })
+  );
 });
 
 function presentationFixture() {
@@ -284,4 +271,16 @@ it('samples HD60 with enough inter-frame history across representative windows',
     );
   });
   await estimateReviewExportSize(args);
+});
+
+it('measures the effective video budget for a size target', async () => {
+  await estimateReviewExportSize({
+    ...sourceFixture(),
+    renderSettings: { frameRate: 30, videoBitrate: 550000 },
+  });
+  expect(mocks.measure).toHaveBeenCalledWith(
+    expect.objectContaining({
+      profile: expect.objectContaining({ bitrate: 550000, variableOnly: true }),
+    })
+  );
 });

@@ -71,6 +71,35 @@ describe('settings mutations', () => {
     );
   });
 
+  it('prevents a delayed interaction write from undoing reset or restore', async () => {
+    for (const mode of ['reset', 'restore']) {
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const defaults = createDefaultSettings();
+      const restored = {
+        ...defaults,
+        interaction: { ...defaults.interaction, keys: false, scenario: { details: true } },
+      };
+      let stored: unknown;
+      const store = async (items: { sniptale_settings: unknown }) => {
+        stored = items.sniptale_settings;
+      };
+      browserStorageSyncSetMock
+        .mockImplementationOnce(async (items: { sniptale_settings: unknown }) => {
+          entered.resolve();
+          await release.promise;
+          await store(items);
+        })
+        .mockImplementationOnce(store);
+      const writing = patchSettings({ interaction: { hand: false, video: { keys: false } } });
+      await entered.promise;
+      const replacement = mode === 'reset' ? resetSettingsToDefaults() : saveSettings(restored);
+      release.resolve();
+      await Promise.all([writing, replacement]);
+      expect(stored).toEqual(mode === 'reset' ? defaults : restored);
+    }
+  });
+
   it('resets settings to fresh defaults', async () => {
     await expect(resetSettingsToDefaults()).resolves.toMatchObject({
       captureAction: 'download_default',

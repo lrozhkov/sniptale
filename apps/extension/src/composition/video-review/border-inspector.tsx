@@ -4,6 +4,7 @@ import { translate } from '../../platform/i18n';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
 import { ReviewDetails } from './controls';
+import { ReviewInspectorColumn, ReviewInspectorColumns } from './inspector-sections';
 
 export type BorderAnimationPhase = 'enter' | 'hold' | 'exit';
 
@@ -75,16 +76,13 @@ export function ReviewBorderAnimation(props: BorderAnimationProps) {
       </ReviewDetails>
     );
   });
-  return !standalone && !props.grouped && phases.length > 1 ? (
-    <div className="review-inspector-columns">
-      {sections.map((section, index) => (
-        <div key={phases[index]} className="min-w-0">
-          {section}
-        </div>
-      ))}
-    </div>
-  ) : (
-    <>{sections}</>
+  if (standalone || props.grouped || sections.length === 1) return <>{sections}</>;
+  const boundary = Math.ceil(sections.length / 2);
+  return (
+    <ReviewInspectorColumns>
+      <ReviewInspectorColumn>{sections.slice(0, boundary)}</ReviewInspectorColumn>
+      <ReviewInspectorColumn>{sections.slice(boundary)}</ReviewInspectorColumn>
+    </ReviewInspectorColumns>
   );
 }
 
@@ -115,27 +113,28 @@ function ReviewBorderPhaseFields({
           })
         }
       />
-      <PreviewNumericRow
-        label={translate('gallery.videoReview.zoomTransitionDuration')}
-        min={0}
-        max={Math.min(
-          60,
-          Math.max(0, interval.end - interval.start - preview[otherPhase].duration)
-        )}
-        unit="s"
-        step={0.1}
-        precision={2}
-        enterBehavior="blur"
-        scrubEnabled={false}
-        stepperPlacement="sides"
-        disabled={clock.type === 'none'}
-        value={clock.duration}
-        previewValue={previewRegion?.[phase].duration}
-        onPreview={(duration) =>
-          onPreview?.(duration === null ? null : { [phase]: { ...clock, duration } })
-        }
-        onChange={(duration) => onChange({ [phase]: { ...clock, duration } })}
-      />
+      {clock.type !== 'none' ? (
+        <PreviewNumericRow
+          label={translate('gallery.videoReview.zoomTransitionDuration')}
+          min={0}
+          max={Math.min(
+            60,
+            Math.max(0, interval.end - interval.start - preview[otherPhase].duration)
+          )}
+          unit="s"
+          step={0.1}
+          precision={2}
+          enterBehavior="blur"
+          scrubEnabled={false}
+          stepperPlacement="sides"
+          value={clock.duration}
+          previewValue={previewRegion?.[phase].duration}
+          onPreview={(duration) =>
+            onPreview?.(duration === null ? null : { [phase]: { ...clock, duration } })
+          }
+          onChange={(duration) => onChange({ [phase]: { ...clock, duration } })}
+        />
+      ) : null}
     </>
   );
 }

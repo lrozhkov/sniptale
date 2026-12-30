@@ -123,8 +123,9 @@ it('scopes readable iframe styles to their flattened virtual container', () => {
   const scopeId = container.getAttribute('data-sniptale-iframe-style-scope');
   expect(scopeId).toMatch(/^sniptale-frame-[a-f0-9]{32}-1$/u);
   expect(css).toContain('data:font/woff');
-  expect(css).toMatch(/sniptale-iframe-font-[a-f0-9]{32}-1-1/u);
-  expect(css).toMatch(/font:\s*italic 16px "sniptale-iframe-font-[a-f0-9]{32}-1-1"/u);
+  const family = /font-family:\s*"(sniptale-iframe-font-[a-f0-9]{32}-1-1)"/u.exec(css)?.[1];
+  expect(family).toBeDefined();
+  expect(css).toContain(`font: italic 16px ${family};`);
   expect(css).not.toMatch(/font:\s*italic 16px Icons/iu);
   expect(css).toContain(`[data-sniptale-iframe-style-scope="${scopeId}"] .icon`);
   expect(css).toContain(`[data-sniptale-iframe-style-scope="${scopeId}"] .label`);

@@ -23,6 +23,7 @@ import {
   readVideoWorkspace,
   commitVideoWorkspace,
   createVideoWorkspaceProject,
+  duplicateVideoWorkspaceProject,
   saveVideoWorkspaceDraft,
   moveVideoWorkspaceHistory,
   publishVideoWorkspaceDelta,
@@ -799,4 +800,29 @@ it('captures post-commit sync receipt for un-enrolled delta and full-fallback de
   expect(fallbackAck.checkpointReceipt?.revision).toBe(pending(id).revision);
   const headAfterFallback = table('video_workspaces').get(id) as Record<string, unknown>;
   expect((headAfterFallback['lastDelta'] as { ack: unknown }).ack).toEqual(fallbackAck);
+});
+
+it('enrolls a duplicate once and rolls back if sync capture fails', async () => {
+  const saved = await commit(await openVideoWorkspace(id, source));
+  const newProjectId = 'project-asset:quick-project:duplicate';
+  const duplicate = () =>
+    duplicateVideoWorkspaceProject({
+      aggregateId: id,
+      expectedRevision: saved.workspace.revision,
+      expectedGeneration: saved.workspace.generation,
+      newProjectId,
+    });
+  const before = structuredClone(fixture.rows);
+  failStore = 'sync_capture';
+  await expect(duplicate()).rejects.toThrow();
+  expect(fixture.rows).toEqual(before);
+  failStore = undefined;
+  const copied = await duplicate();
+  const after = structuredClone(fixture.rows);
+  expect((await duplicate()).workspace).toEqual(copied.workspace);
+  expect(fixture.rows).toEqual(after);
+  expect(pendingRecords()).toHaveLength(2);
+  await checkpoint(newProjectId);
+  expect(captures(newProjectId)).toHaveLength(1);
+  expect(pending().rootId).toBe(id);
 });

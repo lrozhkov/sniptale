@@ -11,7 +11,7 @@ import { CompactPaintSelector } from '../../ui/paint-selector';
 import { translate } from '../../platform/i18n';
 
 /** Read-only palette subscription; settings remains the sole owner of colors and their order. */
-function useBackgroundPalette() {
+export function useBackgroundPalette() {
   const [colors, setColors] = useState(() => getDrawingPaletteSnapshot().colors);
   useEffect(() => {
     let active = true;
@@ -80,8 +80,8 @@ export function ReviewBackgroundPaints(props: {
       <CompactPaintSelector
         triggerVariant="swatch"
         className="review-background-paint relative w-full min-w-0"
-        label={translate('gallery.videoReview.background')}
-        title={translate('gallery.videoReview.background')}
+        label={translate('gallery.videoReview.shapeFill')}
+        title={translate('gallery.videoReview.shapeFill')}
         value={props.value}
         palette={colors}
         onChange={props.onChange}

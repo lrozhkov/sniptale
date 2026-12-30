@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode, type SyntheticEvent } from 'react';
 import './disclosure.css';
-import { ChevronDown, Info } from 'lucide-react';
+import { ChevronDown, Info, RotateCcw } from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { type InspectorDisclosureProps } from './shared';
 /** Native disclosure presentation; workspace owners retain preference identity and persistence. */
 export function InspectorDisclosureView(
@@ -92,6 +93,32 @@ export function InspectorDisclosureView(
       {summaryNode}
       <div className={props.bodyClassName}>{props.children}</div>
     </details>
+  );
+}
+
+/** A reset belongs to the group it changes and stays accessible while collapsed. */
+export function InspectorGroupReset(props: { label: string; disabled: boolean; onClick(): void }) {
+  return (
+    <ContentToolbarButton
+      type="button"
+      size="compact"
+      tone="utility"
+      title={props.label}
+      data-local-space-activation="true"
+      disabled={props.disabled}
+      onClick={(event) => {
+        const button = event.currentTarget;
+        if (button === button.ownerDocument.activeElement) {
+          button
+            .closest('.sniptale-disclosure-header')
+            ?.querySelector('summary')
+            ?.focus({ preventScroll: true });
+        }
+        props.onClick();
+      }}
+    >
+      <RotateCcw size={16} aria-hidden="true" />
+    </ContentToolbarButton>
   );
 }
 

@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { planSequenceEdit } from '../../features/video/review/montage/history';
 import { createSequence } from '../../features/video/review/montage/clips';
 import { editSequence } from '../../features/video/review/montage/commands';
@@ -19,6 +20,7 @@ import * as mediaIndex from './media-index';
 import * as sceneCamera from '../../features/video/review/advanced/scene';
 import { quickEditAudioSourceKey } from '../../features/video/review/advanced/audio-plan';
 import { createReviewExportFixture as fixture } from './export-lifecycle.test-support';
+import { reviewPeakSignal } from './mix-cache';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { expect, it, vi } from 'vitest';
 import {
@@ -1579,6 +1581,82 @@ it('routes export to packet copy when the only action audio family is hidden by 
   );
 });
 
+it('collapses scene gaps for packet export and preserves a trimmed peak in frame export', async () => {
+  const { args, deps, original } = fixture();
+  const { workspace } = args.snapshot;
+  workspace.advanced.ui.mode = 'advanced';
+  const item = {
+    ...workspace.source,
+    id: 'A',
+    mediaId: 'recording:original',
+    assetId: workspace.sourceAssetId,
+    hasAudio: true,
+  };
+  const sequence = createSequence(item, {
+    trackId: 'screen',
+    clipId: 'first',
+    occurrenceId: 'initial',
+  });
+  sequence.structure = {
+    markers: [],
+    scenes: [{ id: 'gap', start: 2, end: 4, title: 'Gap', chapter: false, excluded: true }],
+  };
+  const baseline = {
+    sequence,
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(workspace.advanced),
+  };
+  workspace.advanced.audio.peakReduction = {
+    signal: reviewPeakSignal(baseline, workspace.advanced.ui),
+    count: 1,
+    dips: [{ start: 216_000, end: 216_480, db: 6 }],
+  };
+  Object.assign(workspace, { formatVersion: 5, baseline, history: [], cursor: 0 });
+  deps.loadVideoReviewSource.mockResolvedValue({
+    source: workspace.source,
+    snapshot: args.snapshot,
+    filename: 'clip.webm',
+    file: original,
+    telemetry: null,
+    sequenceSource: item,
+  });
+  deps.writeReviewFrames.mockResolvedValue({
+    videoPackets: 10,
+    audioPackets: 10,
+    resultDuration: 0.495,
+    audioRanges: [],
+  });
+  args.index.audioCodec = 'opus';
+  args.index.processedVideoCodec = 'vp8';
+  const request = { ...args, indexAssetId: item.assetId };
+  const before = structuredClone(args.snapshot);
+  await exportReviewedVideo(request, deps);
+  expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+    expect.objectContaining({
+      edits: [expect.objectContaining({ kind: 'cut', start: 2, end: 4 })],
+      exportAudio: expect.objectContaining({ peakDips: [{ start: 120_000, end: 120_480, db: 6 }] }),
+    })
+  );
+  await exportReviewedVideo(
+    { ...request, destination: 'download', selection: { kind: 'range', start: 4.505, end: 5 } },
+    deps
+  );
+  expect(deps.writeReviewFrames).toHaveBeenCalledWith(
+    expect.objectContaining({
+      fragmentOffset: 4.505,
+      exportAudio: expect.objectContaining({ peakDips: [{ start: -240, end: 240, db: 6 }] }),
+    })
+  );
+  expect(args.snapshot).toEqual(before);
+  args.index.processedAudioCodec = null;
+  await expect(exportReviewedVideo(request, deps)).rejects.toMatchObject({
+    reasons: ['audio-encoder'],
+  });
+  expect(deps.createSeekableAssetObjectWriter).toHaveBeenCalledTimes(2);
+});
+
 it.each(['split', 'ripple', 'precise', 'repeat'] as const)(
   'exports the committed sequence for %s without using an empty edits array as proof of direct copy',
   async (kind) => {
@@ -1796,3 +1874,102 @@ it('refuses another file at the saved cursor and retries with the local Undo sou
     inspect.mockRestore();
   }
 });
+
+it('rejects an unavailable provider before staging a video', async () => {
+  const { args, deps } = fixture();
+  args.snapshot.workspace.advanced.ui.mode = 'advanced';
+  await expect(
+    exportReviewedVideo({ ...args, render: { provider: 'desktop' } }, deps)
+  ).rejects.toThrow('unsupported');
+  expect(deps.loadVideoReviewSource).not.toHaveBeenCalled();
+  expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+  expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+});
+
+it('uses the retained source and the shared copy plan for a video command without a local encoder', async () => {
+  const { args, deps } = fixture();
+  args.snapshot.workspace.advanced.ui.mode = 'advanced';
+  const command = {
+    key: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    container: 'webm' as const,
+    verify: true,
+  };
+  const before = structuredClone(args.snapshot);
+  const result = await exportReviewedVideo(
+    { ...args, render: { codec: 'vp8', provider: 'browser' }, command },
+    deps
+  );
+  expect(result.receipt.videoPackets).toBe(40);
+  expect(deps.writeReviewPackets).toHaveBeenCalledOnce();
+  expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  expect(args.snapshot).toEqual(before);
+  expect(result.receipt.revision).toBe(before.workspace.revision);
+  expect(deps.saveRecordingsBatchSafely).toHaveBeenCalledOnce();
+});
+
+it('does not stage output when a size target cannot cover the mandatory audio', async () => {
+  const { args, deps } = fixture();
+  args.snapshot.workspace.advanced.ui.mode = 'advanced';
+  args.index.audioCodec = 'opus';
+  await expect(
+    exportReviewedVideo({ ...args, render: { preset: 'size', targetBytes: 20000 } }, deps)
+  ).rejects.toThrow('unsupported');
+  expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+  expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+});
+
+it.each(['download', 'gallery'] as const)(
+  'renders an admitted ramp for %s without a false constant edit comment',
+  async (destination) => {
+    const { args, deps, writer } = fixture();
+    args.index.processedVideoCodec = 'vp8';
+    const workspace = args.snapshot.workspace;
+    workspace.advanced.ui.mode = 'advanced';
+    const ramp = SpeedRamp.create(
+      { sourceStart: 2, sourceEnd: 4, curve: 'smooth', inSeconds: 1, outSeconds: 0 },
+      { mode: 'speed', rate: 2 }
+    ).store();
+    workspace.history[0]!.after = {
+      id: 'speed',
+      kind: 'speed',
+      start: 2,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+      rate: 2,
+      audio: 'speed',
+      ramp,
+    };
+    deps.writeReviewFrames.mockResolvedValue({
+      videoPackets: 52,
+      audioPackets: 0,
+      resultDuration: 5.25,
+      audioRanges: [],
+    });
+    await expect(exportReviewedVideo(args, deps)).rejects.toThrow('unsupported');
+    expect(deps.loadVideoReviewSource).not.toHaveBeenCalled();
+    expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+    Object.assign(workspace, { formatVersion: 6 });
+    const snapshot = structuredClone(args.snapshot);
+    const exported = await exportReviewedVideo({ ...args, destination }, deps);
+    expect(deps.writeReviewFrames).toHaveBeenCalledWith(
+      expect.objectContaining({ edits: [workspace.history[0]!.after] })
+    );
+    expect(deps.writeReviewFrames).not.toHaveBeenCalledWith(
+      expect.objectContaining({ provenance: expect.anything() })
+    );
+    expect(deps.writeReviewPackets).not.toHaveBeenCalled();
+    expect(args.snapshot).toEqual(snapshot);
+    if (destination === 'download') {
+      expect(exported.receipt.mediaId).toBeNull();
+      expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+      await exported.release?.();
+      expect(writer.abort).toHaveBeenCalledOnce();
+    } else {
+      expect(exported.receipt.mediaId).toMatch(/^recording:/);
+      expect(deps.saveRecordingsBatchSafely).toHaveBeenCalledOnce();
+    }
+  }
+);

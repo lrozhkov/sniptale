@@ -103,7 +103,13 @@ function protectionState(
   return status.isUnlocked ? 'unlocked' : 'locked';
 }
 function repairFor(issue: SyncPopupRuntimeStatus['issue']): SyncPopupRuntimeStatus['repair'] {
-  if (issue === 'not-ready' || issue === 'unavailable' || issue === 'index-coverage')
+  if (
+    issue === 'not-ready' ||
+    issue === 'unavailable' ||
+    issue === 'index-coverage' ||
+    issue === 'catalog-storage' ||
+    issue === 'metadata-limit'
+  )
     return 'connection';
   if (issue === 'secrets-locked') return 'security';
   if (issue === 'storage-full') return 'queue-problems';

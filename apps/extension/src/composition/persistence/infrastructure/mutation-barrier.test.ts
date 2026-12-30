@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import {
   acquirePersistenceMutationTransition,
   runWithAtomicPersistenceMutationPermit,
+  tryRunWithAtomicPersistenceMutationPermit,
+  tryRunWithAtomicPersistenceMutationBeforeErasure,
   isActivePersistenceMutationPermit,
   installPersistenceLockManagerForTests,
   runWithDurableAssetLifecycleLock,
@@ -108,7 +110,12 @@ function createLockManager(): PersistenceLockManager {
       operation: (lock?: unknown) => T | Promise<T>
     ) {
       const state = getLockState(name);
-      if (options.ifAvailable && (state.activeExclusive || state.pending.length > 0))
+      if (
+        options.ifAvailable &&
+        (state.activeExclusive ||
+          state.pending.length > 0 ||
+          (options.mode === 'exclusive' && state.activeShared > 0))
+      )
         return Promise.resolve(operation(null));
       return new Promise<T>((resolve, reject) => {
         getLockState(name).pending.push({
@@ -129,6 +136,25 @@ beforeEach(() => {
 
 afterEach(() => {
   installPersistenceLockManagerForTests(null);
+});
+
+it('declines maintenance without queuing ahead of nested reads in a live writer', async () => {
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const writer = runWithPersistenceMutationPermit(async () => {
+    entered.resolve();
+    await finish.promise;
+    return runWithPersistenceMutationPermit(() => 'read');
+  });
+  await entered.promise;
+  const attempt = vi.fn(isActivePersistenceMutationPermit);
+  expect(await tryRunWithAtomicPersistenceMutationPermit(attempt)).toBeNull();
+  expect(attempt).not.toHaveBeenCalled();
+  finish.resolve();
+  await expect(writer).resolves.toBe('read');
+  await Promise.resolve();
+  expect(await tryRunWithAtomicPersistenceMutationPermit(attempt)).toBe(true);
+  expect(isActivePersistenceMutationPermit(attempt.mock.calls[0]![0])).toBe(false);
 });
 
 it('keeps a live mutation admitted until completion and queues erasure plus later mutations', async () => {
@@ -673,4 +699,37 @@ it('publishes atomically before waiting erasure without another transition gate 
     order.push('retry');
   });
   expect(order).toEqual(['model', 'erasure', 'retry']);
+});
+
+it('admits a mode write before erasure but never queues one across it', async () => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const palette = runWithAtomicPersistenceMutationPermit(async () => {
+    started.resolve();
+    await finish.promise;
+    order.push('palette');
+  });
+  await started.promise;
+
+  const mode = tryRunWithAtomicPersistenceMutationBeforeErasure((permit) => {
+    order.push('mode');
+    return isActivePersistenceMutationPermit(permit);
+  });
+  const denied = vi.fn(isActivePersistenceMutationPermit);
+  const erasure = runWithPersistentDataErasureBarrier(async () => {
+    order.push('erase');
+    expect(await tryRunWithAtomicPersistenceMutationBeforeErasure(denied)).toBeNull();
+  });
+  expect(await tryRunWithAtomicPersistenceMutationBeforeErasure(denied)).toBeNull();
+  expect(order).toEqual([]);
+  finish.resolve();
+  await palette;
+  await expect(mode).resolves.toBe(true);
+  await erasure;
+  expect(order).toEqual(['palette', 'mode', 'erase']);
+  expect(denied).not.toHaveBeenCalled();
+  await Promise.resolve();
+  expect(await tryRunWithAtomicPersistenceMutationBeforeErasure(denied)).toBe(true);
+  expect(isActivePersistenceMutationPermit(denied.mock.calls[0]![0])).toBe(false);
 });

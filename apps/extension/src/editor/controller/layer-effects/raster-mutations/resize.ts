@@ -1,3 +1,4 @@
+import { beginImageMove } from '../../../document/canvas-surface/layer-mask-transform';
 import {
   commitLayerMutation,
   syncSourceFromObject,
@@ -25,10 +26,12 @@ export async function resizeEditorLayerWithRasterize(
 
   const nextWidth = Math.max(1, Math.round(context.width));
   const nextHeight = Math.max(1, Math.round(context.height));
+  const finishMove = beginImageMove([resolved.target]);
   resolved.target.set({
     scaleX: (resolved.target.scaleX ?? 1) * (nextWidth / currentWidth),
     scaleY: (resolved.target.scaleY ?? 1) * (nextHeight / currentHeight),
   });
+  if (!finishMove()) return;
   resolved.target.setCoords();
   syncSourceFromObject(context, resolved.target);
   commitLayerMutation(context, resolved.canvas);

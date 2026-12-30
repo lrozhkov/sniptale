@@ -120,7 +120,7 @@ export function FrameStepBadgeControls(props: {
             aria-pressed={props.isEditingValue ?? false}
             aria-label={translate('content.stepBadge.editValue')}
             title={translate('content.stepBadge.editValue')}
-            style={{ ...buttonStyle, cursor: 'pointer' }}
+            style={{ ...buttonStyle, cursor: 'var(--sniptale-action-cursor, pointer)' }}
             onPointerDown={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -143,7 +143,7 @@ export function FrameStepBadgeControls(props: {
             className="sniptale-step-badge-settings-handle"
             aria-label={translate('content.interactiveFrame.stepBadgeSettings')}
             title={translate('content.interactiveFrame.stepBadgeSettings')}
-            style={{ ...buttonStyle, cursor: 'pointer' }}
+            style={{ ...buttonStyle, cursor: 'var(--sniptale-action-cursor, pointer)' }}
             onPointerDown={stopBadgeControlEvent}
             onClick={(event) => {
               stopBadgeControlEvent(event);
@@ -161,7 +161,7 @@ export function FrameStepBadgeControls(props: {
             className="sniptale-step-badge-delete-handle"
             aria-label={translate('common.actions.delete')}
             title={translate('common.actions.delete')}
-            style={{ ...buttonStyle, cursor: 'pointer' }}
+            style={{ ...buttonStyle, cursor: 'var(--sniptale-action-cursor, pointer)' }}
             onPointerDown={stopBadgeControlEvent}
             onClick={(event) => {
               stopBadgeControlEvent(event);

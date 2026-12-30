@@ -1,3 +1,4 @@
+import { installLibraryFolders } from '../library-folders-migration';
 import { installSyncQueueSummaryStoreIndexes } from '../sync-queue-index-migration';
 import {
   DRAFT_EXPIRY_INDEX,
@@ -17,6 +18,7 @@ import {
   DIAGNOSTICS_META_STORE,
   EDITOR_CUSTOM_SHAPES_STORE,
   EDITOR_VECTOR_LIBRARY_STORE,
+  FONT_LIBRARY_STORE,
   FRAME_ANNOTATION_RASTER_JOBS_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
@@ -156,6 +158,9 @@ function assertSynchronousMigrationStep(result: unknown, step: 'migrate' | 'vali
 }
 
 function createBetaBaseline(db: UpgradeDatabase): void {
+  const fonts = db.createObjectStore(FONT_LIBRARY_STORE, { keyPath: 'key' });
+  fonts.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
+  installLibraryFolders(db);
   const vectors = db.createObjectStore(EDITOR_VECTOR_LIBRARY_STORE, { keyPath: 'key' });
   vectors.createIndex('kind', 'kind');
   vectors.createIndex('definitionId', 'definitionId');

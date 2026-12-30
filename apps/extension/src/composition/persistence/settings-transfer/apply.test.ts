@@ -1,3 +1,7 @@
+import { defaultInterfacePalette } from '../../../contracts/settings/interface-palette';
+import { createPaletteRecord, INTERFACE_PALETTE_KEY } from '../interface-palette';
+import { runWithExclusivePersistenceMutationPermit } from '../infrastructure/mutation-barrier';
+import { SecretProtectionAdmissionPermit } from '../secret-protection/model';
 import { createContextMenuLayout } from '../../../contracts/settings/context-menu-layout';
 import { parseSettingsTransferDomains } from '../../../workflows/settings-transfer/domain-parser';
 import { createDefaultHighlighterSettings } from '../../../features/highlighter/style/defaults';
@@ -51,6 +55,121 @@ beforeEach(() => {
   mocks.syncRemove.mockResolvedValue(undefined);
   mocks.localRemove.mockResolvedValue(undefined);
   mocks.localSet.mockResolvedValue(undefined);
+});
+
+function paletteImport() {
+  const palettes = defaultInterfacePalette();
+  palettes.dark.selected = 'nature';
+  return {
+    domains: {
+      'interface.preferences': {
+        schemaVersion: 1,
+        data: cloneSettingsTransferJsonValue({ palettes }),
+      },
+    },
+    summary: emptySummary(),
+  };
+}
+
+it('restores a fresh local palette generation and rejects metadata before writing', async () => {
+  const stored = createPaletteRecord(defaultInterfacePalette());
+  mocks.localGet.mockResolvedValue({ [INTERFACE_PALETTE_KEY]: stored });
+  await applySettingsTransferDomains(paletteImport());
+  const write = mocks.localSet.mock.calls[0]![0];
+  expect(Object.keys(write)).toEqual([INTERFACE_PALETTE_KEY]);
+  expect(write[INTERFACE_PALETTE_KEY]).toMatchObject({
+    generation: expect.any(String),
+    revision: 0,
+    palettes: { dark: { selected: 'nature' } },
+  });
+  expect(write[INTERFACE_PALETTE_KEY].generation).not.toBe(stored.generation);
+  const invalid = paletteImport();
+  invalid.domains['interface.preferences'].data = cloneSettingsTransferJsonValue({
+    palettes: stored,
+  });
+  await expect(applySettingsTransferDomains(invalid)).rejects.toThrow('Invalid interface palettes');
+  expect(mocks.localSet).toHaveBeenCalledTimes(1);
+});
+
+it('checks acceptance only for effective replacement before any settings publication', async () => {
+  const acceptedPalettes = defaultInterfacePalette();
+  acceptedPalettes.light.overrides.warm = { secondary: '#737373' };
+  const request = paletteImport();
+  request.domains['interface.preferences'].data = cloneSettingsTransferJsonValue({
+    theme: 'dark',
+    palettes: acceptedPalettes,
+  });
+  const input = {
+    ...request,
+    domains: {
+      ...request.domains,
+      'capture.image': { schemaVersion: 1, data: { format: 'jpeg' } },
+    },
+  };
+  await expect(applySettingsTransferDomains({ ...input, acceptedPalettes })).rejects.toThrow(
+    'Unconfirmed palette replacement'
+  );
+  await expect(
+    applySettingsTransferDomains({ ...paletteImport(), acceptedPalettes })
+  ).rejects.toThrow('Unexpected palette acceptance');
+  await SecretProtectionAdmissionPermit.run((admissionPermit) =>
+    runWithExclusivePersistenceMutationPermit(async (permit) => {
+      const admitted = { ...input, permit, admissionPermit };
+      await expect(
+        applySettingsTransferDomains({ ...input, permit, acceptedPalettes })
+      ).rejects.toThrow('Unconfirmed palette replacement');
+      await expect(applySettingsTransferDomains(admitted)).rejects.toThrow(
+        'Unconfirmed palette replacement'
+      );
+      await expect(
+        applySettingsTransferDomains({ ...admitted, acceptedPalettes: defaultInterfacePalette() })
+      ).rejects.toThrow('Unconfirmed palette replacement');
+      expect(mocks.syncSet).not.toHaveBeenCalled();
+      expect(mocks.localSet).not.toHaveBeenCalled();
+      await applySettingsTransferDomains({ ...admitted, acceptedPalettes });
+      expect(mocks.localSet).toHaveBeenCalledExactlyOnceWith(
+        {
+          [INTERFACE_PALETTE_KEY]: {
+            generation: expect.any(String),
+            revision: 0,
+            palettes: acceptedPalettes,
+          },
+          'sniptale-theme-preference': 'dark',
+        },
+        permit
+      );
+    })
+  );
+  expect(mocks.syncSet).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('palette rollback with existing profile %s', async (existing) => {
+  const before = existing
+    ? { [INTERFACE_PALETTE_KEY]: createPaletteRecord(defaultInterfacePalette()) }
+    : {};
+  const data: Record<string, unknown> = { ...before };
+  mocks.localGet.mockImplementation(async () => ({ ...data }));
+  mocks.localSet.mockImplementationOnce(async (values: Record<string, unknown>) => {
+    Object.assign(data, values);
+    throw new Error('partial write');
+  });
+  mocks.localSet.mockImplementation(async (values: Record<string, unknown>) => {
+    Object.assign(data, values);
+  });
+  mocks.localRemove.mockImplementation(async (keys: string[]) => {
+    for (const key of keys) delete data[key];
+  });
+  await expect(applySettingsTransferDomains(paletteImport())).rejects.toThrow('partial write');
+  expect(data).toEqual(before);
+  expect(mocks.localGet).toHaveBeenCalledWith(expect.arrayContaining([INTERFACE_PALETTE_KEY]));
+});
+
+it('reports failed palette rollback when the new key cannot be removed', async () => {
+  mocks.localSet.mockRejectedValueOnce(new Error('lost reply'));
+  mocks.localRemove.mockRejectedValueOnce(new Error('remove'));
+  await expect(applySettingsTransferDomains(paletteImport())).rejects.toThrow(
+    SettingsTransferRollbackError
+  );
 });
 
 describe('settings transfer AI owner transaction', () => {
@@ -587,6 +706,7 @@ function paletteSlots(): Record<string, string> {
 
 function settingsFixture(): NormalizedSettings {
   return {
+    interaction: { hand: true, details: false, keys: true },
     captureAction: 'download_default',
     contextMenu: {
       enabled: true,

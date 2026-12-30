@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createCameraFollowSettings } from '../../features/video/project/camera/cursor-policy';
 import {
   cameraPresetKeys,
   defaultVirtualCamera,
@@ -19,8 +20,10 @@ import {
   type ReviewPlaybackPresentationClock,
 } from './playback-presentation-clock';
 import { ReviewPresetDrawerHost } from './preset-drawer';
+import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { OverflowHintScope } from '../../ui/compact-inspector-controls/overflow-hint';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { updateQuickEditFocusKey } from '../../features/video/review/advanced/focus-keyframes';
 
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
@@ -106,6 +109,8 @@ it('opens a point drawer over the keyed overview while keeping the interval targ
   const follow = [
     ...host.querySelectorAll<HTMLButtonElement>('[data-ui="camera.followTarget"] button'),
   ].find((button) => button.textContent === 'editor.scene.cameraFollowCursor')!;
+  const binding = host.querySelector('[aria-label="gallery.videoReview.audioBinding"]')!;
+  expect(follow.compareDocumentPosition(binding) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async () => follow.click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith({
     followCursor: true,
@@ -128,8 +133,6 @@ it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End',
   const onChange = vi.fn();
   const onChangeKeyTransition = vi.fn();
   const onChangeKeySpeed = vi.fn();
-  const hide = vi.fn();
-  const show = vi.fn((_: import('../../ui/key-speed').SpeedInterval) => hide);
   const keyed: QuickEditZoomRegion = {
     ...region,
     keys: [
@@ -149,7 +152,6 @@ it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End',
         onChange={onChange}
         onChangeKeyTransition={onChangeKeyTransition}
         onChangeKeySpeed={onChangeKeySpeed}
-        speedGraph={{ show }}
         onReset={vi.fn()}
         onDelete={vi.fn()}
       />
@@ -185,26 +187,73 @@ it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End',
   await act(async () => row('middle').click());
   expect(drawer().querySelector(entrance)).toBeNull();
   expect(drawer().querySelector(exit)).toBeNull();
-  await act(async () =>
-    [...drawer().querySelectorAll('button')]
-      .find((b) => b.textContent === 'gallery.videoReview.keySpeedGraph')!
-      .click()
+  const graph = drawer().querySelector('[data-ui="key-speed-graph"]')!;
+  expect(graph.closest('fieldset')?.dataset['ui']).toBe(
+    'gallery.videoReview.focusKeySegmentAnimation'
   );
-  const interval = show.mock.calls.at(-1)![0];
-  expect(interval.speed).toEqual({ start: 1, end: 1 });
-  interval.commit({ start: 1.75, end: 0.25 });
-  expect(onChangeKeySpeed).toHaveBeenCalledWith('middle', { start: 1.75, end: 0.25 });
+  const startSpeed = graph.querySelector<HTMLButtonElement>('[role="slider"]')!;
+  expect(startSpeed.getAttribute('aria-valuenow')).toBe('100');
+  await act(async () => {
+    startSpeed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  });
+  expect(onChangeKeySpeed).toHaveBeenCalledWith('middle', { start: 0, end: 1 });
   await act(async () => chooseLinear(drawer().querySelector(outgoingCurve)!));
   expect(onChangeKeyTransition).toHaveBeenLastCalledWith('middle', 'linear');
 
   await act(async () => row('end').click());
   expect(drawer().querySelector(entrance)).toBeNull();
   expect(drawer().querySelector(outgoingCurve)).toBeNull();
-  expect(hide).toHaveBeenCalledOnce();
+  expect(drawer().querySelector('[data-ui="key-speed-graph"]')).toBeNull();
   const end = drawer().querySelector(exit)!;
   expect(end.querySelector('[data-phase="exit"]')).not.toBeNull();
   await act(async () => chooseLinear(end));
   expect(onChange).toHaveBeenLastCalledWith({ exit: { ...region.exit, type: 'linear' } });
+});
+
+it('explains why a hold hides motion blur and restores the saved strength on a smooth curve', async () => {
+  const onChangeKeyMotionBlur = vi.fn();
+  function Inspector() {
+    const [keyed, setKeyed] = useState<QuickEditZoomRegion>({
+      ...region,
+      keys: [
+        { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+        {
+          id: 'middle',
+          at: 0.5,
+          family: 'zoom',
+          transform: region.transform,
+          transition: 'hold',
+          motionBlur: { enabled: true, strength: 0.75 },
+        },
+        { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+      ],
+    });
+    return (
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId="middle"
+        onChangeKeyTransition={(id, transition) =>
+          setKeyed(updateQuickEditFocusKey(keyed, id, { transition })!)
+        }
+        onChangeKeyMotionBlur={onChangeKeyMotionBlur}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+  }
+  await act(async () => root.render(<Inspector />));
+  const segment = host.querySelector('[data-ui="gallery.videoReview.focusKeySegmentAnimation"]')!;
+  expect(segment.querySelector('[role="status"]')?.textContent).toBe(
+    'gallery.videoReview.motionBlurHoldHint'
+  );
+  expect(segment.querySelector('[data-phase="key"]')).toBeNull();
+  await act(async () =>
+    segment.querySelector<HTMLButtonElement>('button[aria-label$="transitionSmooth"]')!.click()
+  );
+  expect(segment.querySelector('[role="status"]')).toBeNull();
+  expect(field('gallery.videoReview.motionBlurStrength').value).toBe('75');
+  expect(onChangeKeyMotionBlur).not.toHaveBeenCalled();
 });
 
 it('returns a Border point from the timeline to its row while overview animation is open', async () => {
@@ -520,14 +569,21 @@ it('edits spotlight strength, area, reveal, rounding and blur through shared con
   });
   const render = () =>
     root.render(
-      <ReviewZoomInspector
-        region={{ ...region, spotlight }}
-        onChange={change}
-        onReset={vi.fn()}
-        onDelete={vi.fn()}
-      />
+      <InspectorLayout>
+        <ReviewZoomInspector
+          region={{ ...region, spotlight }}
+          onChange={change}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </InspectorLayout>
     );
   await act(async () => render());
+  const mode = field('gallery.videoReview.focusOutside');
+  expect(mode.closest('[data-layout]')?.getAttribute('data-layout')).toBe('inline');
+  expect(field('gallery.videoReview.focusDim').getAttribute('aria-pressed')).toBe('true');
+  expect(field('gallery.videoReview.focusBlur').title).toBe('gallery.videoReview.focusBlur');
+  expect(field('gallery.videoReview.focusBlurRadius')).toBeNull();
   for (const [label, value] of [
     ['focusStrength', '40'],
     ['focusAreaX', '10'],
@@ -579,9 +635,43 @@ it('edits spotlight strength, area, reveal, rounding and blur through shared con
   await choose('spotlightRevealLabel', 'focusExpand', 'zoomTransitionOut');
   expect(spotlight.exitReveal).toBe('contract');
   await choose('focusOutside', 'focusBlur');
+  expect(field('gallery.videoReview.focusBlur').getAttribute('aria-pressed')).toBe('true');
+  expect(field('gallery.videoReview.focusStrength')).toBeNull();
   await type(field('gallery.videoReview.focusBlurRadius'), '8');
   await commit(field('gallery.videoReview.focusBlurRadius'));
   expect(spotlight).toMatchObject({ effect: 'blur', blur: 8, reveal: 'contract' });
+});
+
+it('hides only the inactive phase duration and restores its exact field with a curve', () => {
+  function Inspector() {
+    const [enter, setEnter] = useState(region.enter);
+    return (
+      <InspectorLayout>
+        <ReviewZoomInspector
+          region={{ ...region, enter }}
+          onChange={(patch) => {
+            if (patch.enter) setEnter(patch.enter);
+          }}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </InspectorLayout>
+    );
+  }
+  act(() => root.render(<Inspector />));
+  openAnimation();
+  const entrance = host.querySelector('fieldset[aria-label$="zoomTransitionIn"]')!;
+  const exit = host.querySelector('fieldset[aria-label$="zoomTransitionOut"]')!;
+  const duration = 'input[aria-label$="focusPhaseDuration"]';
+  const none = entrance.querySelector<HTMLButtonElement>('[aria-label$="focusCurveNone"]')!;
+  act(() => none.click());
+  expect(none.getAttribute('aria-pressed')).toBe('true');
+  expect(entrance.querySelector(duration)).toBeNull();
+  expect(exit.querySelector<HTMLInputElement>(duration)?.value).toBe('0.3');
+  act(() => entrance.querySelector<HTMLButtonElement>('[aria-label$="focusCurveLinear"]')!.click());
+  const restored = entrance.querySelector<HTMLInputElement>(duration)!;
+  expect(restored.disabled).toBe(false);
+  expect(restored.closest('[data-layout]')?.getAttribute('data-layout')).toBe('inline');
 });
 
 it('bounds the exact transition duration by the other phase', async () => {
@@ -775,6 +865,14 @@ it('configures entrance and exit blur separately, starts disabled and retains th
     2
   );
   expect(host.querySelector('[aria-label="gallery.videoReview.motionBlurStrength"]')).toBeNull();
+  for (const phase of ['In', 'Out']) {
+    const group = host.querySelector(`fieldset[aria-label$="zoomTransition${phase}"]`)!;
+    const curve = group.querySelector('[aria-label$="focusCurveType"]')!;
+    const duration = group.querySelector('input[aria-label$="focusPhaseDuration"]')!;
+    const blur = group.querySelector('[data-ui="gallery.videoReview.motionBlurSettings"]')!;
+    expect(curve.compareDocumentPosition(duration) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(duration.compareDocumentPosition(blur) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
   const enter = host.querySelector<HTMLButtonElement>(
     '[data-phase="enter"] [role="radio"][aria-label="shared.ui.stateChoice.on"]'
   )!;
@@ -990,10 +1088,55 @@ it('selects cursor framing without spatial controls and retains manual settings'
   expect(choice('editor.scene.cameraFollowCursor').disabled).toBe(true);
   await act(async () => choice('editor.scene.cameraFollowCursor').click());
   expect(change).toHaveBeenCalledTimes(2);
-  expect(host.textContent).toContain('videoEditor.sidebar.cursorFocusUnavailable');
+  expect(host.querySelector('[data-ui="camera.cursorStatus"]')).toBeNull();
+  expect(choice('editor.scene.cameraFollowCursor').title).toBe(
+    'videoEditor.sidebar.cursorFocusUnavailable'
+  );
   await render({ ...props, region: { ...props.region, sourceAnchor: { start: 8, end: 10 } } });
   expect(choice('editor.scene.cameraFollowCursor').disabled).toBe(true);
   expect(field('gallery.videoReview.zoomFocusX').disabled).toBe(false);
+});
+
+it('identifies inherited and local camera settings before opening cursor follow details', () => {
+  const change = vi.fn();
+  const render = (current: QuickEditZoomRegion) =>
+    act(() =>
+      root.render(
+        <ReviewZoomInspector
+          region={current}
+          cursorAvailable
+          onChange={change}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      )
+    );
+  const settings = () =>
+    host.querySelector('[data-ui="cameraFollow.settings"]')?.querySelector('details');
+  const reset = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-ui="cameraFollow.settings"] .sniptale-disclosure-header ' +
+        'button[aria-label="videoEditor.sidebar.cameraResetPolicy"]'
+    )!;
+  const following = { ...region, followCursor: true };
+  render(following);
+  expect(settings()?.open).toBe(false);
+  expect(reset().disabled).toBe(true);
+  expect(settings()?.querySelector('summary')?.textContent).toBe(
+    'videoEditor.sidebar.cameraInherited'
+  );
+  render({ ...following, cameraFollow: createCameraFollowSettings() });
+  expect(settings()?.querySelector('summary')?.textContent).toBe(
+    'videoEditor.sidebar.cameraOverride'
+  );
+  expect(reset().disabled).toBe(false);
+  act(() => reset().click());
+  expect(change).toHaveBeenCalledExactlyOnceWith({ cameraFollow: null });
+  expect(settings()?.open).toBe(false);
+  change.mockClear();
+  render({ ...following, followCursor: false });
+  expect(settings()).toBeUndefined();
+  expect(change).not.toHaveBeenCalled();
 });
 
 it('keeps authored follow while explicit archive availability changes without inline cursor data', () => {
@@ -1023,6 +1166,126 @@ it('keeps authored follow while explicit archive availability changes without in
   expect(cursor().disabled).toBe(true);
   expect(cursor().getAttribute('aria-pressed')).toBe('true');
   expect(change).not.toHaveBeenCalled();
+});
+
+it('puts lens scale first and explains cursor availability once the check finishes', () => {
+  const change = vi.fn();
+  const render = (cursorAvailable: boolean, cursorPending = false) =>
+    act(() =>
+      root.render(
+        <ReviewZoomInspector
+          region={{ ...region, spotlight: createQuickEditSpotlight('lens') }}
+          cursorPending={cursorPending}
+          cursorAvailable={cursorAvailable}
+          onChange={change}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      )
+    );
+  const status = () => host.querySelector('[data-ui="camera.cursorStatus"]');
+  const cursor = () => field('editor.scene.cameraFollowCursor');
+  render(false, true);
+  const scale = field('gallery.videoReview.focusLensMagnification');
+  const shape = field('gallery.videoReview.clickLensShape');
+  const optics = field('gallery.videoReview.clickLensOptics');
+  const precise = [...host.querySelectorAll('summary')].find((item) =>
+    item.textContent?.includes('gallery.videoReview.precisePosition')
+  )!;
+  expect(optics.compareDocumentPosition(precise) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(scale.compareDocumentPosition(shape) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(field('gallery.videoReview.focusLensDiameter')).not.toBeNull();
+  expect(field('gallery.videoReview.clickLensEdgeWidth')).toBeNull();
+  expect(cursor().disabled).toBe(true);
+  expect(status()).toBeNull();
+  render(false);
+  expect(status()).toBeNull();
+  expect(cursor().title).toBe('videoEditor.sidebar.cursorFocusUnavailable');
+  act(() => cursor().click());
+  expect(change).not.toHaveBeenCalled();
+  render(true);
+  expect(status()).toBeNull();
+  act(() => cursor().click());
+  expect(change).toHaveBeenCalledExactlyOnceWith({ followCursor: true });
+});
+
+it('remembers lens placement independently of spotlight geometry across views', async () => {
+  const onChange = vi.fn();
+  const render = (kind: 'lens' | 'spotlight', value: 'sections' | 'all') =>
+    act(async () =>
+      root.render(
+        <ReviewInspectorPresentation value={value} section="selected" selectionScope="zoom">
+          <ReviewZoomInspector
+            region={{ ...region, id: kind, spotlight: createQuickEditSpotlight(kind) }}
+            onChange={onChange}
+            onReset={vi.fn()}
+            onDelete={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+  const position = () => field('gallery.videoReview.focusAreaX').closest('details')!;
+  await render('lens', 'sections');
+  const lens = position();
+  expect(lens.open).toBe(false);
+  await act(async () => {
+    lens.open = true;
+    lens.dispatchEvent(new Event('toggle'));
+  });
+  await render('spotlight', 'all');
+  expect(position().open).toBe(false);
+  await render('lens', 'all');
+  expect(position().open).toBe(true);
+  await render('lens', 'sections');
+  expect(position().open).toBe(true);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('keeps focus timing and each 3D motion group one level deep in all settings', async () => {
+  const onChange = vi.fn();
+  const onCommitTiming = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [{ id: 'mid', at: 0.5, family: 'zoom', transform: region.transform }],
+  };
+  const camera = { ...region, effect: '3d' as const };
+  const topLevel = (control: Element) => {
+    const details = control.closest('details')!;
+    expect(details.dataset['level']).toBe('section');
+    expect(details.parentElement?.closest('details')).toBeNull();
+    return details;
+  };
+  for (const active of [region, keyed, camera]) {
+    await act(async () =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewZoomInspector
+            region={active}
+            onChange={onChange}
+            onAddKey={vi.fn()}
+            onCommitTiming={onCommitTiming}
+            timingDuration={10}
+            onReset={vi.fn()}
+            onDelete={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+    const interval = topLevel(field('gallery.videoReview.rangeStart'));
+    expect(interval.querySelector('[role="slider"]')).toBeNull();
+    expect(topLevel(field('gallery.videoReview.zoomTransitionDuration'))).toBe(interval);
+  }
+  const groups = [
+    topLevel(host.querySelector('[data-ui="gallery.videoReview.cameraControl"]')!),
+    topLevel(host.querySelector('[data-ui="gallery.videoReview.cameraPoseKey"]')!),
+    topLevel(field('gallery.videoReview.zoomTransitionIn')),
+    topLevel(field('gallery.videoReview.zoomTransitionOut')),
+  ];
+  expect(new Set(groups).size).toBe(4);
+  await act(async () => groups[0]!.querySelector('summary')!.click());
+  expect(groups.map((group) => group.open)).toEqual([false, true, true, true]);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onCommitTiming).not.toHaveBeenCalled();
 });
 
 it('shows Border animation phases independently in all settings', async () => {
@@ -1508,6 +1771,15 @@ it('places binding inside the framing section across all unkeyed focus types', a
     );
     expect(binding, item.name).not.toBeNull();
     expect(binding?.closest(`[data-section="${item.section}"]`), item.name).not.toBeNull();
+    if (item.region.effect !== '3d') {
+      const position = field(
+        item.name === 'zoom' ? 'gallery.videoReview.zoomFocusX' : 'gallery.videoReview.focusAreaX'
+      ).closest('details')!;
+      expect(
+        binding!.compareDocumentPosition(position) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+      expect(position.contains(binding)).toBe(false);
+    }
     const buttons = [...binding!.querySelectorAll<HTMLButtonElement>('button')];
     expect(
       buttons.map((b) => b.getAttribute('aria-label')),
@@ -1774,9 +2046,14 @@ it('keeps 3D keyframes panel in the Keys section with Whole pose scope, nav, add
   expect(drawer().querySelector('[data-keyframe-scope="whole-pose"]')).toBeNull();
   expect(diamond().getAttribute('aria-description')).toBeTruthy();
   // Boundary keys cannot be deleted; drawer header does not duplicate prev/next.
+  const edgeDelete = drawer().querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+  )!;
+  expect(edgeDelete.disabled).toBe(true);
+  await act(async () => edgeDelete.click());
   expect(
-    drawer().querySelector('[data-ui="gallery.videoReview.focusInspectorDeleteKey"]')
-  ).toBeNull();
+    drawer().querySelector('header [aria-label="gallery.videoReview.zoomResetPosition"]')
+  ).not.toBeNull();
   expect(
     drawer().querySelectorAll('button[aria-label="gallery.videoReview.focusKeyNext"]')
   ).toHaveLength(1);
@@ -1801,6 +2078,8 @@ it('keeps 3D keyframes panel in the Keys section with Whole pose scope, nav, add
     '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
   );
   expect(deleteButtons).toHaveLength(1);
+  expect(deleteButtons[0]).toBe(edgeDelete);
+  expect(deleteButtons[0]!.disabled).toBe(false);
   await act(async () => deleteButtons[0]!.click());
   expect(onDeleteKey).toHaveBeenCalledWith('mid');
 });
@@ -1830,7 +2109,7 @@ it('shows 3D pose contents in the canonical panel without row-level diamonds and
       { id: 'k1', at: 0, family: '3d', perspective: firstPose },
       {
         id: 'k2',
-        at: 1,
+        at: 0.5,
         family: '3d',
         perspective: secondPose,
         depthOfField: {
@@ -1843,6 +2122,7 @@ it('shows 3D pose contents in the canonical panel without row-level diamonds and
           strength: 0.5,
         },
       },
+      { id: 'k3', at: 1, family: '3d', perspective: firstPose },
     ],
   };
 
@@ -1980,6 +2260,25 @@ it('shows 3D pose contents in the canonical panel without row-level diamonds and
   )!;
   expect(depthXInput).not.toBeNull();
   expect(depthXInput.closest('details')?.open).toBe(true);
+
+  // With manual focus off, only fields that can be revealed are shortcuts.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId="k3"
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(drawer().querySelector('[aria-label="gallery.videoReview.depthMode"]')).not.toBeNull();
+  expect(
+    [...drawer().querySelectorAll<HTMLElement>('[data-ui="focus.camera.changedField"]')].map(
+      (node) => node.dataset['cameraField']
+    )
+  ).toEqual(['targetX', 'fov']);
 });
 
 it('opens Lens and Precise Position and focuses depth chip', async () => {

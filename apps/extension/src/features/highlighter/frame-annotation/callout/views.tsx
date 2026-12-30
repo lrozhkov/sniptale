@@ -1,5 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { primaryAriaModifier } from '@sniptale/ui/floating-interactions/hints';
 import { translate } from '../../../../platform/i18n';
 import type { AppTheme } from '@sniptale/ui/theme/types';
 import { mergeThemeScopedStyle } from '@sniptale/ui/theme/safe-portal';
@@ -67,6 +68,8 @@ export function renderCalloutFloatingToolbar(props: {
           onMouseDown={(event) => props.applyFormatting('bold', event)}
           style={{ fontSize: 14, fontWeight: 700 }}
           title={translate('content.interactiveFrame.formatBold')}
+          aria-label={translate('content.interactiveFrame.formatBold')}
+          aria-keyshortcuts={primaryAriaModifier() + '+B'}
         >
           B
         </ProductGlassToolbarButton>
@@ -74,6 +77,8 @@ export function renderCalloutFloatingToolbar(props: {
           onMouseDown={(event) => props.applyFormatting('italic', event)}
           style={{ fontSize: 14, fontStyle: 'italic' }}
           title={translate('content.interactiveFrame.formatItalic')}
+          aria-label={translate('content.interactiveFrame.formatItalic')}
+          aria-keyshortcuts={primaryAriaModifier() + '+I'}
         >
           I
         </ProductGlassToolbarButton>
@@ -81,6 +86,8 @@ export function renderCalloutFloatingToolbar(props: {
           onMouseDown={(event) => props.applyFormatting('underline', event)}
           style={{ fontSize: 14, textDecoration: 'underline' }}
           title={translate('content.interactiveFrame.formatUnderline')}
+          aria-label={translate('content.interactiveFrame.formatUnderline')}
+          aria-keyshortcuts={primaryAriaModifier() + '+U'}
         >
           U
         </ProductGlassToolbarButton>

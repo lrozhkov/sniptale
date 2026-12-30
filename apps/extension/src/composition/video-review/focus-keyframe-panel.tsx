@@ -1,4 +1,4 @@
-import { ChevronRight, CirclePlus, CornerDownRight, Trash2 } from 'lucide-react';
+import { ChevronRight, CornerDownRight, Trash2 } from 'lucide-react';
 import {
   createQuickEditBorder,
   createQuickEditSpotlight,
@@ -21,7 +21,12 @@ import type { QuickEditZoomRegion } from '../../features/video/review/advanced/t
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
 import { formatNumber, translate, useAppLocale, type AppLocale } from '../../platform/i18n';
 import { FocusKeyCurve } from '../../ui/focus-appearance/spatial';
-import { ReviewButton, reviewTextButtonClassName } from './controls';
+import {
+  ReviewAddButton,
+  ReviewButton,
+  reviewDeleteButtonClassName,
+  reviewTextButtonClassName,
+} from './controls';
 import { focusKeyBoundaryKind, resolveFocusKeyLabel } from './keyframe-markers';
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -390,6 +395,7 @@ export function ReviewFocusPointsSection(props: {
       <ReviewButton
         key={key.id}
         label={boundary ? `${name} · ${detail}` : name}
+        aria-description={boundary ? undefined : detail}
         data-focus-key-row={key.id}
         data-focus-boundary={boundary}
         data-focus-boundary-state={boundary ? 'authored' : undefined}
@@ -455,6 +461,15 @@ export function ReviewFocusPointsSection(props: {
 
   return (
     <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.focusPointsSection">
+      {showAddAction ? (
+        <ReviewAddButton
+          keyframe
+          data-ui="gallery.videoReview.focusInspectorAddKey"
+          label={translate('gallery.videoReview.focusAddKey')}
+          disabled={!props.canAddKey}
+          onClick={props.onAddKey}
+        />
+      ) : null}
       {keys.length > 0 ? (
         <div
           className="sniptale-parameter-stack"
@@ -488,7 +503,7 @@ export function ReviewFocusPointsSection(props: {
             <ReviewButton
               data-ui="gallery.videoReview.focusKeyRecover"
               label={translate('gallery.videoReview.focusKeyRecover')}
-              className={`${reviewTextButtonClassName} !w-full justify-start`}
+              className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
               onClick={() => props.onRecoverKey(selected.id)}
             >
               <CornerDownRight size={14} aria-hidden="true" />
@@ -498,25 +513,12 @@ export function ReviewFocusPointsSection(props: {
         </div>
       ) : null}
 
-      {showAddAction ? (
-        <ReviewButton
-          data-ui="gallery.videoReview.focusInspectorAddKey"
-          label={translate('gallery.videoReview.focusAddKey')}
-          disabled={!props.canAddKey}
-          onClick={props.onAddKey}
-          className={`${reviewTextButtonClassName} !w-full justify-start`}
-        >
-          <CirclePlus size={15} aria-hidden="true" />
-          <span>{translate('gallery.videoReview.focusAddKey')}</span>
-        </ReviewButton>
-      ) : null}
-      {showSelectedActions && (!selected || focusKeyBoundaryKind(selected) === null) ? (
+      {showSelectedActions && selected && focusKeyBoundaryKind(selected) === null ? (
         <ReviewButton
           data-ui="gallery.videoReview.focusInspectorDeleteKey"
           label={translate('gallery.videoReview.focusDeleteKey')}
-          disabled={!selected}
-          onClick={() => selected && props.onDeleteKey(selected.id)}
-          className={`${reviewTextButtonClassName} !w-full justify-start`}
+          onClick={() => props.onDeleteKey(selected.id)}
+          className={`${reviewDeleteButtonClassName} review-inspector-parameter-command justify-start`}
         >
           <Trash2 size={15} aria-hidden="true" />
           <span>{translate('gallery.videoReview.focusDeleteKey')}</span>

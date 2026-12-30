@@ -1,5 +1,9 @@
 // policyStateIds: [] - native platform parsers use static enum tables only.
+import { renderOfferSchema } from '@sniptale/runtime-contracts/video/render-jobs';
+import { NATIVE_RECORDING_SETS_V1 } from '@sniptale/runtime-contracts/native-app/platform-types';
+import { hasExactKeys } from '@sniptale/runtime-contracts/validation/primitives';
 import {
+  isNativeProductVersion,
   NATIVE_RECORDING_MAX_TOTAL_BYTES,
   NATIVE_SCREENSHOT_MAX_TOTAL_BYTES,
 } from '@sniptale/runtime-contracts/native-app/constants';
@@ -15,6 +19,7 @@ import {
   isStringArray,
 } from './parser-shared';
 import type {
+  AppHelloMessage,
   NativeAppCapabilities,
   NativeAutostartState,
   NativeCapabilityUnavailableReason,
@@ -65,7 +70,7 @@ export function isInstallState(value: unknown): value is NativeInstallState {
   return (
     isRecord(value) &&
     isPlatform(value['platform']) &&
-    isString(value['appVersion']) &&
+    isNativeProductVersion(value['appVersion']) &&
     isPositiveInteger(value['appCacheSchemaVersion']) &&
     isString(value['installerVersion']) &&
     isString(value['nativeHostManifestVersion']) &&
@@ -165,20 +170,48 @@ function isNumberArray(value: unknown, maxLength: number): boolean {
   return Array.isArray(value) && value.length <= maxLength && value.every(isPositiveInteger);
 }
 
-export function isAppHello(value: Record<string, unknown>): boolean {
+/** A different wire version can be recognized without parsing its command payloads. */
+export function isHelloEnvelope(
+  value: Record<string, unknown>
+): value is Record<string, unknown> & Omit<AppHelloMessage, 'capabilities'> {
   return (
-    hasProtocolVersion(value) &&
+    value['type'] === 'app.hello' &&
+    isPositiveInteger(value['protocolVersion']) &&
     isNativeAppIdentity(value['appIdentity']) &&
     value['settingsAuthority'] === 'desktop' &&
     isPositiveInteger(value['settingsSchemaVersion']) &&
-    isString(value['minExtensionVersion']) &&
+    isNativeProductVersion(value['minExtensionVersion']) &&
     isNumberArray(value['supportedProtocolVersions'], 8) &&
     isNumberArray(value['supportedSettingsSchemaVersions'], 8) &&
     isAsciiId(value['appInstanceId']) &&
     isPlatform(value['platform']) &&
-    isInstallState(value['install']) &&
-    isCapabilities(value['capabilities'])
+    isInstallState(value['install'])
   );
+}
+
+export function isRecordingSetOffer(value: unknown): value is typeof NATIVE_RECORDING_SETS_V1 {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, Object.keys(NATIVE_RECORDING_SETS_V1)) &&
+    Object.entries(NATIVE_RECORDING_SETS_V1).every(([key, limit]) => value[key] === limit)
+  );
+}
+
+/** An unusable optional offer must not take away the capture connection. */
+export function parseAppHello(value: Record<string, unknown>): AppHelloMessage | null {
+  const capabilities = value['capabilities'];
+  if (!hasProtocolVersion(value) || !isHelloEnvelope(value) || !isRecord(capabilities)) return null;
+  const { renderJobs, recordingSets, ...capture } = capabilities;
+  if (!isCapabilities(capture)) return null;
+  const offer = renderJobs === undefined ? null : renderOfferSchema.safeParse(renderJobs);
+  return {
+    ...value,
+    capabilities: {
+      ...capture,
+      ...(offer?.success ? { renderJobs: offer.data } : {}),
+      ...(isRecordingSetOffer(recordingSets) ? { recordingSets } : {}),
+    },
+  };
 }
 
 /** Checks the stable installation identity presented by the Native Messaging host. */

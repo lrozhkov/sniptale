@@ -1,4 +1,3 @@
-import type { ComponentProps } from 'react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Filter, X } from 'lucide-react';
@@ -7,6 +6,7 @@ import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SearchField } from './compact-inspector-controls/row-controls';
 import { translate } from '../platform/i18n';
+import { PickerFolderBar, type FolderNavigation } from './library-folders';
 
 /** Shared visual header; each picker retains its query, filtering, acquisition and modal lifecycle. */
 export function MediaLibraryHeader(props: {
@@ -20,6 +20,7 @@ export function MediaLibraryHeader(props: {
   onApplyQuery(): void;
   onComposingChange(value: boolean): void;
   viewId: string;
+  navigation?: FolderNavigation;
   onViewChange(value: string): void;
   options: { value: string; label: string; group?: string }[];
   onClose(): void;
@@ -35,6 +36,7 @@ export function MediaLibraryHeader(props: {
             className="flex min-w-0 flex-wrap items-center justify-end gap-3"
             data-ui={`${props.dataUi}.controls`}
           >
+            {props.navigation && <PickerFolderBar navigation={props.navigation} />}
             <SearchField
               className="w-48"
               dataUi={`${props.dataUi}.search`}
@@ -53,32 +55,34 @@ export function MediaLibraryHeader(props: {
                 }
               }}
             />
-            <div className="flex min-w-0 shrink-0 items-center gap-1">
-              <Filter
-                size={16}
-                className="text-[var(--sniptale-color-text-muted)]"
-                aria-hidden="true"
-              />
-              <ProductSelect
-                dataUi={`${props.dataUi}.filter`}
-                aria-label={props.filterLabel}
-                title={selected?.group ? `${selected.group}: ${selected.label}` : selected?.label}
-                containerClassName="!w-48 shrink-0"
-                style={{
-                  minHeight: 32,
-                  height: 32,
-                  paddingTop: 4,
-                  paddingBottom: 4,
-                  borderRadius: 'var(--sniptale-media-header-radius, 6px)',
-                }}
-                controlSize="sm"
-                value={props.viewId}
-                onChange={props.onViewChange}
-                {...(props.menuClassName ? { menuClassName: props.menuClassName } : {})}
-                menuWidth={280}
-                options={props.options}
-              />
-            </div>
+            {!props.navigation?.enabled && (
+              <div className="flex min-w-0 shrink-0 items-center gap-1">
+                <Filter
+                  size={16}
+                  className="text-[var(--sniptale-color-text-muted)]"
+                  aria-hidden="true"
+                />
+                <ProductSelect
+                  dataUi={`${props.dataUi}.filter`}
+                  aria-label={props.filterLabel}
+                  title={selected?.group ? `${selected.group}: ${selected.label}` : selected?.label}
+                  containerClassName="!w-48 shrink-0"
+                  style={{
+                    minHeight: 32,
+                    height: 32,
+                    paddingTop: 4,
+                    paddingBottom: 4,
+                    borderRadius: 'var(--sniptale-media-header-radius, 6px)',
+                  }}
+                  controlSize="sm"
+                  value={props.viewId}
+                  onChange={props.onViewChange}
+                  {...(props.menuClassName ? { menuClassName: props.menuClassName } : {})}
+                  menuWidth={280}
+                  options={props.options}
+                />
+              </div>
+            )}
             {props.children}
             <ContentToolbarButton
               tone="utility"
@@ -97,7 +101,7 @@ export function MediaLibraryHeader(props: {
 }
 
 /** Header typing is disposable; applied filters remain with the owning listing. */
-function useMediaLibraryQuery(onQuery: (value: string) => void) {
+export function useMediaLibraryQuery(onQuery: (value: string) => void) {
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
   useEffect(() => {
@@ -106,24 +110,4 @@ function useMediaLibraryQuery(onQuery: (value: string) => void) {
     return () => clearTimeout(timer);
   }, [query, onQuery, composing]);
   return { query, setQuery, setComposing };
-}
-
-/** Transient input lifecycle; callers own applied filters and available options. */
-export function DebouncedMediaLibraryHeader(
-  props: Omit<
-    ComponentProps<typeof MediaLibraryHeader>,
-    'query' | 'onQueryChange' | 'onApplyQuery' | 'onComposingChange'
-  > & { onQuery(value: string): void }
-) {
-  const { onQuery, ...visual } = props;
-  const { query, setQuery, setComposing } = useMediaLibraryQuery(onQuery);
-  return (
-    <MediaLibraryHeader
-      {...visual}
-      query={query}
-      onQueryChange={setQuery}
-      onApplyQuery={() => onQuery(query)}
-      onComposingChange={setComposing}
-    />
-  );
 }

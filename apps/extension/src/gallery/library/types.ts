@@ -1,3 +1,18 @@
+import type { Dispatch, SetStateAction } from 'react';
+import type {
+  FolderCommand,
+  FolderConflict,
+  FolderIndex,
+  FolderNode,
+  FolderSnapshot,
+  FolderTree,
+} from '../../features/media-hub/folders/model';
+import type {
+  MediaHubBackupExportOptions,
+  MediaHubLocalBackupSummary,
+} from '../../workflows/media-hub-backup/index';
+import type { RetainedLibraryPlan } from '../../workflows/sync-transfer/retained-library';
+import type { GalleryFolderScope } from './folders/items';
 import type { ReviewRequest } from './review-target';
 import type {
   LibraryFacetId,
@@ -6,6 +21,48 @@ import type {
 } from '../../features/media-hub/library-filters';
 import type { GalleryItem } from './items';
 import type { GallerySavedViewFolder } from '../../composition/persistence/gallery-saved-views';
+
+export type GalleryFolderDialog =
+  | { kind: 'create'; tree: FolderTree; parentId: string | null }
+  | { kind: 'rename' | 'move-folder' | 'delete'; folder: FolderNode }
+  | { kind: 'place'; items: GalleryItem[] }
+  | { kind: 'import'; ids: string[]; folderId: string }
+  | { kind: 'resolve'; conflict: FolderConflict }
+  | { kind: 'download'; items: GalleryItem[]; folder?: FolderNode };
+
+export type GalleryFolders = {
+  active: boolean;
+  readFailed: boolean;
+  snapshot: FolderSnapshot | null;
+  index: FolderIndex;
+  tree: FolderTree;
+  folderId: string | null;
+  ancestors: FolderNode[];
+  scope: GalleryFolderScope | undefined;
+  everywhere: boolean;
+  expanded: Set<string>;
+  toggle: (key: string) => void;
+  setMode: (value: boolean) => void;
+  setEverywhere: Dispatch<SetStateAction<boolean>>;
+  open: (branch: FolderTree, id: string | null) => void;
+  dialog: GalleryFolderDialog | null;
+  setDialog: Dispatch<SetStateAction<GalleryFolderDialog | null>>;
+  refresh: () => Promise<FolderSnapshot | undefined>;
+  apply: (command: FolderCommand, items?: GalleryItem[]) => Promise<FolderSnapshot>;
+  offerImport: (ids: string[]) => void;
+};
+
+export interface PendingExportState {
+  omittedRootCount?: number;
+  options: MediaHubBackupExportOptions;
+  summary: MediaHubLocalBackupSummary | null;
+  preparation?: RetainedLibraryPlan;
+  selectedVersions?: {
+    selection: RetainedLibraryPlan['missing'][number];
+    draft: boolean;
+    web: boolean;
+  }[];
+}
 
 export type FolderFilter = GallerySavedViewFolder;
 

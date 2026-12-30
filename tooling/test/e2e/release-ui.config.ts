@@ -10,7 +10,8 @@ export default defineConfig({
     '**/gallery-loading-menu.spec.ts',
     '**/extension-critical-image-design.spec.ts',
   ],
-  grep: /editor starts and creates|recent project reopens|gallery storage menu stays readable|image raster filter catalog stays visible/u,
+  grep: /(?:^|\s)@release-[\w-]+(?:\s|$)/u,
+  forbidOnly: true,
   outputDir: '../../../.tmp/release-ui-results',
-  reporter: 'list',
+  reporter: [['list'], ['./execution-reporter.mjs', { fullRelease: true }]],
 });

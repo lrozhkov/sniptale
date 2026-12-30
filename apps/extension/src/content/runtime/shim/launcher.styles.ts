@@ -16,6 +16,8 @@ color-scheme:light dark;
 font:13px/1.4 system-ui,sans-serif}
 
 
+.surface{display:contents}
+
 *{
 
 box-sizing:border-box}
@@ -26,7 +28,7 @@ font:inherit;
 
 color:inherit;
 
-cursor:pointer;
+cursor: var(--sniptale-action-cursor, pointer);
 
 border:0;
 
@@ -35,9 +37,12 @@ background:transparent;
 border-radius:6px}
 
 
-.group{
-
+.group,.menu,.error{
 position:fixed;
+background:var(--sniptale-launcher-panel);
+pointer-events:auto}
+
+.group{
 
 display:flex;
 
@@ -47,25 +52,32 @@ padding:4px;
 
 border-radius:8px;
 
-background:rgba(255,252,248,.98);
+color:var(--sniptale-launcher-text);
 
-color:#3f3f46;
-
-border:1px solid rgba(67,40,24,.11);
+border:1px solid var(--sniptale-launcher-border);
 
 backdrop-filter:blur(12px);
 
-box-shadow:0 8px 20px #0003;
-
-pointer-events:auto}
+box-shadow:0 8px 20px #0003}
 
 
-:host([data-theme=dark]) .group,:host([data-theme=dark]) .menu,:host([data-theme=dark]) .error{
-
-background:rgba(24,24,27,.95);
-
-color:#dedee3}
-
+[role=tooltip]{
+position:absolute;
+pointer-events:auto;
+width:max-content;
+max-width:min(280px,calc(100vw - 40px));
+overflow-wrap:anywhere;
+padding:8px 10px;
+border-radius:6px;
+background:var(--sniptale-launcher-text);
+color:var(--sniptale-launcher-panel);
+box-shadow:0 4px 14px #0003;
+font:500 13px/18px system-ui,sans-serif;
+cursor:default}
+.group[data-top=true] [role=tooltip]{top:calc(100% + 6px)}
+.group[data-top=false] [role=tooltip]{bottom:calc(100% + 6px)}
+.group[data-left=true] [role=tooltip]{left:0}
+.group[data-left=false] [role=tooltip]{right:0}
 
 button.main{
 
@@ -97,20 +109,20 @@ top:2px;
 bottom:auto;
 transform:rotate(180deg)}
 
+button:enabled:hover{
+background:var(--sniptale-launcher-hover)}
+
+button.actions[aria-expanded=true]{
+background:var(--sniptale-launcher-selected);
+color:var(--sniptale-launcher-accent)}
+
 button.actions[aria-expanded=true]::before{
-border-top-color:#ea580c;
+border-top-color:var(--sniptale-launcher-accent);
 opacity:1}
-
-:host([data-theme=dark]) button.actions[aria-expanded=true]::before{
-border-top-color:#f97316}
-
-button:hover{
-
-background:#8882}
 
 button:focus-visible{
 
-outline:2px solid #b95826;
+outline:2px solid var(--sniptale-launcher-focus);
 
 outline-offset:1px}
 
@@ -229,8 +241,6 @@ pointer-events:none}
 
 .menu{
 
-position:fixed;
-
 width:280px;
 
 max-width:calc(100vw - 16px);
@@ -241,17 +251,13 @@ overflow:auto;
 
 overscroll-behavior:contain;
 
-background:rgba(255,252,248,.98);
-
-color:#3f3f46;
+color:var(--sniptale-launcher-text);
 
 box-shadow:0 4px 16px #0003;
 
 border-radius:4px;
 
-padding:5px;
-
-pointer-events:auto}
+padding:5px}
 
 .menu button{
 
@@ -281,41 +287,44 @@ overflow-wrap:anywhere}
 
 .menu button span{min-width:0}
 
-.menu button kbd{margin-inline-start:auto;flex-shrink:0;font:inherit;font-variant-numeric:tabular-nums}
+.menu button kbd{
+margin-inline-start:auto;
+flex-shrink:0;
+font:inherit;
+font-size:11px;
+font-variant-numeric:tabular-nums;
+min-width:18px;
+text-align:center;
+border-radius:4px;
+border:1px solid var(--sniptale-launcher-border);
+background:var(--sniptale-launcher-hover)
+}
 
 .error{
 
-position:fixed;
-
 padding:8px 12px;
 
-background:#fffaf5;
-
-color:#7d2921;
+color:var(--sniptale-launcher-danger);
 
 max-width:280px;
 
 border-radius:8px;
 
-box-shadow:0 4px 16px #0003;
-
-pointer-events:auto}
+box-shadow:0 4px 16px #0003}
 
 
 .guide{
 position:fixed;
 inset:0;
 pointer-events:none;
-color:#27272a}
-
-:host([data-theme=dark]) .guide{
-color:#f4f4f5}
+color:var(--sniptale-launcher-text)}
 
 .guide-zone{
 position:absolute;
 width:64px;
 height:64px;
 border:1px dashed currentColor;
+box-shadow:0 0 0 1px var(--sniptale-launcher-panel);
 border-radius:12px;
 opacity:.65;
 background:color-mix(in srgb,currentColor 4%,transparent)}

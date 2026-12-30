@@ -17,6 +17,13 @@ beforeAll(async () => {
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 it('emits every pinned module and exact metadata identity', async () => {
+  const checkedIn = await readFile(
+    new URL(
+      '../../apps/extension/src/features/video/audio/effects/catalog.generated.json',
+      import.meta.url
+    )
+  );
+  expect(sha(generated.assets.get('audio-effects/manifest.json')!)).toBe(sha(checkedIn));
   expect(generated.catalog.modules.map((module) => module.kind).sort()).toEqual([
     'compressor',
     'delay',
@@ -76,11 +83,39 @@ it('includes runtime, embedded model and function license notices', () => {
   ]) {
     expect(generated.assets.get(`audio-effects/LICENSES/${name}`)?.byteLength).toBeGreaterThan(100);
   }
-  expect(
-    new TextDecoder().decode(
-      generated.assets.get('audio-effects/LICENSES/Faust-library-notices.txt')
-    )
-  ).toContain('EXCEPTION TO THE LGPL LICENSE');
+  const notices = new TextDecoder().decode(
+    generated.assets.get('audio-effects/LICENSES/Faust-library-notices.txt')
+  );
+  const exception = notices.indexOf('EXCEPTION TO THE LGPL LICENSE');
+  expect(exception).toBeGreaterThan(0);
+  const inventory: unknown = JSON.parse(notices.slice(0, exception));
+  expect(inventory).toEqual(
+    generated.catalog.modules.map(({ kind, metadata }) => ({ kind, metadata: metadata.meta }))
+  );
+});
+
+it('keeps the approved library licenses for each fixed Faust processor', () => {
+  const stk = 'LicenseRef-STK-4.3';
+  const lgpl = 'LicenseRef-LGPL-2.1-or-later-with-Faust-exception';
+  const licenses = Object.fromEntries(
+    generated.catalog.modules.map(({ kind, metadata }) => [
+      kind,
+      metadata.meta
+        .flatMap((entry) => Object.entries(entry))
+        .filter(([key]) => /(?:^|[/:])licen[cs]e$/iu.test(key))
+        .map(([, license]) => license),
+    ])
+  );
+  expect(licenses).toEqual({
+    eq: ['MIT', stk, stk, stk, lgpl],
+    highpass: [stk, stk, stk, lgpl],
+    lowpass: [stk, stk, stk, lgpl],
+    compressor: [stk, stk, lgpl, stk],
+    limiter: [stk, 'GPL-3.0-only', lgpl],
+    delay: [lgpl],
+    reverb: [stk, lgpl],
+    saturation: [stk],
+  });
 });
 
 it('rejects malformed or drifted input before emitting assets', async () => {
@@ -181,7 +216,7 @@ it('ships the selected Faust corresponding source and reproduces the exact runti
   const source = z
     .strictObject({
       package: z.literal('@grame/faustwasm'),
-      version: z.literal('0.20.2'),
+      version: z.literal('0.25.1'),
       integrity: z.string().startsWith('sha512-'),
       esbuildVersion: z.string(),
       entry: z.string(),
@@ -190,8 +225,12 @@ it('ships the selected Faust corresponding source and reproduces the exact runti
     .parse(raw);
   expect(source.files['FaustWebAudioDsp.ts']).toContain('FaustMonoWebAudioDsp');
   expect(source.files['FaustWasmInstantiator.ts']).toBeDefined();
-  expect(Object.keys(source.files)).not.toContain('FaustCompiler.ts');
-  expect(Object.keys(source.files)).not.toContain('LibFaust.ts');
+  expect(Object.keys(source.files).sort()).toEqual([
+    'FaustDspInstance.ts',
+    'FaustSensors.ts',
+    'FaustWasmInstantiator.ts',
+    'FaustWebAudioDsp.ts',
+  ]);
   expect(
     Object.keys(source.files).every((file) =>
       file

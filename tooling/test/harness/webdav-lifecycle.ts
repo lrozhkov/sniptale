@@ -56,7 +56,7 @@ import {
   releasePublishedOutgoing,
 } from '../../../apps/extension/src/workflows/sync-transfer/outgoing';
 import { createWebdavRemoteStore } from '../../../apps/extension/src/workflows/sync-transfer/webdav';
-import { createWebdavWorkspaceJoin } from '../../../apps/extension/src/workflows/sync-transfer/webdav-workspace-join';
+import { createWorkspaceJoinExecution } from '../../../apps/extension/src/workflows/sync-transfer/workspace-join';
 import { createSyncConnectionRequests } from '../../../apps/extension/src/workflows/sync-transfer/connection-requests';
 import { verifySyncWorkspaceIdentity } from '../../../apps/extension/src/workflows/sync-transfer/workspace';
 import { deleteMediaAssetWithProjectCascade } from '../../../apps/extension/src/composition/persistence/media-library/delete-cascade';
@@ -186,7 +186,7 @@ export function createWebdavLifecycleHarness(control: LifecycleControl) {
       if (prior?.expected === null) {
         if (!sameSyncConnectionIdentity(prior.identity, workspaceSelection.identity))
           throw new Error('Native workspace fixture selection changed.');
-        const discovery = createWebdavWorkspaceJoin({
+        const discovery = createWorkspaceJoinExecution({
           operation: 'discover',
           identity: workspaceSelection.identity,
           authentication,
@@ -521,7 +521,11 @@ export function createWebdavLifecycleHarness(control: LifecycleControl) {
       const remote = await createWebdavRemoteStore(
         {
           rootUrl: connection.binding.rootUrl,
-          authentication: () => loadSyncConnectionAuthentication(connection.identity),
+          authentication: async () => {
+            const auth = await loadSyncConnectionAuthentication(connection.identity);
+            if (auth.kind === 's3') throw new Error('Expected WebDAV credentials');
+            return auth;
+          },
           request: requests.request,
         },
         signal

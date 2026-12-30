@@ -14,6 +14,13 @@ function hasFilePayload(event: DragEvent<HTMLElement>): boolean {
   );
 }
 
+/** An active video-editor drop scope owns OS file drops so one drop never reaches Gallery too. */
+function isInsideReviewDropScope(event: DragEvent<HTMLElement>): boolean {
+  return (
+    event.target instanceof Element && event.target.closest('[data-review-drop-scope]') !== null
+  );
+}
+
 export function GalleryImportDropTarget(props: GalleryImportDropTargetProps) {
   const [isActive, setIsActive] = useState(false);
   const dragDepthRef = useRef(0);
@@ -25,6 +32,11 @@ export function GalleryImportDropTarget(props: GalleryImportDropTargetProps) {
 
   const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
     if (!hasFilePayload(event)) return;
+    if (event.defaultPrevented || isInsideReviewDropScope(event)) {
+      event.preventDefault();
+      resetDragState();
+      return;
+    }
     event.preventDefault();
     dragDepthRef.current += 1;
     if (!props.disabled) setIsActive(true);
@@ -32,6 +44,11 @@ export function GalleryImportDropTarget(props: GalleryImportDropTargetProps) {
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (!hasFilePayload(event)) return;
+    if (event.defaultPrevented || isInsideReviewDropScope(event)) {
+      event.preventDefault();
+      if (isActive) resetDragState();
+      return;
+    }
     event.preventDefault();
     event.dataTransfer.dropEffect = props.disabled ? 'none' : 'copy';
   };
@@ -45,11 +62,12 @@ export function GalleryImportDropTarget(props: GalleryImportDropTargetProps) {
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     if (!hasFilePayload(event)) return;
+    const handledByChild = event.defaultPrevented || isInsideReviewDropScope(event);
     event.preventDefault();
     event.stopPropagation();
     const files = Array.from(event.dataTransfer.files);
     resetDragState();
-    if (!props.disabled) props.onFilesDrop?.(files);
+    if (!handledByChild && !props.disabled) props.onFilesDrop?.(files);
   };
 
   return (

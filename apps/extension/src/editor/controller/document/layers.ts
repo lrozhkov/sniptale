@@ -1,3 +1,5 @@
+import { layerMaskPreviews } from '../../objects/layer-mask';
+import { isMaskImage } from '../../document/canvas-surface/layer-mask-transform';
 import { isManagedBackgroundObject } from '../background/identity';
 import { isBlurObject } from '../../objects/annotation/blur/object/identity';
 import type { Canvas } from 'fabric';
@@ -35,6 +37,31 @@ export function findObjectById(canvas: Canvas | null, id: string): FabricObject 
   return canvas?.getObjects?.().find((object) => object.sniptaleId === id);
 }
 
+function allowsRasterContent(object: FabricObject): boolean {
+  return (
+    object.sniptaleContentLocked !== true &&
+    (object.sniptaleLocked !== true || object.sniptaleContentLocked === false)
+  );
+}
+
+function imageComposition(object: FabricObject, blocked = false) {
+  if (
+    blocked ||
+    object.visible === false ||
+    isManagedBackgroundObject(object) ||
+    !allowsRasterContent(object) ||
+    !(object instanceof FabricImage) ||
+    (object.sniptaleType !== 'image' && object.sniptaleType !== 'source-image')
+  )
+    return {};
+  return {
+    composition: {
+      mode: object.globalCompositeOperation ?? 'source-over',
+      opacity: object.sniptaleImageOpacity ?? object.opacity ?? 1,
+    },
+  };
+}
+
 /** Resolve content access without changing the object's position locks. */
 export function findRasterContentObject(canvas: Canvas | null, id: string): FabricObject | null {
   const visit = (objects: FabricObject[], blocked: boolean): FabricObject | null => {
@@ -45,10 +72,7 @@ export function findRasterContentObject(canvas: Canvas | null, id: string): Fabr
           (object instanceof FabricImage &&
             (object.sniptaleType === 'image' || object.sniptaleType === 'source-image')) ||
           (isManagedBackgroundObject(object) && object.sniptaleBackgroundMode === 'image');
-        const refused =
-          object.sniptaleContentLocked === true ||
-          (object.sniptaleLocked === true && object.sniptaleContentLocked !== false);
-        return supported && !hidden && !refused ? object : null;
+        return supported && !hidden && allowsRasterContent(object) ? object : null;
       }
       if (object instanceof Group) {
         const found = visit(
@@ -86,17 +110,61 @@ export function collectLayers(canvas: Canvas | null): EditorLayerItem[] {
     (canvas?.getActiveObjects?.() ?? []).map((object) => object.sniptaleId)
   );
   const selectedCount = activeIds.size;
-  const collectChildren = (group: Group): EditorLayerChild[] =>
-    group
+  const maskDetails = (object: FabricObject, blocked = false) => {
+    const value = object.sniptaleLayerMask;
+    if (!value || !isMaskImage(object)) return {};
+    const active = canvas?.getActiveObject?.();
+    const { enabled, linked } = value;
+    const { content, mask } = layerMaskPreviews(object, value);
+    return {
+      layerMask: {
+        enabled,
+        linked,
+        content,
+        mask,
+        editable: !blocked && object.visible !== false && allowsRasterContent(object),
+        editing:
+          active?.sniptaleType === 'compound-shape' &&
+          !active.sniptaleCompoundShape &&
+          active.sniptaleId === object.sniptaleId,
+      },
+    };
+  };
+  const compoundChildren = (
+    object: FabricObject,
+    blocked = false
+  ): EditorLayerChild[] | undefined =>
+    object.sniptaleCompoundShape?.parts
+      .slice()
+      .reverse()
+      .map((part) => ({
+        id: part.id,
+        name: part.name,
+        type: 'shape',
+        typeLabel: getEditorObjectTypeLabel('shape'),
+        selected: activeIds.has(part.id),
+        locked: blocked || !!object.sniptaleLocked || !!object.sniptaleContentLocked,
+        visible: object.visible !== false,
+        compoundPart: true,
+      }));
+  const collectChildren = (group: Group, ancestorBlocked = false): EditorLayerChild[] => {
+    const blocked =
+      ancestorBlocked ||
+      group.visible === false ||
+      group.sniptaleLocked === true ||
+      group.sniptaleContentLocked === true;
+    return group
       .getObjects()
       .slice()
       .reverse()
       .map((child) => {
         const children =
           child instanceof Group && child.sniptaleType === 'group'
-            ? collectChildren(child)
-            : undefined;
+            ? collectChildren(child, blocked)
+            : compoundChildren(child, blocked);
         return {
+          ...imageComposition(child, blocked),
+          ...maskDetails(child, blocked),
           effects: (child.sniptaleEffects ?? []).map((effect) => ({ ...effect })),
           id: child.sniptaleId ?? crypto.randomUUID(),
           name: child.sniptaleLabel ?? getEditorObjectTypeLabel(child.sniptaleType ?? 'image'),
@@ -110,10 +178,28 @@ export function collectLayers(canvas: Canvas | null): EditorLayerItem[] {
           ...(children ? { groupChildren: children } : {}),
         };
       });
+  };
+  function groupDetails(group: Group) {
+    const groupChildren = collectChildren(group);
+    return {
+      groupSize: groupChildren.length,
+      containsSelection: groupChildren.some((child) => child.selected || child.containsSelection),
+      groupChildren,
+    };
+  }
+  function nestedDetails(object: FabricObject) {
+    if (object instanceof Group && object.sniptaleType === 'group') return groupDetails(object);
+    const children = compoundChildren(object);
+    return children
+      ? { groupChildren: children, containsSelection: children.some((child) => child.selected) }
+      : {};
+  }
   return getLayerObjects(canvas)
     .slice()
     .reverse()
     .map((object) => ({
+      ...imageComposition(object),
+      ...maskDetails(object),
       effectCount: object.sniptaleEffects?.length ?? 0,
       effects: (object.sniptaleEffects ?? []).map((effect) => ({ ...effect })),
       id: object.sniptaleId ?? crypto.randomUUID(),
@@ -139,15 +225,7 @@ export function collectLayers(canvas: Canvas | null): EditorLayerItem[] {
         hasBrowserWindow && isSourceObject(object)
           ? getEditorObjectTypeLabel('browser-frame')
           : getEditorObjectTypeLabel(object.sniptaleType ?? 'image'),
-      ...(object instanceof Group && object.sniptaleType === 'group'
-        ? {
-            groupSize: object.getObjects().length,
-            containsSelection: collectChildren(object).some(
-              (child) => child.selected || child.containsSelection
-            ),
-            groupChildren: collectChildren(object),
-          }
-        : {}),
+      ...nestedDetails(object),
       visible: object.visible !== false,
     }));
 }

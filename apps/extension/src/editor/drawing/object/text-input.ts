@@ -11,6 +11,23 @@ import {
 
 type Navigation = Pick<Textbox, 'keysMap' | 'keysMapRtl' | 'ctrlKeysMapDown' | 'ctrlKeysMapUp'>;
 
+const pausedForFontSearch = new WeakSet<HTMLTextAreaElement>();
+
+/** Search temporarily borrows focus from the live draft without committing it. */
+export function pauseDrawingInputForFontSearch() {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLTextAreaElement) || !input.hasAttribute('data-sniptale-drawing-input'))
+    return;
+  pausedForFontSearch.add(input);
+  return () => {
+    pausedForFontSearch.delete(input);
+    queueMicrotask(() => {
+      if (input.isConnected && !pausedForFontSearch.has(input))
+        input.focus({ preventScroll: true });
+    });
+  };
+}
+
 /** Presents Fabric's existing textarea instead of drawing a second caret and selection on Canvas. */
 export class EditorDrawingTextInput {
   private textarea: HTMLTextAreaElement | null = null;
@@ -100,7 +117,7 @@ export class EditorDrawingTextInput {
     const select = (event: Event) => event.stopPropagation();
     textarea.addEventListener('selectstart', select);
     const blur = () => {
-      if (!this.textbox.isEditing) return;
+      if (!this.textbox.isEditing || pausedForFontSearch.has(textarea)) return;
       this.textbox.updateFromTextArea();
       this.textbox.exitEditing();
     };

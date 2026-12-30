@@ -6,10 +6,19 @@ import {
   depthFields,
   depthModes,
 } from './spatial.ts';
+import {
+  isolatedRenderProfile,
+  managedMp4Profile,
+  sizeMp4Profile,
+  renderIntentSchema,
+  renderReceiptSchema,
+} from './render-jobs/index.ts';
 import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
 import {
   graphicKinds,
   connectorWidth,
+  privacyBlurRadius,
+  privacyBox,
   liveFields,
   rectangleFields,
   rectangleColor,
@@ -19,6 +28,7 @@ import {
 } from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
 import { VideoResolutionPreset } from './types/output-profile.ts';
+import { portableFont } from '../validation/text.ts';
 import { z } from 'zod';
 
 export const editingProtocolVersion = 1;
@@ -33,6 +43,7 @@ const assignment = z.strictObject({
 export const videoPartBytes = 1024 * 1024;
 export const presentationVideoBytes = 512 * videoPartBytes;
 export const presentationVideoName = /\.(mp4|mov|webm)$/i;
+export const editingFontName = /\.(ttf|otf|woff2?)$/i;
 export const editingImageTargets = ['background', 'watermark', 'intro', 'outro'] as const;
 const write = {
   review: assignment
@@ -102,7 +113,18 @@ const titleStyle = {
 const cue = { ...interval, text };
 const focus = { ...interval, ...transform, keyframes: keyframes.optional() };
 const captionStyle = z.strictObject({
+  font: z
+    .string()
+    .regex(portableFont)
+    .optional()
+    .describe('Font ID from the font catalog. Omit to keep the current font.'),
   position: z.enum(['top', 'bottom']),
+  margin: z
+    .number()
+    .min(0)
+    .max(0.5)
+    .optional()
+    .describe('Distance from the selected edge as a fraction of frame height. Defaults to 0.05.'),
   fontSize: z.number().min(0.015).max(0.15),
   color: z.string(),
   background: z.string(),
@@ -193,10 +215,14 @@ export const editorTrackSwitches = [
   'voiceover',
   'music',
 ] as const;
-const lockableTrack = z.enum([
+export const editorOutputSwitches = editorTrackSwitches.filter((track) => track !== 'audio');
+export const editorLockableTracks = [
   ...editorTrackSwitches.filter((track) => track !== 'audio' && track !== 'actions'),
   'source',
-] as const);
+  'style',
+  'composition',
+] as const;
+const lockableTrack = z.enum(editorLockableTracks);
 const trackPath = z
   .array(z.union([id, z.number().int().nonnegative()]))
   .max(32)
@@ -258,6 +284,16 @@ const rectangleValues = z.strictObject({
   opacity: numberField(rectangleFields.opacity),
   fill: z.string().regex(rectangleColor).describe(rectangleFields.fill.format),
 });
+const privacy = z.strictObject({
+  mode: z
+    .enum(['cover', 'blur'])
+    .describe('Use cover for sensitive text. Blur can leave text readable.'),
+  blurRadius: z
+    .int()
+    .min(privacyBlurRadius.min)
+    .max(privacyBlurRadius.max)
+    .describe('Logical pixels, default ' + privacyBlurRadius.initial),
+});
 const regionValues = z.strictObject({
   sourceX: numberField(liveFields.sourceX),
   sourceY: numberField(liveFields.sourceY),
@@ -305,6 +341,51 @@ const clipId = id
     'Use the id from tracks.read path ["clips"] to select one video clip. ' +
       'Use source seconds inside that clip. Repeat the same clipId on each timeline item in a batch.'
   );
+const speedEdges = {
+  inSeconds: z
+    .number()
+    .nonnegative()
+    .describe('Result seconds from 1× to the middle speed. Zero gives an instant change.'),
+  outSeconds: z.number().nonnegative().describe('Result seconds from the middle speed to 1×.'),
+  curve: z.enum(['smooth', 'linear']),
+};
+export const editingSpeedRamp = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('speed'), ...speedEdges }),
+  z.strictObject({
+    mode: z.literal('duration'),
+    duration: z.number().positive().describe('Result seconds including holds. Omit rate.'),
+    ...speedEdges,
+  }),
+]);
+const rampField = editingSpeedRamp
+  .optional()
+  .describe('Use mode speed with rate, or mode duration with duration. Both edges exclude holds.');
+const continuousRate = z.number().min(0.0625).max(16);
+function validSpeedGoal(edit: {
+  rate?: unknown;
+  ramp?: z.infer<typeof editingSpeedRamp> | undefined;
+}) {
+  if (edit.ramp?.mode === 'duration') return edit.rate === undefined;
+  return edit.ramp ? continuousRate.safeParse(edit.rate).success : edit.rate !== undefined;
+}
+// A refinement alone would leave generated MCP schemas with two independent optional goals.
+const speedGoal = {
+  if: { required: ['ramp'], properties: { ramp: { properties: { mode: { const: 'duration' } } } } },
+  then: { not: { required: ['rate'] } },
+  else: { required: ['rate'] },
+  allOf: [
+    {
+      if: { required: ['ramp'] },
+      then: { properties: { rate: { minimum: 0.0625, maximum: 16 } } },
+    },
+  ],
+};
+const confirmSpeed = z
+  .uuid()
+  .optional()
+  .describe(
+    'For a destructive speed change, copy speed.confirmation from dryRun. Keep the same version and edit.'
+  );
 const revisions = [
   z.strictObject({ kind: z.literal('update'), clipId, id: timelineId, changes: trackChanges }),
   z.strictObject({ kind: z.literal('delete'), clipId, id: timelineId }),
@@ -329,13 +410,21 @@ const insertions = [
       .strictObject({ before: z.number().positive(), after: z.number().positive() })
       .optional(),
   }),
-  z.strictObject({
-    kind: z.literal('speed'),
-    clipId,
-    ...bounds,
-    rate: z.number().positive(),
-    audio: z.enum(['speed', 'mute']),
-  }),
+  z
+    .strictObject({
+      kind: z.literal('speed'),
+      clipId,
+      ...bounds,
+      rate: z
+        .number()
+        .positive()
+        .optional()
+        .describe('Use a preset without ramp. With ramp.mode speed, use 0.0625 to 16.'),
+      ramp: rampField,
+      audio: z.enum(['speed', 'mute']),
+    })
+    .refine(validSpeedGoal)
+    .meta(speedGoal),
   z.strictObject({
     kind: z.literal('freeze'),
     clipId,
@@ -388,6 +477,20 @@ const operation = z.discriminatedUnion('type', [
         .describe('Line or arrow thickness in canvas pixels. Use values.fill for the ink.'),
       ...interval,
       ref,
+      privacy: privacy
+        .partial({ blurRadius: true })
+        .optional()
+        .describe(
+          'Hide a rectangle in original video fractions. Use opaque values.fill (#RRGGBBff). ' +
+            'Animate only position, size or rotation. Omit source and fullFrame. See tools privacy. ' +
+            'The default box is ' +
+            JSON.stringify(privacyBox)
+        ),
+      graphicTrack: id
+        .optional()
+        .describe(
+          'Video track ID for privacy. Required when the project has multiple video tracks.'
+        ),
       source: titleBox
         .optional()
         .describe(
@@ -401,7 +504,7 @@ const operation = z.discriminatedUnion('type', [
       keys: shapeKeys.optional(),
     })
     .describe(
-      'Add a shape or a live source region. Use values for the output box. ' +
+      'Add a shape, a privacy area or a live source region. Use values for the box. ' +
         'Lines run left to right through its center before rotation. ' +
         'Animate sourceX, sourceY, sourceWidth and sourceHeight separately. ' +
         'Coordinates start at the upper left.'
@@ -635,6 +738,45 @@ export function layoutIssuePaths(raw: unknown) {
 }
 
 const receipt = z.strictObject({ version, dirty: z.boolean() });
+const timingRange = z.strictObject(bounds);
+const speedEffects = z
+  .strictObject({
+    profiles: z.array(
+      z.strictObject({
+        id: z.string(),
+        trackId: z.string().optional(),
+        source: timingRange,
+        result: timingRange,
+        rate: z.number(),
+        duration: z.number(),
+        movingSeconds: z.number(),
+        holdSeconds: z.number(),
+        ramp: editingSpeedRamp.optional(),
+        requested: z.strictObject({ inSeconds: z.number(), outSeconds: z.number() }).optional(),
+        window: timingRange.optional(),
+      })
+    ),
+    moved: z.array(
+      z.strictObject({
+        id: z.string(),
+        trackId: z.string().optional(),
+        before: timingRange,
+        after: timingRange,
+      })
+    ),
+    removed: z.array(z.strictObject({ id: z.string(), trackId: z.string(), ...bounds })),
+    lostTransitions: z.array(
+      z.strictObject({ trackId: z.string(), leftId: z.string(), rightId: z.string() })
+    ),
+    linked: z.array(z.string()),
+    resultDuration: z.number(),
+    confirmation: z.uuid().optional(),
+  })
+  .optional()
+  .describe(
+    'Source and result seconds. Confirm only after you check lost transitions and removed intervals.'
+  );
+export type EditingSpeedEffects = NonNullable<z.infer<typeof speedEffects>>;
 const inserted = receipt.extend({ id: z.string(), ...bounds });
 const resultSlices = z
   .array(z.strictObject(bounds))
@@ -714,6 +856,10 @@ const project = receipt.extend({
   duration: z.number(),
   mode: z.enum(['basic', 'advanced']),
   autosave: z.boolean(),
+  name: z.string().optional(),
+  history: z
+    .array(z.strictObject({ id: z.string(), target: z.string(), applied: z.boolean() }))
+    .optional(),
   resultDuration: z.number().describe('Main edit duration in seconds, without presentation cards.'),
   frameTimeline: z
     .union([
@@ -779,6 +925,7 @@ const pointInspection = receipt.extend({
   scene: z.strictObject({
     at: z.number(),
     sourceTime: z.number(),
+    rate: z.number().nonnegative().describe('Local playback speed. A held frame has speed zero.'),
     segment: z.string(),
     width: z.number(),
     height: z.number(),
@@ -806,6 +953,25 @@ const pointInspection = receipt.extend({
     }),
     window: fractions.describe('Viewport fractions before 3D projection.'),
     visibleSource: fractions.describe('Source fractions after 2D clipping, before 3D projection.'),
+    videos: z
+      .array(
+        z.strictObject({
+          trackId: z.string(),
+          clipId: z.string(),
+          sourceId: z.string(),
+          sourceTime: z.number(),
+          rate: z.number().nonnegative(),
+          fit: z.enum(['contain', 'cover']),
+          side: z.enum(['left', 'right']).optional(),
+          cell: fractions,
+          visibleSource: fractions,
+          window: fractions,
+        })
+      )
+      .optional()
+      .describe(
+        'Cell and window use montage fractions before scene effects. Each visibleSource uses original source fractions.'
+      ),
     focus: z.array(z.strictObject({ id: z.string(), family: z.string() })),
     layers: z
       .array(
@@ -813,6 +979,8 @@ const pointInspection = receipt.extend({
           id: z.string(),
           kind: z.enum(['title', 'annotation', ...graphicKinds]),
           strokeWidth: z.number().optional(),
+          privacy: privacy.optional(),
+          graphicTrack: id.optional(),
           source: fractions.optional(),
           shadow: z.number().optional(),
           unavailable: z.enum(['protected', 'outside-crop']).optional(),
@@ -862,10 +1030,158 @@ function tool<Name extends string, Fields extends z.ZodRawShape, Output extends 
   };
 }
 
+const exportProfile = z.strictObject({
+  container: renderReceiptSchema.shape.container,
+  codec: renderReceiptSchema.shape.video,
+  audio: renderReceiptSchema.shape.audio,
+});
+// Desktop requires an explicit Gallery action. The command clients cannot launch it.
+const exportProvider = renderIntentSchema.shape.provider.unwrap().exclude(['auto', 'desktop']);
+const providerStatus = z.discriminatedUnion('status', [
+  z.strictObject({
+    provider: exportProvider,
+    status: z.literal('available'),
+    profiles: z
+      .array(exportProfile)
+      .min(1)
+      .max(32)
+      .refine(
+        (items) =>
+          new Set(items.map(({ container, codec, audio }) => [container, codec, audio].join('/')))
+            .size === items.length
+      ),
+  }),
+  z.strictObject({
+    provider: exportProvider,
+    status: z.literal('unavailable'),
+    reason: z.enum([
+      'not-configured',
+      'permission-required',
+      'offline',
+      'incompatible',
+      'unsupported',
+    ]),
+  }),
+]);
+
+const sizeIntent = renderIntentSchema.safeExtend({
+  provider: z.literal('server'),
+  preset: z.literal('size'),
+  codec: z.literal('avc'),
+  targetBytes: renderIntentSchema.shape.targetBytes.unwrap(),
+});
+
+/** This advisory read grants no permission to export or send the project. */
+const capabilities = tool(
+  'export.capabilities',
+  'Check video formats for a saved Advanced project. Use the version from project.inspect. ' +
+    'Send only version for default settings. ' +
+    'To check a local MP4 size target, include container and render together. ' +
+    'The file size can differ from the target. Each export checks its settings again.',
+  { version, container: z.literal('mp4').optional(), render: sizeIntent.optional() },
+  z.strictObject({
+    version,
+    providers: z
+      .array(providerStatus)
+      .min(1)
+      .max(exportProvider.options.length)
+      .refine((items) => new Set(items.map((item) => item.provider)).size === items.length),
+  })
+);
+function pairedFilter(value: z.infer<typeof capabilities.input>) {
+  return (value.container !== undefined) === (value.render !== undefined);
+}
+
+export const exportCapabilitiesTool = {
+  ...capabilities,
+  input: capabilities.input.refine(pairedFilter),
+  request: capabilities.request.refine(pairedFilter),
+};
+export type ExportCapabilities = z.infer<typeof exportCapabilitiesTool.output>;
+
+const exportRange = z
+  .strictObject(bounds)
+  .refine(({ start, end }) => end > start)
+  .describe('Start and end in seconds on the main result timeline. Excludes intro and outro.');
+const exportMaterial = z.discriminatedUnion('kind', [
+  z
+    .strictObject({
+      kind: z.literal('frame'),
+      time: bounds.start,
+      resolution: z.enum(VideoResolutionPreset).optional(),
+    })
+    .describe('One PNG at a result time in seconds.'),
+  z
+    .strictObject({
+      kind: z.literal('audio'),
+      scope: z.enum(['full', 'selection']),
+      selection: exportRange.optional(),
+    })
+    .refine((item) => (item.scope === 'selection') === !!item.selection)
+    .describe('WAV mix. Include selection only for scope selection.'),
+  z
+    .strictObject({
+      kind: z.literal('animation'),
+      format: z.enum(['gif', 'webp']),
+      fps: z.literal([10, 15, 20]),
+      resolution: z.enum([
+        VideoResolutionPreset.P360,
+        VideoResolutionPreset.P480,
+        VideoResolutionPreset.P720,
+      ]),
+      selection: exportRange.refine(({ start, end }) => end - start <= 10),
+    })
+    .describe('A result range of up to 10 seconds, up to 1280 by 720 pixels.'),
+  z
+    .strictObject({
+      kind: z.literal('subtitles'),
+      format: z.enum(['srt', 'vtt']),
+      ids: z.array(id).min(1).max(20000).optional(),
+      language: z.string().max(128).optional(),
+      onlyShown: z.boolean().optional(),
+      normalizeOverlaps: z.boolean().optional(),
+    })
+    .refine((item) => !item.normalizeOverlaps || item.format === 'srt')
+    .describe(
+      'Omit ids for all text. Set onlyShown for visible cues. Normalize overlaps in SRT only.'
+    ),
+  z.strictObject({
+    kind: z.literal('chapters'),
+    format: z.enum(['txt', 'csv']),
+    source: z.enum(['all', 'scenes', 'markers']),
+  }),
+  z.strictObject({ kind: z.literal('markers'), format: z.enum(['txt', 'csv']) }),
+  z
+    .strictObject({ kind: z.literal('report') })
+    .describe('Markdown review report with project details, comments and event data.'),
+]);
+
+export function editingMaterialExtension(material: z.infer<typeof exportMaterial>) {
+  switch (material.kind) {
+    case 'report':
+      return 'md';
+    case 'frame':
+      return 'png';
+    case 'audio':
+      return 'wav';
+    case 'animation':
+    case 'chapters':
+    case 'markers':
+    case 'subtitles':
+      return material.format;
+  }
+}
+
 const renderOverrides = z
   .strictObject({
-    frameRate: z.literal([0, 24, 30, 60]).optional(),
-    frameRateMode: z.enum(['constant', 'adaptive']).optional(),
+    frameRate: z
+      .literal([0, 24, 30, 60])
+      .optional()
+      .describe('Use 0 for source timing or 24, 30, or 60 for a fixed rate in FPS.'),
+    frameRateMode: z
+      .literal('constant')
+      .optional()
+      .describe('For compatibility. Leave this field out of new requests.'),
     quality: z.enum(VideoQuality).optional(),
     resolution: z.enum(VideoResolutionPreset).optional(),
     detailEnhancement: z.enum(['off', 'bicubic-sharpen', 'clark-x2']).optional(),
@@ -959,6 +1275,16 @@ const job = z.strictObject({
     ])
     .optional(),
   file: z.string().optional(),
+  audioRequirement: z
+    .literal('presentation-aac')
+    .optional()
+    .describe(
+      'MP4 presentation effects need AAC. Keep effects and sound. Use WebM only if permitted.'
+    ),
+  mediaId: z
+    .string()
+    .optional()
+    .describe('Published Gallery recording. No profile file for this destination.'),
   error: z.string().optional(),
 });
 const selection = { active: z.string().nullable() };
@@ -1039,7 +1365,521 @@ export const newProjectTool = tool(
     profile: speechProfile,
   })
 );
+/** The viewer and the agent share command shapes. The editor supplies its domain parsers. */
+export function montageEditSchema(fields: {
+  framing: z.ZodType;
+  layerStyle: z.ZodType;
+  structure: z.ZodType;
+  lane: z.ZodType;
+  rate: z.ZodType;
+  maxFade: number;
+  maxOffset: number;
+  minVolume: number;
+  maxVolume: number;
+  appearance: z.ZodType;
+  style: z.ZodType;
+  composition: z.ZodType;
+  position: z.ZodType;
+  decoration: z.ZodType;
+  webcamLayout: z.ZodType;
+  gain: z.ZodType;
+  audio: z.ZodType;
+  settings: z.ZodType;
+}) {
+  const id = z.string().min(1).max(512);
+  const instant = z.number().nonnegative();
+  const audioFade = instant.max(fields.maxFade);
+  const range = z.strictObject({ start: instant, end: z.number().positive() });
+  const selection = { trackId: id, clipId: id };
+  const sync = z.array(id).exactOptional();
+  const clipSelection = { ...selection, sync, group: z.array(id).min(2).exactOptional() };
+  const libraryInsert = z.strictObject({
+    kind: z.literal('insert'),
+    sync,
+    overwrite: z.literal(true).exactOptional(),
+    still: z.literal(true).exactOptional(),
+    insertRange: range.exactOptional(),
+    trackId: id,
+    mediaId: id,
+    mute: z.boolean().describe('Set false on an existing track. Only a new track can start muted.'),
+    camera: z.boolean().exactOptional(),
+    expected: z.strictObject({ id, duration: z.number().positive() }),
+    time: instant,
+    newTrack: z.boolean(),
+    ripple: z.boolean(),
+  });
+  return z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('copy-clips'),
+      token: z.uuid(),
+      ...selection,
+      group: z.array(id).min(2).exactOptional(),
+    }),
+    z.strictObject({
+      kind: z.literal('paste-clips'),
+      token: z.uuid(),
+      time: instant,
+      toTrackId: id,
+      ripple: z.boolean(),
+    }),
+    z.strictObject({
+      kind: z.literal('insert-batch'),
+      items: z.array(libraryInsert),
+      audio: z.array(
+        z.strictObject({
+          mediaId: id,
+          lane: z.enum(['music', 'voiceover']),
+          time: instant,
+          duration: z.number().positive(),
+        })
+      ),
+    }),
+    z.strictObject({
+      kind: z.literal('clip-timing'),
+      destination: id.exactOptional(),
+      clips: z.array(id).min(1),
+      follow: z.boolean(),
+      items: z
+        .array(
+          z.strictObject({
+            kind: z.enum([
+              'shape',
+              'effect',
+              'label',
+              'focus',
+              'cursor',
+              'press',
+              'music',
+              'voiceover',
+              'sound',
+              'caption',
+            ]),
+            itemId: id,
+          })
+        )
+        .min(1),
+    }),
+    z.strictObject({
+      kind: z.literal('replace-source'),
+      sourceId: id,
+      mediaId: id,
+      expected: z.strictObject({ id, duration: z.number().positive() }),
+    }),
+    z
+      .strictObject({
+        kind: z.literal('structure'),
+        value: fields.structure.exactOptional(),
+        operation: z
+          .strictObject({
+            mode: z.enum(['duplicate', 'move', 'delete']),
+            start: instant,
+            end: z.number().positive(),
+            at: instant,
+            music: z.boolean(),
+            graphics: z.boolean(),
+          })
+          .refine(({ start, end }) => end > start)
+          .exactOptional(),
+      })
+      .refine(({ value, operation }) => Boolean(value) !== Boolean(operation)),
+    z.strictObject({ kind: z.literal('layer-style'), trackId: id, value: fields.layerStyle }),
+    z.strictObject({ kind: z.literal('style-visibility'), trackId: id, visible: z.boolean() }),
+    z.strictObject({
+      kind: z.literal('appearance'),
+      trackId: id,
+      clipId: id.exactOptional(),
+      value: fields.appearance,
+    }),
+    z.strictObject({
+      kind: z.literal('style'),
+      trackId: id,
+      style: fields.style,
+      replace: z.boolean(),
+    }),
+    z.strictObject({ kind: z.literal('remove-style'), trackId: id, styleId: id }),
+    z.strictObject({
+      kind: z.literal('target'),
+      family: z.enum(['focus', 'shape', 'label', 'effect']),
+      itemId: id,
+      toTrackId: id.nullable(),
+    }),
+    z.strictObject({ kind: z.literal('split-style'), trackId: id, styleId: id, time: instant }),
+    z.strictObject({
+      kind: z.literal('join'),
+      trackId: id,
+      leftId: id,
+      rightId: id,
+      settings: fields.settings.nullable(),
+    }),
+    z.strictObject({ kind: z.literal('split'), ...selection, time: instant }),
+    libraryInsert,
+    z.strictObject({
+      kind: z.literal('trim'),
+      partnerId: id.exactOptional(),
+      ...selection,
+      edge: z.enum(['start', 'end']),
+      sourceTime: instant,
+    }),
+    z.strictObject({ kind: z.literal('remove'), ...clipSelection, ripple: z.boolean() }),
+    z.strictObject({
+      kind: z.enum(['move', 'duplicate']),
+      solo: z.literal(true).exactOptional(),
+      ...clipSelection,
+      toTrackId: id,
+      time: instant,
+      ripple: z.boolean(),
+      closeGap: z.boolean().optional(),
+      overwrite: z.literal(true).exactOptional(),
+    }),
+    z.strictObject({ kind: z.literal('lock'), trackId: id, locked: z.boolean() }),
+    z.strictObject({
+      kind: z.literal('visibility'),
+      trackId: id,
+      visible: z.boolean(),
+      lane: fields.lane.exactOptional(),
+    }),
+    z.strictObject({ kind: z.literal('order'), trackId: id, index: z.int().nonnegative() }),
+    z.strictObject({ kind: z.literal('shift'), trackId: id, seconds: z.number() }),
+    z.strictObject({ kind: z.literal('composition'), value: fields.composition }),
+    z.strictObject({ kind: z.literal('position'), trackId: id, value: fields.position }),
+    z.strictObject({ kind: z.literal('remove-position'), trackId: id, keyId: id }),
+    z.strictObject({
+      kind: z.literal('framing-default'),
+      fit: z.enum(['auto', 'contain', 'cover']).describe('Apply this rule only to new clips.'),
+    }),
+    z.strictObject({
+      kind: z.literal('canvas-layout'),
+      enabled: z
+        .boolean()
+        .describe('Use canvas dimensions for the montage. Remove the full frame crop first.'),
+    }),
+    z.strictObject({
+      kind: z.literal('clip-framing'),
+      changes: z
+        .array(
+          z.strictObject({
+            clipId: id,
+            value: fields.framing
+              .nullable()
+              .describe('Replace the placement. Use null to reset the clip.'),
+          })
+        )
+        .min(1)
+        .describe('Use each clip ID once. The editor applies all changes together.'),
+    }),
+    z.strictObject({
+      kind: z.literal('clip-fade'),
+      ...selection,
+      edge: z.enum(['start', 'end']),
+      seconds: z.number().min(0).max(172800),
+    }),
+    z.strictObject({
+      kind: z.literal('sync'),
+      ...selection,
+      seconds: z.number().min(-86400).max(86400),
+    }),
+    z.strictObject({
+      kind: z.literal('decoration'),
+      trackId: id,
+      value: fields.decoration.nullable(),
+    }),
+    z.strictObject({
+      kind: z.literal('hidden'),
+      trackId: id,
+      before: range.nullable(),
+      after: range.nullable(),
+    }),
+    z.strictObject({ kind: z.literal('add-track'), trackId: id }),
+    z.strictObject({
+      kind: z.literal('webcam-layout'),
+      trackId: id,
+      value: fields.webcamLayout,
+    }),
+    z.strictObject({ kind: z.literal('rename-track'), trackId: id, name: z.string().max(256) }),
+    z.strictObject({ kind: z.literal('delete-track'), trackId: id }),
+    z.strictObject({
+      kind: z.literal('clip-audio'),
+      ...selection,
+      patch: z
+        .strictObject({
+          muted: z.boolean().exactOptional(),
+          offset: z.number().min(-fields.maxOffset).max(fields.maxOffset).exactOptional(),
+          volume: z.number().min(fields.minVolume).max(fields.maxVolume).nullable().exactOptional(),
+          fadeIn: audioFade.exactOptional(),
+          fadeOut: audioFade.exactOptional(),
+          speedMode: z.enum(['speed', 'mute']).exactOptional(),
+        })
+        .refine((value) => Object.keys(value).length > 0),
+    }),
+    z.strictObject({
+      kind: z.literal('track-audio'),
+      trackId: id,
+      audio: fields.audio,
+    }),
+    z.strictObject({ kind: z.literal('gain'), trackId: id, gain: fields.gain }),
+    z.strictObject({ kind: z.literal('remove-gain'), trackId: id, gainId: id }),
+    z.strictObject({
+      kind: z.literal('detach'),
+      ...selection,
+      lane: z.enum(['voiceover', 'music']),
+    }),
+    z.strictObject({
+      kind: z.literal('sound'),
+      soundId: id,
+      edit: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('remove') }),
+        z.strictObject({
+          kind: z.literal('fade'),
+          edge: z.enum(['fadeIn', 'fadeOut']),
+          seconds: audioFade,
+        }),
+        z.strictObject({
+          kind: z.enum(['move', 'split', 'trim-start', 'trim-end']),
+          time: instant,
+        }),
+        z.strictObject({ kind: z.literal('settings'), audio: fields.audio }),
+      ]),
+    }),
+    z.strictObject({
+      kind: z.literal('cut'),
+      sync,
+      discard: z.boolean().exactOptional(),
+      trackId: id,
+      range,
+      mode: z.enum(['ripple', 'background']),
+      requested: range.optional(),
+      cutId: id.optional(),
+    }),
+    z.strictObject({ kind: z.literal('restore'), trackId: id, cutId: id }),
+    z
+      .strictObject({
+        kind: z.literal('speed'),
+        anchorEnd: z.literal(true).exactOptional(),
+        spacing: z
+          .enum(['ripple', 'free', 'shift', 'overwrite'])
+          .exactOptional()
+          .describe(
+            'Ripple moves all later clips. Shift moves collisions. Free needs space. Overwrite trims neighbors.'
+          ),
+        trackIds: z
+          .array(id)
+          .nonempty()
+          .describe('Primary video first. Add the linked camera track to retime it.'),
+        microphoneSoundIds: z
+          .array(id)
+          .nonempty()
+          .exactOptional()
+          .describe('One sound ID per linked microphone. Read sequence.sounds first.'),
+        range,
+        rate: fields.rate.optional(),
+        ramp: rampField,
+        audio: z.enum(['speed', 'mute']).optional(),
+      })
+      .refine(validSpeedGoal)
+      .meta(speedGoal),
+    z.strictObject({
+      kind: z.literal('hold'),
+      ...selection,
+      hold: z.strictObject({
+        id,
+        at: instant,
+        frameTime: instant,
+        frameDuration: z.number().positive(),
+        duration: z.number().positive(),
+        shiftCamera: z.boolean(),
+        shiftAudio: z.boolean(),
+      }),
+    }),
+    z.strictObject({
+      kind: z.literal('update-hold'),
+      ...selection,
+      holdId: id,
+      patch: z
+        .strictObject({
+          at: instant.optional(),
+          duration: z.number().positive().optional(),
+          shiftCamera: z.boolean().optional(),
+          shiftAudio: z.boolean().optional(),
+        })
+        .nullable(),
+    }),
+  ]);
+}
+
+const montageValue = (path: string) =>
+  z
+    .record(z.string(), z.unknown())
+    .describe('Use fields ' + path + ' and preserve the other properties.');
+const montageId = z.string().min(1).max(512);
+export const projectControlSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('rename'), name: z.string().trim().min(1).max(256) }),
+  z.strictObject({ kind: z.literal('autosave'), enabled: z.boolean() }),
+  z.strictObject({ kind: z.literal('mode'), mode: z.enum(['basic', 'advanced']) }),
+  z.strictObject({ kind: z.literal('reset'), sourceId: montageId.optional() }),
+  z.strictObject({
+    kind: z.literal('history'),
+    direction: z.union([z.literal('start'), z.strictObject({ entryId: montageId })]),
+  }),
+  z.strictObject({
+    kind: z.literal('project-cover'),
+    url: z
+      .string()
+      .max(512 * 1024)
+      .regex(/^data:image\/(webp|png);base64,[A-Za-z0-9+/]+=*$/),
+  }),
+]);
+
+const clipCoordinate = z.number().min(0).max(1);
+const clipBounds = z
+  .strictObject({
+    x: clipCoordinate,
+    y: clipCoordinate,
+    width: z.number().positive().max(1),
+    height: z.number().positive().max(1),
+  })
+  .refine((rect) => rect.x + rect.width <= 1 && rect.y + rect.height <= 1);
+const clipOffset = z.number().min(-20).max(20).describe('Offset in fractions of the cell.');
+
+const montageEdit = montageEditSchema({
+  framing: z.strictObject({
+    fit: z.enum(['contain', 'cover']).optional().describe('Omit to use the composition.'),
+    crop: clipBounds
+      .optional()
+      .describe('Visible source fractions. Preserve the basis to trim in place.'),
+    basis: clipBounds
+      .optional()
+      .describe('Source fractions at the last fit. Omit for the entire source.'),
+    scale: z.number().min(0.01).max(20).optional(),
+    offsetX: clipOffset.optional(),
+    offsetY: clipOffset.optional(),
+    anchor: z
+      .strictObject({
+        x: clipCoordinate,
+        y: clipCoordinate,
+        atX: clipCoordinate,
+        atY: clipCoordinate,
+      })
+      .optional()
+      .describe('Align source point x,y with cell point atX,atY.'),
+  }),
+  appearance: montageValue('sequence.tracks.appearance'),
+  style: montageValue('sequence.tracks.styles'),
+  layerStyle: montageValue('sequence.tracks.layerStyle'),
+  composition: montageValue('sequence.composition'),
+  position: montageValue('sequence.tracks.position'),
+  decoration: montageValue('sequence.tracks.decoration'),
+  webcamLayout: montageValue('sequence.tracks.webcam'),
+  audio: z
+    .strictObject({
+      muted: z.boolean(),
+      volume: z.number().min(0).max(2),
+      audioProcessing: z.record(z.string(), z.unknown()).exactOptional(),
+    })
+    .describe(
+      'Use muted and volume from the selected track or sound. Keep audioProcessing to retain effects. ' +
+        'The editor preserves ranges and mutes.'
+    ),
+  gain: montageValue('sequence.tracks.gains'),
+  settings: montageValue('sequence.tracks.joins.settings'),
+  structure: z.strictObject({
+    scenes: z
+      .array(
+        z.strictObject({
+          id: montageId,
+          ...bounds,
+          title: z.string().max(160),
+          excluded: z.boolean(),
+          chapter: z.boolean(),
+        })
+      )
+      .max(5000),
+    markers: z
+      .array(
+        z.strictObject({
+          id: montageId,
+          title: z.string().max(160),
+          time: z.number().nonnegative(),
+          color: z.enum(['blue', 'teal', 'gold', 'rose', 'violet']),
+          chapter: z.boolean(),
+          clipId: montageId.optional(),
+        })
+      )
+      .max(20000),
+  }),
+  lane: z.enum(['zoom', 'annotationEffects', 'cursorMotion', 'mouse', 'keyboard']),
+  rate: continuousRate,
+  maxFade: 60,
+  maxOffset: 86400,
+  minVolume: 0,
+  maxVolume: 2,
+});
+
+const templateTool = z.enum([
+  'text',
+  'shape',
+  'graphic',
+  'audio',
+  'source-style',
+  'zoom',
+  'spatial',
+  'cursor',
+  'webcam',
+  'captions',
+  'background',
+  'watermark',
+]);
+const templateTarget = z.string().min(1).max(8192);
+const templateGroup = z.string().min(1).max(64);
+
 export const editingTools = [
+  tool(
+    'templates.read',
+    'Read the templates and targets for one inspector tool. Use key, groups, id and revision with templates.apply.',
+    { version, tool: templateTool },
+    z.strictObject({
+      version,
+      profile: z.enum(['ready', 'unavailable']),
+      templates: z.array(
+        z.strictObject({
+          id: montageId,
+          revision: montageId,
+          groups: z.array(templateGroup),
+          builtin: z.boolean(),
+        })
+      ),
+      targets: z.array(
+        z.strictObject({
+          key: templateTarget,
+          lane: z.string(),
+          id: z.string().optional(),
+          groups: z.array(templateGroup),
+          optional: z.array(templateGroup),
+          locked: z.boolean(),
+        })
+      ),
+    })
+  ),
+  tool(
+    'templates.apply',
+    'Apply selected groups from a saved template or another target. Use templates.read for keys and revisions.',
+    {
+      version,
+      requestId: write.requestId,
+      tool: templateTool,
+      target: templateTarget,
+      source: z.union([
+        z.strictObject({ target: templateTarget }),
+        z.strictObject({ templateId: montageId, revision: montageId }),
+      ]),
+      groups: z
+        .array(templateGroup)
+        .min(1)
+        .max(32)
+        .refine((keys) => new Set(keys).size === keys.length),
+      dryRun: z.boolean().optional(),
+    },
+    receipt.extend({ changed: z.boolean(), applied: z.boolean() })
+  ),
   tool(
     'voice.profile',
     'Read the current Gallery speech profile and its provider binding without generating audio. Null if unavailable.',
@@ -1116,13 +1956,26 @@ export const editingTools = [
   ),
   tool(
     'project.list',
-    'List available Gallery video projects and the active session.',
-    {},
+    'List Gallery projects and the active session. In Gallery, request materials for project.fromLibrary.',
+    { materials: z.boolean().optional() },
     z.strictObject({
       ...selection,
       version: z.uuid(),
       projects: z.array(z.strictObject({ id: z.string(), name: z.string() })),
+      materials: z.array(z.strictObject({ id: z.string(), name: z.string() })).optional(),
     })
+  ),
+  tool(
+    'project.copy',
+    'Duplicate the saved active project. Wait for the new active project ID, then inspect the copy.',
+    navigation,
+    z.strictObject({ active: z.string().min(1) })
+  ),
+  tool(
+    'project.fromLibrary',
+    'Create a project from a listed local video. Close the saved project first and list materials in Gallery.',
+    { ...navigation, mediaId: montageId },
+    z.strictObject({ active: z.string().min(1) })
   ),
   tool(
     'project.open',
@@ -1160,6 +2013,10 @@ export const editingTools = [
             'at 1x for each scene. Use an empty source list for a still. Includes rhythm.'
         ),
       media: z.boolean().optional(),
+      history: z
+        .boolean()
+        .optional()
+        .describe('Read history IDs for project.manage. Omit at and paging.'),
       rhythm: z
         .boolean()
         .optional()
@@ -1172,6 +2029,7 @@ export const editingTools = [
   tool(
     'tracks.read',
     'Read track data and switches. Omit path for all fields or select a path like ["zoom","regions"].' +
+      ' Read ["sequence"] for tracks, sources and joins. Read ["canvasComments"] for overlay IDs.' +
       ' Read ["clips"] for exact video clip IDs, source bounds and timeline edits.' +
       ' Page objects without id or at, or captured event references. Use no path with pages.',
     {
@@ -1184,6 +2042,7 @@ export const editingTools = [
           z
             .strictObject({
               kind: z.literal('captured'),
+              sourceId: id.optional(),
               start: z.number().min(0).max(86400).optional(),
             })
             .describe(
@@ -1209,6 +2068,11 @@ export const editingTools = [
               'Read up to 16 seconds of saved music. Returns file start, end, ' +
                 'estimated BPM, first beat, confidence and suggested beatMarkers for this window. ' +
                 'A null estimate means no stable pulse.'
+            ),
+          z
+            .strictObject({ kind: z.literal('fonts'), portable: z.boolean().optional() })
+            .describe(
+              'List bundled and imported fonts. Set portable to require embedding permission.'
             ),
           z
             .strictObject({ kind: z.literal('audio-effects') })
@@ -1243,17 +2107,157 @@ export const editingTools = [
       version,
       projectId: id,
       enabled: z.record(z.string(), z.boolean()),
+      outputVisible: z.record(z.string(), z.boolean()),
       locked: z.record(z.string(), z.boolean()),
       value: z.json(),
     })
   ),
   tool(
+    'graphics.transform',
+    'Move, rotate or scale all members of a graphic group. Use the group ID from annotationEffects.graphicGroups. ' +
+      'Give the result time at which the group is visible. Coordinates are fractions of the plane.',
+    {
+      version,
+      requestId: write.requestId,
+      groupId: z.string().min(1).max(8192),
+      at: z.number().nonnegative(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      rotation: z.number().describe('Absolute angle in degrees.').optional(),
+      scale: z.number().positive().describe('Absolute uniform scale.').optional(),
+      dryRun: z.boolean().optional(),
+    },
+    receipt.extend({ applied: z.boolean() })
+  ),
+  tool(
+    'project.manage',
+    'Change the active project. Use project.inspect with history for entry IDs. Reset replaces edits. ' +
+      'Save first and ask the user before a reset. The cover must be 320 by 180 pixels.',
+    {
+      version,
+      requestId: write.requestId,
+      edit: projectControlSchema,
+    },
+    receipt
+  ),
+  tool(
+    'audio.measure',
+    'Measure the accepted mix. Omit range for the whole project. Report loudness in LUFS and true peak in dBTP.',
+    {
+      version,
+      range: z
+        .strictObject(bounds)
+        .refine(({ start, end }) => end > start)
+        .optional(),
+    },
+    z.strictObject({
+      version,
+      report: z.strictObject({
+        status: z.enum(['measured', 'no-audio', 'silent', 'too-short']),
+        loudness: z.number().nullable(),
+        truePeak: z.number().nullable(),
+        peakTime: z.number().nullable(),
+        peakChannel: z.number().nullable(),
+        overloadTime: z.number().nullable(),
+        gainDb: z.number(),
+        limited: z.boolean(),
+        normalizedLoudness: z.number().nullable(),
+        normalizedTruePeak: z.number().nullable(),
+        mainStart: z.number(),
+        mainDuration: z.number(),
+        choices: z
+          .array(
+            z.strictObject({ time: z.number(), db: z.number(), window: z.strictObject(bounds) })
+          )
+          .optional(),
+        peakOverflow: z.literal(true).optional(),
+        peakCount: z.number().int().nonnegative().optional(),
+        peakActive: z.boolean().optional(),
+        fragmentOffset: z.number().optional(),
+        presentationStereo: z.literal(true).optional(),
+      }),
+    })
+  ),
+  tool(
+    'audio.peaks',
+    'Use a full audio.measure on this version. Select zero-based indices from report.choices to reduce peaks. ' +
+      'Use remove to clear the previous correction. Measure again after a mix change.',
+    {
+      version,
+      requestId: write.requestId,
+      action: z.enum(['apply', 'remove']),
+      indices: z
+        .array(z.number().int().nonnegative())
+        .min(1)
+        .refine((values) => new Set(values).size === values.length)
+        .optional(),
+      dryRun: z.boolean().optional(),
+    },
+    receipt.extend({ applied: z.boolean() })
+  ),
+  tool(
+    'frames.step',
+    'Find the previous (-1) or next (1) frame time on the main result timeline. Render that time to check the frame.',
+    { version, time: z.number().nonnegative(), direction: z.literal([-1, 1]) },
+    z.strictObject({ version, time: z.number().nonnegative() })
+  ),
+  tool(
+    'montage.source',
+    'List available local video and audio. For insert-batch.audio use the listed audio mediaId directly. ' +
+      'Supply a video mediaId for insert or replace-source. For microphone replacement, select microphone:true. ' +
+      'Read the source id and duration. ' +
+      'Pass only those two fields as expected. Check the version before each operation.',
+    { version, mediaId: montageId.optional() },
+    z.strictObject({
+      version,
+      materials: z
+        .array(
+          z.strictObject({
+            mediaId: montageId,
+            name: z.string(),
+            mimeType: z.string(),
+            kind: z.string(),
+            duration: z.number().positive().optional(),
+            microphone: z.literal(true).optional(),
+          })
+        )
+        .optional(),
+      source: z
+        .strictObject({
+          id: montageId,
+          duration: z.number().positive(),
+          width: z.number().nonnegative(),
+          height: z.number().nonnegative(),
+          hasAudio: z.boolean(),
+          role: z.enum(['display', 'camera', 'microphone', 'system']).optional(),
+          version: z.string().optional(),
+        })
+        .optional(),
+    })
+  ),
+  tool(
+    'montage.edit',
+    'Edit one project sequence. Read tracks.read path ["sequence"] first. Use result seconds for time and ranges. ' +
+      'Use sourceTime for trim. For copy-clips and paste-clips, supply the same new UUID token. ' +
+      'Use clip-framing for placement and crop. Use framing-default for future inserts. ' +
+      'Dry runs skip the clipboard and reject batches with audio. Read the sequence after each write.',
+    {
+      version,
+      requestId: write.requestId,
+      edit: montageEdit,
+      dryRun: z.boolean().optional(),
+      confirmSpeed,
+    },
+    receipt.extend({ applied: z.boolean(), speed: speedEffects })
+  ),
+  tool(
     'tracks.switch',
-    'Use tracks.read version to enable or lock tracks. Respect locks. Source video stays enabled. ' +
+    'Use the tracks.read version. Set enabled for inclusion, outputVisible for output, locked for editing. ' +
       'For mouse, keyboard and cursorMotion examples see editor.guide action click or tools click.',
     {
       ...write,
       enabled: z.partialRecord(z.enum(editorTrackSwitches), z.boolean()).optional(),
+      outputVisible: z.partialRecord(z.enum(editorOutputSwitches), z.boolean()).optional(),
       locked: z.partialRecord(lockableTrack, z.boolean()).optional(),
     },
     receipt
@@ -1278,23 +2282,7 @@ export const editingTools = [
     { ...write, ...focus },
     inserted
   ),
-  tool(
-    'voice.generate',
-    'Generate and attach one saved narration cue using its configured Gallery speech model. ' +
-      'Requires explicit permission for paid text transfer to the named provider and model. ' +
-      'For retry-attachment, repeat the identical request while the take ' +
-      'is available. Never retry with a new UUID after an uncertain result.',
-    {
-      ...write,
-      textId: id,
-      selection: voiceSelection.describe(
-        'Use ai list to verify the approved model, provider and destinationBinding.'
-      ),
-      muteSource: z.boolean().optional(),
-      volume: z.number().min(0).max(2).optional(),
-    },
-    receipt.extend({ ids: z.array(id), warning: z.literal('source-silent').optional() })
-  ),
+  voiceGenerateTool(),
   tool(
     'audio.import',
     'Import a granted --audio basename without a text cue. Place at result seconds. ' +
@@ -1323,19 +2311,27 @@ export const editingTools = [
   tool(
     'media.import',
     'Import an authorized PNG, JPEG or WebP (16 MiB). ' +
-      'For intro or outro, also accept MP4, MOV or WebM (512 MiB). ' +
+      'For intro, outro or clip, also accept MP4, MOV or WebM (512 MiB). ' +
+      'For font, use a granted TTF, OTF, WOFF or WOFF2 file (12 MiB) and read the fonts catalog after import. ' +
+      'For clip, save first. Use the returned mediaId with montage.source, then montage.edit insert. ' +
       'On presentation-media:audio-decoder retry with muted:true and a new requestId if silent video is suitable. ' +
-      'Use the basename granted by serve, call or mcp --media. Returns the attached project asset ID.',
+      'Use the basename granted by serve, call or mcp --media.',
     {
       ...write,
-      target: z.enum(editingImageTargets),
+      target: z.enum([...editingImageTargets, 'clip', 'font']),
       muted: z.boolean().optional(),
       file: z
         .string()
         .max(255)
-        .regex(/^[^/\\:\p{Cc}]+\.(png|jpe?g|webp|mp4|mov|webm)$/iu),
+        .regex(/^[^/\\:\p{Cc}]+\.(png|jpe?g|webp|mp4|mov|webm|ttf|otf|woff2?)$/iu),
     },
-    receipt.extend({ assetId: id })
+    receipt
+      .extend({
+        assetId: id.optional(),
+        mediaId: montageId.optional(),
+        font: z.enum(['added', 'duplicate', 'restored']).optional(),
+      })
+      .refine(({ assetId, mediaId, font }) => [assetId, mediaId, font].filter(Boolean).length === 1)
   ),
   tool(
     'voice.attach',
@@ -1371,6 +2367,7 @@ export const editingTools = [
     {
       ...write,
       dryRun: z.boolean().optional(),
+      confirmSpeed,
       edit: z.discriminatedUnion('kind', [
         z
           .strictObject({
@@ -1415,7 +2412,7 @@ export const editingTools = [
         ...insertions,
       ]),
     },
-    receipt.extend({ id: z.string().min(1).max(8192) })
+    receipt.extend({ id: z.string().min(1).max(8192), speed: speedEffects })
   ),
   tool(
     'frames.render',
@@ -1425,6 +2422,9 @@ export const editingTools = [
       'On protected-source, use result times and omit timeDomain. Keep protective edits in place.',
     {
       version,
+      sourceId: id
+        .optional()
+        .describe('Select an original from tracks.read sequence.sources. Use timeDomain source.'),
       timeDomain: z.enum(['source', 'result']).optional(),
       settings: renderOverrides.describe(
         'Copy settings from export.start for result frames. Check each returned frame time.'
@@ -1441,6 +2441,7 @@ export const editingTools = [
     {
       version,
       requestId: write.requestId,
+      sourceId: id.optional().describe('Select the original for a source audio preview.'),
       waitMs: z
         .int()
         .min(0)
@@ -1470,13 +2471,44 @@ export const editingTools = [
     },
     job
   ),
+  exportCapabilitiesTool,
   tool(
     'export.start',
-    'Export saved video or a portable archive to the profile directory. Poll export.status for completion.',
+    'Export saved video, archive or material. Use waitMs. Poll export.status only while running.',
     {
       ...write,
-      format: z.enum(['video', 'archive']),
+      format: z.enum(['video', 'archive', 'material']),
+      waitMs: z
+        .int()
+        .min(0)
+        .max(30000)
+        .optional()
+        .describe('Wait up to 30000 ms in the CLI or MCP client. Omit for an immediate job ID.'),
+      material: exportMaterial
+        .optional()
+        .describe(
+          'Required for material only. Writes a profile file. Use advanced mode for subtitles, chapters and markers.'
+        ),
+      selection: exportRange
+        .optional()
+        .describe(
+          'Video only. Main result seconds before intro and outro. Basic mode can align the range to keyframes.'
+        ),
+      destination: z
+        .enum(['download', 'gallery', 'preview'])
+        .optional()
+        .describe(
+          'Video only. Download writes a profile file. Preview requires a selection. Gallery saves the full video only.'
+        ),
+
       settings: renderOverrides.describe('Advanced video only. Overrides apply to one export.'),
+      render: renderIntentSchema
+        .optional()
+        .describe(
+          'Advanced video only. Use codec with a compatible container. The size preset requires targetBytes. ' +
+            'The file size can differ from the target. Do not set quality with size. Unavailable providers fail. ' +
+            'Use server only for an available local profile in a managed editor. It writes the full video to a file.'
+        ),
       container: z
         .enum(['mp4', 'webm'])
         .optional()
@@ -1495,7 +2527,7 @@ export const editingTools = [
   ),
   tool(
     'export.status',
-    'Read export state and confirmed filename.',
+    'Read the export state. A ready job returns a file, Gallery mediaId or preview resource.',
     {
       jobId: z.uuid(),
       waitMs: z
@@ -1513,15 +2545,92 @@ export const editingTools = [
   batchTool(),
 ] as const;
 
+function voiceGenerateTool() {
+  const draft = z
+    .strictObject({
+      text: z
+        .string()
+        .max(2 ** 20)
+        .regex(/\S/u)
+        .describe('Up to 128 nonblank lines. Each trimmed line can have 4096 UTF-16 code units.'),
+      at: bounds.start.describe('Start in result seconds.'),
+      end: bounds.end
+        .optional()
+        .describe('Exclusive limit in result seconds. Defaults to video end.'),
+      subtitles: z
+        .boolean()
+        .optional()
+        .describe('Create matching editable cues. Defaults to false.'),
+      voiceId: z.string().max(200).regex(/\S/u).optional(),
+      speed: z.number().min(0.25).max(4).optional(),
+      responseFormat: z.enum(['mp3', 'wav', 'pcm']).optional(),
+      instructions: z.string().max(10_000).optional(),
+      reuseRequestId: z
+        .uuid()
+        .optional()
+        .describe(
+          'Reuse the retained takes from this request. No synthesis without generateRemaining.'
+        ),
+      generateRemaining: z
+        .int()
+        .min(1)
+        .max(127)
+        .optional()
+        .describe(
+          'Explicitly approve this exact number of missing paid requests after speech-incomplete.'
+        ),
+    })
+    .refine(({ at, end }) => end === undefined || end > at)
+    .refine(
+      ({ reuseRequestId, generateRemaining }) =>
+        generateRemaining === undefined || reuseRequestId !== undefined
+    );
+  const base = tool(
+    'voice.generate',
+    'Save first. Use textId for one saved cue or draft for new speech. ' +
+      'Each nonblank line costs one request to the approved provider and model. ' +
+      'Get explicit permission for text transfer and cost. Use voice.profile for selection and defaults. ' +
+      'Check the returned clip IDs in project.inspect. For retry-attachment, repeat the identical request ' +
+      'or use a new UUID with draft.reuseRequestId and change only at or end. ' +
+      'For speech-incomplete:ready:remaining, inspect first. With new approval use a new UUID, ' +
+      'draft.reuseRequestId and draft.generateRemaining. Never repeat uncertain paid work.',
+    {
+      ...write,
+      textId: id.optional(),
+      draft: draft.optional(),
+      selection: voiceSelection.describe(
+        'Use ai list to verify the approved model, provider and destinationBinding.'
+      ),
+      muteSource: z
+        .boolean()
+        .optional()
+        .describe('Mute the source during each take. Defaults to false.'),
+      volume: z.number().min(0).max(2).optional().describe('Clip gain. Defaults to 1.'),
+    },
+    receipt.extend({ ids: z.array(id), warning: z.literal('source-silent').optional() })
+  );
+  const validSource = ({ textId, draft, requestId }: z.infer<typeof base.input>) =>
+    (textId === undefined) !== (draft === undefined) && draft?.reuseRequestId !== requestId;
+  return {
+    ...base,
+    input: base.input.refine(validSource).meta({
+      oneOf: [{ required: ['textId'] }, { required: ['draft'] }],
+    }),
+    request: base.request.refine(validSource),
+  };
+}
+
 function batchTool() {
   const base = tool(
     'edit.batch',
     'One undo step. On dryRun, fix all issues and preview again before writing. ' +
       'Supply operations or recipe, never both. See editor.guide action rows for title layouts. ' +
+      'Use editor.guide action privacy to cover or blur an area. ' +
       'Operation indexes start at zero. Chapters are editable title cards. Omit ids to style all titles.',
     {
       ...write,
       dryRun: z.boolean().optional(),
+      confirmSpeed,
       inspectAt: z
         .array(z.number().nonnegative())
         .min(1)
@@ -1570,6 +2679,7 @@ function batchTool() {
           'Count of source keys and last matched result time. Place a manual point at manualAt if present.'
         ),
       issues: z.array(batchIssue).optional(),
+      speed: speedEffects,
       resultDuration: z.number().optional(),
       affected: z.array(z.string()).optional(),
       rhythm: rhythm.optional(),
@@ -1668,19 +2778,81 @@ function batchTool() {
 
 export type EditingRequest = z.infer<(typeof editingTools)[number]['request']>;
 
+/** The host and the managed page must agree before the first upload. */
+export function localRenderProfile(request: Extract<EditingRequest, { type: 'export.start' }>) {
+  const { render, settings, container, format, destination, selection } = request;
+  const size = render?.preset === 'size';
+  if (
+    size &&
+    (container !== 'mp4' ||
+      render.codec !== 'avc' ||
+      !render.targetBytes ||
+      render.targetBytes > sizeMp4Profile.maxBytes)
+  )
+    return null;
+  const profile = size
+    ? sizeMp4Profile
+    : container === 'mp4' && render?.codec === 'avc'
+      ? managedMp4Profile
+      : isolatedRenderProfile;
+  if (
+    render?.provider !== 'server' ||
+    format !== 'video' ||
+    selection ||
+    request.material ||
+    (destination ?? 'download') !== 'download' ||
+    (container ?? profile.container) !== profile.container ||
+    (!size && (render.preset ?? 'balanced') !== 'balanced') ||
+    (render.codec ?? profile.video) !== profile.video ||
+    (!size && render.targetBytes !== undefined) ||
+    settings?.quality !== undefined ||
+    (settings?.resolution ?? 'SOURCE') !== 'SOURCE' ||
+    (settings?.detailEnhancement ?? 'off') !== 'off' ||
+    (settings?.frameRateMode ?? 'constant') !== 'constant'
+  )
+    return null;
+  if (!settings?.frameRate) return { profile, fps: profile.sourceFps };
+  return profile !== managedMp4Profile && settings.frameRate === profile.fps
+    ? { profile, fps: profile.fps }
+    : null;
+}
+
+/** Preserve the rate query for callers that do not need the container. */
+export function localRenderRate(request: Extract<EditingRequest, { type: 'export.start' }>) {
+  return localRenderProfile(request)?.fps ?? null;
+}
+
 export function parseEditingRequest(raw: unknown): EditingRequest {
   if (typeof raw === 'object' && raw !== null && 'type' in raw) {
     const definition = editingTools.find((tool) => tool.name === raw.type);
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) {
       const request = parsed.data;
+      if (request.type === 'export.start') {
+        if ((request.format === 'material') !== !!request.material) throw Error('invalid-request');
+        if (
+          (request.destination === 'gallery' && request.selection) ||
+          (request.destination === 'preview' && !request.selection)
+        )
+          throw Error('invalid-request');
+        if (
+          request.format !== 'video' &&
+          (request.container ||
+            request.render !== undefined ||
+            request.settings ||
+            (request.format === 'archive' ? request.verify : request.verify !== undefined) ||
+            request.selection ||
+            request.destination)
+        )
+          throw Error('invalid-request');
+      }
       if (
         (request.type === 'project.inspect' || request.type === 'tracks.read') &&
         (request.limit !== undefined || request.cursor !== undefined)
       ) {
         if (
           request.type === 'project.inspect'
-            ? request.scenes || request.rhythm !== undefined
+            ? request.scenes || request.history || request.rhythm !== undefined
             : request.path ||
               (request.catalog?.kind !== 'captured' &&
                 (request.catalog?.kind !== 'objects' ||
@@ -1691,11 +2863,31 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
       }
       if (request.type === 'tracks.read' && request.catalog?.kind === 'captured' && request.path)
         throw Error('invalid-request');
+      if (
+        request.type === 'graphics.transform' &&
+        request.x === undefined &&
+        request.y === undefined &&
+        request.rotation === undefined &&
+        request.scale === undefined
+      )
+        throw Error('empty-patch');
       if (request.type === 'media.import') {
         const video = presentationVideoName.test(request.file);
-        if (video ? !['intro', 'outro'].includes(request.target) : request.muted !== undefined)
+        const presentation = request.target === 'intro' || request.target === 'outro';
+        if (
+          (request.target === 'font') !== editingFontName.test(request.file) ||
+          (video && !presentation && request.target !== 'clip') ||
+          (request.muted !== undefined && (!video || !presentation))
+        )
           throw Error('invalid-request');
       }
+      if (
+        (request.type === 'frames.render' || request.type === 'preview.range') &&
+        request.sourceId !== undefined &&
+        (request.timeDomain !== 'source' ||
+          (request.type === 'preview.range' && request.mode !== 'audio'))
+      )
+        throw Error('invalid-request');
       if (request.type === 'frames.render' && request.timeDomain === 'source' && request.settings)
         throw Error('invalid-request');
       if (
@@ -1704,17 +2896,28 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
           (request.follow && request.timeline))
       )
         throw Error('invalid-request');
+      if ('confirmSpeed' in request && request.confirmSpeed && request.dryRun)
+        throw Error('invalid-request');
       if (request.type === 'edit.batch' && request.inspectAt && !request.dryRun)
         throw Error('dry-run-required');
       if (
         request.type === 'project.inspect' &&
         request.at !== undefined &&
-        (request.scenes || request.rhythm !== undefined || request.media !== undefined)
+        (request.scenes ||
+          request.history ||
+          request.rhythm !== undefined ||
+          request.media !== undefined)
       )
         throw new Error('invalid-request');
       return request;
     }
     const path = parsed?.error.issues[0]?.path;
+    if (
+      (raw.type === 'frames.render' || raw.type === 'export.start') &&
+      path?.[0] === 'settings' &&
+      path[1] === 'frameRateMode'
+    )
+      throw new Error('unsupported-frame-rate-mode');
     if (path?.[0] === 'recipe') throw Error('invalid-request:' + path.join('.'));
     if (path?.[0] === 'timeline' && typeof path[1] === 'number')
       throw new Error('timeline:' + path[1] + ':invalid-request');
@@ -1790,9 +2993,23 @@ export const diagnosticTools = [
   ),
   tool(
     'diagnostics.doctor',
-    'Check the local service, Gallery, project and task delivery without claiming work.',
+    'Check the service, Gallery and task delivery. ' +
+      'Compare packageVersion, editorApiVersion and buildId with the installed package.',
     {},
-    z.strictObject({ server: z.boolean(), browser: z.boolean(), session: editorHealth.nullable() })
+    z.strictObject({
+      server: z.boolean(),
+      browser: z.boolean(),
+      session: editorHealth.nullable(),
+      packageVersion: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+$/)
+        .optional(),
+      editorApiVersion: z.int().positive().optional(),
+      buildId: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+    })
   ),
 ] as const;
 export const showSessionTool = tool(
@@ -1804,7 +3021,8 @@ export const showSessionTool = tool(
 export const guideTool = tool(
   'editor.guide',
   'Discover available actions, granted audio basenames and examples. ' +
-    'Pass action for one schema or a recipe (rows, group, return, budget). ' +
+    'Use a tool name or a tool and action such as montage.edit insert. ' +
+    'Pass action for one schema or a recipe (quick, rows, group, return, budget, narration, render, privacy). ' +
     'Find tasks by action such as tap, key, cursor, follow, filter, split screen, mute or comment. ' +
     'Pass field for track properties, e.g. zoom.regions.perspective.',
   { action: z.string().min(1).max(80).optional(), field: z.string().max(200).optional() },

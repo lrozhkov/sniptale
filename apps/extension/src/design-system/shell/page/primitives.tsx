@@ -1,7 +1,9 @@
-import { MoonStar, SunMedium } from 'lucide-react';
+import { Check, MoonStar, SunMedium } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { AppLocale } from '../../../platform/i18n';
 import { translate } from '../../../platform/i18n';
+import { PALETTE_FAMILIES, resolvePalette } from '../../../contracts/settings/palette-colors';
+import type { PalettePreview } from '../../theme';
 import type { DesignSystemRegistryEntry } from '../../catalog/registry/types';
 import { DesignSystemCatalogCard } from '../../catalog/card';
 
@@ -64,6 +66,52 @@ export function DesignSystemThemeChips(props: {
   );
 }
 
+export function PaletteChoices({
+  theme,
+  palette,
+  locale,
+}: {
+  theme: 'light' | 'dark';
+  palette: PalettePreview;
+  locale: AppLocale;
+}) {
+  const labels = {
+    sniptale: translate('designSystem.page.paletteSniptale', locale),
+    neutral: translate('designSystem.page.paletteNeutral', locale),
+    nature: translate('designSystem.page.paletteNature', locale),
+    warm: translate('designSystem.page.paletteWarm', locale),
+  };
+  return (
+    <div
+      className="palette-choices"
+      role="group"
+      aria-label={translate('designSystem.page.paletteLabel', locale)}
+    >
+      {PALETTE_FAMILIES.map((id) => {
+        const colors = resolvePalette(theme, id, palette.profile.overrides[id]);
+        const selected = id === palette.profile.selected;
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={selected}
+            data-palette-choice={id}
+            onClick={() => palette.select(id)}
+          >
+            <span className="palette-sample" aria-hidden="true">
+              {(['panel', 'selected', 'secondary', 'accent'] as const).map((role) => (
+                <span key={role} style={{ backgroundColor: colors[role] }} />
+              ))}
+            </span>
+            {labels[id]}
+            {selected && <Check size={16} aria-hidden="true" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function FilterChip(props: { label: string; active: boolean; onClick: () => void }) {
   return (
     <button
@@ -122,6 +170,7 @@ function ThemeChip(props: {
     <button
       type="button"
       data-ui={`design-system.theme-preview.${props.theme}`}
+      aria-pressed={props.active}
       onClick={props.onClick}
       className={[
         'inline-flex h-10 items-center gap-2 rounded-[12px] border px-3.5 text-sm font-medium transition-colors',

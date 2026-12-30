@@ -108,6 +108,8 @@ export function planReviewProjectAnnotations(args: {
   };
   const annotations = args.annotations;
   if (!annotations) return result;
+  // Native shape conversion cannot preserve protection ahead of secondary sampling.
+  if (annotations.shapeClips?.some((clip) => clip.privacy)) return null;
   const firstOrder = Math.min(0, ...args.tracks.map((track) => track.order)) - 1;
   const ordered = [
     ...annotations.instances,
@@ -183,6 +185,8 @@ export function planReviewProjectAnnotations(args: {
             enabled,
             fullFrame,
             duration: projection.duration,
+            ...(annotation.outer ? { outer: { ...annotation.outer } } : {}),
+            ...(annotation.headSize !== undefined ? { headSize: annotation.headSize } : {}),
             ...(keys ? { keys: structuredClone(keys) } : {}),
             ...(dormant ? { dormant: true } : {}),
           },
@@ -217,6 +221,9 @@ export function planReviewProjectAnnotations(args: {
               : {}),
           color,
           ...(appearance ? { appearance } : {}),
+          ...(annotation.motionRotation !== undefined
+            ? { motionRotation: annotation.motionRotation }
+            : {}),
           entrance,
           loop,
           exit,

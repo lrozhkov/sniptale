@@ -1,6 +1,5 @@
-import { ClipOwnerField } from './clip-owner-field';
 import { PendingFocusOwners, videoItemOwner } from './sequence-rows';
-import { graphicName } from './graphic-kind';
+import { graphicIcons, graphicName, isPrivacyTool, type GraphicTool } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
 import {
   REVIEW_TRANSITION_MIN_SIDE,
@@ -10,7 +9,6 @@ import {
   ReviewTransitionEffectParameters,
   ReviewTransitionPresetField,
 } from './transition-preset-fields';
-import { withCursorMotionPath } from '../../features/video/project/cursor-motion';
 import { createRecordingCursorAvailabilityReader } from '../../workflows/video-review/cursor-trajectory';
 import {
   sameCursorAvailabilitySource,
@@ -23,8 +21,14 @@ import {
 import {
   projectReviewCursorMotions,
   projectReviewCursorPath,
+  withReviewCursorMotionPath as withCursorMotionPath,
 } from '../../features/video/review/timeline-placement';
-import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import {
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from '../../features/video/review/time-segment';
+import { isReviewSpeedRate } from '../../features/video/review/speed';
+import { SpeedRampInspector, speedMotion, storedMotion } from './speed-ramp';
 import { useReviewRecordingHistory } from './use-recording-history';
 import {
   hasReviewCursorObservationsInInterval,
@@ -71,6 +75,7 @@ import type {
 import { reviewSelectFieldClassName } from './controls';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { planReviewActionEdits } from '../../features/video/review/action-edits';
+import { reviewActionLane } from '../../features/video/review/action-lanes';
 import type {
   QuickEditTrack,
   QuickEditZoomRegion,
@@ -83,7 +88,7 @@ import type { LoadedReview } from './use-session';
 import type { useReviewAudio } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
-import { ReviewFreezeDuration, ReviewSpeedOptions } from './edit-actions';
+import { ReviewFreezeDuration } from './edit-actions';
 import type { useReviewZoomEditor } from './zoom-editor';
 import {
   Trash2,
@@ -165,8 +170,8 @@ export function createReviewInspectorEditCommands(read: () => EditController) {
     canApply: (...args: Parameters<EditController['canApply']>) => read().canApply(...args),
     apply: (...args: Parameters<EditController['apply']>) => read().apply(...args),
     remove: (id: string) => selected(id)?.remove(),
-    changeRate: (id: string, value: Parameters<EditController['changeSelectedRate']>[0]) =>
-      selected(id)?.changeSelectedRate(value),
+    changeRate: (id: string, ...args: Parameters<EditController['changeSelectedRate']>) =>
+      selected(id)?.changeSelectedRate(...args),
     changeAudio: (id: string, value: Parameters<EditController['changeSelectedAudio']>[0]) =>
       selected(id)?.changeSelectedAudio(value),
     changeFreezeDuration: (id: string, value: number) =>
@@ -489,7 +494,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             busy={busy || editing.exporter.phase !== 'idle'}
           />
         ) : selection.kind === 'edit' && editing.selected ? (
-          <SelectedEdit editing={editing} advanced={advanced} busy={busy} />
+          <SelectedEdit editing={editing} advanced={advanced} busy={busy} segments={segments} />
         ) : selection.kind === 'zoom' || selection.kind === 'zoom-link' ? (
           <ReviewAdvancedPanels
             advanced={advanced}
@@ -841,25 +846,22 @@ function SelectedSourceStyle(props: {
             if (!disabled) sourceStyles.updateTransition(styleId, edge, value);
           },
         }}
-        timing={{
-          start: style.start,
-          end: style.end,
-          binding:
-            track && stored && controls ? (
-              <InspectorTimingBindingField
-                value={stored.binding}
-                disabled={disabled}
-                onChange={(binding) =>
-                  controls.apply({
-                    kind: 'style',
-                    trackId: track.id,
-                    style: { ...stored, binding },
-                    replace: false,
-                  })
-                }
-              />
-            ) : undefined,
-        }}
+        binding={
+          track && stored && controls ? (
+            <InspectorTimingBindingField
+              value={stored.binding}
+              disabled={disabled}
+              onChange={(binding) =>
+                controls.apply({
+                  kind: 'style',
+                  trackId: track.id,
+                  style: { ...stored, binding },
+                  replace: false,
+                })
+              }
+            />
+          ) : undefined
+        }
         actions={
           <>
             <SequenceStyleActions
@@ -894,8 +896,13 @@ function SelectedSourceStyle(props: {
   );
 }
 
-function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'busy'>) {
-  const { editing, busy } = props;
+function SelectedEdit(
+  props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'busy'> & {
+    segments: readonly ReviewTimeSegment[];
+  }
+) {
+  const { editing } = props;
+  const busy = props.busy || editing.exporter.phase !== 'idle';
   const advancedMode = props.advanced.ui.mode === 'advanced';
   const selected = editing.selected!;
   if (!advancedMode && (selected.kind === 'freeze' || selected.kind === 'transition')) return null;
@@ -904,6 +911,7 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
       <div className="space-y-3">
         <div className="sniptale-parameter-stack">
           <ReviewFreezeDuration
+            key={selected.id}
             duration={selected.duration}
             disabled={busy}
             onChange={(value) => {
@@ -947,6 +955,14 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
         />
       </div>
     );
+  const first = props.segments.find(
+    (part) => part.sourceEnd > selected.start || part.sourceStart === selected.start
+  );
+  const holds = props.segments.flatMap((part) =>
+    part.kind === 'freeze' && part.sourceStart >= selected.start && part.sourceStart < selected.end
+      ? [{ at: part.sourceStart, duration: part.resultEnd - part.resultStart }]
+      : []
+  );
   const primarySection =
     selected.kind === 'speed'
       ? {
@@ -954,12 +970,35 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
           label: translate('gallery.videoReview.speedMode'),
           icon: Gauge,
           content: (
-            <ReviewSpeedOptions
-              layout="inspector"
-              rate={selected.rate}
+            <SpeedRampInspector
+              key={JSON.stringify([
+                selected.id,
+                selected.start,
+                selected.end,
+                selected.rate,
+                selected.ramp,
+              ])}
+              id={selected.id}
+              sourceAxis
+              motion={speedMotion(
+                { sourceStart: selected.start, sourceEnd: selected.end },
+                selected.rate,
+                selected.ramp
+              )}
+              start={first?.resultStart ?? selected.start}
+              extent={selected.end - selected.start}
+              holds={holds}
+              holdSeconds={holds.reduce((n, h) => n + h.duration, 0)}
+              disabled={busy}
               audio={selected.audio}
-              busy={busy}
-              onRate={(value) => editing.commands.changeRate(selected.id, value)}
+              audible={!!editing.exporter.index?.audioCodec}
+              onChange={(next) =>
+                editing.commands.changeRate(
+                  selected.id,
+                  next.profile.rate,
+                  isReviewSpeedRate(next.profile.rate) ? storedMotion(next) : next.store()
+                )
+              }
               onAudio={(value) => editing.commands.changeAudio(selected.id, value)}
             />
           ),
@@ -994,6 +1033,7 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
               selectionAction="delete"
               label={translate('gallery.videoReview.deleteSelected')}
               className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+              disabled={busy}
               onClick={() => void editing.commands.remove(selected.id)}
             >
               <Trash2 size={15} aria-hidden="true" />
@@ -1040,6 +1080,7 @@ export function ReviewJoinFields(props: {
   const standalone = props.standalone;
   const [draft, setDraft] = useState(props.value);
   const [saving, setSaving] = useState(false);
+  const disabled = saving || props.disabled;
   const pending = useRef(false);
   const accepted = useRef(props.value);
   useEffect(() => {
@@ -1094,6 +1135,7 @@ export function ReviewJoinFields(props: {
             : 'gallery.videoReview.cutTransitionAfter'
       )}
       value={field === 'total' ? total : current[field]}
+      disabled={disabled}
       min={standalone ? REVIEW_TRANSITION_MIN_SIDE : 0}
       max={
         standalone
@@ -1106,12 +1148,20 @@ export function ReviewJoinFields(props: {
       step={reviewCutPortionSeconds.step}
       precision={3}
       onPreviewValue={(value) => setDraft(change(field, value))}
+      onCancelValue={() => setDraft(accepted.current)}
       onCommitValue={(value) => void commit(change(field, value))}
     />
   );
+  const sides = draft ? (
+    <>
+      {timingField(draft, 'before')}
+      {timingField(draft, 'after')}
+    </>
+  ) : null;
   return (
     <fieldset
-      disabled={saving || props.disabled}
+      disabled={disabled}
+      aria-busy={saving}
       className="min-w-0 sniptale-parameter-stack"
       data-ui="gallery.videoReview.cutTransition"
     >
@@ -1121,7 +1171,7 @@ export function ReviewJoinFields(props: {
         )}
         value={draft}
         allowNone={!standalone}
-        disabled={saving || props.disabled}
+        disabled={disabled}
         onChange={(choice) => {
           if (!choice) {
             void commit(null);
@@ -1147,8 +1197,8 @@ export function ReviewJoinFields(props: {
           />
           <ReviewTransitionEffectParameters
             value={draft}
-            disabled={saving || props.disabled}
-            timing={standalone ? null : timingField(draft, 'total')}
+            disabled={disabled}
+            timing={standalone ? sides : timingField(draft, 'total')}
             onChange={(choice) => {
               const timing = {
                 before: draft.before,
@@ -1158,18 +1208,12 @@ export function ReviewJoinFields(props: {
               void commit({ ...timing, ...choice });
             }}
           />
-          {standalone ? (
-            <>
-              {timingField(draft, 'before')}
-              {timingField(draft, 'after')}
-            </>
-          ) : (
+          {!standalone && (
             <ReviewDetails
               label={translate('gallery.videoReview.presentationJoinTiming')}
               preferenceId="cut.transition.timing"
             >
-              {timingField(draft, 'before')}
-              {timingField(draft, 'after')}
+              {sides}
             </ReviewDetails>
           )}
         </>
@@ -1180,7 +1224,7 @@ export function ReviewJoinFields(props: {
 
 type ReviewAnnotationSelectionMeta = {
   isLive?: boolean;
-  shapeKind?: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind | undefined;
+  shapeKind?: GraphicTool | undefined;
   isTextClip?: boolean | undefined;
   isEffectInstance?: boolean | undefined;
   documentLabel?: Parameters<typeof resolveEffectLocaleText>[0] | undefined;
@@ -1203,6 +1247,8 @@ export function reviewSelectionIcon(
     case 'cursor-focus':
       return Focus;
     case 'annotation-effect':
+      if (state.annotation && isPrivacyTool(state.annotation.shapeKind))
+        return graphicIcons[state.annotation.shapeKind];
       return state.annotation?.isTextClip
         ? Type
         : state.annotation?.isEffectInstance
@@ -1222,7 +1268,7 @@ export function reviewSelectionIcon(
             (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
           )
         : undefined;
-      if (marker) return marker.eventType.startsWith('KEY') ? Keyboard : Mouse;
+      if (marker) return reviewActionLane(marker) === 0 ? Keyboard : Mouse;
       return state.track === 'keyboard' ? Keyboard : Mouse;
     }
     case 'zoom': {
@@ -1368,7 +1414,6 @@ export function ReviewSelectedTextProperties(props: {
       : props.editor.projection.resultDuration;
   return (
     <fieldset ref={voiceMode.root} disabled={props.busy} className="min-w-0 space-y-3">
-      <ClipOwnerField kind="caption" itemId={fragment.id} disabled={props.busy} />
       <ReviewTextPhrase
         inspector
         key={fragment.id}
@@ -1476,8 +1521,8 @@ function spatialCursorAvailability(
         return [{ startTime: part.frameTime ?? part.sourceStart, duration: 1e-6 }];
       return [
         {
-          startTime: part.sourceStart + (start - part.resultStart) * part.rate,
-          duration: (end - start) * part.rate,
+          startTime: reviewSegmentSourceTime(part, start),
+          duration: reviewSegmentSourceTime(part, end) - reviewSegmentSourceTime(part, start),
         },
       ];
     })

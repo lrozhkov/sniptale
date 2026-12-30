@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it } from 'vitest';
+import { resolvePortalTheme } from '@sniptale/ui/theme/safe-portal';
 import { CONTENT_ROOT_ID } from '@sniptale/ui/branding';
 import { initializeContentUiRoots } from '../../platform/dom-host';
 
@@ -51,15 +52,19 @@ describe('region-selector-ui config theme', () => {
     themeOwner.id = CONTENT_ROOT_ID;
     themeOwner.setAttribute('data-theme', 'dark');
     document.body.appendChild(themeOwner);
-    initializeContentUiRoots(themeOwner.attachShadow({ mode: 'open' }));
+    const { overlayRoot } = initializeContentUiRoots(themeOwner.attachShadow({ mode: 'open' }));
 
     const container = document.createElement('div');
     const { applyRegionSelectorTheme } = await import('./config');
 
     applyRegionSelectorTheme(container);
 
-    expect(container.getAttribute('data-theme')).toBe('dark');
-    expect(container.style.colorScheme).toBe('dark');
+    overlayRoot.append(container);
+    expect(container.hasAttribute('data-theme')).toBe(false);
+    expect(container.style.colorScheme).toBe('inherit');
+    expect(resolvePortalTheme(container)).toBe('dark');
+    themeOwner.dataset['theme'] = 'light';
+    expect(resolvePortalTheme(container)).toBe('light');
   });
 
   it('removes stale theme attributes when no owning portal theme is available', async () => {

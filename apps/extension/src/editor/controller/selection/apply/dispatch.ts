@@ -16,7 +16,11 @@ import { updateBlurObject } from '../../../objects/annotation/blur/object';
 import { applyStepSettings } from './annotation';
 import { applyImageLayerSettings } from './image';
 
-function applyDrawingSettings(object: FabricObject, settings: EditorToolSettings): FabricObject {
+type SelectionSettings = Omit<EditorToolSettings, 'text'> & {
+  text: Partial<EditorToolSettings['text']>;
+};
+
+function applyDrawingSettings(object: FabricObject, settings: SelectionSettings): FabricObject {
   const drawing = readEditorDrawingObject(object);
   if (drawing?.kind === 'simplify' && drawing.settings.erase && !settings.blur.clean) {
     const replacement = createEditorDrawingBlurObject({
@@ -39,7 +43,13 @@ function applyDrawingSettings(object: FabricObject, settings: EditorToolSettings
   if (drawing.kind === 'pencil' || drawing.kind === 'marker' || drawing.kind === 'arrow') {
     nextDrawing = resolveUpdatedQuickObject(drawing, settings[drawing.kind]);
   } else if (drawing.kind === 'text') {
-    const { backgroundColor, color, fontFamily, fontSize } = settings.text;
+    // A multi-selection can contain different families, sizes and colors.
+    const {
+      backgroundColor = drawing.backgroundColor,
+      color = drawing.color,
+      fontFamily = drawing.fontFamily ?? 'handwritten',
+      fontSize = drawing.fontSize,
+    } = settings.text;
     nextDrawing = { ...drawing, backgroundColor, color, fontFamily, fontSize };
   } else {
     const kind =
@@ -60,7 +70,7 @@ function applyDrawingSettings(object: FabricObject, settings: EditorToolSettings
 function replaceDrawingObjectsOnCanvas(
   canvas: Canvas,
   objects: FabricObject[],
-  settings: EditorToolSettings,
+  settings: SelectionSettings,
   prepareObject: (object: FabricObject) => void
 ): FabricObject[] {
   const entries = objects
@@ -90,10 +100,33 @@ export function applySelectionToolSettingsToObjects(
   canvas: Canvas,
   objects: FabricObject[],
   selectedType: EditorObjectType,
-  selectionToolSettings: EditorToolSettings,
+  selectionToolSettings: SelectionSettings,
   prepareObject: (object: FabricObject) => void = () => undefined
 ): void {
   switch (selectedType) {
+    case 'compound-shape': {
+      const { color, fillColor, width } = selectionToolSettings.shape;
+      for (const object of objects) {
+        const shape = object.sniptaleCompoundShape;
+        if (!shape) continue;
+        const style = {
+          ...shape.style,
+          stroke: color,
+          fill: fillColor ?? null,
+          strokeWidth: width,
+        };
+        object.sniptaleCompoundShape = { ...shape, style };
+        object.set({
+          stroke: color,
+          fill: fillColor ?? 'transparent',
+          strokeWidth: width,
+          dirty: true,
+        });
+        object.setCoords();
+      }
+      canvas.requestRenderAll();
+      return;
+    }
     case 'simplify':
       return;
     case 'transparent-base':

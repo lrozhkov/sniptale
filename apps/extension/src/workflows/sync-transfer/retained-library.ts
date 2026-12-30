@@ -12,14 +12,13 @@ import { receiveSelectedCatalogRoot } from './incoming-selected';
 import { prepareNativeEditingRoot, type SyncDownloadAllowance } from './native-residency';
 import type { scanSyncCatalog } from './catalog';
 import type { SyncRemoteStore } from './remote-store';
-import { captureRootKey } from '../../composition/persistence/sync-capture/contracts';
-import { parseSyncCaptureRecord } from '../../composition/persistence/sync-capture/guards';
+import { loadMaterializedCatalogSelections } from '../../composition/persistence/sync-capture/catalog-admission';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { initDB } from '../../composition/persistence/infrastructure/indexed-db/core';
 import {
   IMAGE_WORKSPACES_STORE,
+  LIBRARY_FOLDERS_STORE,
   MEDIA_LIBRARY_STORE,
-  SYNC_CAPTURE_STORE,
   VIDEO_PROJECTS_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
@@ -29,7 +28,7 @@ import { parseImageWorkspaceEntry } from '../../composition/persistence/image-wo
 import { loadSyncConnection } from '../../composition/persistence/remote-connection/store';
 import {
   parseSyncConnectionIdentity,
-  sameConnectionScope,
+  sameConnectionBinding,
   sameSyncConnectionIdentity,
   type SyncConnectionBinding,
   type SyncConnectionIdentity,
@@ -62,14 +61,19 @@ export interface RetainedLibraryPlan {
   remoteBytesUpperBound: number;
 }
 
+/** Settings reviews one complete catalog. A newer membership requires separate confirmation. */
+export interface LocalOnlyPlan extends RetainedLibraryPlan {
+  snapshotDigest: string;
+  checkedAt: number;
+}
+
 /** Observe retained local data for Settings review without loading keys, rows or file bodies. */
 export async function readRetainedNativePresence(): Promise<boolean> {
   const db = await initDB();
-  const tx = db.transaction([...new Set(sources.map((source) => source.store))], 'readonly');
+  const stores = [...new Set(sources.map((source) => source.store)), LIBRARY_FOLDERS_STORE];
+  const tx = db.transaction(stores, 'readonly');
   try {
-    const counts: unknown[] = await Promise.all(
-      sources.map((source) => tx.objectStore(source.store).count())
-    );
+    const counts: unknown[] = await Promise.all(stores.map((name) => tx.objectStore(name).count()));
     await tx.done;
     if (
       counts.some((count) => typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
@@ -115,35 +119,21 @@ export async function readRetainedNativeRoots(
 
 /** A complete backup cannot silently omit unresolved or different native/server versions. */
 export class RetainedLibraryNotReadyError extends Error {
-  constructor(readonly code: 'catalog-incomplete' | 'conflict' | 'revision-changed') {
+  constructor(
+    readonly code: 'catalog-incomplete' | 'conflict' | 'revision-changed' | 'pending-outgoing'
+  ) {
     super(`Library synchronization is not ready: ${code}.`);
   }
 }
 
-async function nativeCoversSelection(
+async function requireMaterialized(
   plan: RetainedLibraryPlan,
-  root: SyncNativeEditingRoot,
-  operationId: string
-): Promise<boolean> {
-  const db = await initDB();
-  const tx = db.transaction([SYNC_CAPTURE_STORE], 'readonly');
-  const profile = parseSyncCaptureRecord(await tx.objectStore(SYNC_CAPTURE_STORE).get('profile'));
-  const rootKey = captureRootKey(plan.binding.spaceId, root.rootKind, root.rootId);
-  const key = JSON.stringify(['root-state', rootKey]);
-  const state = parseSyncCaptureRecord(await tx.objectStore(SYNC_CAPTURE_STORE).get(key));
-  await tx.done;
-  return Boolean(
-    profile?.kind === 'profile' &&
-    profile.enabled &&
-    profile.spaceId === plan.binding.spaceId &&
-    profile.createdAt === plan.binding.profileCreatedAt &&
-    profile.connectionGeneration === plan.binding.connectionGeneration &&
-    state?.kind === 'root-state' &&
-    state.key === key &&
-    state.rootKey === rootKey &&
-    !state.deleted &&
-    state.basis.includes(operationId)
-  );
+  selections: readonly SyncRemoteSelection[]
+): Promise<void> {
+  if (!selections.length) return;
+  const matches = await loadMaterializedCatalogSelections({ scope: plan.binding, selections });
+  if (matches.length !== selections.length)
+    throw new RetainedLibraryNotReadyError('revision-changed');
 }
 
 async function checkConnection(plan: RetainedLibraryPlan, activeOnly = false): Promise<void> {
@@ -152,10 +142,7 @@ async function checkConnection(plan: RetainedLibraryPlan, activeOnly = false): P
     !connection ||
     (activeOnly && connection.phase !== 'active') ||
     !sameSyncConnectionIdentity(connection.identity, plan.authorization) ||
-    !sameConnectionScope(connection.binding, plan.binding) ||
-    connection.binding.provider !== plan.binding.provider ||
-    connection.binding.rootUrl !== plan.binding.rootUrl ||
-    connection.binding.accountId !== plan.binding.accountId
+    !sameConnectionBinding(connection.binding, plan.binding)
   )
     throw new Error('Library backup connection changed.');
 }
@@ -163,7 +150,7 @@ async function checkConnection(plan: RetainedLibraryPlan, activeOnly = false): P
 /** Inspect known catalog metadata and native keys without requesting file bodies or applying replicas. */
 export async function planRetainedLibrary(
   options?: MediaHubBackupExportOptions
-): Promise<RetainedLibraryPlan | null> {
+): Promise<(RetainedLibraryPlan & { snapshotDigest: string }) | null> {
   const normalized =
     options === undefined ? undefined : normalizeLibraryOptions(structuredClone(options));
   const connection = await loadSyncConnection();
@@ -178,6 +165,8 @@ export async function planRetainedLibrary(
   const catalog = await readCheckedPersistedSyncCatalog();
   if (
     !catalog ||
+    catalog.incomplete ||
+    !catalog.snapshotDigest ||
     catalog.invalid.length ||
     catalog.invalidOperations.length ||
     catalog.quarantined.length ||
@@ -186,30 +175,41 @@ export async function planRetainedLibrary(
     throw new RetainedLibraryNotReadyError('catalog-incomplete');
   const roots = await readRetainedNativeRoots();
   const native = new Set(roots.map((root) => syncCatalogRootKey(root.rootKind, root.rootId)));
+  const existing: SyncRemoteSelection[] = [];
   plan.nativeRootCount = native.size;
   for (const root of catalog.roots.values()) {
     if (normalized && !(await eligibleCatalogRoot(catalog, root, normalized, plan.binding.spaceId)))
       continue;
     if (root.conflict || root.blocked || root.unavailableDependencies.length)
       throw new RetainedLibraryNotReadyError('conflict');
-    if (root.deleted) continue;
-    if (native.has(syncCatalogRootKey(root.rootKind, root.rootId))) {
-      if (root.heads.length !== 1 || !(await nativeCoversSelection(plan, root, root.heads[0]!)))
-        throw new RetainedLibraryNotReadyError('revision-changed');
-      continue;
-    }
     const current = root.heads.length === 1 ? catalog.operations.get(root.heads[0]!) : undefined;
-    if (!current?.operation.envelope) throw new Error('Library catalog root is unavailable.');
-    plan.missing.push({
+    if (root.deleted && current?.operation.kind === 'delete') continue;
+    if (root.deleted || !current?.operation.envelope || !current.operationText)
+      throw new RetainedLibraryNotReadyError('catalog-incomplete');
+    const selection = {
       rootKind: root.rootKind,
       rootId: root.rootId,
       operationId: current.operation.operationId,
       sourceDigest: hashSyncText(current.operationText),
-    });
+    };
+    if (native.has(syncCatalogRootKey(root.rootKind, root.rootId))) {
+      existing.push(selection);
+      continue;
+    }
+    plan.missing.push(selection);
     plan.remoteBytesUpperBound += current.operation.envelope.descriptor.totalBytes;
   }
+  await requireMaterialized(plan, existing);
   await checkConnection(plan);
-  return plan;
+  let snapshotDigest = catalog.snapshotDigest;
+  if (!options) {
+    const { reviewedFolderCatalog } =
+      await import('../../composition/persistence/library-folders/exchange');
+    const digest = await reviewedFolderCatalog(plan.binding, snapshotDigest);
+    if (!digest) throw new RetainedLibraryNotReadyError('catalog-incomplete');
+    snapshotDigest = digest;
+  }
+  return { ...plan, snapshotDigest };
 }
 
 type ProductClient = ReturnType<typeof createSyncProductClient>;
@@ -234,6 +234,56 @@ async function withLibraryPreparation<T>(
   }
 }
 
+/** Review the active connection after a successful explicit listing, never from a stale fallback. */
+export async function planLocalOnly(
+  expected: SyncConnectionIdentity,
+  signal?: AbortSignal
+): Promise<LocalOnlyPlan> {
+  const identity = parseSyncConnectionIdentity(expected);
+  const { assertSyncLocalOnlySettled, SyncLocalOnlyError } =
+    await import('../../composition/persistence/remote-connection/local-only');
+  const connection = await loadSyncConnection();
+  signal?.throwIfAborted();
+  if (
+    !identity ||
+    connection?.phase !== 'active' ||
+    !sameSyncConnectionIdentity(identity, connection.identity)
+  )
+    throw new RetainedLibraryNotReadyError('revision-changed');
+  const client = createSyncProductClient();
+  const flush = await client.flushCheckpoints();
+  signal?.throwIfAborted();
+  if (flush.kind !== 'checkpoint-flushed' || flush.updated > 0 || flush.alreadyDue > 0)
+    throw new RetainedLibraryNotReadyError('pending-outgoing');
+  try {
+    await assertSyncLocalOnlySettled(connection);
+  } catch (error) {
+    if (error instanceof SyncLocalOnlyError && error.code === 'pending-outgoing')
+      throw new RetainedLibraryNotReadyError('pending-outgoing');
+    throw error;
+  }
+  signal?.throwIfAborted();
+  const accepted = await client.refreshCatalog(true);
+  if (accepted.kind !== 'accepted') throw new RetainedLibraryNotReadyError('catalog-incomplete');
+  return withLibraryPreparation(client, accepted.requestId, signal, async (result) => {
+    signal?.throwIfAborted();
+    if (
+      result.job?.requestId !== accepted.requestId ||
+      result.job.kind !== 'catalog-refresh' ||
+      result.job.state !== 'ready' ||
+      result.completion?.kind !== 'catalog'
+    )
+      throw new RetainedLibraryNotReadyError('catalog-incomplete');
+    const checkedAt = Date.now();
+    const plan = await planRetainedLibrary();
+    if (!plan || !sameSyncConnectionIdentity(plan.authorization, identity))
+      throw new RetainedLibraryNotReadyError('revision-changed');
+    await checkConnection(plan, true);
+    signal?.throwIfAborted();
+    return { ...plan, checkedAt };
+  });
+}
+
 /** Materialize only absent roots; existing native revisions remain under their normal writer authority. */
 export async function prepareRetainedLibrary(
   plan: RetainedLibraryPlan,
@@ -246,8 +296,7 @@ export async function prepareRetainedLibrary(
     signal?.throwIfAborted();
     await checkConnection(plan);
     if ((await readRetainedNativeRoots(selection)).length > 0) {
-      if (!(await nativeCoversSelection(plan, selection, selection.operationId)))
-        throw new RetainedLibraryNotReadyError('revision-changed');
+      await requireMaterialized(plan, [selection]);
       continue;
     }
     const accepted = await client.prepareReplica(selection, true);
@@ -265,6 +314,7 @@ export async function prepareRetainedLibrary(
         (await readRetainedNativeRoots(selection)).length === 0
       )
         throw new Error('Library backup preparation is incomplete.');
+      await requireMaterialized(plan, [selection]);
     });
   }
   await checkConnection(plan);
@@ -275,6 +325,10 @@ type BackupCatalog = Awaited<ReturnType<typeof scanSyncCatalog>>;
 function normalizeLibraryOptions(options: MediaHubBackupExportOptions): SyncLibraryBackupOptions {
   const normalized = createMediaHubBackupExportOptions(options);
   const parsed = parseSyncLibraryBackupOptions({
+    ...(normalized.includeFolders &&
+    (normalized.scope === 'all' || normalized.folderItems?.length || normalized.folderIds?.length)
+      ? { requireFolders: true }
+      : {}),
     includeDrafts: normalized.includeDrafts,
     includeSourceMetadata: normalized.includeSourceMetadata,
     includeTelemetry: normalized.includeTelemetry,
@@ -301,11 +355,21 @@ function selectedRootId(root: SyncNativeEditingRoot, options: SyncLibraryBackupO
 
 async function eligibleCatalogRoot(
   catalog: BackupCatalog,
-  root: SyncNativeEditingRoot & { heads: string[]; deleted: boolean },
+  root: SyncNativeEditingRoot & { heads: string[]; deleted: boolean; conflict: boolean },
   options: SyncLibraryBackupOptions,
   spaceId: string
 ): Promise<boolean> {
-  if (root.deleted || !selectedRootId(root, options)) return false;
+  if (!selectedRootId(root, options)) return false;
+  // Tombstones have no envelope. Both callers must still see an unresolved concurrent edit.
+  if (root.deleted) {
+    if (root.conflict) return true;
+    if (
+      root.heads.length !== 1 ||
+      catalog.operations.get(root.heads[0]!)?.operation.kind !== 'delete'
+    )
+      throw new RetainedLibraryNotReadyError('catalog-incomplete');
+    return false;
+  }
   if (!root.heads.length) throw new RetainedLibraryNotReadyError('catalog-incomplete');
   let admitted = false;
   for (const id of root.heads) {
@@ -470,13 +534,11 @@ export async function prepareLibraryBackupInRuntime(args: {
       catalog.pending.length
     )
       throw new RetainedLibraryNotReadyError('catalog-incomplete');
-    const covered = new Map<string, { root: SyncNativeEditingRoot; operationId: string }>();
-    const requireCovered = async (root: SyncNativeEditingRoot, operationId: string) => {
-      if (
-        !(await readRetainedNativeRoots(root)).length ||
-        !(await nativeCoversSelection(plan, root, operationId))
-      )
+    const covered = new Map<string, SyncRemoteSelection>();
+    const requireCovered = async (selection: SyncRemoteSelection) => {
+      if (!(await readRetainedNativeRoots(selection)).length)
         throw new RetainedLibraryNotReadyError('revision-changed');
+      await requireMaterialized(plan, [selection]);
     };
     for (const root of catalog.roots.values()) {
       await current();
@@ -496,9 +558,7 @@ export async function prepareLibraryBackupInRuntime(args: {
         sourceDigest: hashSyncText(operation.operationText),
       };
       await current();
-      if ((await readRetainedNativeRoots(root)).length) {
-        await requireCovered(root, selection.operationId);
-      } else {
+      if (!(await readRetainedNativeRoots(root)).length) {
         await receiveSelectedCatalogRoot({
           remote: args.remote,
           catalog,
@@ -510,12 +570,9 @@ export async function prepareLibraryBackupInRuntime(args: {
           downloadAllowance: args.downloadAllowance,
         });
         await current();
-        await requireCovered(root, selection.operationId);
       }
-      covered.set(syncCatalogRootKey(root.rootKind, root.rootId), {
-        root: selection,
-        operationId: selection.operationId,
-      });
+      await requireCovered(selection);
+      covered.set(syncCatalogRootKey(root.rootKind, root.rootId), selection);
     }
     await current();
     await prepareMediaHubBackupRootsFromLibraryV6(options, {
@@ -523,7 +580,7 @@ export async function prepareLibraryBackupInRuntime(args: {
       prepareRoot: async (root) => {
         await current();
         const evidence = covered.get(syncCatalogRootKey(root.rootKind, root.rootId));
-        if (evidence) await requireCovered(root, evidence.operationId);
+        if (evidence) await requireCovered(evidence);
         await current();
         await prepareNativeEditingRoot({
           root,
@@ -537,8 +594,7 @@ export async function prepareLibraryBackupInRuntime(args: {
         await current();
       },
     });
-    for (const evidence of covered.values())
-      await requireCovered(evidence.root, evidence.operationId);
+    for (const selection of covered.values()) await requireCovered(selection);
     await current();
   });
 }

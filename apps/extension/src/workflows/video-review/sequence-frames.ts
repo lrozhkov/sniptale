@@ -1,7 +1,9 @@
+import { sameReviewValue } from '../../features/video/review/history-equality';
 import type { QuickEditUiState } from '../../features/video/review/advanced/types';
+import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { retainValidJoins } from '../../features/video/review/montage/appearance';
-import { changeSpeed, retainEmptyGaps } from '../../features/video/review/montage/clips';
+import { applyTrim, changeSpeed, retainEmptyGaps } from '../../features/video/review/montage/clips';
 import { clipEnd, previousInstant } from '../../features/video/review/montage/clock';
 import { needsSequenceEventProjection } from '../../features/video/review/montage/events';
 import { requiresLayerComposition } from '../../features/video/review/montage/materials';
@@ -18,7 +20,7 @@ import { sequenceFocus } from './sequence-graphics';
 import { isUnavailableSequenceMedia } from './sequence-media';
 import type { createSequenceDrawing } from './sequence-draw';
 
-import type { ReviewSequenceExecution } from './sequence-frame-types';
+import type { SequenceObservation, ReviewSequenceExecution } from './sequence-frame-types';
 export type {
   ReviewSequenceExecution,
   SequenceFrame,
@@ -45,7 +47,15 @@ export function prepareSequenceExecution(
         boundaries.set(tick, Math.max(boundaries.get(tick) ?? 0, edge));
       }
     }
-  const visuals = requiresLayerComposition(sequence);
+  // Legacy projects compose at capture size, then crop the entire scene.
+  const layout =
+    sequence.canvasLayout && ui?.mode !== 'basic' && !content?.canvas?.crop
+      ? content?.canvas
+      : undefined;
+  const visuals =
+    requiresLayerComposition(sequence) ||
+    !!(layout && (layout.width !== canvas.width || layout.height !== canvas.height));
+  if (layout) canvas = layout;
   return {
     sequence,
     boundaries,
@@ -83,31 +93,36 @@ export function previewClipResize(base: ReviewSequenceExecution, draft: ClipResi
       if (track.id !== trackId) return track;
       const original = track.clips.find((item) => item.id === clip.id);
       if (!original || original.sourceId !== clip.sourceId) throw new RangeError('missing-clip');
-      const updated =
-        clip.rate === original.rate
-          ? {
-              ...track,
-              clips: track.clips.map((item) =>
-                item === original
-                  ? clip
-                  : draft.partner &&
-                      item.id === draft.partner.id &&
-                      item.sourceId === draft.partner.sourceId
-                    ? draft.partner
-                    : item
-              ),
-            }
-          : changeSpeed(
-              track,
-              { start: original.start, end: clipEnd(original) },
-              clip.rate,
-              // Stretching the whole clip cannot require a split.
-              () => {
-                throw new RangeError('unexpected-split');
-              },
-              undefined,
-              edge === 'start'
-            );
+      // Only a stretch keeps both source boundaries. A trim can add a separate 1× piece.
+      const stretched =
+        clip.sourceStart === original.sourceStart &&
+        clip.sourceEnd === original.sourceEnd &&
+        (clip.rate !== original.rate || !sameReviewValue(clip.ramp, original.ramp));
+      let updated;
+      if (stretched) {
+        updated = changeSpeed(
+          track,
+          { start: original.start, end: clipEnd(original) },
+          clip.rate,
+          // Stretching the whole clip cannot require a split.
+          () => {
+            throw new RangeError('unexpected-split');
+          },
+          undefined,
+          edge === 'start',
+          undefined,
+          clip.ramp
+        );
+      } else {
+        updated = applyTrim(track, clip, edge);
+        const partner = draft.partner;
+        if (
+          partner &&
+          track.clips.some((item) => item.id === partner.id && item.sourceId === partner.sourceId)
+        ) {
+          updated = applyTrim(updated, partner, edge === 'start' ? 'end' : 'start');
+        }
+      }
       return retainValidJoins(retainEmptyGaps(updated));
     }),
   };
@@ -249,6 +264,8 @@ export async function planSequenceFrame(
   function covers(layer: (typeof frame.layers)[number], index: number, url?: string) {
     if (
       !index ||
+      execution.sequence.tracks.some((track) => track.id === layer.trackId && track.layerStyle) ||
+      layer.clip.framing ||
       layer.opacity !== 1 ||
       layer.join ||
       layer.transition ||
@@ -257,7 +274,7 @@ export async function planSequenceFrame(
         (layer.decoration.appearance.shape !== 'rounded' ||
           layer.decoration.appearance.roundness !== 0)) ||
       layer.appearance.background.enabled ||
-      layer.appearance.sourceFilters ||
+      (layer.appearance.sourceFilters && hasSourceImageFilters(layer.appearance.sourceFilters)) ||
       layer.appearance.windowHeader ||
       layer.crop.zoom !== 1
     )
@@ -387,13 +404,15 @@ export async function planSequenceFrame(
 /** The caller owns its decoder positions. A returned lease outlives asynchronous GPU reads. */
 export async function acquireSequenceFrame(
   execution: ReviewSequenceExecution,
-  drawing: ReturnType<typeof createSequenceDrawing>,
+  drawing: Pick<ReturnType<typeof createSequenceDrawing>, 'draw' | 'dispose'>,
   provider: Sources,
   time: number,
   signal: AbortSignal,
   options?: PreviewSourceAcquireOptions,
   fps = 30,
-  playbackRaster?: ReviewSequenceExecution['canvas']
+  playbackRaster?: ReviewSequenceExecution['canvas'],
+  observation?: SequenceObservation,
+  requiresFilteredRaster = false
 ): Promise<PreviewSourceLease> {
   const { frame, demands } = await planSequenceFrame(
     execution,
@@ -413,33 +432,49 @@ export async function acquireSequenceFrame(
     scale > 0 && scale < 1
       ? { width: Math.ceil(canvas.width * scale), height: Math.ceil(canvas.height * scale) }
       : canvas;
+  const decode = () =>
+    provider.acquire(demands, signal, {
+      ...options,
+      ...(playbackRaster && fps > 30 ? { sampleIdentity: true } : {}),
+      outputTime: frame.time,
+    });
   const lease = demands.length
-    ? await provider.acquire(demands, signal, {
-        ...options,
-        ...(playbackRaster && fps > 30 ? { sampleIdentity: true } : {}),
-        outputTime: frame.time,
-      })
+    ? await (observation ? observation.measure('sequenceDecode', decode) : decode())
     : null;
   try {
     signal.throwIfAborted();
     if (demands.some((item) => !lease?.bindings.has(item.id)))
       throw new Error('Missing sequence frame.');
     warmIncoming(execution, provider, time, demands, !!playbackRaster, !!options?.discontinuity);
-    const { source, release, playback } = await drawing.draw(
-      frame,
-      raster,
-      lease?.bindings ?? new Map(),
-      signal,
-      execution.layerContext,
-      fps,
-      ...(playbackRaster ? ([canvas] as const) : ([] as const))
-    );
+    const draw = () =>
+      drawing.draw(
+        frame,
+        raster,
+        lease?.bindings ?? new Map(),
+        signal,
+        execution.layerContext,
+        fps,
+        playbackRaster ? canvas : undefined,
+        observation,
+        !!playbackRaster && requiresFilteredRaster
+      );
+    const { source, release, playback } = await (observation
+      ? observation.measure('sequenceDraw', draw)
+      : draw());
     if (signal.aborted) {
       release();
       signal.throwIfAborted();
     }
+    // A composed surface can change at the same timestamp as its input, e.g. animated graphics.
+    const direct =
+      options?.sampleIdentity && demands.length === 1
+        ? lease?.bindings.get(demands[0]!.id)
+        : undefined;
     const binding = {
       source,
+      ...(direct?.source === source && direct.sampleIdentity
+        ? { sampleIdentity: direct.sampleIdentity }
+        : {}),
       ...(playback ? { playback } : {}),
       timestamp: frame.time,
       nextTimestamp: frame.time + 0.000001,

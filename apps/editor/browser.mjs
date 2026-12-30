@@ -1,4 +1,10 @@
-import { executeEditing, waitForProject } from './commands.mjs';
+import {
+  editingMaterialExtension,
+  localRenderProfile,
+} from '@sniptale/runtime-contracts/video/editing';
+import { executeEditing, openedProject, waitForProject } from './commands.mjs';
+import { bindRenderBridge } from './render-bridge.mjs';
+import { createRenderEngine, hasPackagedRenderer } from './render-snapshot.mjs';
 import { providerRelay } from './provider.mjs';
 import { chromium } from 'playwright';
 import { basename, resolve, sep } from 'node:path';
@@ -10,64 +16,184 @@ const web = fileURLToPath(new URL('./web/', import.meta.url));
 export const gallery = '/apps/extension/src/gallery/index.html';
 
 // The client never supplies a filesystem path. Only a granted job may publish into its profile.
-export function outputSink(directory, createFile = open) {
+export function outputSink(directory, createFile = open, publishFile = link) {
   const grants = new Map();
-  async function revoke(id) {
-    const job = grants.get(id);
-    grants.delete(id);
-    // A disconnected tab can lose its grant while exclusive creation is in flight.
-    const file = await job?.opening?.catch(() => undefined);
-    if (!file) return;
+  let closed = false;
+
+  async function discard(job) {
+    // The request reports I/O failures. Cleanup must still wait for the last operation.
+    await job.pending?.catch(() => undefined);
     try {
-      await file.close();
+      if (!job.file) return;
+      try {
+        if (!job.closing) await job.file.close();
+      } finally {
+        await rm(job.path, { force: true });
+      }
     } finally {
-      await rm(job.path, { force: true });
+      // Only the adapter keeps the receipt. Retain the spent ID until this session ends.
+      if (job.local && !closed) grants.set(job.id, null);
+      else grants.delete(job.id);
     }
   }
+
+  function revoke(id, job = grants.get(id)) {
+    if (!job || grants.get(id) !== job) return;
+    job.retiring ??= discard(job);
+    return job.retiring;
+  }
+
+  async function append(job, data) {
+    job.file ??= await createFile(job.path, 'wx', 0o600);
+    if (!job.retiring) await job.file.writeFile(data);
+  }
+
+  async function write(job, route) {
+    const data = route.request().postDataBuffer();
+    if (!data || data.length > 2 ** 20) throw new Error('invalid-chunk');
+    await append(job, data);
+  }
+
+  async function publish(job, extension, signal) {
+    if (!job.file || !job.extensions.includes(extension)) throw new Error('invalid-output');
+    const destination = job.path.slice(0, -4) + extension;
+    await job.file.sync();
+    job.closing = job.file.close();
+    await job.closing;
+    if (job.retiring) return;
+    signal?.throwIfAborted();
+    // Once link starts, revocation waits for its outcome and only removes the temporary name.
+    await publishFile(job.path, destination);
+    return destination;
+  }
+
+  // The trusted adapter verifies the output. Snapshot its bytes before the first filesystem await.
+  async function commitLocal(job, data, signal) {
+    if (
+      !(signal instanceof AbortSignal) ||
+      !(data instanceof Uint8Array) ||
+      !data.byteLength ||
+      data.byteLength > job.local.maxBytes
+    )
+      throw new Error('invalid-output');
+    signal.throwIfAborted();
+    await append(job, new Uint8Array(data));
+    if (job.retiring) throw new Error('closed');
+    signal.throwIfAborted();
+    const file = await publish(job, job.local.container, signal);
+    if (!file || closed || job.forgotten) throw new Error('closed');
+    job.published = file;
+  }
+
+  function publication(job) {
+    return {
+      async commit(data, signal) {
+        if (closed || job.forgotten || job.retiring || job.pending) throw new Error('closed');
+        try {
+          job.pending = commitLocal(job, data, signal);
+          await job.pending;
+        } finally {
+          await revoke(job.id, job);
+        }
+        if (closed || job.forgotten) throw new Error('closed');
+        return job.published;
+      },
+      async read() {
+        if (closed || job.forgotten || !job.pending) return;
+        // A failed cleanup or lost reply cannot undo an exclusive link.
+        await job.pending.catch(() => undefined);
+        await job.retiring?.catch(() => undefined);
+        if (!closed) return job.published;
+      },
+      forget() {
+        job.forgotten = true;
+        job.published = undefined;
+      },
+    };
+  }
+
+  async function accept(job, action, route) {
+    if (action === 'abort') {
+      await revoke(job.id, job);
+      return 'ok';
+    }
+    try {
+      job.pending = action === 'write' ? write(job, route) : publish(job, action);
+      const destination = await job.pending;
+      if (action === 'write' && !job.retiring) {
+        job.pending = undefined;
+        return 'ok';
+      }
+      return destination;
+    } finally {
+      if (job.pending) await revoke(job.id, job);
+    }
+  }
+
   async function receive(route, path) {
     const [, , id, action, extra] = path.split('/');
     const job = grants.get(id);
-    if (!job || extra !== undefined || job.busy) return route.abort();
-    job.busy = true;
+    if (!job || job.local || extra !== undefined || job.pending || job.retiring)
+      return route.abort();
+    let body;
     try {
-      if (action === 'write') {
-        const data = route.request().postDataBuffer();
-        if (!data || data.length > 2 ** 20) throw new Error('invalid-chunk');
-        job.opening ??= createFile(job.path, 'wx', 0o600);
-        const file = await job.opening;
-        if (grants.get(id) !== job) return route.abort();
-        await file.writeFile(data);
-      } else if (action === 'abort') {
-        await revoke(id);
-      } else {
-        if (
-          !job.opening ||
-          !(job.format === 'archive' ? action === 'zip' : ['webm', 'mp4'].includes(action))
-        )
-          throw new Error('invalid-output');
-        const destination = job.path.slice(0, -4) + action;
-        const file = await job.opening;
-        await file.sync();
-        await file.close();
-        if (grants.get(id) !== job) return route.abort();
-        await link(job.path, destination);
-        await revoke(id);
-        return route.fulfill({ body: destination });
-      }
-      return route.fulfill({ body: 'ok' });
+      body = await accept(job, action, route);
     } catch {
-      await revoke(id);
       return route.fulfill({ status: 500 });
+    }
+    return body ? route.fulfill({ body }) : route.abort();
+  }
+
+  function grant(command) {
+    if (closed) throw new Error('closed');
+    const { requestId, format, material, destination, render } = command;
+    // A replay cannot replace the original writer or acquire its revocation handle.
+    if (destination === 'gallery' || grants.has(requestId)) return;
+    const local = localRenderProfile(command)?.profile;
+    // A refused server request must never acquire a browser upload grant.
+    if (render?.provider === 'server' && !local) return;
+    const container = local?.container ?? command.container;
+    const extensions =
+      format === 'archive'
+        ? ['zip']
+        : format === 'material'
+          ? [editingMaterialExtension(material)]
+          : container
+            ? [container]
+            : ['webm', 'mp4'];
+    const job = {
+      id: requestId,
+      local,
+      extensions,
+      path: resolve(directory, crypto.randomUUID() + '.part'),
+    };
+    grants.set(requestId, job);
+    return () => revoke(requestId, job);
+  }
+
+  async function withGrant(command, send) {
+    if (command.type !== 'export.start') return send();
+    const release = grant(command);
+    if (!release) return send();
+    const job = grants.get(command.requestId);
+    let result;
+    try {
+      result = job.local ? await send(publication(job)) : await send();
+      return result;
     } finally {
-      job.busy = false;
+      if (result?.state !== 'running') await release();
     }
   }
+
   return {
     receive,
     revoke,
-    grant: ({ requestId, format }) =>
-      grants.set(requestId, { format, path: resolve(directory, crypto.randomUUID() + '.part') }),
-    close: () => Promise.all([...grants.keys()].map(revoke)),
+    grant,
+    withGrant,
+    close() {
+      closed = true;
+      return Promise.all([...grants.keys()].map((id) => revoke(id))).then(() => grants.clear());
+    },
   };
 }
 
@@ -197,7 +323,16 @@ async function mount(
     await page.addInitScript(() => {
       if (globalThis.top === globalThis) globalThis.sniptaleProjectHost = true;
     });
-  await page.goto(origin + gallery + '?managed');
+  const documentUrl = origin + gallery + '?managed';
+  const render = (await hasPackagedRenderer())
+    ? await bindRenderBridge(
+        page,
+        documentUrl,
+        output,
+        createRenderEngine(undefined, context.browser())
+      )
+    : undefined;
+  await page.goto(documentUrl);
   await page.waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function');
   async function restore() {
     const files = [];
@@ -235,18 +370,24 @@ async function mount(
     if (settings)
       await page.evaluate(() => globalThis.dispatchEvent(new Event('sniptale-open-settings')));
   }
-  const execute = async (command) => {
-    if (command.type === 'export.start') output.grant(command);
+  const send = async (command) => {
     const result = await page
       .evaluate(executeEditing, command)
       .catch(() => ({ error: 'unknown-result' }));
-    if (result.error) {
-      if (command.type === 'export.start') await output.revoke(command.requestId);
-      throw new Error(result.error);
-    }
-    if (command.type === 'project.open') await ready(command.projectId);
+    if (result.error) throw new Error(result.error);
+    const target = openedProject(command, result.value);
+    if (target) await ready(target);
     return result.value;
   };
+  const execute = (command) =>
+    output.withGrant(command, async (publication) => {
+      if (render) return render(command, publication, send);
+      if (publication) {
+        await output.revoke(command.requestId);
+        publication.forget();
+      }
+      return send(command);
+    });
   async function ready(id) {
     await page.waitForFunction(() => globalThis.sniptaleGalleryCommand);
     await waitForProject(execute, id);

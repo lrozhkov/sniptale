@@ -23,10 +23,12 @@ import {
   resolveReviewAnnotationEffectControls,
 } from '../../features/video/review/annotation-effects/layout';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
 import { graphicKinds } from '@sniptale/runtime-contracts/video/rectangle';
 import {
+  createReviewPrivacy,
   createReviewRectangle,
   editRectangleKeys,
   switchReviewShape,
@@ -47,6 +49,7 @@ import {
   reviewAnnotationSplitScreenTransform,
   reviewShapeBodyBounds,
   reviewShapeMagnetTargets,
+  reviewShapeSelectionBounds,
   resolveReviewMagnetAxisLock,
   snapReviewShapeMove,
   unprojectReviewAnnotationSplitPoint,
@@ -54,6 +57,7 @@ import {
   convertReviewAnnotationTextAttachment,
   reviewAnnotationTextAttachment,
   reviewAnnotationTextSelectionCorners,
+  reviewTextBodyBounds,
   changeReviewAnnotationBoundControl,
   previewReviewAnnotationDrag,
 } from './annotation-effects-geometry';
@@ -503,6 +507,142 @@ it.each(graphicKinds)(
   }
 );
 
+it('aligns title hit geometry and shadow ink with the displayed animation and group angle', () => {
+  const geometry = createReviewAnnotationGeometry({
+    source,
+    output,
+    camera,
+    background: { enabled: false },
+  })!;
+  const title = createReviewAnnotationTextClip('text', 'Title', 0, 3, 0);
+  title.transform = { x: 0.25, y: 0.25, width: 0.5, height: 0.5, rotation: Math.PI / 2 };
+  title.motionRotation = Math.PI / 2;
+  title.fontSize = 0.1;
+  title.appearance = {
+    ...legacyReviewTextAppearance,
+    shadow: { ...legacyReviewTextAppearance.shadow, enabled: true, x: 0.5, y: 0, blur: 0 },
+  };
+  const body = reviewTextBodyBounds(
+    title,
+    { x: -40, y: -15, width: 80, height: 30 },
+    { x: 0.1, y: 0, rotation: 0, scaleX: 0.5, scaleY: 1 },
+    geometry
+  )!;
+  expect(body.center.x).toBeCloseTo(640, 10);
+  expect(body.center.y).toBeCloseTo(424, 10);
+  expect(body.corners[0]!.x).toBeCloseTo(655, 10);
+  expect(body.corners[0]!.y).toBeCloseTo(404, 10);
+  expect(body.ink[4]!.y).toBeCloseTo(422, 10);
+});
+
+it('edits a displayed member through the inverse group pose without rewriting its local angle', () => {
+  const clip = editRectangleKeys(createReviewRectangle(0, 4, 0), [
+    { property: 'y', at: 0, value: 0.1 },
+    { property: 'y', at: 2, value: 0.5 },
+    { property: 'rotation', at: 0, value: 350 },
+  ]);
+  clip.outer = { x: 0.7, y: -0.5, aspect: 2, rotation: 90, scale: 1.5 };
+  const before = sampleRectangle(clip, clip, 1);
+  const moved = applyReviewShapeMove(clip, 1, 0.15, 0);
+  const after = sampleRectangle(moved, moved, 1);
+  expect(moved.outer).toBe(clip.outer);
+  expect(moved.keys!.rotation).toBe(clip.keys!.rotation);
+  expect(moved.keys!.y![1]!.at).toBe(1);
+  expect(moved.keys!.y![1]!.value).toBeCloseTo(0.1, 10);
+  expect(after.x).toBeCloseTo(before.x + 0.15, 10);
+  expect(after.y).toBeCloseTo(before.y, 10);
+  expect(after.width).toBe(before.width);
+  expect(after.rotation).toBe(80);
+});
+
+it('projects a rotated privacy outline in source pixels before the perspective transform', () => {
+  const background: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'solid',
+    color: '#888888',
+    layout: { padding: 16, cornerRadius: 12 },
+    zoomBehavior: 'fixed',
+  };
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'focus', at: 0, duration: 2, endMax: 4 }),
+    transform: camera,
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateY: -45 },
+  };
+  const geometry = createReviewAnnotationGeometry({
+    source,
+    output,
+    camera: quickEditSpatialTargetCamera(region),
+    background,
+  })!;
+  const clip = {
+    ...createReviewPrivacy(0, 4, 0, 'blur'),
+    x: 0.375,
+    y: 0.375,
+    width: 0.25,
+    height: 0.25,
+    rotation: 90,
+  };
+  const selection = reviewShapeSelectionBounds(clip, sampleRectangle(clip, clip, 1), geometry)!;
+  const corners = [
+    { x: 365, y: 100 },
+    { x: 365, y: 260 },
+    { x: 275, y: 260 },
+    { x: 275, y: 100 },
+  ];
+  for (const [index, corner] of corners.entries()) {
+    const screen = projectQuickEditPoint(geometry.contentToViewport, corner)!;
+    closePoint(selection.corners[index], screen);
+    closePoint(reviewAnnotationPlanePoint(geometry, 'content', selection.corners[index]!), corner);
+  }
+});
+
+it('snaps privacy edges to source peers in CSS pixels and projects guides through zoom', () => {
+  const geometry = createReviewAnnotationGeometry({
+    source,
+    output,
+    camera,
+    background: { enabled: false },
+  })!;
+  const clip = {
+    ...createReviewPrivacy(0, 4, 0, 'blur'),
+    x: 0.389,
+    y: 0.3,
+    width: 0.2,
+    height: 0.1,
+  };
+  const peer = { ...createReviewPrivacy(0, 4, 1, 'cover'), x: 0.72, y: 0.65, width: 0.1 };
+  const normal = { ...createReviewRectangle(0, 4, 2), x: clip.x };
+  const shapes = [clip, peer, normal].map((clip) => ({
+    clip,
+    frame: sampleRectangle(clip, clip, 1),
+  }));
+  const targets = reviewShapeMagnetTargets(clip, shapes, [], geometry);
+  expect(targets.x).toHaveLength(6);
+  expect(targets.x[3]).toBeCloseTo(0.72 * source.width, 8);
+  const args = {
+    clip,
+    at: 1,
+    dx: 0,
+    dy: 0,
+    geometry,
+    size: { width: 320, height: 100 },
+    targets,
+    locks: {},
+    active: true,
+  };
+  expect(snapReviewShapeMove(args).guides).toEqual([]);
+  const snapped = snapReviewShapeMove({ ...args, dx: 0.004 });
+  expect(snapped.clip.x).toBeCloseTo(0.4, 10);
+  expect(snapped.guides).toEqual([{ start: { x: 640, y: -360 }, end: { x: 640, y: 1080 } }]);
+  const layer = {
+    stage: args.size,
+    matrix: [0.5, 0, -160, 0, 0.5, -130, 0, 0, 1] as const,
+    inverse: [2, 0, 320, 0, 2, 260, 0, 0, 1] as const,
+  };
+  const panel = snapReviewShapeMove({ ...args, dx: 0.004, geometry: { ...geometry, layer } });
+  expect(panel.guides).toEqual([]);
+});
+
 it('locks full-frame shapes from moving, clamps bounds, and snaps connectors using visible stroke height', () => {
   const fullFrame = { ...createReviewRectangle(0, 4, 0), fullFrame: true };
   expect(applyReviewShapeMove(fullFrame, 1, 0.1, 0.1)).toBe(fullFrame);
@@ -533,7 +673,7 @@ it('locks full-frame shapes from moving, clamps bounds, and snaps connectors usi
   // Visible line vertical bounds match strokeWidth (2px), not nominal height (0.25 * 720 = 180px).
   expect(lineBounds.anchors.y[2]! - lineBounds.anchors.y[0]!).toBeCloseTo(2, 8);
 
-  const targets = reviewShapeMagnetTargets(thinLine.id, [], [], geometry);
+  const targets = reviewShapeMagnetTargets(thinLine, [], [], geometry);
   const snapped = snapReviewShapeMove({
     clip: thinLine,
     at: 1,

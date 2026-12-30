@@ -168,6 +168,9 @@ export interface VideoCursorEffectSettings {
   haloGlow?: number;
 }
 
+/** New recordings use this for either unset color, without changing stored cursor settings. */
+export const DEFAULT_VIDEO_CURSOR_EFFECT_COLOR = '#7868EF';
+
 export const DEFAULT_VIDEO_CURSOR_EFFECTS: Readonly<VideoCursorEffectSettings> = {
   haloSize: 34,
   haloOpacity: 100,

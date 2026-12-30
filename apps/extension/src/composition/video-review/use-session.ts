@@ -1,3 +1,4 @@
+import { isSequenceWorkspace } from '../../composition/persistence/review-workspaces/contracts';
 import { prepareInitialCover } from '../../workflows/video-review/session-durable-access';
 import type { ReviewTextVoicePreview } from '../../workflows/video-review/text-voice';
 import type {
@@ -48,6 +49,9 @@ export type RemoteTake = Pick<
   'clipId' | 'textSnapshot' | 'duration' | 'url'
 > & {
   remote: true;
+  direct?: boolean;
+  expiresAt?: number;
+  pending?: boolean;
   accepted: boolean;
   filename?: string;
   library?: boolean;
@@ -68,7 +72,7 @@ type Session = ReturnType<typeof createVideoReviewSession> & {
       signal: AbortSignal,
       progress: (value: number, total: number) => void
     ): Promise<RecognitionView>;
-    cancel(): void;
+    cancel(): boolean | void;
     discard(ids: string[]): Promise<unknown>;
     run(
       input: Record<string, unknown> | null,
@@ -76,7 +80,8 @@ type Session = ReturnType<typeof createVideoReviewSession> & {
       ids: readonly string[],
       remember: (take: RemoteTake) => void,
       progress: (value: number) => void,
-      file?: File
+      file?: File,
+      direct?: boolean
     ): Promise<void>;
   };
   uploadAudio?: (input: import('./music-import').AudioAction) => Promise<number>;
@@ -358,7 +363,7 @@ function unchangedMontageSave(before: ReviewEditorSnapshot, after: ReviewEditorS
     before.document === after.document &&
     !before.snapshot.draft &&
     !after.snapshot.draft &&
-    a.formatVersion === 5 &&
+    isSequenceWorkspace(a) &&
     b.revision === a.revision + 1 &&
     sameReviewValue({ ...a, revision: b.revision, updatedAt: b.updatedAt }, b)
   );

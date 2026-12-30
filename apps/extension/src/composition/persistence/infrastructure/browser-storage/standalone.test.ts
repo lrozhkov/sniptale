@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { createStandaloneStorageDomain } from './standalone';
+import {
+  configureConnectedPalette,
+  configureConnectedTheme,
+  createStandaloneStorageDomain,
+  subscribeStandaloneChanges,
+} from './standalone';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -169,5 +174,66 @@ it('routes only supported appearance preferences through the connected client', 
     ]);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('reads connected palettes but reserves changes for the Settings operation', async () => {
+  const key = 'sniptale-interface-palettes';
+  const projection = { schemaVersion: 1, dark: { selected: 'nature' } };
+  const configure = vi.fn().mockResolvedValue({ [key]: projection });
+  const unsubscribe = vi.fn();
+  const onPreference = vi.fn(() => unsubscribe);
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    expect(configureConnectedTheme('light')).toBeNull();
+    vi.stubGlobal('sniptaleConnectedGallery', { configure, onPreference });
+    const listener = vi.fn();
+    const stop = subscribeStandaloneChanges(listener);
+    expect(onPreference).toHaveBeenCalledWith(listener);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    const domain = createStandaloneStorageDomain('local');
+    const value = await domain.read?.(key);
+    expect(value).toEqual(projection);
+    expect(value).not.toBe(projection);
+    expect(await createStandaloneStorageDomain('sync').read?.(key)).toBeUndefined();
+    await expect(domain.writeMany?.({ [key]: projection })).rejects.toThrow('server');
+    await expect(domain.remove(key)).rejects.toThrow('server');
+    expect(configure.mock.calls).toEqual([[{ action: 'appearance' }]]);
+    await configureConnectedTheme('dark');
+    expect(configure).toHaveBeenLastCalledWith({ action: 'theme', value: 'dark' });
+    configure.mockRejectedValueOnce(Error('denied'));
+    await expect(configureConnectedTheme('system')).rejects.toThrow('denied');
+    vi.stubGlobal('sniptaleConnectedGallery', undefined);
+    await expect(configureConnectedTheme('system')).rejects.toThrow('server');
+    expect(localStorage.length).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
+
+it('keeps an undo refusal on the configured channel without falling back to local storage', async () => {
+  const expected = { generation: crypto.randomUUID(), revision: 1 };
+  const change = {
+    action: 'undo',
+    mode: 'light',
+    family: 'nature',
+    selected: 'neutral',
+    overrides: {},
+  } as const;
+  const command = { action: 'palette-change', expected, change } as const;
+  const configure = vi.fn().mockRejectedValueOnce(Error('denied'));
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    vi.stubGlobal('sniptaleConnectedGallery', { configure });
+    await expect(configureConnectedPalette(command)).rejects.toThrow('denied');
+    expect(configure).toHaveBeenCalledExactlyOnceWith({ ...command, schemaVersion: 2 });
+    vi.stubGlobal('sniptaleConnectedGallery', undefined);
+    await expect(configureConnectedPalette(command)).rejects.toThrow('server');
+    expect(localStorage.length).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   }
 });

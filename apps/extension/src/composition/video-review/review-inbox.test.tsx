@@ -10,6 +10,7 @@ import {
   InboxName,
   ReviewInboxContext,
   ReviewInbox,
+  useInboxEntry,
   orderedRows,
   reviewSelectionTarget,
 } from './review-inbox';
@@ -52,7 +53,80 @@ it('preserves insertion order for ties, independently of queue, completion and l
   for (const order of ['created', 'completed', 'queue'] as const)
     expect(orderedRows(rows, order)).toEqual(rows);
 });
-it('keeps entered text and manual attachment independent of selection, reply, visibility and IME', async () => {
+
+it('opens the separate inbox once after the current structure field loses focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:test',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { width: 640, height: 360, duration: 50, size: 10, mimeType: 'video/webm' },
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      history: [],
+      cursor: 0,
+      advanced: createQuickEditAdvancedState(),
+    },
+    draft: null,
+  });
+  const agent = createReviewAgent(session);
+  const version = crypto.randomUUID();
+  await agent.execute(
+    { type: 'review.attach', client: 'codex', version, requestId: crypto.randomUUID() },
+    () => version
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  const dismiss = vi.fn();
+  const setSection = vi.fn();
+  const field = document.createElement('textarea');
+  const scope = document.createElement('div');
+  scope.dataset['ui'] = 'gallery.videoReview.inspector';
+  document.body.append(scope);
+  scope.append(field);
+  function Entry() {
+    const active = useInboxEntry(
+      {
+        agent,
+        connection: agent.getSnapshot(),
+        document: session.getSnapshot().document,
+        selection: { kind: 'none' },
+        current: () => ({ kind: 'point', time: 0 }),
+        navigation: { shown: 'project', setSection },
+        session,
+      },
+      dismiss
+    );
+    return <span>{active ? 'queue' : 'notes'}</span>;
+  }
+  try {
+    field.focus();
+    act(() => root.render(<Entry />));
+    expect(host.textContent).toBe('notes');
+    expect(dismiss).not.toHaveBeenCalled();
+    act(() => field.blur());
+    expect(host.textContent).toBe('queue');
+    expect(setSection).toHaveBeenCalledWith('comments');
+    act(() => root.render(<Entry />));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(setSection).toHaveBeenCalledTimes(1);
+    agent.detach();
+    act(() => root.render(<Entry />));
+    expect(host.textContent).toBe('notes');
+  } finally {
+    act(() => root.unmount());
+    agent.detach();
+    await session.dispose();
+    host.remove();
+    scope.remove();
+    vi.unstubAllGlobals();
+  }
+});
+it('keeps drafts and their anchors across replies, card edits, visibility and IME', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const session = createVideoReviewSession({
     workspace: {
@@ -85,7 +159,10 @@ it('keeps entered text and manual attachment independent of selection, reply, vi
   const snapshot = session.getSnapshot();
   const doc = {
     ...snapshot.document,
-    annotations: [{ id: 'ask', text: 'Cut', anchor: { kind: 'point' as const, time: 1 } }],
+    annotations: [
+      { id: 'ask', text: 'Cut', anchor: { kind: 'point' as const, time: 1 } },
+      { id: 'other', text: 'Trim', anchor: { kind: 'point' as const, time: 2 } },
+    ],
   };
   const model = {
     ...session,
@@ -139,6 +216,9 @@ it('keeps entered text and manual attachment independent of selection, reply, vi
     const key = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
     act(() => {
       field.dispatchEvent(key);
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true })
+      );
     });
     expect(field.value).toBe('keep this');
     const selected = { kind: 'text' as const, id: 'second' };
@@ -157,8 +237,29 @@ it('keeps entered text and manual attachment independent of selection, reply, vi
     render(selected, 'project');
     render(selected);
     expect(host.querySelector('.review-compose')?.textContent).toContain('bind');
+    const editOther = () => {
+      const row = host.querySelector('[data-note-row="other"]')!.closest('article')!;
+      act(() => row.querySelector('summary')!.click());
+      click('edit');
+    };
     click('answer');
     type('reply');
+    editOther();
+    expect(field.value).toBe('Trim');
+    type('Trim the start');
+    click('unbind');
+    click('answer');
+    expect(field.value).toBe('reply');
+    click('cancel');
+    expect(field.value).toBe('keep this');
+    editOther();
+    expect(field.value).toBe('Trim the start');
+    expect(host.querySelector('.review-compose')?.textContent).toContain('bind');
+    click('cancel');
+    editOther();
+    expect(field.value).toBe('Trim');
+    click('answer');
+    expect(field.value).toBe('');
     click('cancel');
     expect(field.value).toBe('keep this');
     expect(host.querySelector('.review-compose')?.textContent).toContain('bind');
@@ -325,9 +426,24 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
     await send('First');
     act(() => agent.target({ kind: 'range', start: 5, end: 7 }));
     await send('Second');
+    const sort = host.querySelector<HTMLDetailsElement>('.review-tabs details')!;
+    const trigger = sort.querySelector('summary')!;
+    act(() => {
+      trigger.click();
+      sort.querySelector<HTMLButtonElement>('[aria-label="timeline"]')!.focus();
+    });
     await button('timeline');
+    expect(sort.open).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.title).toBe('sortLabel · timeline');
+    expect(sort.querySelector('[aria-pressed=true]')?.getAttribute('aria-label')).toBe('timeline');
     expect(host.querySelectorAll('section')).toHaveLength(2);
+    const general = host.querySelector<HTMLElement>('section [data-note-row]')!;
     await click('section > button');
+    expect(host.querySelector('.review-message')?.textContent).toBe('Second');
+    render(general.dataset['noteRow']!);
+    expect(host.querySelector('.review-message')?.textContent).toBe('General');
+    render();
     expect(host.querySelector('.review-message')?.textContent).toBe('Second');
     expect(host.querySelector('.review-position')?.textContent).toBe('2');
     await click('.review-entry .review-link button');

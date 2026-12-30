@@ -1,6 +1,5 @@
 import { withEditorVectorAcceptedRendering } from '../../objects/vector-elements/runtime';
-import { inspectEditorRasterCanvas } from '../../../features/editor/document/raster-state';
-import { isImageDataUrl } from '@sniptale/runtime-contracts/validation/data-url';
+import { resolveEditorCanvasFormat } from '../../../features/editor/document/guards';
 import type { Canvas } from 'fabric';
 import type {
   BrowserFrameState,
@@ -17,7 +16,6 @@ import { normalizeEditorFrameSettings } from '../../../features/editor/document/
 import { collectRichShapeDocumentObjects } from './';
 import { captureCanvasObjects } from './serialization';
 import { collectEditorVectorDefinitions } from './vector-elements';
-import { inspectEditorVectorCanvas } from '../../../features/editor/document/vector-document';
 import type {
   EditorRenderedImageSize,
   EditorRenderToDataUrlOptions,
@@ -47,21 +45,9 @@ export function buildEditorCanvasDocument(options: {
     options.canvas
   );
   let canvasJson: string | undefined;
-  const raster = inspectEditorRasterCanvas(
-    capturedCanvas,
-    (value, kind): value is string =>
-      isImageDataUrl(value) && (kind === 'image' || value.startsWith('data:image/png;'))
-  );
   const vectorDefinitions = collectEditorVectorDefinitions(options.canvas);
-  const vectors = inspectEditorVectorCanvas(
-    capturedCanvas,
-    new Set(Object.keys(vectorDefinitions))
-  );
-  if (!vectors.valid) throw new Error('Invalid editor vector metadata');
-  if (!raster.valid) throw new Error('Invalid editor raster metadata');
   return {
-    version: vectors.hasVectors ? 4 : raster.hasRaster ? 3 : 2,
-    ...(vectors.hasVectors ? { vectorDefinitions } : {}),
+    ...resolveEditorCanvasFormat(capturedCanvas, vectorDefinitions),
     sourceImageData: options.source.dataUrl,
     sourceName: options.source.name,
     ...(options.displayName === undefined ? {} : { displayName: options.displayName }),

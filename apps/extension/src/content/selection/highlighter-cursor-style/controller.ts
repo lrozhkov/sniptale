@@ -32,75 +32,37 @@ function buildCursorStyleText(): string {
   ].join('');
 
   return `
-    *,
-    *::before,
-    *::after {
+    *:not(:where(.sniptale-extension-surface, .sniptale-extension-surface *)),
+    *:not(:where(.sniptale-extension-surface, .sniptale-extension-surface *))::before,
+    *:not(:where(.sniptale-extension-surface, .sniptale-extension-surface *))::after {
       cursor: ${cursorUrl} !important;
     }
-    .sniptale-extension-surface,
-    .sniptale-extension-surface *,
-    .sniptale-extension-surface *::before,
-    .sniptale-extension-surface *::after {
+    .sniptale-extension-surface {
       cursor: default !important;
     }
-    .sniptale-extension-surface :is(
-      button:not(:disabled),
-      [role="button"]:not([aria-disabled="true"]),
-      [role="menuitem"]:not([aria-disabled="true"]),
-      a[href]
-    ),
-    .sniptale-extension-surface :is(
-      button:not(:disabled),
-      [role="button"]:not([aria-disabled="true"]),
-      [role="menuitem"]:not([aria-disabled="true"]),
-      a[href]
-    ) *,
-    .sniptale-extension-surface :is(
-      button:not(:disabled),
-      [role="button"]:not([aria-disabled="true"]),
-      [role="menuitem"]:not([aria-disabled="true"]),
-      a[href]
-    )::before,
-    .sniptale-extension-surface :is(
-      button:not(:disabled),
-      [role="button"]:not([aria-disabled="true"]),
-      [role="menuitem"]:not([aria-disabled="true"]),
-      a[href]
-    )::after,
-    .sniptale-extension-surface :is(
-      button:not(:disabled),
-      [role="button"]:not([aria-disabled="true"]),
-      [role="menuitem"]:not([aria-disabled="true"]),
-      a[href]
-    ) *::before,
-    .sniptale-extension-surface :is(
-      button:not(:disabled),
-      [role="button"]:not([aria-disabled="true"]),
-      [role="menuitem"]:not([aria-disabled="true"]),
-      a[href]
-    ) *::after {
-      cursor: pointer !important;
+    .sniptale-extension-surface :where(
+      button:not(:disabled), [role="button"], [role="menuitem"], a[href]
+    ):where(:not([aria-disabled="true"], [aria-busy="true"], [draggable="true"], [style*="cursor:"])) {
+      cursor: var(--sniptale-action-cursor, pointer);
     }
     .sniptale-extension-surface :is(input, textarea, [contenteditable]),
     .sniptale-extension-surface [contenteditable] * {
       cursor: auto !important;
     }
     .sniptale-interactive-frame {
-      cursor: pointer !important;
+      cursor: var(--sniptale-action-cursor, pointer) !important;
     }
-    .sniptale-action-toolbar,
-    .sniptale-action-toolbar * {
+    .sniptale-action-toolbar {
       cursor: default !important;
     }
-    .sniptale-action-toolbar button:not(:disabled),
-    .sniptale-action-toolbar button:not(:disabled) * {
-      cursor: pointer !important;
+    .sniptale-action-toolbar button:not(:disabled) {
+      cursor: var(--sniptale-action-cursor, pointer) !important;
     }
     .sniptale-frame-toolbar-bridge {
       cursor: default !important;
     }
-    .sniptale-frame-toolbar-bridge button {
-      cursor: pointer !important;
+    .sniptale-frame-toolbar-bridge button:enabled {
+      cursor: var(--sniptale-action-cursor, pointer) !important;
     }
     .sniptale-resize-handle[data-direction="nw"],
     .sniptale-resize-handle[data-direction="se"] {

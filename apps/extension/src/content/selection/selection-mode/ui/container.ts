@@ -2,7 +2,11 @@ import { appendToContentOverlayRoot } from '../../../platform/dom-host';
 import { applyIsolatedContentRootStyle } from '../../../platform/dom-host/isolated';
 import { applyContentRuntimeTheme } from '../../../platform/page-context/dom';
 import { ensureSelectionModeCancelButton } from './cancel-button';
-import { resolveSelectionModeDragMaskBackground } from './final-elements/overlay';
+import { subscribeAppTheme } from '../../../../ui/theme';
+import {
+  paintSelectionModeDragMask,
+  resolveSelectionModeDragMaskBackground,
+} from './final-elements/overlay';
 import { SELECTION_MODE_OVERLAY_STYLE } from './styles.constants';
 import type { SelectionModeDom } from './dom-types';
 
@@ -68,9 +72,18 @@ export function createOverlayContainer(
   overlayContainer.appendChild(style);
   appendToContentOverlayRoot(overlayContainer);
   dom.overlayContainer = overlayContainer;
-  dom.dragMaskBackground = resolveSelectionModeDragMaskBackground(
-    overlayContainer,
-    options.overlayBackground
-  );
+  const updateMask = () => {
+    const background = resolveSelectionModeDragMaskBackground(
+      overlayContainer,
+      options.overlayBackground
+    );
+    if (dom.dragMaskBackground === background) return;
+    dom.dragMaskBackground = background;
+    if (!dom.dragOverlay) return;
+    dom.dragOverlay.dataset['overlayBackground'] = background;
+    if (dom.paintedDragRect) paintSelectionModeDragMask(dom.dragOverlay, dom.paintedDragRect);
+  };
+  updateMask();
+  dom.disposeTheme = subscribeAppTheme(updateMask);
   ensureSelectionModeCancelButton(dom, options);
 }

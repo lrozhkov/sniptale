@@ -1,3 +1,4 @@
+import { rampProjectTarget } from '../../composition/persistence/review-workspaces/contracts';
 import { runWithNativePublicationResources } from '../sync-transfer/editing-admission';
 import { runWithAssetResourceRead } from '../../composition/persistence/assets/resource-sessions';
 import {
@@ -10,6 +11,7 @@ import { listTrashedVideoWorkspaceSummaries } from '../../composition/persistenc
 import { listTrashedImageWorkspaceProjects } from '../../composition/persistence/image-workspaces/trash-queries';
 import { deleteImageWorkspaceProject } from '../../composition/persistence/image-aggregates';
 import {
+  type RampProjectGuard,
   deleteVideoWorkspaceProject,
   renameVideoWorkspaceProject,
 } from '../../composition/persistence/review-workspaces/project-commands';
@@ -162,7 +164,11 @@ async function deleteLibraryTarget(
       );
     }
   } else if (target.kind === 'quick-edit-project') {
-    const sourceId = await deleteVideoWorkspaceProject(target.id, target.expectedRevision);
+    const sourceId = await deleteVideoWorkspaceProject(
+      target.id,
+      target.expectedRevision,
+      ...(target.ramp ? ([target.ramp] as const) : ([] as const))
+    );
     if (releaseUnclaimedOriginal) await tryCollectProjectOriginal(sourceId);
   } else if (target.kind === 'image-project') {
     const sourceId = await deleteImageWorkspaceProject(
@@ -327,7 +333,12 @@ export async function cleanupLibraryTrash(
   );
   quickEdits.forEach((item) =>
     append(
-      { kind: 'quick-edit-project', id: item.aggregateId, expectedRevision: item.revision },
+      {
+        kind: 'quick-edit-project',
+        id: item.aggregateId,
+        expectedRevision: item.revision,
+        ...rampProjectTarget(item),
+      },
       item.lifecycle.trashedAt
     )
   );
@@ -421,10 +432,11 @@ export async function cleanupLibraryTrash(
 export async function renameQuickEditProject(
   id: string,
   expectedRevision: number,
-  name: string
+  name: string,
+  ...guard: [] | [RampProjectGuard]
 ): Promise<void> {
   await runWithNativePublicationResources([{ rootKind: 'video-review', rootId: id }], () =>
-    renameVideoWorkspaceProject(id, expectedRevision, name)
+    renameVideoWorkspaceProject(id, expectedRevision, name, ...guard)
   );
   publishMediaHubLibraryChanged('update', [id]);
 }

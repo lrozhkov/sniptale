@@ -1,3 +1,5 @@
+import { layerSource, type Matte } from './layer-mask';
+import type { LayerStyle } from '../../review/annotation-effects/layer-style';
 import { labelAperture } from '../../project/motion/live-region';
 import {
   legacyReviewTextAppearance,
@@ -9,6 +11,7 @@ import {
   reviewAnnotationTextBackgroundRect,
 } from './annotation-text-layout';
 import {
+  reviewTextMotionCenter,
   reviewTextRevealUnit,
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
@@ -85,12 +88,7 @@ export function drawReviewAnnotationText(
   const height = transform.height * plane.height;
   const fontSize = clip.fontSize * plane.height;
   const appearance = clip.appearance ?? legacyReviewTextAppearance;
-  const x = localMaterial
-    ? 0
-    : (transform.x + transform.width / 2) * plane.width + motion.x * width;
-  const y = localMaterial
-    ? 0
-    : (transform.y + transform.height / 2) * plane.height + motion.y * height;
+  const { x, y } = localMaterial ? { x: 0, y: 0 } : reviewTextMotionCenter(clip, motion, plane);
   const angle = localMaterial ? 0 : transform.rotation + motion.rotation;
   const viewport = localMaterial
     ? { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
@@ -299,7 +297,7 @@ export function reviewAnnotationLayers<T extends { instance: { order: number } }
   attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport',
   segments?: readonly ReviewTimeSegment[]
 ) {
-  return [
+  const layers = [
     ...packages.map((frame) => ({ kind: 'package' as const, order: frame.instance.order, frame })),
     ...reviewActiveAnnotationText(clips, time, attachment, segments).map((clip) => ({
       kind: 'kind' in clip ? clip.kind : ('text' as const),
@@ -307,6 +305,33 @@ export function reviewAnnotationLayers<T extends { instance: { order: number } }
       clip,
     })),
   ].sort((a, b) => a.order - b.order);
+  type Entry = (typeof layers)[number] & { matte?: Matte };
+  let used: Set<string> | undefined;
+  for (const entry of layers) {
+    if (entry.kind !== 'package' && 'kind' in entry.clip && entry.clip.matteOnly) {
+      used ??= new Set();
+      used.add(entry.clip.id);
+    }
+    const target: { layerStyle?: LayerStyle; order: number } =
+      entry.kind === 'package' ? entry.frame.instance : entry.clip;
+    const id = layerSource(target.layerStyle);
+    if (!id || attachment === 'content') continue;
+    const matte = clips.find(
+      (item): item is Matte =>
+        'kind' in item &&
+        item.id === id &&
+        item.frame.sourceX === undefined &&
+        (item.kind === 'rectangle' || item.kind === 'ellipse') &&
+        !layerSource(item.layerStyle)
+    );
+    if (!matte) continue;
+    (entry as Entry).matte = matte;
+    used ??= new Set();
+    used.add(id);
+  }
+  return (
+    used ? layers.filter((item) => item.kind === 'package' || !used.has(item.clip.id)) : layers
+  ) as Entry[];
 }
 
 export function reviewActiveAnnotationText(

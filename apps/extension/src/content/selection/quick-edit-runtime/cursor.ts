@@ -8,11 +8,12 @@ import type { QuickEditOverlayState } from './overlay.state';
 import { mountQuickEditDocumentCursorTracking } from './document-cursor';
 
 function mountQuickEditCursorStyle(): () => void {
+  const pageElement = '*:not(:where(.sniptale-extension-surface, .sniptale-extension-surface *))';
   return mountStyleInAccessibleDocuments({
     styleId: QUICK_EDIT_CURSOR_STYLE_ID,
     textContent: `
     body,
-    body * {
+    body ${pageElement} {
       cursor: default !important;
     }
     body {
@@ -34,30 +35,24 @@ function mountQuickEditCursorStyle(): () => void {
       user-select: text !important;
     }
     body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS},
-    body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS} * {
+    body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS} ${pageElement} {
       cursor: default !important;
     }
     body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS}.${QUICK_EDIT_TEXT_CURSOR_BODY_CLASS},
-    body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS}.${QUICK_EDIT_TEXT_CURSOR_BODY_CLASS} * {
+    body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS}.${QUICK_EDIT_TEXT_CURSOR_BODY_CLASS} ${pageElement} {
       cursor: text !important;
     }
     body.${QUICK_EDIT_DOCUMENT_MODE_BODY_CLASS} {
       user-select: text !important;
       -webkit-user-select: text !important;
     }
-    .sniptale-extension-surface,
-    .sniptale-extension-surface * {
+    .sniptale-extension-surface {
       cursor: default !important;
     }
-    .sniptale-extension-surface button:not(:disabled),
-    .sniptale-extension-surface button:not(:disabled) *,
-    .sniptale-extension-surface [role="button"]:not([aria-disabled="true"]),
-    .sniptale-extension-surface [role="button"]:not([aria-disabled="true"]) *,
-    .sniptale-extension-surface [role="menuitem"]:not([aria-disabled="true"]),
-    .sniptale-extension-surface [role="menuitem"]:not([aria-disabled="true"]) *,
-    .sniptale-extension-surface a[href],
-    .sniptale-extension-surface a[href] * {
-      cursor: pointer !important;
+    .sniptale-extension-surface :where(
+      button:not(:disabled), [role="button"], [role="menuitem"], a[href]
+    ):where(:not([aria-disabled="true"], [aria-busy="true"], [draggable="true"], [style*="cursor:"])) {
+      cursor: var(--sniptale-action-cursor, pointer);
     }
     .sniptale-extension-surface :is(input, textarea, select, [contenteditable]),
     .sniptale-extension-surface [contenteditable] * {

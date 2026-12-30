@@ -4,7 +4,7 @@ import { useSyncCacheFeedback, SyncCacheFeedback } from '../../../ui/sync-cache-
 import { subscribeToMediaHubEvents } from '../../../features/media-hub/events';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import type { SyncCacheRootStatus } from '../../../contracts/sync-cache';
+import type { SyncCacheRepairResult, SyncCacheRootStatus } from '../../../contracts/sync-cache';
 import type { SyncNativeEditingRoot } from '../../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { createSyncProductClient } from '../../../platform/runtime-messaging/sync-product-client';
 import { translate, useAppLocale } from '../../../platform/i18n';
@@ -27,6 +27,11 @@ export function NativeCacheActions({ item }: { item: GalleryItem }) {
     <NativeRootCacheActions key={JSON.stringify(root)} root={root} item={item} />
   ) : null;
 }
+
+type NativeCacheRequest = { id: string } & (
+  | { kind: 'native' | 'native-release' }
+  | { kind: 'native-repair'; target: NonNullable<SyncCacheRootStatus['repair']> }
+);
 
 function NativeRootCacheActions({
   root,
@@ -56,7 +61,12 @@ function NativeRootCacheActions({
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const request = useRef<{ id: string; kind: 'native' | 'native-release' } | null>(null);
+  const request = useRef<NativeCacheRequest | null>(null);
+  const [repairing, setRepairing] = useState(false);
+  const [repairResult, setRepairResult] = useState<{
+    target: NonNullable<SyncCacheRootStatus['repair']>;
+    result: SyncCacheRepairResult;
+  } | null>(null);
   const waiter = useRef<AbortController | null>(null);
   const revision = useRef(0);
   const read = useCallback(async () => {
@@ -68,7 +78,18 @@ function NativeRootCacheActions({
       result.status.root.rootId !== root.rootId
     )
       throw new Error('Native cache status unavailable.');
-    if (active.current && current === revision.current) setStatus(result.status);
+    if (active.current && current === revision.current) {
+      const next = result.status.repair;
+      setRepairResult((prior) =>
+        prior &&
+        next?.operationId === prior.target.operationId &&
+        next.expected.incarnation === prior.target.expected.incarnation &&
+        next.expected.revision === prior.target.expected.revision
+          ? prior
+          : null
+      );
+      setStatus(result.status);
+    }
   }, [client, root]);
   const disposeObservation = useCallback(() => {
     active.current = false;
@@ -127,13 +148,20 @@ function NativeRootCacheActions({
       const completion = result.completion;
       if (
         result.job?.state !== 'ready' ||
+        result.job.requestId !== operation.id ||
+        result.job.failureCode !== null ||
+        (operation.kind === 'native-repair' && result.job.kind !== 'native-repair') ||
         !completion ||
-        (completion.kind !== 'native' && completion.kind !== 'native-release') ||
+        (completion.kind !== 'native' &&
+          completion.kind !== 'native-release' &&
+          completion.kind !== 'native-repair') ||
         completion.kind !== operation.kind ||
         completion.root.rootId !== root.rootId ||
         completion.root.rootKind !== root.rootKind
       )
         throw new Error('Native cache operation did not complete.');
+      if (completion.kind === 'native-repair' && operation.kind === 'native-repair')
+        setRepairResult({ target: operation.target, result: completion.result });
       if (completion.kind === 'native-release') {
         setReleasedBytes(completion.result.releasedBytes);
         setDeferred(
@@ -156,8 +184,12 @@ function NativeRootCacheActions({
       }
     }
   };
-  const command = async (action: 'pin' | 'download' | 'release') => {
+  const command = async (action: 'pin' | 'download' | 'release' | 'repair') => {
     if (pending.current || !status) return;
+    const target = action === 'repair' ? status.repair : undefined;
+    if (action === 'repair' && !target) return;
+    setRepairing(Boolean(target));
+    setRepairResult(null);
     pending.current = true;
     ++revision.current;
     setBusy(true);
@@ -166,8 +198,9 @@ function NativeRootCacheActions({
     setReleasedBytes(null);
     setDeferred(false);
     try {
-      const result =
-        action === 'pin'
+      const result = target
+        ? await client.repairNative(root, target)
+        : action === 'pin'
           ? await client.pinNative(root, !status.pinned)
           : action === 'download'
             ? await client.prepareNative(root)
@@ -176,10 +209,12 @@ function NativeRootCacheActions({
       if (result.kind === 'cache-root' && action === 'pin') {
         await read();
       } else if (result.kind === 'accepted') {
-        const operation = {
-          id: result.requestId,
-          kind: action === 'release' ? ('native-release' as const) : ('native' as const),
-        };
+        const operation: NativeCacheRequest = target
+          ? { id: result.requestId, kind: 'native-repair', target }
+          : {
+              id: result.requestId,
+              kind: action === 'release' ? 'native-release' : 'native',
+            };
         request.current = operation;
         setRunning(true);
         await observe(operation);
@@ -268,7 +303,22 @@ function NativeRootCacheActions({
               >
                 {translate('shared.syncCache.release')}
               </ProductActionButton>
+              {status.repair ? (
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  disabled={busy}
+                  onClick={() => void command('repair')}
+                >
+                  {translate('shared.syncCache.repair')}
+                </ProductActionButton>
+              ) : null}
             </div>
+            {status.repair && !busy && !repairResult ? (
+              <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                {translate('shared.syncCache.repairHint')}
+              </p>
+            ) : null}
             {!status.releaseAllowed ? (
               <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
                 {translate('shared.syncCache.notPublished')}
@@ -276,9 +326,25 @@ function NativeRootCacheActions({
             ) : null}
           </>
         ) : null}
+        {repairResult && !busy ? (
+          <>
+            <p role="status" className="text-xs">
+              {translate('shared.syncCache.repairResult')
+                .replace('{checked}', String(repairResult.result.checked))
+                .replace('{restored}', String(repairResult.result.restored))}
+            </p>
+            {repairResult.result.firstUnavailable !== null ? (
+              <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
+                {translate('shared.syncCache.repairMissing')
+                  .replace('{index}', String(repairResult.result.firstUnavailable))
+                  .replace('{count}', String(repairResult.result.unavailable))}
+              </p>
+            ) : null}
+          </>
+        ) : null}
         {busy ? (
           <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
-            {translate('shared.syncCache.preparing')}
+            {translate(repairing ? 'shared.syncCache.repairBusy' : 'shared.syncCache.preparing')}
           </p>
         ) : null}
         {running ? (
@@ -294,7 +360,9 @@ function NativeRootCacheActions({
         {failed ? (
           <div className="space-y-1.5">
             <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
-              {translate('shared.syncCache.prepareFailed')}
+              {translate(
+                repairing ? 'shared.syncCache.repairFailed' : 'shared.syncCache.prepareFailed'
+              )}
             </p>
             <ProductActionButton
               compact

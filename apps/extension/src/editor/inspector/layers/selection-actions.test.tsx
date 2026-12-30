@@ -31,6 +31,7 @@ vi.mock('../../chrome/ui', async (importOriginal) => ({
   EditorIconButton: (
     props: React.ButtonHTMLAttributes<HTMLButtonElement> & {
       title: string;
+      'data-hint-description'?: string;
       variant?: string;
       danger?: boolean;
     }
@@ -38,6 +39,8 @@ vi.mock('../../chrome/ui', async (importOriginal) => ({
     <button
       type="button"
       title={props.title}
+      aria-keyshortcuts={props['aria-keyshortcuts']}
+      data-hint-description={props['data-hint-description']}
       disabled={props.disabled}
       data-danger={String(Boolean(props.danger))}
       data-variant={props.variant ?? 'tool'}
@@ -133,6 +136,27 @@ describe('LayerSelectionActions layout', () => {
 });
 
 describe('LayerSelectionActions behavior routing', () => {
+  it.each([
+    ['Win32', 'Control+D'],
+    ['MacIntel', 'Meta+D'],
+  ])('separates the action label, explanation and shortcut on %s', (platform, chord) => {
+    vi.stubGlobal('navigator', { platform });
+    try {
+      renderSelectionActions({
+        layers: [{ id: 'layer-1', selected: true, type: 'shape' }],
+        selectedObjectCount: 1,
+      });
+      const duplicate = getButton('editor.toolbar.duplicateLayer');
+      expect(duplicate.title).toBe('editor.toolbar.duplicateLayer');
+      expect(duplicate.dataset['hintDescription']).toBe('editor.toolbar.duplicateLayerHint');
+      expect(duplicate.getAttribute('aria-keyshortcuts')).toBe(chord);
+      const remove = getButton('editor.toolbar.deleteLayer');
+      expect(remove.getAttribute('aria-keyshortcuts')).toBe('Delete');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('routes every action through the controller', () => {
     renderSelectionActions({
       layers: [
@@ -182,6 +206,10 @@ describe('LayerSelectionActions disabled states', () => {
     renderSelectionActions({ layers: [], selectedObjectCount: 0 });
 
     expect(getButtons().every((button) => button.disabled)).toBe(true);
+    expect(container?.querySelector('[aria-keyshortcuts]')).toBeNull();
+    expect(getButton('editor.toolbar.duplicateLayer').dataset['hintDescription']).toBe(
+      'editor.toolbar.layerSelectionRequiredReason'
+    );
   });
 
   it('enables reorder, duplicate, and delete for a regular single-layer selection', () => {
@@ -226,6 +254,8 @@ describe('LayerSelectionActions source and locked rows', () => {
     expect(getButton('editor.toolbar.backLayer').disabled).toBe(true);
     expect(getButton('editor.toolbar.mergeLayers').disabled).toBe(true);
     expect(getButton('editor.toolbar.duplicateLayer').disabled).toBe(true);
+    expect(container?.querySelector('[aria-keyshortcuts]')).toBeNull();
+    expect(getButton('editor.toolbar.duplicateLayer').dataset['hintDescription']).toBeUndefined();
     expect(getButton('editor.toolbar.deleteLayer').disabled).toBe(true);
   });
 });

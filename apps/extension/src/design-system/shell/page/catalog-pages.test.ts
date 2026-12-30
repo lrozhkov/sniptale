@@ -16,6 +16,9 @@ it('places every active example once without promoting legacy examples', () => {
   );
   const pages = buildCatalogPages(entries);
   expect(keys(pages.flatMap((p) => p.entries))).toEqual(keys(entries));
+  expect(keys(pages.find((page) => page.id === 'input')!.entries)).toContain(
+    'shared.ui.compact-inspector-controls.curve'
+  );
   expect(new Set(pages.map((p) => p.id)).size).toBe(pages.length);
   expect(
     pages

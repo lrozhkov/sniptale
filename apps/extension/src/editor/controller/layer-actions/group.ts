@@ -7,6 +7,7 @@ const GROUPABLE_TYPES = new Set([
   'marker',
   'shape',
   'vector-element',
+  'compound-shape',
   'simplify',
   'blur',
   'arrow',
@@ -80,6 +81,13 @@ export function ungroupSelectedEditorLayers(controller: GroupLayerController): b
   members.forEach((object, offset) => {
     object.visible = active.visible !== false && object.visible !== false;
     object.opacity *= active.opacity;
+    if (object.sniptaleCompoundShape) {
+      const shape = object.sniptaleCompoundShape;
+      object.sniptaleCompoundShape = {
+        ...shape,
+        style: { ...shape.style, opacity: object.opacity },
+      };
+    }
     synchronizeEditorDrawingObjectFromFabric(object);
     controller.prepareObject(object);
     collection.insertAt(index + offset, object);

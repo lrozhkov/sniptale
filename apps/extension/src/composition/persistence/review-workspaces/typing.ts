@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { loadQuickEditAdvancedContentState } from '../../../features/video/review/advanced/validation';
 import type { QuickEditAdvancedContent } from '../../../features/video/review/advanced/types';
@@ -29,7 +30,10 @@ function parseTarget(value: unknown): ReviewTextTypingTarget | null {
 }
 
 /** Admits the full field capture before any canonical side effect. */
-export function parseVideoWorkspaceTypingChange(value: unknown): VideoWorkspaceTypingChange | null {
+export function parseVideoWorkspaceTypingChange(
+  value: unknown,
+  reader?: RampFormat
+): VideoWorkspaceTypingChange | null {
   if (
     !isRecord(value) ||
     !identity(value['actionId']) ||
@@ -41,8 +45,8 @@ export function parseVideoWorkspaceTypingChange(value: unknown): VideoWorkspaceT
   )
     return null;
   const target = parseTarget(value['target']);
-  const before = loadQuickEditAdvancedContentState(value['before']);
-  const after = loadQuickEditAdvancedContentState(value['after']);
+  const before = loadQuickEditAdvancedContentState(value['before'], reader);
+  const after = loadQuickEditAdvancedContentState(value['after'], reader);
   if (!target || !before || !after || !validTypingTransition(before, after, target)) return null;
   return {
     actionId: value['actionId'],
@@ -101,9 +105,7 @@ export function parseVideoWorkspaceTyping(
   const operationId = value['operationId'];
   if (operationId === null) {
     if (
-      (workspace.formatVersion !== 2 &&
-        workspace.formatVersion !== 4 &&
-        workspace.formatVersion !== 5) ||
+      (workspace.formatVersion !== 2 && workspace.formatVersion < 4) ||
       workspace.history.length !== 0
     )
       return null;
@@ -151,7 +153,8 @@ export function prepareVideoWorkspaceTyping(
     const baseline = { ...document, advancedContent: change.after };
     return {
       ...workspace,
-      formatVersion: workspace.formatVersion === 5 ? 5 : workspace.project ? 4 : 2,
+      formatVersion:
+        workspace.formatVersion >= 5 ? workspace.formatVersion : workspace.project ? 4 : 2,
       baseline,
       history: [],
       cursor: 0,
@@ -178,7 +181,8 @@ export function prepareVideoWorkspaceTyping(
   ];
   return {
     ...workspace,
-    formatVersion: workspace.formatVersion === 5 ? 5 : workspace.project ? 4 : 2,
+    formatVersion:
+      workspace.formatVersion >= 5 ? workspace.formatVersion : workspace.project ? 4 : 2,
     baseline: replayReviewHistory([], 0, workspace.source, reviewDocumentBaseline(workspace)),
     history,
     cursor: history.length,

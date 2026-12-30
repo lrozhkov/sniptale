@@ -4,8 +4,6 @@ import { act, useEffect, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../ui/native-hints', () => ({ NativeHints: () => null }));
-
 const settingsPageMocks = vi.hoisted(() => ({
   loadSettingsMock: vi.fn(),
   settingsCommandPaletteMock: vi.fn(),
@@ -272,6 +270,31 @@ afterEach(() => {
 });
 
 describe('SettingsPage', () => {
+  it('recovers without relying on edited colors and navigates only on request', async () => {
+    window.history.replaceState(null, '', '?section=screen-sizes');
+    await renderPage();
+    await flushLazySettingsSection();
+    const button = (name: string) =>
+      container!.querySelector<HTMLButtonElement>(`[data-ui="settings.palette.${name}"]`)!;
+    const entry = button('open-standard');
+    expect(container?.querySelector('button')).toBe(entry);
+    await act(async () => {
+      entry.focus();
+      entry.click();
+    });
+    expect(document.activeElement).toBe(button('exit-standard'));
+    expect(container?.textContent).toContain('presets-section');
+    expect(window.location.search).toBe('?section=screen-sizes');
+
+    await act(async () => button('open-appearance').click());
+    expect(window.location.search).toBe('?section=interface-browser&view=interface');
+    expect(container?.textContent).toContain('appearance-section');
+    await act(async () => button('exit-standard').click());
+    expect(button('open-standard')).toBe(entry);
+    expect(settingsPageMocks.loadSettingsMock).toHaveBeenCalledOnce();
+    expect(settingsPageMocks.protectionProviderMountMock).toHaveBeenCalledOnce();
+  });
+
   it('loads settings on mount, registers the command palette hotkey, and opens/closes the palette', async () => {
     await renderPage();
 
@@ -289,11 +312,16 @@ describe('SettingsPage', () => {
 
     await openPaletteFromHotkey();
     expect(container?.querySelector('[data-testid="settings-command-palette"]')).not.toBeNull();
+    const entry = container!.querySelector<HTMLButtonElement>(
+      '[data-ui="settings.palette.open-standard"]'
+    )!;
+    expect(entry.disabled).toBe(true);
 
     await act(async () => {
       clickButton('palette-close');
     });
     expect(container?.querySelector('[data-testid="settings-command-palette"]')).toBeNull();
+    expect(entry.disabled).toBe(false);
   });
 });
 
@@ -306,6 +334,7 @@ describe('SettingsPage composition', () => {
     await renderPage();
 
     expect(container?.textContent).toContain(marker);
+    expect(container?.querySelector('[data-ui="settings.palette.recovery"]')).toBeNull();
     expect(settingsPageMocks.protectionProviderMountMock).not.toHaveBeenCalled();
     expect(settingsPageMocks.protectionProviderPropsMock).not.toHaveBeenCalled();
     expect(settingsPageMocks.mediaAccessProviderMock).not.toHaveBeenCalled();
@@ -381,7 +410,17 @@ describe('SettingsPage navigation', () => {
     await renderPage();
     await act(async () => clickButton('settings-transfer'));
     await flushLazySettingsSection();
+    const open = container!.querySelector<HTMLButtonElement>(
+      '[data-ui="settings.palette.open-standard"]'
+    )!;
+    await act(async () => open.click());
     await act(async () => clickButton('lock-navigation'));
+    const appearance = container!.querySelector<HTMLButtonElement>(
+      '[data-ui="settings.palette.open-appearance"]'
+    )!;
+    expect(appearance.disabled).toBe(true);
+    expect(open.disabled).toBe(true);
+    await act(async () => appearance.click());
 
     const sidebarProps = settingsPageMocks.settingsSidebarMock.mock.lastCall?.[0] as {
       disabled?: boolean;

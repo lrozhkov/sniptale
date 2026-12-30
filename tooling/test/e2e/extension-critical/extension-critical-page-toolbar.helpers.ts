@@ -76,3 +76,103 @@ export async function restoreScenarioRecorderFixture(page: Page, _popup: Page): 
   await page.locator('[data-ui="content.toolbar.scenario-panel-button"]').click();
   await expect(page.locator('[data-ui="content.scenario.sidebar"]')).toBeVisible();
 }
+
+type RecorderControl = 'search-input' | 'clear' | 'create-button' | 'project';
+
+/** Inspect only the closed recorder menu through DevTools. All input uses the browser. */
+export async function inspectRecorderControl(page: Page, control: RecorderControl) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('DOM.enable');
+    const { root } = await session.send('DOM.getDocument', { depth: -1, pierce: true });
+    const prefix = 'content.scenario.sidebar.project-picker';
+    const pending = [root];
+    let host = pending.pop();
+    while (host && !host.attributes?.includes(prefix)) {
+      pending.push(...(host.children ?? []), ...(host.shadowRoots ?? []));
+      host = pending.pop();
+    }
+    const picker = host?.shadowRoots?.find((shadow) => shadow.shadowRootType === 'closed');
+    if (!picker) return null;
+    const findControl = (selector: string) =>
+      session.send('DOM.querySelector', { nodeId: picker.nodeId, selector });
+    // The response inserts the navigation bar above the input and can move the click target.
+    if (!(await findControl('[data-ui="library-picker.navigation"]')).nodeId) return null;
+    const element = control === 'search-input' ? 'input' : 'button';
+    const { nodeId } = await findControl(
+      control === 'clear'
+        ? 'button.sniptale-field-clear'
+        : `${element}[data-ui="${prefix}.${control}"]`
+    );
+    if (!nodeId) return null;
+    await session.send('DOM.scrollIntoViewIfNeeded', { nodeId });
+    const { model } = await session.send('DOM.getBoxModel', { nodeId });
+    const { attributes } = await session.send('DOM.getAttributes', { nodeId });
+    const { nodes } = await session.send('Accessibility.getPartialAXTree', {
+      nodeId,
+      fetchRelatives: false,
+    });
+    const accessible = nodes[0];
+    const style: Record<string, string> = {};
+    if (control === 'create-button') {
+      await session.send('CSS.enable');
+      const { computedStyle } = await session.send('CSS.getComputedStyleForNode', { nodeId });
+      for (const { name, value } of computedStyle) style[name] = value;
+    }
+    return {
+      role: accessible?.role?.value,
+      name: accessible?.name?.value,
+      focused: accessible?.properties?.some(
+        (property) => property.name === 'focused' && property.value.value === true
+      ),
+      value: accessible?.value?.value ?? '',
+      title: attributes.includes('title') ? attributes[attributes.indexOf('title') + 1] : null,
+      x: (model.border[0]! + model.border[4]!) / 2,
+      y: (model.border[1]! + model.border[5]!) / 2,
+      style,
+    };
+  } finally {
+    await session.detach();
+  }
+}
+
+export async function clickRecorderControl(
+  page: Page,
+  control: RecorderControl,
+  name?: string | RegExp
+) {
+  let x = 0;
+  let y = 0;
+  await expect
+    .poll(async () => {
+      const current = await inspectRecorderControl(page, control);
+      if (!current) return {};
+      x = current.x;
+      y = current.y;
+      return { name: current.name, role: current.role };
+    })
+    .toMatchObject({
+      role: control === 'search-input' ? 'textbox' : 'button',
+      ...(name !== undefined && {
+        name: name instanceof RegExp ? expect.stringMatching(name) : name,
+      }),
+    });
+  await page.mouse.click(x, y);
+}
+
+export async function createRecorderProject(
+  page: Page,
+  name: string,
+  label: string | RegExp = /Create project|Создать проект/u
+) {
+  await page.locator('[data-ui="content.scenario.sidebar.project-button"]').click();
+  const picker = page.locator('[data-ui="content.scenario.sidebar.project-picker"]');
+  await expect(picker).toBeVisible();
+  expect(await picker.evaluate((host) => host.shadowRoot === null && !host.hasChildNodes())).toBe(
+    true
+  );
+  await clickRecorderControl(page, 'search-input');
+  await page.keyboard.insertText(name);
+  await clickRecorderControl(page, 'create-button', label);
+  await expect(picker).toHaveCount(0);
+}

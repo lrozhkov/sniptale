@@ -147,3 +147,48 @@ it('saves a media draft before opening a scenario through the existing navigator
   expect(getState().preview.session.item).toEqual(target);
   expect(getState().preview.session.url).toBeNull();
 });
+
+it('waits for the preview draft before opening an editor and ignores a replaced preview', async () => {
+  for (const replace of [false, true]) {
+    const source = createMediaItem({ filename: 'original.png', id: 'asset' });
+    const { controller } = createController({ filenameDraft: 'renamed.png', previewItem: source });
+    const open = vi.fn();
+    controller.actions.surface.setLibraryPage = open;
+    const pending = Promise.withResolvers<void>();
+    updateMediaLibraryEntrySafelyMock.mockReturnValueOnce(pending.promise);
+    const actions = renderActions(controller);
+    const target = { kind: 'image', assetId: 'project', originalId: 'asset' } as const;
+    const launch = actions.preview.launchPage?.(target);
+    expect(open).not.toHaveBeenCalled();
+    if (replace)
+      controller.actions.preview.setPreview({ item: null, inspectorCollapsed: false, url: null });
+    pending.resolve();
+    await launch;
+    if (replace) expect(open).not.toHaveBeenCalled();
+    else {
+      expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(['asset']);
+      expect(open).toHaveBeenCalledOnce();
+      const apply = open.mock.calls[0]?.[0];
+      expect(apply(null)).toEqual({ target, previewId: 'asset' });
+      const active = { target: { kind: 'scenario', projectId: 'other' } };
+      expect(apply(active)).toBe(active);
+    }
+  }
+});
+
+it('preserves the preview when a draft fails before editor launch', async () => {
+  const source = createMediaItem({ filename: 'first.png', id: 'asset' });
+  const { controller, getState } = createController({
+    filenameDraft: 'renamed.png',
+    previewItem: source,
+  });
+  const open = vi.fn();
+  controller.actions.surface.setLibraryPage = open;
+  updateMediaLibraryEntrySafelyMock.mockRejectedValueOnce(Error('write failed'));
+  const actions = renderActions(controller);
+  await expect(
+    actions.preview.launchPage?.({ kind: 'image', assetId: 'project' })
+  ).rejects.toThrow();
+  expect(open).not.toHaveBeenCalled();
+  expect(getState().preview.draft.filename).toBe('renamed.png');
+});

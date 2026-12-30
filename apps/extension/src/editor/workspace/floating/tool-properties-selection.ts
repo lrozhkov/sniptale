@@ -31,6 +31,8 @@ function isToolPropertiesEnabled(args: {
 function getDrawingOptionsTool(type: string | null | undefined) {
   if (type === null || type === undefined) return null;
   switch (type) {
+    case 'compound-shape':
+      return 'shape' as const;
     case 'pencil':
     case 'marker':
     case 'shape':
@@ -161,6 +163,20 @@ function areVectorPropertiesEnabled({
   return vectorEnabled;
 }
 
+export function resolveMaskProperties(
+  controller: Pick<
+    ReturnType<typeof useEditorController>,
+    'getCreateMaskAction' | 'getLayerMaskActions'
+  >,
+  activeTool: EditorTool,
+  hasImage: boolean,
+  target: 'layer' | 'filters' = 'layer'
+) {
+  if (!hasImage || activeTool !== 'select') return { createMask: null, mask: null };
+  const mask = target === 'layer' ? (controller.getLayerMaskActions?.() ?? null) : null;
+  return { createMask: mask ? null : (controller.getCreateMaskAction?.(target) ?? null), mask };
+}
+
 export function useToolPropertiesSelection({
   activeTool,
   collapsedDrawingOptionsTool,
@@ -229,7 +245,14 @@ export function useToolPropertiesSelection({
     retainedSelectionActionsTool !== null &&
     retainedSelectionActionsTool === activeTool
   );
+  const { createMask, mask } = resolveMaskProperties(
+    controller,
+    activeTool,
+    hasImage,
+    rasterSnapshot?.filterMaskSelection ? 'filters' : 'layer'
+  );
   const enabled =
+    !!(createMask || mask) ||
     vectorEnabled ||
     standardPropertiesEnabled ||
     drawingPropertiesEnabled ||
@@ -241,8 +264,10 @@ export function useToolPropertiesSelection({
   return {
     controller,
     layers,
+    createMask,
+    mask,
     standardPropertiesEnabled,
-    drawingPropertiesEnabled,
+    drawingPropertiesEnabled: !mask && !createMask && drawingPropertiesEnabled,
     drawingOptionsTool,
     selectedDrawingTool,
     rasterRuntime,
@@ -251,6 +276,6 @@ export function useToolPropertiesSelection({
     vectorEnabled,
     enabled,
     retainSelectionActions,
-    showSelectionActions,
+    showSelectionActions: !mask && !createMask && showSelectionActions,
   };
 }

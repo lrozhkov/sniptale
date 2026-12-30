@@ -2,12 +2,17 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   loadUiCatalogFixture,
   prepareUiTranslations,
 } from '../../test-support/translations.test-support';
+import { initializeExtensionPageTheme } from '../../theme';
 import { PopupFooter, type PopupFooterProps } from './index';
+import { PopupFooterThemeToggle } from './theme-toggle';
+
+let closeTheme: (() => void) | undefined;
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -60,6 +65,8 @@ afterEach(() => {
     root?.unmount();
   });
   root = null;
+  closeTheme?.();
+  closeTheme = undefined;
   container?.remove();
   container = null;
   vi.unstubAllGlobals();
@@ -67,6 +74,7 @@ afterEach(() => {
 });
 
 async function renderFooter() {
+  closeTheme = initializeExtensionPageTheme();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -77,6 +85,7 @@ async function renderFooter() {
 }
 
 async function renderFooterWithProps(props: Partial<PopupFooterProps>) {
+  closeTheme = initializeExtensionPageTheme();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -101,6 +110,23 @@ function footerAction(dataUi: string) {
 function clickFooterAction(dataUi: string) {
   footerAction(dataUi)?.click();
 }
+
+it('uses the current theme snapshot for static footer previews', async () => {
+  mediaQueryMatches = true;
+  installMatchMedia();
+  await renderFooter();
+
+  const system = renderToStaticMarkup(<PopupFooterThemeToggle />);
+  expect(system).toContain('data-theme-preference="system"');
+  expect(system).toContain('data-resolved-theme="dark"');
+
+  const toggle = container!.querySelector<HTMLButtonElement>('[data-theme-preference]')!;
+  await act(async () => toggle.click());
+  const light = renderToStaticMarkup(<PopupFooterThemeToggle />);
+  expect(light).toContain('data-theme-preference="light"');
+  expect(light).toContain('data-resolved-theme="light"');
+  expectThemeButtonState('light');
+});
 
 it('uses the system dark theme when no preference is stored', async () => {
   mediaQueryMatches = true;
@@ -135,11 +161,16 @@ it('cycles the popup footer theme preference through light, dark, and system', a
     button.click();
   });
   expect(button.getAttribute('data-theme-preference')).toBe('light');
+  const label = button.getAttribute('aria-label');
+  expect(label).toBeTruthy();
+  expect(button.querySelector('svg.lucide-sun')).not.toBeNull();
 
   await act(async () => {
     button.click();
   });
   expect(button.getAttribute('data-theme-preference')).toBe('dark');
+  expect(button.getAttribute('aria-label')).not.toBe(label);
+  expect(button.querySelector('svg.lucide-moon')).not.toBeNull();
 
   await act(async () => {
     button.click();

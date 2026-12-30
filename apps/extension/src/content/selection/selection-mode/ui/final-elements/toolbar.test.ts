@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { irisGuidesToursNodes } from '../../../../../ui/application-icon-nodes';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { calculateContentSizeTooltipPosition } from '@sniptale/ui/content-size-tooltip/core';
 import {
@@ -293,10 +294,11 @@ describe('selection-mode confirmed toolbar', () => {
       document.body,
       'scenario'
     );
-    const scenarioIconPath = scenario.tooltip.confirmButton.querySelector('svg path');
+    const icon = scenario.tooltip.confirmButton.querySelector('svg');
     expect(scenario.tooltip.confirmButton.textContent).toBe('Scenario');
-    expect(scenarioIconPath?.getAttribute('d')).toBe(
-      'M11 21a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1'
+    expect(icon?.dataset['selectionIcon']).toBe('file-stack');
+    expect(Array.from(icon!.querySelectorAll('path'), (part) => part.getAttribute('d'))).toEqual(
+      irisGuidesToursNodes.map(([, attributes]) => attributes.d)
     );
     expect(
       scenario.tooltip.root.querySelector('.sniptale-selection-capture-menu-trigger')

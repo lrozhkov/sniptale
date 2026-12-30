@@ -253,9 +253,11 @@ export async function verifyArabicShaping(page, fonts) {
       direction: context.direction,
     };
   });
-  if (
-    !(result.connected > 0 && result.disconnected > result.connected && result.direction === 'rtl')
-  )
+  if (!(
+    result.connected > 0 &&
+    result.disconnected > result.connected &&
+    result.direction === 'rtl'
+  ))
     throw fontError('Arabic joining/RTL shaping check failed');
   return result;
 }

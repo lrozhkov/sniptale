@@ -12,7 +12,7 @@ import { translate } from '../../platform/i18n';
 const CANVAS_HANDLE_CLASS_NAME = [
   'absolute z-10 grid min-h-0! -translate-x-1/2 -translate-y-1/2 cursor-crosshair',
   'place-items-center rounded-full border-0! bg-transparent! p-0! outline-none',
-  'focus-visible:outline-1 focus-visible:outline-white',
+  'focus-visible:outline-1 focus-visible:outline-[var(--sniptale-color-marker-ink)]',
 ].join(' ');
 
 type Handle = 'center' | 'direction' | 'start' | 'radius-x' | 'radius-y';
@@ -278,11 +278,12 @@ function CanvasHandle({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none block rounded-full border-2 border-white bg-transparent"
+        className="pointer-events-none block rounded-full border-2 bg-transparent"
         style={{
+          borderColor: 'var(--sniptale-color-marker-ink)',
           width: kind === 'start' ? 8 : kind === 'center' ? 16 : 12,
           height: kind === 'start' ? 8 : kind === 'center' ? 16 : 12,
-          boxShadow: '0 0 1px 1px #0006',
+          boxShadow: 'var(--sniptale-shadow-marker)',
         }}
       />
     </button>
@@ -305,14 +306,14 @@ function CanvasGuides({ gradient, size }: { gradient: Gradient; size: CanvasSize
       aria-hidden="true"
       viewBox={`0 0 ${size.width} ${size.height}`}
       className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden"
-      style={{ opacity: 0.7, filter: 'drop-shadow(0 1px 1px #0008)' }}
+      style={{ opacity: 0.7, filter: 'drop-shadow(0 1px 1px var(--sniptale-color-marker-shadow))' }}
     >
       <line
         x1={center.x * size.width}
         y1={center.y * size.height}
         x2={(center.x + (center.x <= 0.5 ? 1 : -1) * gradient.radius.x) * size.width}
         y2={center.y * size.height}
-        stroke="white"
+        stroke="var(--sniptale-color-marker-ink)"
         strokeWidth="1"
       />
       <line
@@ -320,7 +321,7 @@ function CanvasGuides({ gradient, size }: { gradient: Gradient; size: CanvasSize
         y1={center.y * size.height}
         x2={center.x * size.width}
         y2={(center.y + (center.y <= 0.5 ? 1 : -1) * gradient.radius.y) * size.height}
-        stroke="white"
+        stroke="var(--sniptale-color-marker-ink)"
         strokeWidth="1"
       />
       <ellipse
@@ -330,7 +331,7 @@ function CanvasGuides({ gradient, size }: { gradient: Gradient; size: CanvasSize
         rx={gradient.radius.x * size.width}
         ry={gradient.radius.y * size.height}
         fill="none"
-        stroke="white"
+        stroke="var(--sniptale-color-marker-ink)"
         strokeWidth="1"
         strokeDasharray="3 3"
       />
@@ -340,14 +341,14 @@ function CanvasGuides({ gradient, size }: { gradient: Gradient; size: CanvasSize
       aria-hidden="true"
       viewBox={`0 0 ${size.width} ${size.height}`}
       className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden"
-      style={{ opacity: 0.7, filter: 'drop-shadow(0 1px 1px #0008)' }}
+      style={{ opacity: 0.7, filter: 'drop-shadow(0 1px 1px var(--sniptale-color-marker-shadow))' }}
     >
       <line
         x1={(center.x - (gradient.type === 'linear' ? dx : 0)) * size.width}
         y1={(center.y + (gradient.type === 'linear' ? dy : 0)) * size.height}
         x2={(center.x + dx) * size.width}
         y2={(center.y - dy) * size.height}
-        stroke="white"
+        stroke="var(--sniptale-color-marker-ink)"
         strokeWidth="1"
       />
     </svg>
@@ -423,9 +424,7 @@ export function GradientCanvas({
       className="group relative min-w-0 touch-none overflow-hidden rounded-[4px]"
       style={{
         height: compact ? 80 : 106,
-        backgroundColor: '#eee',
-        backgroundImage:
-          'conic-gradient(#c4c4c4 25%, transparent 0 50%, #c4c4c4 0 75%, transparent 0)',
+        backgroundImage: 'var(--sniptale-swatch-checkerboard)',
         backgroundSize: '12px 12px',
       }}
     >

@@ -119,3 +119,20 @@ it('observes the same job after a link interruption without generating twice', a
     vi.unstubAllGlobals();
   }
 });
+
+it('separates reconnected drafts from existing subtitles with the same id', async () => {
+  const signal = new AbortController().signal;
+  const call = vi.fn().mockResolvedValue({
+    previews: [
+      { clipId: 'direct', direct: true, textSnapshot: { textId: 'row' } },
+      { clipId: 'existing', textSnapshot: { textId: 'row' } },
+    ],
+  });
+  const remote = connectedVoice(call);
+  const remember = vi.fn();
+  await remote.run(null, signal, ['row'], remember, vi.fn(), undefined, true);
+  expect(remember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clipId: 'direct' }));
+  remember.mockClear();
+  await remote.run(null, signal, ['row'], remember, vi.fn());
+  expect(remember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clipId: 'existing' }));
+});

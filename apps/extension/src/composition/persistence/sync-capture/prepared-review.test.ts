@@ -2,6 +2,7 @@ import { readValidAnimationSnapshot } from '../effect-bundles/fixture.test-suppo
 import { beforeEach, expect, it, vi } from 'vitest';
 import { workspace as template } from '../review-workspaces/backup-restore.test-support';
 import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
+import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
 import { updateQuickEditBackground } from '../../../features/video/review/advanced/background';
 import { createProjectAssetEntry } from '../projects/index.test-support';
 import type { AssetRef } from '../assets/contracts';
@@ -171,4 +172,45 @@ it('verifies self-contained annotation sources before native publication', async
   ).toEqual([snapshot]);
   snapshot.sha256 = '0'.repeat(64);
   await expect(hydratePreparedVideoReviewReplicaRoot(value)).rejects.toThrow();
+});
+
+it('admits only a linked ramp root with no replacement cover or nested ramp project', () => {
+  const value = root();
+  const id = 'project-asset:quick-project:archived';
+  value.review.workspace = {
+    ...value.review.workspace,
+    aggregateId: id,
+    sourceMediaId: value.sourceMediaId,
+    formatVersion: 6,
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(value.review.workspace.advanced),
+    },
+  };
+  expect(parsePreparedVideoReviewReplicaRoot(value).review.workspace.formatVersion).toBe(6);
+  const alias = structuredClone(value);
+  alias.review.workspace.aggregateId = value.sourceMediaId;
+  expect(() => parsePreparedVideoReviewReplicaRoot(alias)).toThrow();
+  expect(() =>
+    parsePreparedVideoReviewReplicaRoot({ ...value, sourceMediaId: 'project-asset:other' })
+  ).toThrow();
+  expect(() =>
+    parsePreparedVideoReviewReplicaRoot({
+      ...value,
+      thumbnail: {
+        entry: { assetId: id, width: 1, height: 1, createdAt: 1, updatedAt: 1 },
+        ref: reference('cover'),
+      },
+    })
+  ).toThrow();
+  const nested = withResource(root(), 'nested');
+  const asset = nested.assets[0]!;
+  asset.entry.mimeType = asset.ref.mimeType = 'video/webm';
+  asset.videoReview = alias.review;
+  asset.videoReview.workspace.aggregateId = asset.videoReview.workspace.sourceMediaId =
+    'project-asset:nested';
+  asset.videoReview.workspace.sourceAssetId = asset.ref.assetId;
+  expect(() => parsePreparedVideoReviewReplicaRoot(nested)).toThrow();
 });

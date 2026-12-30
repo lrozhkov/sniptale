@@ -1,11 +1,19 @@
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAdvancedContentOperation } from '../../features/video/review/document';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
+import { groupGraphics } from '../../features/video/review/annotation-effects/graphic-groups';
+import {
+  createReviewRectangle,
+  editRectangleKeys,
+} from '../../features/video/review/annotation-effects/shape';
+import { sequenceBackupWorkspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { editingTools } from '@sniptale/runtime-contracts/video/editing';
 import { expect, it, vi } from 'vitest';
 import * as tracking from '../../workflows/video-review/track-region';
 import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
 import { createGalleryAgentSession } from './agent-session';
+import { planGraphicTransform } from './agent-scene';
 import type { OutputContext } from './agent-output';
 
 function open() {
@@ -22,6 +30,179 @@ function open() {
   );
   return { ...agent, session, inspect: () => agent.execute({ type: 'project.inspect' }) };
 }
+
+function groupedShapes() {
+  const box = { width: 0.1, height: 0.1, y: 0.45 };
+  const animated = editRectangleKeys({ ...createReviewRectangle(0, 1, 0), ...box }, [
+    { property: 'x', at: 0, value: 0.35 },
+    { property: 'x', at: 1, value: 0.45 },
+  ]);
+  const later = { ...createReviewRectangle(1, 2, 1), ...box, x: 0.55 };
+  return groupGraphics(
+    { enabled: true, instances: [], shapeClips: [animated, later] },
+    {
+      id: 'group/one',
+      name: 'Group',
+      members: [later.id, animated.id],
+      x: 0.5,
+      y: 0.5,
+      width: 0.4,
+      height: 0.4,
+      scale: 1,
+      rotation: 0,
+    }
+  )!;
+}
+
+it('transforms a saved group across time slices in one undo step and preserves the curves', async () => {
+  const agent = open();
+  const { session } = agent;
+  const lane = groupedShapes();
+  const content = { ...session.getSnapshot().document.advancedContent, annotationEffects: lane };
+  try {
+    await session.applyEditorChange({ kind: 'content', content }, () => true);
+    const state = session.getSnapshot();
+    const { version } = await agent.inspect();
+    const apply = (dryRun: boolean) =>
+      agent.execute({
+        type: 'graphics.transform',
+        version,
+        requestId: crypto.randomUUID(),
+        groupId: 'annotationEffects/graphicGroups/@group~1one',
+        at: 0,
+        x: 0.55,
+        y: 0.55,
+        rotation: 90,
+        scale: 1.5,
+        dryRun,
+      });
+    expect(await apply(true)).toMatchObject({ version, applied: false });
+    expect(session.getSnapshot().document).toBe(state.document);
+    const result = await apply(false);
+    expect(result).toMatchObject({ applied: true });
+    const contract = editingTools.find((tool) => tool.name === 'graphics.transform')!;
+    expect(contract.output.parse(result)).toEqual(result);
+    const edited = session.getSnapshot().document.advancedContent.annotationEffects!;
+    expect(edited.graphicGroups![0]).toMatchObject({
+      x: expect.closeTo(0.55, 10),
+      y: expect.closeTo(0.55, 10),
+      width: expect.closeTo(0.6, 10),
+      height: expect.closeTo(0.6, 10),
+      rotation: 90,
+      scale: 1.5,
+    });
+    expect(edited.shapeClips![0]!.keys).toEqual(lane.shapeClips![0]!.keys);
+    // At a quarter turn, the horizontal offsets become vertical distances in plane pixels.
+    for (const [at, offset] of [
+      [0, -0.1],
+      [1, 0.1],
+    ] as const) {
+      expect(await agent.execute({ type: 'project.inspect', at })).toMatchObject({
+        scene: {
+          layers: [
+            {
+              box: {
+                x: expect.closeTo(0.475, 10),
+                y: expect.closeTo(0.475 + (offset * 1.5 * 640) / 360, 10),
+                width: expect.closeTo(0.15, 10),
+                rotation: expect.closeTo(Math.PI / 2, 10),
+              },
+            },
+          ],
+        },
+      });
+    }
+    await session.history('undo');
+    expect(session.getSnapshot().document).toEqual(state.document);
+    await session.history('redo');
+    expect(session.getSnapshot().document.advancedContent.annotationEffects).toEqual(edited);
+  } finally {
+    agent.close();
+    await session.dispose();
+  }
+});
+
+it('refuses missing, ambiguous, inactive, invalid or locked group changes without history', async () => {
+  const agent = open();
+  const { session } = agent;
+  const content = {
+    ...session.getSnapshot().document.advancedContent,
+    annotationEffects: groupedShapes(),
+  };
+  const edit = { groupId: 'group/one', at: 0, x: 0.6 };
+  try {
+    await session.applyEditorChange({ kind: 'content', content }, () => true);
+    const state = session.getSnapshot();
+    const plan = (patch: Partial<Parameters<typeof planGraphicTransform>[1]>) =>
+      planGraphicTransform(state, { ...edit, ...patch });
+    expect(() => plan({ groupId: 'missing' })).toThrow('missing-item');
+    expect(() => plan({ at: 2 })).toThrow('inactive-group');
+    expect(() => plan({ at: 40 })).toThrow('invalid-time');
+    expect(() => plan({ scale: 0 })).toThrow('invalid-transform');
+    expect(() => plan({ rotation: 361 })).toThrow('invalid-transform');
+    expect(() => plan({ x: 0.5 })).toThrow('no-change');
+    const ambiguous = structuredClone(state.document);
+    const lane = ambiguous.advancedContent.annotationEffects!;
+    const groupId = 'annotationEffects/graphicGroups/@group~1one';
+    const copies = [createReviewRectangle(0, 1, 2), createReviewRectangle(0, 1, 3)];
+    lane.shapeClips!.push(...copies);
+    lane.graphicGroups!.push({
+      ...lane.graphicGroups![0]!,
+      id: groupId,
+      members: copies.map((clip) => clip.id),
+    });
+    expect(() =>
+      planGraphicTransform({ ...state, document: ambiguous }, { ...edit, groupId })
+    ).toThrow('ambiguous-object');
+    const canvas = structuredClone(state.document);
+    const pinned = canvas.advancedContent.annotationEffects!;
+    for (const clip of pinned.shapeClips!) clip.graphicTrack = null;
+    pinned.canvasGraphics = { enabled: true, visible: true, locked: true };
+    expect(() => planGraphicTransform({ ...state, document: canvas }, edit)).toThrow(
+      'track-locked'
+    );
+    expect(session.getSnapshot().document).toBe(state.document);
+    await session.setTrackControl('annotationEffects', { locked: true });
+    const locked = session.getSnapshot();
+    expect(() => planGraphicTransform(locked, edit)).toThrow('track-locked');
+    expect(session.getSnapshot().document).toBe(locked.document);
+  } finally {
+    agent.close();
+    await session.dispose();
+  }
+});
+
+it('keeps the selected video bindings and respects the owning video lock', async () => {
+  const workspace = structuredClone(sequenceBackupWorkspace(1));
+  workspace.advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({ workspace, draft: null });
+  session.setAutosaveEnabled(false);
+  const content = {
+    ...session.getSnapshot().document.advancedContent,
+    annotationEffects: groupedShapes(),
+  };
+  const edit = { groupId: 'group/one', at: 0.5, x: 0.6 };
+  try {
+    await session.applyEditorChange(
+      { kind: 'content', content, videoTrackId: 'other' },
+      () => true
+    );
+    const state = session.getSnapshot();
+    const operation = planGraphicTransform(state, edit);
+    await session.applyCommand(state.document, () => true, {
+      kind: 'commit',
+      operation,
+      consumeDraft: false,
+    });
+    expect(session.getSnapshot().document.sequence).toEqual(state.document.sequence);
+    await session.commitSequence({ kind: 'lock', trackId: 'other', locked: true });
+    expect(() => planGraphicTransform(session.getSnapshot(), { ...edit, x: 0.7 })).toThrow(
+      'track-locked'
+    );
+  } finally {
+    await session.dispose();
+  }
+});
 
 it('inspects one result instant across a cut without returning inactive clips or changing history', async () => {
   const agent = open();
@@ -154,6 +335,68 @@ it('omits hidden and blank captions alongside visible captions', async () => {
   second.text = '  ';
   expect(await point(3)).toMatchObject({ scene: { captions: [] } });
   agent.close();
+});
+
+it('inspects privacy on the selected video and never guesses a track in a montage', async () => {
+  const workspace = sequenceBackupWorkspace(1);
+  workspace.advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({ workspace, draft: null });
+  session.setAutosaveEnabled(false);
+  const agent = createGalleryAgentSession(session, () => true);
+  try {
+    const { version } = await agent.execute({ type: 'project.inspect' });
+    const batch = { type: 'edit.batch', version };
+    const shape = { type: 'shape.create', timeDomain: 'result', start: 0.25, end: 1.5 };
+    const cover = { ...shape, privacy: { mode: 'cover' } };
+    expect(
+      await agent.execute({
+        ...batch,
+        requestId: crypto.randomUUID(),
+        dryRun: true,
+        operations: [cover],
+      })
+    ).toMatchObject({
+      version,
+      applied: false,
+      issues: [{ code: 'choose-track', path: ['graphicTrack'] }],
+    });
+    const created = await agent.execute({
+      ...batch,
+      requestId: crypto.randomUUID(),
+      operations: [
+        { ...cover, graphicTrack: 'other' },
+        { ...shape, graphicTrack: 'other', privacy: { mode: 'blur', blurRadius: 28 } },
+      ],
+    });
+    const at = async (time: number) => {
+      const result = await agent.execute({ type: 'project.inspect', at: time });
+      editingTools.find((tool) => tool.name === 'project.inspect')!.output.parse(result);
+      return result;
+    };
+    expect(await at(0)).toMatchObject({ scene: { layers: [] } });
+    const expected = {
+      kind: 'rectangle',
+      graphicTrack: 'other',
+      space: 'content',
+      viewportBox: expect.objectContaining({ width: expect.any(Number) }),
+    };
+    expect(await at(0.25)).toMatchObject({
+      version: created.version,
+      scene: {
+        layers: [
+          { ...expected, privacy: { mode: 'blur', blurRadius: 28 } },
+          { ...expected, privacy: { mode: 'cover', blurRadius: 12 }, fill: '#17191fff' },
+        ],
+      },
+    });
+    expect(await at(1.5)).toMatchObject({ scene: { layers: [] } });
+    const tracks = session.getSnapshot().document.sequence!.tracks;
+    expect(tracks[0]!.clips[0]!.bindings).toBeUndefined();
+    expect(tracks[1]!.clips[0]!.bindings).toHaveLength(2);
+  } finally {
+    agent.close();
+    await session.dispose();
+  }
 });
 
 it('reports interpolated rectangle values in layer order and clears them at the exclusive end', async () => {
@@ -779,5 +1022,38 @@ it('warns when a spatial reveal exposes a full-frame edge but permits a delibera
   } finally {
     agent.close();
     await agent.session.dispose();
+  }
+});
+
+it('reports instantaneous speed and source time on the same ramp in the scene and video layer', async () => {
+  const workspace = sequenceBackupWorkspace(2);
+  workspace.advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({ workspace, draft: null });
+  session.setAutosaveEnabled(false);
+  const agent = createGalleryAgentSession(session, () => true);
+  try {
+    const { version } = await agent.execute({ type: 'project.inspect' });
+    await agent.execute({
+      type: 'montage.edit',
+      version,
+      requestId: crypto.randomUUID(),
+      edit: {
+        kind: 'speed',
+        range: { start: 0, end: 4 },
+        trackIds: ['other'],
+        rate: 2,
+        ramp: { mode: 'speed', inSeconds: 1, outSeconds: 0, curve: 'smooth' },
+      },
+    });
+    const scene = await agent.execute({ type: 'project.inspect', at: 0.5 });
+    const sample = { rate: 1.5, sourceTime: 0.59375 };
+    expect(scene).toMatchObject({
+      scene: { ...sample, videos: [{ trackId: 'other', ...sample }] },
+    });
+    const tool = editingTools.find((tool) => tool.name === 'project.inspect')!;
+    expect(tool.output.parse(scene)).toEqual(scene);
+  } finally {
+    agent.close();
+    await session.dispose();
   }
 });

@@ -114,7 +114,7 @@ function createController(): EditorActionRailTestController {
     insertImage: vi.fn(async () => true),
     loadDocument: vi.fn(async () => undefined),
     openImage: vi.fn(async () => undefined),
-    renderToDataUrl: vi.fn(() => 'data:image/png;base64,rendered'),
+    renderForExport: vi.fn(async () => 'data:image/png;base64,rendered'),
   };
 }
 
@@ -268,7 +268,7 @@ function runExportAndSaveSuite() {
       presetId: 'preset-1',
       type: MessageType.EXECUTE_SAVE,
     });
-    expect(controller.renderToDataUrl).toHaveBeenCalledWith({
+    expect(controller.renderForExport).toHaveBeenCalledWith({
       format: 'webp',
       quality: 0.92,
     });

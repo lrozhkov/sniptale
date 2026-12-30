@@ -1,6 +1,6 @@
 import {
   readNativeReviewWorkspace,
-  replaceNativeReviewWorkspace,
+  seedNativeReviewWorkspace,
 } from '../support/native-review-workspace';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -9,10 +9,10 @@ import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/
 import { createReviewCaptionSettings } from '../../../../apps/extension/src/features/video/review/text-document';
 import {
   replayReviewHistory,
-  reviewAdvancedContentBaseline,
+  reviewDocumentBaseline,
 } from '../../../../apps/extension/src/features/video/review/document';
 import { startHostServer } from '../support/host-server';
-import { seedReviewVideo, clickReviewExport } from '../support/quick-editor-media-fixture';
+import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { persistedReviewContent } from '../support/voiceover-speech-fixture';
 import { webcamVideoPixels } from '../support/quick-editor-webcam-proof';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
@@ -51,13 +51,14 @@ async function seedPixelStyle(page: Page, conflict = false) {
     saved.history,
     saved.cursor,
     saved.source,
-    reviewAdvancedContentBaseline(saved.advanced)
+    reviewDocumentBaseline(saved)
   ).advancedContent;
   const settings = {
     ...createReviewCaptionSettings(),
     enabled: true,
     style: {
       ...createReviewCaptionSettings().style,
+      font: 'face-literata' as const,
       fontSize: 0.08,
       background: '#347812ff',
       color: '#ffffffff',
@@ -95,7 +96,7 @@ async function seedPixelStyle(page: Page, conflict = false) {
     cursor: history.length,
   });
   if (!row) throw new Error('Caption pixel fixture failed admission');
-  await replaceNativeReviewWorkspace(page, row.aggregateId, row);
+  await seedNativeReviewWorkspace(page, row);
 }
 
 for (const variant of [
@@ -121,6 +122,11 @@ for (const variant of [
     const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
     const button = (key: Parameters<typeof translate>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
+    const downloadVideo = async () => {
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page.locator('[data-ui="gallery.videoReview.openExport"]').click();
+      await button('gallery.videoReview.downloadVideo').click();
+    };
     const open = async () => {
       const route = new URL(page.url()).searchParams;
       if (route.get('mode') === 'edit' && route.has('mediaId')) {
@@ -167,26 +173,34 @@ for (const variant of [
         .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
         .click();
       const captionsTab = dialog.getByRole('tab', {
-        name: label('gallery.videoReview.captions'),
+        name: label('gallery.videoReview.captionDisplayTab'),
         exact: true,
       });
       await captionsTab.click();
       const controls = dialog.locator('[data-ui="gallery.videoReview.captionScene"]');
       await expect(controls).toBeVisible();
-      const enable = controls.getByRole('switch', {
-        name: label('gallery.videoReview.captionsEnabled'),
-        exact: true,
-      });
+      const choice = (scope: Locator, key: Parameters<typeof translate>[0], on: boolean) =>
+        scope.getByRole('radiogroup', { name: label(key), exact: true }).getByRole('radio', {
+          name: label(on ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'),
+          exact: true,
+        });
+      const enable = choice(controls, 'gallery.videoReview.captionsEnabled', true);
       await expect(enable).toHaveAttribute('aria-checked', 'false');
       await enable.click();
       await expect(enable).toHaveAttribute('aria-checked', 'true');
       // The existing opening fade intentionally paints the complete first frame black.
-      await dialog
-        .locator('video')
-        .first()
-        .evaluate((node) => {
-          node.currentTime = 1;
-        });
+      const seek = async () => {
+        const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+        await ruler.scrollIntoViewIfNeeded();
+        const duration = Number(await plane.getAttribute('aria-valuemax'));
+        const bounds = (await ruler.boundingBox())!;
+        await ruler.click({ position: { x: bounds.width / duration, y: 8 } });
+        await expect
+          .poll(async () => Number(await plane.getAttribute('aria-valuenow')))
+          .toBeCloseTo(1, 1);
+      };
+      await seek();
       await expect(canvas).toBeVisible();
       await expect
         .poll(() =>
@@ -205,6 +219,25 @@ for (const variant of [
       await expect(enable).toHaveAttribute('aria-checked', 'false');
       await button('gallery.videoReview.redo').click();
       await expect(enable).toHaveAttribute('aria-checked', 'true');
+      const toggle = controls.locator('[data-ui="font-toggle"]');
+      await controls
+        .locator('.sniptale-parameter-row')
+        .filter({ has: page.locator('[data-ui="font-toggle"]') })
+        .hover();
+      await toggle.click();
+      const search = page.locator('[data-ui="font-search"]');
+      await expect(search).toBeFocused();
+      await search.fill('Literata');
+      const literata = page.locator('[data-ui="font-option"][data-font-id="face-literata"]');
+      await expect(literata).toBeVisible();
+      await page.screenshot({ path: info.outputPath('captions-font-search.png'), fullPage: false });
+      await literata.click();
+      await expect
+        .poll(async () => (await persistedReviewContent(page))?.captions?.style.font)
+        .toBe('face-literata');
+      await expect(
+        controls.locator('[data-ui="gallery.videoReview.captionPreview"] span')
+      ).toHaveCSS('font-family', /Sniptale-face-literata/);
       const initialWidth = await captionTrackPanel(dialog).evaluate((node) =>
         Number.parseFloat(getComputedStyle(node).width)
       );
@@ -212,7 +245,7 @@ for (const variant of [
         ? [523, 524, 525, 640, initialWidth]
         : [420, initialWidth]) {
         await resizeInspector(page, dialog, width);
-        await controls.scrollIntoViewIfNeeded();
+        await enable.scrollIntoViewIfNeeded();
         await expect(enable).toBeInViewport();
         const field = controls.locator('[data-ui="shared.ui.compact-inspector.segmented-field"]');
         const bounds = (await field.boundingBox())!;
@@ -226,27 +259,39 @@ for (const variant of [
       }
       await page.screenshot({ path: info.outputPath('captions-scene.png'), fullPage: false });
       await dialog
-        .getByRole('tab', { name: label('gallery.videoReview.trackTab'), exact: true })
+        .getByRole('tab', { name: label('gallery.videoReview.trackText'), exact: true })
         .click();
       await trackText
         .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
         .click();
       await trackText.locator('[data-text-open]').first().click();
-      const visibility = fragment.getByRole('switch', {
-        name: label('gallery.videoReview.textFragmentShown'),
+      const hidePhrase = fragment.getByRole('button', {
+        name: label('gallery.videoReview.hideFromVideo'),
         exact: true,
       });
-      await expect(visibility).toHaveAttribute('aria-checked', 'true');
+      const showPhrase = fragment.getByRole('button', {
+        name: label('gallery.videoReview.showInVideo'),
+        exact: true,
+      });
+      await expect(hidePhrase).toBeVisible();
+      const inherit = fragment.getByRole('button', {
+        name: label('gallery.videoReview.styleModeTrackDefault'),
+        exact: true,
+      });
+      await expect(inherit).toHaveAttribute('aria-pressed', 'true');
       await fragment
-        .getByRole('heading', { name: label('gallery.videoReview.captionStyle'), exact: true })
-        .locator('..')
+        .getByRole('button', { name: label('gallery.videoReview.styleModeCustom'), exact: true })
         .click();
-      const inherit = fragment.getByRole('switch', {
-        name: label('gallery.videoReview.captionInherit'),
-        exact: true,
-      });
-      await inherit.click();
-      await expect(inherit).toHaveAttribute('aria-checked', 'false');
+      await expect(inherit).toHaveAttribute('aria-pressed', 'false');
+      const localFont = fragment.locator('[data-ui="font-trigger"]');
+      await expect(localFont).toContainText('Literata');
+      await localFont.click();
+      await search.fill('JetBrains');
+      await page.locator('[data-ui="font-option"][data-font-id="face-jetbrains"]').click();
+      await expect
+        .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.style?.font)
+        .toBe('face-jetbrains');
+      expect((await persistedReviewContent(page))?.captions?.style.font).toBe('face-literata');
       await fragment
         .locator('[data-ui="gallery.videoReview.captionStyle"]')
         .getByRole('button', { name: label('gallery.videoReview.captionTop'), exact: true })
@@ -254,27 +299,25 @@ for (const variant of [
       await expect
         .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.style?.position)
         .toBe('top');
-      await visibility.click();
-      await expect(visibility).toHaveAttribute('aria-checked', 'false');
+      await hidePhrase.click();
+      await expect(showPhrase).toBeVisible();
       await expect(
         fragment.getByRole('heading', {
           name: label('gallery.videoReview.captionStyle'),
           exact: true,
         })
       ).toHaveCount(0);
-      await visibility.click();
+      await showPhrase.click();
       await expect
         .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.showInVideo)
         .toBe(true);
+      await localFont.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('captions-fragment.png'), fullPage: false });
       if (variant.width === 1920) {
         await seedPixelStyle(page);
         await page.reload();
         await open();
-        const video = dialog.locator('video').first();
-        await video.evaluate((node) => {
-          node.currentTime = 1;
-        });
+        await seek();
         const pixel = () =>
           canvas.evaluate((node) => [
             ...node
@@ -283,6 +326,13 @@ for (const variant of [
               .data,
           ]);
         await expect.poll(pixel).toEqual([52, 120, 18, 255]);
+        expect(
+          await page.evaluate(() =>
+            Array.from(document.fonts).some(
+              (face) => face.family.includes('Sniptale-face-literata') && face.status === 'loaded'
+            )
+          )
+        ).toBe(true);
         const reservedPixel = await canvas.evaluate((node) => [
           ...node
             .getContext('2d')!
@@ -316,7 +366,7 @@ for (const variant of [
           fullPage: false,
         });
         const downloading = page.waitForEvent('download');
-        await clickReviewExport(button, 'gallery.videoReview.downloadVideo');
+        await downloadVideo();
         const download = await downloading;
         const path = info.outputPath('captions-rendered.webm');
         await download.saveAs(path);
@@ -364,19 +414,12 @@ for (const variant of [
             exact: true,
           })
         ).toBeVisible();
-        const unexpectedDownloads: string[] = [];
-        const onDownload = (download: import('@playwright/test').Download) =>
-          unexpectedDownloads.push(download.suggestedFilename());
-        page.on('download', onDownload);
-        await clickReviewExport(button, 'gallery.videoReview.downloadVideo');
-        await expect(
-          dialog
-            .getByRole('status')
-            .filter({ hasText: label('gallery.videoReview.exportAdvancedUnavailable') })
-        ).toContainText(label('gallery.videoReview.captionConflict'));
-        await expect(button('gallery.videoReview.downloadVideo')).toBeDisabled();
-        expect(unexpectedDownloads).toEqual([]);
-        page.off('download', onDownload);
+        // Gallery reports layout overflow as an advisory. Missing faces remain strict.
+        const overflowDownload = page.waitForEvent('download');
+        await downloadVideo();
+        expect(await (await overflowDownload).failure()).toBeNull();
+        await expect(button('gallery.videoReview.downloadVideo')).toBeEnabled();
+        await expect(alert).toBeVisible();
         await page.screenshot({ path: info.outputPath('captions-conflict.png'), fullPage: false });
         await dialog
           .locator('[data-review-header-track="text"] [data-review-track-select]')
@@ -387,12 +430,7 @@ for (const variant of [
         });
         if ((await list.getAttribute('aria-pressed')) !== 'true') await list.click();
         await trackText.locator('[data-text-open]').first().click();
-        await fragment
-          .getByRole('switch', {
-            name: label('gallery.videoReview.textFragmentShown'),
-            exact: true,
-          })
-          .click();
+        await hidePhrase.click();
         await expect
           .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.showInVideo)
           .toBe(false);
@@ -401,7 +439,7 @@ for (const variant of [
           .click();
         await expect(alert).toHaveCount(0);
         const hiddenDownload = page.waitForEvent('download');
-        await clickReviewExport(button, 'gallery.videoReview.downloadVideo');
+        await downloadVideo();
         const hidden = await hiddenDownload;
         const hiddenPath = info.outputPath('captions-hidden.webm');
         await hidden.saveAs(hiddenPath);

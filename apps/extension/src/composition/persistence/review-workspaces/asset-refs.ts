@@ -6,7 +6,7 @@ import {
   remapSequenceReferences,
   type SequenceReferenceKind,
 } from '../../../features/video/review/montage/references';
-import type { VideoWorkspace, VideoWorkspaceSnapshot } from './contracts';
+import type { RampWorkspaceSnapshot, VideoWorkspace, VideoWorkspaceSnapshot } from './contracts';
 
 export {
   collectReviewAnnotationEffectSnapshotIds,
@@ -108,8 +108,23 @@ function mapPresentationReferences<T>(
   return { ...presentation, ...next };
 }
 
-function assertPortableContentRefs(content: unknown, inspectRecovery = true): void {
+function assertPortableContentRefs(
+  content: unknown,
+  checkFocus: boolean,
+  inspectRecovery = true
+): void {
   if (!isRecord(content)) return;
+  const path = content['cursorFocusPath'];
+  if (checkFocus && isRecord(path) && Array.isArray(path['segments'])) {
+    for (const segment of path['segments']) {
+      const binding = isRecord(segment) && segment['binding'];
+      if (!isRecord(binding)) continue;
+      if ('assetId' in binding) throw new Error(LOCAL_ASSET_ERROR);
+      // The v1 recovery copy predates recording bindings and cannot rebind one.
+      if (!inspectRecovery && binding['kind'] === 'recording-source')
+        throw new Error(UNRESOLVED_ASSET_ERROR);
+    }
+  }
   if (isRecord(content['webcam']) && 'assetId' in content['webcam'])
     throw new Error(LOCAL_ASSET_ERROR);
   assertNoLocalImageRef(content['background']);
@@ -127,7 +142,7 @@ function assertPortableContentRefs(content: unknown, inspectRecovery = true): vo
   });
   assertNoLocalAudioRefs(content['audio']);
   if (inspectRecovery)
-    assertPortableContentRefs(parseRecoveryContent(content['recoveryV1']), false);
+    assertPortableContentRefs(parseRecoveryContent(content['recoveryV1']), checkFocus, false);
 }
 
 /** Only resource slots cross the portable boundary. Local clip IDs and binding keys stay intact. */
@@ -181,10 +196,12 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
     if (snapshot['assets'].some((asset: unknown) => isRecord(asset) && 'assetId' in asset))
       throw new Error(LOCAL_ASSET_ERROR);
   }
-  assertPortableContentRefs(workspace['advanced']);
+  const checkFocus = workspace['formatVersion'] === 6 || workspace['formatVersion'] === 7;
+  const checkContent = (value: unknown) => assertPortableContentRefs(value, checkFocus);
+  checkContent(workspace['advanced']);
   const sequence = portableSequence('check');
   if (isRecord(workspace['baseline'])) {
-    assertPortableContentRefs(workspace['baseline']['advancedContent']);
+    checkContent(workspace['baseline']['advancedContent']);
     sequence.baseline(workspace['baseline']['sequence']);
   }
   const history = workspace['history'];
@@ -194,8 +211,8 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
       sequence.change(operation['change']);
       const content = operation['content'];
       if (isRecord(content)) {
-        assertPortableContentRefs(content['before']);
-        assertPortableContentRefs(content['after']);
+        checkContent(content['before']);
+        checkContent(content['after']);
       }
     }
     if (
@@ -205,8 +222,8 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
         operation['target'] !== 'timelineInsertBatch')
     )
       continue;
-    assertPortableContentRefs(operation['before']);
-    assertPortableContentRefs(operation['after']);
+    checkContent(operation['before']);
+    checkContent(operation['after']);
   }
 }
 
@@ -864,10 +881,9 @@ function remapRecoveryReferences(
  * Applies a restored-asset id map to every stored review reference without
  * mutating the input; recovery copies are remapped inside their raw JSON.
  */
-export function remapReviewAssetReferences(
-  snapshot: VideoWorkspaceSnapshot,
-  assetIdMap: ReadonlyMap<string, string>
-): VideoWorkspaceSnapshot {
+export function remapReviewAssetReferences<
+  T extends VideoWorkspaceSnapshot | RampWorkspaceSnapshot,
+>(snapshot: T, assetIdMap: ReadonlyMap<string, string>): T {
   const projectAsset = (kind: SequenceReferenceKind, id: string) =>
     kind === 'projectAsset' ? requireMappedAssetId(assetIdMap, id) : id;
   const remappedSnapshot = remapSnapshot(snapshot, assetIdMap, projectAsset);
@@ -907,11 +923,11 @@ export function remapReviewAssetReferences(
   };
 }
 
-function remapSnapshot(
-  snapshot: VideoWorkspaceSnapshot,
+function remapSnapshot<T extends VideoWorkspaceSnapshot | RampWorkspaceSnapshot>(
+  snapshot: T,
   assetIdMap: ReadonlyMap<string, string>,
   projectAsset: (kind: SequenceReferenceKind, id: string) => string
-): VideoWorkspaceSnapshot {
+): T {
   const advanced = snapshot.workspace.advanced;
   const content = remapContentReferences(advanced, assetIdMap);
   const baseline = snapshot.workspace.baseline;

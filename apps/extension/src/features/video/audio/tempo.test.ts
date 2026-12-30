@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createTempoProcessor } from './tempo';
+import { movingTimeAt, sourceAtMovingTime, SpeedRamp } from '../review/speed-ramp';
 
 const sampleRate = 48000;
 function tone(frequency: number, length: number) {
@@ -64,4 +65,79 @@ it('keeps silence silent and bypasses native-rate samples exactly', () => {
   expect(() => createTempoProcessor(sampleRate, 1, NaN)).toThrow();
   expect(() => createTempoProcessor(sampleRate, 0, 2)).toThrow();
   expect(() => createTempoProcessor(sampleRate, 1, 2).render(() => 0, -1)).toThrow();
+});
+
+it('keeps pitch and stereo phase while a moving analysis window crosses both speed edges', () => {
+  const shape = {
+    sourceStart: 0,
+    sourceEnd: 3,
+    inSeconds: 0.3,
+    outSeconds: 0.4,
+    curve: 'smooth',
+  } as const;
+  const signal = tone(240, sampleRate * 3);
+  for (const rate of [4, 0.5]) {
+    const ramp = SpeedRamp.create(shape, { mode: 'speed', rate }).window(0, 3);
+    const count = Math.round(ramp.duration * sampleRate);
+    const mapped = (seconds: number) => sourceAtMovingTime(ramp, Math.min(ramp.duration, seconds));
+    const processor = createTempoProcessor(sampleRate, 2, rate, mapped);
+    const [left, right] = processor.render(
+      (channel, i) => (signal[i] ?? 0) * (channel ? -0.5 : 1),
+      count
+    );
+    // One partial cycle at each edge is the uncertainty of a zero-crossing count.
+    const from = Math.round(0.05 * sampleRate);
+    const to = count - from;
+    expect(Math.abs(pitch(left!, from, to) - 240)).toBeLessThan((2 * sampleRate) / (to - from));
+    expect(right!.every((value, i) => value === -left![i]! * 0.5)).toBe(true);
+  }
+});
+
+it('keeps short source pulses inside one result frame across both speed locks and decoder batches', () => {
+  const shape = {
+    sourceStart: 2,
+    sourceEnd: 10,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+  } as const;
+  const input = new Float32Array(sampleRate * 8);
+  const clicks = [2, 2.2, 6, 9.8];
+  for (const source of clicks) input.set(tone(1000, 720), Math.round((source - 2) * sampleRate));
+  for (const goal of [
+    { mode: 'speed', rate: 4 },
+    { mode: 'duration', duration: 2 },
+  ] as const) {
+    const window = SpeedRamp.create(shape, goal).window(2, 10);
+    const count = Math.round(window.duration * sampleRate);
+    const processor = createTempoProcessor(
+      sampleRate,
+      1,
+      window.profile.rate,
+      (t) => sourceAtMovingTime(window, Math.min(window.duration, t)) - window.sourceStart
+    );
+    const output = new Float32Array(count);
+    let outside = false;
+    for (let frame = 0; frame < count; frame += 8179) {
+      const size = Math.min(8179, count - frame);
+      const range = processor.inputRange(size);
+      output.set(
+        processor.render((_channel, i) => {
+          outside ||= i < range.start || i >= range.end;
+          return input[i] ?? 0;
+        }, size)[0]!,
+        frame
+      );
+    }
+    expect(outside).toBe(false);
+    for (const source of clicks) {
+      const expected = Math.round(movingTimeAt(window, source) * sampleRate);
+      const tolerance = sampleRate / 30;
+      const pulse = output.subarray(Math.max(0, expected - tolerance), expected + tolerance);
+      expect(
+        pulse.some((value) => Math.abs(value) > 0.1),
+        String(source)
+      ).toBe(true);
+    }
+  }
 });

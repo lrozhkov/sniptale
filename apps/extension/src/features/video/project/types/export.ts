@@ -89,7 +89,7 @@ interface VideoProjectExportSettingsBase {
   width: number;
   height: number;
   fps: number;
-  frameRateMode?: 'constant' | 'adaptive';
+  frameRateMode?: 'constant';
   quality: VideoExportQualityPreset;
   /** Selects export sampling for this session. A missing value preserves the original path. */
   detailEnhancement?: VideoExportDetailMode;

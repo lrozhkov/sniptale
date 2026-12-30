@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { useReviewToast } from './feedback';
 import { sequenceCursorMotions } from '../../workflows/video-review/sequence-cursor';
 import { evaluateCursorMotion } from '../../features/video/project/cursor-motion';
 import {
@@ -133,7 +135,11 @@ function sequenceOverlayPlane(
   const screen = layer.ownerId === layer.trackId ? peer?.placement : layer.placement;
   const camera =
     !layer.element && decoration ? reviewSplitCameraStyle(decoration, screen ?? null) : undefined;
-  const framing = layer.element && { ...layer.crop, fit: layer.element.fit };
+  const framing = layer.element && {
+    ...layer.crop,
+    fit: layer.element.fit,
+    clip: layer.clip.framing,
+  };
   const output = execution.canvas;
   const placement = layer.placement;
   const cell = {
@@ -145,7 +151,11 @@ function sequenceOverlayPlane(
   const panel = framing && decoration ? cameraWindowFrame(cell, decoration.appearance.shape) : cell;
   if (!(panel.width > 0 && panel.height > 0)) return;
   // Camera and video-only transitions render local graphics before fitting the material.
-  const raw = !!camera || layer.join?.join.settings.scope === 'video';
+  const raw =
+    !!camera ||
+    (layer.join?.join.settings.scope === 'video' &&
+      !layer.join.left.clip.framing &&
+      !layer.join.right.clip.framing);
   const background = sampleQuickEditWindow(appearance.background, frame.time);
   const decorated = raw && (!camera || background.enabled || appearance.windowHeader);
   const fitted =
@@ -335,7 +345,7 @@ function planeBinding(
       ? {
           liveView: {
             ...liveView,
-            layout: liveLayout(geometry.content, geometry.viewport),
+            layout: liveLayout(geometry.content, geometry.viewport, geometry.sourceCrop),
           },
         }
       : {}),
@@ -563,7 +573,7 @@ function Tools(props: Props) {
   return (
     <>
       <ReviewAnnotationOverlay {...props} />
-      <ReviewAnnotationTextOverlay {...props} />
+      <ReviewAnnotationTextOverlay {...props} controlsOnly />
     </>
   );
 }
@@ -631,12 +641,16 @@ export function ReviewSequenceOverlay({ time, ...props }: Props & { time: number
       })}
       <Tools {...props} binding={planeBinding(binding, canvas, geometry)} />
       {owner && !frame.layers.some((layer) => layer.trackId === owner) && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <span role="status" className="rounded bg-black/75 px-3 py-1 text-xs text-white">
-            {translate('gallery.videoReview.graphicWithoutVideo')}
-          </span>
-        </div>
+        <GraphicWithoutVideo key={selected} />
       )}
     </>
   );
+}
+
+function GraphicWithoutVideo() {
+  const toast = useReviewToast();
+  useEffect(() => {
+    toast('info', translate('gallery.videoReview.graphicWithoutVideo'));
+  }, [toast]);
+  return null;
 }

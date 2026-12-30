@@ -9,8 +9,12 @@ let host: HTMLDivElement;
 let root: Root;
 
 function dispatchPointer(button: HTMLButtonElement, type: string, pointerId: number): void {
-  const event = new MouseEvent(type, { bubbles: true, button: 0 });
-  Object.defineProperty(event, 'pointerId', { value: pointerId });
+  const event = new PointerEvent(type, {
+    bubbles: true,
+    button: 0,
+    pointerId,
+    pointerType: 'mouse',
+  });
   button.dispatchEvent(event);
 }
 
@@ -54,8 +58,10 @@ it('ignores unavailable starts and treats cancellation as a terminal press', () 
 
   act(() => root.render(<Harness onStart={onStart} onStop={onStop} />));
   button = host.querySelector('button')!;
-  act(() => dispatchPointer(button, 'pointerdown', 5));
-  act(() => dispatchPointer(button, 'pointercancel', 5));
+  act(() => dispatchPointer(button, 'pointerdown', 1));
+  act(() => dispatchPointer(button, 'pointerup', 99));
+  expect(onStop).not.toHaveBeenCalled();
+  act(() => dispatchPointer(button, 'pointercancel', 1));
   expect(onStart).toHaveBeenCalledOnce();
   expect(onStop).toHaveBeenCalledOnce();
 
@@ -82,10 +88,10 @@ it('keeps a short press active and stops only after an intentional hold is relea
   expect(onStart).toHaveBeenCalledOnce();
   expect(onStop).not.toHaveBeenCalled();
 
-  act(() => dispatchPointer(button, 'pointerdown', 2));
+  act(() => dispatchPointer(button, 'pointerdown', 1));
   act(() => vi.advanceTimersByTime(450));
   expect(button.dataset['holding']).toBe('true');
-  act(() => dispatchPointer(button, 'pointerup', 2));
+  act(() => dispatchPointer(button, 'pointerup', 1));
   expect(onStop).toHaveBeenCalledOnce();
   expect(button.dataset['holding']).toBe('false');
 });

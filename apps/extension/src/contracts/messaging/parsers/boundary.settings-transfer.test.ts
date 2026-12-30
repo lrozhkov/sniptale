@@ -54,6 +54,33 @@ it('rejects malformed settings transfer commit decisions before dispatch', () =>
   ).toThrow();
 });
 
+it('keeps contrast acceptance on commit requests only', () => {
+  const commit = {
+    type: MessageType.SETTINGS_TRANSFER,
+    operation: 'commit-import',
+    fileText: '{}',
+    strategy: 'safe-merge',
+    selectedNodeIds: [],
+    decisions: {},
+    fingerprint: '0'.repeat(64),
+    destructiveConfirmed: false,
+    contrastAcceptance: '1'.repeat(64),
+  };
+  expect(parseBackgroundRuntimeMessage(commit)).toEqual(commit);
+  expect(() =>
+    parseBackgroundRuntimeMessage({ ...commit, contrastAcceptance: '#737373' })
+  ).toThrow();
+  expect(() =>
+    parseRuntimeResponseForMessage(MessageType.SETTINGS_TRANSFER, {
+      success: false,
+      operation: 'commit-import',
+      errorCode: 'commit-failed',
+      error: 'Settings transfer failed',
+      contrastAcceptance: commit.contrastAcceptance,
+    })
+  ).toThrow();
+});
+
 it.each([
   { success: true, operation: 'read-export-tree', tree: [] },
   {

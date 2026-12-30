@@ -1,4 +1,4 @@
-import { collectQaResultSteps } from '../../composition/catalog/contract.mjs';
+import { collectQaResultSteps, isBlockingQaStep } from '../../composition/catalog/contract.mjs';
 import {
   hasCanonicalAdvisoryLog,
   formatObservedBlocker,
@@ -82,7 +82,7 @@ export function recordObservedResult(session, result, verbose, contract) {
     steps,
     skipped: result.skipped ?? false,
   });
-  const blockers = steps.filter((step) => ['failed', 'blocked'].includes(step.status));
+  const blockers = steps.filter(isBlockingQaStep);
   if (blockers.length > 0) {
     const summary =
       [
@@ -117,6 +117,7 @@ export function recordObservedResult(session, result, verbose, contract) {
     if (verbose) process.stdout.write(normalized.observation.log);
     else if (step.status === 'failed') emitFailureTail(session, step);
   }
-  const hasFailedStep = steps.some((step) => step.status === 'failed');
-  return session.finalize(result.skipped && !hasFailedStep ? { status: 'skipped' } : undefined);
+  return session.finalize(
+    result.skipped && blockers.length === 0 ? { status: 'skipped' } : undefined
+  );
 }

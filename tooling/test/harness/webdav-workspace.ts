@@ -3,7 +3,7 @@ import {
   loadSyncWorkspaceJoin,
   abandonSyncWorkspaceJoin,
 } from '../../../apps/extension/src/composition/persistence/remote-connection/workspace-join';
-import { createWebdavWorkspaceJoin } from '../../../apps/extension/src/workflows/sync-transfer/webdav-workspace-join';
+import { createWorkspaceJoinExecution } from '../../../apps/extension/src/workflows/sync-transfer/workspace-join';
 import { createSyncAttempt } from '../../../apps/extension/src/workflows/sync-transfer/wire-record';
 import { enrollSyncWorkspaceConnection } from '../../../apps/extension/src/composition/persistence/remote-connection/store';
 import {
@@ -22,7 +22,7 @@ import {
   createWebdavWorkspaceWriter,
   createWebdavRemoteStore,
 } from '../../../apps/extension/src/workflows/sync-transfer/webdav';
-import { createWebdavWorkspaceCreation } from '../../../apps/extension/src/workflows/sync-transfer/webdav-workspace';
+import { createWorkspaceCreation } from '../../../apps/extension/src/workflows/sync-transfer/workspace-create';
 import {
   prepareSyncWorkspaceJoin,
   SyncWorkspaceError,
@@ -59,8 +59,8 @@ function options(credentials: Credentials) {
 
 /** Explicit test-only allocation ingress. It installs no profile and enables no capture. */
 export function createWebdavWorkspaceHarness() {
-  let active: ReturnType<typeof createWebdavWorkspaceCreation> | null = null;
-  let activeJoin: ReturnType<typeof createWebdavWorkspaceJoin> | null = null;
+  let active: ReturnType<typeof createWorkspaceCreation> | null = null;
+  let activeJoin: ReturnType<typeof createWorkspaceJoinExecution> | null = null;
   return {
     async planJoin(credentials: Credentials, expected: unknown = null, previous: unknown = null) {
       await loadSyncWorkspaceJoin();
@@ -76,10 +76,10 @@ export function createWebdavWorkspaceHarness() {
       return { code: 'contained' };
     },
     async checkJoin(credentials: Credentials, identity: unknown) {
-      let execution: ReturnType<typeof createWebdavWorkspaceJoin> | null = null;
+      let execution: ReturnType<typeof createWorkspaceJoinExecution> | null = null;
       try {
         if (activeJoin) throw new SyncRemoteError('invalid-configuration');
-        execution = createWebdavWorkspaceJoin({
+        execution = createWorkspaceJoinExecution({
           identity,
           authentication: {
             kind: 'basic',
@@ -219,10 +219,10 @@ export function createWebdavWorkspaceHarness() {
       }
     },
     async finish(credentials: Credentials, identity: unknown) {
-      let execution: ReturnType<typeof createWebdavWorkspaceCreation> | null = null;
+      let execution: ReturnType<typeof createWorkspaceCreation> | null = null;
       try {
         if (active) throw new SyncRemoteError('invalid-configuration');
-        execution = createWebdavWorkspaceCreation({
+        execution = createWorkspaceCreation({
           identity,
           authentication: {
             kind: 'basic',

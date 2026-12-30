@@ -1,5 +1,8 @@
 import type { BrowserStorageChangeListener } from '@sniptale/platform/browser/storage-types';
 import type { StateDomainAdapter } from '@sniptale/platform/data/state-manager/types';
+import type { AppThemePreference } from '@sniptale/ui/theme/types';
+import { PALETTE_VERSION } from '../../../../contracts/settings/interface-palette';
+import type { PaletteChange, PaletteVersion } from '../../../../contracts/settings/palette-change';
 
 function parseArea(raw: string | null): Record<string, unknown> {
   if (raw === null) return {};
@@ -34,8 +37,13 @@ export function createStandaloneStorageDomain(
     };
     return {
       hydrate: async () => ({}),
-      read: async (key) =>
-        action(key) ? (await connection.configure({ action: 'appearance' }))[key] : undefined,
+      async read(key) {
+        if (!action(key) && !(area === 'local' && key === 'sniptale-interface-palettes'))
+          return undefined;
+        // The Settings iframe validates plain objects in its own realm.
+        const appearance = await connection.configure({ action: 'appearance' });
+        return structuredClone(appearance[key]);
+      },
       write,
       writeMany: (values) => {
         const entries = Object.entries(values);
@@ -85,14 +93,59 @@ export function createStandaloneStorageDomain(
   };
 }
 
+type PaletteRequest =
+  | { action: 'palette-read' | 'palette-prepare' }
+  | {
+      action: 'palette-change';
+      expected: PaletteVersion;
+      change: PaletteChange;
+    };
+
+interface DraftChannel {
+  bind(read: () => unknown): () => void;
+  has(): boolean;
+  take(): unknown;
+}
+
 function connectedAppearance() {
   return Reflect.get(globalThis, 'sniptaleConnectedGallery') as
     | {
         configure(input: unknown): Promise<Record<string, unknown>>;
         onPreference?: (listener: BrowserStorageChangeListener) => () => void;
+        paletteDraft?: DraftChannel;
       }
     | undefined;
 }
+
+function connectedRequest(
+  input:
+    | (PaletteRequest & { schemaVersion: typeof PALETTE_VERSION })
+    | { action: 'theme'; value: AppThemePreference }
+) {
+  if (import.meta.env.MODE !== 'standalone' || !Reflect.has(globalThis, 'sniptaleConnectedGallery'))
+    return null;
+  const connection = connectedAppearance();
+  if (typeof connection?.configure !== 'function')
+    return Promise.reject(new Error('Settings require the editor server.'));
+  return connection.configure(input);
+}
+
+/** A rejected remote command must never fall back to a write on the viewer. */
+export function configureConnectedTheme(value: AppThemePreference): Promise<void> | null {
+  const request = connectedRequest({ action: 'theme', value });
+  return request?.then(() => undefined) ?? null;
+}
+
+export function configureConnectedPalette(input: PaletteRequest): Promise<unknown> | null {
+  const request = connectedRequest({ ...input, schemaVersion: PALETTE_VERSION });
+  return request?.then((value) => structuredClone(value)) ?? null;
+}
+
+/** Only an admitted Settings document gets the one-use handoff channel. */
+export function connectedPaletteDraft(): DraftChannel | undefined {
+  return import.meta.env.MODE === 'standalone' ? connectedAppearance()?.paletteDraft : undefined;
+}
+
 export function subscribeStandaloneChanges(listener: BrowserStorageChangeListener) {
   const connection = connectedAppearance();
   if (connection) {

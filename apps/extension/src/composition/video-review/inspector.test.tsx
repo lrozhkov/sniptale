@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { Info, Shapes, Type } from 'lucide-react';
 import { ReviewButton } from './controls';
+import { AudioTemplateHeader, useTemplateOriginal } from './audio-preset-drawer';
 import { ReviewInspector as Inspector } from './inspector';
 import { ReviewInspectorSectionNavigationVariantContext } from './inspector-section-navigation';
 import {
@@ -63,7 +64,6 @@ it('cancels the Alt menu shortcut only for an editable focused number', () => {
           annotations={[]}
           selectedId={null}
           busy={false}
-          message={null}
           contextKey="edit:1"
           selectionLabel="Selection"
           onBack={vi.fn()}
@@ -138,7 +138,6 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
           selectedId={null}
           busy={false}
 
-          message={null}
           onBack={vi.fn()}
 
           onAdd={vi.fn()}
@@ -184,7 +183,6 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
           fullHeight
           onToggleHeight={onToggleHeight}
           busy={false}
-          message={null}
           onBack={onBack}
           onAdd={vi.fn()}
           onSelect={onSelect}
@@ -199,15 +197,20 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
     );
     expect(host.querySelector('[aria-label="gallery.videoReview.showOnVideo"]')).toBeNull();
     expect(onEdit).toHaveBeenCalledOnce();
-    const headerActions = host.querySelectorAll<HTMLButtonElement>('header button');
+    const headerActions = host.querySelectorAll<HTMLButtonElement>(
+      'header button:not([role="menu"] button)'
+    );
     const close = host.querySelector<HTMLButtonElement>('[aria-label="common.actions.close"]')!;
     const height = host.querySelector<HTMLButtonElement>(
       '[aria-label="videoEditor.app.panelRestoreHeight"]'
     )!;
     expect(close).not.toBeNull();
     expect(height.getAttribute('aria-label')).toBe('videoEditor.app.panelRestoreHeight');
-    expect(headerActions[headerActions.length - 2]).toBe(close);
-    expect(headerActions[headerActions.length - 1]).toBe(height);
+    const reportMenu = host.querySelector(
+      '[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]'
+    );
+    expect(reportMenu).not.toBeNull();
+    expect([...headerActions].slice(-3)).toEqual([close, reportMenu, height]);
     act(() => close.click());
     expect(onBack).toHaveBeenCalledOnce();
     act(() => height.click());
@@ -248,7 +251,6 @@ it(
           annotations={[first, second]}
           selectedId={first.id}
           busy={busy}
-          message={null}
           onBack={vi.fn()}
           onAdd={vi.fn()}
           onSelect={vi.fn()}
@@ -320,7 +322,6 @@ it.each([false, true])(
           annotations={visible ? [note] : []}
           selectedId={visible ? note.id : null}
           busy={busy}
-          message={null}
           onBack={vi.fn()}
           onAdd={vi.fn()}
           onSelect={vi.fn()}
@@ -371,7 +372,6 @@ it('keeps scene navigation independent of selection and resets Basic to notes', 
         selectedId={null}
         busy={false}
 
-        message={null}
         onBack={vi.fn()}
 
         onAdd={vi.fn()}
@@ -384,7 +384,6 @@ it('keeps scene navigation independent of selection and resets Basic to notes', 
         contextKey={contextKey}
         {...(selectionLabel ? { selectionLabel } : {})}
         scene={<p>Scene controls</p>}
-        saveStatus="saved"
       >
         <p>Selected controls</p>
       </ReviewInspector>
@@ -455,7 +454,6 @@ it('consumes export requests once and returns to the same selected edit', async 
         annotations={[]}
         selectedId={null}
         busy={busy}
-        message={null}
         onBack={vi.fn()}
         onAdd={vi.fn()}
         onSelect={vi.fn()}
@@ -547,12 +545,21 @@ it.each(['scene', 'selected', 'history', 'export'] as const)(
             annotations={[]}
             selectedId={null}
             busy={false}
-            message={null}
             settingsAvailable
             selectionLabel="Selected object"
             navigation={navigation}
             scene={<span>Scene</span>}
-            actions={<span>Export</span>}
+            actions={
+              <>
+                <input aria-label="Export range" defaultValue="whole" />
+                <button
+                  id="export-sound"
+                  onClick={(event) => navigation.openPreview(event.currentTarget, 'sound')}
+                >
+                  Project sound
+                </button>
+              </>
+            }
             actionHistory={<span>History</span>}
             preview={<button>Quality</button>}
             onBack={leave}
@@ -572,6 +579,27 @@ it.each(['scene', 'selected', 'history', 'export'] as const)(
       act(() => root.render(<Fixture />));
       act(() => navigation.setSection(section));
       const trigger = host.querySelector<HTMLButtonElement>('#preview-trigger')!;
+      if (section === 'export') {
+        const range = host.querySelector<HTMLInputElement>('[aria-label="Export range"]')!;
+        range.value = 'selection';
+        const sound = host.querySelector<HTMLButtonElement>('#export-sound')!;
+        act(() => sound.click());
+        expect(navigation.projectTab).toBe('sound');
+        const panel = host.querySelector<HTMLElement>(
+          '[data-ui="gallery.videoReview.previewInspector"]'
+        )!;
+        expect(document.activeElement).toBe(panel);
+        act(() =>
+          panel.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+          )
+        );
+        expect(navigation.shown).toBe('export');
+        expect(host.querySelector<HTMLInputElement>('[aria-label="Export range"]')?.value).toBe(
+          'selection'
+        );
+        expect(document.activeElement).toBe(sound);
+      }
       act(() => trigger.click());
       act(() => trigger.click());
       expect(navigation.shown).toBe('preview');
@@ -630,7 +658,6 @@ it.each([true, false])(
             annotations={[]}
             selectedId={null}
             busy={false}
-            message={null}
             navigation={navigation}
             settingsAvailable={settingsAvailable}
             speech={<p>Speech controls</p>}
@@ -675,6 +702,62 @@ it.each([true, false])(
   }
 );
 
+it('keeps only the visible speech source registered for templates across project navigation', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const header = { setOriginal: vi.fn(), setRole: vi.fn() };
+  const first = new Blob(['A']);
+  const second = new Blob(['B']);
+  function Source({ file }: { file?: Blob | undefined }) {
+    useTemplateOriginal(file ? { asset: file, start: () => 1, end: 3 } : undefined, '7-9');
+    return <span data-source="speech" />;
+  }
+  const render = (file?: Blob) =>
+    act(() =>
+      root.render(
+        <AudioTemplateHeader value={header}>
+          <ReviewInspector
+            filename="clip.webm"
+            annotations={[]}
+            selectedId={null}
+            busy={false}
+            contextKey="settings:none:"
+            contextSelection={{ kind: 'none' }}
+            settingsAvailable
+            trackWorkspace={<Source file={file} />}
+            speech={<Source file={first} />}
+            onBack={vi.fn()}
+            onAdd={vi.fn()}
+            onSelect={vi.fn()}
+            onHover={vi.fn()}
+            onEdit={vi.fn()}
+            onDelete={vi.fn()}
+            onReport={vi.fn()}
+          >
+            {null}
+          </ReviewInspector>
+        </AudioTemplateHeader>
+      )
+    );
+  try {
+    render(second);
+    act(() => currentNavigation.setSection('speech'));
+    expect(currentNavigation.shown).toBe('speech');
+    expect(host.querySelectorAll('[data-source="speech"]')).toHaveLength(1);
+    expect(header.setOriginal.mock.calls.at(-1)?.[0].asset).toBe(second);
+    act(() => currentNavigation.openPreview());
+    act(() => currentNavigation.closePreview());
+    expect(currentNavigation.shown).toBe('speech');
+    expect(header.setOriginal.mock.calls.at(-1)?.[0].asset).toBe(second);
+    render();
+    expect(header.setOriginal).toHaveBeenLastCalledWith(undefined);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('opens the track document in the third context and closes it on selection or section change', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
@@ -715,7 +798,6 @@ it('opens the track document in the third context and closes it on selection or 
           annotations={[]}
           selectedId={null}
           busy={false}
-          message={null}
           settingsAvailable
           selectionLabel={selection.kind === 'text' ? 'Phrase' : undefined}
           textDocument={<p data-track-document>Document list</p>}
@@ -767,7 +849,6 @@ it('uses a plain recording heading and an enabled Back while retaining the take 
           annotations={[]}
           selectedId={null}
           busy={false}
-          message={null}
           settingsAvailable
           scene={<span>scene parameters</span>}
           recording={<input aria-label="retained take" defaultValue="draft" />}
@@ -827,7 +908,6 @@ it('keeps export settings available without any Montage action', async () => {
         annotations={[]}
         selectedId={null}
         busy={busy}
-        message={null}
         onBack={vi.fn()}
         onAdd={vi.fn()}
         onSelect={vi.fn()}
@@ -896,9 +976,9 @@ it('routes visible inspector commands into the header menu in both parameter pre
           annotations={[]}
           selectedId={null}
           busy={false}
-          message={null}
           selectionLabel="Selected item"
           contextKey="edit:one"
+          templates={<button data-test-templates="">Templates</button>}
           onBack={vi.fn()}
           onAdd={vi.fn()}
           onSelect={vi.fn()}
@@ -938,10 +1018,28 @@ it('routes visible inspector commands into the header menu in both parameter pre
       '[data-ui="gallery.videoReview.inspectorPresentation"]'
     )!;
     expect(host.querySelector('[aria-label="second-parameter"]')).toBeNull();
+    const header = presentation.closest('header')!;
+    const order = () =>
+      [...header.querySelectorAll('button')].filter((button) =>
+        button.matches(
+          '[data-test-templates],[data-ui="gallery.videoReview.inspectorActionMenuTrigger"],' +
+            '[data-ui="gallery.videoReview.inspectorPresentation"],.review-inspector-height'
+        )
+      );
+    const expectedOrder = [
+      header.querySelector('[data-test-templates]'),
+      header.querySelector('[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]'),
+      presentation,
+      header.querySelector('.review-inspector-height'),
+    ];
+    expect(order()).toEqual(expectedOrder);
+    expect(presentation.querySelector('.lucide-layout-list')).not.toBeNull();
     const beforePresentation = ownerRenders;
     await act(async () => presentation.click());
     expect(presentation.getAttribute('aria-pressed')).toBe('true');
     expect(ownerRenders).toBe(beforePresentation);
+    expect(order()).toEqual(expectedOrder);
+    expect(presentation.querySelector('.lucide-app-window')).not.toBeNull();
     expect(host.querySelector('[aria-label="first-parameter"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="second-parameter"]')).not.toBeNull();
     expect(host.querySelector('[role="tablist"]')).toBeNull();
@@ -985,7 +1083,6 @@ it('keeps portaled item commands disabled while editor admission is busy', async
         annotations={[]}
         selectedId={null}
         busy={busy}
-        message={null}
         selectionLabel="Item"
         contextKey="edit:item"
         settingsAvailable
@@ -1079,7 +1176,6 @@ it('animates list/selected transitions, restores scroll and opener focus, and gu
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         settingsAvailable
         navigation={navigation}
         selectionLabel={item ? `Item ${item}` : undefined}
@@ -1344,7 +1440,6 @@ it('disables list-drawer transition attribute when prefers-reduced-motion is act
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         settingsAvailable
         navigation={navigation}
         selectionLabel={item ?? undefined}
@@ -1442,7 +1537,6 @@ it('focuses Back after pointer open and preserves valid origins across Preview',
           annotations={[]}
           selectedId={null}
           busy={false}
-          message={null}
           settingsAvailable
           navigation={navigation}
           selectionLabel={item ? `Item ${item}` : undefined}
@@ -1689,7 +1783,6 @@ it('keeps selected-item tabs and breadcrumb in sync across inspector views', asy
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         selectionLabel="Zoom"
         contextKey="zoom:1"
         preview={<div>Preview</div>}
@@ -1783,7 +1876,6 @@ it('keeps segmented override, scene route, and single-group selected items out o
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         selectionLabel="Style"
         contextKey="style:1"
         settingsAvailable
@@ -1859,7 +1951,6 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
         annotations={props.annotations ?? [noteA, noteB]}
         selectedId={noteA.id}
         busy={false}
-        message={null}
         settingsAvailable={props.settingsAvailable ?? false}
         rangeSelected={props.rangeSelected ?? false}
         editingId={props.editingId}
@@ -2068,7 +2159,6 @@ it('shows the lane or selected object icon and keeps Back available', async () =
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         settingsAvailable
         trackHeader={<ReviewTrackWorkspaceHeading id="lane" track="source" />}
         trackWorkspace={<div>Track list</div>}
@@ -2120,7 +2210,7 @@ it('shows the lane or selected object icon and keeps Back available', async () =
       })
     );
     expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
-    expect(host.querySelector('header h2 svg')).toBeNull();
+    expect(host.querySelector('header h2 svg.lucide-mic')).not.toBeNull();
     // Voiceover panel does not render a duplicate Close button inside the inspector.
     expect(
       host.querySelector(
@@ -2159,7 +2249,6 @@ it('restores pointer/keyboard focus on list open, drops tabpanel Tab stop, and c
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         settingsAvailable
         navigation={navigation}
         selectionLabel={item ? `Item ${item}` : undefined}
@@ -2327,7 +2416,6 @@ it('limits inspector tooltips to overflow or additional context via OverflowHint
           annotations={[]}
           selectedId={null}
           busy={false}
-          message={null}
           settingsAvailable
           selectionLabel="Zoom"
           contextKey="zoom:1"
@@ -2473,7 +2561,6 @@ it('defers pointer list-open focus past layout without stealing or losing focus'
         annotations={[]}
         selectedId={null}
         busy={false}
-        message={null}
         settingsAvailable
         navigation={navigation}
         selectionLabel={item ? `Item ${item}` : undefined}
@@ -2611,7 +2698,6 @@ it(
           editingId={options.editingId}
           composer={options.composer}
           busy={false}
-          message={null}
           onBack={vi.fn()}
           onAdd={vi.fn()}
           onSelect={vi.fn()}

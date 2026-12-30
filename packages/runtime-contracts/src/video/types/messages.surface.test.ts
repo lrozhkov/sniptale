@@ -18,6 +18,7 @@ import {
 } from './messages.surface';
 import {
   VideoRecordingStatus,
+  DEFAULT_VIDEO_CURSOR_EFFECT_COLOR,
   DEFAULT_VIDEO_CURSOR_EFFECTS,
   isVideoCursorEffectSettings,
   WEBCAM_DOCK_POSITIONS,
@@ -133,6 +134,13 @@ it('validates old and new embedded camera placement commands', () => {
     expect(isVideoRecordingSurfaceCommandMessage(command(false, dockPosition))).toBe(true);
   for (const dockPosition of [null, 'center', 1])
     expect(isVideoRecordingSurfaceCommandMessage(command(false, dockPosition))).toBe(false);
+});
+
+it('keeps the cursor color fallback outside persisted settings and compatible with old input', () => {
+  expect(DEFAULT_VIDEO_CURSOR_EFFECT_COLOR).toBe('#7868EF');
+  expect(DEFAULT_VIDEO_CURSOR_EFFECTS).not.toHaveProperty('haloColor');
+  expect(DEFAULT_VIDEO_CURSOR_EFFECTS).not.toHaveProperty('clickColor');
+  expect(isVideoCursorEffectSettings(DEFAULT_VIDEO_CURSOR_EFFECTS)).toBe(true);
 });
 
 it('validates additive live click modes and contour fields without accepting unbounded styles', () => {

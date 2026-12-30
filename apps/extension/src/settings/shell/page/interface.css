@@ -224,8 +224,8 @@ html[data-sniptale-page='settings'] {
   .sniptale-numeric-value {
   margin-inline-start: 0;
 }
-/* Keep the disclosure edge aligned with the last field, including body padding. */
-.sniptale-settings-workspace [data-ui='settings.group'] {
+/* Align groups and their actions with the last field, including body padding. */
+.sniptale-settings-workspace :is([data-ui='settings.group'], .sniptale-settings-group-width) {
   max-inline-size: calc(
     var(--sniptale-parameter-label-width) + var(--sniptale-parameter-gap) +
       var(--sniptale-parameter-value-width) + 24px
@@ -447,12 +447,13 @@ html[data-sniptale-page='settings'] {
   animation: sniptale-settings-drawer-backdrop-enter 140ms ease-out;
 }
 .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer {
-  box-shadow: -8px 0 28px color-mix(in srgb, #000 18%, transparent);
+  box-shadow: -8px 0 28px color-mix(in srgb, var(--sniptale-color-shadow-strong) 30%, transparent);
   animation: sniptale-settings-drawer-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-drawer-anchor='content']
   > .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer {
-  box-shadow: -8px 0 20px -10px color-mix(in srgb, #000 22%, transparent);
+  box-shadow: -8px 0 20px -10px
+    color-mix(in srgb, var(--sniptale-color-shadow-strong) 37%, transparent);
   animation: sniptale-settings-drawer-enter-anchored 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* Override Tailwind !important utilities (e.g. !rounded-[8px] from settingsModalClassName) inside @layer utilities because layered !important beats unlayered !important. */
@@ -620,6 +621,17 @@ html[data-sniptale-page='settings']
 }
 html[data-sniptale-page='settings'] .sniptale-modal:focus-visible {
   outline: none;
+}
+
+/* Resolve the field color here, leaving pointer and forced colors to the inspector. */
+@media (forced-colors: none) {
+  [data-sniptale-standard-palette]:not(
+    [data-sniptale-input-modality='pointer'] *,
+    [data-focus-modality='pointer'] *
+  ) {
+    --sniptale-inspector-root-focus-outline: 1px solid var(--sniptale-color-field-focus);
+    --sniptale-inspector-focus-outline: var(--sniptale-inspector-root-focus-outline);
+  }
 }
 
 @media (forced-colors: active) {

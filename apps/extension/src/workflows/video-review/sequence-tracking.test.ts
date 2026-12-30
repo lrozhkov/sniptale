@@ -151,6 +151,10 @@ it('refuses protected material, a held frame or the last sample before a seam be
   for (const [layer, reason] of [
     [filtered, 'protected-source:filter'],
     [
+      { ...track, clips: [{ ...b, framing: { crop: { x: 0, y: 0, width: 1, height: 0.2 } } }] },
+      'protected-source:crop',
+    ],
+    [
       { ...track, position: { ...track.position, crop: { zoom: 2, panX: 0, panY: 0 } } },
       'protected-source:crop',
     ],

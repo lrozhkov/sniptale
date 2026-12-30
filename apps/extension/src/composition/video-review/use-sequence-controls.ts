@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ReviewSequencePaint, sameSequenceLayout } from './use-sequence';
-import type { WindowPreview } from './sequence-styles';
+import type { SequencePaintPreview } from './sequence-styles';
 import { sameReviewValue } from '../../features/video/review/history-value';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
@@ -176,7 +176,7 @@ export function useReviewSequenceControls(input: ControlInputs) {
   function apply(
     command: SequenceCommand | ClipTimingCommand,
     after?: () => void,
-    draft?: Landing | WindowPreview | ClipLanding,
+    draft?: Landing | SequencePaintPreview | ClipLanding,
     refused?: () => void
   ) {
     if (input.blocked || timingPending || !resource || !sequence) return refused?.();
@@ -217,7 +217,8 @@ export function useReviewSequenceControls(input: ControlInputs) {
         if (command.kind === 'clip-timing') setTimingPending(true);
         setFailed(false);
         // Keep the release geometry only on the document it was computed against.
-        const windowDraft = draft && 'placement' in draft ? draft : undefined;
+        const windowDraft =
+          draft && !('frames' in draft) && !('positionTimes' in draft) ? draft : undefined;
         if (windowDraft) paint?.(windowDraft);
         const pending =
           draft && 'positionTimes' in draft ? { ...draft, basis: sequence } : undefined;

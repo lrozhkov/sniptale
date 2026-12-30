@@ -56,6 +56,24 @@ function fixture() {
   return { canvas, controller, objects, commit };
 }
 
+it('withdraws filter mask actions if the same layer becomes content locked', () => {
+  const { canvas, controller, commit } = fixture();
+  const image = new FabricImage(document.createElement('canvas'));
+  image.sniptaleId = 'photo';
+  image.sniptaleRole = 'annotation';
+  image.sniptaleType = 'image';
+  canvas.add(image);
+  expect(controller.getFilterMaskActions('photo')).toBeNull();
+  image.sniptaleEffects = [{ id: 'grayscale', enabled: true }];
+  const actions = controller.getFilterMaskActions('photo');
+  expect(actions).not.toBeNull();
+  image.sniptaleContentLocked = true;
+  expect(controller.getFilterMaskActions('photo')).toBeNull();
+  expect(actions?.remove()).toBe(false);
+  expect(image.sniptaleEffects).toEqual([{ id: 'grayscale', enabled: true }]);
+  expect(commit).not.toHaveBeenCalled();
+});
+
 it('moves a disjoint block through the controller in one history step and undoes its order', async () => {
   const { canvas, controller, commit } = fixture();
   controller.reorderLayerBlock(['lower', 'upper'], null);
@@ -99,6 +117,29 @@ it('rasterizes the selected row through the controller once and undoes to the or
   expect(canvas.getObjects()[1]).toBeInstanceOf(Rect);
   expect(canvas.getObjects()[1]).toMatchObject({ sniptaleId: 'vector', sniptaleLabel: 'vector' });
   expect(controller.history?.getState()).toMatchObject({ index: 0, size: 2 });
+});
+
+it('records each accepted layer blend or opacity once through the actual controller', () => {
+  const { canvas, controller, commit } = fixture();
+  const image = new FabricImage(document.createElement('canvas'));
+  image.sniptaleId = 'patch';
+  image.sniptaleType = 'image';
+  image.sniptaleRole = 'annotation';
+  canvas.add(image);
+  controller.beginImageComposition('patch')?.commit('difference');
+  const drag = controller.beginImageComposition('patch')!;
+  drag.preview(0.25);
+  drag.preview(0.75);
+  expect(image.opacity).toBe(1);
+  drag.commit(0.75);
+  expect(image.globalCompositeOperation).toBe('difference');
+  expect(image.opacity).toBe(0.75);
+  expect(commit).toHaveBeenCalledTimes(2);
+  const stale = controller.beginImageComposition('patch')!;
+  controller.canvas = null;
+  stale.commit('overlay');
+  expect(image.globalCompositeOperation).toBe('difference');
+  expect(commit).toHaveBeenCalledTimes(2);
 });
 
 it('refuses locked block moves and rasterization without changing accepted work or history', async () => {

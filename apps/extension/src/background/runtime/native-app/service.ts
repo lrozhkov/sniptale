@@ -1,3 +1,4 @@
+import { createRecordingSetSession } from './recording-set';
 import { createNativeHistoryRetry } from './service-history-retry';
 import {
   NATIVE_CURSOR_TRAJECTORY_ENABLED,
@@ -5,10 +6,15 @@ import {
   supportsNativeRecordingHistory,
 } from './outbound';
 import { runtimeInfo } from '@sniptale/platform/browser/runtime';
+import {
+  isNativeCompatibilityFailure,
+  type NativeCompatibilityFailure,
+} from '../../../contracts/native-app';
 import type {
   AppHelloMessage,
   NativeAppInboundMessage,
   NativeAppOutboundMessage,
+  NativeControllerIdentity,
 } from '../../../contracts/native-app';
 import { cleanupStaleNativeTransferSessions } from '../../capture/native-app/persistence/staging';
 import { createLogger } from '@sniptale/platform/observability/logger';
@@ -25,7 +31,7 @@ import {
   isNativeAppTrusted,
   trustNativeAppClient,
   forgetNativeAppClient,
-  isNativeAppAutoConnectPaused,
+  readNativeAppAutoConnectPause,
   setNativeAppAutoConnectPaused,
 } from '../../../composition/persistence/native-app-trust';
 import { applyNativeHelloAuthority } from './service-hello';
@@ -40,12 +46,24 @@ import type {
 import type { NativeAppRuntimeStatus } from '../../../contracts/native-app/runtime';
 import { createInitialNativeAppRuntimeStatus } from './status';
 import { clearNativeAuthorityStatus } from './status-updates';
-import { NativeServiceAuthorityState } from './service-authority';
+import { nativeHandshakeRefusal, NativeServiceAuthorityState } from './service-authority';
+import type {
+  NativeRenderAction,
+  NativeRenderResponse,
+} from '../../../contracts/native-app/render';
+import { createNativeRenderSession } from './render-session';
+import { interruptNativeRender, revokeNativeRender, runNativeRender } from './render-job';
 
 const logger = createLogger({ namespace: 'BackgroundNativeAppRuntime' });
 
 class Controller implements NativeAppRuntimeService {
+  private acquired: { identity: NativeControllerIdentity; registered: boolean } | null = null;
+  private renderSession: ReturnType<typeof createNativeRenderSession> = null;
+  private setAdvertised = false;
+  private recordingSet: ReturnType<typeof createRecordingSetSession> = null;
   private intentGeneration = 0;
+  private autoConnectPaused = false;
+  private clearingPause = false;
   private connectionId = createNativeConnectionId();
   private readonly authority = new NativeServiceAuthorityState();
   private port: chrome.runtime.Port | null = null;
@@ -104,14 +122,22 @@ class Controller implements NativeAppRuntimeService {
   }
 
   async canAutoConnect(): Promise<boolean> {
-    return !(await isNativeAppAutoConnectPaused(this.deps.storage.session));
+    if (this.clearingPause || this.autoConnectPaused) return false;
+    const generation = this.intentGeneration;
+    const pause = await readNativeAppAutoConnectPause(this.deps.storage.session);
+    if (generation !== this.intentGeneration) return false;
+    if (pause && !this.port && this.status.connectionState === 'not-connected') {
+      this.autoConnectPaused = true;
+      if (pause !== true) this.status = { ...this.status, connectionState: pause };
+    }
+    return !pause && !this.autoConnectPaused;
   }
 
   connect(
     reason: NativeControllerAcquireReason = 'initial-connect',
     connectionIntent: 'user-requested' | 'automatic' = 'automatic'
   ): void {
-    if (this.port) {
+    if (this.port || this.autoConnectPaused || this.clearingPause) {
       return;
     }
     this.clearAuthority('connecting');
@@ -128,7 +154,48 @@ class Controller implements NativeAppRuntimeService {
   }
 
   async getStatus() {
+    // The first settings query can wake the worker before permission reconciliation.
+    if (!this.port && this.status.connectionState === 'not-connected') {
+      await this.canAutoConnect().catch(() => this.warn('Could not restore Desktop status'));
+    }
     return this.status;
+  }
+
+  async render(action: NativeRenderAction): Promise<NativeRenderResponse> {
+    this.renderSession?.refresh();
+    this.renderSession ??= createNativeRenderSession({
+      hostName: this.deps.hostName,
+      hello: this.pendingHello,
+      acquired: this.acquired?.registered ? this.acquired.identity : null,
+      getOwnedLease: () => {
+        const lease = this.status.controllerLease;
+        return this.port && lease && this.ownsLease(lease) ? lease : null;
+      },
+      post: this.post,
+      onClose: () => {
+        this.renderSession = null;
+        interruptNativeRender();
+      },
+    });
+    const result = await runNativeRender(action, this.renderSession?.channel ?? null);
+    const lease = this.status.controllerLease;
+    if (
+      action.op === 'check' &&
+      result.success &&
+      !result.offer &&
+      this.port &&
+      this.pendingHello &&
+      !this.pendingHello.capabilities.renderJobs &&
+      lease &&
+      this.ownsLease(lease)
+    )
+      return { success: false, error: 'unsupported' };
+    return result;
+  }
+
+  revokeRenderPermission(): void {
+    this.renderSession?.close();
+    void revokeNativeRender().catch(() => this.warn('Desktop export revocation pending'));
   }
 
   disconnectForPermissionRevocation(): void {
@@ -136,22 +203,28 @@ class Controller implements NativeAppRuntimeService {
   }
 
   async reconnect(): Promise<void> {
-    this.disconnect('not-connected');
+    const reason = this.status.connectionState;
+    this.disconnect(isNativeCompatibilityFailure(reason) ? reason : 'not-connected');
     const generation = this.intentGeneration;
-    if (
-      !(await setNativeAppAutoConnectPaused(
+    this.clearingPause = true;
+    try {
+      const cleared = await setNativeAppAutoConnectPaused(
         this.deps.storage.session,
         false,
         () => generation === this.intentGeneration
-      ))
-    )
-      return;
+      );
+      if (!cleared || generation !== this.intentGeneration) return;
+    } finally {
+      if (generation === this.intentGeneration) this.clearingPause = false;
+    }
+    this.autoConnectPaused = false;
     this.heartbeat.resetRetries();
     this.connect('initial-connect', 'user-requested');
   }
 
   quiesceForPrivacyErasure(): void {
     this.disconnect('not-connected');
+    this.autoConnectPaused = false;
   }
 
   async trustClient(clientId: string): Promise<void> {
@@ -176,7 +249,12 @@ class Controller implements NativeAppRuntimeService {
 
   async forgetClient(): Promise<void> {
     this.disconnect('not-connected');
-    await forgetNativeAppClient(this.deps.storage.local);
+    await Promise.all([
+      forgetNativeAppClient(this.deps.storage.local),
+      revokeNativeRender().catch(() => {
+        throw new Error('Desktop export withdrawal failed');
+      }),
+    ]);
   }
 
   private openPort(
@@ -188,6 +266,9 @@ class Controller implements NativeAppRuntimeService {
       connectionIntent,
       handleDisconnect: (port) => this.handleDisconnect(port),
       handleMessage: this.handleMessage,
+      onSetAdvertisement: (advertised) => {
+        this.setAdvertised = advertised;
+      },
       hostName: this.deps.hostName,
       reason,
       setPendingReason: (nextReason) => {
@@ -199,6 +280,7 @@ class Controller implements NativeAppRuntimeService {
 
   private disconnect(nextState: Parameters<typeof clearNativeAuthorityStatus>[1]): void {
     this.intentGeneration += 1;
+    this.clearingPause = false;
     const activePort = this.port;
     this.port = null;
     try {
@@ -241,20 +323,33 @@ class Controller implements NativeAppRuntimeService {
   private handleUserQuit(): void {
     if (!this.authority.getHandshakeAccepted()) return;
     this.disconnect('not-connected');
+    this.revokeRenderPermission();
+    this.pauseAutoConnect(true);
+  }
+
+  private pauseAutoConnect(reason: NativeCompatibilityFailure | true): void {
+    this.autoConnectPaused = true;
     const generation = this.intentGeneration;
     void setNativeAppAutoConnectPaused(
       this.deps.storage.session,
-      true,
+      reason,
       () => generation === this.intentGeneration
     ).catch((error: unknown) => {
-      if (generation === this.intentGeneration)
+      if (generation !== this.intentGeneration) return;
+      if (reason === true)
         this.status = applyNativeStartupError({ ...this.status, connectionState: 'error' }, error);
+      else this.warn('Could not save Desktop compatibility status for this browser session');
     });
   }
 
   private clearAuthority(nextState: Parameters<typeof clearNativeAuthorityStatus>[1]): void {
     this.pendingHello = null;
     this.pendingQuitHello = null;
+    this.acquired = null;
+    this.renderSession?.close();
+    this.setAdvertised = false;
+    this.recordingSet?.close();
+    this.recordingSet = null;
     this.authority.clear();
     if (this.leaseTimer !== null) clearTimeout(this.leaseTimer);
     this.leaseTimer = null;
@@ -270,7 +365,13 @@ class Controller implements NativeAppRuntimeService {
     } catch (error) {
       if (activePort && activePort === this.port) {
         this.handleDisconnect(activePort);
-        this.status = applyNativeStartupError(this.status, error);
+        this.status = applyNativeStartupError(
+          this.status,
+          message.type === 'extension.render.request' ||
+            message.type.startsWith('extension.recording.set.')
+            ? undefined
+            : error
+        );
       }
     }
   };
@@ -284,12 +385,19 @@ class Controller implements NativeAppRuntimeService {
         new Error('Native app handshake timed out')
       );
     }, 15_000);
+    const hello = this.pendingHello;
     void postNativeControllerAcquire({
       connectionId: this.connectionId,
       extensionId: chrome.runtime.id,
       getConnectionId: () => this.connectionId,
-      getPort: () => this.port,
+      getPort: () => (this.pendingHello === hello ? this.port : null),
       port: this.port,
+      onAcquired: (identity) => {
+        // A lease received before this acquisition cannot authorize the next render.
+        this.recordingSet?.close();
+        this.recordingSet = null;
+        this.acquired = { identity, registered: false };
+      },
       reason,
       storage: this.deps.storage,
       updateStatus: (updater) => {
@@ -323,7 +431,27 @@ class Controller implements NativeAppRuntimeService {
     if (!parsed.message) {
       const failure = this.status;
       this.disconnect(failure.connectionState);
-      this.status = failure;
+      this.status = { ...this.status, error: failure.error };
+      if (
+        failure.connectionState === 'incompatible-protocol' &&
+        typeof rawMessage === 'object' &&
+        rawMessage !== null &&
+        'type' in rawMessage &&
+        rawMessage.type === 'app.hello'
+      )
+        this.pauseAutoConnect(failure.connectionState);
+      return;
+    }
+    if (parsed.message.type === 'app.hello') {
+      void this.receiveHello(parsed.message, messagePort);
+      return;
+    }
+    const refusal = nativeHandshakeRefusal(parsed.message);
+    if (!this.pendingHello || refusal) {
+      if (!this.pendingHello && refusal) {
+        this.disconnect(refusal);
+        this.pauseAutoConnect(refusal);
+      }
       return;
     }
     if (parsed.message.type === 'app.connection.closed') {
@@ -331,27 +459,21 @@ class Controller implements NativeAppRuntimeService {
       else this.pendingQuitHello = this.pendingHello;
       return;
     }
-    if (parsed.message.type === 'app.hello') {
-      void this.receiveHello(parsed.message, messagePort);
+    if (!this.authority.getHandshakeAccepted()) {
+      if (parsed.message.type === 'app.pong') this.heartbeat.notePong();
       return;
     }
-    if (
-      parsed.message.type === 'app.pong' &&
-      this.pendingHello &&
-      !this.authority.getHandshakeAccepted()
-    ) {
-      this.heartbeat.notePong();
-      return;
-    }
+    if (parsed.message.type === 'app.controller.lease' && !this.acquired) return;
     this.dispatch(parsed.message);
   };
 
   private async receiveHello(hello: AppHelloMessage, port: chrome.runtime.Port): Promise<void> {
     const pendingReason = this.authority.getPendingReason();
-    this.authority.clear();
+    const setAdvertised = this.setAdvertised;
+    if (this.pendingHello) this.connectionId = createNativeConnectionId();
+    this.clearAuthority('connecting');
+    this.setAdvertised = setAdvertised;
     this.authority.setPendingReason(pendingReason);
-    this.pendingHello = null;
-    this.pendingQuitHello = null;
     const next = applyNativeHelloAuthority({
       message: hello,
       pendingReason: null,
@@ -359,11 +481,13 @@ class Controller implements NativeAppRuntimeService {
     });
     this.status = next.status;
     if (!next.handshakeAccepted) {
-      this.disconnect(next.status.connectionState);
-      this.status = next.status;
+      const reason = next.status.connectionState;
+      this.disconnect(reason);
+      if (isNativeCompatibilityFailure(reason)) this.pauseAutoConnect(reason);
       return;
     }
     this.pendingHello = hello;
+    this.heartbeat.start();
     this.status = { ...this.status, connectionState: 'trust-required', controllerLease: null };
     try {
       const trusted = await isNativeAppTrusted(
@@ -391,13 +515,50 @@ class Controller implements NativeAppRuntimeService {
 
   private dispatch(message: NativeAppInboundMessage): void {
     const messagePort = this.port;
+    const currentHello = this.pendingHello;
     dispatchNativeRuntimeMessage(
       {
+        acceptRenderReply: (reply) => this.renderSession?.accept(reply),
+        receiveRecordingSet: (incoming) => {
+          if (
+            !this.setAdvertised ||
+            !this.pendingHello ||
+            !this.acquired?.registered ||
+            !messagePort
+          )
+            return;
+          const hello = this.pendingHello;
+          const acquired = this.acquired;
+          this.recordingSet ??= createRecordingSetSession({
+            hello,
+            acquired: acquired.identity,
+            hostName: this.deps.hostName,
+            trusted: () =>
+              isNativeAppTrusted(
+                this.deps.storage.local,
+                this.deps.hostName,
+                hello.appIdentity.clientId
+              ),
+            lease: () => {
+              const lease = this.status.controllerLease;
+              return this.port === messagePort &&
+                this.pendingHello === hello &&
+                this.acquired === acquired &&
+                lease &&
+                this.ownsLease(lease)
+                ? lease
+                : null;
+            },
+            post: this.post,
+          });
+          this.recordingSet?.receive(incoming);
+        },
         acceptLeaseGeneration: () => {
           if (this.leaseTimer !== null) clearTimeout(this.leaseTimer);
           this.leaseTimer = null;
           this.heartbeat.resetRetries();
           this.authority.acceptLeaseGeneration();
+          if (this.acquired) this.acquired.registered = true;
           this.historyRetry.start();
         },
         acquire: (reason) => this.acquire(reason),
@@ -415,7 +576,7 @@ class Controller implements NativeAppRuntimeService {
         },
         ownsLease: this.ownsLease,
         post: (response) => {
-          if (messagePort !== this.port) return;
+          if (messagePort !== this.port || currentHello !== this.pendingHello) return;
           if ('controllerLeaseId' in response && !this.ownsLease(response)) return;
           this.post(response);
         },
@@ -424,6 +585,8 @@ class Controller implements NativeAppRuntimeService {
         },
         setStatus: (status) => {
           this.status = status;
+          this.renderSession?.refresh();
+          if (this.recordingSet && !this.recordingSet.refresh()) this.recordingSet = null;
         },
         warn: this.warn,
       },

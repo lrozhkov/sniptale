@@ -3,6 +3,7 @@ import {
   type ScenarioSessionServiceApi,
 } from './forwarders';
 import { createScenarioSessionServiceRuntime } from '../../runtime';
+import { recoverPendingScenarioAssets } from '../../state';
 
 /**
  * Owns per-tab scenario session state plus persisted pending-capture references.
@@ -28,6 +29,10 @@ export class ScenarioSessionService {
   setSidebarVisible!: ScenarioSessionServiceApi['setSidebarVisible'];
   syncProjectRevision!: ScenarioSessionServiceApi['syncProjectRevision'];
   updateSurfaceState!: ScenarioSessionServiceApi['updateSurfaceState'];
+
+  recoverPendingAssets(): Promise<void> {
+    return recoverPendingScenarioAssets(this.runtime);
+  }
 
   constructor() {
     Object.assign(this, createScenarioSessionServiceForwarders(this.runtime));

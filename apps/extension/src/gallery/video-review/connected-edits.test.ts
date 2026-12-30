@@ -1,8 +1,23 @@
 import { expect, it, vi } from 'vitest';
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { audioSnapshot } from '../../features/video/review/templates/audio';
+import { listBuiltInAudioPresets } from '../../features/video/audio/effects/presets';
+import { planTemplate } from '../../features/video/review/templates/plan';
+import type { TemplateSnapshot } from '../../features/video/review/templates/contract';
+import { commitTemplate } from '../../composition/video-review/tool-template-commit';
+import {
+  resolveTemplateSelection,
+  type TemplateSelection,
+} from '../../composition/video-review/tool-template-selection';
 import { connectedEdits } from './connected-edits';
 import { projectCommands, type EditorReceipt } from './project-commands';
 import { projectEvents } from './project-events';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+} from '../../features/video/review/annotation-effects/shape';
+import { sequenceBackupWorkspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 
 it('queues the library identity and split on the accepted version, dropping stale activations', async () => {
@@ -52,6 +67,9 @@ it('queues the library identity and split on the accepted version, dropping stal
     await expect(
       edits.commitSequence({ kind: 'background', range: { start: 1, end: 2 } })
     ).rejects.toThrow('invalid');
+    await expect(
+      edits.commitSequence({ kind: 'binding', trackId: 'screen', before: null, after: null })
+    ).rejects.toThrow('invalid');
     await expect(edits.commitSequence(insert, { version: preview.version })).rejects.toThrow(
       'stale'
     );
@@ -61,6 +79,198 @@ it('queues the library identity and split on the accepted version, dropping stal
     expect(submit).toHaveBeenLastCalledWith('changed', { kind: 'sequence', command: remove });
   } finally {
     await edits.dispose();
+  }
+});
+
+function openConnectedSequence(workspace = sequenceBackupWorkspace(1)) {
+  workspace.advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({ workspace, draft: null });
+  session.setAutosaveEnabled(false);
+  const events = projectEvents(session, vi.fn());
+  const apply = projectCommands(session, events, (owner) => owner === 'editor');
+  const edits = connectedEdits(session, events.capture, (version, change) =>
+    apply(version, change, 'editor')
+  );
+  return {
+    edits,
+    session,
+    apply,
+    events,
+    document: () => session.getSnapshot().document,
+    close: async () => {
+      await edits.dispose();
+      events.unsubscribe();
+      await session.dispose();
+    },
+  };
+}
+
+it('applies inspector audio and multiple clip styles through the connected host as separate undo steps', async () => {
+  const workspace = sequenceBackupWorkspace(1);
+  const automation = {
+    ranges: [{ id: 'range', start: 0, end: 0.75, volume: 0.5 }],
+    mutes: [{ kind: 'range' as const, id: 'mute', start: 1, end: 1.5, volume: 0 }],
+  };
+  Object.assign(workspace.baseline!.sequence!.tracks[0]!.audio, automation);
+  const { edits, session, apply, events, document, close } = openConnectedSequence(workspace);
+  const submit = (selection: TemplateSelection, snapshot: TemplateSnapshot) => {
+    const basis = document();
+    const ui = session.getSnapshot().snapshot.workspace.advanced.ui;
+    const { content, selected } = resolveTemplateSelection(selection, basis);
+    const excluded = new Set<string>();
+    const forecast = planTemplate(content, ui, selected, snapshot, excluded);
+    return commitTemplate(
+      {
+        session: { ...edits, getSnapshot: () => session.getSnapshot() },
+        flush: async () => {},
+        canStart: () => true,
+        run: (action) => action(),
+      },
+      { basis, ui, selection, snapshot, forecast, excluded, others: false },
+      () => true
+    );
+  };
+  try {
+    const before = document().sequence!;
+    const previous = events.version();
+    const original = document().advancedContent.audio.original;
+    const active = { kind: 'none' } as const;
+    const preset = audioSnapshot(listBuiltInAudioPresets()[0]!.preset);
+    const audio = { active, trackTool: 'audio' as const, audioTrack: 'screen' };
+    await expect(submit(audio, preset)).resolves.toBe('changed');
+    const withSound = document().sequence!;
+    expect(withSound.tracks[0]!.audio).toMatchObject(automation);
+    expect(resolveTemplateSelection(audio, document()).single?.snapshot).toEqual(preset);
+    expect(document().advancedContent.audio.original).toEqual(original);
+    const { kind, theme, style } = DEFAULT_WINDOW_HEADER;
+    const windowHeader = { kind, theme, style };
+    const clips = before.tracks.map((track) => track.clips[0]!.id);
+    const styles = { tool: 'source-style', version: 1, groups: { windowHeader } } as const;
+    await expect(submit({ active, clips }, styles)).resolves.toBe('changed');
+    const after = document().sequence!;
+    for (const track of after.tracks)
+      expect(track.clips[0]!.appearance?.windowHeader).toMatchObject(windowHeader);
+    await edits.history('undo');
+    expect(document().sequence).toEqual(withSound);
+    await edits.history('undo');
+    expect(document().sequence).toEqual(before);
+    await edits.history('redo');
+    await edits.history('redo');
+    expect(document().sequence).toEqual(after);
+
+    const change = session.getSnapshot().snapshot.workspace.history.at(-1)!;
+    await expect(edits.commit(change)).rejects.toThrow('invalid');
+    const first = { kind: 'appearance', trackId: 'screen', clipId: clips[0], value: {} };
+    const send = (second: unknown, version = events.version()) =>
+      apply(version, { kind: 'sequence-styles', commands: [first, second] }, 'editor');
+    await expect(send({ kind: 'delete-track', trackId: 'other' })).rejects.toThrow();
+    await expect(send(first)).rejects.toThrow();
+    const second = { ...first, trackId: 'other', clipId: clips[1] };
+    await expect(send(second, previous)).rejects.toThrow('stale');
+    await edits.commitSequence({ kind: 'lock', trackId: 'other', locked: true });
+    const locked = document().sequence;
+    await expect(send(second)).rejects.toThrow();
+    expect(document().sequence).toEqual(locked);
+  } finally {
+    await close();
+  }
+});
+
+it('round-trips marked scenes and preserves the copied clip link through undo and redo', async () => {
+  const { edits, document, close } = openConnectedSequence();
+  const scene = { id: 'scene', title: 'Start', start: 0, end: 1, chapter: true, excluded: false };
+  const marker = {
+    id: 'mark',
+    time: 0.25,
+    clipId: 'first',
+    title: 'Step',
+    color: 'teal',
+    chapter: true,
+  } as const;
+  const value = { scenes: [scene], markers: [marker] };
+  try {
+    await edits.commitSequence({ kind: 'structure', value });
+    expect(document().sequence?.structure).toEqual(value);
+    await edits.commitSequence({
+      kind: 'structure',
+      operation: { mode: 'duplicate', start: 0, end: 1, at: 1, music: false, graphics: true },
+    });
+    const copied = document().sequence!;
+    expect(copied.structure?.scenes).toMatchObject([scene, { start: 1, end: 2, title: 'Start' }]);
+    const clipId = copied.tracks[0]!.clips[1]!.id;
+    expect(clipId).not.toBe(marker.clipId);
+    expect(copied.structure?.markers).toMatchObject([marker, { time: 1.25, clipId }]);
+    await edits.history('undo');
+    expect(document().sequence?.structure).toEqual(value);
+    await edits.history('redo');
+    expect(document().sequence).toEqual(copied);
+  } finally {
+    await close();
+  }
+});
+
+it('keeps layer style, style output and lane visibility separate from whole-track output', async () => {
+  const { edits, document, close } = openConnectedSequence();
+  const trackId = 'other';
+  const track = () => document().sequence!.tracks[1]!;
+  try {
+    await edits.commitSequence({ kind: 'layer-style', trackId, value: { blend: 'overlay' } });
+    await edits.commitSequence({ kind: 'style-visibility', trackId, visible: false });
+    const lane = { kind: 'visibility', lane: 'zoom', trackId } as const;
+    await edits.commitSequence({ ...lane, visible: false });
+    expect(track()).toMatchObject({
+      visible: true,
+      layerStyle: { blend: 'overlay' },
+      styleHidden: true,
+      hiddenLanes: ['zoom'],
+    });
+    expect(document().sequence!.tracks[0]?.hiddenLanes).toBeUndefined();
+    await edits.commitSequence({ ...lane, visible: true });
+    await edits.commitSequence({ kind: 'style-visibility', trackId, visible: true });
+    await edits.commitSequence({ kind: 'layer-style', trackId, value: {} });
+    expect(track().hiddenLanes).toBeUndefined();
+    expect(track().styleHidden).toBeUndefined();
+    expect(track().layerStyle).toBeUndefined();
+  } finally {
+    await close();
+  }
+});
+
+it('keeps the selected video track when connected autosave creates a graphic', async () => {
+  const { edits, document, close } = openConnectedSequence();
+  const shape = createReviewRectangle(0.25, 0.75, 0);
+  const cover = createReviewPrivacy(0.25, 0.75, 1, 'cover');
+  const before = document().advancedContent;
+  const content = {
+    ...before,
+    audio: { ...before.audio, original: { ...before.audio.original, volume: 0.85 } },
+    annotationEffects: { enabled: true, instances: [], shapeClips: [shape, cover] },
+  };
+  const acknowledge = vi.fn();
+  const fail = vi.fn();
+  try {
+    edits.stageAutosave(
+      'content',
+      () => ({ change: { kind: 'content', videoTrackId: 'other', content }, acknowledge, fail }),
+      { delay: 5000 }
+    );
+    await edits.drainAutosave();
+    expect(acknowledge).toHaveBeenCalledOnce();
+    expect(fail).not.toHaveBeenCalled();
+    const after = document();
+    expect(after.advancedContent.audio.original.volume).toBe(0.85);
+    expect(after.sequence?.tracks[0]?.clips[0]?.bindings).toBeUndefined();
+    expect(after.sequence?.tracks[1]?.clips[0]?.bindings).toMatchObject([
+      { kind: 'shape', itemId: shape.id, position: 'layer' },
+      { kind: 'shape', itemId: cover.id, position: 'layer' },
+    ]);
+    expect(after.advancedContent.annotationEffects?.shapeClips?.[1]).toEqual(cover);
+    await edits.history('undo');
+    expect(document().advancedContent).toEqual(before);
+    await edits.history('redo');
+    expect(document()).toEqual(after);
+  } finally {
+    await close();
   }
 });
 
@@ -374,8 +584,6 @@ it('round-trips track outputVisible, inclusion, and lock and recovers after refu
 });
 
 it('round-trips legacy Graphics output visibility over connected commands including locked rows', async () => {
-  const { createReviewRectangle } =
-    await import('../../features/video/review/annotation-effects/shape');
   const { usesPreviousGraphicsSwitch } =
     await import('../../features/video/review/advanced/track-controls');
   const advanced = createQuickEditAdvancedState();

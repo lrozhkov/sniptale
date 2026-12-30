@@ -1,3 +1,4 @@
+import { ReviewFeedbackHost, ReviewIssue } from './feedback';
 import {
   useContext,
   useEffect,
@@ -8,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Maximize, Settings, X } from 'lucide-react';
+import { Maximize, Settings } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { PreviewMonitorControls } from './preview-monitor-controls';
 import { StructureOpen } from './project-structure';
@@ -36,6 +37,7 @@ import type { ReviewTransportPosition } from './transport';
 /** Native fullscreen retains the mounted scene and its one transport/resource owner. */
 type PreviewFrameProps = {
   children(fullscreen: boolean): ReactNode;
+  captionPosition?: 'top' | 'bottom' | undefined;
   time: number;
   clock?: ReviewPlaybackPresentationClock | undefined;
   readPosition?: (() => ReviewTransportPosition) | undefined;
@@ -113,6 +115,7 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
       tabIndex={fullscreen.fullscreen ? -1 : undefined}
       data-ui="gallery.videoReview.previewFrame"
       data-fullscreen={fullscreen.fullscreen}
+      data-caption-position={props.captionPosition}
       data-theme={fullscreen.fullscreen ? 'dark' : undefined}
       className={`@container/player relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden
         text-[var(--sniptale-color-text-primary)] focus:outline-none ${
@@ -148,6 +151,7 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
         <ReviewStageDisplayScaleProvider value={fullscreen.fullscreen ? displayScale : 'fit'}>
           {props.children(fullscreen.fullscreen)}
         </ReviewStageDisplayScaleProvider>
+        <ReviewFeedbackHost />
         <PreviewMonitorControls
           inset={!!SettingsButton}
           disabled={props.disabled}
@@ -201,17 +205,11 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
           </div>
         ) : null}
       </div>
-      {failed ? (
-        <div role="alert" className="flex items-center gap-2 px-3 py-1 text-xs">
-          <span>{translate('gallery.videoReview.fullscreenFailed')}</span>
-          <ContentToolbarButton
-            aria-label={translate('gallery.videoReview.dismissFeedback')}
-            onClick={() => setFailed(false)}
-          >
-            <X size={14} aria-hidden />
-          </ContentToolbarButton>
-        </div>
-      ) : null}
+      {failed && (
+        <ReviewIssue id="fullscreen" tone="error" onDismiss={() => setFailed(false)}>
+          {translate('gallery.videoReview.fullscreenFailed')}
+        </ReviewIssue>
+      )}
       {fullscreen.fullscreen ? (
         <ReviewFullscreenControls
           frameRef={fullscreen.frame}

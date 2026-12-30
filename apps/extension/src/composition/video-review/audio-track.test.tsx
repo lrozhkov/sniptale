@@ -6,6 +6,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewAudioTrack } from './audio-track';
+import {
+  clearInternalDrag,
+  getInternalDrag,
+  startInternalDrag,
+  subscribeTimelineDrop,
+  type TimelineDropRequest,
+} from './batch-import';
 import { useReviewAudio } from './use-review-audio';
 import { reviewAudioSnapTimes } from './timeline-binding';
 import { inspectVideoWorkspace } from '../persistence/review-workspaces/parser';
@@ -346,6 +353,41 @@ it('imports a dropped audio file at the drop point on the music lane', async () 
   expect(onImportFile.mock.calls[0]![1]).toBe('music');
   expect(onImportFile.mock.calls[0]![2]).toBeCloseTo(2.5, 5);
   expect(music.getAttribute('data-drop-active')).toBeNull();
+});
+
+it('consumes an inspector drop once and falls back to one audio file without a batch listener', async () => {
+  const music = renderTrack()[2]!;
+  vi.spyOn(music, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
+  const audio = new File(['a'], 'bed.wav', { type: 'audio/wav' });
+  const image = new File(['i'], 'still.png', { type: 'image/png' });
+  const item = {
+    kind: 'library' as const,
+    mediaId: 'project-asset:bed',
+    mediaKind: 'audio' as const,
+    filename: audio.name,
+    duration: 2,
+  };
+  const received = vi.fn();
+  const unsubscribe = subscribeTimelineDrop(received);
+  try {
+    startInternalDrag({ kind: 'inspector-media', items: [item], label: item.filename });
+    await act(async () => dispatchDrag(music, 'dragover', [], 250));
+    expect(music.querySelector('[data-review-batch-footprint]')).toBeTruthy();
+    await act(async () => dispatchDrag(music, 'drop', [audio], 250));
+    expect(getInternalDrag()).toBeNull();
+    expect(received).toHaveBeenCalledExactlyOnceWith({
+      kind: 'inspector',
+      audioLane: 'music',
+      items: [item],
+      time: 2.5,
+    });
+    expect(onImportFile).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    clearInternalDrag();
+  }
+  await act(async () => dispatchDrag(music, 'drop', [image, audio], 500));
+  expect(onImportFile).toHaveBeenCalledExactlyOnceWith(audio, 'music', 5);
 });
 
 it('drops both audio lanes at the exact Result point inside an independently playing Freeze', async () => {
@@ -2625,3 +2667,73 @@ it(
     expect(voiceClips.map((item) => item.muted)).toEqual([true, false]);
   }
 );
+
+it('routes multi-file OS drops to timeline batch drop and blocks visual inspector drags on audio lanes', async () => {
+  renderTrack();
+  const musicLane = host.querySelector<HTMLDivElement>(
+    '[data-ui="gallery.videoReview.audioLane"][data-audio-lane="music"]'
+  )!;
+  expect(musicLane.hasAttribute('data-review-drop-scope')).toBe(true);
+  vi.spyOn(musicLane, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 200,
+    bottom: 32,
+    width: 200,
+    height: 32,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+
+  const received: TimelineDropRequest[] = [];
+  const unsubscribe = subscribeTimelineDrop((req) => received.push(req));
+  try {
+    const f1 = new File(['a1'], 'one.wav', { type: 'audio/wav' });
+    const f2 = new File(['a2'], 'two.wav', { type: 'audio/wav' });
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, 'clientX', { value: 100 });
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: { files: [f1, f2], types: ['Files'], dropEffect: 'none' },
+    });
+    await act(async () => {
+      musicLane.dispatchEvent(dropEvent);
+    });
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ kind: 'files', files: [f1, f2], audioLane: 'music' });
+    expect(onImportFile).not.toHaveBeenCalled();
+
+    // Visual inspector drag over audio lane is blocked with a concrete reason
+    startInternalDrag({
+      kind: 'inspector-media',
+      items: [{ kind: 'library', mediaId: 'recording:v1', mediaKind: 'video', filename: 'v1.mp4' }],
+      label: 'v1.mp4',
+    });
+    const dragOver = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(dragOver, 'clientX', { value: 50 });
+    Object.defineProperty(dragOver, 'dataTransfer', {
+      value: { files: [], types: [], dropEffect: 'copy' },
+    });
+    await act(async () => {
+      musicLane.dispatchEvent(dragOver);
+    });
+    expect(
+      musicLane
+        .querySelector('[data-ui="gallery.videoReview.batchDropOverlay"]')
+        ?.getAttribute('data-drop-blocked')
+    ).toBe('true');
+
+    const blockedDrop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(blockedDrop, 'clientX', { value: 50 });
+    Object.defineProperty(blockedDrop, 'dataTransfer', {
+      value: { files: [], types: [], dropEffect: 'none' },
+    });
+    await act(async () => {
+      musicLane.dispatchEvent(blockedDrop);
+    });
+    expect(received).toHaveLength(1);
+  } finally {
+    clearInternalDrag();
+    unsubscribe();
+  }
+});

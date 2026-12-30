@@ -349,6 +349,7 @@ it('keeps linked and free-frame creation plus hover eligibility inside accepted 
 
 it('registers stable highlighter callbacks once across surface rerenders', () => {
   renderSurface();
+  expect(runtimeMocks.useContentSurfaceState).toHaveBeenCalledWith('viewer');
   expect(runtimeMocks.registerFrameCallbacks).toHaveBeenCalledTimes(1);
 
   renderSurface();

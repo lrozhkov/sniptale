@@ -1,4 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import type { ScenarioStoredTabState } from '../../storage/scenario/session/contracts';
+import {
+  handleScenarioSessionQuery,
+  handleScenarioUpdateSurfaceState,
+} from '../session-actions/queries';
 
 const {
   clearPendingScenarioCaptureAssetMock,
@@ -12,6 +18,17 @@ const {
   resolvePendingScenarioCaptureMock: vi.fn(),
   stagePendingScenarioCaptureMock: vi.fn(),
   writeStoredScenarioSessionsMock: vi.fn(),
+}));
+
+vi.mock('../../../composition/persistence/scenario/store/public', () => ({
+  listScenarioProjectSummaries: async () => [],
+}));
+
+vi.mock('../../../composition/persistence/scenario/projects/assets', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../composition/persistence/scenario/projects/assets')
+  >()),
+  listPendingScenarioAssets: async () => [],
 }));
 
 vi.mock('../../storage/scenario/session', () => ({
@@ -147,6 +164,129 @@ it('updates enabled state, capture mode, and remember-project behavior per tab',
     pendingProjectSelection: false,
     sidebarVisible: true,
   });
+});
+
+function recordSessionWrites() {
+  const writes: Map<number, ScenarioStoredTabState>[] = [];
+  readStoredScenarioSessionsMock.mockImplementation(async () =>
+    structuredClone(writes.at(-1) ?? new Map())
+  );
+  const persist = async (sessions: Map<number, ScenarioStoredTabState>) => {
+    writes.push(structuredClone(sessions));
+  };
+  writeStoredScenarioSessionsMock.mockImplementation(persist);
+  return { persist, writes };
+}
+
+it('persists the first surface command across restart with and without a preceding query', async () => {
+  const surface = {
+    screenshotMode: true,
+    toolbarVisible: true,
+    captureAction: 'scenario' as const,
+  };
+  for (const readFirst of [false, true]) {
+    const { writes } = recordSessionWrites();
+    const context = { resolvedTabId: 7, scenarioSessionService: new ScenarioSessionService() };
+    if (readFirst) {
+      await handleScenarioSessionQuery({
+        ...context,
+        message: { type: MessageType.SCENARIO_GET_SESSION },
+      });
+    }
+    await expect(
+      handleScenarioUpdateSurfaceState({
+        ...context,
+        message: { type: MessageType.SCENARIO_UPDATE_SURFACE_STATE, surface },
+      })
+    ).resolves.toMatchObject({ success: true, surface });
+
+    const response = await handleScenarioSessionQuery({
+      resolvedTabId: 7,
+      scenarioSessionService: new ScenarioSessionService(),
+      message: { type: MessageType.SCENARIO_GET_RESTORE_SNAPSHOT },
+    });
+    expect(response).toMatchObject({
+      success: true,
+      snapshot: { surface, session: { enabled: false } },
+    });
+    expect(writes).toHaveLength(1);
+  }
+});
+
+it('rolls back refused surface writes and orders retries, concurrent updates and tab removal', async () => {
+  const { persist, writes } = recordSessionWrites();
+  const service = new ScenarioSessionService();
+  const patch = { captureAction: 'scenario' as const, screenshotMode: true };
+  writeStoredScenarioSessionsMock.mockRejectedValueOnce(new Error('storage refused'));
+  await expect(service.updateSurfaceState(7, patch)).rejects.toThrow('storage refused');
+  await service.setEnabled(8, true);
+  expect(writes[0]?.has(7)).toBe(false);
+  expect(await service.getSurface(7)).toEqual({
+    screenshotMode: false,
+    toolbarVisible: false,
+    captureAction: 'download_default',
+  });
+
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  writeStoredScenarioSessionsMock.mockImplementationOnce(
+    async (sessions: Map<number, ScenarioStoredTabState>) => {
+      started.resolve();
+      await resume.promise;
+      await persist(sessions);
+    }
+  );
+  const retry = service.updateSurfaceState(7, patch);
+  await started.promise;
+  const concurrent = service.updateSurfaceState(7, { toolbarVisible: true });
+  const close = service.clearTab(7);
+  resume.resolve();
+  await Promise.all([retry, concurrent, close]);
+  expect(writes[1]?.get(7)?.surface).toEqual({ ...patch, toolbarVisible: false });
+  expect(writes[2]?.get(7)?.surface).toEqual({ ...patch, toolbarVisible: true });
+  expect(writes[3]?.has(7)).toBe(false);
+  expect(writes[3]?.get(8)?.session.enabled).toBe(true);
+
+  const reopened = new ScenarioSessionService();
+  await reopened.setEnabled(7, true);
+  await reopened.updateSurfaceState(7, { toolbarVisible: true });
+  expect(writes.at(-1)?.get(7)).toMatchObject({
+    session: { enabled: true },
+    surface: { screenshotMode: false, toolbarVisible: true, captureAction: 'download_default' },
+  });
+});
+
+it('reads snapshots without creating persisted sessions or initiating cleanup', async () => {
+  const { writes } = recordSessionWrites();
+  const service = new ScenarioSessionService();
+  const originalSurface = {
+    screenshotMode: true,
+    toolbarVisible: true,
+    captureAction: 'scenario' as const,
+  };
+  await service.updateSurfaceState(7, originalSurface);
+  const restarted = new ScenarioSessionService();
+  const session = await restarted.getSession(7);
+  const surface = await restarted.getSurface(7);
+  session.enabled = true;
+  surface.toolbarVisible = false;
+  expect(await restarted.getRestoreSnapshot(7, 3)).toMatchObject({
+    session: { enabled: false },
+    surface: originalSurface,
+    projectRevision: 3,
+  });
+
+  const unknown = await restarted.getRestoreSnapshot(10, 0);
+  unknown.session.enabled = true;
+  unknown.surface.toolbarVisible = true;
+  expect((await restarted.getSession(10)).enabled).toBe(false);
+  expect((await restarted.getSurface(10)).toolbarVisible).toBe(false);
+  await restarted.getSession(11);
+  await restarted.getSurface(12);
+  expect(writes).toHaveLength(1);
+  await restarted.setEnabled(8, true);
+  expect([...writes[1]!.keys()]).toEqual([7, 8]);
+  expect(writes[1]?.get(7)?.surface).toEqual(originalSurface);
 });
 
 it('tracks recorder surface state separately from scenario session state', async () => {

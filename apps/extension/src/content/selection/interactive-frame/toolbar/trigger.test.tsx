@@ -207,7 +207,7 @@ describe('InteractiveFrameToolbarTrigger', () => {
     expect(bridge?.style.pointerEvents).toBe('auto');
     expect(
       document.querySelector<HTMLButtonElement>('.sniptale-frame-quick-action')?.style.cursor
-    ).toBe('pointer');
+    ).toBe('var(--sniptale-action-cursor, pointer)');
   });
 
   it.each([

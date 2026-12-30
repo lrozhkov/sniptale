@@ -1,3 +1,4 @@
+import { InspectorColumn } from '../../ui/compact-inspector-controls/layout';
 import {
   advanceReviewRangeDrag,
   cancelReviewRangeDrag,
@@ -11,12 +12,16 @@ import {
   type ReviewRangeDragState,
 } from './timeline-drag';
 import { sequenceSoundLabel } from './track-items';
+import { useAllInspectorSections } from './inspector-sections';
+import { useReviewToast } from './feedback';
+import { EnhanceSpeech } from './speech-enhancement';
 import { ClipOwnerField } from './clip-owner-field';
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,8 +31,17 @@ import { sameReviewValue } from '../../features/video/review/history-value';
 import { translate } from '../../platform/i18n';
 import { audioClipFields } from '../../features/video/review/advanced/types';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
-import { getAudioFadeLimitSeconds, MAX_AUDIO_FADE_SECONDS } from '../../features/video/audio/fades';
+import {
+  buildAudioFadeEnvelope,
+  getAudioFadeLimitSeconds,
+  MAX_AUDIO_FADE_SECONDS,
+} from '../../features/video/audio/fades';
+import {
+  reviewAudioClipResultRange,
+  reviewVoiceoverRange,
+} from '../../features/video/review/voiceover-edits';
 import type { SoundEdit } from '../../features/video/review/montage/audio';
+import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import { clipEnd, spanDuration } from '../../features/video/review/montage/clock';
 import type {
   SequenceClip,
@@ -39,7 +53,7 @@ import { DraftNumericRow as NumberRow } from '../../ui/compact-inspector-control
 import {
   ReviewButton,
   ReviewDetails,
-  ReviewMuteVolumeRow,
+  ReviewMixerMute,
   reviewDeleteButtonClassName,
   reviewSelectFieldClassName,
   reviewTextButtonClassName,
@@ -73,76 +87,106 @@ function clampFadeSeconds(value: number, limit: number): number {
   return Math.max(0, Math.min(limit, Math.round(value * 100) / 100));
 }
 
+type FadeEdge = 'fadeIn' | 'fadeOut';
+type FadeChange = (edge: FadeEdge, seconds: number, refused?: () => void) => void;
+
+type FadeDrag = {
+  node: HTMLElement;
+  pointerId: number;
+  owner: object | undefined;
+  edge: FadeEdge;
+  initial: number;
+  x: number;
+  span: number;
+};
+
+function applyAudioChange(
+  controls: Controls,
+  command: Extract<SequenceCommand, { kind: 'clip-audio' | 'gain' | 'sound' }>,
+  refused?: () => void
+) {
+  if (refused) controls.apply(command, undefined, undefined, refused);
+  else controls.apply(command);
+}
+
 /** Interactive visual fade envelope synced with the exact fade-in and fade-out fields. */
 export function AudioFadeEnvelope(props: {
   duration: number;
   maxFade?: number | undefined;
+  labels?: Record<FadeEdge, string>;
+  /** Sequence commands replace this object on acceptance. Local takes update synchronously. */
+  owner?: object | undefined;
   fadeIn: number;
   fadeOut: number;
   disabled: boolean;
-  onChange(edge: 'fadeIn' | 'fadeOut', seconds: number): void;
+  onChange: FadeChange;
 }) {
   const limit = Math.max(0, props.maxFade ?? getAudioFadeLimitSeconds(props.duration));
   const scale = Math.max(0.001, limit);
   const trackRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{
-    node: HTMLElement;
-    pointerId: number;
-    edge: 'fadeIn' | 'fadeOut';
-    initial: number;
-    current: number;
-  } | null>(null);
-  const [draft, setDraft] = useState<{ edge: 'fadeIn' | 'fadeOut'; value: number } | null>(null);
-
-  const liveFadeIn = Math.max(
-    0,
-    Math.min(limit, draft?.edge === 'fadeIn' ? draft.value : props.fadeIn)
-  );
-  const liveFadeOut = Math.max(
-    0,
-    Math.min(limit, draft?.edge === 'fadeOut' ? draft.value : props.fadeOut)
-  );
+  const dragRef = useRef<FadeDrag | null>(null);
+  const [draft, setDraft] = useState<{ edge: FadeEdge; value: number } | null>(null);
+  const [pending, setPending] = useState<{ owner: object; edge: FadeEdge; value: number }>();
+  const shown = draft ?? (pending?.owner === props.owner ? pending : undefined);
+  const fadeIn = shown?.edge === 'fadeIn' ? shown.value : props.fadeIn;
+  const fadeOut = shown?.edge === 'fadeOut' ? shown.value : props.fadeOut;
+  const liveFadeIn = Math.max(0, Math.min(limit, fadeIn));
+  const liveFadeOut = Math.max(0, Math.min(limit, fadeOut));
+  // The handles keep their full travel even when a long clip limits fades to 60 seconds.
   const inX = (liveFadeIn / scale) * 100;
   const outX = 224 - (liveFadeOut / scale) * 100;
-  const path = `M0 37 L${inX.toFixed(2)} 7 H${outX.toFixed(2)} L224 37`;
+  const { duration } = props;
+  const curve = buildAudioFadeEnvelope({
+    duration,
+    intervalDuration: duration,
+    elapsed: 0,
+    fadeIn,
+    fadeOut,
+  })
+    .map(([time, gain]) => `${duration > 0 ? (100 * time) / duration : 0},${100 * (1 - gain)}`)
+    .join(' ');
 
-  const valueFromClientX = (edge: 'fadeIn' | 'fadeOut', clientX: number) => {
-    const box = trackRef.current?.getBoundingClientRect();
-    if (!box || box.width <= 0) return edge === 'fadeIn' ? liveFadeIn : liveFadeOut;
-    const span = box.width * (100 / 224);
-    const ratio = edge === 'fadeIn' ? (clientX - box.left) / span : (box.right - clientX) / span;
-    return clampFadeSeconds(Math.max(0, Math.min(1, ratio)) * limit, limit);
+  const valueFromClientX = (drag: FadeDrag, clientX: number) => {
+    const delta = clientX - drag.x;
+    if (!delta || drag.span <= 0) return drag.initial;
+    const seconds = (delta * scale) / drag.span;
+    return clampFadeSeconds(drag.initial + (drag.edge === 'fadeIn' ? seconds : -seconds), limit);
   };
 
   const resetPreview = () => setDraft(null);
-  const cancelDrag = () => {
+  const cancelDrag = useCallback(() => {
     const active = dragRef.current;
     if (!active) return;
     dragRef.current = null;
     releaseCapturedPointerDrag(active);
-    resetPreview();
-  };
+    setDraft(null);
+  }, []);
   const cancelPointer = (event: { pointerId: number }) => {
     if (dragRef.current?.pointerId === event.pointerId) cancelDrag();
   };
+  useLayoutEffect(() => {
+    if (pending && pending.owner !== props.owner) setPending(undefined);
+    if (props.disabled || dragRef.current?.owner !== props.owner) cancelDrag();
+  }, [cancelDrag, pending, props.disabled, props.owner]);
 
+  const labels = props.labels ?? {
+    fadeIn: translate('gallery.videoReview.audioFadeIn'),
+    fadeOut: translate('gallery.videoReview.audioFadeOut'),
+  };
   const handles: ReadonlyArray<{
     edge: 'fadeIn' | 'fadeOut';
     value: number;
     leftPct: number;
-    label: string;
   }> = [
     {
       edge: 'fadeIn',
       value: liveFadeIn,
       leftPct: (inX / 224) * 100,
-      label: `${translate('gallery.videoReview.audioFades')}: ${translate('gallery.videoReview.audioFadeIn')}`,
     },
     {
       edge: 'fadeOut',
       value: liveFadeOut,
       leftPct: (outX / 224) * 100,
-      label: `${translate('gallery.videoReview.audioFades')}: ${translate('gallery.videoReview.audioFadeOut')}`,
     },
   ];
 
@@ -156,14 +200,25 @@ export function AudioFadeEnvelope(props: {
       ].join(' ')}
     >
       <svg
-        className="block h-full w-full overflow-visible"
-        viewBox="0 0 224 44"
+        className="block h-3.5 w-full"
+        viewBox="0 0 224 14"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        stroke="currentColor"
+        strokeWidth="2"
+      >
+        <path d="M0 7 H100 M124 7 H224" opacity="0.25" />
+        <path d={`M0 7 H${inX} M${outX} 7 H224`} />
+      </svg>
+      <svg
+        className="mt-0.5 block h-7 w-full overflow-visible"
+        viewBox="0 0 100 100"
         preserveAspectRatio="none"
         aria-hidden="true"
       >
-        <path d={`${path} Z`} fill="currentColor" opacity="0.12" />
-        <path
-          d={path}
+        <polygon points={`0,100 ${curve} 100,100`} fill="currentColor" opacity="0.12" />
+        <polyline
+          points={curve}
           fill="none"
           stroke="currentColor"
           strokeWidth="1.6"
@@ -171,9 +226,10 @@ export function AudioFadeEnvelope(props: {
         />
       </svg>
       {handles.map((handle) => {
+        const label = `${translate('gallery.videoReview.audioFades')}: ${labels[handle.edge]}`;
         const valueText = translate('gallery.videoReview.intervalSeconds').replace(
           '{value}',
-          handle.value.toFixed(2)
+          handle.value.toFixed(3)
         );
         return (
           <button
@@ -181,7 +237,8 @@ export function AudioFadeEnvelope(props: {
             type="button"
             role="slider"
             disabled={props.disabled || limit <= 0}
-            aria-label={handle.label}
+            aria-label={label}
+            title={label + ' · ' + valueText}
             aria-valuemin={0}
             aria-valuemax={limit}
             aria-valuenow={handle.value}
@@ -202,15 +259,15 @@ export function AudioFadeEnvelope(props: {
               event.stopPropagation();
               event.currentTarget.focus({ preventScroll: true });
               event.currentTarget.setPointerCapture(event.pointerId);
-              const initial = handle.edge === 'fadeIn' ? props.fadeIn : props.fadeOut;
               dragRef.current = {
                 node: event.currentTarget,
                 pointerId: event.pointerId,
+                owner: props.owner,
                 edge: handle.edge,
-                initial,
-                current: initial,
+                initial: handle.value,
+                x: event.clientX,
+                span: (trackRef.current?.getBoundingClientRect().width ?? 0) * (100 / 224),
               };
-              setDraft({ edge: handle.edge, value: initial });
             }}
             onPointerMove={(event) => {
               if (
@@ -219,13 +276,21 @@ export function AudioFadeEnvelope(props: {
                 !event.currentTarget.hasPointerCapture(event.pointerId)
               )
                 return;
-              const next = valueFromClientX(handle.edge, event.clientX);
-              dragRef.current.current = next;
+              const next = valueFromClientX(dragRef.current, event.clientX);
               setDraft({ edge: handle.edge, value: next });
             }}
             onPointerUp={(event) => {
               const drag = releaseCapturedPointerDragOnPointerUp(dragRef, event, resetPreview);
-              if (drag && drag.current !== drag.initial) props.onChange(drag.edge, drag.current);
+              if (!drag || props.disabled || drag.owner !== props.owner) return;
+              const value = valueFromClientX(drag, event.clientX);
+              if (value === drag.initial) return;
+              if (!drag.owner) return props.onChange(drag.edge, value);
+              // A released pointer can precede the document update by several renders.
+              const next = { owner: drag.owner, edge: drag.edge, value };
+              setPending(next);
+              props.onChange(drag.edge, value, () =>
+                setPending((current) => (current === next ? undefined : current))
+              );
             }}
             onLostPointerCapture={cancelPointer}
             onPointerCancel={cancelPointer}
@@ -309,7 +374,7 @@ export function SequenceClipSound({
   clip: SequenceClip;
 }) {
   const selection = useContext(SequenceSoundSelection);
-  const [failed, setFailed] = useState(false);
+  const toast = useReviewToast();
   if (!controls.sequence.sources.find((source) => source.id === clip.sourceId)?.hasAudio)
     return (
       <p className="px-2 text-xs text-[var(--sniptale-color-text-muted)]">
@@ -326,15 +391,15 @@ export function SequenceClipSound({
   const limits =
     controls.resource.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks;
   const disabled = controls.blocked || track.locked || !!limits?.originalAudio;
-  const patch = (change: {
-    fadeIn?: number;
-    fadeOut?: number;
-    volume?: number | null;
-    offset?: number;
-    muted?: boolean;
-  }) => controls.apply({ kind: 'clip-audio', ...target, patch: change });
+  const patch = (
+    change: Extract<SequenceCommand, { kind: 'clip-audio' }>['patch'],
+    refused?: () => void
+  ) => applyAudioChange(controls, { kind: 'clip-audio', ...target, patch: change }, refused);
+  const laneLabel = (lane: SequenceSound['lane']) =>
+    translate(
+      lane === 'voiceover' ? 'gallery.videoReview.audioVoiceover' : 'gallery.videoReview.audioMusic'
+    );
   const detach = (lane: SequenceSound['lane']) => {
-    setFailed(false);
     controls.apply({ kind: 'detach', ...target, lane }, () => {
       const { session } = controls.resource;
       const current = session.getSnapshot();
@@ -344,110 +409,95 @@ export function SequenceClipSound({
       else
         void session.setTrackControl(lane, { enabled: true }).then(
           () => selection?.open(sound),
-          () => setFailed(true)
+          () => {
+            // Detaching removes the clip's audio section before the lane request settles.
+            const moved = translate('gallery.videoReview.sequenceSoundDetached');
+            const enable = translate('gallery.videoReview.enableTrack');
+            toast('warning', `${moved}. ${enable} · ${laneLabel(lane)}`);
+          }
         );
     });
   };
   return (
-    <div data-ui="gallery.videoReview.sequenceClipSound" className="review-inspector-columns">
-      <ReviewDetails
-        level="group"
-        label={translate('gallery.videoReview.audioOriginal')}
-        preferenceId="sequence-clip-sound:mixer"
-        initiallyOpen
-      >
-        <div className="sniptale-parameter-stack">
-          {track.audio.muted && (
-            <p className="review-inspector-notice" role="status">
-              {translate('gallery.videoReview.sequenceSoundTrackMuted')}
-            </p>
-          )}
-          <ReviewMuteVolumeRow
-            muted={!!clip.audio?.muted}
-            disabled={disabled}
-            onToggleMute={() => patch({ muted: !clip.audio?.muted })}
-          >
-            <NumberRow
-              label={translate('gallery.videoReview.sequenceSoundLevel')}
-              rangePresentation="field"
-              scrubMin={0}
-              scrubMax={200}
-              scrubStep={1}
-              unit="%"
-              min={0}
-              max={200}
+    <div data-ui="gallery.videoReview.sequenceClipSound" className="sniptale-inspector-columns">
+      <InspectorColumn>
+        <ReviewDetails
+          level="group"
+          label={translate('gallery.videoReview.audioOriginal')}
+          preferenceId="sequence-clip-sound:mixer"
+          actions={
+            <ReviewMixerMute
+              muted={!!clip.audio?.muted}
               disabled={disabled}
-              value={(clip.audio?.volume ?? track.audio.volume) * 100}
-              step={1}
-              precision={0}
-              onChange={(volume) => patch({ volume: volume / 100 })}
+              onToggleMute={() => patch({ muted: !clip.audio?.muted })}
             />
-          </ReviewMuteVolumeRow>
-          <NumberRow
-            label={translate('gallery.videoReview.sequenceSoundOffset')}
-            stepperPlacement="sides"
-            unit="s"
-            min={-audioClipFields.sourceOffset.max}
-            max={audioClipFields.sourceOffset.max}
-            disabled={disabled}
-            value={clip.audio?.offset ?? 0}
-            step={0.01}
-            precision={3}
-            onChange={(offset) => patch({ offset })}
-          />
-          <div className="flex flex-wrap gap-1">
-            <SequenceListen
-              disabled={controls.blocked || track.audio.muted || !!clip.audio?.muted}
-              target={{ mode: 'track', id: track.id, start: clip.start, end: clipEnd(clip) }}
-            />
-            {clip.audio?.volume !== undefined && (
-              <ReviewButton
-                className={reviewTextButtonClassName}
-                label={translate('gallery.videoReview.sequenceSoundInherit')}
-                disabled={disabled}
-                onClick={() => patch({ volume: null })}
-              >
-                <RotateCcw size={14} aria-hidden />
-                {translate('gallery.videoReview.sequenceSoundInherit')}
-              </ReviewButton>
-            )}
-          </div>
-        </div>
-      </ReviewDetails>
-      <ReviewDetails
-        level="group"
-        label={translate('gallery.videoReview.audioFades')}
-        preferenceId="sequence-clip-sound:fades"
-        initiallyOpen
-      >
-        <div className="sniptale-parameter-stack">
-          <AudioFadeEnvelope
-            duration={spanDuration(clip)}
-            fadeIn={clip.audio?.fadeIn ?? 0}
-            fadeOut={clip.audio?.fadeOut ?? 0}
-            disabled={disabled}
-            onChange={(field, seconds) => patch({ [field]: seconds })}
-          />
-          <AudioFadeFields
-            duration={spanDuration(clip)}
-            fades={clip.audio}
-            disabled={disabled}
-            change={(field, seconds) => patch({ [field]: seconds })}
-          />
-        </div>
-      </ReviewDetails>
-      <ReviewDetails
-        level="group"
-        label={translate('gallery.videoReview.sequenceDetach')}
-        preferenceId="sequence-clip-sound:detach"
-        initiallyOpen
-      >
-        <div
-          role="group"
-          aria-label={translate('gallery.videoReview.sequenceDetach')}
-          className="space-y-1.5"
+          }
+          initiallyOpen
         >
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="sniptale-parameter-stack">
+            {track.audio.muted && (
+              <p className="review-inspector-notice" role="status">
+                {translate('gallery.videoReview.sequenceSoundTrackMuted')}
+              </p>
+            )}
+            <div className={clip.audio?.muted ? 'min-w-0 opacity-60' : 'min-w-0'}>
+              <NumberRow
+                label={translate('gallery.videoReview.sequenceSoundLevel')}
+                rangePresentation="field"
+                scrubMin={0}
+                scrubMax={200}
+                scrubStep={1}
+                unit="%"
+                min={0}
+                max={200}
+                disabled={disabled}
+                value={(clip.audio?.volume ?? track.audio.volume) * 100}
+                step={1}
+                precision={0}
+                onChange={(volume) => patch({ volume: volume / 100 })}
+              />
+            </div>
+            <NumberRow
+              label={translate('gallery.videoReview.sequenceSoundOffset')}
+              stepperPlacement="sides"
+              unit="s"
+              min={-audioClipFields.sourceOffset.max}
+              max={audioClipFields.sourceOffset.max}
+              disabled={disabled}
+              value={clip.audio?.offset ?? 0}
+              step={0.01}
+              precision={3}
+              onChange={(offset) => patch({ offset })}
+            />
+            <div className="flex flex-wrap gap-1">
+              <SequenceListen
+                disabled={controls.blocked || track.audio.muted || !!clip.audio?.muted}
+                target={{ mode: 'track', id: track.id, start: clip.start, end: clipEnd(clip) }}
+              />
+              {clip.audio?.volume !== undefined && (
+                <ReviewButton
+                  className={reviewTextButtonClassName}
+                  label={translate('gallery.videoReview.sequenceSoundInherit')}
+                  disabled={disabled}
+                  onClick={() => patch({ volume: null })}
+                >
+                  <RotateCcw size={14} aria-hidden />
+                  {translate('gallery.videoReview.sequenceSoundInherit')}
+                </ReviewButton>
+              )}
+            </div>
+          </div>
+        </ReviewDetails>
+        <ReviewDetails
+          level="group"
+          label={translate('gallery.videoReview.sequenceDetach')}
+          preferenceId="sequence-clip-sound:detach"
+        >
+          <div
+            role="group"
+            aria-label={translate('gallery.videoReview.sequenceDetach')}
+            className="grid grid-cols-2 gap-1.5"
+          >
             {(['voiceover', 'music'] as const).map((lane) => {
               const label = translate(
                 lane === 'voiceover'
@@ -465,86 +515,108 @@ export function SequenceClipSound({
                   onClick={() => detach(lane)}
                 >
                   <Icon size={14} aria-hidden />
-                  {translate(
-                    lane === 'voiceover'
-                      ? 'gallery.videoReview.audioVoiceover'
-                      : 'gallery.videoReview.audioMusic'
-                  )}
+                  {laneLabel(lane)}
                 </ReviewButton>
               );
             })}
           </div>
-          {failed && (
-            <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
-              {translate('gallery.videoReview.sequenceFailed')}
-            </p>
-          )}
-        </div>
-      </ReviewDetails>
+        </ReviewDetails>
+      </InspectorColumn>
+      <InspectorColumn>
+        <ReviewDetails
+          level="group"
+          label={translate('gallery.videoReview.audioFades')}
+          preferenceId="sequence-clip-sound:fades"
+          initiallyOpen
+        >
+          <div className="sniptale-parameter-stack">
+            <AudioFadeEnvelope
+              owner={clip}
+              duration={spanDuration(clip)}
+              fadeIn={clip.audio?.fadeIn ?? 0}
+              fadeOut={clip.audio?.fadeOut ?? 0}
+              disabled={disabled}
+              onChange={(field, seconds, refused) => patch({ [field]: seconds }, refused)}
+            />
+            <AudioFadeFields
+              duration={spanDuration(clip)}
+              fades={clip.audio}
+              disabled={disabled}
+              change={(field, seconds) => patch({ [field]: seconds })}
+            />
+          </div>
+        </ReviewDetails>
+      </InspectorColumn>
     </div>
   );
 }
 
-export function SequenceGainFields({ id }: { id: string }) {
+export function useSequenceGainFields(id: string | undefined) {
   const controls = useContext(SequenceControlsContext);
   const track = controls && sequenceAudioTrack(controls.sequence, controls.focus.trackId);
   const item = track?.gains.find((gain) => gain.id === id);
   if (!controls || !track || !item) return null;
   const disabled = controls.blocked || track.locked || item.volume === 0;
   const maxFade = Math.min(MAX_AUDIO_FADE_SECONDS, item.end - item.start);
-  const updateFade = (edge: 'fadeIn' | 'fadeOut', value: number) =>
-    controls.apply({
-      kind: 'gain',
-      trackId: track.id,
-      gain: { ...item, [edge]: value },
-    });
-  return (
-    <ReviewDetails
-      level="group"
-      label={translate('gallery.videoReview.audioFades')}
-      preferenceId="original-audio:fades"
-      initiallyOpen
-    >
-      <div className="sniptale-parameter-stack">
-        <AudioFadeEnvelope
-          duration={item.end - item.start}
-          maxFade={maxFade}
-          fadeIn={item.fadeIn}
-          fadeOut={item.fadeOut}
-          disabled={disabled}
-          onChange={updateFade}
-        />
-        {(['fadeIn', 'fadeOut'] as const).map((edge) => (
-          <NumberRow
-            key={edge}
-            stepperPlacement="sides"
-            unit="s"
-            step={0.01}
-            precision={3}
-            min={0}
-            max={maxFade}
-            label={translate(
-              edge === 'fadeIn'
-                ? 'gallery.videoReview.sequenceGainIn'
-                : 'gallery.videoReview.sequenceGainOut'
-            )}
-            value={item[edge]}
+  const labels = {
+    fadeIn: translate('gallery.videoReview.sequenceGainIn'),
+    fadeOut: translate('gallery.videoReview.sequenceGainOut'),
+  };
+  const updateFade: FadeChange = (edge, value, refused) =>
+    applyAudioChange(
+      controls,
+      { kind: 'gain', trackId: track.id, gain: { ...item, [edge]: value } },
+      refused
+    );
+  return {
+    fades: (
+      <ReviewDetails
+        level="group"
+        label={translate('gallery.videoReview.audioFades')}
+        preferenceId="original-audio:fades"
+        initiallyOpen
+      >
+        <div className="sniptale-parameter-stack">
+          <AudioFadeEnvelope
+            owner={item}
+            duration={item.end - item.start}
+            maxFade={maxFade}
+            labels={labels}
+            fadeIn={item.fadeIn}
+            fadeOut={item.fadeOut}
             disabled={disabled}
-            onChange={(value) => updateFade(edge, value)}
+            onChange={updateFade}
           />
-        ))}
-        <div className="grid grid-cols-2 gap-1.5">
-          {(['before', 'after'] as const).map((mode) => (
-            <SequenceListen
-              key={mode}
-              disabled={controls.blocked || track.audio.muted}
-              target={{ mode, id: track.id, gainId: id, start: item.start, end: item.end }}
+          {(['fadeIn', 'fadeOut'] as const).map((edge) => (
+            <NumberRow
+              key={edge}
+              stepperPlacement="sides"
+              unit="s"
+              step={0.01}
+              precision={3}
+              min={0}
+              max={maxFade}
+              label={labels[edge]}
+              value={item[edge]}
+              disabled={disabled}
+              onChange={(value) => updateFade(edge, value)}
             />
           ))}
         </div>
+      </ReviewDetails>
+    ),
+    listen: (
+      <div className="grid max-w-64 grid-cols-2 gap-1.5">
+        {(['before', 'after'] as const).map((mode) => (
+          <SequenceListen
+            key={mode}
+            disabled={controls.blocked || track.audio.muted}
+            target={{ mode, id: track.id, gainId: item.id, start: item.start, end: item.end }}
+          />
+        ))}
       </div>
-    </ReviewDetails>
-  );
+    ),
+  };
 }
 
 export const SequenceSoundSelection = createContext<{
@@ -934,15 +1006,23 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
   const selection = useContext(SequenceSoundSelection);
   const sounds = useSequenceSounds(lane);
   const sound = sounds.find((item) => item.id === selection?.id);
-  const [cut, setCut] = useState<{ sound: SequenceSound; time: number }>();
+  const all = useAllInspectorSections();
+  const lastAudible = useRef<{ id: string; volume: number } | null>(null);
+  useLayoutEffect(() => {
+    if (sound && sound.audio.volume > 0)
+      lastAudible.current = { id: sound.id, volume: sound.audio.volume };
+    else if (lastAudible.current?.id !== sound?.id) lastAudible.current = null;
+  }, [sound]);
+  const [cut, setCut] = useState<{ id: string; start: number; end: number; time: number }>();
   if (!controls || !selection || !sound) return null;
   const { start, audio } = sound;
+  const isMuted = audio.muted || audio.volume === 0;
   const end = clipEnd(sound);
   const min = audioClipFields.duration.min;
   const canTrim = end - start > min;
   const canSplit = end - start > 2 * min;
   const at =
-    cut?.sound === sound
+    cut?.id === sound.id && cut.start === start && cut.end === end
       ? cut.time
       : controls.time >= start + min && controls.time <= end - min
         ? controls.time
@@ -950,8 +1030,9 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
   const locked =
     controls.resource.session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks?.[lane];
   const disabled = controls.blocked || !!locked;
-  function edit(value: SoundEdit) {
-    if (!disabled && sound) controls?.apply({ kind: 'sound', soundId: sound.id, edit: value });
+  function edit(value: SoundEdit, refused?: () => void) {
+    if (disabled || !sound || !controls) return refused?.();
+    applyAudioChange(controls, { kind: 'sound', soundId: sound.id, edit: value }, refused);
   }
   const settings = (volume: number, muted: boolean) =>
     edit({
@@ -962,174 +1043,190 @@ export function SequenceSoundInspector({ lane }: { lane: SequenceSound['lane'] }
         ...(audio.audioProcessing ? { audioProcessing: audio.audioProcessing } : {}),
       },
     });
+  const toggleMute = () => settings(audio.volume || lastAudible.current?.volume || 1, !isMuted);
   return (
-    <div data-ui="gallery.videoReview.independentSound" className="review-inspector-columns">
-      <ReviewDetails
-        level="group"
-        label={translate('videoEditor.sidebar.audioClipLabel')}
-        preferenceId="sequence-sound:mixer"
-        initiallyOpen
-      >
-        <div className="sniptale-parameter-stack">
-          <SelectField
-            className={reviewSelectFieldClassName}
-            label={translate(
-              lane === 'music'
-                ? 'gallery.videoReview.audioMusic'
-                : 'gallery.videoReview.audioVoiceover'
-            )}
-            value={sound.id}
-            options={sounds.map((item) => ({ value: item.id, label: soundName(item, controls) }))}
-            onChange={(id) => {
-              const item = sounds.find((entry) => entry.id === id);
-              if (item) selection.open(item);
-            }}
-          />
-          <ClipOwnerField kind="sound" itemId={sound.id} disabled={disabled} />
-          <ReviewMuteVolumeRow
-            muted={audio.muted}
-            disabled={disabled}
-            onToggleMute={() => settings(audio.volume, !audio.muted)}
-          >
-            <NumberRow
-              label={translate('gallery.videoReview.sequenceSoundLevel')}
-              rangePresentation="field"
-              scrubMin={0}
-              scrubMax={200}
-              scrubStep={1}
-              unit="%"
-              step={1}
-              precision={0}
-              value={audio.volume * 100}
-              min={0}
-              max={200}
-              disabled={disabled}
-              onChange={(volume) => settings(volume / 100, volume === 0)}
-            />
-          </ReviewMuteVolumeRow>
-          <SequenceListen
-            disabled={controls.blocked || audio.muted}
-            target={{ mode: 'sound', id: sound.id, start, end }}
-          />
-        </div>
-      </ReviewDetails>
-      <ReviewDetails
-        level="group"
-        label={translate('gallery.videoReview.audioFades')}
-        preferenceId="sequence-sound:fades"
-        initiallyOpen
-      >
-        <div className="sniptale-parameter-stack">
-          <AudioFadeEnvelope
-            duration={spanDuration(sound)}
-            fadeIn={sound.fadeIn ?? 0}
-            fadeOut={sound.fadeOut ?? 0}
-            disabled={disabled}
-            onChange={(edge, seconds) => edit({ kind: 'fade', edge, seconds })}
-          />
-          <AudioFadeFields
-            duration={spanDuration(sound)}
-            fades={sound}
-            disabled={disabled}
-            change={(edge, seconds) => edit({ kind: 'fade', edge, seconds })}
-          />
-        </div>
-      </ReviewDetails>
-      <ReviewDetails
-        level="group"
-        label={translate('gallery.videoReview.interval')}
-        preferenceId="sequence-sound:timing"
-        initiallyOpen
-      >
-        <div className="sniptale-parameter-stack">
-          <NumberRow
-            label={translate('gallery.videoReview.sequenceMove')}
-            stepperPlacement="sides"
-            unit="s"
-            step={0.01}
-            precision={3}
-            value={start}
-            min={0}
-            max={Math.max(controls.duration, audioClipFields.duration.max)}
-            disabled={disabled}
-            onChange={(time) => edit({ kind: 'move', time })}
-          />
-          {canTrim && (
-            <>
-              <NumberRow
-                label={translate('gallery.videoReview.sequenceSoundTrimStart')}
-                stepperPlacement="sides"
-                unit="s"
-                step={0.01}
-                precision={3}
-                value={start}
-                min={start}
-                max={end - min}
-                disabled={disabled}
-                onChange={(time) => {
-                  if (time > start) edit({ kind: 'trim-start', time });
-                }}
-              />
-              <NumberRow
-                label={translate('gallery.videoReview.sequenceSoundTrimEnd')}
-                stepperPlacement="sides"
-                unit="s"
-                step={0.01}
-                precision={3}
-                value={end}
-                min={start + min}
-                max={end}
-                disabled={disabled}
-                onChange={(time) => {
-                  if (time < end) edit({ kind: 'trim-end', time });
-                }}
-              />
-            </>
-          )}
-          {canSplit && (
-            <>
-              <NumberRow
-                label={translate('gallery.videoReview.sequenceSoundSplit')}
-                stepperPlacement="sides"
-                unit="s"
-                step={0.01}
-                precision={3}
-                value={at}
-                min={start + min}
-                max={end - min}
-                disabled={disabled}
-                onChange={(time) => setCut({ sound, time })}
-              />
-              <ReviewButton
-                className={reviewTextButtonClassName + ' !w-full justify-start'}
-                label={translate('gallery.videoReview.sequenceSoundSplit')}
-                data-ui="gallery.videoReview.sequenceSoundSplit"
-                disabled={disabled}
-                onClick={() => edit({ kind: 'split', time: at })}
-              >
-                <Scissors size={14} aria-hidden />
-                {translate('gallery.videoReview.sequenceSoundSplit')}
-              </ReviewButton>
-            </>
-          )}
-        </div>
-      </ReviewDetails>
-      <div className="mt-2 space-y-1.5">
-        <ReviewButton
-          className={reviewDeleteButtonClassName + ' !w-full justify-start'}
-          label={translate('gallery.videoReview.sequenceSoundRemove')}
-          disabled={disabled}
-          onClick={() => edit({ kind: 'remove' })}
+    <div data-ui="gallery.videoReview.independentSound" className="sniptale-inspector-columns">
+      <InspectorColumn>
+        <ReviewDetails
+          level="group"
+          label={translate('gallery.videoReview.volume')}
+          preferenceId="sequence-sound:mixer"
+          actions={
+            <ReviewMixerMute muted={isMuted} disabled={disabled} onToggleMute={toggleMute} />
+          }
+          initiallyOpen
         >
-          <Trash2 size={14} aria-hidden />
-          {translate('gallery.videoReview.sequenceSoundRemove')}
-        </ReviewButton>
-        {controls.failed && (
-          <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
-            {translate('gallery.videoReview.sequenceFailed')}
-          </p>
+          <div className="sniptale-parameter-stack">
+            <div className={isMuted ? 'min-w-0 opacity-60' : 'min-w-0'}>
+              <NumberRow
+                label={translate('gallery.videoReview.sequenceSoundLevel')}
+                rangePresentation="field"
+                scrubMin={0}
+                scrubMax={200}
+                scrubStep={1}
+                unit="%"
+                step={1}
+                precision={0}
+                value={audio.volume * 100}
+                min={0}
+                max={200}
+                disabled={disabled}
+                onChange={(volume) => settings(volume / 100, volume === 0)}
+              />
+            </div>
+            <SelectField
+              className={reviewSelectFieldClassName}
+              label={translate(
+                lane === 'music'
+                  ? 'gallery.videoReview.audioMusic'
+                  : 'gallery.videoReview.audioVoiceover'
+              )}
+              value={sound.id}
+              options={sounds.map((item) => ({ value: item.id, label: soundName(item, controls) }))}
+              onChange={(id) => {
+                const item = sounds.find((entry) => entry.id === id);
+                if (item) selection.open(item);
+              }}
+            />
+            <ClipOwnerField kind="sound" itemId={sound.id} disabled={disabled} />
+            <SequenceListen
+              disabled={controls.blocked || isMuted}
+              target={{ mode: 'sound', id: sound.id, start, end }}
+            />
+            {lane === 'voiceover' && (
+              <EnhanceSpeech
+                scope={{ kind: 'sound', id: sound.id }}
+                disabled={disabled || isMuted}
+                label={soundName(sound, controls)}
+              />
+            )}
+          </div>
+        </ReviewDetails>
+        {!all && (
+          <ReviewDetails
+            level="group"
+            label={translate('gallery.videoReview.audioFades')}
+            preferenceId="sequence-sound:fades"
+            initiallyOpen
+          >
+            <div key={sound.id} className="sniptale-parameter-stack">
+              <AudioFadeEnvelope
+                owner={sound}
+                duration={spanDuration(sound)}
+                fadeIn={sound.fadeIn ?? 0}
+                fadeOut={sound.fadeOut ?? 0}
+                disabled={disabled}
+                onChange={(edge, seconds, refused) =>
+                  edit({ kind: 'fade', edge, seconds }, refused)
+                }
+              />
+              <AudioFadeFields
+                duration={spanDuration(sound)}
+                fades={sound}
+                disabled={disabled}
+                change={(edge, seconds) => edit({ kind: 'fade', edge, seconds })}
+              />
+            </div>
+          </ReviewDetails>
         )}
-      </div>
+      </InspectorColumn>
+      <InspectorColumn>
+        <ReviewDetails
+          level="group"
+          label={translate('gallery.videoReview.interval')}
+          preferenceId="sequence-sound:timing"
+          initiallyOpen
+        >
+          <div className="sniptale-parameter-stack">
+            <NumberRow
+              label={translate('gallery.videoReview.sequenceMove')}
+              stepperPlacement="sides"
+              unit="s"
+              step={0.01}
+              precision={3}
+              value={start}
+              min={0}
+              max={Math.max(controls.duration, audioClipFields.duration.max)}
+              disabled={disabled}
+              onChange={(time) => edit({ kind: 'move', time })}
+            />
+            {canTrim && (
+              <>
+                <NumberRow
+                  label={translate('gallery.videoReview.sequenceSoundTrimStart')}
+                  stepperPlacement="sides"
+                  unit="s"
+                  step={0.01}
+                  precision={3}
+                  value={start}
+                  min={start}
+                  max={end - min}
+                  disabled={disabled}
+                  onChange={(time) => {
+                    if (time > start) edit({ kind: 'trim-start', time });
+                  }}
+                />
+                <NumberRow
+                  label={translate('gallery.videoReview.sequenceSoundTrimEnd')}
+                  stepperPlacement="sides"
+                  unit="s"
+                  step={0.01}
+                  precision={3}
+                  value={end}
+                  min={start + min}
+                  max={end}
+                  disabled={disabled}
+                  onChange={(time) => {
+                    if (time < end) edit({ kind: 'trim-end', time });
+                  }}
+                />
+              </>
+            )}
+            {canSplit && (
+              <>
+                <NumberRow
+                  label={translate('gallery.videoReview.sequenceSoundSplit')}
+                  stepperPlacement="sides"
+                  unit="s"
+                  step={0.01}
+                  precision={3}
+                  value={at}
+                  min={start + min}
+                  max={end - min}
+                  disabled={disabled}
+                  onChange={(time) => setCut({ id: sound.id, start, end, time })}
+                />
+                <ReviewButton
+                  className={reviewTextButtonClassName + ' !w-full justify-start'}
+                  label={translate('gallery.videoReview.sequenceSoundSplit')}
+                  data-ui="gallery.videoReview.sequenceSoundSplit"
+                  disabled={disabled}
+                  onClick={() => edit({ kind: 'split', time: at })}
+                >
+                  <Scissors size={14} aria-hidden />
+                  {translate('gallery.videoReview.sequenceSoundSplit')}
+                </ReviewButton>
+              </>
+            )}
+          </div>
+        </ReviewDetails>
+        <div className="space-y-1.5">
+          <ReviewButton
+            className={reviewDeleteButtonClassName + ' !w-full justify-start'}
+            label={translate('gallery.videoReview.sequenceSoundRemove')}
+            disabled={disabled}
+            onClick={() => edit({ kind: 'remove' })}
+          >
+            <Trash2 size={14} aria-hidden />
+            {translate('gallery.videoReview.sequenceSoundRemove')}
+          </ReviewButton>
+          {controls.failed && (
+            <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
+              {translate('gallery.videoReview.sequenceFailed')}
+            </p>
+          )}
+        </div>
+      </InspectorColumn>
     </div>
   );
 }
@@ -1196,11 +1293,19 @@ export function OriginalClipFades({ track: provided }: { track?: SequenceTrack }
 type FadeItem = {
   id: string;
   start: number;
-  duration: number;
+  end: number;
+  /** A take stores fades in native sample seconds, independently of its playback interval. */
+  fadeDuration: number;
   fades: { fadeIn?: number; fadeOut?: number } | undefined;
   disabled: boolean;
-  change(field: 'fadeIn' | 'fadeOut', seconds: number): void;
+  owner?: object;
+  change: FadeChange;
 };
+
+function sequenceFadeRange(clip: SequenceClip | SequenceSound) {
+  const fadeDuration = spanDuration(clip);
+  return { start: clip.start, end: clip.start + fadeDuration, fadeDuration };
+}
 
 export function laneFadeItems(
   controls: Controls | null | undefined,
@@ -1224,44 +1329,48 @@ export function laneFadeItems(
       .filter((clip) => !clip.cut && !clip.audio?.detached && sources.has(clip.sourceId))
       .map((clip) => ({
         id: clip.id,
-        start: clip.start,
-        duration: spanDuration(clip),
+        ...sequenceFadeRange(clip),
         fades: clip.audio,
         disabled: disabled || track.locked,
-        change: (field, seconds) =>
-          controls.apply({
-            kind: 'clip-audio',
-            trackId: track.id,
-            clipId: clip.id,
-            patch: { [field]: seconds },
-          }),
+        owner: clip,
+        change: (field, seconds, refused) =>
+          applyAudioChange(
+            controls,
+            { kind: 'clip-audio', trackId: track.id, clipId: clip.id, patch: { [field]: seconds } },
+            refused
+          ),
       }));
   }
   const items: FadeItem[] = patch
-    ? audio[lane].map((clip) => ({
-        id: 'take:' + clip.id,
-        start: clip.timelineStart,
-        duration: clip.duration,
-        fades: clip,
-        disabled,
-        change: (field, seconds) => patch(lane, clip.id, { [field]: seconds }),
-      }))
+    ? audio[lane].map((clip) => {
+        const projected =
+          audio.voiceoverSegments &&
+          reviewAudioClipResultRange(clip, audio.voiceoverSegments, lane);
+        return {
+          id: 'take:' + clip.id,
+          ...(projected ?? reviewVoiceoverRange(clip)),
+          fadeDuration: clip.duration,
+          fades: clip,
+          disabled,
+          change: (field, seconds) => patch(lane, clip.id, { [field]: seconds }),
+        };
+      })
     : [];
   if (controls)
     for (const sound of sounds)
       if (sound.lane === lane)
         items.push({
           id: 'sound:' + sound.id,
-          start: sound.start,
-          duration: spanDuration(sound),
+          ...sequenceFadeRange(sound),
           fades: sound,
           disabled,
-          change: (edge, seconds) =>
-            controls.apply({
-              kind: 'sound',
-              soundId: sound.id,
-              edit: { kind: 'fade', edge, seconds },
-            }),
+          owner: sound,
+          change: (edge, seconds, refused) =>
+            applyAudioChange(
+              controls,
+              { kind: 'sound', soundId: sound.id, edit: { kind: 'fade', edge, seconds } },
+              refused
+            ),
         });
   return items.sort((a, b) => a.start - b.start);
 }
@@ -1275,10 +1384,7 @@ export function LaneFadeFields({ items, disabled }: { items: FadeItem[]; disable
     items.find(
       (entry) => entry.id === 'sound:' + selected?.id || entry.id === controls?.focus.clipId
     ) ??
-    items.find(
-      (entry) =>
-        controls && entry.start <= controls.time && controls.time < entry.start + entry.duration
-    ) ??
+    items.find((entry) => controls && entry.start <= controls.time && controls.time < entry.end) ??
     items[0];
   if (!item) return null;
   return (
@@ -1296,13 +1402,14 @@ export function LaneFadeFields({ items, disabled }: { items: FadeItem[]; disable
               ' · ' +
               reviewTimeLabel(entry.start) +
               '–' +
-              reviewTimeLabel(entry.start + entry.duration),
+              reviewTimeLabel(entry.end),
           }))}
         />
       )}
       <AudioFadeEnvelope
         key={`env-${item.id}`}
-        duration={item.duration}
+        owner={item.owner}
+        duration={item.fadeDuration}
         fadeIn={item.fades?.fadeIn ?? 0}
         fadeOut={item.fades?.fadeOut ?? 0}
         disabled={disabled || item.disabled}
@@ -1310,7 +1417,7 @@ export function LaneFadeFields({ items, disabled }: { items: FadeItem[]; disable
       />
       <AudioFadeFields
         key={item.id}
-        duration={item.duration}
+        duration={item.fadeDuration}
         fades={item.fades}
         disabled={disabled || item.disabled}
         change={item.change}

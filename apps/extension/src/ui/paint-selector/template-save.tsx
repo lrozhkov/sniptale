@@ -17,11 +17,9 @@ import {
 import { translate } from '../../platform/i18n';
 import { X } from 'lucide-react';
 
-const checkerboard = 'conic-gradient(#c4c4c4 25%, #eee 0 50%, #c4c4c4 0 75%, #eee 0)';
-
 const formClass = [
   'm-0 rounded-[4px] border-0 bg-[var(--sniptale-color-surface-panel)] p-2.5 text-xs',
-  'leading-4 text-[var(--sniptale-color-text-primary)] shadow-[0_6px_24px_#0004]',
+  'leading-4 text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-floating-strong)]',
 ].join(' ');
 
 const closeClass = [
@@ -172,6 +170,7 @@ export function GradientTemplateSave(props: TemplateSaveProps) {
   const input = useRef<HTMLInputElement>(null);
   const nameId = useId();
   const { name, setName, busy, failed, gradient, submit } = useTemplateSaveCommand(props);
+  const previewImage = serializePaintToCss({ kind: 'gradient', gradient });
   useTemplateFormPopover(form, input, props.anchor, props.onClose);
 
   return (
@@ -213,7 +212,7 @@ export function GradientTemplateSave(props: TemplateSaveProps) {
           className="h-8 w-8 shrink-0 overflow-hidden rounded-[3px]"
           aria-hidden="true"
           style={{
-            backgroundImage: `${serializePaintToCss({ kind: 'gradient', gradient })}, ${checkerboard}`,
+            backgroundImage: `${previewImage}, var(--sniptale-swatch-checkerboard)`,
             backgroundSize: '100% 100%, 12px 12px',
           }}
         />

@@ -216,7 +216,7 @@ describe('interactive-frame render model', () => {
       clipPath: 'none',
       backgroundColor: 'rgb(1, 2, 3)',
       backgroundImage: 'linear-gradient(red, blue)',
-      boxShadow: 'inset 0 0 0 1px rgb(1, 2, 3)',
+      boxShadow: 'rgb(1, 2, 3) 0px 0px 0px 1px inset',
     });
     expect(display.strokeStyle.border).toBe('5px dashed #2563eb66');
   });

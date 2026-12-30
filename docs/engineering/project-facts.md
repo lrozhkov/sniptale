@@ -5,19 +5,19 @@ This file projects changeable values and inventories from their existing machine
 
 | Fact | Current projection | Machine authority |
 | --- | --- | --- |
-| Product version | `0.5.3` | `package.json#/version` |
+| Product version | `0.6.0` | `package.json#/version` |
 | Minimum Chrome version | `148` | `apps/extension/manifest.json#/minimum_chrome_version` |
-| Persistence database version | `101` | `apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION` |
+| Persistence database version | `103` | `apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION` |
 | Security reporting | .github/SECURITY.md and GitHub private vulnerability reporting | `tooling/configs/ci/github-policy.json#/security/privateVulnerabilityReporting` |
 | Immutable GitHub Releases | `true` | `tooling/configs/ci/github-policy.json#/security/immutableReleases` |
 | Required GitHub checks | `pr-gate` | `tooling/configs/ci/github-policy.json#/ruleset` |
 | Protected release tags | `refs/tags/v*` | `tooling/configs/ci/github-policy.json#/releaseTagRuleset` |
-| QA controls | `90` controls in `14` ordered categories | `tooling/qa/composition/catalog/catalog.mjs#QA_CONTROL_CATALOG` |
+| QA controls | `91` controls in `14` ordered categories | `tooling/qa/composition/catalog/catalog.mjs#QA_CONTROL_CATALOG` |
 
 ## QA control categories
 
 - `preparation`: 1
-- `scope-and-admission`: 2
+- `scope-and-admission`: 3
 - `lexical-and-path`: 3
 - `syntax-core`: 4
 - `single-file-semantics`: 5
@@ -74,6 +74,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/persistence/effect-bundles`
 - `apps/extension/src/composition/persistence/export-ledger`
 - `apps/extension/src/composition/persistence/export-time-history`
+- `apps/extension/src/composition/persistence/font-library`
 - `apps/extension/src/composition/persistence/frame-annotation-raster-jobs`
 - `apps/extension/src/composition/persistence/gallery-saved-views`
 - `apps/extension/src/composition/persistence/gradient-presets`
@@ -82,6 +83,9 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/persistence/image-workspaces`
 - `apps/extension/src/composition/persistence/infrastructure`
 - `apps/extension/src/composition/persistence/inspector-disclosures`
+- `apps/extension/src/composition/persistence/interface-palette.test.ts`
+- `apps/extension/src/composition/persistence/interface-palette.ts`
+- `apps/extension/src/composition/persistence/library-folders`
 - `apps/extension/src/composition/persistence/library-lifecycle`
 - `apps/extension/src/composition/persistence/managed-preset-order`
 - `apps/extension/src/composition/persistence/media-library`
@@ -113,6 +117,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/persistence/voice-input-history`
 - `apps/extension/src/composition/persistence/web-snapshots`
 - `apps/extension/src/composition/picker-preferences`
+- `apps/extension/src/composition/render-server`
 - `apps/extension/src/composition/surface-style-preset-resources`
 - `apps/extension/src/composition/video-review`
 - `apps/extension/src/composition/voice-input`
@@ -134,6 +139,8 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/contracts/settings`
 - `apps/extension/src/contracts/settings-transfer`
 - `apps/extension/src/contracts/sync-cache.ts`
+- `apps/extension/src/contracts/sync-s3.test.ts`
+- `apps/extension/src/contracts/sync-s3.ts`
 - `apps/extension/src/contracts/sync-workspace.test.ts`
 - `apps/extension/src/contracts/sync-workspace.ts`
 - `apps/extension/src/contracts/video`
@@ -145,6 +152,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/features/editor`
 - `apps/extension/src/features/editor-history`
 - `apps/extension/src/features/file-naming`
+- `apps/extension/src/features/fonts`
 - `apps/extension/src/features/highlighter`
 - `apps/extension/src/features/image-filters`
 - `apps/extension/src/features/keyboard-shortcuts`
@@ -168,6 +176,12 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/animated-title-appearance.tsx`
 - `apps/extension/src/ui/animated-title-motion.tsx`
 - `apps/extension/src/ui/annotation-template-query`
+- `apps/extension/src/ui/application-icon-nodes.test.ts`
+- `apps/extension/src/ui/application-icon-nodes.ts`
+- `apps/extension/src/ui/application-icons.test.tsx`
+- `apps/extension/src/ui/application-icons.ts`
+- `apps/extension/src/ui/application-mark.test.tsx`
+- `apps/extension/src/ui/application-mark.tsx`
 - `apps/extension/src/ui/audio`
 - `apps/extension/src/ui/background-keys.test.tsx`
 - `apps/extension/src/ui/background-keys.tsx`
@@ -184,6 +198,8 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/cursor-focus-control-layout.ts`
 - `apps/extension/src/ui/cursor-focus-timeline-keys.test.tsx`
 - `apps/extension/src/ui/cursor-focus-timeline-keys.tsx`
+- `apps/extension/src/ui/cursor-path-field.test.tsx`
+- `apps/extension/src/ui/cursor-path-field.tsx`
 - `apps/extension/src/ui/cursor-shape-labels.ts`
 - `apps/extension/src/ui/cursor-style-fields.test.tsx`
 - `apps/extension/src/ui/cursor-style-fields.tsx`
@@ -199,6 +215,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/effect-catalog.css`
 - `apps/extension/src/ui/effect-control-presentation`
 - `apps/extension/src/ui/focus-appearance`
+- `apps/extension/src/ui/font-field`
 - `apps/extension/src/ui/gl-transition-choices.test.ts`
 - `apps/extension/src/ui/gl-transition-choices.ts`
 - `apps/extension/src/ui/gl-transition-fields.test.tsx`
@@ -215,6 +232,11 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/keyboard`
 - `apps/extension/src/ui/keyboard-feedback`
 - `apps/extension/src/ui/keyboard-shortcuts-dialog`
+- `apps/extension/src/ui/library-editor-exit.tsx`
+- `apps/extension/src/ui/library-folders.test.tsx`
+- `apps/extension/src/ui/library-folders.tsx`
+- `apps/extension/src/ui/library-page-navigation.test.tsx`
+- `apps/extension/src/ui/library-page-navigation.tsx`
 - `apps/extension/src/ui/media-library-header.test.tsx`
 - `apps/extension/src/ui/media-library-header.tsx`
 - `apps/extension/src/ui/media-library-list.test.tsx`
@@ -266,6 +288,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/workflows/browser-frame`
 - `apps/extension/src/workflows/editor`
 - `apps/extension/src/workflows/file-naming`
+- `apps/extension/src/workflows/fonts`
 - `apps/extension/src/workflows/media-hub`
 - `apps/extension/src/workflows/media-hub-backup`
 - `apps/extension/src/workflows/page-package`

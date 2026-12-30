@@ -21,6 +21,28 @@ const settle = async () => {
   for (let i = 0; i < 24; ++i) await Promise.resolve();
 };
 
+it('reads only the newest hover and its edit after opening a cold session', async () => {
+  const picture = frame();
+  const renderer = { renderAtTime: vi.fn(async () => picture), dispose: vi.fn() };
+  const opening = deferred<typeof renderer>();
+  const open = vi.fn(() => opening.promise);
+  const present = vi.fn();
+  const queue = createReviewLiveSeekQueue(open, present, vi.fn());
+  queue.request(1.089, {});
+  await settle();
+  expect(open).toHaveBeenCalledOnce();
+  queue.request(4, {});
+  const latest = { zoomRegions: [] };
+  queue.request(6, latest);
+  opening.resolve(renderer);
+  await settle();
+  expect(renderer.renderAtTime).toHaveBeenCalledExactlyOnceWith(6, expect.any(AbortSignal), latest);
+  expect(present).toHaveBeenCalledExactlyOnceWith(picture, 6);
+  expect(picture.release).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledOnce();
+  queue.dispose();
+});
+
 it('publishes intermediate samples while moving and renders only the newest pending hover', async () => {
   const first = deferred<ReturnType<typeof frame>>(),
     last = deferred<ReturnType<typeof frame>>();
@@ -58,6 +80,78 @@ it('publishes intermediate samples while moving and renders only the newest pend
   expect(open).toHaveBeenCalledOnce();
   queue.dispose();
   expect(renderer.dispose).toHaveBeenCalledOnce();
+});
+
+it('retargets a distant initial decode but bounds cancellation during continuous movement', async () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const first = deferred<ReturnType<typeof frame>>();
+  const second = deferred<ReturnType<typeof frame>>();
+  const output = frame();
+  const renderer = {
+    readingSource: true,
+    renderAtTime: vi
+      .fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+      .mockResolvedValue(output),
+    dispose: vi.fn(),
+  };
+  const open = vi.fn(async () => renderer);
+  const present = vi.fn();
+  const queue = createReviewLiveSeekQueue(open, present, vi.fn());
+  try {
+    queue.prime();
+    await settle();
+    expect(open).toHaveBeenCalledOnce();
+    expect(renderer.renderAtTime).not.toHaveBeenCalled();
+    queue.request(1);
+    await settle();
+    queue.request(1.05);
+    expect(renderer.renderAtTime.mock.calls[0]![1].aborted).toBe(false);
+    queue.request(3);
+    expect(renderer.renderAtTime.mock.calls[0]![1].aborted).toBe(true);
+    const stale = frame();
+    first.resolve(stale);
+    await settle();
+    expect(stale.release).toHaveBeenCalledOnce();
+    expect(present).not.toHaveBeenCalled();
+    now.mockReturnValue(100);
+    queue.request(6);
+    expect(renderer.renderAtTime.mock.calls[1]![1].aborted).toBe(false);
+    const intermediate = frame();
+    second.resolve(intermediate);
+    await settle();
+    expect(present.mock.calls).toEqual([
+      [intermediate, 3],
+      [output, 6],
+    ]);
+    expect(open).toHaveBeenCalledOnce();
+  } finally {
+    queue.dispose();
+    now.mockRestore();
+  }
+});
+
+it('retries a failed idle open on demand without clearing the paused frame', async () => {
+  const picture = frame();
+  const renderer = { renderAtTime: vi.fn(async () => picture), dispose: vi.fn() };
+  const open = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('idle open failed'))
+    .mockResolvedValue(renderer);
+  const present = vi.fn(),
+    clear = vi.fn();
+  const queue = createReviewLiveSeekQueue(open, present, clear);
+  queue.prime();
+  await settle();
+  expect(clear).not.toHaveBeenCalled();
+  queue.request(2);
+  await settle();
+  expect(present).toHaveBeenCalledExactlyOnceWith(picture, 2);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenNthCalledWith(1, expect.any(AbortSignal), true);
+  expect(open).toHaveBeenNthCalledWith(2, expect.any(AbortSignal), false);
+  queue.dispose();
 });
 
 it('rejects the obsolete direction on reversal and displays the final exact sample', async () => {
@@ -248,6 +342,53 @@ function hookFixture() {
   };
   return { state, resource };
 }
+
+it('prepares an idle hover session only after a current player picture and retires it on Play', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('navigator', { gpu: {} });
+  let idle!: () => void;
+  vi.stubGlobal('requestIdleCallback', (callback: () => void) => {
+    idle = callback;
+    return 1;
+  });
+  vi.stubGlobal('cancelIdleCallback', vi.fn());
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const renderer = { renderAdvisoryAtTime: vi.fn(), dispose: vi.fn() };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const raster = { width: 64, height: 36 };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness({ blocked }: { blocked: boolean }) {
+    hook = useReviewLiveSeek(resource, state, DEFAULT_QUICK_PREVIEW_PREFERENCES, raster, blocked);
+    return <div ref={hook.host} />;
+  }
+  try {
+    await act(async () => root.render(<Harness blocked={false} />));
+    vi.advanceTimersByTime(300);
+    idle();
+    expect(io.open).not.toHaveBeenCalled();
+    await act(async () => root.render(<Harness blocked />));
+    await act(async () => root.render(<Harness blocked={false} />));
+    hook.onPresentedTime(0, { resultTime: 0, currentScene: true });
+    vi.advanceTimersByTime(300);
+    idle();
+    await settle();
+    expect(io.open).toHaveBeenCalledOnce();
+    expect(renderer.renderAdvisoryAtTime).not.toHaveBeenCalled();
+    await act(async () => root.render(<Harness blocked />));
+    expect(renderer.dispose).toHaveBeenCalledOnce();
+    idle();
+    expect(io.open).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    io.open.mockReset();
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 it('requests the draft edge past the saved end only when live preview is enabled', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

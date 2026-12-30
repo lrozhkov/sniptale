@@ -20,6 +20,31 @@ const metadata = {
   ...Object.fromEntries(EDITOR_RASTER_BINARY_FIELDS.map((field) => [field, image])),
 };
 
+it('checks image composition in nested documents without upgrading older canvas data', () => {
+  const inspect = (sniptaleType: string, globalCompositeOperation: unknown) =>
+    inspectEditorRasterCanvas(
+      { objects: [{ objects: [{ sniptaleType, globalCompositeOperation }] }] },
+      resource
+    );
+  for (const type of ['source-image', 'image']) {
+    for (const mode of [undefined, 'source-over', 'difference', 'hue', 'destination-out']) {
+      expect(inspect(type, mode)).toEqual({ valid: true, hasRaster: false });
+    }
+    for (const mode of ['unsupported', 'normal', null, ['multiply'], 42]) {
+      expect(inspect(type, mode).valid).toBe(false);
+    }
+  }
+  for (const type of ['background', 'shape', 'group', 'frame-annotation']) {
+    expect(inspect(type, 'outside-image-policy').valid).toBe(true);
+  }
+  const background = {
+    sniptaleType: 'image',
+    sniptaleRole: 'background',
+    globalCompositeOperation: 'outside-image-policy',
+  };
+  expect(inspectEditorRasterCanvas({ objects: [background] }, resource).valid).toBe(true);
+});
+
 it('admits a mixed raster effect stack and rejects invalid or duplicate passes', () => {
   const bloom = { id: 'bloom', enabled: true, intensity: 1, threshold: 0.5, gain: 1, radius: 8 };
   const sepia = { id: 'sepia', enabled: true };

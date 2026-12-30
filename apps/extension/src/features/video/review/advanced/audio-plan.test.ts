@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildQuickEditAudioPlan,
   buildQuickEditOriginalAudioPlan,
+  reviewVoiceoverKey,
   buildQuickEditClipEnvelope,
   planQuickEditClipPlayback,
   type QuickEditAudioPlanEntry,
@@ -474,6 +475,48 @@ it('keeps whole original DSP intervals across cut and tempo while applying exact
     ],
   });
 });
+it('represents overlapping voiceover windows by one immutable envelope in a plan and its key', () => {
+  const speechLevels = [{ start: 0, end: 1, gain: 1.05, clarity: false }];
+  const processing = { version: 1 as const, bypassed: false, effects: [], speechLevels };
+  const voiceover = Array.from({ length: 8 }, (_, index) =>
+    clip({ id: String(index), timelineStart: index, audioProcessing: { ...processing } })
+  );
+  const key = () => JSON.stringify(reviewVoiceoverKey(voiceover));
+  const initialKey = key();
+  expect(initialKey.match(/"clarity"/g)).toHaveLength(1);
+  const snapshot = buildQuickEditAudioPlan({ voiceover, music: [] });
+  const arrays = snapshot.map(
+    (item) =>
+      (item.audioProcessing as import('../speech-enhancement').ReviewSpeechProcessing).speechLevels
+  );
+  expect(new Set(arrays).size).toBe(1);
+  speechLevels[0]!.gain = 0.9;
+  expect(key()).not.toBe(initialKey);
+  expect(arrays[0]![0]!.gain).toBe(1.05);
+});
+
+it('shares a single isolated speech snapshot across original segments, including the dry intervals', () => {
+  const edits = [
+    { id: 'cut', kind: 'cut' as const, start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+  ];
+  const speechLevels = [{ start: 3.2, end: 4, gain: 1.1, clarity: true }];
+  const audioProcessing = { version: 1 as const, bypassed: false, effects: [], speechLevels };
+  const entries = buildQuickEditOriginalAudioPlan({
+    sourceId: 'source',
+    segments: buildReviewTimeMap(6, edits),
+    edits,
+    original: { muted: false, volume: 1, audioProcessing },
+  });
+  expect(entries).toHaveLength(2);
+  const snapshots = entries.map(
+    ({ audioProcessing }) =>
+      (audioProcessing as import('../speech-enhancement').ReviewSpeechProcessing).speechLevels
+  );
+  expect(snapshots[0]).toEqual(speechLevels);
+  expect(snapshots[0]).not.toBe(speechLevels);
+  expect(snapshots[0]).toBe(snapshots[1]);
+});
+
 it('keeps original speed-mute separate from the configured DSP snapshot', () => {
   const edits = [
     {
@@ -568,5 +611,56 @@ it('resumes automation at the trimmed asset position with stretched rate and cli
     [0.5, 0.25],
     [1, 0],
     [1.5, 0.25],
+  ]);
+});
+
+it('seeks and steps original gain in output seconds while mute covers only the ramp', () => {
+  function entries(audio: 'speed' | 'mute') {
+    const edits = [
+      {
+        id: 'speed',
+        kind: 'speed',
+        start: 2,
+        end: 10,
+        requestedStart: 2,
+        requestedEnd: 10,
+        rate: 4,
+        audio,
+        ramp: {
+          version: 1,
+          mode: 'speed',
+          curve: 'smooth',
+          sourceStart: 2,
+          sourceEnd: 10,
+          seconds: 2.45,
+          inSeconds: 0.4,
+          outSeconds: 0.8,
+          windowStart: 0,
+          windowEnd: 2.45,
+        },
+      },
+    ] as const;
+    return buildQuickEditOriginalAudioPlan({
+      sourceId: 'screen',
+      edits,
+      segments: buildReviewTimeMap(12, edits),
+      includeDry: true,
+      original: {
+        muted: false,
+        volume: 1,
+        ranges: [{ id: 'step', start: 2.3125, end: 3, volume: 0.5 }],
+      },
+    });
+  }
+  expect(entries('mute').map((entry) => entry.volume)).toEqual([1, 0, 1]);
+  const entry = entries('speed')[1]!;
+  const seek = planQuickEditClipPlayback({ entry, outputTime: 2.2, audioNow: 1 })!;
+  expect(seek.offset).toBeCloseTo(2.3125, 12);
+  expect(seek.duration).toBeCloseTo(7.6875, 12);
+  expect(seek.result?.offset).toBeCloseTo(0.2, 12);
+  expect(seek.result?.duration).toBeCloseTo(2.25, 12);
+  expect(seek.envelope).toEqual([
+    [1, 0.5],
+    [expect.closeTo(1.2, 12), 1],
   ]);
 });

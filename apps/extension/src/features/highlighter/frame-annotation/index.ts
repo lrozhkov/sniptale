@@ -9,6 +9,7 @@ export {
 } from './model';
 export {
   parseFrameAnnotationSnapshot,
+  parseEditorFrameAnnotationSnapshot,
   parseSerializedFrameAnnotationSnapshot,
   serializeFrameAnnotationSnapshot,
 } from './parser';

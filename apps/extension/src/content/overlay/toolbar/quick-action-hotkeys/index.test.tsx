@@ -53,6 +53,7 @@ vi.mock('../../../platform/trusted-events', async (importOriginal) => ({
   isTrustedKeyboardEvent: trustedEventMocks.isTrustedKeyboardEvent,
 }));
 
+import { registerPrivateContentInputRoot } from '../../../platform/dom-host/ui-roots';
 import { useQuickActionHotkeys } from '.';
 import { resetContentActionIntentRuntimeForTests } from '../../../application/privileged-action-intent';
 import { installContentRuntimeMessagingMock } from '../../../application/runtime-services/services.test-support';
@@ -296,4 +297,64 @@ describe('useQuickActionHotkeys', () => {
   it('ignores late async loads after unmount', expectUnmountedHookIgnoresLateQuickActionLoad);
   it('refreshes hotkeys after storage changes', expectStorageRefreshReloadsQuickActions);
   it('ignores editable targets', expectEditableTargetsDoNotTriggerQuickActions);
+  it('lets the mounted private search keep Ctrl+A until focus returns to the toolbar', async () => {
+    storageMocks.getQuickActions.mockResolvedValue([
+      createQuickAction({
+        hotkey: { altKey: false, ctrlKey: true, key: 'a', metaKey: false, shiftKey: false },
+      }),
+    ]);
+    const pageButton = document.body.appendChild(document.createElement('button'));
+    let intercept = () => pageButton.focus();
+    const pageListener = () => intercept();
+    window.addEventListener('keydown', pageListener, true);
+    await renderHarness();
+    await flushAsyncLoad();
+    const host = container!.appendChild(document.createElement('div'));
+    const menu = host.attachShadow({ mode: 'closed' });
+    const unregister = registerPrivateContentInputRoot(menu);
+    const input = menu.appendChild(document.createElement('input'));
+    const button = container!.appendChild(document.createElement('button'));
+    const selectAll = () =>
+      new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        ctrlKey: true,
+        key: 'a',
+      });
+    try {
+      input.focus();
+      expect(input.dispatchEvent(selectAll())).toBe(true);
+      expect(document.activeElement).toBe(pageButton);
+      expect(menu.activeElement).toBeNull();
+      await flushRuntimeMessageChain();
+      expect(transportMocks.sendRuntimeMessage).not.toHaveBeenCalled();
+      intercept = () => undefined;
+      input.focus();
+      expect(input.dispatchEvent(selectAll())).toBe(true);
+      await flushRuntimeMessageChain();
+      expect(transportMocks.sendRuntimeMessage).not.toHaveBeenCalled();
+      intercept = () => {
+        unregister();
+        host.remove();
+      };
+      expect(input.dispatchEvent(selectAll())).toBe(true);
+      expect(host.isConnected).toBe(false);
+      await flushRuntimeMessageChain();
+      expect(transportMocks.sendRuntimeMessage).not.toHaveBeenCalled();
+      window.removeEventListener('keydown', pageListener, true);
+      button.focus();
+      expect(button.dispatchEvent(selectAll())).toBe(false);
+      await flushRuntimeMessageChain();
+      expect(transportMocks.sendRuntimeMessage).toHaveBeenLastCalledWith({
+        actionId: 'quick-action-1',
+        contentIntent: { requestId: 'content-request-1', token: 'content-token-1' },
+        type: MessageType.TRIGGER_QUICK_ACTION,
+      });
+    } finally {
+      window.removeEventListener('keydown', pageListener, true);
+      pageButton.remove();
+      unregister();
+    }
+  });
 });

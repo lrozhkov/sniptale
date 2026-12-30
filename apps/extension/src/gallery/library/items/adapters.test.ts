@@ -599,3 +599,46 @@ it('keeps remote cards separate from native identities and local batch admission
     })
   ).toBe(false);
 });
+
+it('preserves remote recording facets and track membership independently of receipt identity', () => {
+  const group = { groupId: 'session', role: 'webcam' as const, order: 2, sourceLabel: 'Camera' };
+  const item = createRemoteRootGalleryItem({
+    source: 'remote',
+    label: 'Recording',
+    kind: 'video',
+    mediaKind: 'recording',
+    width: 720,
+    height: 480,
+    duration: 12,
+    sourceUrl: 'https://lab.test/page',
+    sourceTitle: 'Lesson',
+    originalFilename: 'clip.webm',
+    recordingGroup: group,
+    mimeType: 'video/webm',
+    tags: ['demo'],
+    size: 12,
+    createdAt: 1,
+    updatedAt: 2,
+    conflict: false,
+    unavailable: false,
+    deleted: false,
+    selection: {
+      rootKind: 'media',
+      rootId: 'video',
+      operationId: 'op',
+      sourceDigest: 'a'.repeat(64),
+    },
+  });
+  expect(item).toMatchObject({
+    kind: 'recording',
+    width: 720,
+    height: 480,
+    duration: 12,
+    sourceUrl: 'https://lab.test/page',
+    sourceTitle: 'Lesson',
+    originalFilename: 'clip.webm',
+    recordingGroup: group,
+  });
+  expect(item).not.toHaveProperty('entityId');
+  expect(item).not.toHaveProperty('source');
+});

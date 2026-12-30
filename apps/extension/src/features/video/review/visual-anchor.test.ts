@@ -1,8 +1,27 @@
+import { buildReviewActionAudioPlan, iterateReviewActionAudioCues } from './action-audio';
+import { patchReviewClicks } from './advanced/click-animation';
+import { createReviewPrivacy } from './annotation-effects/shape';
+import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
+import {
+  projectReviewAnnotationEffect,
+  sampleReviewAnnotationEffect,
+} from './annotation-effects/timing';
+import { reviewAnnotationTextWorkFitsSegments } from './annotation-effects/validation';
+import { evaluateReviewClicks, scheduleReviewClicks } from './click-animation';
+import { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, replayReviewHistory } from './document';
+import {
+  anchorReviewInteractionTimelineBounded,
+  parseReviewInteractionTimeline,
+  reviewInteractionSourceQueries,
+} from './interaction-timeline';
+import type { ReviewTelemetryMarker } from './telemetry';
 import { evaluateQuickEditCameraAtTime } from './advanced/scene';
 import { reconcileReviewFocus, projectReviewFocus } from './focus-edits';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 import { expect, it } from 'vitest';
-import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
+import { readSpeedRamps } from './speed-ramp-storage';
+import { SpeedRamp, movingTimeAt, speedRamp } from './speed-ramp';
+import { buildReviewTimeMap, createReviewDisplayMap, createReviewTimeMap } from './timeline';
 import type { ReviewEdit } from './types';
 import {
   anchorReviewVisual,
@@ -16,6 +35,8 @@ import {
   parseReviewVisualAnchor,
   projectReviewVisualAnchor,
   resolveReviewVisualAnchorTime,
+  resultAtVisualPhase,
+  splitReviewVisualAnchor,
   type ReviewVisualPlacement,
 } from './visual-anchor';
 
@@ -505,4 +526,222 @@ it('uses binary-search indexing for non-monotonic segment projection and bounded
   const anchored = anchorReviewVisualBounded({ start: 150.2, end: 151.5 }, countedSegments, 10);
   expect(anchored?.spanCount).toBe(2);
   expect(segReads).toBeLessThan(20);
+});
+
+it('retains the captured mask phase through a curve change, a split and removal of the ramp', () => {
+  const shape = {
+    sourceStart: 2,
+    sourceEnd: 10,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+  } as const;
+  const goal = { mode: 'speed', rate: 4 } as const;
+  const original = SpeedRamp.create(shape, goal);
+  const replacement = SpeedRamp.create({ ...shape, curve: 'linear' }, goal);
+  // Only the first second of source footage belongs to the 0.4 s mask.
+  const captured = structuredClone(original.window(2, 3));
+  const edit = {
+    kind: 'speed',
+    rate: 4,
+    audio: 'speed',
+    id: 'curve',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    [speedRamp]: replacement,
+  } as const;
+  const changed = createReviewTimeMap(12, [edit]);
+  const unchanged = createReviewTimeMap(12, [{ ...edit, [speedRamp]: original }]);
+  expect(unchanged.timelineToSource(2.2)).toBeCloseTo(2.3125, 12);
+  expect(changed.timelineToSource(2.2)).toBeCloseTo(2.35, 12);
+  const split = createReviewTimeMap(12, [
+    { ...edit, end: 2.25, requestedEnd: 2.25 },
+    { ...edit, id: 'right', start: 2.25, requestedStart: 2.25 },
+  ]);
+  const anchor = anchorReviewVisual<ReviewVisualPlacement>(
+    { start: 2, end: 2.4 },
+    unchanged.getSegments()
+  ).visualAnchor!;
+  const restored = parseReviewVisualAnchor(structuredClone(anchor), 0.4, {
+    format: readSpeedRamps,
+  })!;
+  expect(restored).toEqual(anchor);
+  const display = createReviewDisplayMap(12, [{ ...edit, [speedRamp]: original }]);
+  const lane = anchorReviewVisualDisplay({ start: 2, end: 3 }, display);
+  expect(displayReviewVisualAnchor(lane, display, 0.2)).toBeCloseTo(2.3125, 12);
+  expect(moveReviewVisualDisplayRange(display, 0.2, 2)?.end).toBeCloseTo(2.3125, 12);
+  expect(moveReviewVisualDisplayRange(display, 0.2, 2.3125, 'end')?.start).toBeCloseTo(2, 12);
+  const partition = splitReviewVisualAnchor(restored, unchanged.getSegments(), 2.2);
+  expect(partition.elapsed).toBeCloseTo(0.2, 12);
+  expect(partition.left[0]!.ramp!.windowEnd).toBe(partition.right[0]!.ramp!.windowStart);
+  expect(parseReviewVisualAnchor(partition.right, 0.2, { format: readSpeedRamps })).toEqual(
+    partition.right
+  );
+  for (const map of [unchanged, changed, split, createReviewTimeMap(12, [])]) {
+    const result = map.sourceToTimeline(2.3125)!;
+    const source = map.timelineToSource(result)!;
+    expect(resolveReviewVisualAnchorTime(restored, map.getSegments(), result)).toBeCloseTo(0.2, 12);
+    expect(movingTimeAt(captured, source)).toBeCloseTo(0.2, 12);
+    expect(movingTimeAt(captured, 3)).toBeCloseTo(0.4, 12);
+  }
+});
+
+it('measures a retained phase on the original curve and refuses overlap or freeze substitution', () => {
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 0.4,
+  };
+  const entry = { start: 2, end: 3, offset: 0.1, rate: 4, ramp };
+  const hold = { start: 0, end: 1, offset: 0.5, rate: 1, freezeId: 'f', sourceTime: 3 };
+  const read = (spans: unknown, length = 1.5) =>
+    parseReviewVisualAnchor(spans, length, { format: readSpeedRamps });
+  expect(read([entry, hold])).toEqual([entry, hold]);
+  expect(parseReviewVisualAnchor([entry], 1)).toBeNull();
+  expect(read([entry], 0.49)).toBeNull();
+  expect(read([entry, { ...hold, offset: 0.45 }])).toBeNull();
+  expect(read([{ ...entry, freezeId: 'f', sourceTime: 2, rate: 1 }])).toBeNull();
+  expect(read([{ ...entry, sourceTime: 2 }])).toBeNull();
+  expect(read([{ ...entry, ramp: { ...ramp, windowEnd: 0.25 } }])).toBeNull();
+  const segments = buildReviewTimeMap(12, [{ ...cut, start: 2.25, end: 2.3 }]);
+  const anchor = read([entry])!;
+  expect(projectReviewVisualAnchor(anchor, segments)).toHaveLength(2);
+  expect(resolveReviewVisualAnchorTime(anchor, segments, 2.3125 - 0.05)).toBeCloseTo(0.3, 12);
+});
+
+function rampEdit() {
+  const shape = {
+    sourceStart: 2,
+    sourceEnd: 10,
+    curve: 'smooth',
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+  } as const;
+  const motion = SpeedRamp.create(shape, { mode: 'speed', rate: 4 });
+  return {
+    id: 'curve',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: motion.store(),
+  } as const;
+}
+
+it('projects pointer movement, click sound and interaction queries through the same captured clock', () => {
+  const segments = buildReviewTimeMap(12, [rampEdit()]);
+  const marker = {
+    ref: { kind: 'action', id: 'tap' },
+    eventType: 'CLICK',
+    start: 2.3125,
+    end: 2.3125,
+    focusPoint: { x: 0.5, y: 0.5 },
+  } as const;
+  const style = patchReviewClicks([], ['tap'], { effect: 'ripple' });
+  expect(scheduleReviewClicks([marker], style, segments)[0]?.anchor).toBeCloseTo(2.2, 12);
+  const plan = buildReviewActionAudioPlan({
+    segments,
+    markers: [marker],
+    applied: true,
+    settings: [
+      { ref: marker.ref, presetId: 'mouse-classic-v1', enabled: true, volume: 0.35, offset: 0 },
+    ],
+  });
+  const sounds = [...iterateReviewActionAudioCues(plan, { start: 0, end: 5 })].flat();
+  expect(sounds[0]?.start).toBeCloseTo(2.2, 12);
+  const drag: ReviewTelemetryMarker = {
+    ...marker,
+    start: 2,
+    end: 3,
+    gesture: {
+      id: 'tap',
+      type: 'selection',
+      button: 0,
+      downTime: 2,
+      upTime: 3,
+      completion: 'released',
+      path: [
+        { time: 2, x: 0, y: 0 },
+        { time: 3, x: 1, y: 1 },
+      ],
+    },
+  };
+  const cues = scheduleReviewClicks([drag], style, segments);
+  expect(evaluateReviewClicks(cues, 2.2)[0]?.point.x).toBeCloseTo(0.3125, 12);
+  const timeline = anchorReviewInteractionTimelineBounded(
+    {
+      presses: [],
+      overrides: [
+        {
+          ref: marker.ref,
+          start: 2,
+          end: 2.4,
+          sourceRange: { start: 10, end: 11 },
+          timeDomain: 'result',
+          enabled: true,
+        },
+      ],
+    },
+    segments,
+    12
+  )!;
+  expect(parseReviewInteractionTimeline(timeline, { allowVisualAnchors: true })).toBeNull();
+  expect(
+    parseReviewInteractionTimeline(timeline, { allowVisualAnchors: true, format: readSpeedRamps })
+  ).toEqual(timeline);
+  const query = reviewInteractionSourceQueries(timeline, { start: 2.3125, end: 2.3125 });
+  expect(query[0]?.range.start).toBeCloseTo(10.5, 12);
+});
+
+it('retains the mask phase after removing a ramp and bounds overlapping titles by their visible time', () => {
+  const source = { duration: 12, width: 640, height: 360, mimeType: 'video/mp4', size: 1000 };
+  const edit = rampEdit();
+  const baseline = replayReviewHistory([], 0, source);
+  baseline.edits = [edit];
+  baseline.advancedContent.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewPrivacy(2, 2.4, 0, 'cover')],
+  };
+  const removed = applyReviewOperation(
+    baseline,
+    {
+      id: 'remove',
+      at: 1,
+      target: 'edit',
+      before: edit,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    source
+  );
+  const clip = removed.advancedContent.annotationEffects!.shapeClips![0]!;
+  const projection = projectReviewAnnotationEffect(clip, buildReviewTimeMap(12, []));
+  const sample = sampleReviewAnnotationEffect(projection, 1, 2.3125);
+  expect(sample?.time).toBeCloseTo(0.2, 12);
+  expect(sample?.playbackRate).toBeCloseTo(0.4, 12);
+  expect(resultAtVisualPhase(projection.slices[0]!, 0.2)).toBeCloseTo(2.3125, 12);
+  const titles = Array.from({ length: 128 }, (_, order) => ({
+    ...createReviewAnnotationTextClip(String(order), 'A', 2, 2.3125, order),
+    visualAnchor: [{ start: 2, end: 2.3125, rate: 1, offset: 0 }],
+  }));
+  const fits = (start: number) =>
+    reviewAnnotationTextWorkFitsSegments(
+      [...titles, createReviewAnnotationTextClip('last', 'A', start, 2.25, 128)],
+      buildReviewTimeMap(12, [edit])
+    );
+  expect(fits(2.15)).toBe(false);
+  expect(fits(2.21)).toBe(true);
 });

@@ -158,6 +158,34 @@ async function acceptedEvents(stage: 'verified' | 'appended' | 'partial' = 'veri
     });
   return { owner, writer };
 }
+it('does not adopt a set through ordinary available or resume messages', async () => {
+  if (!isRecordingEventsDescriptor(eventsFixture.descriptor)) throw new Error('Invalid fixture.');
+  const parent = await database.get(NATIVE_TRANSFER_SESSIONS_STORE, recordingId);
+  await database.put(NATIVE_TRANSFER_SESSIONS_STORE, {
+    ...parent,
+    kind: 'recording-set-history',
+    binding: '1'.repeat(64),
+    metadata: { ...parent.metadata, recordingEvents: eventsFixture.descriptor, openEditor: false },
+  });
+  const ingestion = createNativeRecordingHistoryIngestion({
+    currentLeaseId: () => 'lease',
+    enabled: () => true,
+  });
+  expect(await ingestion.resume(recordingId, 'lease', true)).toEqual([]);
+  expect(
+    await ingestion.handle({
+      type: 'app.recording.events.available',
+      recordingId,
+      protocolVersion: 2,
+      controllerLeaseId: 'lease',
+      videoSha256: parent.sha256,
+      eventStreamId: eventsFixture.eventStreamId,
+      descriptor: eventsFixture.descriptor,
+    })
+  ).toEqual([]);
+  expect(navigation.open).not.toHaveBeenCalled();
+});
+
 it(
   'runs the live receiver from manifest requests through original chunks to a ' +
     'post-publication receipt and delayed editor opening',

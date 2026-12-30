@@ -1,3 +1,9 @@
+import {
+  fontPreference,
+  isCollectionRevision,
+  parseFontRecord,
+  FONT_OWNER,
+} from '../font-library/contracts';
 import { imageWorkspaceAssetBindings } from '../image-workspaces/assets';
 import {
   parseEditorVectorBacking,
@@ -111,6 +117,11 @@ function documentOwners(store: string, raw: unknown): AssetOwner[] | null {
 
 function sourceOwners(store: string, raw: unknown): AssetOwner[] | null {
   switch (store) {
+    case 'font_library': {
+      const row = parseFontRecord(raw);
+      if (!row) return fontPreference(raw) || isCollectionRevision(raw) ? [] : null;
+      return [{ ownerKind: FONT_OWNER, ownerId: row.key, role: 'body', assetId: row.assetId }];
+    }
     case 'editor_vector_library': {
       const backing = parseEditorVectorBacking(raw);
       if (isRecord(raw) && raw['kind'] === 'cache') return [];

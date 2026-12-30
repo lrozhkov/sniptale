@@ -1,0 +1,129 @@
+.review-feedback-top,
+.review-feedback-bottom {
+  position: absolute;
+  z-index: 55;
+  inset-inline: 8px;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+}
+
+.review-feedback-top {
+  top: 8px;
+  inset-inline: 236px;
+  max-height: calc(100% - 16px);
+}
+
+.review-feedback-bottom {
+  bottom: 12px;
+}
+
+[data-fullscreen='true'] .review-feedback-bottom {
+  bottom: 88px;
+}
+
+[data-caption-position='bottom'] .review-feedback-bottom {
+  bottom: max(24%, 48px);
+}
+
+[data-caption-position='top'] .review-feedback-top {
+  top: max(24%, 48px);
+  max-height: min(74%, calc(100% - 56px));
+}
+
+[data-fullscreen='true'][data-caption-position='bottom'] .review-feedback-bottom {
+  bottom: max(24%, 88px);
+}
+
+.review-feedback-top:empty,
+.review-feedback-bottom:empty {
+  display: none;
+}
+
+.review-feedback-bottom > .sniptale-toast {
+  min-width: 0;
+  max-width: min(100%, 30rem);
+  padding: 6px 12px;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.review-feedback-bottom .sniptale-toast-icon-wrapper {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+}
+
+.review-feedback-top > button,
+.review-feedback-issue {
+  pointer-events: auto;
+  background: var(--sniptale-color-surface-panel);
+  color: var(--sniptale-color-text-primary);
+  border-radius: var(--sniptale-radius-md);
+  box-shadow: var(--sniptale-shadow-floating);
+}
+
+.review-feedback-issue {
+  --review-issue-accent: var(--sniptale-color-danger);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: min(100%, 36rem);
+  max-height: 100%;
+  padding: 6px 8px 6px 12px;
+  background: color-mix(
+    in srgb,
+    var(--sniptale-color-surface-panel) 92%,
+    var(--review-issue-accent)
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--review-issue-accent) 48%, var(--sniptale-color-border-soft));
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.review-feedback-issue[data-tone='warning'] {
+  --review-issue-accent: var(--sniptale-color-warning);
+}
+
+.review-feedback-issue > svg {
+  color: var(--review-issue-accent);
+  flex-shrink: 0;
+  margin-top: 7px;
+}
+
+.review-feedback-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  align-self: stretch;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.review-feedback-message {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-block: 4px;
+  user-select: text;
+}
+
+.review-feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@container player (max-width: 840px) {
+  .review-feedback-top {
+    top: 48px;
+    inset-inline: 8px;
+    max-height: calc(100% - 56px);
+  }
+}

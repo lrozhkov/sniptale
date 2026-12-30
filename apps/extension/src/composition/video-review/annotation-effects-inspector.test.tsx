@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createLiveTool } from './live-region-edit';
-import { readFileSync } from 'node:fs';
+import { createBundledAnimationReader } from '../../features/video/review/annotation-effects/bundled-animation.test-support';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -24,6 +24,9 @@ import {
 } from './annotation-effects-geometry';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { ReviewAnnotationInspector } from './annotation-effects-inspector';
+import { ReviewAnnotationIssue } from './annotation-feedback';
+import { GraphicInspector } from './graphic-inspector';
+import type { GraphicLayoutSelection } from './graphic-selection';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 
 let root: Root;
@@ -34,15 +37,10 @@ const geometry = createReviewAnnotationGeometry({
   camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
   background: { enabled: false },
 })!;
+const readAnimation = createBundledAnimationReader();
 function fixture(name: string) {
-  const source = readFileSync(
-    name === 'callout'
-      ? 'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json'
-      : `apps/extension/public/video-effects/animations/${name}.sniptale-animation.json`,
-    'utf8'
-  );
-  const document = readReviewAnnotationEffectDocument(source);
-  if (!document) throw new Error('Invalid document fixture');
+  const { document, snapshot } = readAnimation(name);
+  const { source } = snapshot;
   const controls = Object.fromEntries(
     document.controls.map((control) => [
       control.id,
@@ -107,6 +105,10 @@ function fixture(name: string) {
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
     solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    layout: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    selectGraphic: vi.fn(),
+    previewBatch: vi.fn(),
+    applyBatch: vi.fn(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     changeText: vi.fn(),
     change: vi.fn(),
@@ -137,6 +139,7 @@ function render(
     root.render(
       <ReviewAnnotationInspector
         editor={value.editor}
+        alignment={<div data-graphic-alignment="" />}
         id="selected"
         source={source}
         history={history}
@@ -192,6 +195,131 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+function graphicPanel() {
+  const group = {
+    id: 'group',
+    name: 'Lower third',
+    members: ['background', 'caption', 'arrow'],
+    x: 0.5,
+    y: 0.75,
+    width: 0.8,
+    height: 0.2,
+    scale: 1.25,
+    rotation: -20,
+  };
+  const change = vi.fn<GraphicLayoutSelection['change']>();
+  const run = vi.fn<GraphicLayoutSelection['run']>();
+  const selection: GraphicLayoutSelection = {
+    ids: group.members,
+    units: 3,
+    visible: 3,
+    canOrder: true,
+    canGroup: true,
+    group: undefined,
+    inside: undefined,
+    pose: { scale: 1, rotation: 0 },
+    change,
+    run,
+  };
+  const saved = { group, units: 1, visible: 2, canGroup: false, pose: group };
+  function show(state: Partial<GraphicLayoutSelection> = {}, disabled = false) {
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <GraphicInspector layout={{ ...selection, ...state }} disabled={disabled} />
+        </InspectorLayout>
+      )
+    );
+  }
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  return { show, saved, change, run, button };
+}
+
+it('previews, cancels and commits group scale in percent and rotation in degrees', () => {
+  const { show, saved, change } = graphicPanel();
+  show(saved);
+  const scale = translate('gallery.videoReview.graphicScale');
+  const rotation = translate('gallery.videoReview.annotationRotation');
+  expect(input(scale).value).toBe('125');
+  expect(input(rotation).value).toBe('-20');
+  function increase(label: string) {
+    const field = input(label).closest(
+      '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+    )!;
+    const name = translate('shared.ui.numericIncrease').replace('{field}', label);
+    const button = field.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    act(() => button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+  }
+  increase(scale);
+  expect(input(scale).value).toBe('126');
+  expect(change).toHaveBeenCalledExactlyOnceWith({ scale: 1.26 }, 'preview');
+  act(() => window.dispatchEvent(new MouseEvent('pointercancel')));
+  expect(input(scale).value).toBe('125');
+  expect(change).toHaveBeenLastCalledWith({}, 'cancel');
+  increase(rotation);
+  expect(change).toHaveBeenLastCalledWith({ rotation: -19 }, 'preview');
+  act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+  expect(change).toHaveBeenLastCalledWith({ rotation: -19 }, 'commit');
+  const field = input(scale);
+  act(() => field.focus());
+  type(field, '157.5');
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(change).toHaveBeenLastCalledWith({ scale: 1.575 }, 'commit');
+  expect(change).toHaveBeenCalledTimes(5);
+});
+
+it('offers group commands according to plane, dependencies, visibility and editing locks', () => {
+  const { show, saved, run, button } = graphicPanel();
+  const group = translate('gallery.videoReview.graphicGroup');
+  const enter = translate('gallery.videoReview.graphicEnter');
+  const ungroup = translate('gallery.videoReview.graphicUngroup');
+  const planes = translate('gallery.videoReview.graphicSeparatePlanes');
+  const dependency = translate('gallery.videoReview.graphicGroupDependency');
+  const scale = translate('gallery.videoReview.graphicScale');
+  show({ pose: undefined, canGroup: false });
+  expect(host.querySelector('input')).toBeNull();
+  expect(host.textContent).toContain(planes);
+  expect(button(group).disabled).toBe(true);
+  show({ canGroup: false });
+  expect(input(scale).disabled).toBe(false);
+  expect(host.textContent).toContain(dependency);
+  expect(host.textContent).not.toContain(planes);
+  expect(button(group).disabled).toBe(true);
+  act(() => button(group).click());
+  expect(run).not.toHaveBeenCalled();
+  show();
+  expect(input(scale).value).toBe('100');
+  expect(host.textContent).not.toContain(dependency);
+  expect(button(enter)).toBeNull();
+  expect(button(group).getAttribute('aria-keyshortcuts')).toBe('Control+G Meta+G');
+  act(() => button(group).click());
+  expect(run).toHaveBeenCalledExactlyOnceWith('group');
+  show(saved, true);
+  expect(input(scale).disabled).toBe(true);
+  expect(input(translate('gallery.videoReview.annotationRotation')).disabled).toBe(true);
+  expect(button(enter).disabled).toBe(true);
+  expect(button(ungroup).disabled).toBe(true);
+  show(saved);
+  expect(host.textContent).toContain(saved.group.name);
+  expect(host.textContent).toContain(
+    translate('gallery.videoReview.graphicVisible')
+      .replace('{visible}', '2')
+      .replace('{total}', '3')
+  );
+  expect(button(ungroup).getAttribute('aria-keyshortcuts')).toBe('Control+Shift+G Meta+Shift+G');
+  act(() => button(enter).click());
+  expect(run).toHaveBeenLastCalledWith('enter');
+  show({ ...saved, visible: 0, pose: undefined });
+  expect(host.querySelector('input')).toBeNull();
+  expect(host.textContent).not.toContain(planes);
+  expect(button(enter).disabled).toBe(true);
+  act(() => button(enter).click());
+  expect(button(ungroup).disabled).toBe(false);
+  act(() => button(ungroup).click());
+  expect(run.mock.calls).toEqual([['group'], ['enter'], ['ungroup']]);
 });
 
 const outlineDimensions: Record<string, readonly string[]> = {
@@ -277,6 +405,10 @@ it('applies an SDK visual preset without changing text, geometry or fixed anchor
   const trigger = [...host.querySelectorAll<HTMLButtonElement>('button:not([role="tab"])')].find(
     (node) => node.getAttribute('aria-label') === translate('gallery.videoReview.annotationPresets')
   )!;
+  const row = trigger.closest('.sniptale-parameter-row');
+  expect(row?.getAttribute('data-layout')).toBe('inline');
+  expect(row?.textContent).toContain(translate('gallery.videoReview.annotationPresets'));
+  expect(trigger.closest('details')).toBeNull();
   await act(async () => {
     trigger.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -541,26 +673,55 @@ it('retains the SDK type of numeric select options and their localized labels', 
   expect(value.editor.commitGesture).toHaveBeenCalledOnce();
 });
 
-it('explains unsupported acquisition without offering edit recovery', () => {
-  const value = fixture('title');
-  value.editor.failure = 'unsupported';
-  render(value);
-  const alert = host.querySelector('.review-inspector-notice[role="alert"]');
-  expect(alert?.textContent).toBe(translate('gallery.videoReview.annotationEffectsUnsupported'));
-  expect(alert?.querySelector('button')).toBeNull();
-});
-
 it.each(['save', 'edit', 'acquisition'] as const)(
-  'routes inspector Retry for completed %s failure through the command owner',
+  'keeps one admitted Retry for a completed %s failure when the inspector closes',
   async (failure) => {
-    const value = fixture('title');
-    value.editor.failure = failure;
-    render(value);
-    const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
-    if (!retry) throw new Error('Missing selected-annotation recovery action.');
-    await act(async () => retry.click());
-    expect(value.editor.retry).toHaveBeenCalledOnce();
-    expect(value.editor.flush).not.toHaveBeenCalled();
+    const { editor, source } = fixture('title');
+    editor.failure = failure;
+    let admitted: (() => void) | undefined;
+    const show = (open: boolean, busy = false) =>
+      act(() =>
+        root.render(
+          <>
+            <ReviewAnnotationIssue
+              editor={editor}
+              busy={busy}
+              admit={(action) => {
+                admitted = action;
+              }}
+            />
+            {open && (
+              <ReviewAnnotationInspector
+                editor={editor}
+                id="selected"
+                source={source}
+                duration={4}
+                busy={busy}
+              />
+            )}
+          </>
+        )
+      );
+    const retry = () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+    show(true, true);
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      translate(
+        failure === 'acquisition'
+          ? 'gallery.videoReview.annotationEffectsAddFailed'
+          : 'gallery.videoReview.annotationEditFailed'
+      )
+    );
+    expect(retry().disabled).toBe(true);
+    show(false);
+    await act(async () => retry().click());
+    expect(editor.retry).not.toHaveBeenCalled();
+    act(() => admitted?.());
+    expect(editor.retry).toHaveBeenCalledOnce();
+    expect(editor.flush).not.toHaveBeenCalled();
+    editor.failure = null;
+    show(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   }
 );
 
@@ -568,6 +729,13 @@ it('uses exact placement fields and retains the explicit SDK slider', () => {
   const value = fixture('callout');
   value.instance.transform.x = 5;
   render(value);
+  const links = host
+    .querySelector(`[aria-label="${translate('gallery.videoReview.annotationAttachment')}"]`)!
+    .closest('details')!;
+  expect(links.nextElementSibling?.hasAttribute('data-graphic-alignment')).toBe(true);
+  expect(links.parentElement?.nextElementSibling).toBe(
+    input(translate('gallery.videoReview.annotationX')).closest('details')
+  );
   for (const [key, expected] of [
     ['annotationX', '500'],
     ['annotationWidth', '40'],
@@ -799,6 +967,10 @@ it('renders grouped compact endpoint steppers for Arrow and Callout geometry', (
     ].map((node) => node.getAttribute('data-effect-control-group'));
     expect(renderedGroups).toEqual(expectedGroups);
     if (name === 'leader-labels') {
+      const columns = rootGroup!.querySelectorAll(':scope > .sniptale-inspector-column');
+      expect(columns).toHaveLength(2);
+      expect(columns[0]!.querySelector('[data-effect-control-group="connector"]')).not.toBeNull();
+      expect(columns[1]!.querySelector('[data-effect-control-group="label"]')).not.toBeNull();
       const groups = new Map(
         (value.document.controlGroups ?? []).map((group) => [group.id, group])
       );
@@ -945,6 +1117,14 @@ it('starts with SDK text and omits identity, timing, and proportional-scale hint
   expect(host.textContent).not.toContain(translate('gallery.videoReview.annotationScaleHint'));
   expect(host.textContent).not.toContain(translate('gallery.videoReview.annotationName'));
   openSection('sdk:appearance');
+  expect(host.textContent).not.toContain(translate('gallery.videoReview.annotationEnabled'));
+});
+
+it('offers to restore a hidden SDK annotation without changing track output', () => {
+  const value = fixture('callout');
+  value.instance.enabled = false;
+  render(value);
+  openSection('sdk:appearance');
   const enabledGroup =
     [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((node) => {
       const labelledBy = node.getAttribute('aria-labelledby');
@@ -954,13 +1134,15 @@ it('starts with SDK text and omits identity, timing, and proportional-scale hint
       return label === translate('gallery.videoReview.annotationEnabled');
     }) ?? null;
   expect(enabledGroup).not.toBeNull();
-  const disable =
+  expect(enabledGroup?.closest('details')).toBeNull();
+  const enable =
     enabledGroup?.querySelector<HTMLButtonElement>(
-      `[role="radio"][aria-label="${translate('shared.ui.stateChoice.off')}"]`
+      `[role="radio"][aria-label="${translate('shared.ui.stateChoice.on')}"]`
     ) ?? null;
-  expect(disable).not.toBeNull();
-  act(() => disable!.click());
-  expect(value.editor.change).toHaveBeenCalledWith(value.instance.id, { enabled: false });
+  expect(enable).not.toBeNull();
+  act(() => enable!.click());
+  expect(value.editor.change).toHaveBeenCalledWith(value.instance.id, { enabled: true });
+  expect(value.editor.enabled).not.toHaveBeenCalled();
 });
 
 it('renders multiline textareas for Callout title and subtitle and exposes motion choice', () => {
@@ -974,6 +1156,10 @@ it('renders multiline textareas for Callout title and subtitle and exposes motio
   }
   openSection('sdk:animation');
   expect(host.querySelector('[data-section="sdk:animation"]')).not.toBeNull();
+  const motion = value.document.controls.find((item) => item.id === 'motionStyle')!;
+  const row = host.querySelector('[data-effect-control-id="motionStyle"] .sniptale-parameter-row');
+  expect(row?.getAttribute('data-layout')).toBe('inline');
+  expect(row?.textContent).toContain(resolveEffectLocaleText(motion.label, getCurrentLocale()));
 });
 
 it('resets only appearance SDK controls while preserving content, geometry, and motion overrides', () => {

@@ -127,6 +127,34 @@ it('keeps release result order while running the pre-build lanes concurrently', 
   });
 });
 
+it('bounds full verification checkers without reducing the four-token reservation', async () => {
+  const workerRunner = vi.fn(async ({ lane }: { lane: string }) => laneValue(lane));
+  const scheduler = vi.fn(runBoundedTasks);
+  await collectScheduledFullVerifySteps(
+    { releaseMode: true },
+    { profile: { ...profile, cpuTokens: 4, memoryMiB: 7168 }, scheduler, workerRunner }
+  );
+
+  const tasks = scheduler.mock.calls.flatMap(([lanes]) => lanes);
+  expect(tasks.find(({ id }) => id === 'typecheck')).toMatchObject({
+    cpuTokens: 4,
+    memoryMiB: 5120,
+    dependencies: ['lint'],
+    exclusive: true,
+    workers: 1,
+    executionProfile: { checkerCount: 1 },
+  });
+  expect(workerRunner).toHaveBeenCalledWith(
+    expect.objectContaining({ lane: 'typecheck', typecheckCheckerCount: 1, singleThreadedGo: true })
+  );
+  expect(tasks.find(({ id }) => id === 'tests')).toMatchObject({
+    cpuTokens: 4,
+    exclusive: true,
+    memoryMiB: 7168,
+    workers: 4,
+  });
+});
+
 it('executes a non-release test lane in a real worker without starting build', async () => {
   const value = await runFullVerifyLaneWorker({
     context: {

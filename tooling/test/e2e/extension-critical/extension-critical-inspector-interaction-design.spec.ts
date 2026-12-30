@@ -150,20 +150,10 @@ async function openCompositionAppearance(page: Page, c: Composition) {
   return sequence;
 }
 
-async function openSourceStyleTab(
-  page: Page,
-  inspector: Locator,
-  c: Composition,
-  subTab: 'gallery.videoReview.styleHeader'
-) {
+async function openVideoHeader(page: Page, inspector: Locator, c: Composition) {
   await selectTrack(page, 'style');
-  await selectTrackTab(inspector, c, 'videoEditor.sidebar.inspectorGroupStyle');
-  const styleNav = ui(page, 'gallery.videoReview.sourceStyleInspector').locator(
-    ':scope > [data-ui="gallery.videoReview.inspectorSectionNavigation"]'
-  );
-  const tab = styleNav.getByRole('tab', { name: tr(c, subTab), exact: true });
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await selectTrackTab(inspector, c, 'gallery.videoReview.styleHeader');
+  await expect(inspector.locator('[data-track-panel="header"] [role="tablist"]')).toHaveCount(0);
 }
 
 async function open(page: Page, extensionId: string, c: Composition) {
@@ -174,23 +164,51 @@ async function open(page: Page, extensionId: string, c: Composition) {
 }
 
 async function checkDisclosureTypography(owner: Locator) {
-  const disclosure = owner.locator('[data-ui="gallery.videoReview.disclosure"] > summary').first();
-  await disclosure.scrollIntoViewIfNeeded();
-  await expect(disclosure).toHaveCSS('font-weight', '500');
-  const heading = disclosure.locator('h3, h4');
-  await expect(heading).toHaveCSS('font-weight', '500');
-  expect(await heading.evaluate((node) => getComputedStyle(node).color)).toBe(
-    await disclosure.evaluate((node) => getComputedStyle(node).color)
-  );
-  const primary = await disclosure.evaluate((node) => {
+  const page = owner.page();
+  const details = owner.locator('details[data-ui="gallery.videoReview.disclosure"]').first();
+  const summary = details.locator(':scope > summary');
+  const heading = summary.locator(':scope > :is(h3, h4)');
+  await summary.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
+  const initial = await details.evaluate((node: HTMLDetailsElement) => node.open);
+  const palette = await summary.evaluate((node) => {
     const probe = document.createElement('span');
-    probe.style.color = 'var(--sniptale-color-text-primary)';
     node.append(probe);
-    const color = getComputedStyle(probe).color;
+    const color = (role: string) => {
+      probe.style.color = `var(--sniptale-color-${role})`;
+      return getComputedStyle(probe).color;
+    };
+    const colors = {
+      expanded: color('text-secondary'),
+      collapsed: color('text-muted'),
+      active: color('accent'),
+    };
     probe.remove();
-    return color;
+    return colors;
   });
-  await expect(disclosure).toHaveCSS('color', primary);
+  const expectText = async (color: string) => {
+    for (const element of [summary, heading]) {
+      await expect(element).toHaveCSS('color', color);
+      await expect(element).toHaveCSS('font-weight', '600');
+    }
+  };
+  for (const open of [initial, !initial]) {
+    await expect(details).toHaveJSProperty('open', open);
+    await page.mouse.move(0, 0);
+    await summary.blur();
+    await expectText(open ? palette.expanded : palette.collapsed);
+    await summary.hover();
+    await expectText(palette.active);
+    await page.mouse.move(0, 0);
+    await summary.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(summary).toBeFocused();
+    expect(await summary.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+    await expectText(palette.active);
+    await summary.press('Enter');
+  }
+  await summary.blur();
+  await expect(details).toHaveJSProperty('open', initial);
 }
 
 async function choose(
@@ -565,7 +583,7 @@ async function remainingSceneControls(
 ) {
   expect((await inspector.boundingBox())!.width).toBeGreaterThanOrEqual(320);
   await selectTrack(page, 'text');
-  await selectTrackTab(inspector, c, 'gallery.videoReview.captions');
+  await selectTrackTab(inspector, c, 'gallery.videoReview.captionDisplayTab');
   const captionScene = ui(page, 'gallery.videoReview.captionScene');
   await expect(captionScene).toBeVisible();
   const captionChoice = captionScene.locator(
@@ -603,7 +621,7 @@ async function remainingSceneControls(
   await (initiallyOn ? captionOn : captionOff).click();
   await expect(captionOn).toHaveAttribute('aria-checked', initiallyOn ? 'true' : 'false');
   await expect(captionOff).toHaveAttribute('aria-checked', initiallyOn ? 'false' : 'true');
-  await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.styleHeader');
+  await openVideoHeader(page, inspector, c);
   const header = ui(page, 'window-header-settings');
   await expect(header).toBeVisible();
   const headerRows = header.locator(
@@ -649,7 +667,7 @@ async function remainingSceneControls(
   await presentation.locator('.sniptale-parameter-unlabelled').first().scrollIntoViewIfNeeded();
   await capture(page, info, 'presentation-repaired');
   await selectTrack(page, 'cursorMotion');
-  await selectTrackTab(inspector, c, 'videoEditor.sidebar.cursorFocusPathTitle');
+  await selectTrackTab(inspector, c, 'gallery.videoReview.cameraTab');
   const cursor = ui(page, 'cursorFocusPath.settings');
   await expect(cursor).toBeVisible();
   await checkDisclosureTypography(cursor);
@@ -904,7 +922,7 @@ async function clearControl(
   info: TestInfo,
   numericAppearance: EditAppearance
 ) {
-  await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.styleHeader');
+  await openVideoHeader(page, inspector, c);
   const header = inspector.locator('[data-ui="window-header-settings"]');
   await expect(header).toBeVisible();
   await segmentFit(header.locator('.sniptale-parameter-unlabelled').first(), [

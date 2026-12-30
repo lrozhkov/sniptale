@@ -1,0 +1,117 @@
+'use strict';
+
+const { constants } = require('node:fs');
+const { open } = require('node:fs/promises');
+const { createRequire } = require('node:module');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const { compileFunction } = require('node:vm');
+const { read } = require('read');
+
+const defaultInput = path.join(__dirname, 'default-input.js');
+const question = Symbol('question');
+const parameters = [
+  'exports', 'require', 'module', '__filename', '__dirname', '__basename',
+  'yes', 'config', 'filename', 'dirname', 'basename', 'package', 'prompt', 'res',
+];
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function prompt(label, initial, transform) {
+  if (isRecord(label)) {
+    return { [question]: true, label: label.prompt, initial: label.default, transform: label.transform };
+  }
+  if (typeof initial === 'function') {
+    transform = initial;
+    initial = undefined;
+  }
+  return { [question]: true, label, initial, transform };
+}
+
+async function ask({ label, initial, transform }, field, scope) {
+  for (;;) {
+    const text = await read({ prompt: (label ?? field) + ':', default: initial });
+    try {
+      const answer = transform ? await transform.call(scope, text) : text;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    } catch (error) {
+      if (!error?.notValid) throw error;
+      console.error(error.message);
+    }
+  }
+}
+
+// Resolve fields in declaration order. A deferred field can return its own prompt or nested fields.
+async function resolveField(value, field, scope, active) {
+  const item = await value;
+  if (item === null || (typeof item !== 'object' && typeof item !== 'function')) return item;
+  if (item[question]) return ask(item, field, scope);
+  if (active.has(item)) throw new TypeError('Circular npm init template');
+  active.add(item);
+  try {
+    if (typeof item === 'function') {
+      const result = item.length ? promisify(item).call(scope) : item.call(scope);
+      return await resolveField(result, field, scope, active);
+    }
+    const result = Array.isArray(item) ? [] : field === undefined ? scope.res : {};
+    for (const key of Object.keys(item)) {
+      if (key === '__proto__') throw new TypeError('Invalid npm init template field');
+      result[key] = await resolveField(item[key], key, scope, active);
+    }
+    return result;
+  } finally {
+    active.delete(item);
+  }
+}
+
+async function loadTemplate(file) {
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    if (file !== defaultInput && error.code === 'ENOENT') return loadTemplate(defaultInput);
+    throw error;
+  }
+  try {
+    if (!(await handle.stat()).isFile()) throw new TypeError('Expected an npm init file');
+    return { file, source: await handle.readFile('utf8') };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Entry point for the classic npm init command in init-package-json. */
+module.exports = async function initTemplate(input, context, { backupFile }) {
+  const { yes, config, filename, dirname, basename, package: pkg } = context;
+  if (
+    typeof yes !== 'boolean' ||
+    typeof config?.get !== 'function' ||
+    !isRecord(pkg) ||
+    typeof dirname !== 'string' ||
+    filename !== path.resolve(dirname, 'package.json') ||
+    basename !== path.basename(dirname) ||
+    backupFile !== defaultInput ||
+    typeof input !== 'string' ||
+    !path.isAbsolute(input) ||
+    (input !== defaultInput && input !== config.get('init-module'))
+  ) {
+    throw new TypeError('Invalid npm init template input');
+  }
+
+  const { file, source } = await loadTemplate(input);
+  const template = { exports: {}, filename: file, require: createRequire(file) };
+  const scope = {
+    yes, config, filename, dirname, basename, package: pkg, prompt, res: {},
+    exports: template.exports, module: template, require: template.require,
+    __filename: file, __dirname: path.dirname(file), __basename: path.basename(file),
+  };
+  // npm init templates are trusted CommonJS code. No package data is spliced into the source.
+  const run = compileFunction(source, parameters, { filename: file });
+  run.call(scope, ...parameters.map((key) => scope[key]));
+  const result = await resolveField(template.exports, undefined, scope, new Set());
+  if (!isRecord(result)) throw new TypeError('Expected npm init template fields');
+  return result;
+};

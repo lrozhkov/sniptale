@@ -1,4 +1,15 @@
-import { PreviewRenderResourceError } from './preview-render-resources';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
+import {
+  createPreviewRenderResources,
+  PreviewRenderResourceError,
+} from './preview-render-resources';
+import * as gpu from '../../features/video/composition/canvas/gpu-preview';
+import * as spotlight from '../../features/video/composition/draw/spotlight';
+import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import * as spatial from '../../features/video/composition/canvas/spatial-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
@@ -9,6 +20,7 @@ import { createGlTransitionSelection } from '../../features/video/project/transi
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { editSequence } from '../../features/video/review/montage/commands';
+import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import { createSequenceProjection } from '../../features/video/review/montage/projection';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import type { SequenceTrack } from '../../features/video/review/montage/model';
@@ -94,7 +106,9 @@ function setup(refuseForeground = false) {
           'fill',
           'translate',
           'scale',
+          'rotate',
           'setTransform',
+          'resetTransform',
           'beginPath',
           'lineTo',
           'moveTo',
@@ -120,6 +134,9 @@ function setup(refuseForeground = false) {
         fillStyle: '',
         fillRect(...args: number[]) {
           log('paint')(this.fillStyle, this.globalCompositeOperation, this.globalAlpha, ...args);
+        },
+        createImageData(width: number, height: number) {
+          return { data: new Uint8ClampedArray(width * height * 4), width, height };
         },
         getImageData() {
           const data = new Uint8ClampedArray(dimensions.width * dimensions.height * 4);
@@ -158,7 +175,7 @@ function setup(refuseForeground = false) {
     drawing.dispose();
     for (const release of releases) expect(release).toHaveBeenCalledOnce();
   }
-  return { drawing, readAsset, events, bindings, releases, close, alpha, resources };
+  return { drawing, readAsset, events, bindings, releases, close, alpha, resources, surfaces };
 }
 
 it('borrows a single unmodified source, clips transparent panes and releases a gap', async () => {
@@ -179,6 +196,135 @@ it('borrows a single unmodified source, clips transparent panes and releases a g
   const gap = await drawing.draw(projection(track).frameAt(12), size, bindings, signal);
   expect(events.map((e) => e.op)).toEqual(['clearRect']);
   gap.release();
+  close();
+});
+
+function privacyBinding(itemId: string) {
+  return {
+    id: 'link-' + itemId,
+    kind: 'shape',
+    itemId,
+    time: 'material',
+    position: 'layer',
+  } as const;
+}
+
+it('protects only the bound video before scaling and bypasses a cached raw frame', async () => {
+  const { drawing, events, bindings, close, surfaces } = setup();
+  const region = { ...createReviewPrivacy(1, 4, 0, 'cover'), graphicTrack: upper.id };
+  const top = { ...upper, clips: [{ ...second, bindings: [privacyBinding(region.id)] }] };
+  const lane = { enabled: true, instances: [], shapeClips: [region] };
+  const input = prepareSequenceExecution(
+    { ...sequence, sources: [a, b], tracks: [track, top] },
+    size,
+    { read: vi.fn() },
+    { ...createQuickEditAdvancedContent(), annotationEffects: lane }
+  );
+  const outer = excludeLayerVisuals(
+    { zoomRegions: [], annotationEffects: { lane } },
+    input.sequence
+  );
+  expect(outer.annotationEffects.lane.shapeClips).toEqual([]);
+
+  // The decoder can retain the same frame identity across the region's start and end.
+  bindings.set(second.id, { ...bindings.get(second.id)!, sampleIdentity: {} });
+  async function draw(time: number, playback: boolean) {
+    events.length = 0;
+    const frame = await drawing.draw(
+      input.projection.frameAt(time),
+      size,
+      bindings,
+      signal,
+      input.layerContext,
+      60,
+      playback ? size : undefined
+    );
+    frame.release();
+  }
+  const images = () =>
+    events
+      .filter(({ op }) => op === 'drawImage')
+      .map(({ args }) => surfaces.get(args[0] as HTMLCanvasElement));
+  await draw(0, true);
+  expect(events).toContainEqual({ role: 'sequence-scale', op: second.id, args: [0, 0, 160, 90] });
+  expect(images()).toContain('sequence-scale');
+  for (const [time, playback] of [
+    [1, true],
+    [3.99, true],
+    [2, false],
+  ] as const) {
+    await draw(time, playback);
+    expect(events.filter(({ op }) => op === clip.id || op === second.id)).toEqual([
+      { role: 'sequence-composite', op: clip.id, args: [0, 0, 320, 180] },
+      { role: 'privacy.source', op: second.id, args: [0, 0, 320, 180] },
+    ]);
+    expect(events.filter(({ op }) => op === 'fill').map(({ role }) => role)).toEqual([
+      'privacy.source',
+    ]);
+    expect(images()).toContain('privacy.source');
+    expect(images()).not.toContain('sequence-scale');
+  }
+  await draw(4, true);
+  expect(events.some(({ role }) => role === 'privacy.source')).toBe(false);
+  bindings.delete(second.id);
+  await expect(draw(1, true)).rejects.toThrow('Missing privacy sample');
+  expect(events).toEqual([]);
+  close();
+});
+
+it('covers each retained side of a video dissolve before mixing either recording', async () => {
+  const { drawing, events, bindings, close } = setup();
+  const left = { ...createReviewPrivacy(0, 4, 0, 'cover'), x: 0.125, width: 0.25 };
+  const right = { ...createReviewPrivacy(0, 4, 1, 'cover'), x: 0.625, width: 0.25 };
+  const joined: SequenceTrack = {
+    ...track,
+    clips: [
+      { ...clip, sourceEnd: 4, bindings: [privacyBinding(left.id)] },
+      { ...second, start: 4, bindings: [privacyBinding(right.id)] },
+    ],
+    joins: [
+      {
+        leftId: clip.id,
+        rightId: second.id,
+        settings: { type: 'dissolve', before: 1, after: 1, scope: 'video' },
+      },
+    ],
+  };
+  const input = prepareSequenceExecution(
+    { ...sequence, sources: [a, b], tracks: [joined] },
+    size,
+    { read: vi.fn() },
+    {
+      ...createQuickEditAdvancedContent(),
+      annotationEffects: { enabled: true, instances: [], shapeClips: [left, right] },
+    }
+  );
+  for (const { source } of bindings.values()) source.toVideoFrame = vi.fn();
+  for (const time of [3.5, 4, 4.5]) {
+    events.length = 0;
+    const frame = await drawing.draw(
+      input.projection.frameAt(time),
+      size,
+      bindings,
+      signal,
+      input.layerContext,
+      60,
+      time === 4 ? undefined : size
+    );
+    expect(frame.playback).toBe(time === 4 ? undefined : 'raster');
+    expect(events.filter(({ op }) => op === clip.id || op === second.id)).toEqual([
+      { role: 'privacy.source', op: clip.id, args: [0, 0, 320, 180] },
+      { role: 'privacy.source', op: second.id, args: [0, 0, 320, 180] },
+    ]);
+    const applied = events
+      .filter(({ role, op }) => role === 'privacy.source' && op === 'translate')
+      .map(({ args }) => args);
+    expect(applied).toEqual([
+      [80, 90],
+      [240, 90],
+    ]);
+    frame.release();
+  }
   close();
 });
 
@@ -249,6 +395,37 @@ it('leaves cleared windows transparent without requesting local backgrounds or v
   expect(frame.source).toBe(bindings.get('a1')!.source);
   frame.release();
   close();
+});
+
+it('only prepares the advisory prepass for visible filtered tracks', async () => {
+  const prepareSourcePrepass = vi.fn(async () => {});
+  const create = vi.spyOn(gpu, 'createGpuPreviewRenderer').mockResolvedValue({
+    allocatedBytes: 0,
+    prepareSourcePrepass,
+    render: vi.fn(),
+    dispose: vi.fn(),
+  });
+  const drawing = createSequenceDrawing({ useGpu: () => true });
+  try {
+    const sourceFilters = {
+      version: 1 as const,
+      filters: [createSourceImageFilter('monochrome', 'gray')],
+    };
+    const filtered = { ...track, appearance: { ...track.appearance, sourceFilters } };
+    const visible = { ...sequence, tracks: [filtered] };
+    const hidden: typeof sequence = { ...sequence, tracks: [{ ...filtered, styleHidden: true }] };
+    await drawing.prepareFilters(sequence, true);
+    await drawing.prepareFilters(hidden, true);
+    expect(create).not.toHaveBeenCalled();
+    await drawing.prepareFilters(visible);
+    expect(prepareSourcePrepass).not.toHaveBeenCalled();
+    await drawing.prepareFilters(visible, true);
+    expect(prepareSourcePrepass).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
+  } finally {
+    drawing.dispose();
+    create.mockRestore();
+  }
 });
 
 it('applies the filter to B alone and ignores its legacy local background', async () => {
@@ -860,6 +1037,571 @@ it.each([
   }
 );
 
+it('borrows only a matching paused mask on first hover and still projects each new sample', async () => {
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      moveTo = vi.fn();
+      lineTo = vi.fn();
+      closePath = vi.fn();
+    }
+  );
+  const player = setup();
+  const hover = setup();
+  const paused = createSequenceDrawing({ resources: player.resources, preview: 'player' });
+  const advisory = createSequenceDrawing({ resources: hover.resources, preview: 'advisory' });
+  const retry = createSequenceDrawing({ resources: hover.resources, preview: 'advisory' });
+  const reserve = vi.spyOn(hover.resources, 'bytes');
+  const project = vi.fn();
+  let painting = player;
+  const surfaces: ReturnType<typeof player.resources.canvas>[] = [];
+  const renderer = vi.spyOn(spatial, 'createReviewSpatialRenderer').mockImplementation(() => ({
+    allocations: [],
+    resourceCounters: { managedBytes: 0, peakManagedBytes: 0, canvasCount: 0, peakCanvasCount: 0 },
+    draw: project,
+    dispose: vi.fn(),
+    validateSizes: vi.fn(),
+    surface: (_role, width, height) => {
+      const surface = painting.resources.canvas('test', { width, height });
+      surfaces.push(surface);
+      return surface;
+    },
+  }));
+  const tilt = spatialFocus({ ...zoom, id: 'tilt' });
+  tilt.perspective = { ...tilt.perspective!, rotateY: 15 };
+  const regions = [tilt, { ...zoom, spotlight: { ...createQuickEditSpotlight(), blur: 0 } }];
+  const bindings = regions.map(({ id }) => ({ ...zoomBinding, id: 'bind-' + id, itemId: id }));
+  const execution = prepareSequenceExecution(
+    { ...sequence, sources: [a, b], tracks: [{ ...track, clips: [{ ...clip, bindings }] }] },
+    size,
+    { read: vi.fn() },
+    { ...zoomContent, zoom: { enabled: true, regions } }
+  );
+  const context = execution.layerContext!;
+  const draw = async (owner: typeof paused, time: number, layer = context) => {
+    const frame = execution.projection.frameAt(time);
+    painting = owner === paused ? player : hover;
+    (await owner.draw(frame, size, painting.bindings, signal, layer)).release();
+  };
+  try {
+    advisory.prepareSpatial(context);
+    expect(renderer).not.toHaveBeenCalled();
+    await draw(paused, 2);
+    expect(player.events.some((e) => e.role === 'spotlight.dim' && e.op === 'filtered')).toBe(true);
+    expect(renderer).toHaveBeenCalledOnce();
+    advisory.prepareSpatial({ ...context });
+    expect(renderer).toHaveBeenCalledOnce();
+    advisory.prepareSpatial(context);
+    expect(renderer).toHaveBeenCalledTimes(2);
+    project.mockClear();
+    await draw(advisory, 3);
+    expect(renderer).toHaveBeenCalledTimes(2);
+    expect(reserve).not.toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+    expect(hover.events.some((e) => e.role === 'sequence-layer' && e.op === 'drawImage')).toBe(
+      true
+    );
+    await draw(advisory, 4);
+    expect(project.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(hover.events.filter((e) => e.op === 'a1')).toHaveLength(2);
+    expect(reserve).not.toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+    renderer.mockImplementationOnce(() => {
+      throw new Error('WebGL unavailable during idle preparation');
+    });
+    retry.prepareSpatial(context);
+    expect(renderer).toHaveBeenCalledTimes(3);
+    await draw(retry, 3);
+    expect(renderer).toHaveBeenCalledTimes(4);
+    expect(reserve).not.toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+    paused.dispose();
+    await draw(advisory, 3);
+    expect(reserve).toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+    reserve.mockClear();
+    await draw(advisory, 4);
+    expect(reserve).not.toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+    await draw(advisory, 1.1);
+    expect(reserve).toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+    reserve.mockClear();
+    await draw(advisory, 1.1, { ...context });
+    expect(reserve).toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+  } finally {
+    paused.dispose();
+    advisory.dispose();
+    retry.dispose();
+    renderer.mockRestore();
+    reserve.mockRestore();
+    for (const surface of surfaces) surface.release();
+    player.close();
+    hover.close();
+  }
+});
+
+it('reclaims the previous mask pair when overlapping playback spotlights move on a blended layer', async () => {
+  // Scale UHD and the ledger by the same area ratio. Eight surfaces fit until
+  // the new pair needs its temporary coverage bytes.
+  const maximumManagedBytes = Math.floor((256 * 1024 * 1024) / 12 ** 2);
+  const fixture = setup();
+  const image = (width: number, height: number) => ({
+    data: new Uint8ClampedArray(width * height * 4),
+    width,
+    height,
+  });
+  vi.stubGlobal('Path2D', class {});
+  const pool = createPreviewRenderResources({
+    maximumManagedBytes,
+    maximumCanvases: 28,
+    createCanvas() {
+      const { canvas, context } = fixture.resources.canvas('surface', size);
+      Object.assign(context, {
+        createImageData: image,
+        getImageData: (_x: number, _y: number, width: number, height: number) =>
+          image(width, height),
+      });
+      return canvas;
+    },
+  });
+  const reserve = vi.spyOn(pool, 'bytes');
+  const drawing = createSequenceDrawing({ resources: pool });
+  const focus = { ...createQuickEditSpotlight(), blur: 0 };
+  const draw = async (x: number) => {
+    const regions = [
+      { ...zoom, spotlight: focus },
+      { ...zoom, id: 'moving', spotlight: { ...focus, area: { ...focus.area, x } } },
+    ];
+    const input = prepareSequenceExecution(
+      {
+        ...sequence,
+        sources: [a],
+        tracks: [
+          {
+            ...track,
+            layerStyle: { blend: 'screen' },
+            clips: [
+              {
+                ...clip,
+                bindings: regions.map(({ id }) => ({
+                  ...zoomBinding,
+                  id: 'bind-' + id,
+                  itemId: id,
+                })),
+              },
+            ],
+          },
+        ],
+      },
+      size,
+      { read: vi.fn() },
+      { ...zoomContent, zoom: { enabled: true, regions } }
+    );
+    (
+      await drawing.draw(
+        input.projection.frameAt(2),
+        size,
+        fixture.bindings,
+        signal,
+        input.layerContext,
+        30,
+        size
+      )
+    ).release();
+  };
+  try {
+    await draw(0.1);
+    await draw(0.2);
+    const attempts = reserve.mock.calls.filter(([role]) => role === 'spotlight.coverage');
+    expect(attempts.length).toBeGreaterThanOrEqual(2);
+    expect(
+      reserve.mock.results.some(
+        (result) => result.type === 'throw' && result.value instanceof PreviewRenderResourceError
+      )
+    ).toBe(true);
+    expect(pool.counters.peakManagedBytes).toBeLessThanOrEqual(maximumManagedBytes);
+    reserve.mockClear();
+    await draw(0.2);
+    expect(reserve).not.toHaveBeenCalledWith('spotlight.coverage', expect.anything());
+  } finally {
+    drawing.dispose();
+    fixture.drawing.dispose();
+    pool.dispose();
+    reserve.mockRestore();
+  }
+});
+
+it('reclaims idle UHD filter textures when the next paused layer needs both spotlight masks', async () => {
+  const uhd = { width: 3840, height: 2160 };
+  const pixels = uhd.width * uhd.height;
+  const fixture = setup();
+  const pool = createPreviewRenderResources({
+    maximumManagedBytes: 256 * 1024 * 1024,
+    maximumCanvases: 28,
+    createCanvas: () => fixture.resources.canvas('surface', uhd).canvas,
+  });
+  const drawing = createSequenceDrawing({ resources: pool, useGpu: () => true });
+  const source = fixture.bindings.get(clip.id)!.source;
+  Object.assign(source, { sourceWidth: uhd.width, sourceHeight: uhd.height });
+  source.toVideoFrame = () => ({ close: vi.fn() }) as unknown as VideoFrame;
+  const close = vi.fn();
+  const dispose = vi.fn();
+  const open = vi.spyOn(gpu, 'createGpuPreviewRenderer').mockImplementation(async (options) => {
+    // Output, decoded source and a single rgba16float color pass.
+    const bytes = pixels * (8 + 4 + 8);
+    const retained = options!.reserve!(bytes);
+    return {
+      allocatedBytes: bytes,
+      render: async () => ({ close }) as unknown as ImageBitmap,
+      dispose() {
+        retained.release();
+        dispose();
+      },
+    };
+  });
+  const masks = vi
+    .spyOn(spotlight, 'drawSceneSpotlights')
+    .mockImplementation((_ctx, canvas, _scratch, frames, resources) => {
+      if (!frames.length) return;
+      // Model the projected mask pair without allocating pixel arrays in the test.
+      const dim = resources!.canvas('spotlight.dim', canvas);
+      try {
+        resources!.canvas('spotlight.blur', canvas).release();
+      } finally {
+        dim.release();
+      }
+    });
+  const color = createSourceImageFilter('color', 'track-color');
+  if (color.kind !== 'color') throw new Error('Expected color controls');
+  color.parameters.brightness = 1.15;
+  const input = prepareSequenceExecution(
+    {
+      ...sequence,
+      sources: [{ ...a, ...uhd }],
+      tracks: [
+        {
+          ...track,
+          appearance: { ...track.appearance, sourceFilters: { version: 1, filters: [color] } },
+          clips: [{ ...clip, bindings: [zoomBinding] }],
+          styles: [{ id: 'off', start: 1, end: 4, appearance: { sourceFilters: null } }],
+        },
+      ],
+    },
+    uhd,
+    { read: vi.fn() },
+    {
+      ...zoomContent,
+      zoom: { enabled: true, regions: [{ ...zoom, spotlight: createQuickEditSpotlight() }] },
+    }
+  );
+  const draw = async (time: number) =>
+    (
+      await drawing.draw(
+        input.projection.frameAt(time),
+        uhd,
+        fixture.bindings,
+        signal,
+        input.layerContext
+      )
+    ).release();
+  try {
+    await draw(0);
+    await draw(0.5);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledOnce();
+    expect(dispose).not.toHaveBeenCalled();
+    await draw(2);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(masks.mock.calls.some((call) => call[3].length)).toBe(true);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(pool.counters.managedBytes).toBe(4 * 4 * pixels);
+    await draw(0);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(3);
+  } finally {
+    drawing.dispose();
+    fixture.drawing.dispose();
+    pool.dispose();
+    open.mockRestore();
+    masks.mockRestore();
+  }
+});
+
+it('keeps five 1080p programs together and processes six in order within one scratch budget', async () => {
+  const hd = { width: 1920, height: 1080 };
+  const output = { width: 1280, height: 720 };
+  const fixture = setup();
+  const drawing = createSequenceDrawing({ resources: fixture.resources, useGpu: () => true });
+  const binding = fixture.bindings.get(clip.id)!;
+  const template = projection(track).frameAt(2);
+  const base = template.layers[0]!;
+  const layers = Array.from({ length: 6 }, (_value, index) => {
+    const id = 'track-' + index;
+    const color = createSourceImageFilter('color', id);
+    if (color.kind !== 'color') throw new Error('Expected color controls');
+    color.parameters.brightness = 1.15;
+    const sourceFilters = {
+      version: 1 as const,
+      filters: [color, createSourceImageFilter('blur', 'soft')],
+    };
+    fixture.bindings.set(id, {
+      ...binding,
+      source: {
+        ...binding.source,
+        sourceWidth: hd.width,
+        sourceHeight: hd.height,
+        toVideoFrame: () => ({ close: vi.fn() }) as unknown as VideoFrame,
+      },
+    });
+    return {
+      ...base,
+      trackId: id,
+      opacity: 0.5,
+      clip: { ...base.clip, id },
+      source: { ...base.source, ...hd },
+      appearance: { ...base.appearance, sourceFilters },
+    };
+  });
+  const events: string[] = [];
+  const open = vi.spyOn(gpu, 'createGpuPreviewRenderer').mockResolvedValue({
+    allocatedBytes: 0,
+    dispose: vi.fn(),
+    async render(request) {
+      const { stack } = request.layers[0]!.imageFilters!;
+      expect(stack.filters.map((item) => item.kind)).toEqual(['color', 'blur']);
+      expect(request.output).toEqual(hd);
+      events.push(stack.filters[0]!.id);
+      return { close: () => events.push('release') } as unknown as ImageBitmap;
+    },
+  });
+  const draw = (count: number, compositeFiltered = false) =>
+    drawing.draw(
+      { ...template, layers: layers.slice(0, count) },
+      output,
+      fixture.bindings,
+      signal,
+      undefined,
+      30,
+      hd,
+      undefined,
+      compositeFiltered
+    );
+  try {
+    const native = await draw(5);
+    expect(native.playback).toMatchObject({ planes: expect.any(Array) });
+    native.release();
+    expect(open).not.toHaveBeenCalled();
+    const sequential = await draw(6);
+    expect(sequential.playback).toBe('raster');
+    sequential.release();
+    expect(events).toEqual(layers.flatMap((layer) => [layer.clip.id, 'release']));
+    events.length = 0;
+    const grouped = await draw(5, true);
+    expect(grouped.playback).toBe('raster');
+    const drawImage = vi.fn();
+    grouped.source.draw(
+      { drawImage } as unknown as CanvasRenderingContext2D,
+      0,
+      0,
+      output.width,
+      output.height
+    );
+    expect(drawImage).toHaveBeenCalledOnce();
+    grouped.release();
+    expect(events).toEqual(layers.slice(0, 5).flatMap((layer) => [layer.clip.id, 'release']));
+    expect(open).toHaveBeenCalledOnce();
+  } finally {
+    drawing.dispose();
+    fixture.close();
+    open.mockRestore();
+  }
+});
+
+it('reuses the paused source filter before redrawing each composition, never the final surface', async () => {
+  const { drawing, bindings, events, close } = setup();
+  const binding = bindings.get(clip.id)!;
+  const sourceFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('monochrome', 'track')],
+  };
+  const view = projection({ ...track, appearance: { ...track.appearance, sourceFilters } });
+  const sample = {};
+  for (const sampleIdentity of [sample, sample, {}]) {
+    bindings.set(clip.id, { ...binding, sampleIdentity });
+    (await drawing.draw(view.frameAt(2), size, bindings, signal)).release();
+  }
+  expect(events.filter((event) => event.op === 'filtered')).toHaveLength(2);
+  expect(
+    events.filter((event) => event.role === 'sequence-composite' && event.op === 'drawImage')
+  ).toHaveLength(3);
+  close();
+});
+
+it('keeps track brightness on the native video plane before GPU composition', async () => {
+  const { drawing, bindings, events, close } = setup();
+  const source = bindings.get(clip.id)!.source;
+  source.toVideoFrame = vi.fn();
+  const color = createSourceImageFilter('color', 'track-color');
+  if (color.kind !== 'color') throw new Error('Expected color controls');
+  color.parameters.brightness = 1.15;
+  const sourceFilters = { version: 1 as const, filters: [color] };
+  const frame = projection({
+    ...track,
+    appearance: { ...track.appearance, sourceFilters },
+  }).frameAt(2);
+  const output = { width: 160, height: 90 };
+  const filter = vi.fn();
+  const live = await drawing.draw(frame, output, bindings, signal, undefined, 60, size, {
+    filter,
+    measure: (_phase, read) => read(),
+  });
+  try {
+    expect(live.playback).toMatchObject({
+      planes: [{ source, imageFilters: { stack: sourceFilters, logical: size, projectTime: 2 } }],
+    });
+    expect(events).toHaveLength(0);
+    const ctx = { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+    live.source.draw(ctx, 0, 0, 160, 90);
+    live.source.draw(ctx, 0, 0, 160, 90);
+    expect(events.filter((event) => event.op === 'filtered')).toHaveLength(1);
+    expect(filter.mock.calls).toEqual([
+      ['plane', output],
+      ['planeFallback', output],
+    ]);
+  } finally {
+    live.release();
+    close();
+  }
+});
+
+it('resolves clip overrides, local Off and project-clock grain without replacing the authored stack', async () => {
+  const { drawing, bindings, events, close } = setup();
+  const binding = bindings.get(clip.id)!;
+  const token = {};
+  bindings.set(clip.id, { ...binding, sampleIdentity: token });
+  binding.source.toVideoFrame = vi.fn();
+  const inherited = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('monochrome', 'track')],
+  };
+  const stack = {
+    version: 1 as const,
+    filters: [
+      createSourceImageFilter('vignette', 'edge'),
+      { ...createSourceImageFilter('blur', 'soft'), intensity: 0.25 },
+      createSourceImageFilter('grain', 'grain'),
+      { ...createSourceImageFilter('sepia', 'old'), enabled: false },
+    ],
+  };
+  const view = projection({
+    ...track,
+    appearance: { ...track.appearance, sourceFilters: inherited },
+    clips: [{ ...clip, appearance: { sourceFilters: stack } }],
+    styles: [{ id: 'off', start: 2, end: 3, appearance: { sourceFilters: null } }],
+  });
+  for (const time of [1, 2, 3]) {
+    const live = await drawing.draw(
+      view.frameAt(time),
+      size,
+      bindings,
+      signal,
+      undefined,
+      60,
+      size
+    );
+    if (time === 2) {
+      expect(live.source).toBe(binding.source);
+      expect(live.playback).toBeUndefined();
+    } else
+      expect(live.playback).toMatchObject({
+        planes: [
+          {
+            imageFilters: {
+              stack,
+              logical: size,
+              projectTime: time,
+              reuseToken: token,
+              reuseMode: 'static-program',
+            },
+          },
+        ],
+      });
+    live.release();
+  }
+  expect(events).toHaveLength(0);
+  close();
+});
+
+it.each([
+  'monochrome',
+  'sepia',
+  'sharpen',
+  'pixelate',
+  'blur',
+  'bloom',
+  'vignette',
+  'grain',
+] as const)(
+  'routes %s to the same plane and preserves explicit Off on a video-only dissolve',
+  async (kind) => {
+    const { drawing, bindings, events, close } = setup();
+    for (const { source } of bindings.values()) source.toVideoFrame = vi.fn();
+    const sourceFilters = { version: 1 as const, filters: [createSourceImageFilter(kind, kind)] };
+    const view = projection({
+      ...track,
+      appearance: { ...track.appearance, sourceFilters },
+      clips: [
+        { ...clip, sourceEnd: 4 },
+        { ...second, start: 4, appearance: { sourceFilters: null } },
+      ],
+      joins: [
+        {
+          leftId: clip.id,
+          rightId: second.id,
+          settings: { type: 'dissolve', before: 1, after: 1, scope: 'video' },
+        },
+      ],
+    });
+    const live = await drawing.draw(view.frameAt(4), size, bindings, signal, undefined, 60, size);
+    const planes = live.playback;
+    if (!planes || planes === 'raster') throw Error('Expected native dissolve');
+    expect(planes.planes[0]).toMatchObject({
+      blend: 'over',
+      opacity: 0.5,
+      imageFilters: { stack: sourceFilters, projectTime: 4, logical: size },
+    });
+    expect(planes.planes[1]).toMatchObject({ blend: 'add', opacity: 0.5 });
+    expect(planes.planes[1]?.imageFilters).toBeUndefined();
+    expect(events).toHaveLength(0);
+    live.release();
+    close();
+  }
+);
+
+it.each([true, false])(
+  'shares a filtered sample across a style edge only for equal stacks (%s)',
+  async (same) => {
+    const { drawing, bindings, events, close } = setup();
+    const stack = { version: 1 as const, filters: [createSourceImageFilter('monochrome', 'one')] };
+    const next = same
+      ? structuredClone(stack)
+      : { ...stack, filters: [createSourceImageFilter('sepia', 'two')] };
+    const view = projection({
+      ...track,
+      appearance: { ...track.appearance, sourceFilters: stack },
+      styles: [
+        {
+          id: 'edge',
+          start: 1,
+          end: 5,
+          appearance: { background: paint, sourceFilters: next },
+          enter: { type: 'dissolve', duration: 1 },
+        },
+      ],
+    });
+    const frame = view.frameAt(1.5);
+    expect(frame.layers[0]?.transition).toBeTruthy();
+    (await drawing.draw(frame, size, bindings, signal)).release();
+    expect(events.filter((e) => e.op === 'filtered')).toHaveLength(same ? 1 : 2);
+    close();
+  }
+);
+
 it('hands both plain dissolve frames to GPU playback and keeps a lazy software path', async () => {
   const { drawing, bindings, events, close } = setup();
   for (const { source } of bindings.values()) source.toVideoFrame = vi.fn();
@@ -924,4 +1666,176 @@ it('separates a masked upper video over the composed scene and paints software f
   expect(events.filter((e) => e.op === 'b1')).toHaveLength(1);
   live.release();
   close();
+});
+
+it('renders a blended upper track in isolation in playback and export', async () => {
+  const { drawing, bindings, close, events } = setup();
+  const input = prepareSequenceExecution(
+    {
+      ...sequence,
+      sources: [a, b],
+      tracks: [track, { ...upper, layerStyle: { blend: 'screen' } }],
+    },
+    size,
+    { read: vi.fn() }
+  );
+  for (const preview of [size, undefined]) {
+    const result = await drawing.draw(
+      input.projection.frameAt(0),
+      size,
+      bindings,
+      signal,
+      input.layerContext,
+      30,
+      preview
+    );
+    expect(events.filter((e) => e.op === 'b1').map((e) => e.role)).toEqual([
+      'sequence-layer-style',
+    ]);
+    expect(events.some((e) => e.op === 'a1')).toBe(true);
+    events.length = 0;
+    result.release();
+  }
+  close();
+});
+
+it('stops clipping a track when its matte becomes a connector in preview and export', async () => {
+  const { drawing, bindings, close, events } = setup();
+  const shape = { ...createReviewRectangle(0, 4, 0), graphicTrack: null, radius: 24 };
+  const mask = { sourceId: shape.id, inverted: false, feather: 0 };
+  for (const item of [shape, switchReviewShape(shape, 'arrow')]) {
+    const input = prepareSequenceExecution(
+      { ...sequence, sources: [a, b], tracks: [track, { ...upper, layerStyle: { mask } }] },
+      size,
+      { read: vi.fn() },
+      {
+        ...createQuickEditAdvancedContent(),
+        annotationEffects: { enabled: true, instances: [], shapeClips: [item] },
+      }
+    );
+    for (const preview of [{ width: 640, height: 360 }, undefined]) {
+      const result = await drawing.draw(
+        input.projection.frameAt(0),
+        size,
+        bindings,
+        signal,
+        input.layerContext,
+        30,
+        preview
+      );
+      expect(events.some((e) => e.role === 'sequence-layer-style' && e.op === 'rotate')).toBe(
+        item.kind === 'rectangle'
+      );
+      if (item.kind === 'rectangle') {
+        const scales = events.filter((e) => e.role === 'sequence-layer-style' && e.op === 'scale');
+        expect(scales.at(-1)?.args).toEqual(preview ? [0.5, 0.5] : [1, 1]);
+        expect(
+          events
+            .filter((e) => e.role === 'sequence-layer-style' && e.op === 'roundRect')
+            .at(-1)
+            ?.args.at(-1)
+        ).toBe(24);
+      }
+      events.length = 0;
+      result.release();
+    }
+  }
+  close();
+});
+
+it('keeps the lower layer and the source scale under a trimmed header during playback and export', async () => {
+  const { drawing, events, bindings, close } = setup();
+  const frame = projection(track, {
+    ...upper,
+    position: track.position,
+    clips: [{ ...second, framing: { crop: { x: 0, y: 0, width: 1, height: 0.2 } } }],
+  }).frameAt(0);
+  for (const playback of [size, undefined]) {
+    events.length = 0;
+    const rendered = await drawing.draw(frame, size, bindings, signal, undefined, 60, playback);
+    expect(
+      events.filter((e) => ['a1', 'b1'].includes(e.op)).map(({ op, args }) => [op, args])
+    ).toEqual([
+      ['a1', [0, 0, 320, 180]],
+      ['b1', [0, 0, 320, 180]],
+    ]);
+    expect(events).toContainEqual(expect.objectContaining({ op: 'rect', args: [0, 0, 320, 36] }));
+    rendered.release();
+  }
+  close();
+});
+
+it('uses both source masks across a video-only join without borrowing either original', async () => {
+  const { drawing, events, bindings, close } = setup();
+  const view = projection({
+    ...track,
+    clips: [
+      { ...clip, sourceEnd: 4, framing: { crop: { x: 0, y: 0, width: 1, height: 0.2 } } },
+      { ...second, start: 4, framing: { crop: { x: 0.5, y: 0, width: 0.5, height: 1 } } },
+    ],
+    joins: [
+      {
+        leftId: 'a1',
+        rightId: 'b1',
+        settings: { type: 'dissolve', before: 1, after: 1, scope: 'video' },
+      },
+    ],
+  });
+  for (const at of [3.5, 4, 4.5]) {
+    events.length = 0;
+    (await drawing.draw(view.frameAt(at), size, bindings, signal)).release();
+    const masks = events.filter((item) => item.op === 'rect').map((item) => item.args);
+    expect(masks).toContainEqual([0, 0, 320, 36]);
+    expect(masks).toContainEqual([160, 0, 160, 180]);
+  }
+  close();
+});
+
+it('reflows browser controls at the visible width and scales the whole decorated clip', async () => {
+  const { drawing, bindings, close, resources } = setup();
+  const output = { width: 1920, height: 1184 };
+  const assets: { width: number; height: number; svg: string }[] = [];
+  effects.header.mockImplementation(
+    async (url: string, _signal: AbortSignal, { backing }: { backing: typeof output }) => {
+      assets.push({ ...backing, svg: decodeURIComponent(url) });
+      return { ...backing, close: vi.fn() };
+    }
+  );
+  async function paint(width: number, scale: number, owner = drawing) {
+    const crop = { x: 0, y: 0, width, height: 1 };
+    const layer = {
+      ...track,
+      appearance: { ...track.appearance, windowHeader: DEFAULT_WINDOW_HEADER },
+      clips: [{ ...clip, framing: { crop, scale } }],
+    };
+    const edit = createSequenceProjection({ ...sequence, tracks: [layer] }, undefined, output);
+    (await owner.draw(edit.frameAt(1), output, bindings, signal)).release();
+    return assets.at(-1)!;
+  }
+  try {
+    const cropped = await paint(0.5, 1);
+    const smaller = await paint(0.5, 0.75);
+    await paint(0.5, 0.75);
+    expect(assets).toHaveLength(2);
+    expect.soft(cropped).toMatchObject({ width: 960, height: 104 });
+    expect.soft(smaller.height).toBe(78);
+    expect(smaller.width).toBe(720);
+    for (const preview of ['player', 'advisory'] as const) {
+      const owner = createSequenceDrawing({ resources, preview });
+      try {
+        expect(await paint(0.5, 0.75, owner)).toEqual(smaller);
+      } finally {
+        owner.dispose();
+      }
+    }
+    expect(assets).toHaveLength(4);
+    for (const { width, height, svg } of assets) {
+      const match = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg)!;
+      expect.soft(width / Number(match[1])).toBeCloseTo(height / Number(match[2]), 6);
+      expect(svg).toContain('width="28" height="28"');
+    }
+  } finally {
+    close();
+    effects.header.mockReset();
+  }
 });

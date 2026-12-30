@@ -177,6 +177,7 @@ export function useReviewEdits(props: {
           ...range,
           rate: before?.kind === 'speed' ? before.rate : rate,
           audio: before?.kind === 'speed' ? before.audio : audio,
+          ...(before?.kind === 'speed' && before.ramp ? { previous: before } : {}),
         })
       : createReviewCut(range);
   };
@@ -318,8 +319,14 @@ export function useReviewEdits(props: {
     audio,
     changeRate: setRate,
     changeAudio: setAudio,
-    changeSelectedRate: (value: Speed['rate']) =>
-      selected?.kind === 'speed' ? props.commit(selected, { ...selected, rate: value }) : undefined,
+    changeSelectedRate: (rate: Speed['rate'], ramp?: Speed['ramp']) => {
+      if (selected?.kind !== 'speed') return;
+      if (rate === 1) return props.commit(selected, null);
+      const after = { ...selected, rate };
+      if (ramp) after.ramp = ramp;
+      else delete after.ramp;
+      return props.commit(selected, after);
+    },
     changeSelectedAudio: (value: Speed['audio']) =>
       selected?.kind === 'speed'
         ? props.commit(selected, { ...selected, audio: value })

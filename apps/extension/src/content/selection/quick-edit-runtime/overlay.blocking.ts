@@ -14,7 +14,7 @@ export function ensureQuickEditBlockingOverlay(state: QuickEditOverlayState): vo
     inset: 0;
     background: transparent;
     z-index: 2147483644;
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     display: none;
     pointer-events: none;
   `;

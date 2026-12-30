@@ -69,6 +69,27 @@ it('scans every canonical lock in one process and persists normalized source pat
   });
 });
 
+it.each(['empty', 'nonempty'])('rejects %s partial OSV results on exit 127', (variant) => {
+  const { configPath, root } = createOwnerFixture();
+  const reportPath = '.tmp/osv.json';
+  const stdout = variant === 'empty' ? '{"results":[]}' : vulnerableOutput(root);
+
+  expect(() =>
+    runOsvCheck({
+      configPath,
+      executable: 'osv-scanner',
+      reportPath,
+      root,
+      runCommandImpl: () => ({
+        status: 127,
+        stdout,
+        stderr: 'extraction failed on specified lockfile',
+      }),
+    })
+  ).toThrow(expect.objectContaining({ kind: 'unexpected-exit', exitCode: 127 }));
+  expect(fs.existsSync(path.join(root, reportPath))).toBe(false);
+});
+
 it('rejects a scanner result for a lock outside the requested closure', () => {
   const { configPath, root } = createOwnerFixture();
   expect(() =>

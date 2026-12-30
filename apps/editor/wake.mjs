@@ -349,6 +349,10 @@ export function bindReviewClient(call, env, channel, input, createAdapter = wake
     }
     if (request.type !== 'review.attach') return call(request);
     if (binding?.requestId === request.requestId) return call(request);
+    if (call.checkApi) {
+      await call.checkApi();
+      if (closed) throw new Error('closed');
+    }
     let adapter = createAdapter(request.client, env, channel);
     let status;
     try {
@@ -363,6 +367,7 @@ export function bindReviewClient(call, env, channel, input, createAdapter = wake
     } catch (error) {
       adapter?.detach();
       if (
+        error.message !== 'incompatible-editor-api' &&
         !closed &&
         !status &&
         adapter &&

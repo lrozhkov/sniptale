@@ -204,6 +204,31 @@ await import('./child.mjs');
     ).toEqual({ origins: [], unresolved: [] });
   });
 
+  it('resolves only the exact bench transport and Windows process entries', () => {
+    const authority = 'tooling/test/e2e/bench/transport.mjs';
+    const result = collectSourceInvocationOrigins({
+      authority,
+      source: `
+const self = fileURLToPath(new URL('./transport.mjs', import.meta.url));
+execFile('/usr/bin/flock', ['-x', '-o', 'tooling/bin/lock.mjs', process.execPath, self]);
+runBenchNodeEntry('tooling/test/e2e/bench/windows.mjs', lab, ...args);
+execFile('/usr/bin/flock', ['-x', '-o', self, 'echo', 'tooling/bin/other.mjs']);
+execFile('/usr/bin/flock', ['-n', '-o', self, process.execPath, 'tooling/bin/other.mjs']);
+`,
+    });
+    expect(result.unresolved).toEqual([]);
+    expect(result.origins.map(({ target }) => target)).toEqual([
+      authority,
+      'tooling/test/e2e/bench/windows.mjs',
+    ]);
+    expect(
+      collectSourceInvocationOrigins({
+        authority: 'tooling/bin/other.mjs',
+        source: "runBenchNodeEntry('tooling/bin/child.mjs');",
+      }).origins
+    ).toEqual([]);
+  });
+
   it('resolves a Node child under an exclusive flock without promoting the lock file', () => {
     const result = collectSourceInvocationOrigins({
       authority: 'tooling/bin/parent.mjs',

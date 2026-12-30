@@ -42,6 +42,8 @@ export interface NumericValueFieldProps {
   /** Control density: 'compact' uses the 28px toolbar height and tight side steppers. */
   density?: 'default' | 'compact' | undefined;
   disabled?: boolean | undefined;
+  /** Keep an active input focused and read-only during a pending step. */
+  keepFocusOnDisable?: boolean | undefined;
   /** Focus presentation: 'accent-box' draws an accent border box, 'quiet' a thin accent line. */
   focusAppearance?: 'accent-box' | 'quiet' | undefined;
   invalid?: boolean | undefined;
@@ -161,6 +163,7 @@ function NumericValueFieldView({
         draft={state.draft}
         mixed={props.value === null}
         disabled={props.disabled === true}
+        readOnly={props.keepFocusOnDisable === true && props.disabled === true && state.editing}
         keyboardStep={props.keyboardStep !== false}
         stateRef={committedState}
         pointerFocus={pointerFocus}
@@ -235,6 +238,7 @@ const NumericValueInput = memo(function NumericValueInput({
   draft,
   mixed,
   disabled,
+  readOnly,
   keyboardStep,
   stateRef,
   pointerFocus,
@@ -244,6 +248,7 @@ const NumericValueInput = memo(function NumericValueInput({
   draft: string;
   mixed: boolean;
   disabled: boolean;
+  readOnly: boolean;
   keyboardStep: boolean;
   stateRef: RefObject<ReturnType<typeof useNumericValueFieldState>>;
   pointerFocus: boolean;
@@ -254,7 +259,9 @@ const NumericValueInput = memo(function NumericValueInput({
       ref={stateRef.current.inputRef}
       data-pointer-focus={pointerFocus || undefined}
       aria-label={label}
-      disabled={disabled}
+      disabled={disabled && !readOnly}
+      readOnly={readOnly}
+      aria-disabled={readOnly || undefined}
       inputMode="decimal"
       size={Math.max(1, draft.length)}
       type="text"
@@ -267,10 +274,10 @@ const NumericValueInput = memo(function NumericValueInput({
         stateRef.current.commitDraft();
       }}
       onKeyDown={(event) => {
+        if (disabled) return;
         setPointerFocus(false);
         if (
           keyboardStep &&
-          !disabled &&
           !event.defaultPrevented &&
           !event.nativeEvent.isComposing &&
           !event.altKey &&

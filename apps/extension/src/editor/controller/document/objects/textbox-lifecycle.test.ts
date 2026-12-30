@@ -16,6 +16,7 @@ import {
   attachEditorTextboxLifecycle,
   beginEditorTextboxEditing,
   cancelEditorTextboxEditing,
+  setEditingTextboxFont,
 } from './textbox-lifecycle';
 import {
   readEditorDrawingObject,
@@ -91,6 +92,32 @@ it('captures and restores text plus drawing metadata after Fabric already entere
   expect(textbox.sniptaleDrawingJson).toBe(originalDrawingJson);
   expect(readEditorDrawingObject(textbox)).toEqual(originalDrawing);
   expect(onCommit).not.toHaveBeenCalled();
+});
+
+it('preserves a committed font and the current draft when later typing is cancelled', () => {
+  const textbox = createTextbox('Original');
+  attachEditorTextboxLifecycle(textbox, { onCommit: vi.fn(), onEmpty: vi.fn() });
+  writeEditorDrawingObject(textbox, {
+    id: 'text-a',
+    kind: 'text',
+    text: textbox.text,
+    fontSize: 24,
+    fontFamily: 'sans',
+    color: '#222222',
+    backgroundColor: null,
+    bounds: { x: 10, y: 20, width: 120, height: 40 },
+  });
+  textbox.enterEditing();
+  textbox.text = 'Черновик';
+  expect(setEditingTextboxFont(textbox, 'face-literata')).toBe(true);
+  textbox.text = 'discarded';
+  cancelEditorTextboxEditing(textbox);
+  expect(textbox.text).toBe('Черновик');
+  expect(textbox.fontFamily).toContain('Sniptale-face-literata');
+  expect(readEditorDrawingObject(textbox)).toMatchObject({
+    text: 'Черновик',
+    fontFamily: 'face-literata',
+  });
 });
 
 it('removes a cancelled empty draft without committing history', () => {

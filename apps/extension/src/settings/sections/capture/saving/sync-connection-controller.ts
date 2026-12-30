@@ -1,19 +1,29 @@
+import type { SyncConnectionAuthentication as Authentication } from '../../../../composition/persistence/remote-connection/model';
+import { S3_ACCOUNT_ID, s3Prefix } from '../../../../contracts/sync-s3';
+import type { ConnectionInput } from './sync-connection-input';
 import type { SyncCheckpointInterval } from '../../../../composition/persistence/sync-capture/contracts';
 import {
+  planLocalOnly,
   readRetainedNativePresence,
-  type RetainedLibraryPlan,
+  RetainedLibraryNotReadyError,
+  type LocalOnlyPlan,
 } from '../../../../workflows/sync-transfer/retained-library';
 import type { createSyncProductClient } from '../../../../platform/runtime-messaging/sync-product-client';
 import type {
   SyncProductResult,
+  SyncProductFailureCode,
+  SyncWorkspaceDiscoveryIssueCode,
   SyncProductStatus,
   SyncWorkspaceDiscovery,
 } from '../../../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 
-type Authentication = { kind: 'basic'; username: string; password: string };
+type S3Failure = 's3Authentication' | 's3AccessDenied' | 's3WorkspaceInvalid';
+
 type Message =
   | 'connectionResumed'
   | 'credentialsSaved'
+  | S3Failure
+  | 'invalidS3Address'
   | 'serverAccessGranted'
   | 'failed'
   | 'checkpointSaved'
@@ -22,12 +32,16 @@ type Message =
   | 'checkpointFailed'
   | 'refreshing'
   | 'refreshed'
+  | 'catalogIncomplete'
+  | 'catalogCapacity'
+  | 'catalogStorage'
   | 'invalidUrl'
   | 'permissionDenied'
   | 'abandonFailed'
   | 'localOnlyReady'
   | 'localOnlyFailed'
   | 'localOnlyPending'
+  | 'localOnlyQueueHint'
   | 'localOnlyCancelled'
   | 'localOnlySyncNotReady'
   | 'localOnlyReadyHistoryGap';
@@ -42,7 +56,36 @@ export interface SyncConnectionViewState {
   busy: boolean;
   message: Message | null;
   catalogJob: string | null;
-  localOnly: { plan: RetainedLibraryPlan; phase: 'confirm' | 'preparing' | 'cancelling' } | null;
+  localOnly: {
+    plan: LocalOnlyPlan;
+    phase: 'confirm' | 'preparing' | 'cancelling';
+    changed?: true;
+  } | null;
+  localOnlyCheckedAt?: number;
+}
+
+/** Show only fixed recovery instructions for a rejected S3 request. */
+export function s3ConnectionFailure(
+  code: SyncProductFailureCode | SyncWorkspaceDiscoveryIssueCode | null
+): S3Failure | null {
+  if (code === 'authentication') return 's3Authentication';
+  if (code === 'access-denied') return 's3AccessDenied';
+  if (code === 'invalid-workspace') return 's3WorkspaceInvalid';
+  return null;
+}
+
+function catalogFailure(code: SyncProductFailureCode | null, s3: boolean): Message {
+  if (code === 'metadata-limit') return 'catalogCapacity';
+  if (code === 'catalog-storage') return 'catalogStorage';
+  if (code === 'invalid-data') return 'catalogIncomplete';
+  return s3 ? (s3ConnectionFailure(code) ?? 'failed') : 'failed';
+}
+
+function localOnlyFailure(error: unknown): Message {
+  if (error instanceof Error && error.name === 'AbortError') return 'localOnlyCancelled';
+  if (error instanceof RetainedLibraryNotReadyError)
+    return error.code === 'pending-outgoing' ? 'localOnlyQueueHint' : 'localOnlySyncNotReady';
+  return 'localOnlyFailed';
 }
 
 interface Ports {
@@ -51,13 +94,6 @@ interface Ports {
   ensureUnlocked?: () => Promise<void>;
   readLocalPresence?: () => Promise<boolean>;
   onChange: (state: SyncConnectionViewState) => void;
-}
-interface ConnectionInput {
-  mode: 'create' | 'join';
-  url: string;
-  account: string;
-  username: string;
-  password: string;
 }
 
 function selectedWorkspaceOrigin(value: string): string | null {
@@ -163,10 +199,12 @@ class SyncConnectionController {
 
   updateAuthentication(authentication: Authentication, onSaved: () => void): Promise<void> {
     const connection = this.state.status?.connection;
-    if (!connection) return Promise.resolve();
+    if (!connection || Boolean(connection.s3) !== (authentication.kind === 's3'))
+      return Promise.resolve();
+    const generation = this.setupGeneration;
     return this.execute(async () => {
       await this.ports.ensureUnlocked?.();
-      if (!this.active) return;
+      if (!this.active || generation !== this.setupGeneration) return;
       let result: SyncProductResult;
       try {
         result = await this.ports.client.updateConnectionAuthentication({
@@ -222,15 +260,21 @@ class SyncConnectionController {
     });
   }
 
-  invalidateSetup(): void {
+  invalidateSetup(credentialsOnly = false): void {
     ++this.setupGeneration;
     ++this.statusRevision;
     this.setupEdited = true;
-    const keepReady =
-      this.state.status?.workspace?.phase === 'ready' && !this.state.setupInvalidated;
+    const workspace = this.state.status?.workspace;
+    const retryAllocation =
+      credentialsOnly &&
+      workspace?.source.kind === 'allocation' &&
+      !this.state.busy &&
+      this.state.status?.workspaceJob?.state !== 'running';
+    const keepSource =
+      !this.state.setupInvalidated && (workspace?.phase === 'ready' || retryAllocation);
     this.publish({
       discovery: null,
-      setupInvalidated: !keepReady && Boolean(this.state.status?.workspace || this.state.busy),
+      setupInvalidated: !keepSource && Boolean(workspace || this.state.busy),
     });
     if (!this.state.busy && this.state.status?.workspaceJob?.state === 'running')
       void this.abandon();
@@ -264,23 +308,25 @@ class SyncConnectionController {
           this.state.status?.workspaceJob?.state === 'running')
       )
         return;
-      const url = input.url.trim();
-      const accountId = input.account.trim();
+      const { url, accountId, authentication, s3 } = input;
+      if (
+        Boolean(s3) !== (authentication.kind === 's3') ||
+        (workspace && Boolean(workspace.s3) !== Boolean(s3)) ||
+        (s3 && (accountId !== S3_ACCOUNT_ID || s3Prefix(s3, url) === null))
+      ) {
+        this.publish({ message: 'invalidS3Address' });
+        return;
+      }
       if (!(await this.requestPermission(url)) || generation !== this.setupGeneration) return;
       this.setupEdited = false;
       this.publish({ discovery: null, setupInvalidated: false });
-      const authentication: Authentication = {
-        kind: 'basic',
-        username: input.username,
-        password: input.password,
-      };
+      const target = { accountId, authentication, ...(s3 ? { s3 } : {}) };
       const result =
         input.mode === 'create'
-          ? await this.ports.client.createWorkspace({ parentUrl: url, accountId, authentication })
+          ? await this.ports.client.createWorkspace({ parentUrl: url, ...target })
           : await this.ports.client.discoverWorkspace({
               rootUrl: url,
-              accountId,
-              authentication,
+              ...target,
               previous: workspace?.source ?? null,
             });
       await this.receiveWorkspaceResult(result, onEnrolled, generation);
@@ -291,7 +337,13 @@ class SyncConnectionController {
     const discovery = this.state.discovery;
     const candidate = discovery?.candidates[index];
     const workspace = this.state.status?.workspace;
-    if (!discovery || !candidate || !workspace || !sameSource(workspace.source, discovery.source))
+    if (
+      !discovery ||
+      !candidate ||
+      !workspace ||
+      Boolean(workspace.s3) !== (authentication.kind === 's3') ||
+      !sameSource(workspace.source, discovery.source)
+    )
       return Promise.resolve();
     const generation = this.setupGeneration;
     return this.execute(async () => {
@@ -322,6 +374,7 @@ class SyncConnectionController {
     if (
       this.state.setupInvalidated ||
       !workspace ||
+      Boolean(workspace.s3) !== (authentication.kind === 's3') ||
       (action === 'enroll' && (workspace.phase !== 'ready' || !storageConfirmed)) ||
       (action === 'retry' && (workspace.phase === 'allocating' || workspace.source.kind === 'join'))
     )
@@ -330,6 +383,10 @@ class SyncConnectionController {
     return this.execute(async () => {
       if (!(await this.requestPermission(workspace.rootUrl)) || generation !== this.setupGeneration)
         return;
+      if (action === 'enroll') {
+        await this.ports.ensureUnlocked?.();
+        if (!this.active || generation !== this.setupGeneration) return;
+      }
       const result =
         action === 'enroll'
           ? await this.ports.client.enrollWorkspace({
@@ -369,25 +426,24 @@ class SyncConnectionController {
   }
 
   prepareLocalOnly(): Promise<void> {
+    const connection = this.state.status?.connection;
+    if (connection?.phase !== 'active') return Promise.resolve();
     return this.execute(async () => {
-      const { planRetainedLibrary, RetainedLibraryNotReadyError } =
-        await import('../../../../workflows/sync-transfer/retained-library');
-      let plan: RetainedLibraryPlan | null;
+      const abort = new AbortController();
+      this.localOnlyAbort = abort;
+      this.publish({ message: 'refreshing' });
       try {
-        plan = await planRetainedLibrary();
+        const plan = await planLocalOnly(connection.expected, abort.signal);
+        if (this.active && !abort.signal.aborted)
+          this.publish({ localOnly: { plan, phase: 'confirm' }, message: null });
       } catch (error) {
-        if (error instanceof RetainedLibraryNotReadyError) {
-          this.publish({ message: 'localOnlySyncNotReady' });
-          return;
+        if (this.active && !abort.signal.aborted) {
+          this.publish({ message: localOnlyFailure(error) });
+          await this.readStatus();
         }
-        throw error;
+      } finally {
+        if (this.localOnlyAbort === abort) this.localOnlyAbort = null;
       }
-      if (!this.active) return;
-      if (!plan) {
-        await this.readStatus();
-        return;
-      }
-      this.publish({ localOnly: { plan, phase: 'confirm' } });
     }, 'localOnlyFailed');
   }
 
@@ -402,25 +458,32 @@ class SyncConnectionController {
         const { switchLibraryToLocalOnly, LocalOnlySwitchError } =
           await import('../../../../workflows/sync-transfer/local-only');
         try {
-          const history = await switchLibraryToLocalOnly(selected.plan, abort.signal);
-          if (this.active)
-            this.publish({
-              localOnly: null,
-              message: history === 'incomplete' ? 'localOnlyReadyHistoryGap' : 'localOnlyReady',
-            });
+          const result = await switchLibraryToLocalOnly(selected.plan, abort.signal);
+          if (!this.active) return;
+          if (result.kind === 'review') {
+            abort.signal.throwIfAborted();
+            this.publish({ localOnly: { plan: result.plan, phase: 'confirm', changed: true } });
+            return;
+          }
+          this.publish({
+            localOnly: null,
+            localOnlyCheckedAt: result.checkedAt,
+            message:
+              result.history === 'incomplete' ? 'localOnlyReadyHistoryGap' : 'localOnlyReady',
+          });
         } catch (error) {
-          if (this.active)
-            this.publish({
-              localOnly: null,
-              message:
-                error instanceof Error && error.name === 'AbortError'
-                  ? 'localOnlyCancelled'
-                  : error instanceof LocalOnlySwitchError && error.code === 'pending-outgoing'
-                    ? 'localOnlyPending'
-                    : 'localOnlyFailed',
-            });
+          if (!this.active) return;
+          this.publish({
+            localOnly: null,
+            message:
+              error instanceof LocalOnlySwitchError && error.code === 'pending-outgoing'
+                ? 'localOnlyPending'
+                : localOnlyFailure(error),
+          });
         }
         if (this.active) await this.readStatus();
+      } catch (error) {
+        if (this.active) this.publish({ localOnly: null, message: localOnlyFailure(error) });
       } finally {
         if (this.localOnlyAbort === abort) this.localOnlyAbort = null;
       }
@@ -634,7 +697,10 @@ class SyncConnectionController {
         message:
           result.job?.state === 'ready' && result.completion?.kind === 'catalog'
             ? 'refreshed'
-            : 'failed',
+            : catalogFailure(
+                result.job?.failureCode ?? null,
+                Boolean(this.state.status?.connection?.s3 ?? this.state.status?.workspace?.s3)
+              ),
         catalogJob: null,
       });
     } catch {

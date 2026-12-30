@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  DEFAULT_VIDEO_CURSOR_EFFECT_COLOR,
   DEFAULT_VIDEO_CURSOR_EFFECTS,
   type VideoCursorEffectSettings,
 } from '@sniptale/runtime-contracts/video/types/types';
@@ -17,7 +18,7 @@ function dimmingMask(radius: number) {
 
 function clickAppearance(effects: VideoCursorEffectSettings): CSSProperties {
   const effect = effects.clickEffect ?? 'ripple';
-  const color = effects.clickColor ?? 'var(--sniptale-color-accent)';
+  const color = effects.clickColor ?? DEFAULT_VIDEO_CURSOR_EFFECT_COLOR;
   const pulses = effects.clickPulses ?? 1;
   return {
     width: effects.clickSize,
@@ -125,7 +126,7 @@ export function VideoRecordingSpotlight(props: {
   cursorEffects?: VideoCursorEffectSettings;
 }) {
   const effects = props.cursorEffects ?? DEFAULT_VIDEO_CURSOR_EFFECTS;
-  const haloColor = effects.haloColor ?? 'var(--sniptale-color-accent)';
+  const haloColor = effects.haloColor ?? DEFAULT_VIDEO_CURSOR_EFFECT_COLOR;
   const [clickPoint, setClickPoint] = useState<SpotlightClick>(null);
   const haloRef = useRef<HTMLDivElement>(null);
   const dimmingRef = useRef<HTMLDivElement>(null);

@@ -1,5 +1,5 @@
 import { numericControl, openNumericControl } from '../support/inspector-numeric';
-import { chooseInspectorValue } from '../support/inspector-utilities';
+import { chooseInspectorValue, openPreviewDiagnostics } from '../support/inspector-utilities';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
@@ -555,12 +555,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           const gpu = await cameraRectangleColors(main, camera.placement);
           await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
           const panel = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
-          await panel
-            .getByRole('button', { name: label('editor.scene.previewRenderer'), exact: true })
-            .click();
-          await page
-            .getByRole('option', { name: label('editor.scene.previewRendererLegacy'), exact: true })
-            .click();
+          await openPreviewDiagnostics(panel);
+          await chooseInspectorValue(
+            page,
+            panel,
+            label('editor.scene.previewRenderer'),
+            label('editor.scene.previewRendererLegacy')
+          );
           await panel.press('Escape');
           await expect(inspector).toBeVisible();
           await changeOffset('0');
@@ -778,12 +779,13 @@ test('Gallery unsupported camera admits actual VFR source in GPU and Standard', 
     if (!gpuFront) throw new Error('Accepted GPU camera publication is unavailable');
     await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
     const panel = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
-    await panel
-      .getByRole('button', { name: label('editor.scene.previewRenderer'), exact: true })
-      .click();
-    await page
-      .getByRole('option', { name: label('editor.scene.previewRendererLegacy'), exact: true })
-      .click();
+    await openPreviewDiagnostics(panel);
+    await chooseInspectorValue(
+      page,
+      panel,
+      label('editor.scene.previewRenderer'),
+      label('editor.scene.previewRendererLegacy')
+    );
     await panel.press('Escape');
     try {
       await expect
@@ -952,12 +954,13 @@ test('Gallery declined private camera keeps selected source and EOF in GPU and S
     const mainTime = await master.evaluate((video: HTMLVideoElement) => video.currentTime);
     await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
     const panel = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
-    await panel
-      .getByRole('button', { name: label('editor.scene.previewRenderer'), exact: true })
-      .click();
-    await page
-      .getByRole('option', { name: label('editor.scene.previewRendererLegacy'), exact: true })
-      .click();
+    await openPreviewDiagnostics(panel);
+    await chooseInspectorValue(
+      page,
+      panel,
+      label('editor.scene.previewRenderer'),
+      label('editor.scene.previewRendererLegacy')
+    );
     await panel.press('Escape');
     await openCamera();
     if (!(await owner.isVisible())) await layout.click();

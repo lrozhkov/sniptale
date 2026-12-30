@@ -82,10 +82,12 @@ it('embeds bundled variable fonts, roles and licenses without executable content
   );
   expect(css).toMatch(/body\s*\{[^}]*font-family: var\(--sniptale-font-interface\)/u);
   for (const selector of ['tour-hint-text', 'tour-hint-action-title', 'tour-navigation-text']) {
-    expect(css).toContain(`.${selector} {\n  font-family: var(--sniptale-font-document-sans);`);
+    expect(css).toContain(
+      `.${selector} {\n  font-family: var(--tour-text-font, var(--sniptale-font-document-sans));`
+    );
   }
   expect(css).toContain(
-    '.tour-navigation-content h1 {\n  font-family: var(--sniptale-font-document-sans);'
+    '.tour-navigation-content h1 {\n  font-family: var(--tour-text-font, var(--sniptale-font-document-sans));'
   );
   expect(css.match(/url\([^)]*\)/gu)).toHaveLength(2);
   expect(css).not.toContain('@fontsource');
@@ -106,6 +108,55 @@ it('embeds bundled variable fonts, roles and licenses without executable content
   expect(doc.querySelector('meta[http-equiv]')?.getAttribute('content')).toContain(
     'font-src data:;'
   );
+});
+
+it('sends default and explicit Golos captions to validation without embedding another face', async () => {
+  const input = fixture();
+  const slide = input.tour.slides[0]!;
+  if (slide.kind !== 'image') throw new Error('Expected image');
+  slide.actions[0]!.object.text = '漢字';
+  const embedFonts = vi.fn().mockResolvedValue({ css: '', licenses: '' });
+  for (const font of ['sans', 'face-golos'] as const) {
+    input.tour.style.textAppearance.font = font;
+    const html = await buildTourPlayerHtml({ ...input, embedFonts });
+    expect(embedFonts.mock.lastCall?.[0].get('face-golos')).toContain('漢字');
+    expect(embedFonts.mock.lastCall?.[1]).toEqual([]);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    expect(doc.querySelector('style')?.textContent?.match(/@font-face/gu)).toHaveLength(2);
+    expect(doc.querySelector('[data-tour-font-licenses]')).toBeNull();
+  }
+  embedFonts.mockResolvedValue({ css: '</style>', licenses: '' });
+  await expect(buildTourPlayerHtml({ ...input, embedFonts })).rejects.toThrow('Tour font');
+});
+
+it('embeds only effective caption fonts through the library and escapes license text', async () => {
+  const input = fixture();
+  input.tour.style.textAppearance.font = 'face-literata';
+  const slide = input.tour.slides[0]!;
+  if (slide.kind !== 'image') throw new Error('Expected image');
+  slide.actions[0]!.object.text = 'Special caption';
+  input.tour.style.hotspotAppearance = { ...input.tour.style.textAppearance, font: 'face-oswald' };
+  await expect(buildTourPlayerHtml(input)).rejects.toThrow('Tour font is unavailable');
+  const licenses = '</pre><script>alert(1)</script>';
+  const css =
+    '@font-face{font-family:"Sniptale-face-literata";src:url("data:font/woff2;base64,AA==")}';
+  const embedFonts = vi.fn().mockResolvedValue({ css, licenses });
+  const html = await buildTourPlayerHtml({ ...input, embedFonts });
+  const usage = embedFonts.mock.calls[0]?.[0] as Map<string, string>;
+  expect([...usage.keys()]).toEqual(['face-literata']);
+  expect(embedFonts.mock.calls[0]?.[1]).toEqual(['face-literata']);
+  expect(usage.get('face-literata')).toContain('Special caption');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  expect(doc.querySelector('style')?.textContent).toContain(css);
+  expect(doc.querySelector('[data-tour-font-licenses]')?.textContent).toBe(licenses);
+  expect(doc.querySelectorAll('script')).toHaveLength(2);
+  embedFonts.mockResolvedValue({ css: '</style><script>alert(1)</script>', licenses: '' });
+  await expect(buildTourPlayerHtml({ ...input, embedFonts })).rejects.toThrow(
+    'Tour font is unavailable'
+  );
+  Object.assign(input.tour.style.textAppearance, { font: `face-system-4152-${'b'.repeat(64)}` });
+  await expect(buildTourPlayerHtml({ ...input, embedFonts })).rejects.toThrow('Invalid tour');
+  expect(embedFonts).toHaveBeenCalledTimes(2);
 });
 
 const textFace = canonicalFaces.match(

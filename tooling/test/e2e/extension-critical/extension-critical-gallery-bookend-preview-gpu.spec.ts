@@ -9,7 +9,7 @@ import { resolveMediaFitFrame } from '../../../../apps/extension/src/features/vi
 import type { QuickEditPresentationSettings } from '../../../../apps/extension/src/features/video/review/advanced/presentation';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
-import { chooseInspectorValue } from '../support/inspector-utilities';
+import { chooseInspectorValue, openPreviewDiagnostics } from '../support/inspector-utilities';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { startHostServer } from '../support/host-server';
@@ -192,6 +192,12 @@ function videoError(
   };
 }
 
+function projectTab(review: Locator, key: 'presentation' | 'previewSection') {
+  return review
+    .locator('[data-ui="gallery.videoReview.previewInspector"]')
+    .getByRole('tab', { name: translate(`gallery.videoReview.${key}`, 'en'), exact: true });
+}
+
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   test(`Gallery GPU bookend image and normalized video ${viewport.name}`, async ({
     page,
@@ -280,9 +286,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await review
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
-      await review
-        .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
-        .click();
+      await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+      await projectTab(review, 'presentation').click();
       await intro
         .getByRole('button', {
           name: label('gallery.videoReview.presentationBookend'),
@@ -342,17 +347,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         name: label('gallery.videoReview.presentationPanX'),
         exact: true,
       });
-      const slider = intro.getByRole('slider', {
-        name: `${label('gallery.videoReview.presentationPanX')} range`,
-        exact: true,
-      });
       const drag = async () => {
-        await pan.scrollIntoViewIfNeeded();
         await pan.hover();
-        const box = (await slider.boundingBox())!;
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        const box = (await pan.boundingBox())!;
         await page.mouse.down();
-        await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 4 });
+        // Drag upward for +60 percentage points without crossing the right edge.
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 150, { steps: 4 });
       };
       await drag();
       await expect.poll(async () => meanError(accepted, await pixels(front))).toBeGreaterThan(4);
@@ -424,7 +424,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         const historyBeforeRenderer = (await persisted(page)).history;
         const transportBeforeRenderer = await transport();
         const changeRenderer = async (mode: 'gpu' | 'legacy') => {
-          await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+          await projectTab(review, 'previewSection').click();
+          await openPreviewDiagnostics(review);
           await chooseInspectorValue(
             page,
             review.locator('[data-ui="gallery.videoReview.previewInspector"]'),
@@ -435,9 +436,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
                 : 'editor.scene.previewRendererLegacy'
             )
           );
-          await review
-            .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
-            .click();
+          await projectTab(review, 'presentation').click();
           await expect(preview).toHaveAttribute('aria-busy', 'false');
           await position.fill('0.75');
           await position.press('Enter');
@@ -806,9 +805,8 @@ for (const leading of [0, 0.017]) {
       await review
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
-      await review
-        .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
-        .click();
+      await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+      await projectTab(review, 'presentation').click();
       await intro
         .getByRole('button', {
           name: label('gallery.videoReview.presentationBookend'),

@@ -4,6 +4,43 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { CaptionStyleFields } from './caption-style';
+
+it('names the current library face beside the caption presets until a preset is selected', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onChange = vi.fn();
+  const style = { ...createReviewCaptionSettings().style, font: 'face-oswald' as const };
+  const render = (font: 'face-oswald' | 'face-literata') =>
+    act(() =>
+      root.render(
+        <CaptionStyleFields style={{ ...style, font }} onChange={onChange} sizeControl={null} />
+      )
+    );
+  try {
+    render('face-oswald');
+    const name = host.querySelector('[data-parameter-label-accessory] [title]');
+    expect(name?.textContent).toBe('Oswald');
+    expect(name?.getAttribute('title')).toBe('Oswald');
+    const presets = () =>
+      host.querySelectorAll<HTMLButtonElement>('.sniptale-font-field button[aria-pressed]');
+    expect([...presets()].every((item) => item.getAttribute('aria-pressed') === 'false')).toBe(
+      true
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => presets()[1]!.click());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...style, font: 'face-literata' });
+    render('face-literata');
+    expect(host.querySelector('[data-parameter-label-accessory]')).toBeNull();
+    expect(presets()[1]!.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shares appearance commands and preserves the runtime numeric slot and disabled values', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

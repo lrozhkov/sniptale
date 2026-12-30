@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { createReviewExportShadowCache } from './scene-shadow';
 import { drawReviewSceneFrame } from './scene-frame';
 import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
@@ -452,4 +453,91 @@ it('borrows a retained decorated plane without drawing or releasing its source a
   expect(canvas).not.toHaveBeenCalled();
   expect(vi.mocked(context.drawImage).mock.calls.some((call) => call[0] === image)).toBe(true);
   expect(drawOverlays).toHaveBeenCalledWith(raster);
+});
+
+it('caches only the opaque base before each fresh frame and overlay and stops on a moving window', () => {
+  const events: string[] = [];
+  const size = { width: 640, height: 360 };
+  const paintContext = (name: string) =>
+    ({
+      canvas: Object.assign(new EventTarget(), size),
+      getTransform: () => ({ isIdentity: true }),
+      isContextLost: () => false,
+      globalAlpha: 1,
+      filter: 'none',
+      globalCompositeOperation: 'source-over',
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      clip: vi.fn(),
+      rect: vi.fn(),
+      roundRect: vi.fn(),
+      fillRect: vi.fn(),
+      fill: () => events.push(name + ' shadow'),
+      drawImage: () => events.push(name + ' base'),
+    }) as unknown as CanvasRenderingContext2D;
+  const target = paintContext('output'),
+    layer = paintContext('layer');
+  const release = vi.fn();
+  const background = {
+    enabled: true,
+    type: 'solid',
+    color: '#315f7dff',
+    zoomBehavior: 'window',
+    layout: { padding: 38, cornerRadius: 16, shadow: { intensity: 55, color: '#181828cc' } },
+  } as const;
+  const cache = createReviewExportShadowCache(
+    {
+      canvas: () => ({ canvas: layer.canvas, context: layer, release }),
+      bytes: vi.fn(),
+    },
+    size,
+    background
+  )!;
+  const draw = (scale: number) => {
+    target.globalAlpha = 1;
+    target.shadowBlur = 0;
+    const layout = computeQuickEditSceneLayout({
+      source: size,
+      output: size,
+      background,
+      camera: { scale, centerX: 0.5, centerY: 0.5 },
+    });
+    drawReviewSceneFrame(target, {
+      canvas: size,
+      layout,
+      background,
+      image: null,
+      exportShadow: cache,
+      sample: {
+        draw: (context) => {
+          expect(context).toBe(target);
+          events.push('video');
+        },
+      },
+      drawOverlays: () => events.push('overlay'),
+    });
+  };
+  draw(1);
+  draw(1);
+  draw(1);
+  draw(2);
+  expect(events).toEqual([
+    'output shadow',
+    'video',
+    'overlay',
+    'layer shadow',
+    'output base',
+    'video',
+    'overlay',
+    'output base',
+    'video',
+    'overlay',
+    'output shadow',
+    'video',
+    'overlay',
+  ]);
+  expect(release).toHaveBeenCalledOnce();
+  cache.dispose();
+  expect(release).toHaveBeenCalledOnce();
 });

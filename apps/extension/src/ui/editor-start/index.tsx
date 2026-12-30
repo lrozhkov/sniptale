@@ -6,6 +6,16 @@ import { SearchField } from '../compact-inspector-controls/row-controls';
 import { useContext, useState, type DragEvent, type ReactNode } from 'react';
 import type { EditorStartItem } from './use-items';
 import { EditorStartThumbnail } from './thumbnail';
+import type { FolderItemKind } from '../../features/media-hub/folders/model';
+import {
+  PickerDirectories,
+  PickerFolderBar,
+  PickerFolderTree,
+  PickerResultPath,
+  useFolderNavigation,
+  type PickerFolderSource,
+  type FolderNavigation,
+} from '../library-folders';
 export { useEditorStartItems, sortEditorStartItems } from './use-items';
 export type { EditorStartItem, EditorStartSourceItem } from './use-items';
 
@@ -34,6 +44,8 @@ export interface EditorStartProps {
   searchLabel: string;
   unavailableLabel: string;
   items: EditorStartItem[];
+  folders?: PickerFolderSource | undefined;
+  folderKind?: FolderItemKind;
   status: 'loading' | 'ready' | 'error';
   actionError?: string | null;
   pending?: boolean;
@@ -202,12 +214,13 @@ function EditorStartRecent(
     query: string;
     onQuery: (value: string) => void;
     visible: EditorStartItem[];
+    navigation: FolderNavigation;
   }
 ) {
   const scoped = useContext(CommandPressScope);
   return (
     <section aria-label={props.recentLabel} className="mt-8">
-      <div className="mb-5 flex items-center justify-between gap-4">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
         <h2
           className={
             scoped
@@ -217,7 +230,8 @@ function EditorStartRecent(
         >
           {props.recentLabel}
         </h2>
-        {props.browse ? (
+        <PickerFolderBar first="recent" navigation={props.navigation} />
+        {props.browse || props.navigation.enabled || !!props.query ? (
           <EditorStartSearch
             label={props.searchLabel}
             value={props.query}
@@ -239,16 +253,41 @@ function EditorStartRecent(
           <EditorStartRetryCommand label={props.retryLabel} onRetry={props.onRetry} />
         </div>
       ) : null}
-      {props.status === 'ready' && props.visible.length === 0 ? (
-        <p className={emptyClassName}>{props.emptyLabel}</p>
-      ) : null}
-      {props.status === 'ready' && props.visible.length > 0 ? (
-        <div className="grid grid-cols-3 gap-4">
-          {props.visible.map((item) => (
-            <EditorStartCard key={item.id} item={item} start={props} />
-          ))}
+      {props.status === 'ready' && (
+        <div
+          className={
+            props.navigation.enabled
+              ? 'grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-4'
+              : 'contents'
+          }
+        >
+          {props.navigation.enabled && <PickerFolderTree navigation={props.navigation} />}
+          <div className="min-w-0">
+            <PickerDirectories
+              ownScroll
+              navigation={props.navigation}
+              empty={!props.visible.length}
+            />
+            {props.visible.length === 0 && !props.navigation.directories.length ? (
+              <p className={emptyClassName}>{props.emptyLabel}</p>
+            ) : null}
+            {props.visible.length > 0 ? (
+              <div className="grid grid-cols-3 gap-4">
+                {props.visible.map((item) =>
+                  props.navigation.searching ? (
+                    <div key={item.id} className="grid min-w-0">
+                      <EditorStartCard item={item} start={props} />
+                      <PickerResultPath item={item} navigation={props.navigation} />
+                    </div>
+                  ) : (
+                    <EditorStartCard key={item.id} item={item} start={props} />
+                  )
+                )}
+              </div>
+            ) : null}
+          </div>
         </div>
-      ) : null}
+      )}
     </section>
   );
 }
@@ -267,13 +306,24 @@ export function EditorStart(props: EditorStartProps) {
   const onDropFile = props.onDropFile;
   const [browse, setBrowse] = useState(false);
   const [query, setQuery] = useState('');
-  const visible = browse
-    ? props.items.filter((item) =>
-        item.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-      )
-    : props.items.slice(0, 6);
+  const navigation = useFolderNavigation(
+    props.folders,
+    props.items,
+    query,
+    () => setQuery(''),
+    props.folderKind
+  );
+  const visible =
+    browse || navigation.enabled || query
+      ? props.items.filter(
+          (item) =>
+            navigation.accepts(item) &&
+            item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+        )
+      : props.items.slice(0, 6);
   return (
     <main
+      ref={navigation.listRef}
       data-ui="editor.start"
       onDragOver={props.onDropFile ? (event) => event.preventDefault() : undefined}
       onDrop={onDropFile ? (event) => handleStartDrop(event, onDropFile) : undefined}
@@ -316,6 +366,7 @@ export function EditorStart(props: EditorStartProps) {
         ) : null}
         <EditorStartRecent
           {...props}
+          navigation={navigation}
           browse={browse}
           query={query}
           onQuery={setQuery}

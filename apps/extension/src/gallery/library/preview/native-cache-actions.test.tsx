@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   pinNative: vi.fn<ReturnType<typeof createSyncProductClient>['pinNative']>(),
   prepareNative: vi.fn<ReturnType<typeof createSyncProductClient>['prepareNative']>(),
   releaseNative: vi.fn<ReturnType<typeof createSyncProductClient>['releaseNative']>(),
+  repairNative: vi.fn<ReturnType<typeof createSyncProductClient>['repairNative']>(),
   waitForOperation: vi.fn<ReturnType<typeof createSyncProductClient>['waitForOperation']>(),
   cancel: vi.fn<ReturnType<typeof createSyncProductClient>['cancel']>(),
 }));
@@ -247,4 +248,51 @@ it('offers retry if device file availability could not be determined', async () 
   expect(node.querySelector('[role=alert]')).not.toBeNull();
   await act(async () => button('shared.syncCache.retry').click());
   expect(button('shared.syncCache.pin').disabled).toBe(false);
+});
+
+it('offers a scoped manual repair without reading files on selection and identifies missing originals', async () => {
+  const repair = {
+    expected: { incarnation: '00000000-0000-4000-8000-000000000001', revision: 4 },
+    operationId: 'op-4',
+  };
+  mocks.readNativeCacheRoot.mockResolvedValue({
+    kind: 'cache-root',
+    status: { ...status, repair },
+  });
+  mocks.repairNative.mockResolvedValue({ kind: 'accepted', requestId: 'repair' });
+  mocks.waitForOperation.mockResolvedValue({
+    kind: 'operation',
+    job: { requestId: 'repair', kind: 'native-repair', state: 'ready', failureCode: null },
+    completion: {
+      kind: 'native-repair',
+      root: native,
+      result: { checked: 3, restored: 0, unavailable: 1, firstUnavailable: 2 },
+    },
+  });
+  await render();
+  expect(mocks.repairNative).not.toHaveBeenCalled();
+  await act(async () => button('shared.syncCache.repair').click());
+  expect(mocks.repairNative).toHaveBeenCalledWith(native, repair);
+  expect(mocks.prepareNative).not.toHaveBeenCalled();
+  expect(mocks.releaseNative).not.toHaveBeenCalled();
+  expect(node.textContent).toContain(
+    translate('shared.syncCache.repairResult').replace('{checked}', '3').replace('{restored}', '0')
+  );
+  expect(node.querySelector('[role="alert"]')?.textContent).toContain(
+    translate('shared.syncCache.repairMissing').replace('{index}', '2').replace('{count}', '1')
+  );
+  mocks.readNativeCacheRoot.mockResolvedValue({
+    kind: 'cache-root',
+    status: { ...status, repair: { ...repair, operationId: 'op-5' } },
+  });
+  await render(createMediaItem({ id: 'media-1', updatedAt: 2 }));
+  expect(node.querySelector('[role="alert"]')).toBeNull();
+  expect(node.textContent).not.toContain(
+    translate('shared.syncCache.repairResult').replace('{checked}', '3').replace('{restored}', '0')
+  );
+});
+
+it('hides manual repair for an unpublished item', async () => {
+  await render();
+  expect(node.textContent).not.toContain(translate('shared.syncCache.repair'));
 });

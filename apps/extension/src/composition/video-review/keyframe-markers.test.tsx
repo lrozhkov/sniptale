@@ -2,6 +2,9 @@
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { ReviewKeyframeMarkers, projectReviewShapeOverviewKeys } from './keyframe-markers';
 
@@ -371,4 +374,30 @@ describe('ReviewKeyframeMarkers', () => {
     act(() => boundaryDraggableBtn.click());
     expect(onSelect).toHaveBeenCalledWith('boundary-draggable');
   });
+});
+
+it('places a shape marker on the recorded sample after removing the authored speed ramp', () => {
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 4, curve: 'smooth', inSeconds: 1, outSeconds: 1 },
+    { mode: 'speed', rate: 2 }
+  );
+  const shape = anchorReviewVisual(
+    {
+      ...createReviewRectangle(0, 2, 0),
+      keys: { opacity: [{ id: 'fade', at: 0.5, value: 0.25, transition: 'linear' as const }] },
+    },
+    [
+      {
+        sourceStart: 0,
+        sourceEnd: 4,
+        resultStart: 0,
+        resultEnd: 2.5,
+        kind: 'speed',
+        rate: 2,
+        ramp: ramp.window(0, 4),
+      },
+    ]
+  );
+  const keys = projectReviewShapeOverviewKeys(shape, buildReviewTimeMap(4, []));
+  expect(keys).toMatchObject([{ at: 0.5, target: 0.59375 }]);
 });

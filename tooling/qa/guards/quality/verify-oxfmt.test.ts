@@ -84,6 +84,13 @@ describe('QA Oxfmt wrapper', () => {
     'apps/extension/src/features/video/project/cursor-trajectory/fixtures.json',
     'apps/extension/src/features/video/project/recording-events/fixtures.json',
     'apps/extension/src/features/video/project/recording-events/keyboard-hold-fixtures.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/blocks.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/examples.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/prepare.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/recipe.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/recipe.schema.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/schema.json',
+    'packages/runtime-contracts/src/video/render-jobs/fixtures/semantic-invalid.json',
   ])('preserves canonical bytes for %s through formatter check and write', (fixture) => {
     const rawNativeResult = spawnSync(
       process.execPath,

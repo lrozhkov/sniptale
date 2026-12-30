@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { expect, it, vi } from 'vitest';
@@ -7,6 +8,12 @@ vi.mock('../../../ci/mediabunny/normalize.mjs', () => ({ normalizeMediabunny: vi
 import { createTempRoot, writeFile, writeJson } from '../../test-support/test-helpers';
 
 function writeDesignSystemFixtures(root: string) {
+  writeFile(
+    root,
+    'packages/ui/src/styles/design-tokens.css',
+    `:root, .sniptale-theme-dark, [data-theme=dark], :host([data-theme=dark]),
+.sniptale-theme-light, [data-theme=light], :host([data-theme=light]) { --sniptale-color-sample: #abc; }`
+  );
   writeJson(root, 'packages/ui/package.json', {
     exports: { './product-modal': './src/product-modal/index.tsx' },
   });
@@ -66,6 +73,8 @@ it('runs verify-typecheck against a temporary project cwd', async () => {
     },
     include: ['src'],
   });
+  writeJson(root, 'tsconfig.node.json', { include: ['build'] });
+  writeFile(root, 'build/example.ts', 'export const flag = true;\n');
   writeFile(root, 'src/example.ts', 'export const value: string = 1;\n');
 
   const module = await import('../../proof/typecheck/execution/check.mjs');
@@ -82,13 +91,109 @@ it('runs verify-typecheck against a temporary project cwd', async () => {
   expect(result).toMatchObject({
     typecheckCheckerCount: 4,
     typecheckMode: 'full',
-    typecheckToolVersion: '7.0.2',
+    typecheckToolVersion: '7.1.2',
   });
   expect(
     result.stdout.includes("Type 'number' is not assignable to type 'string'") ||
       result.stderr.includes("Type 'number' is not assignable to type 'string'") ||
       errorCode === 'EPERM'
   ).toBe(true);
+}, 20000);
+
+function createReferencedWorkspace() {
+  const root = createTempRoot('verify-typecheck-references-');
+  const compilerOptions = { strict: true, noCheck: true, skipLibCheck: true };
+  writeJson(root, 'tsconfig.json', {
+    compilerOptions,
+    include: ['src'],
+    references: [{ path: './tsconfig.node.json' }],
+  });
+  writeJson(root, 'tsconfig.node.json', {
+    compilerOptions: { ...compilerOptions, composite: true },
+    include: ['build'],
+  });
+  writeFile(root, 'src/owner.ts', 'export const value = 1;\n');
+  writeFile(root, 'build/node.ts', 'export const nodeValue: string = 1;\n');
+  return root;
+}
+
+it('checks referenced Node sources explicitly and accepts only a clean pair', async () => {
+  const root = createReferencedWorkspace();
+  const { runTypecheck } = await import('../../proof/typecheck/execution/check.mjs');
+  const run = () => runTypecheck({ cwd: root, checkerCount: 1 });
+  const result = run();
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toMatch(/build[/\\]node\.ts.*TS2322/u);
+  writeFile(root, 'build/node.ts', 'export const nodeValue = 1;\n');
+  expect(run()).toMatchObject({
+    status: 0,
+    checkedProjectIds: ['workspace', 'node-config'],
+    typecheckMode: 'full',
+    typecheckCheckerCount: 1,
+  });
+  expect(fs.existsSync(path.join(root, 'build/node.js'))).toBe(false);
+  expect(fs.existsSync(path.join(root, 'src/owner.js'))).toBe(false);
+}, 20000);
+
+it('reports both semantic failures when an affected request resolves to full', async () => {
+  const root = createReferencedWorkspace();
+  writeFile(root, 'src/owner.ts', 'export const value: number = "broken";\n');
+  const { runTypecheckAsync } = await import('../../proof/typecheck/execution/check.mjs');
+  const result = await runTypecheckAsync({
+    cwd: root,
+    checkerCount: 1,
+    mode: 'affected',
+    targetFiles: ['tsconfig.json'],
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toMatch(/src[/\\]owner\.ts.*TS2322/u);
+  expect(result.stdout).toMatch(/build[/\\]node\.ts.*TS2322/u);
+  expect(result).toMatchObject({
+    checkedProjectIds: ['workspace', 'node-config'],
+    typecheckMode: 'full',
+    typecheckCheckerCount: 1,
+  });
+}, 20000);
+
+it('requires explicit composite inputs and checks inferred local JavaScript exports', async () => {
+  const root = createTempRoot('verify-node-typecheck-');
+  const compilerOptions = {
+    strict: true,
+    skipLibCheck: true,
+    module: 'ESNext',
+    moduleResolution: 'bundler',
+  };
+  writeJson(root, 'tsconfig.json', { compilerOptions, include: ['src'] });
+  writeJson(root, 'tsconfig.node.json', {
+    compilerOptions: { ...compilerOptions, allowJs: true, composite: true },
+    files: ['tools/settings.mjs', 'src/shared.ts'],
+    include: ['build'],
+  });
+  writeFile(root, 'src/shared.ts', 'export const shared = 1;\n');
+  writeFile(
+    root,
+    'src/consumer.ts',
+    "import { shared } from './shared'; export const data: number = shared;\n"
+  );
+  writeFile(root, 'tools/settings.mjs', 'export const setting = 1;\n');
+  writeFile(root, 'tools/missing.ts', 'export const hidden = 1;\n');
+  writeFile(
+    root,
+    'build/node.ts',
+    [
+      "import { shared } from '../src/shared';",
+      "import { setting } from '../tools/settings.mjs';",
+      "import { hidden } from '../tools/missing';",
+      'export const value: string = setting;',
+      'export const total = shared + hidden;',
+    ].join('\n')
+  );
+  const { runTypecheck } = await import('../../proof/typecheck/execution/check.mjs');
+  const result = runTypecheck({ cwd: root, checkerCount: 1 });
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toContain('TS6307');
+  expect(result.stdout).toMatch(/TS2322: Type 'number' is not assignable to type 'string'/u);
+  expect(result.stdout).not.toContain('TS6305');
 }, 20000);
 
 it('runs verify-boundaries against a temporary source graph', async () => {
@@ -134,21 +239,31 @@ it('runs verify-boundaries against a temporary source graph', async () => {
   );
 }, 20000);
 
-it('runs verify-design-system against a minimal isolated structure', async () => {
-  const root = createTempRoot('verify-design-system-');
-  const extensionSrcRoot = path.join(root, 'apps', 'extension', 'src');
-  const designSystemRoot = path.join(extensionSrcRoot, 'design-system');
-
-  writeDesignSystemFixtures(root);
-
+async function verifyFixture(root: string) {
+  const designSystemRoot = path.join(root, 'apps/extension/src/design-system');
   const module = await import('../../guards/product-contracts/verify-design-system.mjs');
-  const failures = module.runDesignSystemCheck({
+  return module.runDesignSystemCheck({
     designSystemRootOverride: designSystemRoot,
     registryRootOverride: path.join(designSystemRoot, 'catalog/registry'),
     previewRootOverride: path.join(designSystemRoot, 'previews'),
     packageJsonPathOverride: path.join(root, 'packages/ui/package.json'),
     repoRootOverride: root,
   });
+}
 
-  expect(failures).toEqual([]);
+it('runs verify-design-system against a minimal isolated structure', async () => {
+  const root = createTempRoot('verify-design-system-');
+  writeDesignSystemFixtures(root);
+  expect(await verifyFixture(root)).toEqual([]);
+});
+
+it('reports an unknown theme role even with a fallback in a consumer', async () => {
+  const root = createTempRoot('verify-design-system-');
+  writeDesignSystemFixtures(root);
+  const owner = 'apps/extension/src/popup/banner.css';
+  const role = '--sniptale-color-surface-missing';
+  writeFile(root, owner, `.notice { background: var(${role}, #ffffff); }\n`);
+  const failures = await verifyFixture(root);
+  expect(failures).toEqual([expect.stringContaining(owner)]);
+  expect(failures[0]).toContain(role);
 });

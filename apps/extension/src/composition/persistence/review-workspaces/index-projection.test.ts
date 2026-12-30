@@ -13,6 +13,7 @@ import {
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
   WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+  prepareRampWorkspaceStorage,
   workspaceStorageBaselineRow,
   workspaceStorageCurrentDocumentRow,
   workspaceStorageHead,
@@ -34,6 +35,7 @@ import {
 import {
   ROW_REFERENCE_FIELD,
   UNKNOWN_HISTORY_REFERENCES,
+  rowReferenceKey,
   stripRowReferenceMetadata,
 } from '../infrastructure/indexed-db/row-index-contract';
 
@@ -1125,4 +1127,44 @@ it('invalidates format 7 head on raw -2 delete; refuses -2/baseline snapshots', 
   expect(invalidated[ROW_REFERENCE_FIELD]).toEqual([UNKNOWN_HISTORY_REFERENCES]);
   expect(invalidated).not.toHaveProperty('hasEffectSnapshotsRow');
   expect(invalidated).not.toHaveProperty('historyOperationIds');
+});
+
+it('keeps unknown references until a complete ramp head verifies the rows', async () => {
+  const fixture = workspaceFixture();
+  const model = { ...sequenceBackupWorkspace(0), formatVersion: 7 as const };
+  const id = model.aggregateId;
+  const { head, rows } = prepareRampWorkspaceStorage(model, () => ['forged'])!;
+  const readHead = () => fixture.rows('video_workspaces').get(id);
+  const writeHead = () => fixture.mutation.put('video_workspaces', head, 'put');
+  const writeRow = (row: unknown) => fixture.mutation.put('video_workspace_history', row, 'put');
+  const unknown = {
+    [ROW_REFERENCE_FIELD]: [UNKNOWN_HISTORY_REFERENCES],
+    usageReferenceKeys: [],
+  };
+  const redo = rows.at(-1)!;
+  for (const row of rows.slice(0, -1)) await writeRow(row);
+  await writeHead();
+  expect(readHead()).toMatchObject(unknown);
+  await writeRow(redo);
+  expect(readHead()).toMatchObject(unknown);
+  await writeHead();
+  const verified = {
+    [ROW_REFERENCE_FIELD]: expect.arrayContaining([
+      rowReferenceKey('media', 'recording:one'),
+      rowReferenceKey('media', 'project-asset:two'),
+    ]),
+  };
+  expect(readHead()).toMatchObject(verified);
+  expect(readHead()).not.toHaveProperty('usageReferenceKeys', ['forged']);
+  for (const row of fixture.rows('video_workspace_history').values())
+    expect(row).toMatchObject({ [ROW_REFERENCE_FIELD]: [] });
+  await writeRow({ ...redo, operation: null });
+  expect(readHead()).toMatchObject(unknown);
+  await writeHead();
+  expect(readHead()).toMatchObject(unknown);
+  await writeRow(redo);
+  await writeHead();
+  expect(readHead()).toMatchObject(verified);
+  await fixture.mutation.delete('video_workspace_history', [id, 0]);
+  expect(readHead()).toMatchObject(unknown);
 });

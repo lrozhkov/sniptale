@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  thumbnail: vi.fn(),
   cover: vi.fn(),
+  cards: vi.fn(),
   gallery: vi.fn(),
   locale: 'en' as 'en' | 'ru',
 }));
@@ -32,8 +32,12 @@ vi.mock('../../composition/persistence/scenario/projects', () => ({
   getScenarioAsset: vi.fn(),
   getScenarioProjectEntry: vi.fn(),
 }));
-vi.mock('../../workflows/project-covers', () => ({
-  createProjectCoverService: () => ({ getCover: mocks.cover }),
+vi.mock('../../composition/persistence/aggregate-presentations', () => ({
+  getAggregatePresentation: mocks.cover,
+}));
+vi.mock('../../composition/library-preview/catalog', async (original) => ({
+  ...(await original<typeof import('../../composition/library-preview/catalog')>()),
+  readPickerRemote: mocks.cards,
 }));
 import { ScenarioEditorStart } from './start';
 import { UnsupportedScenarioTourError } from './runtime/open-existing';
@@ -60,8 +64,8 @@ beforeEach(() => {
   mocks.locale = 'en';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mocks.list.mockReset().mockResolvedValue([]);
-  mocks.thumbnail.mockReset().mockResolvedValue(undefined);
   mocks.cover.mockReset().mockResolvedValue(undefined);
+  mocks.cards.mockReset().mockResolvedValue([]);
   mocks.gallery.mockReset();
   create.mockReset().mockResolvedValue(true);
   openExisting.mockReset().mockResolvedValue(undefined);
@@ -102,6 +106,7 @@ it('lists compatible scenario projects and reopens one through state authority',
   ]);
   await render();
   expect(container.textContent).toContain('Ready');
+  expect(container.querySelector('header [data-application-mark="guides-tours"]')).not.toBeNull();
   expect(container.textContent).not.toContain('Trash');
   expect(actions()[3]?.disabled).toBe(true);
   await act(async () => actions()[2]?.click());
@@ -155,9 +160,33 @@ it('captures the saved project revision for its visible-card cover request', asy
   ]);
   await render();
   expect(mocks.cover).toHaveBeenCalledWith(
-    { kind: 'scenario', id: 'current', workspaceRevision: 4 },
-    expect.any(AbortSignal)
+    { kind: 'scenario', id: 'current' },
+    { signal: expect.any(AbortSignal) }
   );
+});
+
+it('keeps only compatible project cards and excludes their individual exports', async () => {
+  const card = {
+    selection: {
+      rootKind: 'scenario-project',
+      rootId: 'target',
+      sourceDigest: 'a',
+      operationId: 'one',
+    },
+    label: 'Remote project',
+    updatedAt: 4,
+  };
+  mocks.cards.mockResolvedValue([
+    card,
+    { ...card, label: 'Saved HTML', scenarioExport: { id: 'export' } },
+    { ...card, label: 'Image', selection: { ...card.selection, rootKind: 'media' } },
+  ]);
+  await render();
+  expect(container.textContent).toContain('Remote project');
+  expect(container.textContent).not.toContain('Saved HTML');
+  expect(container.textContent).not.toContain('Image');
+  expect(openExisting).not.toHaveBeenCalled();
+  expect(mocks.cover).not.toHaveBeenCalled();
 });
 
 it('explains an unsupported direct-link tour while keeping retry and creation available', async () => {

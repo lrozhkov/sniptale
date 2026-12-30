@@ -1,3 +1,5 @@
+import { SpeedRamp, type StoredSpeedRamp } from '../../features/video/review/speed-ramp';
+import { rangeSpeedMotion } from '../../features/video/review/montage/clips';
 import {
   minimumClipRate,
   type SpeedSpacing,
@@ -300,6 +302,7 @@ export function useSequenceEditing(
     track,
     pending,
     blocked: blocked || !track || track.locked,
+    ...(args.advancedState.advanced.ui.lockedTracks?.voiceover && { microphoneLocked: true }),
     canFreeze: !!(media && !track?.locked && freezeTarget(args.sourceTime)),
     addFreeze,
     canApply: (kind: RangeKind, anchor: ReviewAnchor) => !!rangeOf(kind, anchor),
@@ -353,7 +356,12 @@ export function useSequenceEditing(
           return { kind: 'update-hold', trackId: raw.id, clipId: clip.id, holdId, patch };
         })
       ),
-    changeSpeed: (clip: SequenceClip, value: Speed['rate'], sound?: 'speed' | 'mute') =>
+    changeSpeed: (
+      clip: SequenceClip,
+      value: Speed['rate'],
+      sound?: 'speed' | 'mute',
+      ramp?: StoredSpeedRamp
+    ) =>
       activate((context) =>
         commit(context, async () => {
           const selected = raw?.clips.find((item) => item.id === clip.id);
@@ -362,8 +370,9 @@ export function useSequenceEditing(
             kind: 'speed',
             trackIds: [raw.id],
             range: { start: selected.start, end: clipEnd(selected) },
+            ...(ramp && { ramp }),
             rate:
-              mode === 'advanced'
+              mode === 'advanced' && !ramp
                 ? Math.max(value, minimumClipRate(raw, selected, 'end', spacing))
                 : value,
             ...speedOptions,
@@ -375,7 +384,9 @@ export function useSequenceEditing(
       selection: SequenceRange,
       trackIds: string[],
       value: Speed['rate'],
-      sound: 'speed' | 'mute'
+      sound: 'speed' | 'mute',
+      ramp?: StoredSpeedRamp,
+      microphoneSourceIds?: readonly string[]
     ) =>
       activate(
         async (context) => {
@@ -390,7 +401,35 @@ export function useSequenceEditing(
             return false;
           return commit(context, async (signal) => {
             const range = await snap(requested, signal);
-            return { kind: 'speed', trackIds, range, rate: value, audio: sound, ...speedOptions };
+            let motion = ramp;
+            let resolved = value;
+            if (ramp && mode === 'basic') {
+              const bounds = raw && rangeSpeedMotion(raw, range);
+              if (!bounds) throw new RangeError('invalid-range');
+              const changed = SpeedRamp.restore(
+                ramp,
+                value,
+                ramp.sourceStart,
+                ramp.sourceEnd
+              ).resize(
+                ramp.mode === 'speed'
+                  ? { mode: 'speed', rate: value }
+                  : { mode: 'duration', duration: ramp.seconds },
+                bounds
+              );
+              motion = changed.store();
+              resolved = changed.profile.rate;
+            }
+            return {
+              kind: 'speed',
+              trackIds: [track.id, ...trackIds.filter((id) => id !== track.id)],
+              range,
+              rate: resolved,
+              audio: sound,
+              ...speedOptions,
+              ...(motion && { ramp: motion }),
+              ...(microphoneSourceIds?.length && { microphoneSourceIds }),
+            };
           });
         },
         undefined,

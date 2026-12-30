@@ -1,3 +1,4 @@
+import { RefreshCw, VolumeX } from 'lucide-react';
 import { constrainPresentationTiming } from '../../features/video/review/advanced/presentation';
 import { useLayoutEffect, useRef } from 'react';
 import { translate } from '../../platform/i18n';
@@ -8,6 +9,14 @@ import type { ReviewPresentationPicker } from './presentation-selection';
 import type { useReviewPresentation } from './use-review-presentation';
 
 type Editor = ReturnType<typeof useReviewPresentation>;
+
+function slotTitle(slot: ReviewPresentationPicker['slot']) {
+  return translate(
+    slot === 'intro'
+      ? 'gallery.videoReview.presentationIntro'
+      : 'gallery.videoReview.presentationOutro'
+  );
+}
 
 /** Maps the scene controller to controls without taking ownership of admitted resources. */
 export function ReviewPresentationBinding({
@@ -24,11 +33,16 @@ export function ReviewPresentationBinding({
   const anchor = useRef<HTMLDivElement>(null);
   const request = editor.picker;
   const trigger = useRef<HTMLElement | null>(null);
+  const error = editor.retainedSlot
+    ? `${slotTitle(editor.retainedSlot)} · ${translate('gallery.videoReview.saveFailed')}`
+    : editor.error;
+  const libraryError = request?.source === 'library' && error;
   const errorActions =
     editor.canRetry || editor.audioUnsupported ? (
       <>
         {editor.canRetry && (
           <ReviewButton
+            leadingIcon={RefreshCw}
             label={translate('gallery.videoReview.retry')}
             disabled={editor.pending}
             onClick={() => void editor.retry()}
@@ -36,6 +50,7 @@ export function ReviewPresentationBinding({
         )}
         {editor.audioUnsupported && (
           <ReviewButton
+            leadingIcon={VolumeX}
             label={translate('gallery.videoReview.presentationRetryMuted')}
             disabled={editor.pending}
             onClick={() => void editor.retryMuted()}
@@ -55,8 +70,10 @@ export function ReviewPresentationBinding({
         }
         slotModes={editor.slotModes}
         pending={editor.pending}
-        error={editor.error}
-        errorActions={errorActions}
+        editingLocked={!!editor.retainedSlot}
+        error={libraryError ? null : error}
+        errorSlot={editor.errorSlot}
+        errorActions={libraryError ? null : errorActions}
         onChange={(settings) => void editor.change(settings)}
         onPreview={editor.preview}
         onMode={(slot, mode) => void editor.mode(slot, mode)}
@@ -73,16 +90,12 @@ export function ReviewPresentationBinding({
       {request?.source === 'library' && (
         <ReviewPresentationLibrary
           anchor={trigger.current}
-          inspectorTitle={translate(
-            request.slot === 'intro'
-              ? 'gallery.videoReview.presentationIntro'
-              : 'gallery.videoReview.presentationOutro'
-          )}
+          inspectorTitle={slotTitle(request.slot)}
           onUpload={(file) => void editor.selectComputer(request, file)}
           notice={
-            editor.error && (
+            libraryError && (
               <div className="space-y-2 px-2 text-xs" role="alert">
-                <p>{editor.error}</p>
+                <p>{libraryError}</p>
                 {errorActions && (
                   <div className="flex flex-wrap items-center gap-2">{errorActions}</div>
                 )}
@@ -90,7 +103,7 @@ export function ReviewPresentationBinding({
             )
           }
           kind={request.kind}
-          busy={editor.pending}
+          busy={editor.pending || !!editor.retainedSlot}
           onClose={editor.cancel}
           onSelect={(id) => void editor.selectLibrary(request, id)}
         />

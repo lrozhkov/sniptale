@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { Canvas, Textbox } from 'fabric';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createEditorDrawingFabricObject } from './vector';
+import { pauseDrawingInputForFontSearch } from './text-input';
 
 async function fixture(run: (textbox: Textbox, canvas: Canvas) => void | Promise<void>) {
   const element = document.createElement('canvas');
@@ -55,16 +56,49 @@ it('uses the same Fabric textarea as visible browser input and restores native m
     expect(textbox.hiddenTextarea).not.toBe(input);
   });
 });
+it('retains the live selection for font search and exits normally on the following blur', async () => {
+  await fixture(async (textbox) => {
+    textbox.enterEditing();
+    const input = textbox.hiddenTextarea!;
+    input.focus();
+    input.setSelectionRange(2, 5);
+    input.dispatchEvent(new Event('select'));
+    const search = document.createElement('input');
+    document.body.append(search);
+    const resume = pauseDrawingInputForFontSearch();
+    search.focus();
+    expect(textbox.isEditing).toBe(true);
+    resume?.();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5]);
+    search.focus();
+    expect(textbox.isEditing).toBe(false);
+  });
+});
+
 it('keeps live input transform aligned with object rotation and viewport zoom', async () => {
   await fixture((textbox, canvas) => {
     textbox.set({ angle: 31 });
     canvas.setZoom(1.5);
     textbox.enterEditing();
+    const style = textbox.hiddenTextarea!.style;
+    const transform = vi.spyOn(style, 'transform', 'set');
     textbox.updateTextareaPosition();
-    const matrix = textbox.hiddenTextarea!.style.transform;
-    const values = matrix.slice(7, -1).split(',').map(Number);
-    expect(values[0]).toBeCloseTo(Math.cos((31 * Math.PI) / 180) * 1.5, 6);
-    const before = matrix;
+    const raw = transform.mock.lastCall?.[0] ?? '';
+    transform.mockRestore();
+    const angle = (31 * Math.PI) / 180;
+    const cos = Math.cos(angle) * 1.5;
+    const sin = Math.sin(angle) * 1.5;
+    const values = raw.slice(7, -1).split(',').map(Number);
+    expect(values[0]).toBeCloseTo(cos, 6);
+    expect(values[1]).toBeCloseTo(sin, 6);
+    expect(values[2]).toBeCloseTo(-sin, 6);
+    expect(values[3]).toBeCloseTo(cos, 6);
+    const before = style.transform;
+    const expected = document.createElement('textarea').style;
+    expected.transform = raw;
+    expect(before).toBe(expected.transform);
     textbox.set({ left: textbox.left + 50 });
     textbox.updateTextareaPosition();
     expect(textbox.hiddenTextarea!.style.transform).not.toBe(before);

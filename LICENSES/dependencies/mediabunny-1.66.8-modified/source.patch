@@ -1,0 +1,1054 @@
+--- a/src/isobmff/isobmff-muxer.ts
++++ b/src/isobmff/isobmff-muxer.ts
+@@ -578,4 +578,8 @@
+
+-		const decoderConfig = { ...meta.decoderConfig };
++		const decoderConfig = { ...meta.decoderConfig };
++		if (track.metadata.presentationWindow && decoderConfig.sampleRate !== 48000) {
++			throw new TypeError('presentationWindow requires a 48 kHz decoder configuration.');
++		}
++
+-		let requiresAdtsStripping = false;
++		let requiresAdtsStripping = false;
+
+@@ -642,39 +646,39 @@
+
+-		const newTrackData: IsobmffAudioTrackData = {
+-			muxer: this,
+-			track,
+-			type: 'audio',
+-			info: {
+-				numberOfChannels: meta.decoderConfig.numberOfChannels,
+-				sampleRate: meta.decoderConfig.sampleRate,
+-				decoderConfig,
+-				requiresPcmTransformation:
+-					!this.isFragmented
+-					&& (PCM_AUDIO_CODECS as readonly string[]).includes(track.source._codec),
+-				expectedNextPcmPacketTimestamp: null,
+-				requiresAdtsStripping,
+-				primingPacket: packet,
+-				pendingEac3Packets: [],
+-				preroll: {
+-					packetCount: 0,
+-					accumulatedAudioSamples: 0,
+-					audioSampleDurationHistory: [],
+-				},
+-			},
++		const newTrackData: IsobmffAudioTrackData = {
++			muxer: this,
++			track,
++			type: 'audio',
++			info: {
++				numberOfChannels: meta.decoderConfig.numberOfChannels,
++				sampleRate: meta.decoderConfig.sampleRate,
++				decoderConfig,
++				requiresPcmTransformation:
++					!this.isFragmented
++					&& (PCM_AUDIO_CODECS as readonly string[]).includes(track.source._codec),
++				expectedNextPcmPacketTimestamp: null,
++				requiresAdtsStripping,
++				primingPacket: packet,
++				pendingEac3Packets: [],
++				preroll: {
++					packetCount: 0,
++					accumulatedAudioSamples: 0,
++					audioSampleDurationHistory: [],
++				},
++			},
+-			timescale: decoderConfig.sampleRate,
++			timescale: track.metadata.presentationWindow ? 1000000 : decoderConfig.sampleRate,
+-			samples: [],
+-			sampleQueue: [],
+-			timestampProcessingQueue: [],
+-			timeToSampleTable: [],
+-			compositionTimeOffsetTable: [],
+-			lastTimescaleUnits: null,
+-			lastSample: null,
+-			startTimestampOffset: null,
+-			finalizedChunks: [],
+-			currentChunk: null,
+-			tfraEntries: [],
+-			compactlyCodedChunkTable: [],
+-			avgBitrate: track.source._nominalBitrate ?? track.metadata.averageBitrate ?? 0,
+-			maxBitrate: track.source._nominalBitrate ?? track.metadata.bitrate ?? 0,
+-		};
++			samples: [],
++			sampleQueue: [],
++			timestampProcessingQueue: [],
++			timeToSampleTable: [],
++			compositionTimeOffsetTable: [],
++			lastTimescaleUnits: null,
++			lastSample: null,
++			startTimestampOffset: null,
++			finalizedChunks: [],
++			currentChunk: null,
++			tfraEntries: [],
++			compactlyCodedChunkTable: [],
++			avgBitrate: track.source._nominalBitrate ?? track.metadata.averageBitrate ?? 0,
++			maxBitrate: track.source._nominalBitrate ?? track.metadata.bitrate ?? 0,
++		};
+
+--- a/src/matroska/matroska-muxer.ts
++++ b/src/matroska/matroska-muxer.ts
+@@ -82,6 +82,7 @@
+ import { AttachedFile } from '../metadata';
+ import { Logging } from '../logging';
+ import { VERSIONED_NAME } from '../version';
++import { parseOpusIdentificationHeader } from '../codec-data';
+
+ const MIN_CLUSTER_TIMESTAMP_MS = -(2 ** 15);
+ const MAX_CLUSTER_TIMESTAMP_MS = 2 ** 15 - 1;
+@@ -375,47 +376,49 @@
+
+-			tracksElement.data.push({ id: EBMLId.TrackEntry, data: [
+-				{ id: EBMLId.TrackNumber, data: trackData.track.id },
+-				{ id: EBMLId.TrackUID, data: trackData.track.id },
+-				{ id: EBMLId.TrackType, data: TRACK_TYPE_MAP[trackData.type] },
+-				trackData.track.metadata.disposition?.default === false
+-					? { id: EBMLId.FlagDefault, data: 0 }
+-					: null,
+-				trackData.track.metadata.disposition?.forced
+-					? { id: EBMLId.FlagForced, data: 1 }
+-					: null,
+-				trackData.track.metadata.disposition?.hearingImpaired
+-					? { id: EBMLId.FlagHearingImpaired, data: 1 }
+-					: null,
+-				trackData.track.metadata.disposition?.visuallyImpaired
+-					? { id: EBMLId.FlagVisualImpaired, data: 1 }
+-					: null,
+-				trackData.track.metadata.disposition?.original
+-					? { id: EBMLId.FlagOriginal, data: 1 }
+-					: null,
+-				trackData.track.metadata.disposition?.commentary
+-					? { id: EBMLId.FlagCommentary, data: 1 }
+-					: null,
+-				{ id: EBMLId.FlagLacing, data: 0 },
+-				(trackData.type === 'video' && trackData.info.alphaMode)
+-				|| (trackData.type === 'subtitle' && !(this.format instanceof WebMOutputFormat))
+-					? { id: EBMLId.MaxBlockAdditionID, data: 1 } // Must be declared if it's used
+-					: null,
+-				{ id: EBMLId.Language, data: trackData.track.metadata.languageCode ?? UNDETERMINED_LANGUAGE },
+-				{ id: EBMLId.CodecID, data: codecId },
+-				trackData.codecPrivate
+-					? { id: EBMLId.CodecPrivate, data: toUint8Array(trackData.codecPrivate) }
+-					: null,
++			tracksElement.data.push({ id: EBMLId.TrackEntry, data: [
++				{ id: EBMLId.TrackNumber, data: trackData.track.id },
++				{ id: EBMLId.TrackUID, data: trackData.track.id },
++				{ id: EBMLId.TrackType, data: TRACK_TYPE_MAP[trackData.type] },
++				trackData.track.metadata.disposition?.default === false
++					? { id: EBMLId.FlagDefault, data: 0 }
++					: null,
++				trackData.track.metadata.disposition?.forced
++					? { id: EBMLId.FlagForced, data: 1 }
++					: null,
++				trackData.track.metadata.disposition?.hearingImpaired
++					? { id: EBMLId.FlagHearingImpaired, data: 1 }
++					: null,
++				trackData.track.metadata.disposition?.visuallyImpaired
++					? { id: EBMLId.FlagVisualImpaired, data: 1 }
++					: null,
++				trackData.track.metadata.disposition?.original
++					? { id: EBMLId.FlagOriginal, data: 1 }
++					: null,
++				trackData.track.metadata.disposition?.commentary
++					? { id: EBMLId.FlagCommentary, data: 1 }
++					: null,
++				{ id: EBMLId.FlagLacing, data: 0 },
++				(trackData.type === 'video' && trackData.info.alphaMode)
++				|| (trackData.type === 'subtitle' && !(this.format instanceof WebMOutputFormat))
++					? { id: EBMLId.MaxBlockAdditionID, data: 1 } // Must be declared if it's used
++					: null,
++				{ id: EBMLId.Language, data: trackData.track.metadata.languageCode ?? UNDETERMINED_LANGUAGE },
++				{ id: EBMLId.CodecID, data: codecId },
++				trackData.codecPrivate
++					? { id: EBMLId.CodecPrivate, data: toUint8Array(trackData.codecPrivate) }
++					: null,
+-				trackData.type === 'audio' && trackData.info.codecDelay
+-					? { id: EBMLId.CodecDelay, data: Math.round(1e9 * trackData.info.codecDelay) }
+-					: null,
++				trackData.type === 'audio' && trackData.track.metadata.presentationWindow?.kind === 'opus-webm'
++					? { id: EBMLId.CodecDelay, data: Math.round(parseOpusIdentificationHeader(toUint8Array(trackData.codecPrivate!)).preSkip * 1e9 / 48000) }
++					: trackData.type === 'audio' && trackData.info.codecDelay
++						? { id: EBMLId.CodecDelay, data: Math.round(1e9 * trackData.info.codecDelay) }
++						: null,
+-				seekPreRollNs > 0 ? { id: EBMLId.SeekPreRoll, data: seekPreRollNs } : null,
+-				trackData.track.metadata.name !== undefined
+-					? { id: EBMLId.Name, data: new EBMLUnicodeString(trackData.track.metadata.name) }
+-					: null,
+-				(trackData.type === 'video' ? this.videoSpecificTrackInfo(trackData) : null),
+-				(trackData.type === 'audio' ? this.audioSpecificTrackInfo(trackData) : null),
+-				(trackData.type === 'subtitle' ? this.subtitleSpecificTrackInfo(trackData) : null),
+-			] });
+-		}
+-	}
++				seekPreRollNs > 0 ? { id: EBMLId.SeekPreRoll, data: seekPreRollNs } : null,
++				trackData.track.metadata.name !== undefined
++					? { id: EBMLId.Name, data: new EBMLUnicodeString(trackData.track.metadata.name) }
++					: null,
++				(trackData.type === 'video' ? this.videoSpecificTrackInfo(trackData) : null),
++				(trackData.type === 'audio' ? this.audioSpecificTrackInfo(trackData) : null),
++				(trackData.type === 'subtitle' ? this.subtitleSpecificTrackInfo(trackData) : null),
++			] });
++		}
++	}
+
+@@ -935,4 +938,13 @@
+
+-		const decoderConfig = { ...meta.decoderConfig };
++		const decoderConfig = { ...meta.decoderConfig };
++		const window = track.metadata.presentationWindow;
++		if (window?.kind === 'opus-webm') {
++			const head = decoderConfig.description ? toUint8Array(decoderConfig.description) : null;
++			if (decoderConfig.sampleRate !== 48000 || !head || head.length < 19
++				|| String.fromCharCode(...head.subarray(0, 8)) !== 'OpusHead') {
++				throw new TypeError('presentationWindow requires a 48 kHz OpusHead configuration.');
++			}
++		}
++
+-		let requiresAdtsStripping = false;
++		let requiresAdtsStripping = false;
+
+@@ -1115,4 +1127,6 @@
+
+-			// A negative start (like from encoder priming) is expressed this way.
++			// A negative start (like from encoder priming) is expressed this way.
+-			trackData.info.codecDelay ??= Math.max(-packet.timestamp, 0);
++			trackData.info.codecDelay ??= track.metadata.presentationWindow?.kind === 'opus-webm'
++				? 0
++				: Math.max(-packet.timestamp, 0);
+
+@@ -1301,4 +1315,9 @@
+
+-		this.endTimestamp = Math.max(this.endTimestamp, msTimestamp + Math.round(1000 * chunk.duration));
++		const window = trackData.track.isAudioTrack() ? trackData.track.metadata.presentationWindow : undefined;
++		const msDuration = Math.round(1000 * chunk.duration);
++		this.endTimestamp = Math.max(
++			this.endTimestamp,
++			window ? Math.min(msTimestamp + msDuration, 1000 * window.frameCount / 48000) : msTimestamp + msDuration,
++		);
+-		trackData.lastWrittenMsTimestamp = msTimestamp;
++		trackData.lastWrittenMsTimestamp = msTimestamp;
+
+@@ -1410,10 +1429,16 @@
+
+-		const msDuration = Math.round(1000 * chunk.duration);
++		const msDuration = Math.round(1000 * chunk.duration);
++		const window = trackData.track.isAudioTrack() ? trackData.track.metadata.presentationWindow : undefined;
++		const excessFrames = window?.kind === 'opus-webm'
++			? Math.max(0, Math.round((chunk.timestamp + chunk.duration) * 48000) - parseOpusIdentificationHeader(toUint8Array(trackData.codecPrivate!)).preSkip - window.frameCount)
++			: 0;
++		const discardPaddingNs = Math.round(excessFrames * 1e9 / 48000);
+
+-		// A SimpleBlock has no duration; readers infer it from the track's next block. So subtitle cues need an
+-		// explicit BlockDuration, and so does the last block of each track in the cluster, which has no next block
+-		// to infer it from
+-		const needsBlockGroup = !!chunk.additions
+-			|| trackData.type === 'subtitle'
++		// A SimpleBlock has no duration; readers infer it from the track's next block. So subtitle cues need an
++		// explicit BlockDuration, and so does the last block of each track in the cluster, which has no next block
++		// to infer it from
++		const needsBlockGroup = !!chunk.additions
++			|| trackData.type === 'subtitle'
+-			|| (isLastOfTrack && msDuration > 0);
++			|| (isLastOfTrack && msDuration > 0)
++			|| discardPaddingNs > 0;
+
+@@ -1428,24 +1453,25 @@
+
+-		return { id: EBMLId.BlockGroup, data: [
+-			{ id: EBMLId.Block, data: [
+-				prelude,
+-				chunk.data,
+-			] },
+-			chunk.type === 'delta'
+-				? {
+-						id: EBMLId.ReferenceBlock,
+-						data: new EBMLSignedInt(block.previousMsTimestamp! - msTimestamp),
+-					}
+-				: null,
+-			chunk.additions
+-				? { id: EBMLId.BlockAdditions, data: [
+-						{ id: EBMLId.BlockMore, data: [
+-							{ id: EBMLId.BlockAddID, data: 1 }, // Some players expect BlockAddID to come first
+-							{ id: EBMLId.BlockAdditional, data: chunk.additions },
+-						] },
+-					] }
+-				: null,
+-			msDuration > 0 ? { id: EBMLId.BlockDuration, data: msDuration } : null,
++		return { id: EBMLId.BlockGroup, data: [
++			{ id: EBMLId.Block, data: [
++				prelude,
++				chunk.data,
++			] },
++			chunk.type === 'delta'
++				? {
++						id: EBMLId.ReferenceBlock,
++						data: new EBMLSignedInt(block.previousMsTimestamp! - msTimestamp),
++					}
++				: null,
++			chunk.additions
++				? { id: EBMLId.BlockAdditions, data: [
++						{ id: EBMLId.BlockMore, data: [
++							{ id: EBMLId.BlockAddID, data: 1 }, // Some players expect BlockAddID to come first
++							{ id: EBMLId.BlockAdditional, data: chunk.additions },
++						] },
++					] }
++				: null,
++			msDuration > 0 ? { id: EBMLId.BlockDuration, data: msDuration } : null,
++			discardPaddingNs > 0 ? { id: EBMLId.DiscardPadding, data: new EBMLSignedInt(discardPaddingNs) } : null,
+-		] };
+-	}
++		] };
++	}
+
+--- a/src/media-source.ts
++++ b/src/media-source.ts
+@@ -2043,8 +2043,18 @@
+  * @public
+  */
+ export class EncodedAudioPacketSource extends AudioSource {
++	private presentationEnd = 0;
++	private presentationPreSkip = 0;
++	private presentationConfig: string | null = null;
++	/** @internal */
++	override async _flushAndClose(forceClose: boolean) {
++		const window = this._connectedTrack?.metadata.presentationWindow;
++		if (!forceClose && window && this.presentationEnd < window.frameCount + this.presentationPreSkip) {
++			throw new Error('presentationWindow ended before all playable samples were supplied.');
++		}
++	}
+-	/** Creates a new {@link EncodedAudioPacketSource} whose packets are encoded using `codec`. */
+-	constructor(codec: AudioCodec) {
+-		super(codec);
+-	}
++	/** Creates a new {@link EncodedAudioPacketSource} whose packets are encoded using `codec`. */
++	constructor(codec: AudioCodec) {
++		super(codec);
++	}
+
+@@ -2070,5 +2080,33 @@
+
+-		this._ensureValidAdd();
++		this._ensureValidAdd();
++		const window = this._connectedTrack!.metadata.presentationWindow;
++		if (window) {
++			const config = meta?.decoderConfig ?? this._connectedTrack!.metadata.decoderConfig;
++			if (config) {
++				const bytes = config.description ? toUint8Array(config.description) : null;
++				const signature = JSON.stringify([config.codec, config.sampleRate, config.numberOfChannels, bytes ? Array.from(bytes) : null]);
++				if (this.presentationConfig !== null && this.presentationConfig !== signature) throw new TypeError('presentationWindow decoder configuration changed.');
++				if (window.kind === 'opus-webm') {
++					if (!bytes || bytes.length < 19 || String.fromCharCode(...bytes.subarray(0, 8)) !== 'OpusHead'
++						|| bytes[8] !== 1 || bytes[9] !== config.numberOfChannels || bytes[18] !== 0) throw new TypeError('presentationWindow requires a valid family-zero OpusHead.');
++					this.presentationPreSkip = parseOpusIdentificationHeader(bytes).preSkip;
++				}
++				this.presentationConfig = signature;
++			}
++			if (this.presentationConfig === null) throw new TypeError('presentationWindow requires initial decoder metadata.');
++			const start = Math.round(packet.timestamp * 48000);
++			const end = Math.round((packet.timestamp + packet.duration) * 48000);
++			const limit = window.frameCount + this.presentationPreSkip;
++			if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start !== this.presentationEnd
++				|| start >= limit || end <= start || (window.kind === 'aac-mp4' && end > limit)) {
++				throw new TypeError('presentationWindow packets must be contiguous from zero and intersect its endpoint.');
++			}
++			if (meta?.decoderConfig && meta.decoderConfig.sampleRate !== 48000) {
++				throw new TypeError('presentationWindow requires a 48 kHz decoder configuration.');
++			}
++			this.presentationEnd = end;
++		}
++
+-		return this._connectedTrack!.output._muxer.addEncodedAudioPacket(this._connectedTrack!, packet, meta);
+-	}
++		return this._connectedTrack!.output._muxer.addEncodedAudioPacket(this._connectedTrack!, packet, meta);
++	}
+ }
+@@ -2130,6 +2168,7 @@
+
+-			release = await this.addMutex.acquire();
+-			if (this.closed) {
+-				return; // Canceled while waiting
+-			}
++			release = await this.addMutex.acquire();
++			if (this.closed) {
++				return; // Canceled while waiting
++			}
++			this.checkForEncoderError();
+
+@@ -3226,21 +3265,45 @@
+ export class MediaStreamAudioTrackSource extends AudioSource {
+-	/** @internal */
+-	private _options: MediaStreamAudioTrackSourceOptions;
+-	/** @internal */
+-	private _encoder: AudioEncoderWrapper;
+-	/** @internal */
+-	private _abortController: AbortController | null = null;
+-	/** @internal */
++	/** @internal */
++	private _options: MediaStreamAudioTrackSourceOptions;
++	/** @internal */
++	private _encoder: AudioEncoderWrapper;
++	/** @internal */
++	private _abortController: AbortController | null = null;
++	/** @internal */
++	private _resumeRequested = false;
++	/** @internal */
++	private _acceptingAudio = false;
++	/** @internal */
++	private _forceClosed = false;
++	/** @internal */
++	private _audioDrain: Promise<void> = Promise.resolve();
++	/** @internal */
++	private _admittedAudio = new Set<AudioSample>();
++	/** @internal */
++	private _admittedAudioDuration = 0;
++	/** @internal */
++	private _admittedAudioBurstPackets = 0;
++	/** @internal */
++	private _admittedAudioBytes = 0;
++	/** @internal */
++	private _nativeReader: ReadableStreamDefaultReader<AudioData> | null = null;
++	/** @internal */
++	private _nativePump: Promise<void> | null = null;
++	/** @internal */
++	private _nativeGeneration = 0;
++	/** @internal */
++	private _restartNativeCapture: (() => void) | null = null;
++	/** @internal */
+-	private _track: MediaStreamAudioTrack;
+-	/** @internal */
+-	private _audioContext: AudioContext | null = null;
+-	/** @internal */
+-	// eslint-disable-next-line @typescript-eslint/no-deprecated
+-	private _scriptProcessorNode: ScriptProcessorNode | null = null; // Deprecated but goated
+-	/** @internal */
+-	private _promiseWithResolvers = promiseWithResolvers();
+-	/** @internal */
+-	private _errorPromiseAccessed = false;
+-	/** @internal */
+-	private _paused = false;
++	private _track: MediaStreamAudioTrack;
++	/** @internal */
++	private _audioContext: AudioContext | null = null;
++	/** @internal */
++	// eslint-disable-next-line @typescript-eslint/no-deprecated
++	private _scriptProcessorNode: ScriptProcessorNode | null = null; // Deprecated but goated
++	/** @internal */
++	private _promiseWithResolvers = promiseWithResolvers();
++	/** @internal */
++	private _errorPromiseAccessed = false;
++	/** @internal */
++	private _paused = false;
+
+@@ -3284,7 +3347,8 @@
+
+-		super(encodingConfig.codec);
+-		this._options = options;
+-		this._encoder = new AudioEncoderWrapper(this, encodingConfig);
+-		this._track = track;
++		super(encodingConfig.codec);
++		this._options = options;
++		this._encoder = new AudioEncoderWrapper(this, encodingConfig);
++		this._track = track;
++		this._acceptingAudio = true;
+-	}
++	}
+
+@@ -3301,12 +3365,26 @@
+
+-		let firstAudioDataTimestamp: number | null = null;
+-		let errored = false;
+-		let lastSampleTimestamp: number | null = null;
+-		let timestampOffset = 0;
++		let firstAudioDataTimestamp: number | null = null;
++		let errored = false;
++		let lastSampleTimestamp: number | null = null;
++		let timestampOffset = 0;
++		let restarted = false;
++		const fail = (error: unknown) => {
++			if (errored || this._forceClosed) return;
++			errored = true;
++			this._abortController?.abort();
++			this._promiseWithResolvers.reject(error);
++			if (this._audioContext && this._audioContext.state !== 'closed') {
++				void this._audioContext.suspend();
++			}
++		};
++
++		const nativeBufferSize = 128;
++		// Native backlog is additional to PCM already waiting for encoder or writer progress.
++		const nativeBurstCapacity = typeof MediaStreamTrackProcessor !== 'undefined' ? nativeBufferSize : 0;
+
+-		const onAudioSample = (audioSample: AudioSample) => {
++		const onAudioSample = (audioSample: AudioSample) => {
+-			if (errored || this._closingPromise || this._connectedTrack!.output.state !== 'started') {
++			if (errored || !this._acceptingAudio || this._closingPromise || this._connectedTrack!.output.state !== 'started') {
+-				audioSample.close();
+-				return;
+-			}
++				audioSample.close();
++				return;
++			}
+
+@@ -3314,14 +3392,14 @@
+
+-			if (this._paused) {
++			if (this._paused || this._resumeRequested) {
+-				const dataSeen = firstAudioDataTimestamp !== null;
+-				if (dataSeen) {
+-					if (lastSampleTimestamp !== null && this._options.timestampBase !== 'unix') {
+-						// In addition to dropping this sample, let's also keep track of the time we have lost due to
+-						// the pause. Doing it like this instead of simply keeping track of the paused time is better
+-						// since it retains the sample rate of the underlying source.
+-						const timeDelta = currentTimestamp - lastSampleTimestamp;
+-						timestampOffset -= timeDelta;
+-					}
+-					lastSampleTimestamp = currentTimestamp;
+-				}
++				const dataSeen = firstAudioDataTimestamp !== null;
++				if (dataSeen) {
++					if (lastSampleTimestamp !== null && this._options.timestampBase !== 'unix') {
++						// In addition to dropping this sample, let's also keep track of the time we have lost due to
++						// the pause. Doing it like this instead of simply keeping track of the paused time is better
++						// since it retains the sample rate of the underlying source.
++						const timeDelta = currentTimestamp - lastSampleTimestamp;
++						timestampOffset -= timeDelta;
++					}
++					lastSampleTimestamp = currentTimestamp;
++				}
+
+@@ -3331,4 +3409,9 @@
+
++			if (restarted && lastSampleTimestamp !== null && this._options.timestampBase !== 'unix') {
++				timestampOffset -= currentTimestamp - lastSampleTimestamp - audioSample.duration;
++			}
++			restarted = false;
++
+-			if (firstAudioDataTimestamp === null) {
+-				firstAudioDataTimestamp = audioSample.timestamp;
++			if (firstAudioDataTimestamp === null) {
++				firstAudioDataTimestamp = audioSample.timestamp;
+
+@@ -3355,7 +3438,12 @@
+
+-			if (this._encoder.getQueueSize() >= 8) {
+-				// Drop data if the encoder is overloaded
++			// Native packet quanta vary. Bound retained PCM, not the number of packet objects.
++			const duration = audioSample.duration;
++			const bytes = audioSample.allocationSize({ format: 'f32', planeIndex: 0 });
++			const usesBurstCapacity = this._admittedAudioDuration + duration > 1 + 1e-9;
++			if ((usesBurstCapacity && this._admittedAudioBurstPackets >= nativeBurstCapacity)
++				|| this._admittedAudioBytes + bytes > 4 * 1024 * 1024) {
+-				audioSample.close();
++				audioSample.close();
++				fail(new Error('Live audio buffer exceeded its bounded capacity.'));
+-				return;
+-			}
++				return;
++			}
+
+@@ -3363,31 +3451,69 @@
+
+-			void this._encoder.add(audioSample, true)
+-				.catch((error) => {
+-					errored = true;
+-
+-					this._abortController?.abort();
+-					this._promiseWithResolvers.reject(error);
+-					if (this._audioContext && this._audioContext.state !== 'closed') {
+-						void this._audioContext.suspend();
+-					}
++			this._admittedAudio.add(audioSample);
++			this._admittedAudioDuration += duration;
++			if (usesBurstCapacity) this._admittedAudioBurstPackets++;
++			this._admittedAudioBytes += bytes;
++			const previousDrain = this._audioDrain;
++			this._audioDrain = previousDrain
++				.then(
++					() => {
++						if (errored || this._forceClosed) {
++							audioSample.close();
++							return;
++						}
++						return this._encoder.add(audioSample, true);
++					},
++					(error) => {
++						audioSample.close();
++						throw error;
++					},
++				)
++				.finally(() => {
++					if (!this._admittedAudio.delete(audioSample)) return;
++					this._admittedAudioDuration = Math.max(0, this._admittedAudioDuration - duration);
++					this._admittedAudioBytes -= bytes;
++					if (usesBurstCapacity) this._admittedAudioBurstPackets--;
+-				});
++				});
++			void this._audioDrain.catch(fail);
+-		};
++		};
+
+-		if (typeof MediaStreamTrackProcessor !== 'undefined') {
++		if (typeof MediaStreamTrackProcessor !== 'undefined') {
+-			// Great, MediaStreamTrackProcessor is supported, this is the preferred way of doing things
+-			const processor = new MediaStreamTrackProcessor({ track: this._track });
+-			const consumer = new WritableStream<AudioData>({
+-				write: audioData => onAudioSample(new AudioSample(audioData)),
+-			});
+-
+-			processor.readable.pipeTo(consumer, {
+-				signal: this._abortController.signal,
+-			}).catch((error) => {
+-				// Handle AbortError silently
+-				if (error instanceof DOMException && error.name === 'AbortError') return;
+-
+-				this._promiseWithResolvers.reject(error);
+-			});
++			const signal = this._abortController.signal;
++			this._restartNativeCapture = () => {
++				this._resumeRequested = true;
++				this._nativeGeneration++;
++				void this._nativeReader?.cancel().catch(fail);
++			};
++			this._nativePump = (async () => {
++				try {
++					while (!signal.aborted && this._acceptingAudio) {
++						const generation = this._nativeGeneration;
++						// A fresh subscription excludes native frames buffered during the pause.
++						const processor = new MediaStreamTrackProcessor({ track: this._track, maxBufferSize: nativeBufferSize });
++						const reader = processor.readable.getReader();
++						this._nativeReader = reader;
++						restarted = this._resumeRequested;
++						this._resumeRequested = false;
++						const cancel = () => { void reader.cancel().catch(fail); };
++						signal.addEventListener('abort', cancel, { once: true });
++						try {
++							while (!signal.aborted) {
++								const next = await reader.read();
++								if (next.done) break;
++								if (signal.aborted || !this._acceptingAudio) { next.value.close(); break; }
++								onAudioSample(new AudioSample(next.value));
++							}
++						} finally {
++							signal.removeEventListener('abort', cancel);
++							this._nativeReader = null;
++							reader.releaseLock();
++						}
++						if (generation === this._nativeGeneration) break;
++					}
++				} catch (error) {
++					if (!signal.aborted) fail(error);
++				}
++			})();
+-		} else {
+-			// Let's fall back to an AudioContext approach
++		} else {
++			// Let's fall back to an AudioContext approach
+
+@@ -3424,22 +3550,39 @@
+
+-	/**
+-	 * Pauses the capture of audio data - any audio data emitted by the underlying media stream will be ignored
+-	 * while paused. This does *not* close the underlying `MediaStreamAudioTrack`, it just ignores its output.
+-	 */
+-	pause() {
+-		this._paused = true;
++	/**
++	 * Pauses the capture of audio data - any audio data emitted by the underlying media stream will be ignored
++	 * while paused. This does *not* close the underlying `MediaStreamAudioTrack`, it just ignores its output.
++	 */
++	pause() {
++		this._paused = true;
++		this._resumeRequested = false;
+-	}
++	}
+
+-	/** Resumes the capture of audio data after being paused. */
+-	resume() {
++	/** Resumes the capture of audio data after being paused. */
++	resume() {
++		if (!this._paused) return;
+-		this._paused = false;
++		this._paused = false;
++		this._restartNativeCapture?.();
+-	}
++	}
+
+-	/** @internal */
+-	override async _flushAndClose(forceClose: boolean) {
++	/** @internal */
++	override async _flushAndClose(forceClose: boolean) {
++		this._acceptingAudio = false;
++		this._resumeRequested = false;
++		this._forceClosed = forceClose;
++		this._restartNativeCapture = null;
++		if (forceClose) {
++			for (const sample of this._admittedAudio) sample.close();
++			this._admittedAudio.clear();
++			this._admittedAudioDuration = 0;
++			this._admittedAudioBurstPackets = 0;
++			this._admittedAudioBytes = 0;
++		}
+-		try {
+-			if (this._abortController) {
+-				this._abortController.abort();
+-				this._abortController = null;
+-			}
++		try {
++			if (this._abortController) {
++				this._abortController.abort();
++				this._abortController = null;
++			}
++
++			await this._nativePump;
++			if (!forceClose) await this._audioDrain;
+
+--- a/src/output.ts
++++ b/src/output.ts
+@@ -20,8 +20,8 @@
+ } from './misc';
+ import { MetadataTags, TrackDisposition, validateMetadataTags, validateTrackDisposition } from './metadata';
+ import { Muxer } from './muxer';
+-import { OutputFormat } from './output-format';
+-import { AudioSource, MediaSource, SubtitleSource, VideoSource } from './media-source';
++import { OutputFormat, Mp4OutputFormat, WebMOutputFormat } from './output-format';
++import { AudioSource, EncodedAudioPacketSource, MediaSource, SubtitleSource, VideoSource } from './media-source';
+ import { PathedTarget, Target, TargetRequest } from './target';
+ import { Writer } from './writer';
+ import { Logging } from './logging';
+@@ -318,15 +318,22 @@
+  * @public
+  */
+ export type AudioTrackMetadata = BaseTrackMetadata & {
++	/** Opt-in 48 kHz processed-audio presentation window. Packets must start at zero.
++	 * AAC requires fragmented MP4; Opus requires WebM and decoder-config OpusHead pre-skip.
++	 * The caller must submit only packets intersecting this window (including Opus pre-skip).
++	 */
++	presentationWindow?:
++		| { kind: 'aac-mp4'; sampleRate: 48000; frameCount: number }
++		| { kind: 'opus-webm'; sampleRate: 48000; frameCount: number };
+-	/**
+-	 * The decoder config for this audio track, provided ahead of time. This is provided automatically when media data
+-	 * added to the track, but by specifying it here, you give the muxer additional information that it can make use of.
+-	 * Zero-packet tracks become possible to write when this field is set.
+-	 */
+-	decoderConfig?: AudioDecoderConfig;
+-	/**
+-	 * Can be provided in addition to {@link AudioTrackMetadata.decoderConfig} to provide additional track information
+-	 * not included in the decoder config. This packet will not be added to the media data.
+-	 */
+-	primingPacket?: EncodedPacket;
++	/**
++	 * The decoder config for this audio track, provided ahead of time. This is provided automatically when media data
++	 * added to the track, but by specifying it here, you give the muxer additional information that it can make use of.
++	 * Zero-packet tracks become possible to write when this field is set.
++	 */
++	decoderConfig?: AudioDecoderConfig;
++	/**
++	 * Can be provided in addition to {@link AudioTrackMetadata.decoderConfig} to provide additional track information
++	 * not included in the decoder config. This packet will not be added to the media data.
++	 */
++	primingPacket?: EncodedPacket;
+ };
+@@ -737,22 +744,45 @@
+
+-	/** Adds an audio track to the output with the given source. Can only be called before the output is started. */
+-	addAudioTrack(source: AudioSource, metadata: AudioTrackMetadata = {}) {
+-		if (!(source instanceof AudioSource)) {
+-			throw new TypeError('source must be an AudioSource.');
+-		}
+-		validateBaseTrackMetadata(metadata);
++	/** Adds an audio track to the output with the given source. Can only be called before the output is started. */
++	addAudioTrack(source: AudioSource, metadata: AudioTrackMetadata = {}) {
++		if (!(source instanceof AudioSource)) {
++			throw new TypeError('source must be an AudioSource.');
++		}
++		validateBaseTrackMetadata(metadata);
++		const window = metadata.presentationWindow;
++		if (window !== undefined) {
++			if (!(source instanceof EncodedAudioPacketSource)) throw new TypeError('presentationWindow requires an encoded audio packet source.');
++			if (!window || typeof window !== 'object' || Array.isArray(window)
++				|| Object.keys(window).some(key => !['kind', 'sampleRate', 'frameCount'].includes(key))
++				|| window.sampleRate !== 48000 || !Number.isSafeInteger(window.frameCount)
++				|| window.frameCount <= 0 || window.frameCount > 48000 * 93600) {
++				throw new TypeError('Invalid presentationWindow: expected a positive 48 kHz window of at most 26 hours.');
++			}
++			if (window.kind === 'aac-mp4') {
++				if (source._codec !== 'aac' || !(this.format instanceof Mp4OutputFormat)
++					|| this.format._options.fastStart !== 'fragmented') {
++					throw new TypeError('aac-mp4 presentationWindow requires AAC and fragmented MP4.');
++				}
++			} else if (window.kind === 'opus-webm') {
++				if (source._codec !== 'opus' || !(this.format instanceof WebMOutputFormat)) {
++					throw new TypeError('opus-webm presentationWindow requires Opus and WebM.');
++				}
++			} else {
++				throw new TypeError('Unsupported presentationWindow kind.');
++			}
++		}
++
+-		if (metadata.decoderConfig !== undefined) {
+-			validateAudioChunkMetadata({ decoderConfig: metadata.decoderConfig }, source._codec);
+-		}
+-		if (metadata.primingPacket !== undefined) {
+-			if (!(metadata.primingPacket instanceof EncodedPacket)) {
+-				throw new TypeError('metadata.primingPacket, when provided, must be an EncodedPacket.');
+-			}
+-			if (metadata.decoderConfig === undefined) {
+-				throw new TypeError('metadata.primingPacket can only be provided alongside metadata.decoderConfig.');
+-			}
+-		}
++		if (metadata.decoderConfig !== undefined) {
++			validateAudioChunkMetadata({ decoderConfig: metadata.decoderConfig }, source._codec);
++		}
++		if (metadata.primingPacket !== undefined) {
++			if (!(metadata.primingPacket instanceof EncodedPacket)) {
++				throw new TypeError('metadata.primingPacket, when provided, must be an EncodedPacket.');
++			}
++			if (metadata.decoderConfig === undefined) {
++				throw new TypeError('metadata.primingPacket can only be provided alongside metadata.decoderConfig.');
++			}
++		}
+
+-		const metadataCopy = { ...metadata };
++		const metadataCopy = { ...metadata, ...(window ? { presentationWindow: Object.freeze({ ...window }) } : {}) };
+-		metadataCopy.group ??= this.defaultTrackGroup;
++		metadataCopy.group ??= this.defaultTrackGroup;
+
+--- a/src/matroska/ebml.ts
++++ b/src/matroska/ebml.ts
+@@ -61,118 +61,119 @@
+
+ /** Defines some of the EBML IDs used by Matroska files. */
+ export enum EBMLId {
++	DiscardPadding = 0x75a2,
+-	EBML = 0x1a45dfa3,
+-	EBMLVersion = 0x4286,
+-	EBMLReadVersion = 0x42f7,
+-	EBMLMaxIDLength = 0x42f2,
+-	EBMLMaxSizeLength = 0x42f3,
+-	DocType = 0x4282,
+-	DocTypeVersion = 0x4287,
+-	DocTypeReadVersion = 0x4285,
+-	Void = 0xec,
+-	Segment = 0x18538067,
+-	SeekHead = 0x114d9b74,
+-	Seek = 0x4dbb,
+-	SeekID = 0x53ab,
+-	SeekPosition = 0x53ac,
+-	Duration = 0x4489,
+-	Info = 0x1549a966,
+-	TimestampScale = 0x2ad7b1,
+-	DateUTC = 0x4461,
+-	Title = 0x7ba9,
+-	MuxingApp = 0x4d80,
+-	WritingApp = 0x5741,
+-	Tracks = 0x1654ae6b,
+-	TrackEntry = 0xae,
+-	TrackNumber = 0xd7,
+-	TrackUID = 0x73c5,
+-	TrackType = 0x83,
+-	FlagEnabled = 0xb9,
+-	FlagDefault = 0x88,
+-	FlagForced = 0x55aa,
+-	FlagOriginal = 0x55ae,
+-	FlagHearingImpaired = 0x55ab,
+-	FlagVisualImpaired = 0x55ac,
+-	FlagCommentary = 0x55af,
+-	FlagLacing = 0x9c,
+-	MaxBlockAdditionID = 0x55ee,
+-	Name = 0x536e,
+-	Language = 0x22b59c,
+-	LanguageBCP47 = 0x22b59d,
+-	CodecID = 0x86,
+-	CodecPrivate = 0x63a2,
+-	CodecDelay = 0x56aa,
+-	SeekPreRoll = 0x56bb,
+-	DefaultDuration = 0x23e383,
+-	Video = 0xe0,
+-	PixelWidth = 0xb0,
+-	PixelHeight = 0xba,
+-	DisplayWidth = 0x54b0,
+-	DisplayHeight = 0x54ba,
+-	DisplayUnit = 0x54b2,
+-	StereoMode = 0x53b8,
+-	AlphaMode = 0x53c0,
+-	Audio = 0xe1,
+-	SamplingFrequency = 0xb5,
+-	OutputSamplingFrequency = 0x78b5,
+-	Channels = 0x9f,
+-	BitDepth = 0x6264,
+-	SimpleBlock = 0xa3,
+-	BlockGroup = 0xa0,
+-	Block = 0xa1,
+-	BlockAdditions = 0x75a1,
+-	BlockMore = 0xa6,
+-	BlockAdditional = 0xa5,
+-	BlockAddID = 0xee,
+-	BlockDuration = 0x9b,
+-	ReferenceBlock = 0xfb,
+-	Cluster = 0x1f43b675,
+-	Timestamp = 0xe7,
+-	Cues = 0x1c53bb6b,
+-	CuePoint = 0xbb,
+-	CueTime = 0xb3,
+-	CueTrackPositions = 0xb7,
+-	CueTrack = 0xf7,
+-	CueClusterPosition = 0xf1,
+-	CueRelativePosition = 0xf0,
+-	Colour = 0x55b0,
+-	MatrixCoefficients = 0x55b1,
+-	TransferCharacteristics = 0x55ba,
+-	Primaries = 0x55bb,
+-	Range = 0x55b9,
+-	Projection = 0x7670,
+-	ProjectionType = 0x7671,
+-	ProjectionPoseYaw = 0x7673,
+-	ProjectionPosePitch = 0x7674,
+-	ProjectionPoseRoll = 0x7675,
+-	Attachments = 0x1941a469,
+-	AttachedFile = 0x61a7,
+-	FileDescription = 0x467e,
+-	FileName = 0x466e,
+-	FileMediaType = 0x4660,
+-	FileData = 0x465c,
+-	FileUID = 0x46ae,
+-	Chapters = 0x1043a770,
+-	Tags = 0x1254c367,
+-	Tag = 0x7373,
+-	Targets = 0x63c0,
+-	TargetTypeValue = 0x68ca,
+-	TargetType = 0x63ca,
+-	TagTrackUID = 0x63c5,
+-	TagEditionUID = 0x63c9,
+-	TagChapterUID = 0x63c4,
+-	TagAttachmentUID = 0x63c6,
+-	SimpleTag = 0x67c8,
+-	TagName = 0x45a3,
+-	TagLanguage = 0x447a,
+-	TagString = 0x4487,
+-	TagBinary = 0x4485,
+-	ContentEncodings = 0x6d80,
+-	ContentEncoding = 0x6240,
+-	ContentEncodingOrder = 0x5031,
+-	ContentEncodingScope = 0x5032,
+-	ContentCompression = 0x5034,
+-	ContentCompAlgo = 0x4254,
+-	ContentCompSettings = 0x4255,
+-	ContentEncryption = 0x5035,
++	EBML = 0x1a45dfa3,
++	EBMLVersion = 0x4286,
++	EBMLReadVersion = 0x42f7,
++	EBMLMaxIDLength = 0x42f2,
++	EBMLMaxSizeLength = 0x42f3,
++	DocType = 0x4282,
++	DocTypeVersion = 0x4287,
++	DocTypeReadVersion = 0x4285,
++	Void = 0xec,
++	Segment = 0x18538067,
++	SeekHead = 0x114d9b74,
++	Seek = 0x4dbb,
++	SeekID = 0x53ab,
++	SeekPosition = 0x53ac,
++	Duration = 0x4489,
++	Info = 0x1549a966,
++	TimestampScale = 0x2ad7b1,
++	DateUTC = 0x4461,
++	Title = 0x7ba9,
++	MuxingApp = 0x4d80,
++	WritingApp = 0x5741,
++	Tracks = 0x1654ae6b,
++	TrackEntry = 0xae,
++	TrackNumber = 0xd7,
++	TrackUID = 0x73c5,
++	TrackType = 0x83,
++	FlagEnabled = 0xb9,
++	FlagDefault = 0x88,
++	FlagForced = 0x55aa,
++	FlagOriginal = 0x55ae,
++	FlagHearingImpaired = 0x55ab,
++	FlagVisualImpaired = 0x55ac,
++	FlagCommentary = 0x55af,
++	FlagLacing = 0x9c,
++	MaxBlockAdditionID = 0x55ee,
++	Name = 0x536e,
++	Language = 0x22b59c,
++	LanguageBCP47 = 0x22b59d,
++	CodecID = 0x86,
++	CodecPrivate = 0x63a2,
++	CodecDelay = 0x56aa,
++	SeekPreRoll = 0x56bb,
++	DefaultDuration = 0x23e383,
++	Video = 0xe0,
++	PixelWidth = 0xb0,
++	PixelHeight = 0xba,
++	DisplayWidth = 0x54b0,
++	DisplayHeight = 0x54ba,
++	DisplayUnit = 0x54b2,
++	StereoMode = 0x53b8,
++	AlphaMode = 0x53c0,
++	Audio = 0xe1,
++	SamplingFrequency = 0xb5,
++	OutputSamplingFrequency = 0x78b5,
++	Channels = 0x9f,
++	BitDepth = 0x6264,
++	SimpleBlock = 0xa3,
++	BlockGroup = 0xa0,
++	Block = 0xa1,
++	BlockAdditions = 0x75a1,
++	BlockMore = 0xa6,
++	BlockAdditional = 0xa5,
++	BlockAddID = 0xee,
++	BlockDuration = 0x9b,
++	ReferenceBlock = 0xfb,
++	Cluster = 0x1f43b675,
++	Timestamp = 0xe7,
++	Cues = 0x1c53bb6b,
++	CuePoint = 0xbb,
++	CueTime = 0xb3,
++	CueTrackPositions = 0xb7,
++	CueTrack = 0xf7,
++	CueClusterPosition = 0xf1,
++	CueRelativePosition = 0xf0,
++	Colour = 0x55b0,
++	MatrixCoefficients = 0x55b1,
++	TransferCharacteristics = 0x55ba,
++	Primaries = 0x55bb,
++	Range = 0x55b9,
++	Projection = 0x7670,
++	ProjectionType = 0x7671,
++	ProjectionPoseYaw = 0x7673,
++	ProjectionPosePitch = 0x7674,
++	ProjectionPoseRoll = 0x7675,
++	Attachments = 0x1941a469,
++	AttachedFile = 0x61a7,
++	FileDescription = 0x467e,
++	FileName = 0x466e,
++	FileMediaType = 0x4660,
++	FileData = 0x465c,
++	FileUID = 0x46ae,
++	Chapters = 0x1043a770,
++	Tags = 0x1254c367,
++	Tag = 0x7373,
++	Targets = 0x63c0,
++	TargetTypeValue = 0x68ca,
++	TargetType = 0x63ca,
++	TagTrackUID = 0x63c5,
++	TagEditionUID = 0x63c9,
++	TagChapterUID = 0x63c4,
++	TagAttachmentUID = 0x63c6,
++	SimpleTag = 0x67c8,
++	TagName = 0x45a3,
++	TagLanguage = 0x447a,
++	TagString = 0x4487,
++	TagBinary = 0x4485,
++	ContentEncodings = 0x6d80,
++	ContentEncoding = 0x6240,
++	ContentEncodingOrder = 0x5031,
++	ContentEncodingScope = 0x5032,
++	ContentCompression = 0x5034,
++	ContentCompAlgo = 0x4254,
++	ContentCompSettings = 0x4255,
++	ContentEncryption = 0x5035,
+ }

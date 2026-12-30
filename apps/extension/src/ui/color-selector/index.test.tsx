@@ -10,6 +10,7 @@ import {
   FLOATING_INPUT_MODALITY_ATTRIBUTE,
 } from '@sniptale/ui/floating-interactions/focus-owner';
 import { FloatingFocusOwnerProvider } from '../../composition/frame-annotation-controls/popover/hooks';
+import * as pickerPreferences from '../../composition/picker-preferences/use-picker-preferences';
 import { CompactColorSelector } from './index';
 import { ColorAlphaValue } from './inspector-alpha-value';
 
@@ -546,4 +547,35 @@ it('commits an alpha drag when the parent echoes preview and restores it on Esca
   pointer('pointermove', 0);
   pointer('pointerup', 0);
   expect(change.mock.calls).toEqual([[50]]);
+});
+
+it('keeps local catalog, density, preview and acceptance away from shared picker history', async () => {
+  const preferences = vi.spyOn(pickerPreferences, 'usePickerPreferences');
+  const onChange = vi.fn();
+  const onPreviewReset = vi.fn();
+  renderSelector({ localOnly: true, onChange, onPreviewReset });
+  await openPicker();
+  expect(getButton('shared.ui.colorSelectorCompactMode')).toBeDefined();
+  await clickButton('shared.ui.colorSelectorCompactMode');
+  await clickButton('shared.ui.colorSelectorFullMode');
+  await clickButton('shared.ui.colorCatalogSearch');
+  expect(getButton('shared.ui.colorCatalogSearch')?.getAttribute('aria-pressed')).toBe('true');
+  await clickButton('shared.ui.colorCatalogSearch');
+  expect(getTextInput('shared.ui.colorSelectorAlpha')).toBeUndefined();
+  expect(document.body.textContent).not.toContain('shared.ui.colorSelectorRecentColors');
+  const hex = 'shared.ui.colorSelectorHex';
+  await changeInput(hex, '#1234');
+  expect(getTextInput(hex)?.value).toBe('#1234');
+  expect(getButton('shared.ui.colorSelectorApply')?.disabled).toBe(true);
+  await clickButton('shared.ui.colorSelectorApply');
+  expect(onChange).not.toHaveBeenCalled();
+  await clickButton('shared.ui.colorSelectorCancel');
+  expect(onPreviewReset).toHaveBeenCalledWith('#123456');
+  await openPicker();
+  await changeInput(hex, '112233');
+  await clickButton('shared.ui.colorSelectorApply');
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('#112233');
+  expect(preferences).not.toHaveBeenCalled();
+  renderSelector({});
+  expect(preferences).toHaveBeenCalled();
 });

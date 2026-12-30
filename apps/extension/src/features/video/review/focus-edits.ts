@@ -5,10 +5,12 @@ import {
   anchorReviewVisualBounded,
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   anchorReviewVisualSource,
-  projectReviewVisualAnchor,
-  focusAnchorDuration,
 } from './visual-anchor';
-import { projectReviewVisualRange, retimeReviewResultRange } from './timeline-placement';
+import {
+  projectReviewFocusClock,
+  projectReviewVisualRange,
+  retimeReviewResultRange,
+} from './timeline-placement';
 import {
   quickEditFocusType,
   resolveQuickEditActiveFocusRegions,
@@ -17,7 +19,12 @@ import {
 import { projectSourceFocusPhases } from '../project/motion/source-phase-projection';
 import { fitQuickEditZoomTransitions } from './advanced/zoom';
 import type { QuickEditZoomRegion } from './advanced/types';
-import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
+import {
+  buildReviewTimeMap,
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from './timeline';
 import type { ReviewEdit } from './types';
 
 export function reviewFocusSourceRange(
@@ -33,8 +40,9 @@ export function reviewFocusSourceRange(
   );
   if (!first || !last) return null;
   return {
-    start: first.sourceStart + (region.start - first.resultStart) * first.rate,
-    end: last.sourceStart + (region.end - last.resultStart) * last.rate,
+    start:
+      first.kind === 'freeze' ? first.sourceStart : reviewSegmentSourceTime(first, region.start),
+    end: last.kind === 'freeze' ? last.sourceStart : reviewSegmentSourceTime(last, region.end),
   };
 }
 
@@ -144,7 +152,7 @@ function resultBoundary(time: number, segments: readonly ReviewTimeSegment[], en
         ? time > segment.sourceStart && time <= segment.sourceEnd
         : time >= segment.sourceStart && time < segment.sourceEnd)
   );
-  return part ? part.resultStart + (time - part.sourceStart) / part.rate : null;
+  return part ? reviewSegmentResultTime(part, time) : null;
 }
 
 /** Reanchors surviving focus to the same source frames as one edit history operation. */
@@ -286,14 +294,22 @@ export function projectReviewFocusGroups(
   );
   const inserted = map.some((part) => part.kind === 'freeze');
   const visible = active.map((region) => {
-    if (region.visualAnchor) {
-      const { visualAnchor, sourceAnchor: _anchor, linkTo, linkEasing, ...authored } = region;
-      const slices = projectReviewVisualAnchor(visualAnchor, map);
+    const projection = projectReviewFocusClock(region, map);
+    if (projection) {
+      const {
+        visualAnchor: _visual,
+        sourceAnchor: _anchor,
+        linkTo,
+        linkEasing,
+        ...authored
+      } = region;
+      const { slices } = projection;
       return slices.map((slice, index) => {
         const clock = {
           offset: slice.offset,
           rate: slice.rate,
-          duration: focusAnchorDuration(region),
+          duration: projection.duration,
+          ...(slice.motion && { motion: slice.motion }),
           enter: region.enter,
           exit: region.exit,
         };

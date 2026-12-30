@@ -4,13 +4,15 @@ import type { VideoWorkspace } from './contracts';
 
 /** Authored source closure includes disabled baseline and both sides of retained redo. */
 export function collectReviewAnnotationEffectSnapshotIds(
-  workspace: Pick<VideoWorkspace, 'advanced' | 'history'>
+  workspace: Pick<VideoWorkspace, 'advanced' | 'history'> &
+    Partial<Pick<VideoWorkspace, 'baseline'>>
 ): ReadonlySet<string> {
   const ids = new Set<string>();
   const collect = (content: QuickEditAdvancedContent) => {
     for (const instance of content.annotationEffects?.instances ?? []) ids.add(instance.snapshotId);
   };
   collect(workspace.advanced);
+  if (workspace.baseline) collect(workspace.baseline.advancedContent);
   for (const operation of workspace.history) {
     const content = reviewHistoryContent(operation);
     if (!content) continue;
@@ -46,7 +48,10 @@ export function collectExplicitlyRemovedReviewEffectAssets(
 
 /** Exact resource ownership cannot be conferred by an unused immutable source alone. */
 export function reviewWorkspaceHasAnnotationEffectResource(
-  workspace: VideoWorkspace,
+  workspace: Pick<
+    VideoWorkspace,
+    'advanced' | 'baseline' | 'history' | 'sourceAssetId' | 'effectSnapshots'
+  >,
   claim: { sourceAssetId: string; snapshotId: string; resourceId: string; sha256: string },
   resource: { assetId: string; mimeType: string; byteLength: number }
 ): boolean {

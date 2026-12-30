@@ -54,4 +54,4 @@ export function parseFullVerifyWorkerInput(value) {
   };
 }
 
-await postQaLaneWorkerResult((input) => collectFullVerifyLane(parseFullVerifyWorkerInput(input)));
+await postQaLaneWorkerResult(collectFullVerifyLane, parseFullVerifyWorkerInput);

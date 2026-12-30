@@ -513,7 +513,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         autoGrantMediaPermissions: false,
       });
       try {
-        const { page } = await openToolbar(
+        const { page, popup } = await openToolbar(
           launched.context,
           launched.extensionId,
           host.origin,
@@ -532,6 +532,41 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         await expect(
           page.locator(`[data-ui="content.toolbar.video-recording.${kind}.toggle"]`)
         ).toHaveAttribute('aria-pressed', 'false');
+        if (kind === 'camera' && viewport.name === '1280x560') {
+          const canvas = () =>
+            frame
+              .locator('main')
+              .evaluate((node) =>
+                getComputedStyle(node)
+                  .getPropertyValue('--sniptale-color-surface-canvas')
+                  .trim()
+                  .toUpperCase()
+              );
+          await expect(frame.locator('html')).toHaveAttribute('data-theme', 'light');
+          await popup.evaluate(() =>
+            chrome.storage.local.set({
+              'sniptale-interface-palettes': {
+                generation: crypto.randomUUID(),
+                revision: 1,
+                palettes: {
+                  schemaVersion: 1,
+                  dark: { selected: 'nature', overrides: {} },
+                  light: { selected: 'neutral', overrides: {} },
+                },
+              },
+            })
+          );
+          await expect.poll(canvas).toBe('#F1F2F3');
+          await popup.evaluate(() =>
+            chrome.storage.local.set({ 'sniptale-theme-preference': 'dark' })
+          );
+          await expect.poll(canvas).toBe('#11191B');
+          await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark');
+          await expect(
+            page.locator('[data-ui="content.toolbar.video-recording.camera.toggle"]')
+          ).toHaveAttribute('aria-pressed', 'false');
+          await expectRecordingNotStarted(page);
+        }
         await settled(page);
         await page.screenshot({ path: info.outputPath('permission-denied.png'), fullPage: false });
         await expect(page.getByRole('alert').filter({ hasText: 'Unknown error' })).toHaveCount(0);

@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 
-async function chooseAppearance(scope: Page | Locator, field: string, option: string) {
+export async function chooseAppearance(scope: Page | Locator, field: string, option: string) {
   const select = scope
     .getByRole('button', { name: field, exact: true })
     .and(scope.locator('[aria-haspopup="listbox"]'));
@@ -55,7 +55,7 @@ export async function verifyGuideAppearance(page: Page, testInfo: TestInfo): Pro
     contentType: 'image/png',
   });
   await expect(step).toHaveCSS('background-color', 'rgb(36, 38, 43)');
-  await expect(step).toHaveCSS('font-family', /Georgia/);
+  await expect(step).toHaveCSS('font-family', /Sniptale-face-literata/u);
   await step.locator('.guide-step-title').focus();
   await chooseAppearance(page, 'Paper theme', 'Warm');
   dialog = await openDefaults(page);

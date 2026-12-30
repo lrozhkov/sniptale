@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "artifactKind": "sniptale-fast-gate-input-policy",
   "roots": [
+    ".github/actions",
     ".github/workflows",
     ".husky",
     "apps",

@@ -58,4 +58,4 @@ export async function runHarnessLane({ context, lane, typecheckCheckerCount, vit
   throw new Error(`Unknown harness QA lane: ${lane}`);
 }
 
-await postQaLaneWorkerResult((input) => runHarnessLane(parseHarnessWorkerInput(input)));
+await postQaLaneWorkerResult(runHarnessLane, parseHarnessWorkerInput);

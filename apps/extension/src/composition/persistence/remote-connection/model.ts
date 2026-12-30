@@ -1,4 +1,11 @@
 import {
+  parseS3Location,
+  sameS3Location,
+  S3_ACCOUNT_ID,
+  s3Prefix,
+  type S3Location,
+} from '../../../contracts/sync-s3';
+import {
   parseSyncWorkspaceIdentity,
   type SyncWorkspaceIdentity,
 } from '../../../contracts/sync-workspace';
@@ -9,11 +16,12 @@ export interface SyncConnectionScope {
   connectionGeneration: number;
   profileCreatedAt: number;
 }
-export interface SyncConnectionBinding extends SyncConnectionScope {
-  provider: 'webdav';
-  rootUrl: string;
-  accountId: string;
-}
+/** The S3 account label contains no access key. Only the encrypted credential owns that key. */
+export type SyncConnectionAddress = { rootUrl: string; accountId: string } & (
+  | { provider: 'webdav'; s3?: never }
+  | { provider: 's3'; s3: S3Location }
+);
+export type SyncConnectionBinding = SyncConnectionScope & SyncConnectionAddress;
 export interface SyncConnectionIdentity {
   incarnation: string;
   revision: number;
@@ -50,9 +58,18 @@ export interface SyncConnectionMetadata {
   storagePolicy?: SyncStoragePolicy;
   pausedBeforeAuthUpdate?: true;
 }
-export type SyncConnectionAuthentication =
+export type WebdavConnectionAuthentication =
   | { kind: 'basic'; username: string; password: string }
   | { kind: 'bearer'; accessToken: string };
+export interface S3ConnectionAuthentication {
+  kind: 's3';
+  accessKeyId: string;
+  secretAccessKey: string;
+  sessionToken?: string;
+}
+export type SyncConnectionAuthentication =
+  | WebdavConnectionAuthentication
+  | S3ConnectionAuthentication;
 
 export function connectionExact(value: Record<string, unknown>, keys: string[]): boolean {
   return (
@@ -137,31 +154,54 @@ export function parseConnectionRootUrl(value: unknown): string | null {
   }
   return value;
 }
+/** Extract the address from a closed binding or workspace journal record. */
+export function parseConnectionAddress(value: unknown): SyncConnectionAddress | null {
+  if (!isRecord(value) || !connectionText(value['accountId'], 1024)) return null;
+  const rootUrl = parseConnectionRootUrl(value['rootUrl']);
+  if (!rootUrl) return null;
+  if (value['provider'] === 'webdav' && !Object.hasOwn(value, 's3'))
+    return { provider: 'webdav', rootUrl, accountId: value['accountId'] };
+  if (value['provider'] !== 's3' || value['accountId'] !== S3_ACCOUNT_ID) return null;
+  const s3 = parseS3Location(value['s3']);
+  if (!s3 || s3Prefix(s3, rootUrl) === null) return null;
+  return { provider: 's3', s3, rootUrl, accountId: S3_ACCOUNT_ID };
+}
+
+/** A region or addressing change can leave the selected URL unchanged. */
+export function sameConnectionAddress(
+  left: SyncConnectionAddress,
+  right: SyncConnectionAddress
+): boolean {
+  return (
+    left.provider === right.provider &&
+    left.rootUrl === right.rootUrl &&
+    left.accountId === right.accountId &&
+    sameS3Location(left.s3, right.s3)
+  );
+}
+
 export function parseConnectionBinding(value: unknown): SyncConnectionBinding | null {
   if (
     !isRecord(value) ||
     !connectionExact(value, [
       'provider',
+      ...(value['provider'] === 's3' ? ['s3'] : []),
       'rootUrl',
       'accountId',
       'spaceId',
       'connectionGeneration',
       'profileCreatedAt',
     ]) ||
-    value['provider'] !== 'webdav' ||
-    !connectionText(value['rootUrl'], 4096) ||
-    !connectionText(value['accountId'], 1024) ||
     !connectionText(value['spaceId'], 256) ||
     !ordinal(value['connectionGeneration']) ||
     value['connectionGeneration'] < 1 ||
     !ordinal(value['profileCreatedAt'])
   )
     return null;
-  if (!parseConnectionRootUrl(value['rootUrl'])) return null;
+  const address = parseConnectionAddress(value);
+  if (!address) return null;
   return {
-    provider: 'webdav',
-    rootUrl: value['rootUrl'],
-    accountId: value['accountId'],
+    ...address,
     spaceId: value['spaceId'],
     connectionGeneration: value['connectionGeneration'],
     profileCreatedAt: value['profileCreatedAt'],
@@ -171,12 +211,7 @@ export function sameConnectionBinding(
   left: SyncConnectionBinding,
   right: SyncConnectionBinding
 ): boolean {
-  return (
-    sameConnectionScope(left, right) &&
-    left.provider === right.provider &&
-    left.rootUrl === right.rootUrl &&
-    left.accountId === right.accountId
-  );
+  return sameConnectionScope(left, right) && sameConnectionAddress(left, right);
 }
 export function parseConnectionMetadata(value: unknown): SyncConnectionMetadata | null {
   if (
@@ -221,6 +256,7 @@ export function parseConnectionMetadata(value: unknown): SyncConnectionMetadata 
   const credentialId = value['credentialId'];
   if (
     !binding ||
+    (binding.provider === 's3' && !workspace) ||
     (workspace !== null && workspace.spaceId !== binding.spaceId) ||
     !identity ||
     !['updating-auth', 'active', 'paused'].includes(typeof phase === 'string' ? phase : '') ||
@@ -270,11 +306,59 @@ export function parseConnectionMetadata(value: unknown): SyncConnectionMetadata 
     ...(workspace ? { workspace } : {}),
   };
 }
+function s3Secret(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 8192 && /^[!-~]+$/u.test(value);
+}
+
+/** Parse credentials for the selected provider. Existing callers default to WebDAV. */
 export function parseConnectionAuthentication(
   value: unknown,
-  accountId: string
+  accountId: string,
+  provider?: 'webdav'
+): WebdavConnectionAuthentication | null;
+export function parseConnectionAuthentication(
+  value: unknown,
+  accountId: string,
+  provider: 's3'
+): S3ConnectionAuthentication | null;
+export function parseConnectionAuthentication(
+  value: unknown,
+  accountId: string,
+  provider: SyncConnectionAddress['provider']
+): SyncConnectionAuthentication | null;
+export function parseConnectionAuthentication(
+  value: unknown,
+  accountId: string,
+  provider: SyncConnectionAddress['provider'] = 'webdav'
 ): SyncConnectionAuthentication | null {
   if (!isRecord(value)) return null;
+  if (provider === 's3') {
+    const hasToken = Object.hasOwn(value, 'sessionToken');
+    const accessKeyId = value['accessKeyId'];
+    const secretAccessKey = value['secretAccessKey'];
+    if (
+      accountId !== S3_ACCOUNT_ID ||
+      value['kind'] !== 's3' ||
+      !connectionExact(value, [
+        'kind',
+        'accessKeyId',
+        'secretAccessKey',
+        ...(hasToken ? ['sessionToken'] : []),
+      ]) ||
+      typeof accessKeyId !== 'string' ||
+      accessKeyId.length > 1024 ||
+      !/^[A-Za-z0-9._-]+$/u.test(accessKeyId) ||
+      !s3Secret(secretAccessKey)
+    )
+      return null;
+    const credentials: S3ConnectionAuthentication = { kind: 's3', accessKeyId, secretAccessKey };
+    if (hasToken) {
+      if (!s3Secret(value['sessionToken'])) return null;
+      credentials.sessionToken = value['sessionToken'];
+    }
+    return credentials;
+  }
+  if (provider !== 'webdav') return null;
   if (
     value['kind'] === 'basic' &&
     connectionExact(value, ['kind', 'username', 'password']) &&
@@ -291,4 +375,15 @@ export function parseConnectionAuthentication(
   )
     return { kind: 'bearer', accessToken: value['accessToken'] };
   return null;
+}
+
+/** Check an IPC credential before the native account and provider are available. */
+export function parseUnboundSyncAuthentication(
+  value: unknown
+): SyncConnectionAuthentication | null {
+  if (!isRecord(value)) return null;
+  if (value['kind'] === 's3') return parseConnectionAuthentication(value, S3_ACCOUNT_ID, 's3');
+  const accountId =
+    value['kind'] === 'basic' && typeof value['username'] === 'string' ? value['username'] : '';
+  return parseConnectionAuthentication(value, accountId);
 }

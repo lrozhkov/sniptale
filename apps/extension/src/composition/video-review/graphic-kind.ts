@@ -1,16 +1,39 @@
-import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
+import { ArrowRight, Circle, Droplets, Minus, PaintBucket, Square } from 'lucide-react';
+import type {
+  ReviewAnnotationEffectSnapshot,
+  ReviewShapeClip,
+} from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import type { GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
 import { translate } from '../../platform/i18n';
 
+export type PrivacyMode = NonNullable<ReviewShapeClip['privacy']>['mode'];
+export type GraphicTool = GraphicKind | PrivacyMode;
+
+export function isPrivacyTool(value: unknown): value is PrivacyMode {
+  return value === 'blur' || value === 'cover';
+}
+
+export const graphicIcons = {
+  rectangle: Square,
+  ellipse: Circle,
+  line: Minus,
+  arrow: ArrowRight,
+  blur: Droplets,
+  cover: PaintBucket,
+};
+
 const names = {
+  blur: 'gallery.videoReview.privacyBlur',
+  cover: 'gallery.videoReview.privacyCover',
   rectangle: 'gallery.videoReview.shapeName',
   ellipse: 'gallery.videoReview.shapeEllipse',
   line: 'gallery.videoReview.shapeLine',
   arrow: 'gallery.videoReview.shapeArrow',
 } as const;
 
-export function graphicName(kind: GraphicKind) {
+export function graphicName(value: GraphicTool | Pick<ReviewShapeClip, 'kind' | 'privacy'>) {
+  const kind = typeof value === 'string' ? value : (value.privacy?.mode ?? value.kind);
   return translate(names[kind]);
 }
 

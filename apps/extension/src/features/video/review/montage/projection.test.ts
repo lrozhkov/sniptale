@@ -1,3 +1,5 @@
+import { DEFAULT_CAMERA_APPEARANCE } from '../../project/camera/appearance';
+import { webcamLayoutFor } from './webcam';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it } from 'vitest';
 import { buildReviewTimeMap, reviewSegmentAtResult, reviewSegmentSourceTime } from '../timeline';
@@ -397,4 +399,52 @@ it('samples adjusted physical frames without moving keys or emitting stale endpo
   expect(held.address.sourceTime).toBe(hold.frameTime - 1);
   expect(stopped.resultAtAddress(held.address)).toBeCloseTo(3.2, 9);
   expect(() => apply({ ...sync, seconds: 86401 })).toThrow('invalid-sync-offset');
+});
+
+it('keeps composition margins inside the screen panel without resizing the presenter', () => {
+  const webcam = webcamLayoutFor({
+    placement: { x: 0.6, y: 0.6, width: 0.3, height: 0.3 },
+    appearance: DEFAULT_CAMERA_APPEARANCE,
+    mirrored: true,
+  });
+  webcam.position.split = 'right';
+  const camera = {
+    ...screen,
+    id: 'camera',
+    clips: [{ ...clip, id: 'camera-clip', occurrenceId: 'camera-instance' }],
+    webcam,
+  };
+  const projection = createSequenceProjection({
+    ...original,
+    tracks: [screen, camera],
+    composition: {
+      initial: { items: [], padding: 0.1 },
+      points: [
+        {
+          id: 'fields',
+          time: 2,
+          transition: { type: 'none', duration: 0 },
+          items: [],
+          edges: { left: 0.2, right: 0, top: 0, bottom: 0.1 },
+        },
+      ],
+    },
+  });
+  const first = projection.frameAt(1);
+  const next = projection.frameAt(2);
+  const panel = first.screen!;
+  expect(panel.width).toBeLessThan(1);
+  const before = first.layers[0]!.placement;
+  const after = next.layers[0]!.placement;
+  const margin = ((0.1 * source.height) / source.width) * panel.width;
+  expect(before.x).toBeCloseTo(panel.x + margin, 6);
+  expect(before.y).toBeCloseTo(panel.y + 0.1 * panel.height, 6);
+  expect(after.x).toBeCloseTo(panel.x + 2 * margin, 6);
+  expect(after.x + after.width).toBeCloseTo(panel.x + panel.width, 6);
+  expect(after.y).toBeCloseTo(panel.y, 6);
+  expect(after.clip).toEqual(panel);
+  const presenter = first.layers[1]!;
+  expect(presenter.trackId).toBe(camera.id);
+  expect(presenter.placement).toMatchObject({ y: 0, height: 1 });
+  expect(next.layers[1]!.placement).toEqual(presenter.placement);
 });

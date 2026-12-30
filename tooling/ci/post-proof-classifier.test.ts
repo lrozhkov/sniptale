@@ -1,6 +1,12 @@
+import { execFileSync } from 'node:child_process';
+
 import { expect, it } from 'vitest';
 
-import { classifyPostProofChanges } from './post-proof-classifier.mjs';
+import { createTempRoot, writeFile } from '../qa/test-support/test-helpers';
+import {
+  classifyPostProofChanges,
+  classifyRepositoryPostProofChange,
+} from './post-proof-classifier.mjs';
 
 const workflow = `
 name: Release provenance
@@ -92,4 +98,52 @@ it('rejects canonical graph, product, and unsupported status changes', () => {
       controlProvenance: workflow,
     })
   ).toThrow('Canonical QA graph changed');
+});
+
+it('accepts a real unchanged commit, but requires a narrow nonempty change for descendants', () => {
+  const root = createTempRoot('proof-git-');
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim();
+  const commit = () => {
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'fixture'
+    );
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '-q', '-b', 'main');
+  writeFile(root, '.github/workflows/provenance.yml', workflow);
+  writeFile(root, '.github/workflows/_canonical-proof.yml', canonicalProof);
+  writeFile(root, 'docs/tooling/ci-cd.md', 'before');
+  const source = commit();
+  expect(classifyRepositoryPostProofChange(source, source, root)).toEqual({
+    classification: 'same-commit',
+    files: [],
+    sourceSha: source,
+    controlSha: source,
+  });
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  expect(() => classifyRepositoryPostProofChange(tree, tree, root)).toThrow('full commit');
+  expect(() => classifyRepositoryPostProofChange(source, commit(), root)).toThrow(
+    'explicit control'
+  );
+  writeFile(root, 'docs/tooling/ci-cd.md', 'after');
+  const control = commit();
+  expect(classifyRepositoryPostProofChange(source, control, root).classification).toBe(
+    'post-proof-only'
+  );
+  expect(() => classifyRepositoryPostProofChange(control, source, root)).toThrow('ancestor');
+  writeFile(root, 'package.json', '{}');
+  expect(() => classifyRepositoryPostProofChange(source, commit(), root)).toThrow('invalidated');
 });

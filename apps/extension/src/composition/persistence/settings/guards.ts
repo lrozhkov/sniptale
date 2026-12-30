@@ -1,3 +1,4 @@
+import { parseInteractionPreferences } from '../../../contracts/settings/interaction';
 import { parsePageLaunchPreferences } from '../../../contracts/page-launch';
 import { normalizeConfigurableCaptureAction } from '../../../features/quick-actions-presets/policy';
 import {
@@ -449,6 +450,13 @@ function parseScalarSettingsFields(
 ): Pick<ParsedSettingsStorageValue, 'invalidFieldCount' | 'value'> {
   const nextValue: Partial<Settings> = {};
   let invalidFieldCount = 0;
+  if (value['interaction'] !== undefined) {
+    invalidFieldCount += assignParsedSettingsField(
+      nextValue,
+      'interaction',
+      parseInteractionPreferences(value['interaction']) ?? INVALID_FIELD
+    );
+  }
   if (value['pageLaunch'] !== undefined) {
     invalidFieldCount += assignParsedSettingsField(
       nextValue,

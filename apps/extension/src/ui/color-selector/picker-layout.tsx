@@ -23,6 +23,7 @@ function alphaGradient(rgb: { red: number; green: number; blue: number }) {
 }
 
 function PickerFields(props: {
+  localOnly: boolean;
   formatMode: ColorSelectorFormatMode;
   hslInputs: ReturnType<typeof useHslInputs>;
   manualColorInput: ReturnType<typeof useManualColorInput> & {
@@ -36,6 +37,7 @@ function PickerFields(props: {
     case 'hex':
       return (
         <PickerManualColorField
+          localOnly={props.localOnly}
           mode={props.formatMode}
           onCycle={props.onCycleFormatMode}
           value={props.manualColorInput.manualColor}
@@ -74,6 +76,7 @@ function PickerFields(props: {
 }
 
 export function PickerControls(props: {
+  localOnly?: boolean;
   compact?: boolean | undefined;
   allowAlpha?: boolean | undefined;
   allowTransparent?: boolean | undefined;
@@ -131,6 +134,7 @@ export function PickerControls(props: {
       {!props.compact ? (
         <div className="pt-2">
           <PickerFields
+            localOnly={props.localOnly === true}
             formatMode={props.formatMode}
             hslInputs={props.hslInputs}
             manualColorInput={props.manualColorInput}

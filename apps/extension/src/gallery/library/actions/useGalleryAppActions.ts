@@ -1,3 +1,6 @@
+import { openLibraryTab, type LibraryTarget } from './library-page';
+import { listImageProjectsForEditing } from '../../../composition/persistence/image-workspaces/read';
+import type { GalleryZipOptions } from '../folders/paths';
 import { canOpenReview, canEditVideo, canOpenRemoteVideo } from '../review-target';
 import type { GalleryDeletionOpening } from '../deletion/types';
 import type {
@@ -11,7 +14,7 @@ import type {
   GallerySelectionController,
   GallerySurfaceController,
 } from './controller-types';
-import { isGalleryMediaItem, isGalleryScenarioItem, type GalleryItem } from '../items';
+import { isGalleryMediaItem, type GalleryItem } from '../items';
 import { isImageKind } from '../ui';
 import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
 import { useRef } from 'react';
@@ -98,12 +101,32 @@ function buildGalleryAppActionsResult(args: {
   handlePreviewClose: () => Promise<void>;
   handleSaveMetadata: () => Promise<void>;
   handleSelectionBackup: () => Promise<void>;
-  handleSelectionZip: () => Promise<void>;
+  handleSelectionZip: (options?: GalleryZipOptions) => Promise<void>;
   navigationCoordinator: PreviewNavigationCoordinator;
   readPreviewState: () => GalleryPreviewController['state'];
   withBusy: ReturnType<typeof createBusyActionRunner>;
 }): UseGalleryAppActionsResult {
   const { controller, withBusy } = args;
+  const setPage = controller.actions.surface.setLibraryPage;
+  const launchPage = async (target: LibraryTarget, tab = false, openerId?: string) => {
+    const previewId = controller.state.preview.session.item?.id;
+    if (previewId !== args.readPreviewState().preview.session.item?.id) return;
+    if (previewId) {
+      const current = await savePreviewDraftBeforeDownload(
+        controller,
+        args.navigationCoordinator,
+        args.readPreviewState
+      );
+      if (current === null) return;
+      await flushPreviewMetadataRefresh(controller, args.navigationCoordinator);
+      if (previewId !== args.readPreviewState().preview.session.item?.id) return;
+    }
+    if (!setPage || tab) return openLibraryTab(target);
+    setPage(
+      (active) =>
+        active ?? { target, ...(previewId ? { previewId } : openerId ? { openerId } : {}) }
+    );
+  };
   const inspectWebSnapshot = createInspectWebSnapshotImportAction(controller, withBusy);
 
   return {
@@ -114,7 +137,11 @@ function buildGalleryAppActionsResult(args: {
       closePendingMediaImport: () => controller.actions.surface.setPendingMediaImport(null),
       closePendingWebSnapshotImport: () =>
         controller.actions.surface.setPendingWebSnapshotImport(null),
-      confirmWebSnapshotImport: createConfirmWebSnapshotImportAction(controller, withBusy),
+      confirmWebSnapshotImport: createConfirmWebSnapshotImportAction(
+        controller,
+        withBusy,
+        launchPage
+      ),
       confirmMediaFileImport: args.handleConfirmMediaFileImport,
       dismissActiveImport: createDismissActiveImportAction(controller),
       importBackup: args.handleImport,
@@ -155,7 +182,8 @@ function buildGalleryAppActionsResult(args: {
           args.navigationCoordinator,
           args.readPreviewState
         )(target, withBusy),
-      openInEditor: (item) => {
+      ...(setPage ? { launchPage } : {}),
+      openInEditor: (item, tab = false) => {
         if (canOpenReview(item) || canEditVideo(item) || canOpenRemoteVideo(item)) {
           if (args.readPreviewState().preview.session.item?.id !== item.id) return;
           const request = {
@@ -172,21 +200,36 @@ function buildGalleryAppActionsResult(args: {
           );
           return;
         }
-        if (isGalleryScenarioItem(item)) {
+        if (item.lifecycle?.trashedAt !== undefined || item.folderVersionConflict) return;
+        if (!isGalleryMediaItem(item) || !isImageKind(item.kind)) {
           void withBusy(async () => {
-            await openInEditor(item);
+            await openInEditor(item, (target) => launchPage(target, tab, item.id));
           });
           return;
         }
-        if (!isGalleryMediaItem(item) || !isImageKind(item.kind)) {
-          void openInEditor(item);
+        if (!args.readPreviewState().preview.session.item && setPage) {
+          void withBusy(async () => {
+            const mediaId = item.entityId ?? item.id;
+            const projects = await listImageProjectsForEditing(mediaId);
+            if (args.readPreviewState().preview.session.item) return;
+            if (!projects.length) {
+              await launchPage(
+                { kind: 'image', assetId: createSecureRandomUuid(), originalId: mediaId },
+                tab,
+                item.id
+              );
+              return;
+            }
+            controller.actions.preview.setPreview({
+              inspectorCollapsed: false,
+              item,
+              url: null,
+              imageProjectPickerRequest: createSecureRandomUuid(),
+            });
+          });
           return;
         }
-        if (
-          item.lifecycle?.trashedAt !== undefined ||
-          args.readPreviewState().preview.session.item?.id !== item.id
-        )
-          return;
+        if (args.readPreviewState().preview.session.item?.id !== item.id) return;
         const request = createSecureRandomUuid();
         controller.actions.preview.setPreview((current) =>
           current.item?.id === item.id && current.item.lifecycle?.trashedAt === undefined
@@ -194,8 +237,10 @@ function buildGalleryAppActionsResult(args: {
             : current
         );
       },
-      openSnapshotScreenshotInEditor: () =>
-        void openSnapshotScreenshotInEditor(controller, withBusy),
+      openSnapshotScreenshotInEditor: (tab = false) =>
+        void openSnapshotScreenshotInEditor(controller, withBusy, (target) =>
+          launchPage(target, tab)
+        ),
       resetChanges: () => resetPreviewChanges(controller),
       restoreOriginal: createRestoreOriginalAction(controller, withBusy),
       saveCopy: () => createSaveImageCopyAction(controller, withBusy)(),
@@ -229,7 +274,8 @@ export function useGalleryAppActions(controller: GalleryAppActionsController) {
   };
   const handleImport = (strategy: MediaHubImportConflictStrategy) =>
     createImportAction(controller)(strategy, withBusy);
-  const handleSelectionZip = () => createSelectionZipAction(controller)(withBusy);
+  const handleSelectionZip = (options?: GalleryZipOptions) =>
+    createSelectionZipAction(controller)(withBusy, options);
   const handleSelectionBackup = () => createSelectionBackupAction(controller)(withBusy);
   const handleSaveMetadata = () => createSaveMetadataAction(controller)(withBusy);
   const handleApplySelectionTag = (tag?: string) =>

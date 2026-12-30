@@ -1,10 +1,12 @@
 import {
   bindLottieFile,
+  editorApiAdvice,
+  requestErrorMessage,
   actionHelp,
   compactHelp,
   previewRequest,
   previewFile,
-  savePreview,
+  saveOutput,
   describeRates,
   describeFields,
   trackReadRequest,
@@ -15,10 +17,11 @@ import {
 import { createDiagnostics } from './diagnostics.mjs';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { bindReviewClient } from './wake.mjs';
 import { fileURLToPath } from 'node:url';
-import { mkdir, cp, rm, writeFile, readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { serveSession } from './screen.mjs';
@@ -36,18 +39,77 @@ import {
 import { loadAudio, openEditor } from './browser.mjs';
 import { connect, createDispatcher, listen, loadImages, readConfiguration } from './service.mjs';
 import { connectMcp } from './mcp.mjs';
+import { runRenderCommand } from './render-command.mjs';
 
-async function installSkill(agent = 'codex') {
-  if (!['codex', 'opencode'].includes(agent)) throw new Error('invalid-agent');
-  const root =
-    agent === 'opencode'
-      ? resolve(process.env.XDG_CONFIG_HOME || resolve(homedir(), '.config'), 'opencode', 'skills')
-      : resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'), 'skills');
-  const destination = resolve(root, 'sniptale-editor');
-  await mkdir(root, { recursive: true });
+async function packageVersion() {
+  const manifest = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
+  if (
+    manifest?.name !== '@sniptale/editor' ||
+    typeof manifest.version !== 'string' ||
+    typeof manifest.sniptaleBuildId !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(manifest.sniptaleBuildId)
+  )
+    throw new Error('invalid-editor-build');
+  return {
+    version: manifest.version,
+    protocol: editingProtocolVersion,
+    buildId: manifest.sniptaleBuildId,
+  };
+}
+
+const skillReceipt = '.sniptale-editor-v1';
+const skillEntry = JSON.stringify(fileURLToPath(import.meta.url));
+
+async function skillStat(path) {
+  return lstat(path).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+// Include extra files, empty directories, modes and the helper entry. Never follow a link.
+async function skillDigest(directory, buildId) {
+  const digest = createHash('sha256').update(buildId);
+  async function visit(name) {
+    const path = resolve(directory, name);
+    const info = await skillStat(path);
+    if (!info || (!info.isFile() && !info.isDirectory())) return false;
+    digest.update(JSON.stringify([name, info.mode, info.isFile() ? info.size : null]));
+    if (info.isFile()) {
+      for await (const chunk of createReadStream(path)) digest.update(chunk);
+    } else {
+      for (const child of (await readdir(path)).sort()) {
+        if (!name && child === skillReceipt) continue;
+        if (!(await visit(name ? name + '/' + child : child))) return false;
+      }
+    }
+    return true;
+  }
+  return (await visit('')) ? digest.digest('hex') : null;
+}
+
+async function skillStatus(destination, buildId) {
+  const directory = await skillStat(destination);
+  if (!directory) return { state: 'missing' };
+  if (!directory.isDirectory()) return { state: 'unmanaged' };
+  const path = resolve(destination, skillReceipt);
+  const receipt = await skillStat(path);
+  // The v1 receipt stores two SHA-256 values separated by a single space.
+  if (!receipt?.isFile() || receipt.size !== 129) return { state: 'unmanaged' };
+  const match = /^([a-f0-9]{64}) ([a-f0-9]{64})$/.exec(await readFile(path, 'utf8'));
+  if (!match) return { state: 'unmanaged' };
+  const [, installedBuildId, digest] = match;
+  if ((await skillDigest(destination, installedBuildId)) !== digest)
+    return { state: 'modified', installedBuildId };
+  const current =
+    installedBuildId === buildId &&
+    (await readFile(resolve(destination, 'scripts', 'entry.json'), 'utf8')) === skillEntry;
+  return { state: current ? 'current' : 'outdated', installedBuildId, digest };
+}
+
+async function installSkill(destination, buildId) {
   // Reserve the directory before writing. Never merge with a user's existing skill.
   try {
-    await mkdir(destination);
+    await mkdir(destination, { mode: 0o700 });
   } catch (error) {
     if (error.code === 'EEXIST')
       throw new Error('Skill already exists at ' + destination, { cause: error });
@@ -64,16 +126,74 @@ async function installSkill(agent = 'codex') {
           errorOnExist: true,
         }
       );
-    await writeFile(
-      resolve(destination, 'scripts', 'entry.json'),
-      JSON.stringify(fileURLToPath(import.meta.url)),
-      { flag: 'wx' }
-    );
+    await writeFile(resolve(destination, 'scripts', 'entry.json'), skillEntry, { flag: 'wx' });
+    const digest = await skillDigest(destination, buildId);
+    if (!digest) throw new Error('invalid-bundled-skill');
+    await writeFile(resolve(destination, skillReceipt), buildId + ' ' + digest, { flag: 'wx' });
   } catch (error) {
     await rm(destination, { recursive: true, force: true });
     throw error;
   }
-  console.log(destination);
+}
+
+async function updateSkill(destination, buildId, lock) {
+  const previous = await skillStatus(destination, buildId);
+  if (previous.state === 'current') return { destination, backup: null };
+  if (previous.state !== 'outdated') throw new Error('skill-' + previous.state);
+  const next = resolve(lock, 'next');
+  await installSkill(next, buildId);
+  // Keep the old copy outside the agent's discovery directory, including on failed recovery.
+  const backup = resolve(lock, '..', '.sniptale-editor-backup-' + randomUUID());
+  await rename(destination, backup);
+  try {
+    if ((await skillStatus(backup, buildId)).digest !== previous.digest)
+      throw new Error('skill-modified');
+    if (await skillStat(destination)) throw new Error('skill-busy');
+    await rename(next, destination);
+  } catch (error) {
+    try {
+      if (await skillStat(destination)) throw new Error('skill-busy', { cause: error });
+      await rename(backup, destination);
+    } catch (recovery) {
+      throw new Error('skill-recovery-required: ' + backup, { cause: recovery });
+    }
+    throw error;
+  }
+  return { destination, backup };
+}
+
+async function manageSkill(action, agent = 'codex') {
+  if (!['codex', 'opencode'].includes(agent)) throw new Error('invalid-agent');
+  if (!['install', 'status', 'update'].includes(action)) throw new Error('invalid-input');
+  const home =
+    agent === 'opencode'
+      ? resolve(process.env.XDG_CONFIG_HOME || resolve(homedir(), '.config'), 'opencode')
+      : resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'));
+  const root = resolve(home, 'skills');
+  const destination = resolve(root, 'sniptale-editor');
+  const version = await packageVersion();
+  if (action === 'status') {
+    const { state, installedBuildId } = await skillStatus(destination, version.buildId);
+    return console.log(JSON.stringify({ ...version, agent, state, installedBuildId }));
+  }
+  if (action === 'install') await mkdir(root, { recursive: true });
+  const lock = resolve(home, '.sniptale-editor-update');
+  try {
+    await mkdir(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error('skill-busy', { cause: error });
+    if (error.code === 'ENOENT') throw new Error('skill-missing', { cause: error });
+    throw error;
+  }
+  try {
+    if (action === 'install') {
+      await installSkill(destination, version.buildId);
+      return console.log(destination);
+    }
+    console.log(JSON.stringify(await updateSkill(destination, version.buildId, lock)));
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
 }
 
 function dispatcher(editor) {
@@ -110,7 +230,7 @@ function ready(status) {
 }
 
 async function serve(options, socket, values) {
-  const journal = createDiagnostics();
+  const journal = createDiagnostics(await packageVersion());
   const binding = await browserPort(options.directory, values.profile, values.port);
   const host = await (values['browser-storage'] ? serveBrowser : serveSession)({
     ...options,
@@ -158,7 +278,7 @@ async function serve(options, socket, values) {
 }
 
 async function serveManaged(options, socket) {
-  const journal = createDiagnostics();
+  const journal = createDiagnostics(await packageVersion());
   let editor;
   let dispatch;
 
@@ -232,6 +352,12 @@ async function catalogForHost(video, mcp = false, desktop = false) {
 }
 
 async function main() {
+  if (process.argv[2] === 'render-server') {
+    return runRenderCommand(process.argv.slice(3), async (options) => {
+      const { createRenderService } = await import('./render-service.mjs');
+      return createRenderService(options);
+    });
+  }
   const {
     values,
     positionals: [action, arg, ...extra],
@@ -253,6 +379,7 @@ async function main() {
       out: { type: 'string' },
       level: { type: 'string' },
       source: { type: ['frames', 'preview'].includes(process.argv[2]) ? 'boolean' : 'string' },
+      'source-id': { type: 'string' },
       limit: { type: 'string' },
       cursor: { type: 'string' },
       at: { type: 'string' },
@@ -273,16 +400,19 @@ async function main() {
       project: { type: 'string' },
     },
   });
+  if (action === 'render-server') throw new Error('invalid-input');
   if (values.help || !action || action === 'help') {
     console.log(
       'sniptale-editor serve --background [VIDEO_OR_ZIP]    Start separately and return the server PID.\n' +
         'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
-        'sniptale-editor frames [--source] --sample 16 [--from SEC ' +
+        'sniptale-editor render-server [--port N [--https-origin URL]]    Foreground on 127.0.0.1.\n' +
+        'sniptale-editor frames [--source [--source-id ID]] --sample 16 [--from SEC ' +
         '--to SEC] --sheet --out DIR    Sample equal intervals.\n' +
         'sniptale-editor frames 0,1.5,3 --sheet --out DIR    Save contact sheets with timestamps.\n' +
         'sniptale-editor media ' +
-        editingImageTargets.join('|') +
-        ' --file FILE --version VERSION    PNG/JPEG/WebP, or intro/outro MP4/MOV/WebM [--muted].\n' +
+        [...editingImageTargets, 'clip', 'font'].join('|') +
+        ' --file FILE --version VERSION    PNG/JPEG/WebP or TTF/OTF/WOFF/WOFF2 for font. ' +
+        'Use MP4/MOV/WebM for clip, intro or outro. Use --muted for intro/outro.\n' +
         'sniptale-editor serve|call|sequence|mcp [--media FILE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
@@ -298,8 +428,10 @@ async function main() {
         'sniptale-editor inspect [--at SEC] [--limit N] [--cursor TOKEN]' +
         ' | inspect --rhythm | list    Read the active project or the library.\n' +
         'sniptale-editor tools index    Find tasks. Try tools click, follow, filter, webcam, mute or comment.\n' +
+        'sniptale-editor tools narration    Show approved voice.generate with optional subtitles.\n' +
         'sniptale-editor tools rows|group|return|budget    Show a title, badge, camera or voice example.\n' +
-        'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
+        'sniptale-editor version    Read the npm version, Editor API (protocol) and package hash (buildId).\n' +
+        'sniptale-editor guide [style]    Read the bundled skill or its editing guide.\n' +
         'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
         'sniptale-editor tracks captured [SOURCE_SECONDS] [--limit N] [--cursor TOKEN]' +
@@ -309,13 +441,19 @@ async function main() {
         '    Read properties and sampled values.\n' +
         'sniptale-editor tracks transitions [NAME] | animations | animation PACK DOCUMENT\n' +
         'sniptale-editor call --file PLAN.json --lottie FILE.json    Insert a local Lottie annotation.\n' +
-        'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
+        'sniptale-editor check --file PLAN.json    Preview edit.batch, timeline.edit, montage.edit, ' +
+        'graphics.transform, templates.apply or audio.peaks.\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
-        'sniptale-editor preview audio|video|sheet --from SEC --to SEC --out FILE [--version UUID] [--source] ' +
-        '   Up to 10 seconds. Original audio only with --source.\n' +
-        'sniptale-editor call JSON --out FILE    Save a ready preview from export.status. Never overwrite a file.\n' +
+        'sniptale-editor preview audio|video|sheet --from SEC --to SEC --out FILE [--version UUID] ' +
+        '   Up to 10 seconds.\n' +
+        'sniptale-editor preview audio --source [--source-id ID] --from SEC --to SEC --out FILE ' +
+        '   Read original audio.\n' +
+        'sniptale-editor tools export.capabilities    Show how to check video and audio codecs for a saved project.\n' +
+        'sniptale-editor tools render    Show examples for browser AV1, server VP9 and server MP4 with AVC.\n' +
+        'sniptale-editor call JSON --out FILE    Save export.start or export.status to a new file. Poll by ID.\n' +
         'sniptale-editor frames 1,3.5,7 --out DIRECTORY [--settings JSON]    Use export settings for result frames.\n' +
+        '    For export.start and frames.render set settings.frameRate to 0 (source), 24, 30, or 60 FPS.\n' +
         'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
         'sniptale-editor logs [--level info|warn|error] [--source SOURCE] [--limit 1..512] | doctor\n' +
         'sniptale-editor ai list | ai configure    Configure via JSON on stdin only.\n' +
@@ -323,12 +461,21 @@ async function main() {
         '  add-model: operation, providerId, providerIncarnation, modelCode, task, optional audio\n' +
         '  select: operation, scenario, modelId, destinationBinding (from ai list)\n' +
         'sniptale-editor skill install [--agent codex|opencode]    Install without overwriting an existing skill.\n' +
+        'sniptale-editor skill status [--agent codex|opencode]    Compare the installed skill with this build.\n' +
+        'sniptale-editor skill update [--agent codex|opencode]    Back up and update an unmodified managed skill.\n' +
         'Start serve before mcp. Use --profile NAME to select a persistent session.'
     );
     for (const tool of editorTools) console.log(tool.name, tool.description);
     return;
   }
   if (values.desktop && action !== 'mcp') throw Error('expected-desktop-mcp');
+  if (
+    values['source-id'] !== undefined &&
+    (!values['source-id'].trim() ||
+      !values.source ||
+      (action !== 'frames' && !(action === 'preview' && arg === 'audio')))
+  )
+    throw Error('invalid-input');
   if (values['editor-only'] && (action !== 'serve' || values.managed || values['browser-storage']))
     throw Error('invalid-input');
   if (values.background) {
@@ -371,7 +518,8 @@ async function main() {
     return console.log(JSON.stringify(await (await connect(socket))(request)));
   }
   if (extra.length) throw new Error('invalid-input');
-  if (action === 'skill' && arg === 'install') return installSkill(values.agent);
+  if (action === 'version' && !arg) return console.log(JSON.stringify(await packageVersion()));
+  if (action === 'skill') return manageSkill(arg, values.agent);
   if (values.lottie && action !== 'call') throw new Error('expected-lottie-edit');
   const lottie = values.lottie && resolve(values.lottie);
   const file = values.file && resolve(values.file);
@@ -419,13 +567,16 @@ async function main() {
     if (arg) throw new Error('invalid-input');
     const command = {
       type: 'diagnostics.' + action,
-      level: values.level,
-      source: values.source,
-      limit: values.limit === undefined ? undefined : Number(values.limit),
+      ...(values.level !== undefined && { level: values.level }),
+      ...(values.source !== undefined && { source: values.source }),
+      ...(values.limit !== undefined && { limit: Number(values.limit) }),
     };
     try {
       const send = await connect(socket);
-      return console.log(JSON.stringify(await send(command)));
+      const result = await send(command);
+      const advice = action === 'doctor' && editorApiAdvice(result);
+      if (advice) console.error(advice);
+      return console.log(JSON.stringify(result));
     } catch (error) {
       const code = error.cause?.code ?? error.code;
       if (action !== 'doctor' || !['ENOENT', 'ECONNREFUSED'].includes(code)) throw error;
@@ -481,7 +632,7 @@ async function main() {
     return;
   }
   if (action === 'media') {
-    if (!file || !editingImageTargets.includes(arg) || !values.version)
+    if (!file || ![...editingImageTargets, 'clip', 'font'].includes(arg) || !values.version)
       throw new Error('expected-target-file-version');
     const send = await connect(socket);
     return console.log(
@@ -534,8 +685,20 @@ async function main() {
     if (action !== 'mcp') {
       const request = await bindLottieFile(await readRequest(arg, file), lottie);
       if (action === 'call' && out) {
-        if (request.type !== 'export.status') throw Error('expected-preview-status');
-        return console.log(JSON.stringify(await savePreview(send, await send(request), out)));
+        if (request.type !== 'export.status' && request.type !== 'export.start')
+          throw Error('expected-export-start-or-status');
+        if (request.type === 'export.start' && request.destination === 'gallery')
+          throw Error('gallery-has-no-output-path');
+        const job = await send({ waitMs: 30000, ...request });
+        try {
+          return console.log(JSON.stringify(await saveOutput(send, job, out, directory)));
+        } catch (error) {
+          const hint =
+            job.audioRequirement === 'presentation-aac'
+              ? ' MP4 presentation effects need AAC. Preserve sound and effects. Use WebM only if permitted.'
+              : '';
+          throw Error(error.message + ' (jobId ' + job.jobId + ').' + hint, { cause: error });
+        }
       }
       return console.log(
         JSON.stringify(action === 'call' ? await send(request) : await runSequence(send, request))
@@ -543,7 +706,7 @@ async function main() {
     }
     return connectMcp(
       await catalogForHost(Boolean(video), true, values.desktop),
-      String(editingProtocolVersion),
+      (await packageVersion()).version,
       send.mcp,
       video ? (version) => createProject(send, video, version) : undefined,
       values.desktop ? send.desktopMcp : undefined
@@ -575,6 +738,13 @@ async function main() {
   return serveManaged({ ...options, profile: values.profile, headless: false }, socket);
 }
 main().catch((error) => {
+  // parseArgs includes the text of an unknown option before the command name.
+  if (
+    process.argv.includes('render-server') &&
+    typeof error.code === 'string' &&
+    error.code.startsWith('ERR_PARSE_ARGS_')
+  )
+    error = new Error('invalid-input');
   const message =
     error.code === 'EADDRINUSE' || error.message === 'profile-in-use'
       ? 'profile-in-use: check doctor, use show or import VIDEO. Do not stop other processes.'
@@ -582,7 +752,7 @@ main().catch((error) => {
         ? 'request-conflict: changed input needs a new requestId. For a preview use check --file PLAN.json.'
         : error.message.endsWith('unsupported-rate')
           ? error.message + ' (run tools timeline.edit speed for valid rates)'
-          : error.message;
+          : requestErrorMessage(error.message);
   if (process.send && process.argv.includes('--background'))
     process.send({ error: message }, () => process.disconnect());
   else console.error(message);

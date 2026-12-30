@@ -1,4 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import {
+  openGalleryPreviewBackgroundInspector,
+  openGalleryStyleTrack,
+} from '../support/inspector-utilities';
+import { watchGraphicPositions, watchTitleInk } from '../support/preview-performance-graphics';
+import { witnessPreviewGraphics } from '../support/preview-visible-frames';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   replayReviewHistory,
@@ -94,6 +100,25 @@ async function chooseSolidBackground(
   const hexInput = scope.getByRole('textbox', { name: /· HEX$/u }).first();
   await hexInput.fill(colorHex);
   await hexInput.press('Enter');
+  const sequence = page.locator(
+    '[data-ui="gallery.videoReview.sequencePositionInspector"]:visible'
+  );
+  if (await sequence.isVisible()) {
+    await sequence.locator('[role="tab"][aria-controls$="-sequence-layout"]').click();
+    const outer = sequence.getByRole('textbox', {
+      name: label('gallery.videoReview.sequenceOuterPadding'),
+      exact: true,
+    });
+    if (!(await outer.isVisible())) {
+      await sequence
+        .getByText(label('gallery.videoReview.sequenceSpacing'), { exact: true })
+        .click();
+    }
+    await outer.fill(paddingValue);
+    await outer.press('Enter');
+    await sequence.locator('[role="tab"][aria-controls$="-sequence-background"]').click();
+    return;
+  }
   const padding = scope.getByRole('textbox', {
     name: label('gallery.videoReview.backgroundPadding'),
     exact: true,
@@ -242,18 +267,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         locale,
         theme,
       });
-      await dialog
-        .locator('[data-review-header-track="source"] [data-review-track-select]')
-        .click();
-      await dialog
-        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-        .click();
-      const styleInspector = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
-      await expect(styleInspector).toBeVisible();
-      const bgTab = styleInspector.getByRole('tab', {
-        name: label('gallery.videoReview.background'),
-        exact: true,
-      });
+      const background = await openGalleryPreviewBackgroundInspector(dialog);
+      await chooseSolidBackground(page, background, label, '#2266CCFF', '16');
+      const styleInspector = await openGalleryStyleTrack(dialog);
       const headerTab = styleInspector.getByRole('tab', {
         name: label('gallery.videoReview.styleHeader'),
         exact: true,
@@ -262,11 +278,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         name: label('videoEditor.sidebar.sourceFiltersEnabled'),
         exact: true,
       });
-      await expect(bgTab).toHaveAttribute('aria-selected', 'true');
       await expect(headerTab).toBeVisible();
       await expect(filterTab).toBeVisible();
 
-      await chooseSolidBackground(page, styleInspector, label, '#2266CCFF', '16');
       await headerTab.click();
       await expect(headerTab).toHaveAttribute('aria-selected', 'true');
       const browserButton = styleInspector.getByRole('button', {
@@ -319,10 +333,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         await expect
           .poll(() => panel.evaluate((node) => node.scrollWidth - node.clientWidth))
           .toBeLessThanOrEqual(1);
-        await bgTab.click();
-        await expect(
-          styleInspector.locator('[data-ui="gallery.videoReview.backgroundInspector"]')
-        ).toBeVisible();
+        await openGalleryPreviewBackgroundInspector(dialog);
       } else {
         await page.setViewportSize({ width: 1180, height: viewport.size.height });
         await expect
@@ -352,18 +363,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       });
 
       // Configure a distinct blue base background with no header and no filter.
-      await dialog
-        .locator('[data-review-header-track="source"] [data-review-track-select]')
-        .click();
-      await dialog
-        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-        .click();
-      const baseStyleInspector = dialog.locator(
-        '[data-ui="gallery.videoReview.sourceStyleInspector"]'
-      );
+      const baseStyleInspector = await openGalleryPreviewBackgroundInspector(dialog);
       await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '18');
 
       // Add a Style interval at 2.0s from the source toolbar.
+      await openGalleryStyleTrack(dialog);
       await seekRuler(page, dialog, 2);
       const addStyle = dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]');
       await expect(addStyle).toBeEnabled();
@@ -705,16 +709,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         theme,
       });
 
-      // Configure blue base background on Original video (base Style has no mode UI or Transitions tab).
-      await dialog
-        .locator('[data-review-header-track="source"] [data-review-track-select]')
-        .click();
-      await dialog
-        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-        .click();
-      const baseStyleInspector = dialog.locator(
-        '[data-ui="gallery.videoReview.sourceStyleInspector"]'
-      );
+      const baseStyleInspector = await openGalleryPreviewBackgroundInspector(dialog);
       await expect(baseStyleInspector.locator('[data-style-family-mode]')).toHaveCount(0);
       await expect(
         baseStyleInspector.getByRole('tab', {
@@ -725,6 +720,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '18');
 
       // Add a new Style interval at 2.0s: all 3 appearance families default to Track default.
+      await openGalleryStyleTrack(dialog);
       await seekRuler(page, dialog, 2);
       await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
       const styleBlocks = dialog.locator('[data-ui="gallery.videoReview.sourceStyleBlock"]');
@@ -740,12 +736,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       ).toHaveCount(1);
 
       // Update global base background to green: inheriting Style interval updates live on stage.
-      await dialog
-        .locator('[data-review-header-track="source"] [data-review-track-select]')
-        .click();
-      await dialog
-        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-        .click();
+      await openGalleryPreviewBackgroundInspector(dialog);
       await chooseSolidBackground(page, baseStyleInspector, label, '#1EA844FF', '18');
       await seekRuler(page, dialog, 2.5);
       await expect
@@ -985,27 +976,18 @@ test('exports Focus and content/viewport text across a Style padding and header 
     const stage = dialog.locator('[data-ui="gallery.videoReview.stage"]');
 
     // Configure base Style: blue solid background, padding 8, Content zoom target, no header.
-    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
-    await dialog
-      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-      .click();
-    const baseStyleInspector = dialog.locator(
-      '[data-ui="gallery.videoReview.sourceStyleInspector"]'
-    );
+    const baseStyleInspector = await openGalleryPreviewBackgroundInspector(dialog);
     await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '8');
-    await expectBackgroundZoomTarget(
-      baseStyleInspector,
-      label,
-      'gallery.videoReview.backgroundZoomWindow'
-    );
+    await expectBackgroundZoomTarget(dialog, label, 'gallery.videoReview.backgroundZoomWindow');
     await chooseBackgroundZoomTarget(
       page,
-      baseStyleInspector,
+      dialog,
       label,
       'gallery.videoReview.backgroundZoomContent'
     );
 
     // Author a Style interval at [2, 4) with red background, larger local padding (28), and a Browser header.
+    await openGalleryStyleTrack(dialog);
     await seekRuler(page, dialog, 2);
     await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
     const selectedStyle = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
@@ -1500,11 +1482,7 @@ test('an inherited Style keeps track filtering on a video-only Cut fade', async 
       theme: 'dark',
     });
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
-    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
-    await dialog
-      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-      .click();
-    const baseStyle = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+    const baseStyle = await openGalleryStyleTrack(dialog);
     await baseStyle
       .getByRole('tab', { name: label('videoEditor.sidebar.sourceFiltersEnabled'), exact: true })
       .click();
@@ -1585,14 +1563,11 @@ async function prepareStyleEdges(page: Page, origin: string, size = { width: 192
   });
 
   // Base blue solid background.
-  await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
-  await dialog
-    .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
-    .click();
-  const baseStyleInspector = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+  const baseStyleInspector = await openGalleryPreviewBackgroundInspector(dialog);
   await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '20');
 
   // Add Style interval at [2, 4) with Custom red solid background and 1.0s Entry dissolve.
+  await openGalleryStyleTrack(dialog);
   await seekRuler(page, dialog, 2);
   await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
   const selectedStyle = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
@@ -1622,4 +1597,456 @@ async function prepareStyleEdges(page: Page, origin: string, size = { width: 192
   await exitDuration.press('Enter');
 
   return { dialog, label, button };
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`preview graphic selection and layout (${viewport.name})`, async ({ page }, info) => {
+    const host = await startHostServer();
+    try {
+      await witnessPreviewGraphics(page);
+      const { dialog, button, label } = await openAdvancedReview(page, host.origin, {
+        ...viewport.size,
+        locale: viewport.size.width === 1280 ? 'ru' : 'en',
+        theme: 'dark',
+      });
+      const stage = dialog.locator('[data-ui="gallery.videoReview.stage"]');
+      const bodies = stage.locator('[data-graphic-text]');
+      const selected = dialog.locator('[data-annotation-effect-id][aria-pressed="true"]');
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      await seekRuler(page, dialog, 1);
+      await button('gallery.videoReview.annotationTextAdd').click();
+      await expect(bodies).toHaveCount(1);
+      await bodies.first().dblclick();
+      const inline = stage.getByRole('textbox', {
+        name: label('gallery.videoReview.graphicEditText'),
+      });
+      await expect(inline).toBeVisible();
+      await inline.fill('Hello');
+      await inline.press('Control+Enter');
+      await expect(selected).toContainText('Hello');
+      const center = async (item: Locator) => {
+        const b = await item.boundingBox();
+        if (!b) throw Error('Missing graphic');
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      };
+      const move = async (from: { x: number; y: number }, x: number, y: number) => {
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        await page.mouse.move(from.x + x, from.y + y, { steps: 5 });
+        await page.mouse.up();
+      };
+      const base = await center(bodies.first());
+      const box = (await stage.boundingBox())!;
+      await page.keyboard.down('Alt');
+      await move(base, box.width * 0.25, -box.height * 0.3);
+      await page.keyboard.up('Alt');
+      await expect(bodies).toHaveCount(2);
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toHaveAttribute(
+        'data-annotation-effect-id',
+        (await bodies.last().getAttribute('data-graphic-text'))!
+      );
+      await bodies.first().click({ modifiers: ['Shift'] });
+      await expect(selected).toHaveCount(2);
+      await expect(button('gallery.videoReview.graphicAlignTop')).toBeVisible();
+      await button('gallery.videoReview.graphicAlignTop').click();
+      await expect
+        .poll(async () =>
+          Math.abs((await center(bodies.first())).y - (await center(bodies.last())).y)
+        )
+        .toBeLessThan(1);
+      await page.screenshot({ path: info.outputPath('preview-layout.png'), fullPage: false });
+      await move(await center(bodies.first()), -box.width * 0.13, 0);
+      await expect.poll(async () => (await center(bodies.first())).x).toBeLessThan(base.x - 5);
+      const moved = await center(bodies.first());
+      await page.keyboard.press('Shift+ArrowDown');
+      await expect
+        .poll(async () => (await center(bodies.first())).y)
+        .toBeGreaterThan(moved.y + 0.5);
+      await page.keyboard.press('Control+d');
+      await expect(bodies).toHaveCount(4);
+      await expect(selected).toHaveCount(2);
+      await page.keyboard.press('Delete');
+      await expect(bodies).toHaveCount(2);
+      await move({ x: box.x + 5, y: box.y + 5 }, box.width - 10, box.height - 10);
+      await expect(selected).toHaveCount(2);
+      await page.keyboard.press('Escape');
+      await expect(selected).toHaveCount(0);
+      await bodies.first().dblclick();
+      await expect(inline).toBeVisible();
+      await inline.fill('Discard');
+      await inline.press('Escape');
+      await expect(inline).toHaveCount(0);
+      await expect(selected).toContainText('Hello');
+      await move(await center(bodies.first()), -box.width * 0.25, 0);
+      await move(await center(bodies.last()), box.width * 0.25, 0);
+      await page.screenshot({ path: info.outputPath('preview-before-shape.png'), fullPage: false });
+      const positions = await watchGraphicPositions(page, false);
+      await button('gallery.videoReview.shapeAdd').click();
+      await page.locator('[data-preset-value="ellipse"]').click();
+      await dialog.locator('.review-preset-footer-apply').click();
+      const ellipse = stage.locator('[data-shape-kind="ellipse"]');
+      await expect(ellipse).toBeVisible();
+      await ellipse.click();
+      const positionLog = info.outputPath('preview-drag.json');
+      await expect
+        .poll(() => positions.evaluate((probe) => probe.start('[data-shape-kind="ellipse"]')))
+        .toBe(true);
+      const origin = await center(ellipse);
+      await page.mouse.move(origin.x, origin.y);
+      await page.keyboard.down('Control');
+      await page.mouse.down();
+      for (let i = 1; i <= 12; i++) {
+        await page.mouse.move(origin.x + 4 * i, origin.y + 2 * i);
+        await page.waitForTimeout(140);
+      }
+      await page.mouse.up();
+      await page.keyboard.up('Control');
+      await expect
+        .poll(async () => Math.abs((await center(ellipse)).x - origin.x - 48))
+        .toBeLessThan(1);
+      await page.screenshot({ path: info.outputPath('preview-drag.png'), fullPage: false });
+      const response = await positions.evaluate((probe) => probe.stop());
+      await positions.dispose();
+      await writeFile(positionLog, JSON.stringify(response, null, 2));
+      await info.attach('graphic-response', { path: positionLog, contentType: 'application/json' });
+      await page.keyboard.press('Control+a');
+      await expect(selected).toHaveCount(3);
+      await button('gallery.videoReview.graphicDistributeX').click();
+      const edges = async () =>
+        stage.locator('[data-graphic-text],[data-shape-id]').evaluateAll((nodes) =>
+          nodes
+            .map((node) => node.getBoundingClientRect())
+            .sort((a, b) => a.left - b.left)
+            .map((b) => [b.left, b.right] as const)
+        );
+      await expect
+        .poll(async () => {
+          const [left, middle, right] = await edges();
+          return Math.abs(middle![0] - left![1] - (right![0] - middle![1]));
+        })
+        .toBeLessThan(1);
+      await page.screenshot({ path: info.outputPath('preview-mixed.png'), fullPage: false });
+      await dialog
+        .locator(
+          '[data-ui="gallery.videoReview.graphicLayoutInspector"] [data-selection-action="duplicate"]'
+        )
+        .click();
+      await expect(ellipse).toHaveCount(2);
+      await expect(bodies).toHaveCount(4);
+      await page.keyboard.press('Control+z');
+      await expect(ellipse).toHaveCount(1);
+      await expect(bodies).toHaveCount(2);
+      const start = await center(ellipse);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(start.x + 24, start.y + 13, { steps: 60 });
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect.poll(async () => Math.abs((await center(ellipse)).x - start.x)).toBeLessThan(1);
+      await move(start, 0, -box.height * 0.15);
+      await ellipse.click({ button: 'right' });
+      await expect(
+        stage.getByText(label('gallery.videoReview.graphicLayersAtPoint'), { exact: true })
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(
+        stage.getByText(label('gallery.videoReview.graphicLayersAtPoint'), { exact: true })
+      ).toHaveCount(0);
+      const selection = stage.locator('[data-ui="gallery.videoReview.graphicSelection"]');
+      await selection.focus();
+      await page.keyboard.press('Control+a');
+      await expect(selected).toHaveCount(3);
+      const outline = stage.locator('[data-graphic-frame]');
+      await expect(outline).toBeVisible();
+      const corners = stage.locator('[data-graphic-grip]:not([data-graphic-grip="rotate"])');
+      await expect(corners).toHaveCount(4);
+      const bounds = await outline.boundingBox();
+      const grip = await center(corners.first());
+      const centerBefore = await center(outline);
+      await move(grip, (centerBefore.x - grip.x) * 0.4, (centerBefore.y - grip.y) * 0.4);
+      await expect
+        .poll(async () => (await outline.boundingBox())!.width)
+        .toBeLessThan(bounds!.width * 0.9);
+      const readPoints = () =>
+        outline.evaluate((node: SVGPolygonElement) =>
+          Array.from(node.points, ({ x, y }) => ({ x, y }))
+        );
+      const baseline = await readPoints();
+      const rotation = stage.locator('[data-graphic-grip="rotate"]');
+      const rotateFrom = await center(rotation);
+      const pivot = await center(outline);
+      const angle = Math.PI / 12;
+      const x = rotateFrom.x - pivot.x,
+        y = rotateFrom.y - pivot.y;
+      await page.keyboard.down('Shift');
+      await move(
+        rotateFrom,
+        x * (Math.cos(angle) - 1) - y * Math.sin(angle),
+        x * Math.sin(angle) + y * (Math.cos(angle) - 1)
+      );
+      await page.keyboard.up('Shift');
+      await expect
+        .poll(async () => {
+          const [left, right] = await readPoints();
+          return Math.atan2(right!.y - left!.y, right!.x - left!.x);
+        })
+        .toBeCloseTo(angle, 2);
+      await page.keyboard.press('Control+z');
+      await expect
+        .poll(async () => {
+          const points = await readPoints();
+          return Math.max(
+            ...points.map((point, index) =>
+              Math.hypot(point.x - baseline[index]!.x, point.y - baseline[index]!.y)
+            )
+          );
+        })
+        .toBeLessThan(1);
+      await selection.focus();
+      await page.keyboard.press('Control+g');
+      const grouped = dialog.locator('[data-annotation-effect-id][data-graphic-group]');
+      await expect(grouped).toHaveCount(3);
+      await expect(button('gallery.videoReview.graphicUngroup')).toBeVisible();
+      await page.screenshot({ path: info.outputPath('preview-group.png'), fullPage: false });
+      await page.keyboard.press('Escape');
+      await expect(selected).toHaveCount(0);
+      await ellipse.click();
+      await expect(selected).toHaveCount(3);
+      await page.keyboard.press('Enter');
+      await expect(selected).toHaveCount(1);
+      await expect(
+        stage.getByRole('button', { name: label('gallery.videoReview.graphicExit') })
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(selected).toHaveCount(3);
+      await bodies.first().dblclick();
+      await expect(inline).toBeVisible();
+      await inline.fill('Inside');
+      await inline.press('Control+Enter');
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toContainText('Inside');
+      await page.keyboard.press('Escape');
+      await expect(selected).toHaveCount(3);
+      await page.keyboard.press('Control+d');
+      await expect(grouped).toHaveCount(6);
+      await expect
+        .poll(() =>
+          grouped.evaluateAll(
+            (nodes) => new Set(nodes.map((node) => node.getAttribute('data-graphic-group'))).size
+          )
+        )
+        .toBe(2);
+      await expect(selected).toHaveCount(3);
+      await page.keyboard.press('Control+Shift+g');
+      await expect(grouped).toHaveCount(3);
+      await page.keyboard.press('Control+z');
+      await expect(grouped).toHaveCount(6);
+      await page.keyboard.press('Control+Shift+z');
+      await expect(grouped).toHaveCount(3);
+      expect(response.rows).toHaveLength(12);
+      expect(response.rows.every((row) => row.frameAt !== undefined)).toBe(true);
+      expect(response.finalMatch).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`held title transforms change the paused picture (${viewport.name})`, async ({
+    page,
+  }, info) => {
+    const host = await startHostServer();
+    try {
+      await witnessPreviewGraphics(page);
+      const { dialog, button, label } = await openAdvancedReview(page, host.origin, {
+        ...viewport.size,
+        locale: 'en',
+        theme: 'dark',
+      });
+      const stage = dialog.locator('[data-ui="gallery.videoReview.stage"]');
+      const layered = viewport.size.width === 1920;
+      const headers = dialog.locator('[data-review-header-track="annotationEffects"]');
+      const owner = await headers.first().getAttribute('data-review-header-owner');
+      if (layered) {
+        await dialog.locator('[data-ui="gallery.videoReview.trackControlsMore"]').click();
+        await page
+          .getByRole('menuitem', {
+            name: label('gallery.videoReview.sequenceAddTrack'),
+            exact: true,
+          })
+          .click();
+        await expect(
+          dialog.locator('[data-review-header-owner]:not([data-review-header-detail])')
+        ).toHaveCount(2);
+      }
+      const header = owner
+        ? headers.and(dialog.locator('[data-review-header-owner="' + owner + '"]'))
+        : headers;
+      await header.locator('[data-review-track-select]').click();
+      await seekRuler(page, dialog, 1);
+      await expect(stage.locator('canvas[data-preview-front="true"]')).toBeVisible();
+      const probe = await watchTitleInk(page);
+      const read = () => probe.evaluate((p) => p.read());
+      const capture = (name: string) =>
+        page.screenshot({ path: info.outputPath(name + '.png'), fullPage: false });
+      const center = async (item: Locator) => {
+        const b = await item.boundingBox();
+        if (!b) throw Error('Missing graphic');
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      };
+      try {
+        await button('gallery.videoReview.annotationTextAdd').click();
+        const body = stage.locator('[data-graphic-text]').first();
+        await expect(body).toBeVisible();
+        expect(
+          await body.evaluate((node) => !!node.closest('[data-review-annotation-layer]'))
+        ).toBe(layered);
+        await body.dblclick();
+        const inline = stage.getByRole('textbox', {
+          name: label('gallery.videoReview.graphicEditText'),
+        });
+        await inline.fill('R7 TEST 42');
+        await inline.press('Control+Enter');
+        await expect(
+          dialog.locator('[data-annotation-effect-id][aria-pressed="true"]')
+        ).toContainText('R7 TEST 42');
+        const corner = (i: number) => stage.locator('[data-handle="resize-' + i + '"]');
+        const frameAngle = async () => {
+          const a = await center(corner(0));
+          const b = await center(corner(1));
+          return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+        };
+        await expect.poll(async () => Math.abs((await read())?.angle ?? 90)).toBeLessThan(4);
+        const initial = (await read())!;
+        await capture('initial');
+        const turn = async (group: boolean, angles: number[]) => {
+          const pivot = await center(group ? stage.locator('[data-graphic-frame]') : body);
+          const rotate = await center(
+            stage.locator(group ? '[data-graphic-grip="rotate"]' : '[data-handle="rotate"]')
+          );
+          const x = rotate.x - pivot.x,
+            y = rotate.y - pivot.y;
+          await page.mouse.move(rotate.x, rotate.y);
+          await page.keyboard.down('Shift');
+          await page.mouse.down();
+          for (const angle of angles) {
+            const rad = (angle * Math.PI) / 180;
+            await page.mouse.move(
+              pivot.x + x * Math.cos(rad) - y * Math.sin(rad),
+              pivot.y + x * Math.sin(rad) + y * Math.cos(rad)
+            );
+            if (!group)
+              await expect.poll(async () => Math.abs((await frameAngle()) - angle)).toBeLessThan(1);
+            // The dominant ink axis allows for the asymmetry of the glyphs and shadow.
+            await expect
+              .poll(async () => (await read())?.angle, { timeout: 2500 })
+              .toBeCloseTo(angle, -1);
+            const held = (await read())!;
+            expect(held.thickness).toBeLessThan(initial.thickness * 1.5);
+            await capture((group ? 'group-' : 'held-') + angle);
+          }
+          if (group) await page.keyboard.press('Escape');
+          await page.mouse.up();
+          await page.keyboard.up('Shift');
+        };
+        await turn(false, [15, 45, -30]);
+        await expect.poll(async () => (await read())?.angle).toBeCloseTo(-30, -1);
+        await capture('released');
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => (await read())?.angle).toBeCloseTo(0, -1);
+        await expect.poll(async () => Math.abs(await frameAngle())).toBeLessThan(1);
+        const resize = async () => {
+          const fixed = await center(corner(0));
+          const from = await center(corner(2));
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          await page.mouse.move(
+            fixed.x + (from.x - fixed.x) * 0.6,
+            fixed.y + (from.y - fixed.y) * 0.6
+          );
+          const anchor = await center(corner(0));
+          expect(Math.hypot(anchor.x - fixed.x, anchor.y - fixed.y)).toBeLessThan(2);
+        };
+        if (!layered) {
+          await resize();
+          await expect.poll(async () => (await read())?.length).toBeLessThan(initial.length * 0.8);
+          await capture('scale');
+          await page.keyboard.press('Escape');
+          await page.mouse.up();
+          await expect.poll(async () => (await read())?.length).toBeCloseTo(initial.length, 0);
+        }
+        const original = await center(body);
+        await page.keyboard.down('Alt');
+        await page.mouse.move(original.x, original.y);
+        await page.mouse.down();
+        await page.mouse.move(original.x + (await body.boundingBox())!.width * 1.12, original.y, {
+          steps: 4,
+        });
+        await page.mouse.up();
+        await page.keyboard.up('Alt');
+        await expect(stage.locator('[data-graphic-text]')).toHaveCount(2);
+        const selection = stage.locator('[data-ui="gallery.videoReview.graphicSelection"]');
+        await selection.focus();
+        await selection.press('Control+a');
+        await expect(stage.locator('[data-graphic-frame]')).toBeVisible();
+        await selection.press('Control+g');
+        await expect(dialog.locator('[data-annotation-effect-id][data-graphic-group]')).toHaveCount(
+          2
+        );
+        await expect.poll(async () => (await read())?.n).toBeGreaterThan(initial.n * 1.5);
+        await turn(true, [15, 45, -30]);
+        await expect.poll(async () => (await read())?.angle).toBeCloseTo(0, -1);
+        if (!layered) {
+          await selection.press('Enter');
+          const both = (await read())!;
+          await resize();
+          await expect.poll(async () => (await read())?.n).toBeLessThan(both.n * 0.85);
+          await capture('member');
+          await page.keyboard.press('Escape');
+          await page.mouse.up();
+          await expect.poll(async () => (await read())?.n).toBe(both.n);
+        }
+        await capture('restored');
+        if (!layered) {
+          await button('gallery.videoReview.fragmentTool').click();
+          await expect(stage.locator('[data-live-source="true"]')).toBeVisible();
+          await button('gallery.videoReview.regionBox').click();
+          const target = stage.locator('[data-live-source="false"] [data-focus-frame]');
+          await expect(target).toBeVisible();
+          await capture('live-before');
+          const picture = () =>
+            stage
+              .locator('canvas[data-preview-front="true"]')
+              .evaluate((node: HTMLCanvasElement) => {
+                const ctx = new OffscreenCanvas(128, 72).getContext('2d')!;
+                ctx.drawImage(node, 0, 0, 128, 72);
+                return Array.from(ctx.getImageData(0, 0, 128, 72).data);
+              });
+          const clean = await picture();
+          const changed = async () =>
+            (await picture()).filter((value, i) => Math.abs(value - clean[i]!) > 60).length;
+          const from = await center(target);
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          await page.mouse.move(from.x, from.y + 48);
+          await expect.poll(async () => (await center(target)).y).toBeCloseTo(from.y + 48, 0);
+          await expect.poll(changed, { timeout: 2500 }).toBeGreaterThan(300);
+          await capture('live-held');
+          await page.keyboard.press('Escape');
+          await page.mouse.up();
+          await expect.poll(changed).toBe(0);
+        }
+      } finally {
+        const result = await probe.evaluate((p) => p.stop());
+        await writeFile(info.outputPath('ink.json'), JSON.stringify(result, null, 2));
+        await probe.dispose();
+      }
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
 }

@@ -5,7 +5,8 @@ import ts from 'typescript';
 
 import { repoRoot } from '../../analysis/repository/shared-paths.mjs';
 import { isExecutedAsScript } from '../../runtime/process/shared-cli.mjs';
-import { readSourceFile } from '../../guards/architecture/architecture-guardrails/helpers.mjs';
+import { readOwnerSyntax, runOwnerCheck } from '../../analysis/source-index/owner-syntax.mjs';
+import { getSourceSnapshot } from '../../analysis/source/source-snapshot.mjs';
 import { collectModuleReferenceLiterals } from '../../analysis/source/typescript-ast-helpers.mjs';
 import {
   currentLegacyReferenceRecords,
@@ -108,44 +109,52 @@ function sourceReadingReferences(sourceFile) {
   return references;
 }
 
-function sourceReadingErrors(path, sourceFile, policy) {
-  return sourceReadingReferences(sourceFile).flatMap(({ literal, node }) => {
-    const normalized = normalizedModulePath(path, literal.text);
-    if (!isRetiredSpecifier(normalized) && !retiredTargetOnlyControl(normalized, policy)) {
-      return [];
+function collectReferences(filePath, text) {
+  const { sourceFile } = getSourceSnapshot({ filePath, text });
+  const modules = collectModuleReferenceLiterals(sourceFile).map(({ literal, line }) => ({
+    kind: 'module',
+    line,
+    specifier: literal.text,
+  }));
+  const readers = sourceReadingReferences(sourceFile).map(({ literal, node }) => ({
+    kind: 'reader',
+    line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1,
+    specifier: literal.text,
+  }));
+  return [...modules, ...readers];
+}
+
+function moduleReferenceErrors(path, references, policy) {
+  const errors = [];
+  for (const { kind, specifier, line } of references) {
+    const normalized = normalizedModulePath(path, specifier);
+    if (isRetiredSpecifier(normalized) || retiredTargetOnlyControl(normalized, policy)) {
+      const label = kind === 'reader' ? 'source-reading' : 'module';
+      errors.push(`stale ${label} path: ${path}:${line} -> ${specifier}`);
     }
-    const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-    return [`stale source-reading path: ${path}:${line} -> ${literal.text}`];
-  });
+  }
+  return errors;
 }
 
-function moduleReferenceErrors(root, paths, policy) {
-  return paths
-    .filter((path) => /\.[cm]?[jt]sx?$/u.test(path) && existsSync(resolve(root, path)))
-    .flatMap((path) => {
-      const sourceFile = readSourceFile(root, path);
-      const moduleErrors = collectModuleReferenceLiterals(sourceFile).flatMap(
-        ({ literal, line }) =>
-          isRetiredSpecifier(normalizedModulePath(path, literal.text)) ||
-          retiredTargetOnlyControl(normalizedModulePath(path, literal.text), policy)
-            ? [`stale module path: ${path}:${line} -> ${literal.text}`]
-            : []
-      );
-      return [...moduleErrors, ...sourceReadingErrors(path, sourceFile, policy)];
-    });
-}
-
-export function targetOnlyPathErrors(root = repoRoot) {
+export function targetOnlyPathErrors(root = repoRoot, syntaxIndex) {
   const policy = readTargetOnlyPathPolicy(root);
   const paths = currentRepositoryPaths(root);
-  const staleRecords = currentLegacyReferenceRecords(root).filter(
-    (record) => record.classification === 'active-stale-reference'
-  );
+  const moduleErrors = [];
+  const staleRecords = currentLegacyReferenceRecords(root, {
+    paths,
+    policy,
+    onModule(path, text) {
+      const references = readOwnerSyntax(syntaxIndex, path, text, () =>
+        collectReferences(resolve(root, path), text)
+      );
+      for (const error of moduleReferenceErrors(path, references, policy)) moduleErrors.push(error);
+    },
+  }).filter((record) => record.classification === 'active-stale-reference');
   return [
-    ...docsTopologyErrors(root),
+    ...docsTopologyErrors(root, paths),
     ...retiredPhysicalPathErrors(root, policy),
     ...retiredControlErrors(root, policy, paths),
-    ...moduleReferenceErrors(root, paths, policy),
+    ...moduleErrors,
     ...staleRecords.map(
       (record) =>
         `active legacy path reference: ${record.path}:${record.line} -> ${record.reference}`
@@ -153,8 +162,16 @@ export function targetOnlyPathErrors(root = repoRoot) {
   ].sort();
 }
 
-export function runTargetOnlyPathCheck({ root = repoRoot } = {}) {
-  return { violations: targetOnlyPathErrors(root) };
+export function runTargetOnlyPathCheck({ root = repoRoot, reuseSyntax = false } = {}) {
+  return runOwnerCheck(
+    {
+      root,
+      owner: 'target-only',
+      reuseSyntax,
+      implementation: [new URL(import.meta.url)],
+    },
+    (index) => targetOnlyPathErrors(root, index)
+  );
 }
 
 if (isExecutedAsScript(import.meta.url)) {

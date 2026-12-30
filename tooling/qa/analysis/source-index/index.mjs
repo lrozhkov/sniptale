@@ -9,12 +9,13 @@ import { getSourceSnapshot } from '../source/source-snapshot.mjs';
 import { parseSourceRecord } from './parser.mjs';
 import { readSourceIndexCache, writeSourceIndexCache } from './persistence.mjs';
 
-const SOURCE_INDEX_SCHEMA_VERSION = 2;
+const SOURCE_INDEX_SCHEMA_VERSION = 3;
 const DEFAULT_CACHE_RELATIVE_PATH = '.tmp/qa/source-index/import-export.json';
 const TS_SOURCE_PATTERN = /\.(?:ts|tsx|cts|mts)$/u;
 const IMPLEMENTATION_PATHS = [
   fileURLToPath(import.meta.url),
   fileURLToPath(new URL('./parser.mjs', import.meta.url)),
+  fileURLToPath(new URL('../source/source-snapshot.mjs', import.meta.url)),
   fileURLToPath(new URL('./persistence.mjs', import.meta.url)),
 ];
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
@@ -49,7 +50,12 @@ function collectWorkspaceConfigPaths(rootDir, tsConfigFilePath) {
 }
 
 function createConfigDigest({ compilerOptions, rootDir, tsConfigFilePath }) {
-  const parts = [`typescript=${ts.version}`, JSON.stringify(compilerOptions)];
+  const parts = [
+    rootDir,
+    process.version,
+    `typescript=${ts.version}`,
+    JSON.stringify(compilerOptions),
+  ];
   for (const implementationPath of IMPLEMENTATION_PATHS) {
     parts.push(fs.readFileSync(implementationPath));
   }
@@ -100,8 +106,8 @@ function hasExactKeys(value, keys) {
   return JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
 }
 
-function createRecordIntegrityDigest({ digest, exports, file, usages }) {
-  return hashParts([JSON.stringify({ digest, exports, file, usages })]);
+function createRecordIntegrityDigest({ digest, exports, file, imports }) {
+  return hashParts([JSON.stringify({ digest, exports, file, imports })]);
 }
 
 function isValidCachedExport(value) {
@@ -117,14 +123,14 @@ function isValidCachedExport(value) {
   );
 }
 
-function isValidCachedUsage(value) {
+function isValidCachedImport(value) {
   return (
     value != null &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
-    hasExactKeys(value, ['target', 'names']) &&
-    typeof value.target === 'string' &&
-    value.target.length > 0 &&
+    hasExactKeys(value, ['specifier', 'names']) &&
+    typeof value.specifier === 'string' &&
+    value.specifier.length > 0 &&
     Array.isArray(value.names) &&
     value.names.length > 0 &&
     value.names.every((name) => typeof name === 'string' && name.length > 0)
@@ -136,21 +142,21 @@ function isValidCachedRecord(record) {
     record == null ||
     typeof record !== 'object' ||
     Array.isArray(record) ||
-    !hasExactKeys(record, ['digest', 'exports', 'file', 'integrityDigest', 'usages']) ||
+    !hasExactKeys(record, ['digest', 'exports', 'file', 'integrityDigest', 'imports']) ||
     typeof record.file !== 'string' ||
     !SHA256_PATTERN.test(record.digest ?? '') ||
     !SHA256_PATTERN.test(record.integrityDigest ?? '') ||
     !Array.isArray(record.exports) ||
     !record.exports.every(isValidCachedExport) ||
-    !Array.isArray(record.usages) ||
-    !record.usages.every(isValidCachedUsage)
+    !Array.isArray(record.imports) ||
+    !record.imports.every(isValidCachedImport)
   ) {
     return false;
   }
   return record.integrityDigest === createRecordIntegrityDigest(record);
 }
 
-function isValidCachedIndex(cache, configDigest, inventoryDigest, files) {
+function isValidCachedIndex(cache, configDigest) {
   if (
     cache == null ||
     typeof cache !== 'object' ||
@@ -158,7 +164,6 @@ function isValidCachedIndex(cache, configDigest, inventoryDigest, files) {
     !hasExactKeys(cache, ['configDigest', 'inventoryDigest', 'records', 'schemaVersion']) ||
     cache?.schemaVersion !== SOURCE_INDEX_SCHEMA_VERSION ||
     cache.configDigest !== configDigest ||
-    cache.inventoryDigest !== inventoryDigest ||
     !Array.isArray(cache.records)
   ) {
     return false;
@@ -166,7 +171,8 @@ function isValidCachedIndex(cache, configDigest, inventoryDigest, files) {
   if (!cache.records.every(isValidCachedRecord)) return false;
   const cachedFiles = cache.records.map(({ file }) => file);
   return (
-    cachedFiles.length === files.length && cachedFiles.every((file, index) => file === files[index])
+    new Set(cachedFiles).size === cachedFiles.length &&
+    hashParts(cachedFiles) === cache.inventoryDigest
   );
 }
 
@@ -194,48 +200,46 @@ function resolveImports({
   return usages;
 }
 
-function createRecord({ sourceEntry, compilerOptions, fileSet, moduleResolutionCache, rootDir }) {
-  const digest = hashParts([sourceEntry.source]);
-  const sourceSnapshot = getSourceSnapshot({
-    filePath: sourceEntry.absolutePath,
-    text: sourceEntry.source,
-  });
-  const parsed = parseSourceRecord({
-    sourceFile: sourceSnapshot.sourceFile,
-  });
+function parseRecord(source, digest) {
+  const snapshot = getSourceSnapshot({ filePath: source.absolutePath, text: source.source });
   const record = {
-    file: sourceEntry.file,
+    file: source.file,
     digest,
-    exports: parsed.exports,
-    usages: resolveImports({
-      absolutePath: sourceEntry.absolutePath,
-      compilerOptions,
-      fileSet,
-      imports: parsed.imports,
-      moduleResolutionCache,
-      rootDir,
-    }),
+    ...parseSourceRecord({ sourceFile: snapshot.sourceFile }),
   };
   return { ...record, integrityDigest: createRecordIntegrityDigest(record) };
 }
 
 function createRecords({ cache, compilerOptions, rootDir, sources }) {
   const fileSet = new Set(sources.map(({ file }) => file));
-  const cachedByFile = new Map(cache?.records?.map((record) => [record.file, record]) ?? []);
+  const cachedByFile = new Map(cache?.records.map((record) => [record.file, record]) ?? []);
   const moduleResolutionCache = ts.createModuleResolutionCache(
     rootDir,
     (value) => value,
     compilerOptions
   );
   let parsedFileCount = 0;
-  const records = sources.map((sourceEntry) => {
-    const digest = hashParts([sourceEntry.source]);
-    const cachedRecord = cachedByFile.get(sourceEntry.file);
-    if (cachedRecord?.digest === digest) return cachedRecord;
-    parsedFileCount += 1;
-    return createRecord({ sourceEntry, compilerOptions, fileSet, moduleResolutionCache, rootDir });
+  const syntax = [];
+  const records = sources.map((source) => {
+    const digest = hashParts([source.source]);
+    let record = cachedByFile.get(source.file);
+    if (record?.digest !== digest) {
+      parsedFileCount += 1;
+      record = parseRecord(source, digest);
+    }
+    syntax.push(record);
+    // A new sibling or a nested package.json can redirect even an unchanged import.
+    const usages = resolveImports({
+      absolutePath: source.absolutePath,
+      compilerOptions,
+      fileSet,
+      imports: record.imports,
+      moduleResolutionCache,
+      rootDir,
+    });
+    return { file: source.file, digest, exports: record.exports, usages };
   });
-  return { parsedFileCount, records };
+  return { parsedFileCount, records, syntax };
 }
 
 export function materializeSourceIndex({ cachePath, tsConfigFilePath }) {
@@ -246,16 +250,22 @@ export function materializeSourceIndex({ cachePath, tsConfigFilePath }) {
   const inventoryDigest = hashParts(files);
   const resolvedCachePath = cachePath ?? path.join(rootDir, DEFAULT_CACHE_RELATIVE_PATH);
   const stored = readSourceIndexCache(resolvedCachePath);
-  const cache = isValidCachedIndex(stored, configDigest, inventoryDigest, files) ? stored : null;
-  const { parsedFileCount, records } = createRecords({ cache, compilerOptions, rootDir, sources });
-  const cacheStatus = cache == null ? 'rebuilt' : parsedFileCount === 0 ? 'reused' : 'updated';
+  const cache = isValidCachedIndex(stored, configDigest) ? stored : null;
+  const { parsedFileCount, records, syntax } = createRecords({
+    cache,
+    compilerOptions,
+    rootDir,
+    sources,
+  });
+  const unchanged = parsedFileCount === 0 && cache?.inventoryDigest === inventoryDigest;
+  const cacheStatus = cache == null ? 'rebuilt' : unchanged ? 'reused' : 'updated';
 
   if (cacheStatus !== 'reused') {
     writeSourceIndexCache(resolvedCachePath, {
       schemaVersion: SOURCE_INDEX_SCHEMA_VERSION,
       configDigest,
       inventoryDigest,
-      records,
+      records: syntax,
     });
   }
   return {

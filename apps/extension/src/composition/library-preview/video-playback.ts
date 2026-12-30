@@ -3,7 +3,7 @@ import { useVideoFullscreen } from './video-fullscreen';
 import { clampPlayerTime, type PlayerLiveClock } from './video-player-controller';
 
 /** Owns playback events, commands, and imperative live clock for one mounted source. */
-export function useVideoPlayer() {
+export function useVideoPlayer(initialFit = true) {
   const video = useRef<HTMLVideoElement>(null);
   const probe = useRef(false);
   const timeRef = useRef(0);
@@ -17,7 +17,7 @@ export function useVideoPlayer() {
   const [speed, setSpeed] = useState(1);
   const [buffering, setBuffering] = useState(false);
   const [error, setError] = useState<'media' | 'action' | null>(null);
-  const [fit, setFit] = useState(true);
+  const [fit, setFit] = useState(initialFit);
   const [pending, setPending] = useState(false);
   const ready = duration > 0 && error !== 'media';
   durationRef.current = duration;

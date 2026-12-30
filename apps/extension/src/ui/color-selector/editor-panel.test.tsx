@@ -59,3 +59,59 @@ it('keeps the compact variant to the plane and stacked sliders', () => {
   act(() => root.unmount());
   host.remove();
 });
+
+it('checks pasted and typed local HEX before conversion and preserves an unfinished input', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onColorChange = vi.fn();
+  const onLocalInputChange = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <ColorEditorPanel
+          localOnly
+          allowAlpha={false}
+          allowTransparent={false}
+          formatMode="hex"
+          color="#111111"
+          eyedropper={{
+            eyedropperAvailable: false,
+            eyedropperPressed: false,
+            handleEyedropperPick: vi.fn(async () => undefined),
+          }}
+          onColorChange={onColorChange}
+          onLocalInputChange={onLocalInputChange}
+          onCycleFormatMode={vi.fn()}
+          onSelectTransparent={vi.fn()}
+        />
+      )
+    );
+    const input = host.querySelector<HTMLInputElement>('input[type="text"]')!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const raw of ['#11223380', '#1234', 'transparent', '112z33', '#123', '#112233\n']) {
+      const paste = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, 'clipboardData', { value: { getData: () => raw } });
+      act(() => {
+        input.dispatchEvent(paste);
+      });
+      expect(onLocalInputChange).toHaveBeenLastCalledWith(raw);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    }
+    expect(onColorChange).not.toHaveBeenCalled();
+    act(() => {
+      set.call(input, '112233');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(input.hasAttribute('aria-invalid')).toBe(false);
+    expect(onColorChange).toHaveBeenCalledExactlyOnceWith('#112233');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

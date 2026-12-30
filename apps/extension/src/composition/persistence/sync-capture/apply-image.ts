@@ -100,6 +100,7 @@ export interface ApplyPreparedImageReplicaInput {
   expectedBasis: readonly string[];
   expectedLocalGeneration: number;
   expectedNativeRevision: number | null;
+  requiresSourceReplacement?: true;
   media: Omit<MediaLibraryEntry, 'blob'>;
   savedIndependently?: boolean;
   linkedOriginal?: CapturedMediaDependency;
@@ -299,6 +300,7 @@ export function parseApplyPreparedImageReplicaInput(
     'expectedBasis',
     'expectedLocalGeneration',
     'expectedNativeRevision',
+    'requiresSourceReplacement',
     'media',
     'savedIndependently',
     'linkedOriginal',
@@ -318,7 +320,9 @@ export function parseApplyPreparedImageReplicaInput(
   if (!document) return null;
   const linked = value['linkedOriginal'];
   const linkedProject = document.workspace?.sourceMediaId !== undefined;
+  const replacement = value['requiresSourceReplacement'];
   if (
+    (replacement !== undefined && (replacement !== true || linkedProject)) ||
     linkedProject !== (linked !== undefined) ||
     (linkedProject && savedIndependently !== undefined)
   )
@@ -355,6 +359,7 @@ export function parseApplyPreparedImageReplicaInput(
   if (presentation === undefined) return null;
   const parsed = {
     ...replicaIdentity,
+    ...(replacement ? { requiresSourceReplacement: true as const } : {}),
     ...source,
     ...document,
     presentation,
@@ -667,6 +672,14 @@ async function assertImageReplicaSidecars(tx: ImageTransaction, mediaId: string)
       refuseImageReplica();
 }
 
+function sameImageLifetime(previous: CapturedImageRows, input: ApplyPreparedImageReplicaInput) {
+  return (
+    !input.requiresSourceReplacement &&
+    previous.media.createdAt === input.media.createdAt &&
+    previous.projectAsset?.createdAt === input.projectAsset?.createdAt
+  );
+}
+
 async function admitImageReplicaPredecessor(
   tx: ImageTransaction,
   input: ApplyPreparedImageReplicaInput,
@@ -721,6 +734,7 @@ async function admitImageReplicaPredecessor(
     )
       refuseImageReplica();
     if (
+      !sameImageLifetime(previous, input) ||
       unchangedOriginalDigest !== predecessor?.digest ||
       (previous.originalRef && previous.originalRef.assetId !== input.originalRef.assetId)
     )
@@ -795,7 +809,7 @@ async function publishImageReplicaNative(
     admission.previous.originalRef.assetId !== input.originalRef.assetId
   )
     await releaseMediaSource(tx, admission.previous.media, operation);
-  if (admission.previous?.workspace)
+  if (admission.previous?.workspace) {
     await removeEditorDocumentOwnership({
       document: { assets: imageWorkspaceAssetBindings(admission.previous.workspace) },
       ownerId: rootId,
@@ -806,7 +820,9 @@ async function publishImageReplicaNative(
         refs: tx.objectStore(ASSET_REFS_STORE),
       },
     });
-  await tx.objectStore(IMAGE_WORKSPACES_STORE).delete(rootId);
+    // A replacement put keeps the project's folder. Only a removed workspace ends its placement.
+    if (!input.workspace) await tx.objectStore(IMAGE_WORKSPACES_STORE).delete(rootId);
+  }
   await tx.objectStore(AGGREGATE_PRESENTATIONS_STORE).delete(['image', rootId]);
   await restoreImageWorkspaceIdentity(tx, rootId);
   if (!input.linkedOriginal) {
@@ -938,7 +954,8 @@ async function commitImageReplica(
         assetResidencyCopyId({ kind: 'inline-image', mediaId: input.media.id })
       );
   const originalUnchanged =
-    previous?.media.createdAt === input.media.createdAt &&
+    previous !== null &&
+    sameImageLifetime(previous, input) &&
     hydrated.unchangedOriginalDigest !== null &&
     hydrated.unchangedOriginalDigest === state?.nativeDigest;
   await publishImageReplicaNative(

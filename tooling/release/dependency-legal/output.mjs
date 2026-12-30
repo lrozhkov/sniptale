@@ -324,8 +324,8 @@ async function assertCanonicalLicenseFiles(outputRoot, entries) {
   }
 }
 
-/** Writes a generated manifest, notices document, and exact dependency license directory. */
-export async function writeDependencyLegalClosure({
+/** Validate every destination before a release can replace any earlier output. */
+export async function renderDependencyLegalClosure({
   closure,
   manifestPath = 'THIRD_PARTY_DEPENDENCIES.json',
   interfaceFont,
@@ -344,18 +344,27 @@ export async function writeDependencyLegalClosure({
     bundledAssets,
   });
   await assertCanonicalLicenseFiles(outputRoot, normalized.canonicalEntries);
+  const files = new Map();
+  for (const licenseFile of [...normalized.filesByPath.values(), ...normalized.sourceFiles]) {
+    files.set(resolveOutputPath(outputRoot, licenseFile.archivePath), licenseFile.contents);
+  }
+  const manifest = { entries: normalized.entries, schemaVersion: 1 };
+  files.set(resolveOutputPath(outputRoot, manifestPath), `${JSON.stringify(manifest, null, 2)}\n`);
+  files.set(resolveOutputPath(outputRoot, noticesPath), notices);
+  return files;
+}
+
+export async function writeLegalFiles(outputRoot, files) {
   const licenseRoot = resolveOutputPath(outputRoot, 'LICENSES/dependencies');
   await fs.rm(licenseRoot, { force: true, recursive: true });
   await fs.mkdir(licenseRoot, { recursive: true });
-  for (const licenseFile of [...normalized.filesByPath.values(), ...normalized.sourceFiles]) {
-    const destination = resolveOutputPath(outputRoot, licenseFile.archivePath);
+  for (const [destination, contents] of files) {
     await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.writeFile(destination, licenseFile.contents);
+    await fs.writeFile(destination, contents);
   }
-  const manifest = { entries: normalized.entries, schemaVersion: 1 };
-  await fs.writeFile(
-    resolveOutputPath(outputRoot, manifestPath),
-    `${JSON.stringify(manifest, null, 2)}\n`
-  );
-  await fs.writeFile(resolveOutputPath(outputRoot, noticesPath), notices);
+}
+
+/** Writes a generated manifest, notices document, and exact dependency license directory. */
+export async function writeDependencyLegalClosure(options) {
+  await writeLegalFiles(options.outputRoot, await renderDependencyLegalClosure(options));
 }

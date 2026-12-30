@@ -64,7 +64,6 @@ const resizeKeys: readonly string[] = [
 const BASE_TIMELINE_MIN = 120;
 const PREVIEW_MIN_HEIGHT = 220;
 const TIMELINE_BORDER_HEIGHT = 1;
-const TIMELINE_RULER_HEIGHT = 28;
 const TIMELINE_TRACK_MIN = 24;
 const BASE_MIN: Record<Panel, number> = {
   inspector: 320,
@@ -82,25 +81,21 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
     height: 536,
     timeline: 140,
     toolbar: 0,
-    speed: 0,
+    ruler: 0,
     scrollbar: 0,
   });
-  const timelineMax = Math.max(BASE_TIMELINE_MIN, frame.height - PREVIEW_MIN_HEIGHT);
+  const timelineMax = Math.max(BASE_TIMELINE_MIN, Math.floor(frame.height - PREVIEW_MIN_HEIGHT));
   const timelineFloor =
     frame.toolbar > 0
-      ? frame.toolbar +
-        TIMELINE_BORDER_HEIGHT +
-        TIMELINE_RULER_HEIGHT +
-        TIMELINE_TRACK_MIN +
-        frame.scrollbar
+      ? frame.toolbar + TIMELINE_BORDER_HEIGHT + frame.ruler + TIMELINE_TRACK_MIN + frame.scrollbar
       : BASE_TIMELINE_MIN;
   const bounds = {
     inspector: {
       min: WORKSPACE_INSPECTOR_MIN_WIDTH,
-      max: workspaceInspectorMaxWidth(frame.width, 512),
+      max: Math.floor(workspaceInspectorMaxWidth(frame.width, 512)),
     },
     timeline: {
-      min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN + frame.speed, timelineFloor)),
+      min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN, timelineFloor)),
       max: timelineMax,
     },
   };
@@ -127,29 +122,24 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
     (node: HTMLDivElement | null) => {
       container.current = node;
       if (!node || !ready) return;
-      let observedToolbar: HTMLElement | null = null;
-      let observedViewport: HTMLElement | null = null;
+      let toolbar: HTMLElement | null = null;
+      let viewport: HTMLElement | null = null;
+      let ruler: HTMLElement | null = null;
+      const observePart = (previous: HTMLElement | null, selector: string) => {
+        const part = timeline.current?.querySelector<HTMLElement>(selector) ?? null;
+        if (previous !== part) {
+          if (previous) observer.unobserve?.(previous);
+          if (part) observer.observe(part);
+        }
+        return part;
+      };
       const measure = () => {
         if (container.current !== node || !node.clientWidth || !node.clientHeight) return;
         const style = getComputedStyle(node);
-        const toolbar =
-          timeline.current?.querySelector<HTMLElement>(
-            '[data-ui="gallery.videoReview.timelineChrome"]'
-          ) ?? null;
-        if (toolbar !== observedToolbar) {
-          if (observedToolbar) observer.unobserve?.(observedToolbar);
-          observedToolbar = toolbar;
-          if (observedToolbar) observer.observe(observedToolbar);
-        }
-        const viewport =
-          timeline.current?.querySelector<HTMLElement>(
-            '[data-ui="gallery.videoReview.timelineViewport"]'
-          ) ?? null;
-        if (viewport !== observedViewport) {
-          if (observedViewport) observer.unobserve?.(observedViewport);
-          observedViewport = viewport;
-          if (observedViewport) observer.observe(observedViewport);
-        }
+        toolbar = observePart(toolbar, '[data-ui="gallery.videoReview.timelineChrome"]');
+        viewport = observePart(viewport, '[data-ui="gallery.videoReview.timelineViewport"]');
+        // Scenes and markers share the fixed row above the scrolling tracks.
+        ruler = observePart(ruler, '[data-ui="gallery.videoReview.rulerRow"]');
         const next = {
           width:
             node.clientWidth -
@@ -163,10 +153,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
             (parseFloat(style.rowGap) || 0),
           timeline: timeline.current?.getBoundingClientRect().height ?? 140,
           toolbar: toolbar ? Math.ceil(toolbar.getBoundingClientRect().height) : 0,
-          speed: Math.ceil(
-            toolbar?.querySelector('[data-ui="key-speed-graph"]')?.getBoundingClientRect().height ??
-              0
-          ),
+          ruler: ruler ? Math.ceil(ruler.getBoundingClientRect().height) : 0,
           scrollbar: viewport
             ? Math.max(0, Math.ceil(viewport.offsetHeight - viewport.clientHeight))
             : 0,
@@ -180,7 +167,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
           old.height === next.height &&
           old.timeline === next.timeline &&
           old.toolbar === next.toolbar &&
-          old.speed === next.speed &&
+          old.ruler === next.ruler &&
           old.scrollbar === next.scrollbar
             ? old
             : next

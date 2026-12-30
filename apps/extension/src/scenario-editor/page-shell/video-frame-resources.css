@@ -121,7 +121,7 @@
   border: 0;
   background: transparent;
   color: var(--sniptale-color-text-primary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   text-align: left;
   min-width: 0;
   max-width: 170px;
@@ -199,7 +199,7 @@
   border-left: 1px solid var(--sniptale-color-border-soft);
   background: transparent;
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .guide-video-selection-remove:hover:not(:disabled) {
   color: var(--sniptale-color-text-primary);

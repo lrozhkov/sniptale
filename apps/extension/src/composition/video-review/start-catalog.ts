@@ -1,13 +1,16 @@
-import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import type { PickerMedia } from '../library-preview/catalog';
 import type { StartVideo } from './start-source';
 
 type VideoCandidate = Pick<
-  MediaLibraryItem,
+  PickerMedia,
   | 'id'
   | 'filename'
   | 'width'
   | 'height'
   | 'source'
+  | 'folderItem'
+  | 'remote'
+  | 'prepareNative'
   | 'createdAt'
   | 'updatedAt'
   | 'size'
@@ -58,6 +61,9 @@ export function startVideos(items: readonly VideoCandidate[]): StartVideo[] {
         ...(item.lifecycle && { lifecycle: item.lifecycle }),
       },
       id: item.id,
+      ...(item.folderItem && { folderItem: item.folderItem }),
+      ...(item.remote && { remote: item.remote }),
+      ...(item.prepareNative && { prepareNative: true }),
       filename: item.filename,
       width: item.width,
       height: item.height,

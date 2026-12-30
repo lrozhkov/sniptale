@@ -31,6 +31,11 @@ vi.mock('./layout', () => ({
   },
 }));
 
+vi.mock('../../library/actions/library-page', async (original) => ({
+  ...(await original()),
+  libraryTargetUrl: () => 'about:blank',
+}));
+
 import { GalleryAppBindings } from './bindings';
 
 let container: HTMLDivElement | null = null;
@@ -176,19 +181,22 @@ function renderBindings() {
       viewMode = typeof next === 'function' ? next(viewMode) : next;
     }
   );
-  act(() => {
-    root?.render(
-      <GalleryAppBindings
-        actions={actions}
-        controller={controllerState.controller}
-        messaging={{ sendRuntimeMessage: sendRuntimeMessageMock }}
-        setViewMode={setViewMode}
-        viewMode={viewMode}
-      />
-    );
-  });
+  const render = () =>
+    act(() => {
+      root?.render(
+        <GalleryAppBindings
+          actions={actions}
+          controller={controllerState.controller}
+          messaging={{ sendRuntimeMessage: sendRuntimeMessageMock }}
+          setViewMode={setViewMode}
+          viewMode={viewMode}
+        />
+      );
+    });
 
+  render();
   return {
+    render,
     actions,
     ...controllerState,
     importInputRef: controllerState.importInputRef,
@@ -196,6 +204,49 @@ function renderBindings() {
     readViewMode: () => viewMode,
   };
 }
+
+it.each(['back', 'close'] as const)(
+  'handles %s from a Library tool and refreshes the source',
+  (destination) => {
+    HTMLDialogElement.prototype.showModal ??= function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close ??= function () {
+      this.open = false;
+    };
+    vi.stubGlobal('CSS', { ...globalThis.CSS, escape: (id: string) => id });
+    const { controller, getState, render } = renderBindings();
+    const grid = document.createElement('div');
+    const card = document.createElement('button');
+    card.setAttribute('data-gallery-keyboard-id', 'asset-1');
+    grid.append(card);
+    container!.append(grid);
+    controller.refs.gridViewportRef.current = grid;
+    controller.state.storage.libraryPage = {
+      target: { kind: 'image', assetId: 'original-1' },
+      previewId: 'asset-1',
+    };
+    controller.actions.surface.setLibraryPage = vi.fn(() => {
+      controller.state.storage.libraryPage = null;
+    });
+    render();
+    const button = container!.querySelector<HTMLButtonElement>(
+      `[data-ui="library.page.${destination}"]`
+    )!;
+    act(() => button.click());
+    render();
+    expect(container!.querySelector('dialog')).toBeNull();
+    expect(controller.actions.surface.setLibraryPage).toHaveBeenCalledExactlyOnceWith(null);
+    expect(controller.actions.storage.refresh).toHaveBeenCalledTimes(1);
+    if (destination === 'back') {
+      expect(getState().preview.session.item?.id).toBe('asset-1');
+      expect(document.activeElement).not.toBe(card);
+    } else {
+      expect(getState().preview.session.item).toBeNull();
+      expect(document.activeElement).toBe(card);
+    }
+  }
+);
 
 it('maps gallery actions into layout props and handles primary callbacks', () => {
   const { actions, getState, importInputRef, layoutProps, mediaImportInputRef, readViewMode } =

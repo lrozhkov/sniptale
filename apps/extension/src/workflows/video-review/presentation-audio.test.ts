@@ -249,6 +249,59 @@ it.each([
   }
 );
 
+it('passes local gain only to the main renderer and never reapplies it on bookend time', async () => {
+  const args = request({ bookends: true, rate: 30 });
+  const peakDips = [{ start: 2_000, end: 2_480, db: 6 }];
+  args.main.exportAudio = {
+    entries: [],
+    buffers: new Map(),
+    originalVolume: 1,
+    originalMuted: false,
+    peakDips,
+    masterGain: 0.5,
+  };
+  const output = await collect(args);
+  expect(vi.mocked(renderReviewAudio).mock.calls.map((call) => call[4]?.peakDips)).toEqual([
+    undefined,
+    peakDips,
+    undefined,
+  ]);
+  expect(output.left[2_400]).toBe(0.125);
+  expect(output.left[7_200]).toBe(0.25);
+  expect(output.left[12_000]).toBe(-0.125);
+});
+
+it('preserves over-range PCM for analysis and normalizes bookends and main once after the fade', async () => {
+  vi.mocked(renderReviewAudio).mockImplementation(
+    async function* (_track, _segment, _mute, _signal, clips) {
+      expect(clips?.masterGain).toBeUndefined();
+      const sample = pcm([2, -2], 4800);
+      try {
+        yield sample;
+      } finally {
+        sample.close();
+      }
+    }
+  );
+  const args = request({ bookends: true, fade: true, rate: 30 });
+  args.main.exportAudio = {
+    entries: [],
+    buffers: new Map(),
+    originalVolume: 1,
+    originalMuted: false,
+    masterGain: 1,
+  };
+  const raw = await collect(args);
+  expect(raw.left[7200]).toBeCloseTo(2, 2);
+  args.main.exportAudio.masterGain = 0.25;
+  const output = await collect(args);
+  for (const frame of [2400, 7200, 12000]) {
+    expect(raw.left[frame]).toBeGreaterThan(0);
+    expect(output.left[frame]).toBeCloseTo(raw.left[frame]! / 4, 6);
+    expect(output.right[frame]).toBeCloseTo(-raw.left[frame]! / 4, 6);
+  }
+});
+
 it('applies the global envelope once after limiting and reaches exact first/last silence', async () => {
   vi.mocked(renderReviewAudio).mockImplementation(async function* () {
     const sample = pcm([2], 4800);

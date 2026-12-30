@@ -1,4 +1,5 @@
 import type {
+  SettingsTransferDomainPayload,
   SettingsTransferDynamicItem,
   SettingsTransferTreeNode,
 } from '../../contracts/settings-transfer';
@@ -11,12 +12,24 @@ export class SettingsTransferMissingDependencyError extends Error {
   }
 }
 
+export function hasInterfacePalettes(
+  domains: Record<string, SettingsTransferDomainPayload>
+): boolean {
+  const data = domains['interface.preferences']?.data;
+  return (
+    !!data && typeof data === 'object' && !Array.isArray(data) && Object.hasOwn(data, 'palettes')
+  );
+}
+
 export function buildSettingsTransferTree(
   dynamicItems: readonly SettingsTransferDynamicItem[] = [],
-  dependencies: Readonly<Record<string, readonly string[]>> = {}
+  dependencies: Readonly<Record<string, readonly string[]>> = {},
+  domains?: Record<string, SettingsTransferDomainPayload>
 ): SettingsTransferTreeNode[] {
   const visible = SETTINGS_TRANSFER_REGISTRY.filter(
-    (entry) => entry.classification === 'transferable'
+    (entry) =>
+      entry.classification === 'transferable' &&
+      (entry.id !== 'interface.preferences.palettes' || !domains || hasInterfacePalettes(domains))
   );
   const requiredBy = new Map<string, string[]>();
   for (const node of visible) {

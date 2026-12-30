@@ -7,6 +7,7 @@ import { expect, it } from 'vitest';
 
 import playwrightConfig, { DEFAULT_PLAYWRIGHT_WORKERS } from '../../../playwright.config';
 import { parseE2eOptions, runE2e } from './run-e2e.mjs';
+import { recipes } from './support/preview-performance-scenarios';
 
 it('uses bounded file-level parallelism by default while preserving explicit worker authority', () => {
   expect(DEFAULT_PLAYWRIGHT_WORKERS).toBe(3);
@@ -33,6 +34,7 @@ it('maps e2e suites to canonical Playwright spec sets', () => {
       'tooling/test/e2e/extension-critical/extension-critical-highlighter-geometry.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-page-toolbar-fit.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-gallery-video-review.spec.ts',
+      'tooling/test/e2e/extension-critical/extension-critical-gallery-speed-ramps.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-gallery-header-gpu.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-click-lens-overflow.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-gallery-export-cancellation.spec.ts',
@@ -164,6 +166,7 @@ it('records Playwright result after a green E2E build', () => {
       'tooling/test/e2e/extension-critical/extension-critical-highlighter-geometry.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-page-toolbar-fit.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-gallery-video-review.spec.ts',
+      'tooling/test/e2e/extension-critical/extension-critical-gallery-speed-ramps.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-gallery-header-gpu.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-click-lens-overflow.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-gallery-export-cancellation.spec.ts',
@@ -323,8 +326,21 @@ it('selects only the named performance case when catalog names overlap', () => {
       return { status: 0 };
     },
   });
-  const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
   const suffixes = ['-border', '-drag', '-border-drag'];
+  const names = recipes.map((recipe) => 'quick preview manual1080p30: ' + recipe);
+  expect(names).toEqual(
+    expect.arrayContaining([title, ...suffixes.map((suffix) => title + suffix)])
+  );
+  const filter = /(?:^| )quick preview manual1080p30: annotation$/u;
+  expect(grep).toBe(filter.source);
+  const qualified = names.map((name) => 'preview-performance.spec.ts ' + name);
+  expect(qualified.filter((name) => filter.test(name))).toEqual([
+    'preview-performance.spec.ts ' + title,
+  ]);
+  // The local tooling lane validates the real catalog and selector without starting Playwright.
+  // Full verification additionally checks Playwright discovery and filtering.
+  if (process.env['SNIPTALE_VITEST_LOCAL_TOOLS_ONLY'] === '1') return;
+  const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
   const catalogs: string[][] = [];
   for (const filter of [[], ['--grep', grep]]) {
     const listed = runCommand(

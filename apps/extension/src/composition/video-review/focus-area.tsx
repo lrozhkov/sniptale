@@ -43,6 +43,8 @@ type FocusAreaProps = {
     dy: number
   ) => QuickEditSpotlight['area'];
   onInteract?(): void;
+  /** A gesture owner can refuse capture or interrupt it before a command such as seek. */
+  onCapture?: ((cancel: () => void) => boolean) | undefined;
   onPreview?: ((value: QuickEditSpotlight['area'] | null) => void) | undefined;
   onChange(value: QuickEditSpotlight['area']): void;
 };
@@ -148,11 +150,14 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     trackPointer(event);
-    if (drag.current?.id !== event.pointerId) return;
-    if (drag.current.pending) {
+    const active = drag.current;
+    if (!active || active.id !== event.pointerId) return;
+    const release = active.pointer(event);
+    if (active.pending || release.x !== active.x || release.y !== active.y) {
       onPointerMove(event);
-      if (!areQuickEditSpotlightAreasEqual(drag.current.pending, drag.current.area))
-        props.onChange(drag.current.pending);
+      if (drag.current !== active) return;
+      if (active.pending && !areQuickEditSpotlightAreasEqual(active.pending, active.area))
+        props.onChange(active.pending);
     }
     cancel();
   };
@@ -165,6 +170,7 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
     event.currentTarget.focus({ preventScroll: true });
     trackPointer(event);
     props.onInteract?.();
+    if (props.onCapture && !props.onCapture(cancel)) return;
     const pointer = captureReviewSpatialPointer(host.current, props.projection, props.output);
     const point = pointer(event);
     drag.current = {
@@ -185,7 +191,7 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
     };
     setDraft(props.area);
     host.current.setPointerCapture(event.pointerId);
-    onPreview?.(props.area);
+    if (!props.onCapture) onPreview?.(props.area);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape' && drag.current) {

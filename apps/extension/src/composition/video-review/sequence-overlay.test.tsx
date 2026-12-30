@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { ReviewFeedbackHost, ReviewFeedbackProvider } from './feedback';
+import { translate } from '../../platform/i18n';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -283,17 +285,21 @@ it.each(['rounded', 'circle'] as const)(
     const draw = (time: number) =>
       act(() =>
         root.render(
-          <ReviewSequenceContext.Provider value={exec}>
-            <ReviewSequenceOverlay
-              binding={{ ...binding, time }}
-              geometry={geometry}
-              size={size}
-              time={time}
-            />
-          </ReviewSequenceContext.Provider>
+          <ReviewFeedbackProvider>
+            <ReviewSequenceContext.Provider value={exec}>
+              <ReviewSequenceOverlay
+                binding={{ ...binding, time }}
+                geometry={geometry}
+                size={size}
+                time={time}
+              />
+            </ReviewSequenceContext.Provider>
+            <ReviewFeedbackHost />
+          </ReviewFeedbackProvider>
         )
       );
     const targets = (id: string) => host.querySelectorAll('[data-shape-id="' + id + '"]');
+    vi.useFakeTimers();
     try {
       draw(1);
       expect(targets(local.id)).toHaveLength(1);
@@ -303,15 +309,22 @@ it.each(['rounded', 'circle'] as const)(
       expect(layer.contains(targets(global.id)[0]!)).toBe(false);
       expect(targets(local.id)[0]?.getAttribute('aria-pressed')).toBe('true');
       draw(3.1);
-      expect(host.querySelector('[role="status"]')).not.toBeNull();
+      expect(host.querySelector('.sniptale-toast-info[role="status"]')?.textContent).toBe(
+        translate('gallery.videoReview.graphicWithoutVideo')
+      );
       expect(binding.editor.cancelGesture).not.toHaveBeenCalled();
       expect(targets(local.id)).toHaveLength(0);
       expect(targets(global.id)).toHaveLength(1);
+      act(() => {
+        vi.advanceTimersByTime(3300);
+      });
+      expect(host.querySelector('[role="status"]')).toBeNull();
       draw(4);
       expect(host.querySelector('[role="status"]')).toBeNull();
       expect(targets(local.id)).toHaveLength(1);
     } finally {
       act(() => root.unmount());
+      vi.useRealTimers();
     }
   }
 );

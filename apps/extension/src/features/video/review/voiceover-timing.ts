@@ -1,5 +1,17 @@
 import type { QuickEditAudioClip, QuickEditVoiceoverAnchor } from './advanced/types';
-import type { ReviewTimeSegment } from './timeline';
+import type { ReviewTimeSegment } from './time-segment';
+import { SpeedRamp, movingTimeAt, sourceAtMovingTime, type SpeedWindow } from './speed-ramp';
+
+/** Result seconds between two source points on the same moving interval. */
+export function motionDelta(window: SpeedWindow, start: number, end: number) {
+  return movingTimeAt(window, end) - movingTimeAt(window, start);
+}
+
+/** Native asset time advances at the take's tempo, independently of the video speed. */
+export function moveWithinMotion(window: SpeedWindow, source: number, seconds: number) {
+  const elapsed = movingTimeAt(window, source) + seconds;
+  return sourceAtMovingTime(window, Math.max(0, Math.min(window.duration, elapsed)));
+}
 
 /** Native sample seconds between source positions; cut footprints remain recoverable at 1x. */
 export function reviewVoiceoverSampleDelta(
@@ -13,8 +25,11 @@ export function reviewVoiceoverSampleDelta(
   let samples = end - start;
   for (const part of map ?? []) {
     if (part.kind !== 'speed') continue;
-    const overlap = Math.max(0, Math.min(end, part.sourceEnd) - Math.max(start, part.sourceStart));
-    samples += overlap / part.rate - overlap;
+    const left = Math.max(start, part.sourceStart);
+    const right = Math.min(end, part.sourceEnd);
+    if (right <= left) continue;
+    const overlap = right - left;
+    samples += (part.ramp ? motionDelta(part.ramp, left, right) : overlap / part.rate) - overlap;
   }
   return samples * tempo * (to < from ? -1 : 1);
 }
@@ -38,8 +53,13 @@ export function reviewVoiceoverSourceAtOffset(
     if (!part) return source + (direction * remaining) / tempo;
     const rate = part.kind === 'speed' ? part.rate : 1;
     const boundary = direction > 0 ? part.sourceEnd : part.sourceStart;
-    const capacity = (Math.abs(boundary - source) * tempo) / rate;
-    if (remaining < capacity) return source + (direction * remaining * rate) / tempo;
+    const capacity = part.ramp
+      ? Math.abs(motionDelta(part.ramp, source, boundary)) * tempo
+      : (Math.abs(boundary - source) * tempo) / rate;
+    if (remaining < capacity)
+      return part.ramp
+        ? moveWithinMotion(part.ramp, source, (direction * remaining) / tempo)
+        : source + (direction * remaining * rate) / tempo;
     source = boundary;
     remaining -= capacity;
   }
@@ -55,6 +75,11 @@ export function voiceoverGroupStart(
   return previousEnd === undefined ? start : previousEnd + start - groups[index - 1]!.end;
 }
 
+export function capturedAudioMotion(span: QuickEditVoiceoverAnchor) {
+  if (!span.ramp) return undefined;
+  return SpeedRamp.restore(span.ramp, span.rate!, span.start, span.end);
+}
+
 export function buildVoiceoverTimingSpan(input: {
   source: number;
   offset: number;
@@ -63,13 +88,32 @@ export function buildVoiceoverTimingSpan(input: {
   rate: number;
   tempo: number;
   preserveRate: boolean;
+  ramp?: SpeedWindow | undefined;
 }): QuickEditVoiceoverAnchor {
-  const { source, offset, remaining, boundary, rate, tempo, preserveRate } = input;
-  const capacity = boundary === undefined ? remaining : ((boundary - source) * tempo) / rate;
+  const { source, offset, remaining, boundary, rate, tempo, preserveRate, ramp } = input;
+  const capacity =
+    boundary === undefined
+      ? remaining
+      : ramp
+        ? motionDelta(ramp, source, boundary) * tempo
+        : ((boundary - source) * tempo) / rate;
   const duration = Math.min(remaining, capacity);
   const end =
-    boundary !== undefined && remaining >= capacity ? boundary : source + (duration * rate) / tempo;
-  return { start: source, end, offset, duration, ...(preserveRate ? { rate } : {}) };
+    boundary !== undefined && remaining >= capacity
+      ? boundary
+      : ramp
+        ? moveWithinMotion(ramp, source, duration / tempo)
+        : source + (duration * rate) / tempo;
+  const captured =
+    preserveRate && ramp ? SpeedRamp.fromMotion(ramp.profile, rate).store(source, end) : undefined;
+  return {
+    start: source,
+    end,
+    offset,
+    duration,
+    ...(preserveRate ? { rate } : {}),
+    ...(captured && { ramp: captured }),
+  };
 }
 
 /** First segment whose sourceEnd is strictly greater than source (skips zero-width freezes at source). */
@@ -151,6 +195,7 @@ export function retimeReviewVoiceover(
           ? candidate
           : undefined;
       let rate = part?.kind === 'speed' ? part.rate : 1;
+      let ramp = part?.ramp;
       let boundary = part ? part.sourceEnd : Number.POSITIVE_INFINITY;
       let preserveRate = false;
       if (hasRatedSpan && part?.kind === 'cut') {
@@ -163,6 +208,7 @@ export function retimeReviewVoiceover(
         const rated = original[ratedIndex];
         if (rated && rated.start <= source && source < rated.end) {
           rate = rated.rate!;
+          ramp = capturedAudioMotion(rated)?.window(rated.start, rated.end);
           boundary = Math.min(part.sourceEnd, rated.end);
           preserveRate = true;
         } else if (rated && rated.start > source && rated.start < boundary) {
@@ -174,6 +220,7 @@ export function retimeReviewVoiceover(
         offset,
         remaining,
         boundary: part ? boundary : undefined,
+        ramp,
         rate,
         tempo,
         preserveRate,

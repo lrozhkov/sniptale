@@ -2,7 +2,11 @@ import { expect, it } from 'vitest';
 
 import { createCiProductControlOccurrences } from '../../../ci/product-control-policy.mjs';
 import { AUDIT_STEPS, CI_COMPOSITION_STEPS, HARNESS_STEPS } from './definitions.data.mjs';
-import { assertQaExecutionContract, assertQaResultContract } from './contract.mjs';
+import {
+  assertQaExecutionContract,
+  assertQaResultContract,
+  PRODUCT_DIAGNOSTIC_LABELS,
+} from './contract.mjs';
 
 function steps(labels: string[], status: 'failed' | 'ok' = 'ok') {
   return labels.map((label) => ({ label, status }));
@@ -19,7 +23,7 @@ it('accepts the complete harness population and rejects stale or unknown entries
   expect(() =>
     assertQaExecutionContract({
       wrapperId: 'qa:release-harness',
-      steps: steps(harnessLabels.slice(0, -1)),
+      steps: steps(harnessLabels.filter((label) => label !== 'Unit tests')),
     })
   ).toThrow(/missing=.*Unit tests/u);
   expect(() =>
@@ -28,6 +32,97 @@ it('accepts the complete harness population and rejects stale or unknown entries
       steps: steps([...harnessLabels, 'Unregistered execution']),
     })
   ).toThrow(/unexpected=.*Unregistered execution/u);
+});
+
+it('requires a complete local population even when the candidate changes', () => {
+  const complete = steps(HARNESS_STEPS.map(([, label]) => label));
+  const blocked = { label: 'Wrapper lifecycle', status: 'blocked' };
+  const verify = (items: Array<{ label: string; status: string }>) =>
+    assertQaExecutionContract({ wrapperId: 'qa:release-harness', steps: items });
+  expect(() => verify([...complete, blocked])).not.toThrow();
+  expect(() =>
+    assertQaResultContract({
+      wrapperId: 'qa:release-harness',
+      result: { skipped: true, steps: steps(['Format', 'QA release harness']) },
+    })
+  ).not.toThrow();
+  expect(() =>
+    verify([...complete.filter((step) => step.label !== 'Unit tests'), blocked])
+  ).toThrow(/missing=.*Unit tests/u);
+  for (const label of ['E2E build', 'Playwright', 'Selected browser cases']) {
+    expect(() => verify([...complete, ...steps([label])])).toThrow(/unexpected=/u);
+  }
+  expect(() => verify([...complete, blocked, blocked])).toThrow(/unexpected=.*Wrapper lifecycle/u);
+  expect(() => verify([...complete, { ...blocked, status: 'ok' }])).toThrow(
+    /unexpected=.*Wrapper lifecycle/u
+  );
+  expect(() =>
+    assertQaExecutionContract({
+      wrapperId: 'qa:closeout',
+      mode: 'reused-product-with-build',
+      steps: [...steps(['QA checkpoint', 'Full build']), blocked],
+    })
+  ).toThrow(/unexpected=.*Wrapper lifecycle/u);
+});
+
+it('requires a complete failed harness before its product diagnostics', () => {
+  const harness = steps(HARNESS_STEPS.map(([, label]) => label));
+  const diagnostics = steps([...PRODUCT_DIAGNOSTIC_LABELS]);
+  const refused = harness.map((step) =>
+    step.label === 'Unit tests' ? { ...step, status: 'failed' } : step
+  );
+  const complete = [...refused, ...diagnostics];
+  const verify = (items: Array<{ label: string; status: string }>, skipped = false) =>
+    assertQaExecutionContract({
+      wrapperId: 'qa:release-harness',
+      mode: 'product-diagnostics',
+      steps: items,
+      skipped,
+    });
+  expect(() => verify(complete)).not.toThrow();
+  expect(() => verify(complete.filter((step) => step.label !== 'Structural risk'))).toThrow(
+    /missing=.*Structural risk/u
+  );
+  expect(() => verify(complete.filter((step) => step.label !== 'Oxlint'))).toThrow(
+    /missing=.*Oxlint/u
+  );
+  expect(() => verify([...complete, diagnostics[0]])).toThrow(/unexpected=.*Changed-line/u);
+  expect(() => verify([...harness, ...diagnostics])).toThrow(/refusal/u);
+  const failedProductLint = diagnostics.map((step) =>
+    step.label === 'Oxlint' ? { ...step, status: 'failed' } : step
+  );
+  expect(() => verify([...harness, ...failedProductLint])).toThrow(/refusal/u);
+  expect(() =>
+    verify([...refused, ...diagnostics.filter(({ label }) => label !== 'Oxlint')])
+  ).toThrow(/missing=.*Oxlint/u);
+  expect(() =>
+    verify([...refused.filter(({ label }) => label !== 'Oxlint'), ...failedProductLint])
+  ).toThrow(/missing=.*Oxlint/u);
+  expect(() =>
+    verify(complete.map((step) => (step.label === 'Format' ? { ...step, status: 'failed' } : step)))
+  ).toThrow(/after formatting/u);
+  expect(() =>
+    verify([...complete, { label: 'No applicable targets', status: 'skipped' }], true)
+  ).toThrow(/refusal/u);
+});
+
+it('limits prerequisite diagnostics to the two local checkpoint paths without build', () => {
+  const diagnostics = steps([...PRODUCT_DIAGNOSTIC_LABELS]);
+  const complete = [...steps(['Format']), ...steps(['Harness QA'], 'failed'), ...diagnostics];
+  const verify = (wrapperId: string, mode = 'product-diagnostics', items = complete) =>
+    assertQaExecutionContract({ wrapperId, mode, steps: items });
+  expect(() => verify('qa:checkpoint')).not.toThrow();
+  expect(() => verify('qa:closeout', 'executed-product-diagnostics-checkpoint-only')).not.toThrow();
+  expect(() => verify('qa:closeout', 'executed-product-diagnostics-with-build')).toThrow(
+    /refusal/u
+  );
+  expect(() => verify('ci:proof')).toThrow(/refusal/u);
+  expect(() => verify('qa:checkpoint', 'product-diagnostics', complete.slice(0, -1))).toThrow(
+    /missing/u
+  );
+  expect(() =>
+    verify('qa:checkpoint', 'product-diagnostics', [...complete, ...steps(['Build'])])
+  ).toThrow(/unexpected/u);
 });
 
 it('accepts a format-only harness failure without requiring later lanes', () => {

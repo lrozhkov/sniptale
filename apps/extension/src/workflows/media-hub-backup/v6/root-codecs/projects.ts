@@ -524,6 +524,20 @@ export function parsePortableVideoProjectMetadata(value: unknown): PortableVideo
   };
 }
 
+/** Retained versions can reference a step document absent from the current project. */
+export function layerMaskScenarioVersion(value: unknown) {
+  const steps = isRecord(value) ? value['stepDocuments'] : undefined;
+  if (!Array.isArray(steps)) return undefined;
+  let required = 0;
+  for (const entry of steps) {
+    const document = isRecord(entry) ? entry['document'] : undefined;
+    const stored = isRecord(document) ? document['version'] : undefined;
+    if (typeof stored === 'number' && Number.isSafeInteger(stored))
+      required = Math.max(required, stored - 1);
+  }
+  return required >= 6 ? required : undefined;
+}
+
 export function parsePortableScenarioProjectMetadata(
   value: unknown
 ): PortableScenarioProjectMetadata {

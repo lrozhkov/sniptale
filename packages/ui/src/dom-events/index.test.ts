@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   containFloatingSurfaceWheel,
@@ -77,8 +77,18 @@ describe('shared ui dom-events', () => {
 });
 
 describe('floating surface wheel containment', () => {
-  it('prevents a non-scrollable floating surface from scrolling its host page', () => {
+  const surfaces: HTMLElement[] = [];
+  function createSurface() {
     const surface = document.createElement('div');
+    document.body.append(surface);
+    surfaces.push(surface);
+    return surface;
+  }
+  afterEach(() => {
+    for (const surface of surfaces.splice(0)) surface.remove();
+  });
+  it('prevents a non-scrollable floating surface from scrolling its host page', () => {
+    const surface = createSurface();
     const child = document.createElement('button');
     surface.append(child);
     surface.addEventListener('wheel', containFloatingSurfaceWheel);
@@ -89,7 +99,7 @@ describe('floating surface wheel containment', () => {
   });
 
   it('scrolls the nearest internal container without relying on page scroll chaining', () => {
-    const surface = document.createElement('div');
+    const surface = createSurface();
     const scrollable = document.createElement('div');
     const child = document.createElement('button');
     defineScrollableElement(scrollable, { clientHeight: 100, scrollHeight: 300, scrollTop: 40 });
@@ -104,7 +114,7 @@ describe('floating surface wheel containment', () => {
   });
 
   it('absorbs wheel input at an internal scroll boundary', () => {
-    const surface = document.createElement('div');
+    const surface = createSurface();
     const scrollable = document.createElement('div');
     defineScrollableElement(scrollable, { clientHeight: 100, scrollHeight: 300, scrollTop: 200 });
     surface.append(scrollable);
@@ -118,7 +128,7 @@ describe('floating surface wheel containment', () => {
 
   it('does not leak wheel input to an ancestor interaction owner', () => {
     const host = document.createElement('div');
-    const surface = document.createElement('div');
+    const surface = createSurface();
     host.appendChild(surface);
     document.body.appendChild(host);
     const hostWheel = vi.fn();
@@ -131,7 +141,7 @@ describe('floating surface wheel containment', () => {
   });
 
   it('does not scroll an outer floating surface after a nested menu owns the wheel event', () => {
-    const outerSurface = document.createElement('div');
+    const outerSurface = createSurface();
     const innerMenu = document.createElement('div');
     defineScrollableElement(outerSurface, { clientHeight: 100, scrollHeight: 300, scrollTop: 40 });
     outerSurface.append(innerMenu);
@@ -145,7 +155,7 @@ describe('floating surface wheel containment', () => {
   });
 
   it('supports upward, horizontal, line, and page wheel distances', () => {
-    const surface = document.createElement('div');
+    const surface = createSurface();
     Object.defineProperties(surface, {
       clientHeight: { configurable: true, value: 100 },
       clientWidth: { configurable: true, value: 100 },
@@ -170,7 +180,7 @@ describe('floating surface wheel containment', () => {
   });
 
   it('falls back from a text target and ignores invalid or already-owned events', () => {
-    const surface = document.createElement('div');
+    const surface = createSurface();
     const textTarget = document.createTextNode('Menu');
     surface.append(textTarget);
     const preventDefault = vi.fn();

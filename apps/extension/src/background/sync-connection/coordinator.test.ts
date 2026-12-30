@@ -673,6 +673,84 @@ describe('local workspace abandonment', () => {
 });
 
 describe('single-observation product target authority', () => {
+  it('refuses repair outside Gallery or against a changed connection before opening offscreen', async () => {
+    const f = fixture();
+    const requestId = '11111111-1111-4111-8111-111111111111';
+    const work = {
+      kind: 'native-repair' as const,
+      root: { rootKind: 'media' as const, rootId: 'asset' },
+      expected: { ...f.metadata.identity },
+      operationId: 'head',
+    };
+    const productExecutor = vi.fn<
+      NonNullable<SyncConnectionCoordinatorDependencies['productExecutor']>
+    >(async () => ({ success: true, result: { kind: 'accepted', requestId } }));
+    const coordinator = createSyncConnectionCoordinator({ ...f.deps, productExecutor });
+    for (const owner of ['settings', 'editor', undefined] as const)
+      await expect(coordinator.productCommand(requestId, work, owner)).rejects.toThrow('refused');
+    for (const expected of [
+      { ...work.expected, revision: 2 },
+      { ...work.expected, incarnation: requestId },
+    ])
+      await expect(
+        coordinator.productCommand(requestId, { ...work, expected }, 'gallery')
+      ).rejects.toThrow('refused');
+    expect(f.deps.ensureDocument).not.toHaveBeenCalled();
+    expect(productExecutor).not.toHaveBeenCalled();
+    await expect(coordinator.productCommand(requestId, work, 'gallery')).resolves.toMatchObject({
+      success: true,
+    });
+    expect(productExecutor).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        command: {
+          kind: 'start',
+          operationRequestId: requestId,
+          binding: { scope: f.selection.scope, authorization: f.selection.authorization },
+          work,
+        },
+      })
+    );
+  });
+
+  it.each(['inspect', 'cancel'] as const)(
+    'limits repair %s to Gallery without granting editors access to workspace operations',
+    async (kind) => {
+      const f = fixture();
+      const requestId = '11111111-1111-4111-8111-111111111111';
+      f.snapshot.products = [
+        { requestId, kind: 'native-repair', state: 'running', failureCode: null },
+      ];
+      const productExecutor = vi.fn<
+        NonNullable<SyncConnectionCoordinatorDependencies['productExecutor']>
+      >(async () => ({
+        success: true,
+        result: { kind: 'operation', job: null, completion: null },
+      }));
+      const coordinator = createSyncConnectionCoordinator({ ...f.deps, productExecutor });
+      for (const owner of ['settings', 'editor', undefined] as const)
+        await expect(coordinator.productCommand(requestId, { kind }, owner)).rejects.toThrow(
+          'refused'
+        );
+      expect(productExecutor).not.toHaveBeenCalled();
+      await expect(
+        coordinator.productCommand(requestId, { kind }, 'gallery')
+      ).resolves.toMatchObject({ success: true });
+      f.snapshot.products = [];
+      f.snapshot.workspace = {
+        requestId,
+        sourceKind: 'join',
+        selectionIncarnation: f.metadata.identity.incarnation,
+        selectionRevision: 1,
+        state: 'running',
+        failureCode: null,
+      };
+      await expect(coordinator.productCommand(requestId, { kind }, 'editor')).rejects.toThrow(
+        'refused'
+      );
+      expect(productExecutor).toHaveBeenCalledOnce();
+    }
+  );
+
   it.each(['inspect', 'cancel'] as const)(
     'restricts Settings %s to supported preparation jobs using its one owner observation',
     async (kind) => {
@@ -824,8 +902,155 @@ it('keeps foreground preparation and Stop available after 100 thumbnail start/in
 });
 
 describe('complete local-only retirement', () => {
-  it('revokes and drains before clearing authority and excludes new work while stop is pending', async () => {
+  const snapshotDigest = 'a'.repeat(64);
+  function retirementFixture() {
     const f = fixture();
+    const checkLocalOnly = vi.fn(async () => true);
+    const inspect = vi.fn<() => Promise<void>>(async () => undefined);
+    const productExecutor = vi.fn<
+      NonNullable<SyncConnectionCoordinatorDependencies['productExecutor']>
+    >(async ({ command }) => {
+      const requestId = command.operationRequestId;
+      if (command.kind === 'start') {
+        f.snapshot.binding = structuredClone(command.binding);
+        f.snapshot.phase = 'running';
+        f.snapshot.products = [
+          { requestId, kind: command.work.kind, state: 'running', failureCode: null },
+        ];
+        return { success: true, result: { kind: 'accepted', requestId } };
+      }
+      if (command.kind === 'cancel')
+        return { success: true, result: { kind: 'cancelled', outcome: 'cancelled' } };
+      await inspect();
+      return {
+        success: true,
+        result: {
+          kind: 'operation',
+          job: { requestId, kind: 'catalog-refresh', state: 'ready', failureCode: null },
+          completion: { kind: 'catalog', count: 0, snapshotDigest },
+        },
+      };
+    });
+    const coordinator = createSyncConnectionCoordinator({
+      ...f.deps,
+      checkLocalOnly,
+      productExecutor,
+    });
+    return { ...f, checkLocalOnly, productExecutor, coordinator, inspect };
+  }
+  it('does not revoke the active connection after a failed or stale retirement refresh', async () => {
+    for (const failure of [
+      'unavailable',
+      'wrong-ack',
+      'failed',
+      'interrupted',
+      'wrong-request',
+      'missing-receipt',
+      'rollback',
+    ]) {
+      const f = retirementFixture();
+      if (failure === 'unavailable')
+        f.deps.ensureDocument.mockRejectedValueOnce(new Error('unavailable'));
+      else if (failure === 'wrong-ack')
+        f.productExecutor.mockResolvedValueOnce({
+          success: true,
+          result: { kind: 'accepted', requestId: 'stale' },
+        });
+      else if (failure === 'rollback') f.checkLocalOnly.mockResolvedValueOnce(false);
+      const start = f.productExecutor.getMockImplementation();
+      if (!start) throw new Error('Missing product executor');
+      f.productExecutor.mockImplementation(async (input) => {
+        const response = await start(input);
+        if (response.success && response.result.kind === 'operation' && response.result.job) {
+          if (failure === 'wrong-request') response.result.job.requestId = 'stale';
+          if (failure === 'failed' || failure === 'interrupted')
+            response.result.job.state = failure;
+          if (failure === 'missing-receipt')
+            response.result.completion = { kind: 'catalog', count: 0 };
+        }
+        return response;
+      });
+      await expect(f.coordinator.localOnly(f.metadata.identity, snapshotDigest)).rejects.toThrow();
+      expect(f.deps.revokeConnection).not.toHaveBeenCalled();
+      expect(f.deps.stopExecutor).not.toHaveBeenCalled();
+      expect(f.deps.completeLocalOnly).not.toHaveBeenCalled();
+      expect(f.metadata.phase).toBe('active');
+    }
+    const f = fixture();
+    await expect(f.coordinator.localOnly(f.metadata.identity, snapshotDigest)).rejects.toThrow(
+      'refused'
+    );
+    expect(f.deps.ensureDocument).not.toHaveBeenCalled();
+    expect(f.deps.revokeConnection).not.toHaveBeenCalled();
+  });
+  it('cannot reuse a stale executor or a replaced profile during retirement', async () => {
+    for (const change of ['executor', 'profile', 'authorization']) {
+      const f = retirementFixture();
+      if (change === 'executor')
+        f.deps.inspectExecutor.mockResolvedValueOnce({
+          kind: 'present',
+          challenge: 'challenge',
+          snapshot: { ...f.snapshot, executorId: 'prior-executor' },
+        });
+      else
+        f.inspect.mockImplementationOnce(async () => {
+          if (change === 'profile') f.metadata.binding.connectionGeneration++;
+          else f.metadata.identity = { ...f.metadata.identity, revision: 3 };
+        });
+      await expect(f.coordinator.localOnly(f.metadata.identity, snapshotDigest)).rejects.toThrow(
+        'refused'
+      );
+      expect(f.deps.revokeConnection).not.toHaveBeenCalled();
+      expect(f.deps.completeLocalOnly).not.toHaveBeenCalled();
+    }
+  });
+  it('keeps privacy containment independent of a running retirement refresh', async () => {
+    const f = retirementFixture();
+    const entered = deferred<void>();
+    const held = deferred<void>();
+    f.inspect.mockImplementationOnce(async () => {
+      entered.resolve();
+      await held.promise;
+    });
+    const operation = expect(
+      f.coordinator.localOnly(f.metadata.identity, snapshotDigest)
+    ).rejects.toThrow();
+    await entered.promise;
+    await f.coordinator.containForSecretProtection();
+    expect(f.deps.stopExecutor).toHaveBeenCalledOnce();
+    held.resolve();
+    await operation;
+    expect(f.deps.revokeConnection).not.toHaveBeenCalled();
+    expect(f.deps.completeLocalOnly).not.toHaveBeenCalled();
+  });
+  it('allows Settings to cancel its own retirement before revocation', async () => {
+    const f = retirementFixture();
+    const clientRequestId = '22222222-2222-4222-8222-222222222222';
+    const entered = deferred<void>();
+    const held = deferred<void>();
+    f.inspect.mockImplementationOnce(async () => {
+      entered.resolve();
+      await held.promise;
+    });
+    const operation = expect(
+      f.coordinator.localOnly(f.metadata.identity, snapshotDigest, clientRequestId)
+    ).rejects.toThrow();
+    await entered.promise;
+    const requestId = f.productExecutor.mock.calls[0]?.[0].command.operationRequestId;
+    expect(requestId).not.toBe(clientRequestId);
+    await f.coordinator.productCommand(clientRequestId, { kind: 'cancel' }, 'settings');
+    expect(f.productExecutor).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        command: { kind: 'cancel', operationRequestId: requestId },
+      })
+    );
+    held.resolve();
+    await operation;
+    expect(f.deps.revokeConnection).not.toHaveBeenCalled();
+    expect(f.deps.stopExecutor).not.toHaveBeenCalled();
+  });
+  it('revokes and drains before clearing authority and excludes new work while stop is pending', async () => {
+    const f = retirementFixture();
     f.deps.revokeConnection.mockImplementation(async () => {
       f.metadata.phase = 'paused';
       f.metadata.identity = { ...f.metadata.identity, revision: f.metadata.identity.revision + 1 };
@@ -833,46 +1058,58 @@ describe('complete local-only retirement', () => {
     const stop = deferred<{ executorId: string; executorRevision: number }>();
     f.deps.stopExecutor.mockReturnValueOnce(stop.promise);
     const expected = structuredClone(f.metadata.identity);
-    const operation = f.coordinator.localOnly(expected);
+    const operation = f.coordinator.localOnly(expected, snapshotDigest);
     await vi.waitFor(() => expect(f.deps.stopExecutor).toHaveBeenCalledOnce());
-    expect(f.deps.revokeConnection).toHaveBeenCalledWith(expected);
+    expect(f.deps.revokeConnection).toHaveBeenCalledWith(expected, {
+      binding: f.metadata.binding,
+      snapshotDigest,
+    });
     expect(f.metadata.phase).toBe('paused');
     expect(f.deps.completeLocalOnly).not.toHaveBeenCalled();
     await expect(f.coordinator.start(f.selection)).rejects.toThrow('refused');
     stop.resolve({ executorId: 'executor', executorRevision: 5 });
     await operation;
     expect(f.deps.completeLocalOnly).toHaveBeenCalledWith(
-      expect.objectContaining({ phase: 'paused' })
+      expect.objectContaining({ phase: 'paused' }),
+      snapshotDigest
     );
   });
   it('preserves paused authority after a failed stop and permits a fresh retry', async () => {
-    const f = fixture();
+    const f = retirementFixture();
     f.deps.revokeConnection.mockImplementation(async () => {
       f.metadata.phase = 'paused';
       f.metadata.identity = { ...f.metadata.identity, revision: f.metadata.identity.revision + 1 };
     });
     f.deps.stopExecutor.mockRejectedValueOnce(new Error('unavailable'));
-    await expect(f.coordinator.localOnly(structuredClone(f.metadata.identity))).rejects.toThrow(
-      'unavailable'
-    );
+    await expect(
+      f.coordinator.localOnly(structuredClone(f.metadata.identity), snapshotDigest)
+    ).rejects.toThrow('unavailable');
     expect(f.deps.completeLocalOnly).not.toHaveBeenCalled();
     expect(f.metadata.phase).toBe('paused');
-    await f.coordinator.localOnly(structuredClone(f.metadata.identity));
+    await expect(
+      f.coordinator.localOnly(structuredClone(f.metadata.identity), snapshotDigest)
+    ).rejects.toThrow('refused');
+    expect(f.deps.completeLocalOnly).not.toHaveBeenCalled();
+    f.metadata.phase = 'active';
+    f.metadata.identity = { ...f.metadata.identity, revision: f.metadata.identity.revision + 1 };
+    f.snapshot.phase = 'stopped';
+    await f.coordinator.localOnly(structuredClone(f.metadata.identity), snapshotDigest);
     expect(f.deps.completeLocalOnly).toHaveBeenCalledOnce();
   });
   it('refuses stale or replaced connection identities before clearing any namespace', async () => {
-    const f = fixture();
+    const f = retirementFixture();
     f.deps.revokeConnection.mockImplementation(async () => {
       f.metadata.phase = 'paused';
       f.metadata.identity = { ...f.metadata.identity, revision: f.metadata.identity.revision + 1 };
     });
-    await expect(f.coordinator.localOnly({ ...f.metadata.identity, revision: 99 })).rejects.toThrow(
-      'refused'
-    );
+    await expect(
+      f.coordinator.localOnly({ ...f.metadata.identity, revision: 99 }, snapshotDigest)
+    ).rejects.toThrow('refused');
+    expect(f.deps.ensureDocument).not.toHaveBeenCalled();
     expect(f.deps.revokeConnection).not.toHaveBeenCalled();
     const stop = deferred<{ executorId: string; executorRevision: number }>();
     f.deps.stopExecutor.mockReturnValueOnce(stop.promise);
-    const operation = f.coordinator.localOnly(structuredClone(f.metadata.identity));
+    const operation = f.coordinator.localOnly(structuredClone(f.metadata.identity), snapshotDigest);
     const observed = expect(operation).rejects.toThrow('refused');
     await vi.waitFor(() => expect(f.deps.stopExecutor).toHaveBeenCalledOnce());
     f.metadata.identity = { incarnation: '20000000-0000-4000-8000-000000000001', revision: 1 };
@@ -1629,4 +1866,28 @@ describe('explicit native connection resume', () => {
     expect(f.resume).not.toHaveBeenCalled();
     exclusion.release();
   });
+});
+
+it('refuses another provider and preserves the selected S3 binding at workspace handoff', async () => {
+  const f = workspaceFixture();
+  const s3 = {
+    endpoint: 'https://store.example',
+    region: 'auto',
+    bucket: 'sample',
+    addressing: 'path' as const,
+  };
+  f.workspace.s3 = s3;
+  f.workspace.accountId = 's3';
+  f.workspace.rootUrl = 'https://store.example/sample/';
+  await expect(f.coordinator.startWorkspace(f.selection)).rejects.toThrow('refused');
+  expect(f.deps.startWorkspaceExecutor).not.toHaveBeenCalled();
+  const authentication = {
+    kind: 's3' as const,
+    accessKeyId: 'sample',
+    secretAccessKey: 'test-only',
+  };
+  await f.coordinator.startWorkspace({ ...f.selection, authentication });
+  expect(f.deps.startWorkspaceExecutor).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ source: f.selection.source, authentication })
+  );
 });

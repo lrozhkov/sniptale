@@ -299,41 +299,74 @@ it('excludes quick-action artwork and private text from send, response and failu
 });
 
 describe('sync product trace privacy', () => {
-  it.each(['SYNC_PRODUCT_COMMAND', 'OFFSCREEN_SYNC_PRODUCT_COMMAND', 'SYNC_CONNECTION_CREDENTIAL'])(
-    'omits request, response and raw failure content for %s',
-    (type) => {
-      const observer = installObserver();
-      try {
-        const tracker = beginSendTrace(
-          { type },
-          {
-            command: {
-              parentUrl: 'https://private.example/account/',
-              authentication: { kind: 'basic', username: 'alice', password: 'private-password' },
+  it.each([
+    'SYNC_PRODUCT_COMMAND',
+    'OFFSCREEN_SYNC_PRODUCT_COMMAND',
+    'OFFSCREEN_SYNC_WORKSPACE_START',
+    'OFFSCREEN_SYNC_START',
+    'OFFSCREEN_SYNC_INSPECT',
+    'OFFSCREEN_SYNC_STOP',
+    'SYNC_WORKSPACE_ORIGIN_PERMISSION',
+    'SYNC_CONNECTION_ORIGIN_PERMISSION',
+    'SYNC_CONNECTION_CREDENTIAL',
+  ])('omits request, response and raw failure content for %s', (type) => {
+    const observer = installObserver();
+    try {
+      const tracker = beginSendTrace(
+        { type },
+        {
+          capabilityToken: 'private-capability',
+          origin: 'https://private-bucket.private.example',
+          command: {
+            parentUrl: 'https://private.example/account/',
+            authentication: { kind: 'basic', username: 'alice', password: 'private-password' },
+            s3: { endpoint: 'private-bucket.example', bucket: 'private-bucket' },
+          },
+        },
+        'bg'
+      );
+      recordMessageResponse(
+        {
+          snapshot: {
+            workspace: {
+              discovery: {
+                source: { rootUrl: 'https://private-service.example/root/' },
+                candidates: [{ prefix: 'confidential-prefix/' }],
+              },
             },
           },
-          'bg'
-        );
-        recordMessageResponse(
-          { result: { kind: 'thumbnail', dataUrl: 'data:image/png;base64,cHJpdmF0ZQ==' } },
-          tracker
-        );
-        const failed = beginSendTrace({ type }, { accountId: 'alice' }, 'bg');
-        recordMessageFailure(new Error('private-provider-response'), failed);
-        const output = JSON.stringify(observer.events);
-        for (const secret of [
-          'private.example',
-          'alice',
-          'private-password',
-          'cHJpdmF0ZQ==',
-          'private-provider-response',
-        ])
-          expect(output).not.toContain(secret);
-        expect(output).toContain('sync-product-payload-omitted');
-        expect(output).toContain('sync-product-failed');
-      } finally {
-        observer.dispose();
-      }
+          authentication: {
+            kind: 's3',
+            accessKeyId: 'private-id',
+            secretAccessKey: 'private-key',
+            sessionToken: 'session-secret',
+          },
+          result: { kind: 'thumbnail', dataUrl: 'data:image/png;base64,cHJpdmF0ZQ==' },
+        },
+        tracker
+      );
+      const failed = beginSendTrace({ type }, { accountId: 'alice' }, 'bg');
+      recordMessageFailure(new Error('private-provider-response'), failed);
+      const output = JSON.stringify(observer.events);
+      for (const secret of [
+        'private.example',
+        'alice',
+        'private-password',
+        'private-capability',
+        'private-service.example',
+        'confidential-prefix',
+        'private-bucket',
+        'private-id',
+        'private-key',
+        'session-secret',
+        'cHJpdmF0ZQ==',
+        'private-provider-response',
+      ])
+        expect(output).not.toContain(secret);
+      expect(output).toContain('sync-product-payload-omitted');
+      expect(output).toContain('sync-product-failed');
+    } finally {
+      observer.dispose();
     }
-  );
+  });
 });

@@ -169,9 +169,16 @@ it('omits the clear button, stops dictation on manual clear, and rejects a late 
     const saveControl = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) => button.getAttribute('aria-label') === 'gallery.videoReview.save'
     )!;
+    expect(saveControl.disabled).toBe(true);
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(save).not.toHaveBeenCalled();
+    harness.pending = false;
+    act(() => root.render(<Harness />));
+    expect(saveControl.disabled).toBe(false);
     act(() => saveControl.focus());
     expect(document.activeElement).toBe(saveControl);
-    expect(accessory.getAttribute('data-persistent')).toBe('true');
 
     const cancels = harness.cancel.mock.calls.length;
     act(() => saveControl.click());

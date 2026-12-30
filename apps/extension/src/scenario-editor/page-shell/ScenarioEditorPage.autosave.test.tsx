@@ -27,7 +27,31 @@ const io = vi.hoisted(() => ({
   session: vi.fn(),
   select: vi.fn(),
   importImages: vi.fn(),
+  library: false,
+  exit: vi.fn(),
 }));
+vi.mock('../../ui/library-page-navigation', async (original) => {
+  const navigation = await original<typeof import('../../ui/library-page-navigation')>();
+  return {
+    ...navigation,
+    isLibraryPage: () => io.library,
+    LibraryPageNavigation: ({
+      prepareExit,
+      disabled,
+    }: ComponentProps<typeof navigation.LibraryPageNavigation>) =>
+      io.library && (
+        <navigation.LibraryPageButtons
+          back
+          disabled={Boolean(disabled)}
+          onExit={(destination) => {
+            void prepareExit?.().then((allowed) => {
+              if (allowed) io.exit(destination);
+            });
+          }}
+        />
+      ),
+  };
+});
 vi.mock('./library-browser', () => ({
   GuideLibraryBrowser: ({
     onChoose,
@@ -116,6 +140,8 @@ let host: HTMLDivElement;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  io.library = false;
+  io.exit.mockReset();
   window.history.replaceState({}, '', '/?projectId=guide');
   host = document.createElement('div');
   document.body.append(host);
@@ -210,6 +236,96 @@ async function autosave(enabled: boolean) {
 async function settle() {
   await act(async () => vi.advanceTimersByTimeAsync(GUIDE_AUTOSAVE_IDLE_MS));
 }
+
+async function openLibraryGuide() {
+  HTMLDialogElement.prototype.showModal ??= function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function () {
+    this.open = false;
+  };
+  io.library = true;
+  await act(async () => root.render(<ScenarioEditorPage />));
+}
+
+async function requestLibraryExit(destination: 'close' | 'back') {
+  const button = host.querySelector<HTMLButtonElement>(
+    `.guide-page-header [data-ui="library.page.${destination}"]`
+  );
+  expect(button).not.toBeNull();
+  await act(async () => button!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+}
+
+async function chooseExitAction(label: string) {
+  const button = [
+    ...document.querySelectorAll<HTMLButtonElement>('dialog[role=alertdialog] button'),
+  ].find((element) => element.textContent === label);
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+}
+
+it('keeps the active guide open until Library exit saves the latest edit', async () => {
+  let finish!: () => void;
+  io.save.mockImplementationOnce(
+    (project) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ project: { ...project, updatedAt: 101 }, workspaceRevision: 2 });
+      })
+  );
+  await openLibraryGuide();
+  await changeProjectName('First draft');
+  await settle();
+  await changeProjectName('Latest draft');
+  await requestLibraryExit('back');
+  expect(io.exit).not.toHaveBeenCalled();
+  expect(io.save).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  expect(io.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: 'Latest draft' }),
+    expect.objectContaining({ expectedRevision: 2 })
+  );
+  expect(io.exit).toHaveBeenCalledExactlyOnceWith('back');
+});
+
+it('keeps a tour draft on Library exit cancellation and saves it only on confirmation', async () => {
+  await openLibraryGuide();
+  await autosave(false);
+  await clickGuideControl('Switch to tour', host);
+  await changeProjectName('Manual tour');
+  await requestLibraryExit('close');
+  expect(document.activeElement?.textContent).toBe('Cancel');
+  await chooseExitAction('Cancel');
+  expect(io.save).not.toHaveBeenCalled();
+  expect(io.exit).not.toHaveBeenCalled();
+  expect(host.querySelector('input[aria-label="Scenario"]')).toHaveProperty('value', 'Manual tour');
+  await requestLibraryExit('back');
+  await chooseExitAction('Save and close');
+  expect(io.save).toHaveBeenCalledOnce();
+  expect(io.exit).toHaveBeenCalledExactlyOnceWith('back');
+});
+
+it('keeps a conflicting guide open until the user explicitly discards Library edits', async () => {
+  io.save.mockRejectedValueOnce(
+    Object.assign(new Error('Conflict'), { name: 'StaleScenarioAggregateRevisionError' })
+  );
+  await openLibraryGuide();
+  await changeProjectName('Local draft');
+  await requestLibraryExit('close');
+  expect(io.exit).not.toHaveBeenCalled();
+  expect(document.activeElement?.textContent).toBe('Cancel');
+  await act(async () => {
+    document.querySelector('dialog[role=alertdialog]')!.dispatchEvent(new Event('cancel'));
+  });
+  expect(host.querySelector('input[aria-label="Scenario"]')).toHaveProperty('value', 'Local draft');
+  expect(host.querySelector('.guide-page-feedback')?.getAttribute('data-status')).toBe('conflict');
+  expect(io.exit).not.toHaveBeenCalled();
+  await requestLibraryExit('close');
+  await chooseExitAction('Leave without saving');
+  expect(io.save).toHaveBeenCalledOnce();
+  expect(io.exit).toHaveBeenCalledExactlyOnceWith('close');
+});
 it('keeps autosave paused across guide/tour switching and saves latest edits on resume', async () => {
   await act(async () => root.render(<ScenarioEditorPage />));
   await autosave(false);

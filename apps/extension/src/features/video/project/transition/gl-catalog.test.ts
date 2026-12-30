@@ -11,12 +11,13 @@ import {
   glTransitionControls,
   glTransitionParameters,
   glTransitionUniforms,
+  parseGlTransitionSelection,
   resolveGlTransition,
 } from './gl-catalog';
 
-it('exposes all 214 pinned transitions with valid shared controls and complete independent uniform blocks', () => {
-  expect(GL_TRANSITIONS).toHaveLength(214);
-  expect(new Set(GL_TRANSITIONS.map((entry) => entry.name)).size).toBe(214);
+it('exposes all 501 pinned transitions with valid shared controls and complete independent uniform blocks', () => {
+  expect(GL_TRANSITIONS).toHaveLength(501);
+  expect(new Set(GL_TRANSITIONS.map((entry) => entry.name)).size).toBe(501);
   for (const entry of GL_TRANSITIONS) {
     const selection = createGlTransitionSelection(entry.name)!;
     expect(resolveGlTransition(selection), entry.name).toBe(entry);
@@ -34,6 +35,36 @@ it('exposes all 214 pinned transitions with valid shared controls and complete i
       expect(GL_TRANSITION_RESOURCES.some((entry) => entry.name === texture)).toBe(true);
   }
 });
+it('requires both center components in all twelve updated schemas and packs their selected values', () => {
+  for (const name of [
+    'CircleOpen',
+    'ClockWipe',
+    'Honeycomb',
+    'LeafWipe',
+    'PlusWipe',
+    'RadialWipe',
+    'RingSpin',
+    'Ripple',
+    'SimpleZoom',
+    'SimpleZoomOut',
+    'SpiralWipe',
+    'WhipSpin',
+  ]) {
+    const selection = createGlTransitionSelection(name)!;
+    const { 'center.x': x, 'center.y': y, ...oldValues } = selection.values;
+    expect([x, y], name).toEqual([0.5, 0.5]);
+    expect(parseGlTransitionSelection({ ...selection, values: oldValues }), name).toBeNull();
+    selection.values['center.x'] = 0.25;
+    selection.values['center.y'] = 0.75;
+    const descriptor = resolveGlTransition(selection)!;
+    const offset = descriptor.layout.uniforms.find((entry) => entry.name === 'center')!.offset;
+    const packed = new DataView(glTransitionUniforms(selection, 0.5, 16 / 9)!);
+    expect([packed.getFloat32(offset, true), packed.getFloat32(offset + 4, true)], name).toEqual([
+      0.25, 0.75,
+    ]);
+  }
+});
+
 it('refuses unknown identities, incompatible implementations and malformed settings without Fade substitution', () => {
   expect(createGlTransitionSelection('missing')).toBeNull();
   const selection = createGlTransitionSelection('Accordion')!;

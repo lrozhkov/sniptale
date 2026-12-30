@@ -16,6 +16,10 @@ import {
 import { routeResolvedTabModeMessage } from './tab-mode-adapter';
 import { routeWithPageAccess, routeWithVerifiedPageAccess } from './page-access-guard';
 import { vi } from 'vitest';
+const isLibraryToolSenderMock = vi.hoisted(() => vi.fn());
+vi.mock('../../../../../platform/navigation/extension-pages/library-frame', () => ({
+  isLibraryToolSender: isLibraryToolSenderMock,
+}));
 function statusArgs() {
   const { deps } = registerListener();
   return {
@@ -91,6 +95,64 @@ it('retains the snapshot-viewer exception without loading content', async () => 
   await flushPromises();
   expect(routeTabModeMessageMock).toHaveBeenCalledOnce();
   expect(hasActivePageAccessMock).not.toHaveBeenCalled();
+});
+it('permits popup preparation only while the Library has a registered archive', async () => {
+  const args = statusArgs();
+  const sender = { url: 'chrome-extension://test/apps/extension/src/popup/index.html' };
+  const message = { type: MessageType.ENABLE_SCREENSHOT_MODE } as const;
+  browserTabsGetMock.mockResolvedValue({
+    id: 17,
+    url: 'chrome-extension://test/apps/extension/src/gallery/index.html',
+  });
+  args.deps.webSnapshotViewerPorts.set(17, {
+    port: {
+      sender: {
+        documentId: 'snapshot',
+        frameId: 6,
+        url: 'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one',
+      },
+    },
+  });
+  routeResolvedTabModeMessage({ ...args, message, sender });
+  await flushPromises();
+  expect(routeTabModeMessageMock).toHaveBeenCalledOnce();
+  routeResolvedTabModeMessage({
+    ...args,
+    sender,
+    message: { type: MessageType.ENABLE_HIGHLIGHTER_MODE },
+  });
+  await flushPromises();
+  args.deps.webSnapshotViewerPorts.clear();
+  routeResolvedTabModeMessage({ ...args, message, sender });
+  await flushPromises();
+  expect(routeTabModeMessageMock).toHaveBeenCalledOnce();
+  expect(args.sendResponse).toHaveBeenCalledTimes(2);
+  expect(ensureActivePageAccessRuntimeMock).not.toHaveBeenCalled();
+});
+it('allows the current viewer to restore its scenario before the preparation port connects', async () => {
+  const args = statusArgs();
+  const sender = {
+    ...args.sender,
+    documentId: 'snapshot',
+    frameId: 6,
+    url: 'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one',
+  };
+  const message = { type: MessageType.SCENARIO_GET_RESTORE_SNAPSHOT } as const;
+  browserTabsGetMock.mockResolvedValue({
+    id: 17,
+    url: 'chrome-extension://test/apps/extension/src/gallery/index.html',
+  });
+  const route = vi.fn(() => true);
+  isLibraryToolSenderMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  routeWithPageAccess({ ...args, message, sender }, route);
+  await flushPromises();
+  expect(isLibraryToolSenderMock).toHaveBeenCalledWith(sender, 'archive');
+  expect(route).toHaveBeenCalledOnce();
+  routeWithPageAccess({ ...args, message, sender }, route);
+  await flushPromises();
+  expect(route).toHaveBeenCalledOnce();
+  expect(args.sendResponse).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+  expect(ensureActivePageAccessRuntimeMock).not.toHaveBeenCalled();
 });
 it('reports read and refresh failures without routing side effects', async () => {
   const args = statusArgs();

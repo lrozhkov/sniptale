@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import {
   abortArchiveRestoreSession,
   createArchiveRestoreSession,
@@ -7,6 +8,11 @@ import {
   type ArchiveRestoreStrategy,
   type DurableAssetOperationPermit,
 } from '../../../composition/persistence/assets';
+import {
+  initDB,
+  SYNC_CAPTURE_STORE,
+} from '../../../composition/persistence/infrastructure/indexed-db/core';
+import { readEnabledCaptureProfile } from '../../../composition/persistence/sync-capture/capture';
 import { inspectMediaHubBackupV6 } from './inspect';
 import { recoverAssetPublications } from '../../../composition/persistence/asset-publication-recovery';
 
@@ -34,7 +40,22 @@ function summarize(session: ArchiveRestoreSession): RestoreSessionSummary {
   };
 }
 
+async function inspectForRestore(file: Blob, reader?: RampFormat) {
+  const inspection = reader
+    ? await inspectMediaHubBackupV6(file, reader)
+    : await inspectMediaHubBackupV6(file);
+  if (inspection.hasRampProjects) {
+    const db = await initDB();
+    const tx = db.transaction([SYNC_CAPTURE_STORE], 'readonly');
+    const capture = await readEnabledCaptureProfile(tx);
+    await tx.done;
+    if (capture) throw new Error('Review archive requires compatible sync capture.');
+  }
+  return inspection;
+}
+
 export async function createMediaHubRestoreSession(args: {
+  reviewReader?: RampFormat;
   file: Blob;
   strategy: ArchiveRestoreStrategy;
 }): Promise<{
@@ -42,7 +63,7 @@ export async function createMediaHubRestoreSession(args: {
   session: ArchiveRestoreSession;
 }> {
   await recoverAssetPublications();
-  const inspection = await inspectMediaHubBackupV6(args.file);
+  const inspection = await inspectForRestore(args.file, args.reviewReader);
   const session = await createArchiveRestoreSession({
     archiveFingerprint: inspection.fingerprint,
     strategy: args.strategy,
@@ -51,6 +72,7 @@ export async function createMediaHubRestoreSession(args: {
 }
 
 export async function verifyMediaHubRestoreResume(args: {
+  reviewReader?: RampFormat;
   file: Blob;
   operationId: string;
   permit?: DurableAssetOperationPermit;
@@ -63,7 +85,7 @@ export async function verifyMediaHubRestoreResume(args: {
   if (!session || session.status !== 'pending') {
     throw new Error('Resumable media backup restore session is unavailable.');
   }
-  const inspection = await inspectMediaHubBackupV6(args.file);
+  const inspection = await inspectForRestore(args.file, args.reviewReader);
   if (inspection.fingerprint !== session.archiveFingerprint) {
     throw new Error('Selected media backup does not match the resumable restore session.');
   }

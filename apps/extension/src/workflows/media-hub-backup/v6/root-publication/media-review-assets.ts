@@ -1,4 +1,7 @@
-import { readVideoReviewRetiredRevision } from '../../../../composition/persistence/review-workspaces/identity';
+import {
+  fenceVideoReviewIdentity,
+  readVideoReviewRetiredRevision,
+} from '../../../../composition/persistence/review-workspaces/identity';
 import { isUneditedLegacyQuickEdit } from '../../../../composition/persistence/media-library/legacy-projects';
 import type {
   StoredRecordingEntry,
@@ -11,13 +14,9 @@ import {
   readEnabledCaptureProfile,
 } from '../../../../composition/persistence/sync-capture/capture';
 import { parseCapturedMediaRows } from '../../../../composition/persistence/sync-capture/guards';
-import { readWorkspaceStorage } from '../../../../composition/persistence/review-workspaces/storage';
-import {
-  parseVideoWorkspace,
-  parseRetainedVideoWorkspaceDraft,
-} from '../../../../composition/persistence/review-workspaces/parser';
+import { replaceRampWorkspaceStorage } from '../../../../composition/persistence/review-workspaces/storage';
+import { encodePortableReviewAssetRefs } from '../../../../composition/persistence/review-workspaces/asset-refs';
 import { materializeVideoWorkspaceProject } from '../../../../composition/persistence/review-workspaces/project-metadata';
-import { VIDEO_WORKSPACE_DRAFTS_STORE } from '../../../../composition/persistence/infrastructure/indexed-db/core.stores';
 import type { MediaLibraryEntry } from '../../../../composition/persistence/media-library/contracts';
 import { verifyReviewAnnotationEffectSnapshot } from '../../../../features/video/review/annotation-effects/validation';
 import { readAssetFile } from '../../../../composition/persistence/assets';
@@ -34,14 +33,22 @@ import type {
 } from '../../../../composition/persistence/projects/contracts';
 import { parseProjectAssetEntry } from '../../../../composition/persistence/projects/read-guards';
 import {
+  type ArchiveSnapshot,
+  readArchiveSnapshot,
+  isRampSnapshot,
+  isPortableRampReview,
+  prepareRampReviewRestore,
   prepareVideoReviewRestore,
   putVideoReviewRestore,
   type RestoredSequenceSource,
 } from '../../../../composition/persistence/review-workspaces/backup-restore';
-import { sequenceCarrier } from '../../../../composition/persistence/review-workspaces/sequence-sources';
+import {
+  type SequenceOriginal,
+  sequenceCarrier,
+} from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import type { AssetRef } from '../../../../composition/persistence/assets';
 import { buildProjectAssetMediaEntry } from '../../../../composition/persistence/media-library/entry-mapping';
-import type { PortableMediaMetadata } from '../root-codecs/media';
+import type { PortableMediaMetadata, ArchiveMediaMetadata } from '../root-codecs/media';
 import type { StagedArchiveObject } from '../staging';
 
 type MutableStore = {
@@ -66,7 +73,7 @@ interface PreparedMediaReviewRoot {
   recording: StoredRecordingEntry | null;
   telemetry?: RecordingTelemetryEntry;
   original: { ref: AssetRef };
-  videoReview: VideoWorkspaceSnapshot | null;
+  videoReview: ArchiveSnapshot | null;
 }
 
 interface MediaReviewAssetStores {
@@ -157,12 +164,13 @@ export async function prepareMediaReviewAssets(args: {
 export function prepareStandaloneMediaVideoReview(args: {
   mediaId: string;
   projectId?: string;
-  metadata: Pick<PortableMediaMetadata, 'entry' | 'videoReview'>;
+  metadata: Pick<ArchiveMediaMetadata, 'entry' | 'videoReview'>;
+  originals?: ReadonlyMap<string, SequenceOriginal>;
   original: StagedArchiveObject;
   reviewAssets: readonly PreparedMediaReviewAsset[];
   linkedSource?: { mediaId: string; assetId: string; recordingId?: string };
   sequenceSources?: ReadonlyMap<string, RestoredSequenceSource>;
-}): ReturnType<typeof prepareVideoReviewRestore> | null {
+}): ArchiveSnapshot | null {
   if (!args.metadata.videoReview) return null;
   const workspace = args.metadata.videoReview.workspace;
   if ((sequenceCarrier(workspace) ?? workspace.source).size !== args.original.ref.size) {
@@ -171,18 +179,32 @@ export function prepareStandaloneMediaVideoReview(args: {
   const targetRecordingId =
     args.linkedSource?.recordingId ??
     (args.mediaId.startsWith('recording:') ? args.mediaId.slice('recording:'.length) : undefined);
-  const review = prepareVideoReviewRestore({
-    review: args.metadata.videoReview,
+  const target = {
     sourceAggregateId: args.metadata.entry.id,
     targetAggregateId: args.projectId ?? args.mediaId,
     sourceAssetId: args.linkedSource?.assetId ?? args.original.ref.assetId,
     assetIdMap: new Map(args.reviewAssets.map((asset) => [asset.sourceId, asset.entry.id])),
-    ...(args.sequenceSources ? { sequenceSources: args.sequenceSources } : {}),
     ...(args.metadata.entry.source.kind === 'recording' && targetRecordingId
       ? {
           recordingIdMap: new Map([[args.metadata.entry.source.recordingId, targetRecordingId]]),
         }
       : {}),
+  };
+  if (isPortableRampReview(args.metadata.videoReview)) {
+    if (!args.linkedSource || args.projectId)
+      throw new Error('Review project has no Library original.');
+    const restored = prepareRampReviewRestore({
+      ...target,
+      review: encodePortableReviewAssetRefs(args.metadata.videoReview),
+      ...(args.originals ? { originals: args.originals } : {}),
+    });
+    restored.workspace.sourceMediaId = args.linkedSource.mediaId;
+    return restored;
+  }
+  const review = prepareVideoReviewRestore({
+    ...target,
+    review: args.metadata.videoReview,
+    ...(args.sequenceSources ? { sequenceSources: args.sequenceSources } : {}),
   });
   if (args.linkedSource || args.projectId)
     review.workspace.sourceMediaId = args.linkedSource?.mediaId ?? args.mediaId;
@@ -256,7 +278,7 @@ export async function publishMediaReviewAssets(
 
 /** Verifies all retained sources, including disabled and redo-only graphs, before archive mutation. */
 export async function verifyPreparedMediaReviewAnnotations(
-  review: VideoWorkspaceSnapshot,
+  review: ArchiveSnapshot,
   assets: readonly Pick<PreparedMediaReviewAsset, 'entry' | 'ref'>[]
 ): Promise<void> {
   const signal = new AbortController().signal;
@@ -305,7 +327,8 @@ export function isCaptureReview(prepared: PreparedMediaReviewRoot): boolean {
 export async function rebaseRestoredVideoReview(
   tx: Parameters<typeof allocateVideoReviewRevision>[0],
   prepared: PreparedMediaReviewRoot,
-  preserveReplacementFence: boolean
+  preserveReplacementFence: boolean,
+  existing?: ArchiveSnapshot | null
 ): Promise<void> {
   if (!prepared.videoReview) return;
   const id = prepared.videoReview.workspace.aggregateId;
@@ -313,21 +336,15 @@ export async function rebaseRestoredVideoReview(
     ? await readVideoReviewRetiredRevision(tx, id)
     : 0;
   if (
+    !isRampSnapshot(prepared.videoReview) &&
     !preserveReplacementFence &&
     !retired &&
     (!isCaptureReview(prepared) || !(await readEnabledCaptureProfile(tx)))
   )
     return;
-  const stored = await readWorkspaceStorage(tx, id);
-  const current = stored.logical === undefined ? null : parseVideoWorkspace(stored.logical);
-  const rawDraft: unknown = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(id);
-  const currentDraft =
-    rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, current);
-  if (
-    (stored.logical !== undefined && !current) ||
-    (rawDraft !== undefined && (!current || !currentDraft || currentDraft.aggregateId !== id))
-  )
-    throw new Error('Existing video review cannot be replaced safely.');
+  const before = existing === undefined ? await readArchiveSnapshot(tx, id) : existing;
+  const current = before?.workspace;
+  const currentDraft = before?.draft;
   const revision = await allocateVideoReviewRevision(
     tx,
     id,
@@ -337,20 +354,29 @@ export async function rebaseRestoredVideoReview(
     Math.max(prepared.videoReview.draft?.revision ?? 0, currentDraft?.revision ?? 0, revision) + 1;
   if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(draftRevision))
     throw new Error('Restored video review revision exhausted.');
-  prepared.videoReview = {
-    workspace: {
-      ...materializeVideoWorkspaceProject(prepared.videoReview.workspace, prepared.media.filename),
-      revision,
-    },
-    draft: prepared.videoReview.draft
-      ? { ...prepared.videoReview.draft, revision: draftRevision }
-      : null,
-  };
+  const draft = prepared.videoReview.draft
+    ? { ...prepared.videoReview.draft, revision: draftRevision }
+    : null;
+  if (isRampSnapshot(prepared.videoReview)) {
+    prepared.videoReview = { workspace: { ...prepared.videoReview.workspace, revision }, draft };
+  } else {
+    prepared.videoReview = {
+      workspace: {
+        ...materializeVideoWorkspaceProject(
+          prepared.videoReview.workspace,
+          prepared.media.filename
+        ),
+        revision,
+      },
+      draft,
+    };
+  }
 }
 
 /** Publish the standalone review after its private resources in the caller transaction. */
 export async function publishStandaloneMediaVideoReview(
-  review: VideoWorkspaceSnapshot | null,
+  tx: Parameters<typeof replaceRampWorkspaceStorage>[0],
+  review: ArchiveSnapshot | null,
   stores: Omit<Parameters<typeof promoteReviewSourceLifecycles>[1], 'assets'> & {
     projectAssets: Parameters<typeof promoteReviewSourceLifecycles>[1]['assets'];
     videoWorkspaces: MediaReviewAssetStores['videoWorkspaces'];
@@ -367,8 +393,19 @@ export async function publishStandaloneMediaVideoReview(
       },
       { assets: new Map(), libraryAudioClaims: [] }
     );
+    if (isRampSnapshot(review)) {
+      const id = review.workspace.aggregateId;
+      await replaceRampWorkspaceStorage(tx, {
+        ...review.workspace,
+        generation: crypto.randomUUID(),
+      });
+      if (review.draft) await stores.videoDrafts.put(review.draft);
+      else await stores.videoDrafts.delete(id);
+      await fenceVideoReviewIdentity(tx, 'restored-project', id);
+      return;
+    }
     await putVideoReviewRestore({
-      review: review,
+      review,
       workspaces: stores.videoWorkspaces,
       drafts: stores.videoDrafts,
     });

@@ -44,13 +44,11 @@ function event(
 /** Return a fixed transfer failure code without exposing error text or arbitrary fields. */
 export function classifySyncTransferFailure(error: unknown): DiagnosticReason {
   try {
-    if (
-      !(
-        error instanceof SyncRemoteError ||
-        error instanceof SyncWorkspaceError ||
-        error instanceof SyncCatalogError
-      )
-    )
+    if (!(
+      error instanceof SyncRemoteError ||
+      error instanceof SyncWorkspaceError ||
+      error instanceof SyncCatalogError
+    ))
       return 'unexpected';
     const code = error.code;
     switch (code) {

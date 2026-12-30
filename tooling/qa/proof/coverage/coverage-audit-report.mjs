@@ -59,18 +59,26 @@ function readCoverageByRelativePath(reportPath, root = process.cwd()) {
 function summarizeFiles(files, coverageByPath) {
   const summary = createCoverageSummary();
   const missing = [];
+  const zeroCoverage = [];
+  const noExecutableLines = [];
   for (const file of files) {
     const coverage = coverageByPath.get(file);
     if (!coverage) {
       missing.push(file);
       continue;
     }
-    summary.merge(coverage.toSummary());
+    const fileSummary = coverage.toSummary();
+    if (fileSummary.lines.total === 0) noExecutableLines.push(file);
+    else if (fileSummary.lines.covered === 0) zeroCoverage.push(file);
+    summary.merge(fileSummary);
   }
 
   return {
     files: files.length,
     missing: missing.length,
+    missingFiles: missing,
+    zeroCoverage,
+    noExecutableLines,
     summary: summary.toJSON(),
   };
 }
@@ -219,6 +227,10 @@ export function formatCoverageAuditReport(report) {
   );
   return [
     formatMetric('prod', report.prod),
+    'No executable lines=' + report.prod.noExecutableLines.length,
+    'Zero covered lines=' + report.prod.zeroCoverage.length,
+    ...report.prod.zeroCoverage.map((file) => 'Zero coverage: ' + file),
+    ...report.prod.missingFiles.map((file) => 'Missing coverage: ' + file),
     formatMetric('rollout', report.rollout),
     formatMetric('outsideRegistry', report.outside),
     'top outside-registry uncovered owners:',

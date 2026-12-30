@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { authorizeAudioJob } from './authorization';
+import { authorizeAudioJob, isAudioJobAllowedForConsumer } from './authorization';
+import type { requestAudio } from './request';
 import { assertScenarioSpeechScope } from '../../../composition/persistence/scenario/speech-scope';
 import { createAudioJobService } from './service';
-import type { AudioJobServerMessage } from '../../../contracts/ai/audio';
+import { draftSpeechHash, type AudioJobServerMessage } from '../../../contracts/ai/audio';
 import { readVideoWorkspace } from '../../../composition/persistence/review-workspaces/store';
 import { getProjectAsset } from '../../../composition/persistence/projects';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
@@ -273,3 +274,111 @@ it('refuses audio for a project in Trash even at its current revision', async ()
   await expect(authorizeAudioJob(request)).rejects.toThrow('stale');
   expect(getProjectAsset).toHaveBeenCalledOnce();
 });
+
+async function directRequest() {
+  const text = 'Unsaved voice line';
+  const approvedSelection = {
+    modelId: 'model',
+    approvedProviderId: 'provider',
+    approvedModelCode: 'model-code',
+    approvedDestination: 'sha256:' + 'b'.repeat(64),
+  };
+  return {
+    type: 'start',
+    requestId: 'draft',
+    operation: 'speech',
+    modelId: approvedSelection.modelId,
+    approvedProviderId: approvedSelection.approvedProviderId,
+    approvedSelection,
+    scope: {
+      workspaceId: 'w',
+      workspaceRevision: 1,
+      workspaceGeneration: workspace.generation ?? null,
+      target: { kind: 'voiceover-draft', draftId: 'line-1' },
+      basisHash: await draftSpeechHash(text, request.profile, approvedSelection),
+    },
+    text,
+    profile: request.profile,
+  } satisfies AudioJobStart;
+}
+
+it('limits unsaved speech to the approved line, settings and owning Review document', async () => {
+  workspace.advanced.audio.voiceover = [];
+  const draft = await directRequest();
+  expect(isAudioJobAllowedForConsumer(draft, 'gallery')).toBe(true);
+  expect(isAudioJobAllowedForConsumer(draft, { workspaceId: 'w' })).toBe(true);
+  expect(isAudioJobAllowedForConsumer(draft, { workspaceId: 'foreign' })).toBe(false);
+  expect(isAudioJobAllowedForConsumer(draft, 'scenario')).toBe(false);
+  expect(isAudioJobAllowedForConsumer(draft, 'project')).toBe(false);
+  await expect(authorizeAudioJob(draft)).resolves.toBeUndefined();
+  for (const patch of [
+    { text: draft.text + '!' },
+    { profile: { ...draft.profile, speed: 2 } },
+    {
+      approvedSelection: {
+        ...draft.approvedSelection,
+        approvedDestination: 'sha256:' + 'c'.repeat(64),
+      },
+    },
+  ])
+    await expect(authorizeAudioJob({ ...draft, ...patch })).rejects.toThrow('stale');
+  await expect(authorizeAudioJob({ ...draft, modelId: 'other' })).rejects.toThrow('unauthorized');
+  workspace.revision++;
+  await expect(authorizeAudioJob(draft)).rejects.toThrow('stale');
+  expect(getProjectAsset).not.toHaveBeenCalled();
+  expect(assertScenarioSpeechScope).not.toHaveBeenCalled();
+});
+
+it('rejects a direct voice job for a recreated workspace', async () => {
+  const legacy = await directRequest();
+  await authorizeAudioJob(legacy);
+  workspace.generation = 'first';
+  await expect(authorizeAudioJob(legacy)).rejects.toThrow('stale');
+  const first = await directRequest();
+  await authorizeAudioJob(first);
+  workspace = { ...workspace, generation: 'recreated' };
+  await expect(authorizeAudioJob(first)).rejects.toThrow('stale');
+  delete workspace.generation;
+  await expect(authorizeAudioJob(first)).rejects.toThrow('stale');
+});
+
+it.each(['destination', 'before-send', 'after-response'] as const)(
+  'revalidates direct speech at %s and never stages a stale reply',
+  async (change) => {
+    const draft = await directRequest();
+    const write = vi.fn();
+    const post = vi.fn();
+    let url = 'https://example.test/audio/speech';
+    const send = vi.fn<typeof requestAudio>(async ({ beforeSend }) => {
+      if (change === 'destination') url = 'https://other.test/audio/speech';
+      if (change === 'before-send') workspace.generation = 'restored';
+      await beforeSend?.();
+      post();
+      if (change === 'after-response') workspace.generation = 'restored';
+      return { kind: 'audio', blob: new Blob(['audio'], { type: 'audio/mpeg' }) };
+    });
+    const service = createAudioJobService({
+      authorize: authorizeAudioJob,
+      resolveModel: async () => ({
+        connectionType: 'openai-compatible',
+        baseUrl: 'https://example.test',
+        url,
+        apiKey: 'fixture',
+        modelCode: draft.approvedSelection.approvedModelCode,
+        speech: draft.profile,
+      }),
+      request: send,
+      write,
+    });
+    const messages: AudioJobServerMessage[] = [];
+    const connection = service.connect((message) => messages.push(message), { workspaceId: 'w' });
+    connection.receive(draft);
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual({ type: 'failure', requestId: 'draft', code: 'stale' })
+    );
+    expect(send).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledTimes(change === 'after-response' ? 1 : 0);
+    expect(write).not.toHaveBeenCalled();
+    await connection.disconnect();
+  }
+);

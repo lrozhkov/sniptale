@@ -1,3 +1,4 @@
+import { galleryFile } from '../../library/folders/items';
 import { canEditVideo, canOpenReview, canOpenRemoteVideo } from '../../library/review-target';
 import {
   Archive,
@@ -48,7 +49,8 @@ function buildGalleryFolderFilterActions(
   if (controller.state.filters.trashMode) return [];
 
   const { counts } = controller.state.derived;
-  const countsKnown = controller.state.storage.hasLoadedLibrarySnapshot;
+  const countsKnown =
+    !controller.state.folders?.active && controller.state.storage.hasLoadedLibrarySnapshot;
   return SIDEBAR_FOLDERS.filter(
     (folder) => !countsKnown || isGalleryFolderAvailable(counts, folder)
   ).map((folder) => {
@@ -60,8 +62,11 @@ function buildGalleryFolderFilterActions(
       title: FOLDER_LABELS[folder],
       section: translate('shared.ui.commandPaletteFiltersSection'),
       icon,
-      active: controller.state.filters.folderFilter === folder,
-      onSelect: () => controller.actions.filters.setFolderFilter(folder),
+      active: !controller.state.folders?.active && controller.state.filters.folderFilter === folder,
+      onSelect: () => {
+        if (controller.state.folders?.active) controller.state.folders.setMode(false);
+        controller.actions.filters.setFolderFilter(folder);
+      },
     });
   });
 }
@@ -112,6 +117,7 @@ function buildGalleryPrimaryActions(
       section: translate('shared.ui.commandPaletteActionsSection'),
       icon: commandPaletteIcon(RefreshCw),
       onSelect: () => {
+        void controller.state.folders?.refresh();
         if (onRefresh) {
           onRefresh();
           return;
@@ -141,7 +147,10 @@ function buildGallerySelectionActions(
   controller: Pick<GalleryCommandPaletteController, 'actions' | 'state'>,
   actions: UseGalleryAppActionsResult
 ): CommandPaletteAction[] {
-  const hasSelection = controller.state.selection.selectedItems.length > 0;
+  const selected = controller.state.selection.selectedItems;
+  const hasSelection = selected.length > 0;
+  const files = selected.filter(galleryFile);
+  const canDelete = hasSelection && !selected.some((item) => item.type === 'remote-root');
   const disabledReason = getCommandPaletteDisabledContextReason();
 
   return [
@@ -159,9 +168,19 @@ function buildGallerySelectionActions(
       title: translate('gallery.preview.downloadZip'),
       section: translate('shared.ui.commandPaletteActionsSection'),
       icon: commandPaletteIcon(Download),
-      disabled: !hasSelection,
-      disabledReason: !hasSelection ? disabledReason : undefined,
-      onSelect: () => actions.selection.downloadZip(),
+      disabled: !files.length,
+      disabledReason: !files.length ? disabledReason : undefined,
+      onSelect: () => {
+        const folders = controller.state.folders;
+        if (
+          folders?.snapshot &&
+          (files.length > 1 ||
+            files.length !== selected.length ||
+            files.some((item) => item.type === 'remote-root'))
+        )
+          folders.setDialog({ kind: 'download', items: files });
+        else void actions.selection.downloadZip();
+      },
     }),
     createCommandPaletteRunAction({
       id: 'gallery-selection-download-backup',
@@ -170,15 +189,18 @@ function buildGallerySelectionActions(
       icon: commandPaletteIcon(Archive),
       disabled: !hasSelection,
       disabledReason: !hasSelection ? disabledReason : undefined,
-      onSelect: () => actions.selection.downloadBackup(),
+      onSelect: () =>
+        controller.state.folders
+          ? actions.backup.exportBackup()
+          : actions.selection.downloadBackup(),
     }),
     createCommandPaletteRunAction({
       id: 'gallery-selection-delete',
       title: translate('common.actions.delete'),
       section: translate('shared.ui.commandPaletteActionsSection'),
       icon: commandPaletteIcon(Trash2),
-      disabled: !hasSelection,
-      disabledReason: !hasSelection ? disabledReason : undefined,
+      disabled: !canDelete,
+      disabledReason: !canDelete ? disabledReason : undefined,
       onSelect: () => actions.selection.deleteMany(controller.state.selection.selectedItems),
     }),
   ];

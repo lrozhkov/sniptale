@@ -84,6 +84,13 @@ function changeTrack(
   };
 }
 
+function framingSettings({
+  defaultFit,
+  canvasLayout,
+}: ReviewSequence): Pick<ReviewSequence, 'defaultFit' | 'canvasLayout'> {
+  return { ...(defaultFit ? { defaultFit } : {}), ...(canvasLayout ? { canvasLayout } : {}) };
+}
+
 /** Collapse an already validated series of commands into one reversible difference. */
 export function differenceOfSequence(before: ReviewSequence, after: ReviewSequence) {
   const left = new Map(before.tracks.map((track) => [track.id, track]));
@@ -94,6 +101,9 @@ export function differenceOfSequence(before: ReviewSequence, after: ReviewSequen
     if (changed && !equal(track, changed)) updates.push(trackDifference(track, changed));
   }
   return {
+    ...(before.defaultFit !== after.defaultFit || before.canvasLayout !== after.canvasLayout
+      ? { framing: difference([framingSettings(before)], [framingSettings(after)]) }
+      : {}),
     ...(before.structure || after.structure
       ? {
           structure: difference(
@@ -154,6 +164,8 @@ export function replaySequenceChange(
     if (!track) throw new RangeError('missing-track');
     return track;
   });
+  const framing = replace([framingSettings(sequence)], change.framing ?? null, direction);
+  if (framing.length !== 1) throw new RangeError('before-mismatch');
   const structure = replace(
     sequence.structure ? [sequence.structure] : [],
     change.structure ?? null,
@@ -168,6 +180,7 @@ export function replaySequenceChange(
   );
   if (composition.length > 1) throw new RangeError('before-mismatch');
   const result = {
+    ...framing[0],
     ...(structure[0] ? { structure: structure[0] } : {}),
     ...(composition[0] ? { composition: composition[0] } : {}),
     ...(unplaced.length ? { unplaced } : {}),

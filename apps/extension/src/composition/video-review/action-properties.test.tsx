@@ -7,6 +7,8 @@ import { reviewClickSections } from './click-animation-fields';
 import { reviewKeySections } from './key-animation-fields';
 import { reviewActionAudioSection } from './action-audio-section';
 import { ReviewActionProperties } from './action-properties';
+import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewIntervalHintContext } from './interval-timing';
 import { planReviewActionEdits } from '../../features/video/review/action-edits';
 import { translate } from '../../platform/i18n';
 import { createReviewInteractionEditor } from './interaction-editor';
@@ -389,6 +391,58 @@ function authoredInteractionFixture(family: ReviewAuthoredPress['family']) {
 }
 
 it.each(['keyboard', 'mouse'] as const)(
+  'keeps %s audio in the second column as visual effects change',
+  (family) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const { editor, marker } = authoredInteractionFixture(family);
+    const id = marker.ref.id;
+    const onActionAudio = vi.fn();
+    const render = (enabled: boolean) =>
+      act(() =>
+        root.render(
+          <ReviewInspectorPresentation value="all" section="selected">
+            <ReviewActionProperties
+              marker={marker}
+              plan={plan}
+              busy={false}
+              interactionEditor={editor}
+              onEdit={vi.fn()}
+              onFocus={vi.fn()}
+              onActionAudio={onActionAudio}
+              keyAnimations={[{ ...REVIEW_KEY_DEFAULT, id, enabled }]}
+              animations={[{ ...REVIEW_CLICK_DEFAULT, id, effect: enabled ? 'ripple' : 'off' }]}
+            />
+          </ReviewInspectorPresentation>
+        )
+      );
+    try {
+      render(false);
+      const [left, right] = host.querySelectorAll('.review-inspector-section-column');
+      const first = family === 'keyboard' ? 'display' : 'animation';
+      const sections = (column: Element) =>
+        [...column.querySelectorAll<HTMLElement>('[data-section]')].map(
+          (node) => node.dataset['section']
+        );
+      expect(sections(left!)).toEqual([first]);
+      expect(sections(right!)).toEqual(['action-audio', 'information']);
+      const sound = right!.querySelector('[data-section="action-audio"]');
+      render(true);
+      expect(sections(left!)).toEqual([first, 'appearance', 'timing']);
+      expect(sections(right!)).toEqual(['position', 'action-audio', 'information']);
+      expect(right!.querySelector('[data-section="action-audio"]')).toBe(sound);
+      expect(onActionAudio).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it.each(['keyboard', 'mouse'] as const)(
   'shows authored %s fields only in its content category and retains duplicate/delete commands',
   (family) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -558,17 +612,25 @@ it('keeps ReviewActionShortcuts contextual and disabled-reason help text at 12px
     editReason: 'overlap',
     focusReason: 'focus-overlap',
   };
+  const title = document.createElement('h2');
+  title.title = 'Recorded event';
   try {
     act(() =>
       root.render(
-        <ReviewActionProperties
-          marker={interval}
-          plan={blockedPlan}
-          busy={false}
-          onEdit={vi.fn()}
-          onFocus={vi.fn()}
-        />
+        <ReviewIntervalHintContext value={{ title: { current: title }, active: null }}>
+          <ReviewActionProperties
+            marker={interval}
+            plan={blockedPlan}
+            busy={false}
+            onEdit={vi.fn()}
+            onFocus={vi.fn()}
+          />
+        </ReviewIntervalHintContext>
       )
+    );
+    expect(title.title).toBe('Recorded event');
+    expect(host.querySelector('[data-ui="gallery.videoReview.intervalRange"]')?.textContent).toBe(
+      '0.8 – 2.8'
     );
     const notices = [...host.querySelectorAll('p')].filter(
       (node) =>
@@ -576,7 +638,13 @@ it('keeps ReviewActionShortcuts contextual and disabled-reason help text at 12px
         node.textContent === translate('gallery.videoReview.actionEditOverlap') ||
         node.textContent === translate('gallery.videoReview.actionFocusOverlap')
     );
-    expect(notices.length).toBeGreaterThanOrEqual(3);
+    expect(notices).toHaveLength(3);
+    for (const key of ['actionCut', 'actionSpeed'] as const) {
+      const button = host.querySelector(
+        `[aria-label="${translate(`gallery.videoReview.${key}`)}"]`
+      );
+      expect(button?.getAttribute('aria-describedby')).toBe(notices[1]!.id);
+    }
     for (const notice of notices) {
       expect(notice.classList.contains('text-xs')).toBe(true);
       expect(notice.classList.contains('leading-4')).toBe(true);
@@ -670,6 +738,48 @@ it('handles history back, click animation reset, and sound controls on a click a
   }
   expect(onStopAudition).toHaveBeenCalled();
 });
+
+it.each(['sections', 'all'] as const)(
+  'keeps missing-position and cut notices visible alongside audio in %s mode',
+  (mode) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          <ReviewInspectorPresentation value={mode}>
+            <ReviewActionProperties
+              marker={marker}
+              plan={{ ...plan, removed: true }}
+              busy={false}
+              onActionAudio={vi.fn()}
+              onEdit={vi.fn()}
+              onFocus={vi.fn()}
+            />
+          </ReviewInspectorPresentation>
+        )
+      );
+      expect(host.querySelector('[data-section="action-audio"]')).not.toBeNull();
+      const notices = [...host.querySelectorAll('p[role="status"]')];
+      expect(notices.map((node) => node.textContent)).toEqual([
+        translate('gallery.videoReview.actionRemoved'),
+        translate('gallery.videoReview.clickNoPoint'),
+      ]);
+      for (const notice of notices) expect(notice.closest('details, [role="tabpanel"]')).toBeNull();
+      if (mode === 'all') {
+        expect(host.querySelector('[data-section="information"]')?.closest('details')?.open).toBe(
+          false
+        );
+      }
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
 
 it('shows the removed notice and omits interval shortcuts when an action is cut out', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

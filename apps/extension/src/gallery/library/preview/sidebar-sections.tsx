@@ -1,8 +1,8 @@
 import { GalleryDeletionActions } from '../deletion/actions';
+import { IrisGuidesTours, IrisImageEditor } from '../../../ui/application-icons';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import '../../../ui/compact-inspector-controls/disclosure.css';
-import { browserTabs } from '@sniptale/platform/browser/tabs';
-import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
+import { openLibraryTab, useLibraryPage, type LibraryTarget } from '../actions/library-page';
 import { canOpenGalleryProject, usesGalleryImagePresentation } from '../items/types';
 import {
   getGalleryProjectSummary,
@@ -14,6 +14,7 @@ import { getControlIconButtonClassName } from '@sniptale/ui/control-language';
 import {
   Archive,
   ArrowUpRight,
+  BookOpen,
   CopyPlus,
   Copy,
   Check,
@@ -45,7 +46,11 @@ import type { PreviewPanelProps } from './types';
 import { ScenarioViewingActions } from './scenario-viewing-actions';
 import { canEditVideo, canOpenReview } from '../review-target';
 import { reviewPlacementLabel } from '../../../composition/video-review/start-source';
-import { ReviewProjectActions } from './review-actions';
+import {
+  ReviewActionPair,
+  ReviewProjectActions,
+  ReviewProjectDuplicateAction,
+} from './review-actions';
 import { listVideoWorkspaceSummaries } from '../../../composition/persistence/review-workspaces/summaries';
 import { ImageEditorActions, VideoReviewActions } from './image-editor-actions';
 import {
@@ -53,10 +58,7 @@ import {
   subscribeToPreviewProjectUsageInvalidation,
   type MediaAssetProjectUsage,
 } from '../../../composition/persistence/media-library/usage';
-import {
-  openGalleryPage,
-  openScenarioEditorPage,
-} from '../../../platform/navigation/extension-pages';
+import { openGalleryPage } from '../../../platform/navigation/extension-pages';
 
 const previewMetadataCardClassName = 'gallery-preview-property';
 const previewMetadataGroupClassName = 'gallery-preview-properties';
@@ -460,22 +462,15 @@ function PreviewProjectUsageDetails({
                   onOpen={onReview}
                 />
               ) : (
-                <ProductActionButton
-                  compact
-                  tone="secondary"
+                <RelatedEditorAction
                   key={`${project.kind}:${project.id}`}
-                  type="button"
-                  className="gallery-preview-related"
-                  title={project.name}
-                  onClick={() => {
-                    if (project.kind === 'scenario') void openScenarioEditorPage(project.id);
-                    if (project.kind === 'image')
-                      void browserTabs.create({ url: buildEditorUrl({ assetId: project.id }) });
-                  }}
-                >
-                  <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 truncate">{project.name}</span>
-                </ProductActionButton>
+                  name={project.name}
+                  target={
+                    project.kind === 'scenario'
+                      ? { kind: 'scenario', projectId: project.id }
+                      : { kind: 'image', assetId: project.id }
+                  }
+                />
               )
             )}
             {usage.some((project) => !project.historyOnly) && onRemoveFromOriginals ? (
@@ -487,6 +482,50 @@ function PreviewProjectUsageDetails({
         ) : null}
       </div>
     </details>
+  );
+}
+
+function RelatedEditorAction({ name, target }: { name: string; target: LibraryTarget }) {
+  const library = useLibraryPage();
+  const Icon = !library
+    ? ArrowUpRight
+    : target.kind === 'scenario'
+      ? IrisGuidesTours
+      : IrisImageEditor;
+  const [status, setStatus] = useState<'idle' | 'pending' | 'failed'>('idle');
+  async function open(tab: boolean) {
+    if (status === 'pending') return;
+    setStatus('pending');
+    try {
+      await (library?.launch ?? openLibraryTab)(target, tab);
+      setStatus('idle');
+    } catch {
+      setStatus('failed');
+    }
+  }
+  return (
+    <>
+      <ReviewActionPair
+        library
+        name={name}
+        pending={status === 'pending'}
+        openTab={library ? () => open(true) : undefined}
+      >
+        <ProductActionButton
+          compact
+          tone="secondary"
+          type="button"
+          className="gallery-preview-related"
+          title={name}
+          disabled={status === 'pending'}
+          onClick={() => void open(false)}
+        >
+          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">{name}</span>
+        </ProductActionButton>
+      </ReviewActionPair>
+      {status === 'failed' ? <p role="alert">{translate('gallery.app.actionFailed')}</p> : null}
+    </>
   );
 }
 
@@ -681,6 +720,14 @@ function PreviewPrimaryActions(
   props: PreviewPanelProps & { onReview?: (projectId?: string) => void }
 ) {
   const { item, onEdit } = props;
+  const library = useLibraryPage();
+  const Icon = !library
+    ? ArrowUpRight
+    : item.kind === 'web-archive'
+      ? BookOpen
+      : item.type === 'scenario'
+        ? IrisGuidesTours
+        : IrisImageEditor;
   const onReview =
     canOpenReview(item) || (canEditVideo(item) && props.previewUrl) ? props.onReview : undefined;
   const available = useGalleryProjectOpenAvailability(item);
@@ -701,9 +748,18 @@ function PreviewPrimaryActions(
     isGalleryMediaItem(item) &&
     item.kind === 'web-archive' &&
     Boolean(props.onOpenSnapshotScreenshot);
+  const canShowProjectDuplicate =
+    !props.trashMode &&
+    item.type === 'quick-edit-project' &&
+    item.lifecycle?.trashedAt === undefined;
   return (
     <>
-      {onReview || primaryLabel || canOpenSnapshotScreenshot || originalId || placements?.length ? (
+      {onReview ||
+      canShowProjectDuplicate ||
+      primaryLabel ||
+      canOpenSnapshotScreenshot ||
+      originalId ||
+      placements?.length ? (
         <div className="space-y-1">
           {onReview && canEditVideo(item) && props.previewUrl ? (
             <VideoReviewActions
@@ -715,6 +771,9 @@ function PreviewPrimaryActions(
           ) : onReview && item.type === 'quick-edit-project' && canOpenReview(item) ? (
             <ReviewProjectActions id={item.entityId} onOpen={onReview} />
           ) : null}
+          {canShowProjectDuplicate ? (
+            <ReviewProjectDuplicateAction item={item} onOpen={onReview} />
+          ) : null}
           {imageId ? (
             <ImageEditorActions
               key={imageId}
@@ -723,25 +782,39 @@ function PreviewPrimaryActions(
               onRequested={props.onImageProjectPickerRequested}
             />
           ) : primaryLabel ? (
-            <ProductActionButton
-              compact
-              tone="primary"
-              type="button"
-              onClick={onEdit}
-              disabled={isGalleryScenarioPending(item) && !available}
-              className={previewActionButtonClassName}
+            <ReviewActionPair
+              library
+              primary
+              pending={isGalleryScenarioPending(item) && !available}
+              openTab={library ? async () => library.edit(item, true) : undefined}
             >
-              <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {translate(primaryLabel)}
-            </ProductActionButton>
+              <ProductActionButton
+                compact
+                tone="primary"
+                type="button"
+                data-ui="gallery.libraryPage.enter"
+                onClick={onEdit}
+                disabled={isGalleryScenarioPending(item) && !available}
+                className={previewActionButtonClassName}
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {translate(primaryLabel)}
+              </ProductActionButton>
+            </ReviewActionPair>
           ) : null}
           {canOpenSnapshotScreenshot ? (
-            <PreviewActionButton
-              icon={ArrowUpRight}
-              onClick={() => void props.onOpenSnapshotScreenshot?.()}
+            <ReviewActionPair
+              library
+              pending={false}
+              openTab={library ? async () => library.screenshot(true) : undefined}
             >
-              {translate('gallery.preview.openSnapshotScreenshotInEditor')}
-            </PreviewActionButton>
+              <PreviewActionButton
+                icon={library ? IrisImageEditor : ArrowUpRight}
+                onClick={() => void props.onOpenSnapshotScreenshot?.()}
+              >
+                {translate('gallery.preview.openSnapshotScreenshotInEditor')}
+              </PreviewActionButton>
+            </ReviewActionPair>
           ) : null}
           {import.meta.env.MODE !== 'standalone' && originalId ? (
             <ProductActionButton
@@ -875,7 +948,7 @@ export function PreviewActions(
     );
   const { item, onCopy, onDownload } = props;
   const canDownload =
-    isGalleryMediaItem(item) || (isGalleryScenarioExportItem(item) && item.format === 'html');
+    isGalleryMediaItem(item) || (isGalleryScenarioExportItem(item) && !!item.exportEntry.html);
   const canCopy = isGalleryMediaItem(item) && isImageKind(item.kind);
   const canUseImageAggregateActions =
     isGalleryMediaItem(item) && usesGalleryImagePresentation(item);
@@ -891,6 +964,7 @@ export function PreviewActions(
   const showActionsHeading = Boolean(
     getPreviewPrimaryActionLabel(item) ||
     (props.onReview && (canOpenReview(item) || (canEditVideo(item) && props.previewUrl))) ||
+    (item.type === 'quick-edit-project' && item.lifecycle?.trashedAt === undefined) ||
     hasChangeActions ||
     isGalleryScenarioItem(item) ||
     isGalleryScenarioExportItem(item)

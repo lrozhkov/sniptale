@@ -48,6 +48,38 @@ function resetSettingsReadPurityMocks(): void {
 describe('settings read-path purity', () => {
   beforeEach(resetSettingsReadPurityMocks);
 
+  it('opens legacy interaction preferences without writing defaults', async () => {
+    const opened = Promise.withResolvers<Record<string, unknown>>();
+    browserStorageSyncGetMock.mockReturnValueOnce(opened.promise);
+    const first = loadSettings();
+    const interaction = { hand: false, details: true, keys: false, image: { keys: true } };
+    browserStorageSyncGetMock.mockResolvedValue({ sniptale_settings: { interaction } });
+    expect((await loadSettings()).interaction).toEqual(interaction);
+    opened.resolve({ sniptale_settings: { imageQuality: 75 } });
+    expect((await first).interaction).toEqual({ hand: true, details: false, keys: true });
+    expect((await loadSettings()).interaction).toEqual(interaction);
+    expect(browserStorageSyncSetMock).not.toHaveBeenCalled();
+    expect(browserStorageSyncRemoveMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores malformed interaction data without dropping valid settings or repairing storage', async () => {
+    browserStorageSyncGetMock.mockResolvedValueOnce({
+      sniptale_settings: {
+        imageQuality: 75,
+        interaction: { hand: false, details: true, keys: false, video: { hand: false } },
+      },
+    });
+    await expect(loadSettings()).resolves.toMatchObject({
+      imageQuality: 75,
+      interaction: { hand: true, details: false, keys: true },
+    });
+    expect(loggerWarnMock).toHaveBeenCalledWith('Dropped invalid settings fields from storage', {
+      invalidFieldCount: 1,
+    });
+    expect(browserStorageSyncSetMock).not.toHaveBeenCalled();
+    expect(browserStorageSyncRemoveMock).not.toHaveBeenCalled();
+  });
+
   it('drops invalid stored fields without repairing storage on read', async () => {
     browserStorageSyncGetMock.mockResolvedValueOnce({
       sniptale_settings: {

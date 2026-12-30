@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FolderItem } from '../../features/media-hub/folders/model';
 export interface EditorStartItem {
   id: string;
+  folderItem?: FolderItem;
+  prepare?: (signal: AbortSignal) => Promise<string>;
   title: string;
   detail: string;
   thumbnailUrl?: string | null;
@@ -36,6 +39,8 @@ export function useEditorStartItems(
           const id = item.thumbnailId;
           return {
             id: item.id,
+            ...(item.folderItem && { folderItem: item.folderItem }),
+            ...(item.prepare && { prepare: item.prepare }),
             title: item.title,
             detail: item.detail,
             ...(item.unavailable === undefined ? {} : { unavailable: item.unavailable }),

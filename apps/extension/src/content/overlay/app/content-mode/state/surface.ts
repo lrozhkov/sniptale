@@ -14,6 +14,7 @@ import {
 } from './pin-session';
 
 function useContentPinToTabState(
+  pinSessionEnabled: boolean,
   restoreToolbarVisibility: (visible: boolean) => void,
   createToolbarVisibilityRefreshGuard: () => () => boolean
 ) {
@@ -46,6 +47,7 @@ function useContentPinToTabState(
       value: boolean,
       contentIntentSource?: ContentPrivilegedActionIntentSource
     ): Promise<boolean> => {
+      if (!pinSessionEnabled) return !value;
       const writeGeneration = writeGenerationRef.current + 1;
       writeGenerationRef.current = writeGeneration;
       const isCurrent = () => writeGenerationRef.current === writeGeneration;
@@ -78,7 +80,7 @@ function useContentPinToTabState(
           return false;
         });
     },
-    [commitPinToTabState]
+    [commitPinToTabState, pinSessionEnabled]
   );
 
   const refreshPinToTabState = useCallback(() => {
@@ -105,6 +107,7 @@ function useContentPinToTabState(
   }, [commitConfirmedPinToTabState, createToolbarVisibilityRefreshGuard, restoreToolbarVisibility]);
 
   useEffect(() => {
+    if (!pinSessionEnabled) return;
     const handleFocus = () => refreshPinToTabState();
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -121,7 +124,7 @@ function useContentPinToTabState(
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [refreshPinToTabState]);
+  }, [pinSessionEnabled, refreshPinToTabState]);
 
   const createPinSessionCommit = useCallback(() => {
     const generation = writeGenerationRef.current;
@@ -154,7 +157,7 @@ function useQuickActionOverlayState() {
   return { quickActionOverlayRef, setQuickActionOverlay };
 }
 
-function useContentVisibilityState() {
+function useContentVisibilityState(pinSessionEnabled: boolean) {
   const [isToolbarVisible, setToolbarVisibleState] = useState(false);
   const confirmedToolbarVisibilityRef = useRef(false);
   const visibilityWriteGenerationRef = useRef(0);
@@ -194,9 +197,17 @@ function useContentVisibilityState() {
     setPinToTab,
     createPinSessionCommit,
     pinToTabAutomaticallyConfirmed,
-  } = useContentPinToTabState(setIsToolbarVisible, createToolbarVisibilityRefreshGuard);
+  } = useContentPinToTabState(
+    pinSessionEnabled,
+    setIsToolbarVisible,
+    createToolbarVisibilityRefreshGuard
+  );
   const setPinnedToolbarVisible = useCallback(
     (value: boolean, contentIntentSource?: ContentPrivilegedActionIntentSource) => {
+      if (!pinSessionEnabled) {
+        setIsToolbarVisible(value);
+        return;
+      }
       const writeGeneration = visibilityWriteGenerationRef.current + 1;
       visibilityWriteGenerationRef.current = writeGeneration;
       pendingVisibilityWriteGenerationRef.current = writeGeneration;
@@ -219,7 +230,7 @@ function useContentVisibilityState() {
           }
         });
     },
-    [projectToolbarVisibility, createPinSessionCommit]
+    [projectToolbarVisibility, createPinSessionCommit, pinSessionEnabled, setIsToolbarVisible]
   );
   const { quickActionOverlayRef, setQuickActionOverlay } = useQuickActionOverlayState();
 
@@ -251,10 +262,10 @@ function useContentVisibilityState() {
   };
 }
 
-export function useContentSurfaceState() {
+export function useContentSurfaceState(host: 'content' | 'viewer' = 'content') {
   const autoStartState = usePendingAutoStartCaptureState();
   const captureActionState = useCaptureActionState();
-  const visibilityState = useContentVisibilityState();
+  const visibilityState = useContentVisibilityState(host === 'content');
 
   return {
     ...captureActionState,

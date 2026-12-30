@@ -336,7 +336,11 @@ function HistoryFilterFields({
         ]
       : []),
     ...Array.from(
-      new Set(visible.filter((marker) => !isReviewClick(marker)).map((marker) => marker.eventType))
+      new Set(
+        visible
+          .filter((marker) => !matchesHistoryType(marker, 'clicks'))
+          .map((marker) => marker.eventType)
+      )
     ).map((item) => ({ value: item, label: reviewEventLabel(item) })),
   ];
   if (type !== 'all' && !typeOptions.some((option) => option.value === type))
@@ -398,7 +402,7 @@ function HistoryFilterFields({
           onChange={(value) => onChange({ targetType: value })}
         />
       ) : null}
-      {capabilities.target ? (
+      {capabilities.target && elements.length > 0 ? (
         <SelectField
           className={reviewSelectFieldClassName}
           label={translate('gallery.videoReview.historyElement')}

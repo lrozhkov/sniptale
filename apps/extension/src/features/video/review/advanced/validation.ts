@@ -1,3 +1,5 @@
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import { reviewPeakLimits } from '../../audio/peak-reduction';
 import {
   reviewLockableTracks,
   reviewUiOutputVisibilityTracks,
@@ -10,7 +12,8 @@ import {
 } from '../../project/motion/focus-keyframes';
 import { isAudioMixMode } from '../../project/types/layout';
 import { reviewLedgerSchema } from '../ledger';
-import { parseReviewVisualAnchor } from '../visual-anchor';
+import type { RampFormat } from '../speed-ramp-storage';
+import { parseReviewVisualAnchor, type ReviewVisualPlacement } from '../visual-anchor';
 import type { QuickEditCursorMotion } from './types';
 import {
   parseQuickEditCursorAppearance,
@@ -26,6 +29,7 @@ import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects'
 import { parseSourceImageFilterStack } from '../../../image-filters/contract';
 import { parseCursorMotions } from '../../project/cursor-motion';
 import { parseReviewAudioClip } from '../audio-clip-validation';
+import { parseSpeechEnhancements } from '../speech-enhancement';
 import { parseSceneBackgroundMotion } from '../../project/scene/background-motion';
 import {
   parseQuickEditBorder,
@@ -121,7 +125,8 @@ const MAX_QUICK_EDIT_AUDIO_CLIPS = 512;
 function parseReviewCursorMotions(
   raw: unknown,
   allowPointEasing: boolean,
-  allowInherit: boolean
+  allowInherit: boolean,
+  format?: RampFormat
 ): QuickEditCursorMotion[] | null {
   if (!Array.isArray(raw) || raw.length > 512) return null;
   const hasVisualAnchor = raw.some(
@@ -142,7 +147,7 @@ function parseReviewCursorMotions(
     if (inherit === null) return null;
     const motion = parseCursorMotions([fields], { allowPointEasing })?.[0];
     if (!motion || ids.has(motion.id)) return null;
-    const visualAnchor = parseReviewVisualAnchor(value, motion.end - motion.start);
+    const visualAnchor = parseReviewVisualAnchor(value, motion.end - motion.start, { format });
     if (visualAnchor === null || (visualAnchor && motion.phaseClock)) return null;
     if (
       !hasVisualAnchor &&
@@ -329,7 +334,7 @@ function parseCameraTransform(value: unknown): QuickEditCameraTransform | null {
   return { scale: value['scale'], centerX: value['centerX'], centerY: value['centerY'] };
 }
 
-export function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
+export function parseZoomRegion(value: unknown, format?: RampFormat): QuickEditZoomRegion | null {
   if (
     !isRecord(value) ||
     !identity(value['id']) ||
@@ -403,7 +408,8 @@ export function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
       : 0;
   const visualAnchor = parseReviewVisualAnchor(
     value['visualAnchor'],
-    Math.max(value['end'] - value['start'], sourceDuration)
+    Math.max(value['end'] - value['start'], sourceDuration),
+    { format }
   );
   if (visualAnchor === null) return null;
   if (
@@ -459,8 +465,10 @@ export function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
  * Persisted active regions never overlap; adjacency is allowed so transitions can touch
  * boundaries. Dormant placements keep unproven source-time values and are exempt.
  */
-function parseZoomRegions(value: unknown): QuickEditZoomRegion[] | null {
-  const regions = parseBoundedArray(value, MAX_QUICK_EDIT_ZOOM_REGIONS, parseZoomRegion);
+function parseZoomRegions(value: unknown, format?: RampFormat): QuickEditZoomRegion[] | null {
+  const regions = parseBoundedArray(value, MAX_QUICK_EDIT_ZOOM_REGIONS, (item) =>
+    parseZoomRegion(item, format)
+  );
   if (!regions) return null;
   const ids = new Set<string>();
   for (const region of regions) {
@@ -470,9 +478,13 @@ function parseZoomRegions(value: unknown): QuickEditZoomRegion[] | null {
   return regions;
 }
 
-function parseZoomState(value: unknown, allowBorder: boolean): QuickEditZoomState | null {
+function parseZoomState(
+  value: unknown,
+  allowBorder: boolean,
+  format?: RampFormat
+): QuickEditZoomState | null {
   if (!isRecord(value) || typeof value['enabled'] !== 'boolean') return null;
-  const regions = parseZoomRegions(value['regions']);
+  const regions = parseZoomRegions(value['regions'], format);
   if (!regions || (!allowBorder && regions.some((region) => region.border))) return null;
   return { enabled: value['enabled'], regions };
 }
@@ -588,7 +600,11 @@ function parseSourceStyleInherit(value: unknown): QuickEditSourceStyleInherit | 
   return inherit;
 }
 
-function parseSourceStyle(value: unknown, allowV39Fields: boolean): QuickEditSourceStyle | null {
+function parseSourceStyle(
+  value: unknown,
+  allowV39Fields: boolean,
+  format?: RampFormat
+): QuickEditSourceStyle | null {
   if (
     !isRecord(value) ||
     !identity(value['id']) ||
@@ -600,7 +616,8 @@ function parseSourceStyle(value: unknown, allowV39Fields: boolean): QuickEditSou
     return null;
   const visualAnchor = parseReviewVisualAnchor(
     value['visualAnchor'],
-    value['end'] - value['start']
+    value['end'] - value['start'],
+    { format }
   );
   if (!visualAnchor) return null;
   if (
@@ -659,9 +676,13 @@ function parseSourceStyle(value: unknown, allowV39Fields: boolean): QuickEditSou
   };
 }
 
-function parseSourceStyles(value: unknown, allowV39Fields: boolean): QuickEditSourceStyle[] | null {
+function parseSourceStyles(
+  value: unknown,
+  allowV39Fields: boolean,
+  format?: RampFormat
+): QuickEditSourceStyle[] | null {
   const styles = parseBoundedArray(value, MAX_QUICK_EDIT_SOURCE_STYLES, (entry) =>
-    parseSourceStyle(entry, allowV39Fields)
+    parseSourceStyle(entry, allowV39Fields, format)
   );
   if (!styles) return null;
   const ids = new Set<string>();
@@ -676,12 +697,14 @@ function parseSourceStyles(value: unknown, allowV39Fields: boolean): QuickEditSo
 function parseAudioClips(
   value: unknown,
   allowRole: boolean,
-  budget: { remaining: number }
+  budget: { remaining: number },
+  format?: RampFormat
 ): QuickEditAudioClip[] | null {
   const clips = parseBoundedArray(value, MAX_QUICK_EDIT_AUDIO_CLIPS, (entry) => {
     const clip = parseReviewAudioClip(entry, {
       allowRate: true,
       maxFreezePlacementSpans: budget.remaining,
+      format,
     });
     if (clip && isRecord(entry) && entry['role'] !== undefined) {
       const role = reviewMusicRoles.find((item) => item === entry['role']);
@@ -725,20 +748,87 @@ export function parseOriginalAudio(value: unknown): QuickEditOriginalAudio | nul
   };
 }
 
-function parseAudioState(value: unknown, version: unknown): QuickEditAudioState | null {
+function parsePeakReduction(value: unknown): QuickEditAudioState['peakReduction'] | null {
+  if (value === undefined) return;
+  if (!isRecord(value) || Object.keys(value).length !== 3) return null;
+  const { signal, dips, count } = value;
+  if (
+    typeof signal !== 'string' ||
+    !/^[0-9a-f]{64}$/u.test(signal) ||
+    !Array.isArray(dips) ||
+    !dips.length ||
+    dips.length > reviewPeakLimits.count ||
+    typeof count !== 'number' ||
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > dips.length
+  )
+    return null;
+  const accepted: NonNullable<QuickEditAudioState['peakReduction']> = { signal, count, dips: [] };
+  let minimum = 0;
+  for (const dip of dips) {
+    if (!isRecord(dip) || Object.keys(dip).length !== 3) return null;
+    const { start, end, db } = dip;
+    if (
+      typeof start !== 'number' ||
+      !Number.isSafeInteger(start) ||
+      start < minimum ||
+      typeof end !== 'number' ||
+      !Number.isSafeInteger(end) ||
+      end <= start ||
+      end > 86400 * 48000 ||
+      end - start > reviewPeakLimits.duration ||
+      typeof db !== 'number' ||
+      !Number.isFinite(db) ||
+      db <= 0 ||
+      db > reviewPeakLimits.db
+    )
+      return null;
+    accepted.dips.push({ start, end, db });
+    // Keep the 15 ms release and the following 5 ms attack disjoint.
+    minimum = end + reviewPeakLimits.release + reviewPeakLimits.attack;
+  }
+  return accepted;
+}
+
+function parseAudioState(
+  value: unknown,
+  version: unknown,
+  format?: RampFormat
+): QuickEditAudioState | null {
   if (!isRecord(value)) return null;
+  const reduction = parsePeakReduction(value['peakReduction']);
+  if (reduction === null || (reduction && !supportsAdvancedSchema(version, 67))) return null;
+  const normalization = value['normalization'];
+  if (
+    normalization !== undefined &&
+    (normalization !== 'tutorial-v1' || !supportsAdvancedSchema(version, 65))
+  )
+    return null;
   if (value['originalSpeech'] !== undefined && !supportsAdvancedSchema(version, 7)) return null;
   const originalSpeech =
     value['originalSpeech'] === undefined
       ? undefined
       : parseReviewOriginalSpeech(value['originalSpeech']);
   if (originalSpeech === null) return null;
+  const speechEnhancement =
+    value['speechEnhancement'] === undefined
+      ? undefined
+      : supportsAdvancedSchema(version, 65)
+        ? parseSpeechEnhancements(value['speechEnhancement'])
+        : null;
+  if (speechEnhancement === null) return null;
   const original = parseOriginalAudio(value['original']);
   const budget = {
     remaining: supportsAdvancedSchema(version, 48) ? MAX_TOTAL_AUDIO_ANCHOR_SPANS : 0,
   };
-  const voiceover = parseAudioClips(value['voiceover'], false, budget);
-  const music = parseAudioClips(value['music'], supportsAdvancedSchema(version, 52), budget);
+  const voiceover = parseAudioClips(value['voiceover'], false, budget, format);
+  const music = parseAudioClips(
+    value['music'],
+    supportsAdvancedSchema(version, 52),
+    budget,
+    format
+  );
   if (!original || !voiceover || !music) return null;
   const clips = [...voiceover, ...music];
   if (!supportsAdvancedSchema(version, 60) && clips.some((clip) => clip.binding !== undefined))
@@ -750,7 +840,7 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
   const segments =
     value['voiceoverSegments'] === undefined
       ? undefined
-      : parseVoiceoverSegments(value['voiceoverSegments']);
+      : parseVoiceoverSegments(value['voiceoverSegments'], format);
   if (
     segments === null ||
     (!segments && clips.some((clip) => clip.sourceAnchor)) ||
@@ -758,6 +848,7 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
     music.some((clip) => clip.tempo !== undefined)
   )
     return null;
+  if (segments && !audioPlacementsFit(clips, segments.at(-1)?.sourceEnd ?? 0)) return null;
   const chains = value['roleProcessing'];
   const roleProcessing: NonNullable<QuickEditAudioState['roleProcessing']> = {};
   if (chains !== undefined) {
@@ -782,10 +873,13 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
     }
   }
   const timing = {
+    ...(normalization === 'tutorial-v1' ? { normalization: 'tutorial-v1' as const } : {}),
+    ...(reduction ? { peakReduction: reduction } : {}),
     ...(modes !== undefined ? { roleModes } : {}),
     ...(chains !== undefined ? { roleProcessing } : {}),
     ...(segments ? { voiceoverSegments: segments } : {}),
     ...(originalSpeech ? { originalSpeech } : {}),
+    ...(speechEnhancement ? { speechEnhancement } : {}),
   };
   const gains = value['laneVolumes'];
   if (!validOriginalAudioMuteBindings({ original, voiceover, music, ...timing })) return null;
@@ -818,18 +912,56 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
   };
 }
 
+function audioPlacementsFit(clips: readonly QuickEditAudioClip[], duration: number) {
+  return clips.every(
+    (clip) =>
+      !clip.sourceAnchor?.some((span) => span.ramp && span.ramp.sourceEnd > duration) &&
+      !clip.freezePlacement?.some((span) => span.ramp && span.ramp.sourceEnd > duration)
+  );
+}
+
+/** A retained phase can outlive the speed edit, but not the bounds of its source. */
+export function reviewMotionFits(content: QuickEditAdvancedContent, duration: number) {
+  const effects = content.annotationEffects;
+  const exceeds = (anchor: ReviewVisualPlacement['visualAnchor']) =>
+    anchor?.some((span) => span.ramp && span.ramp.sourceEnd > duration);
+  const outside = (item: Pick<ReviewVisualPlacement, 'visualAnchor'>) => exceeds(item.visualAnchor);
+  return !(
+    content.zoom.regions.some(outside) ||
+    content.sourceStyles?.some(outside) ||
+    content.cursorMotions?.some(outside) ||
+    content.webcam?.positions.some((item) => exceeds(item.transitionAnchor)) ||
+    content.webcam?.hiddenRanges.some(outside) ||
+    content.interactionTimeline?.presses.some(outside) ||
+    content.interactionTimeline?.overrides.some(outside) ||
+    effects?.shapeClips?.some(outside) ||
+    effects?.textClips?.some(outside) ||
+    effects?.instances.some(outside) ||
+    !audioPlacementsFit([...content.audio.voiceover, ...content.audio.music], duration) ||
+    content.audio.voiceoverSegments?.some(
+      (part) => part.ramp && part.ramp.profile.sourceEnd > duration
+    )
+  );
+}
+
 /**
  * Single load point for persisted advanced content (history `advancedContent`
  * operations): the ui chrome is absent by contract and malformed content
  * rejects the operation at the workspace boundary.
  */
-export function loadQuickEditAdvancedContentState(raw: unknown): QuickEditAdvancedContent | null {
+export function loadQuickEditAdvancedContentState(
+  raw: unknown,
+  format?: RampFormat
+): QuickEditAdvancedContent | null {
   if (!isRecord(raw) || !supportsAdvancedSchema(raw['schemaVersion'], 2) || 'ui' in raw)
     return null;
-  return parseAdvancedContentFields(raw);
+  return parseAdvancedContentFields(raw, format);
 }
 
-function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdvancedContent | null {
+function parseAdvancedContentFields(
+  raw: Record<string, unknown>,
+  format?: RampFormat
+): QuickEditAdvancedContent | null {
   if (
     isRecord(raw['audio']) &&
     Array.isArray(raw['audio']['music']) &&
@@ -851,7 +983,11 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   const sourceStyles =
     raw['sourceStyles'] === undefined
       ? undefined
-      : parseSourceStyles(raw['sourceStyles'], supportsAdvancedSchema(raw['schemaVersion'], 39));
+      : parseSourceStyles(
+          raw['sourceStyles'],
+          supportsAdvancedSchema(raw['schemaVersion'], 39),
+          format
+        );
   if (
     sourceStyles === null ||
     (sourceStyles !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 37))
@@ -887,7 +1023,8 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       : parseReviewCursorMotions(
           raw['cursorMotions'],
           supportsAdvancedSchema(raw['schemaVersion'], 38),
-          supportsAdvancedSchema(raw['schemaVersion'], 42)
+          supportsAdvancedSchema(raw['schemaVersion'], 42),
+          format
         );
   if (
     cursorMotions === null ||
@@ -912,7 +1049,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       : undefined;
   const annotationEffects =
     isRecord(raw) && raw['annotationEffects'] !== undefined
-      ? parseReviewAnnotationEffects(raw['annotationEffects'])
+      ? parseReviewAnnotationEffects(raw['annotationEffects'], undefined, format)
       : undefined;
   if (
     (text?.fragments.some((fragment) => fragment.sourceAnchor) &&
@@ -920,6 +1057,10 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     text === null ||
     captions === null ||
     annotationEffects === null ||
+    (annotationEffects?.shapeClips?.some((c) => c.privacy) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 68)) ||
+    (usesGraphicGroupsSchema(annotationEffects) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 66)) ||
     ((cursorMotions?.some((c) => c.binding !== undefined) ||
       annotationEffects?.instances.some((c) => c.binding !== undefined) ||
       annotationEffects?.shapeClips?.some((c) => c.binding !== undefined) ||
@@ -941,7 +1082,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   )
     return null;
   if (raw['webcam'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 3)) return null;
-  const zoom = parseZoomState(raw['zoom'], supportsAdvancedSchema(raw['schemaVersion'], 3));
+  const zoom = parseZoomState(raw['zoom'], supportsAdvancedSchema(raw['schemaVersion'], 3), format);
   if (
     zoom?.regions.some((r) => r.binding !== undefined) &&
     !supportsAdvancedSchema(raw['schemaVersion'], 61)
@@ -1003,7 +1144,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       zoom?.regions.some((region) => region.cursorComposition !== undefined))
   )
     return null;
-  const audio = parseAudioState(raw['audio'], raw['schemaVersion']);
+  const audio = parseAudioState(raw['audio'], raw['schemaVersion'], format);
   if (
     audio &&
     !supportsAdvancedSchema(raw['schemaVersion'], 44) &&
@@ -1020,6 +1161,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   )
     return null;
   const interactionTimeline = parseReviewInteractionTimeline(raw['interactionTimeline'], {
+    format,
     allowVisualAnchors: supportsAdvancedSchema(raw['schemaVersion'], 45),
   });
   if (
@@ -1059,6 +1201,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       ? undefined
       : parseQuickEditWebcam(raw['webcam'], {
           allowAnchors: supportsAdvancedSchema(raw['schemaVersion'], 46),
+          format,
         });
   if (
     webcam &&
@@ -1088,7 +1231,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   if (canvas === null || windowHeader === null || webcam === null || watermark === null)
     return null;
   if (!zoom || !background || !audio) return null;
-  return {
+  const content: QuickEditAdvancedContent = {
     schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
     ...(cameraFollowDefaults ? { cameraFollowDefaults } : {}),
     ...(cursorFocusPath ? { cursorFocusPath } : {}),
@@ -1114,6 +1257,38 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     ...(watermark ? { watermark } : {}),
     ...(presentation ? { presentation } : {}),
   };
+  if (!supportsAdvancedSchema(raw['schemaVersion'], 69) && hasReviewCaptionMargins(content))
+    return null;
+  return !supportsAdvancedSchema(raw['schemaVersion'], 64) && hasReviewLibraryFonts(content)
+    ? null
+    : content;
+}
+
+/** A zero margin is an explicit choice, including on hidden phrases and disabled tracks. */
+export function hasReviewCaptionMargins(content: QuickEditAdvancedContent) {
+  return (
+    content.captions?.style.margin !== undefined ||
+    !!content.text?.fragments.some((fragment) => fragment.style?.margin !== undefined)
+  );
+}
+
+/** Schema 66 also retains poses, directional motion and scaled arrowheads after dissolution. */
+export function usesGraphicGroupsSchema(lane: QuickEditAdvancedContent['annotationEffects']) {
+  return (
+    lane?.graphicGroups !== undefined ||
+    !!lane?.textClips?.some((clip) => clip.motionRotation !== undefined) ||
+    !!lane?.shapeClips?.some((shape) => shape.outer !== undefined || shape.headSize !== undefined)
+  );
+}
+
+/** Inactive choices remain authored data and cannot be represented in a pre-64 snapshot. */
+export function hasReviewLibraryFonts(content: QuickEditAdvancedContent) {
+  return Boolean(
+    content.captions?.style.font ||
+    content.text?.fragments.some((fragment) => fragment.style?.font) ||
+    content.annotationEffects?.textClips?.some((clip) => isLibraryFont(clip.appearance?.family)) ||
+    isLibraryFont(content.watermark?.text.font)
+  );
 }
 
 /**
@@ -1123,12 +1298,13 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
  */
 export function loadQuickEditAdvancedState(
   raw: unknown,
-  segments?: readonly ReviewTimeSegment[]
+  segments?: readonly ReviewTimeSegment[],
+  format?: RampFormat
 ): QuickEditAdvancedState | null {
   if (raw === undefined) return createQuickEditAdvancedState();
   if (!isRecord(raw)) return null;
   const version = raw['schemaVersion'];
-  if (supportsAdvancedSchema(version, 2)) return parseAdvancedFields(raw);
+  if (supportsAdvancedSchema(version, 2)) return parseAdvancedFields(raw, format);
   if (version === QUICK_EDIT_ADVANCED_SCHEMA_V1 && segments) {
     const parsed = parseAdvancedFields(raw);
     if (!parsed) return null;
@@ -1139,8 +1315,11 @@ export function loadQuickEditAdvancedState(
 }
 
 /** Parses the current shape; the recovery copy is an opaque string. */
-function parseAdvancedFields(raw: Record<string, unknown>): QuickEditAdvancedState | null {
-  const content = parseAdvancedContentFields(raw);
+function parseAdvancedFields(
+  raw: Record<string, unknown>,
+  format?: RampFormat
+): QuickEditAdvancedState | null {
+  const content = parseAdvancedContentFields(raw, format);
   const ui = parseUiState(raw['ui']);
   const recovery = raw['recoveryV1'];
   if (!content || !ui || (recovery !== undefined && typeof recovery !== 'string')) return null;
@@ -1175,7 +1354,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
       27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-      50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+      50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

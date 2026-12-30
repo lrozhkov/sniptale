@@ -14,6 +14,7 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { ReviewSessionPersistence } from '../../workflows/video-review/session-types';
 import { reviewSessionPersistence } from '../../workflows/video-review/session-durable-access';
 import { createReviewSequenceMedia } from '../../workflows/video-review/sequence-media';
+import { ReviewFeedbackProvider } from './feedback';
 import { ReviewSequenceWorkspace } from './empty-sequence';
 import type { LoadedReview, WorkspaceOnlyReview } from './use-session';
 
@@ -198,9 +199,11 @@ afterEach(async () => {
 async function render(resource: LoadedReview | WorkspaceOnlyReview) {
   await act(async () =>
     root.render(
-      <ReviewSequenceWorkspace resource={resource} onBack={back} onClose={close}>
-        {editor}
-      </ReviewSequenceWorkspace>
+      <ReviewFeedbackProvider>
+        <ReviewSequenceWorkspace resource={resource} onBack={back} onClose={close}>
+          {editor}
+        </ReviewSequenceWorkspace>
+      </ReviewFeedbackProvider>
     )
   );
 }
@@ -441,6 +444,25 @@ it('does not close a replacement session while the previous owner drains', async
   expect(close).not.toHaveBeenCalled();
   await click('common.actions.close');
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('offers a single save retry after a failed write with the last clip removed', async () => {
+  const { session, loaded, save } = project(false);
+  await render(loaded);
+  await act(async () => {
+    await session.commitSequence(remove);
+  });
+  save.mockRejectedValueOnce(new Error('failed'));
+  await click('gallery.videoReview.save');
+  expect(host.querySelectorAll('[data-review-issue]')).toHaveLength(1);
+  expect(host.querySelector('[data-review-issue="save"]')?.textContent).toContain(
+    'gallery.videoReview.saveFailed'
+  );
+  expect(host.querySelector('[aria-label="gallery.videoReview.nextIssue"]')).toBeNull();
+  await click('gallery.videoReview.retry');
+  expect(session.getSnapshot().dirty).toBe(false);
+  expect(session.getSnapshot().document.sequence?.sources).toEqual([]);
+  expect(host.querySelector('[data-review-issue]')).toBeNull();
 });
 
 it('keeps the last edit after write failure and accepts an explicit save and close', async () => {

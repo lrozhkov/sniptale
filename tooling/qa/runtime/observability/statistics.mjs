@@ -1,3 +1,4 @@
+import { STEP_OUTCOMES } from './constants.mjs';
 import { readRunRecords } from './maintenance.mjs';
 
 function emptyOutcomes() {
@@ -48,10 +49,18 @@ function addRun(bucket, record) {
   bucket.problemCount += record.summary.problemCount;
 }
 
+function emptyStepOutcomes() {
+  const outcomes = Object.fromEntries(STEP_OUTCOMES.map((outcome) => [outcome, 0]));
+  return { ...emptyOutcomes(), outcomes };
+}
+
 function addStep(bucket, step) {
   bucket.total += 1;
-  bucket.durationMs.push(step.durationMs);
-  if (step.outcome === 'passed') bucket.allPassed += 1;
+  bucket.outcomes[step.outcome] += 1;
+  if (!['inherited', 'skipped', 'blocked'].includes(step.outcome)) {
+    bucket.durationMs.push(step.durationMs);
+  }
+  if (step.outcome === 'passed' || step.outcome === 'inherited') bucket.allPassed += 1;
   else if (step.outcome === 'interrupted') bucket.interrupted += 1;
   else if (step.outcome === 'skipped') bucket.skipped += 1;
   else bucket.problemsFound += 1;
@@ -92,13 +101,13 @@ function addToRunBucket(map, id, record) {
 
 function addRecordSteps(buckets, record) {
   for (const step of record.steps) {
-    const stepBucket = buckets.steps.get(step.stepId) ?? emptyOutcomes();
+    const stepBucket = buckets.steps.get(step.stepId) ?? emptyStepOutcomes();
     addStep(stepBucket, step);
     buckets.steps.set(step.stepId, stepBucket);
     if (step.skipReasonId) increment(buckets.skipReasons, step.skipReasonId);
     for (const problemId of step.problemIds) increment(buckets.problems, problemId);
     for (const controlId of step.controlIds) {
-      const control = buckets.controls.get(controlId) ?? emptyOutcomes();
+      const control = buckets.controls.get(controlId) ?? emptyStepOutcomes();
       addStep(control, step);
       buckets.controls.set(controlId, control);
     }

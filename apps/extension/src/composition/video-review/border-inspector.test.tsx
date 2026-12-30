@@ -3,6 +3,7 @@ import {
   BorderAppearanceFields,
   type BorderAppearancePatch,
 } from '../../ui/focus-appearance/border';
+import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { ReviewDetails } from './controls';
 import {
   createQuickEditBorder,
@@ -97,6 +98,33 @@ async function editExact(name: string, value: string, cancel = false) {
   act(() => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 }
 
+it('keeps the leading stroke choice inline with accessible, selected samples', async () => {
+  const change = vi.fn();
+  act(() =>
+    root.render(
+      <InspectorLayout>
+        <BorderAppearanceFields
+          Details={ReviewDetails}
+          preferenceId="gallery.videoReview.borderPreciseArea"
+          value={createQuickEditBorder()}
+          renderStroke={(choice) => choice}
+          onChange={change}
+        />
+      </InspectorLayout>
+    )
+  );
+  const style = field('borderStyle');
+  const row = style.closest('.sniptale-parameter-row');
+  expect(host.querySelector('.sniptale-parameter-row')).toBe(row);
+  expect(row?.getAttribute('data-layout')).toBe('inline');
+  expect(style.getAttribute('data-icon-only')).toBe('true');
+  expect(style.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toBe(
+    'gallery.videoReview.borderStyle_solid'
+  );
+  await choose('borderStyle', 'borderStyle_dashed');
+  expect(change).toHaveBeenCalledWith(expect.objectContaining({ style: 'dashed' }));
+});
+
 it('edits stroke style and clamped source area without changing unrelated appearance', async () => {
   let value = createQuickEditBorder();
   const preview = vi.fn();
@@ -168,6 +196,11 @@ it('uses source-time coupled duration budgets and exposes rotation speed only wh
     'gallery.videoReview.borderHold',
     'gallery.videoReview.zoomTransitionOut',
   ]);
+  const columns = host.querySelectorAll('.review-inspector-section-column');
+  expect(columns).toHaveLength(2);
+  expect(columns[0]!.contains(phases()[0]!)).toBe(true);
+  expect(columns[0]!.contains(hold())).toBe(true);
+  expect(columns[1]!.contains(phases()[1]!)).toBe(true);
   await choose('focusReveal', 'borderDraw', phases()[0]);
   await choose('focusReveal', 'borderErase', phases()[1]);
   expect(region.border).toMatchObject({ reveal: 'draw', exitReveal: 'erase' });
@@ -190,9 +223,13 @@ it('uses source-time coupled duration budgets and exposes rotation speed only wh
   await choose('focusReveal', 'borderDisappear', phases()[1]);
   expect(region.enter.type).toBe('none');
   expect(region.exit.type).toBe('none');
-  expect(field('zoomTransitionDuration', phases()[0]).disabled).toBe(true);
+  expect(field('zoomTransitionDuration', phases()[0])).toBeNull();
+  expect(field('zoomTransitionDuration', phases()[1])).toBeNull();
   await choose('focusReveal', 'focusFade', phases()[0]);
+  expect(field('zoomTransitionDuration', phases()[0]).disabled).toBe(false);
+  expect(field('zoomTransitionDuration', phases()[1])).toBeNull();
   await choose('focusReveal', 'focusFade', phases()[1]);
+  expect(field('zoomTransitionDuration', phases()[1]).disabled).toBe(false);
   expect(region.border).toMatchObject({ reveal: 'fade', exitReveal: 'fade' });
   expect(field('borderSpeed')).toBeNull();
   await choose('focusReveal', 'borderRotateClockwise', hold());
@@ -390,6 +427,8 @@ it('edits a retained origin and hides direction for both two-sided phases', asyn
           Details={ReviewDetails}
           preferenceId="origin"
           value={region.border}
+          enterEnabled={region.enter.type !== 'none'}
+          exitEnabled={region.exit.type !== 'none'}
           onChange={(patch) =>
             change({
               border: {
@@ -417,6 +456,17 @@ it('edits a retained origin and hides direction for both two-sided phases', asyn
   expect(region.border).toMatchObject({ origin: 'bottom-left' });
   expect(host.querySelector('[title="gallery.videoReview.borderClockwise"]')).toBeNull();
   const phases = [...host.querySelectorAll('fieldset')].filter((node) => node !== hold());
+  await choose('focusReveal', 'borderAppear', phases[0]);
+  expect(field('borderOrigin')).not.toBeNull();
+  await choose('focusReveal', 'borderDisappear', phases[1]);
+  expect(field('borderOrigin')).toBeNull();
+  expect(region.border).toMatchObject({
+    origin: 'bottom-left',
+    reveal: 'draw-both',
+    exitReveal: 'erase-both',
+  });
+  await choose('focusReveal', 'borderBothSides', phases[0]);
+  expect(field('borderOrigin')).not.toBeNull();
   await choose('focusReveal', 'focusFade', phases[0]);
   await choose('focusReveal', 'focusFade', phases[1]);
   expect(field('borderOrigin')).toBeNull();
@@ -429,6 +479,24 @@ it('edits a retained origin and hides direction for both two-sided phases', asyn
     exitReveal: 'erase-both',
   });
   expect(host.querySelector('[title="gallery.videoReview.borderClockwise"]')).toBeNull();
+});
+
+it('keeps the origin editable for a rotating segment with instant entry and exit', async () => {
+  const change = vi.fn();
+  act(() =>
+    root.render(
+      <BorderAppearanceFields
+        Details={ReviewDetails}
+        preferenceId="origin"
+        value={{ ...createQuickEditBorder(), style: 'dashed', loop: true, segmentPercent: 35 }}
+        enterEnabled={false}
+        exitEnabled={false}
+        onChange={change}
+      />
+    )
+  );
+  await choose('borderOrigin', 'borderOrigin_top-right');
+  expect(change).toHaveBeenCalledExactlyOnceWith({ origin: 'top-right' });
 });
 
 it.each(['#ffffffff', '#ffffff80'])(

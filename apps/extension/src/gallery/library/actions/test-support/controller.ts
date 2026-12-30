@@ -24,7 +24,7 @@ function createGalleryStateRef(overrides: GalleryStateOverride) {
 }
 
 function createNestedSetter<
-  Area extends keyof GalleryAppState,
+  Area extends Exclude<keyof GalleryAppState, 'folders'>,
   Key extends keyof GalleryAppState[Area],
 >(args: { area: Area; key: Key; stateRef: ReturnType<typeof createGalleryStateRef> }) {
   return createStateSetter(

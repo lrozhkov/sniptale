@@ -6,7 +6,7 @@ import type {
 import { type ResponseSender } from '@sniptale/runtime-contracts/messaging/message-types';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import type { BackgroundRuntimeState } from '../runtime-state';
-import { eraseLocalExtensionDataFromBackground } from './composition';
+import type { createBackgroundErasure } from './composition';
 
 const logger = createLogger({ namespace: 'BackgroundPrivacyErasureRoute' });
 
@@ -22,7 +22,8 @@ function isLocalDataErasureMessage(message: unknown): message is LocalDataErasur
 export function routeLocalDataErasureMessage(
   message: unknown,
   sendResponse: ResponseSender<LocalDataErasureResponse>,
-  state: BackgroundRuntimeState
+  state: BackgroundRuntimeState,
+  eraseLocalExtensionDataFromBackground: ReturnType<typeof createBackgroundErasure>
 ): boolean {
   if (!isLocalDataErasureMessage(message)) {
     return false;

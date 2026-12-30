@@ -8,6 +8,8 @@ export const PreviewNumericIdleEscapeContext = createContext(false);
 /** Numeric gestures remain local until release or accepted text input. */
 export function DraftNumericRow(props: {
   label: string;
+  /** A relative command consumes the delta once and returns to the supplied origin. */
+  relative?: boolean;
   unit?: CompactInspectorUnit;
   value: number;
   min: number;
@@ -109,11 +111,11 @@ export function PreviewNumericRow(
           if (cancelled.current) return;
           const baseline = initial.current ?? props.value;
           initial.current = null;
-          setDraft(value);
+          setDraft(props.relative ? props.value : value);
           props.onPreview?.(null);
           // An echoed preview is not authored; compare with the captured gesture origin.
           if (value === baseline || value === last.current) return;
-          last.current = value;
+          last.current = props.relative ? null : value;
           props.onChange(value);
         }}
       />

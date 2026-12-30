@@ -77,7 +77,8 @@ export function cropRasterPixelProjection(
 export async function prepareRasterPixelSource(
   pixels: RasterPixelData,
   effects: readonly EditorRasterEffect[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  filterMask?: FabricImage['sniptaleFilterMask']
 ): Promise<FabricImage> {
   signal?.throwIfAborted();
   const element = util.createCanvasElement();
@@ -91,6 +92,7 @@ export async function prepareRasterPixelSource(
   );
   context.putImageData(imageData, 0, 0);
   const image = new FabricImage(element);
+  if (filterMask) image.sniptaleFilterMask = filterMask;
   try {
     await prepareEditorRasterEffects(image, effects, signal);
     signal?.throwIfAborted();
@@ -118,10 +120,10 @@ export function installRasterPixelProjection(
   if (filtered) {
     const effects = prepared.sniptaleEffects ?? [];
     if (hasSharedEditorRasterFilters(effects))
-      publishPreparedRasterEffects(image, effects, filtered);
+      publishPreparedRasterEffects(image, effects, filtered, prepared.getElement());
     else {
       image._filteredEl = filtered;
-      image._element = filtered;
+      image._element = prepared.getElement();
     }
   }
   prepared._originalElement = prepared._element = util.createCanvasElement();
@@ -142,7 +144,12 @@ export async function restoreRasterPixelProjection(
     const previous = object.sniptaleId ? previousObjects.get(object.sniptaleId) : undefined;
     const pixels =
       readCompatiblePlanes(object, previous) ?? (await decodeEditorRasterPixels(object));
-    const prepared = await prepareRasterPixelSource(pixels, object.sniptaleEffects ?? []);
+    const prepared = await prepareRasterPixelSource(
+      pixels,
+      object.sniptaleEffects ?? [],
+      undefined,
+      object.sniptaleFilterMask
+    );
     try {
       installRasterPixelProjection(
         object,

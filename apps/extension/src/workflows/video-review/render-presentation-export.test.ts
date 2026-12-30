@@ -691,45 +691,7 @@ it('enables preparedScene and gpu-surface output for CFR presentation export wit
   expect(io.rendererDispose).toHaveBeenCalledOnce();
 });
 
-it('keeps adaptive and detailEnhancement exports off gpu-surface while enabling sparse probes', async () => {
-  // Adaptive export must disable direct gpu-surface output so 2D comparison contexts remain available.
-  const adaptiveArgs = fixture();
-  adaptiveArgs.index.duration = 0.2;
-  adaptiveArgs.index.boundaries = [0, 0.2];
-  adaptiveArgs.renderSettings = { frameRate: 60, frameRateMode: 'adaptive' };
-  const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
-  io.render.mockImplementation(async () => ({
-    canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
-    context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
-    release: io.release,
-  }));
-  vi.stubGlobal(
-    'VideoFrame',
-    class FakeAdaptiveFrame {
-      readonly pixels: Uint8Array;
-      close = vi.fn();
-      constructor(source: { pixels: Uint8Array }) {
-        this.pixels = source.pixels.slice();
-      }
-      async copyTo(target: Uint8Array) {
-        target.set(this.pixels);
-      }
-      clone() {
-        return new FakeAdaptiveFrame(this);
-      }
-    }
-  );
-  try {
-    await writeReviewPresentationFrames(adaptiveArgs);
-    const adaptiveOpened = io.open.mock.calls[0]![0] as Stage2OpenedRendererInput;
-    expect(adaptiveOpened.allowDirectGpuOutput).not.toBe(true);
-    expect(adaptiveOpened.main.preparedScene).toBe(true);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-
-  // Detail enhancement must disable both preparedScene and direct gpu-surface output.
-  io.open.mockClear();
+it('keeps detail enhancement on canvas2d while enabling direct sparse probes', async () => {
   const enhancedArgs = fixture();
   enhancedArgs.index.duration = 0.2;
   enhancedArgs.index.boundaries = [0, 0.2];
@@ -822,7 +784,7 @@ it('overlaps up to two presentation renders while audio drain blocks CFR export'
   expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
 });
 
-it('keeps adaptive, frameProbe, preview and detailEnhancement presentation exports serial', async () => {
+it('keeps frameProbe, preview and detailEnhancement presentation exports serial', async () => {
   const assertSerialMode = async (
     runCase: (gate: {
       entered: ReturnType<typeof Promise.withResolvers<void>>;
@@ -849,50 +811,7 @@ it('keeps adaptive, frameProbe, preview and detailEnhancement presentation expor
     expect(startedNextWhileBlocked).toBe(false);
   };
 
-  // 1. Adaptive mode stays serial.
-  const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
-  vi.stubGlobal(
-    'VideoFrame',
-    class FakeAdaptiveFrame {
-      readonly pixels: Uint8Array;
-      close = vi.fn();
-      constructor(source: { pixels: Uint8Array }) {
-        this.pixels = source.pixels.slice();
-      }
-      async copyTo(target: Uint8Array) {
-        target.set(this.pixels);
-      }
-      clone() {
-        return new FakeAdaptiveFrame(this);
-      }
-    }
-  );
-  try {
-    await assertSerialMode(async ({ entered, release }) => {
-      const args = fixture();
-      args.index.duration = 0.2;
-      args.index.boundaries = [0, 0.2];
-      args.includeBookends = false;
-      args.renderSettings = { frameRate: 60, frameRateMode: 'adaptive' };
-      io.render.mockImplementation(async () => ({
-        canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
-        context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
-        release: io.release,
-      }));
-      let adds = 0;
-      io.videoAdd.mockImplementation(async () => {
-        if (adds++ === 0) {
-          entered.resolve();
-          await release.promise;
-        }
-      });
-      await writeReviewPresentationFrames(args);
-    });
-  } finally {
-    vi.unstubAllGlobals();
-  }
-
-  // 2. Sparse frameProbe stays serial.
+  // Sparse frameProbe stays serial.
   await assertSerialMode(async ({ entered, release }) => {
     const args = fixture();
     args.index.duration = 0.2;
@@ -915,7 +834,7 @@ it('keeps adaptive, frameProbe, preview and detailEnhancement presentation expor
     await writeReviewPresentationFrames(args);
   });
 
-  // 3. Presentation preview stays serial.
+  // Presentation preview stays serial.
   await assertSerialMode(async ({ entered, release }) => {
     const args = fixture();
     const preview = { ...endingPreview(args), renderer: 'gpu' as const };
@@ -929,7 +848,7 @@ it('keeps adaptive, frameProbe, preview and detailEnhancement presentation expor
     await writeReviewPresentationFrames(args, preview);
   });
 
-  // 4. Detail enhancement stays serial.
+  // Detail enhancement stays serial.
   await assertSerialMode(async ({ entered, release }) => {
     const args = fixture();
     args.index.duration = 0.2;
@@ -1009,7 +928,7 @@ it('passes maximumInFlight 2 for CFR GPU export and submits two renders before f
   expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
 });
 
-it('keeps adaptive, frameProbe, preview, and detailEnhancement at single-flight maximumInFlight', async () => {
+it('keeps frameProbe, preview, and detailEnhancement at single-flight maximumInFlight', async () => {
   const assertSingleFlight = async (
     runCase: (gate: {
       entered: ReturnType<typeof Promise.withResolvers<void>>;
@@ -1036,50 +955,7 @@ it('keeps adaptive, frameProbe, preview, and detailEnhancement at single-flight 
     expect(startedSecondBeforeFirstDone).toBe(false);
   };
 
-  // 1. Adaptive mode stays single-flight.
-  const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
-  vi.stubGlobal(
-    'VideoFrame',
-    class FakeAdaptiveFrame {
-      readonly pixels: Uint8Array;
-      close = vi.fn();
-      constructor(source: { pixels: Uint8Array }) {
-        this.pixels = source.pixels.slice();
-      }
-      async copyTo(target: Uint8Array) {
-        target.set(this.pixels);
-      }
-      clone() {
-        return new FakeAdaptiveFrame(this);
-      }
-    }
-  );
-  try {
-    await assertSingleFlight(async ({ entered, release }) => {
-      const args = fixture();
-      args.index.duration = 0.2;
-      args.index.boundaries = [0, 0.2];
-      args.includeBookends = false;
-      args.renderSettings = { frameRate: 60, frameRateMode: 'adaptive' };
-      let calls = 0;
-      io.render.mockImplementation(async () => {
-        if (calls++ === 0) {
-          entered.resolve();
-          await release.promise;
-        }
-        return {
-          canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
-          context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
-          release: io.release,
-        };
-      });
-      await writeReviewPresentationFrames(args);
-    });
-  } finally {
-    vi.unstubAllGlobals();
-  }
-
-  // 2. Sparse frameProbe stays single-flight.
+  // Sparse frameProbe stays single-flight.
   await assertSingleFlight(async ({ entered, release }) => {
     const args = fixture();
     args.index.duration = 0.2;
@@ -1101,7 +977,7 @@ it('keeps adaptive, frameProbe, preview, and detailEnhancement at single-flight 
     await writeReviewPresentationFrames(args);
   });
 
-  // 3. Presentation preview stays single-flight.
+  // Presentation preview stays single-flight.
   await assertSingleFlight(async ({ entered, release }) => {
     const args = fixture();
     const preview = { ...endingPreview(args), renderer: 'gpu' as const };
@@ -1120,7 +996,7 @@ it('keeps adaptive, frameProbe, preview, and detailEnhancement at single-flight 
     await writeReviewPresentationFrames(args, preview);
   });
 
-  // 4. Detail enhancement stays single-flight.
+  // Detail enhancement stays single-flight.
   await assertSingleFlight(async ({ entered, release }) => {
     const args = fixture();
     args.index.duration = 0.2;
@@ -1141,4 +1017,50 @@ it('keeps adaptive, frameProbe, preview, and detailEnhancement at single-flight 
     });
     await writeReviewPresentationFrames(args);
   });
+});
+
+it('uses the verified AV1 configuration for the presentation and preserves a partial final sample', async () => {
+  const args = fixture();
+  args.index.outputCodecs = { mp4: [], webm: ['av1'] };
+  args.renderSettings = { format: 'webm', codec: 'av1', frameRate: 30, quality: 'MEDIUM' };
+  io.supported.mockResolvedValue(['av1']);
+  await writeReviewPresentationFrames(args);
+  expect(io.supported).toHaveBeenCalledWith(
+    'webm',
+    expect.objectContaining({ fps: 30, av1Quality: 'MEDIUM' })
+  );
+  expect(io.media).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sampleVideo: expect.objectContaining({
+        codec: 'av1',
+        fullCodecString: expect.stringMatching(/^av01\.0\.\d{2}M\.08$/),
+        frameRate: 30,
+        quality: 'MEDIUM',
+        preserveFrameTiming: true,
+      }),
+    })
+  );
+  expect(io.samples.at(-1)!.duration).toBeCloseTo(0.005, 5);
+});
+
+it('uses the same VBR target for the presentation encoder and its exact probe', async () => {
+  const args = fixture();
+  args.index.outputCodecs = { mp4: [], webm: ['av1'] };
+  args.renderSettings = { format: 'webm', codec: 'av1', frameRate: 30, videoBitrate: 311000 };
+  io.supported.mockResolvedValue(['av1']);
+  await writeReviewPresentationFrames(args);
+  expect(io.supported).toHaveBeenCalledWith(
+    'webm',
+    expect.objectContaining({ bitrate: 311000, variableOnly: true })
+  );
+  expect(io.media).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sampleVideo: expect.objectContaining({
+        codec: 'av1',
+        variableOnly: true,
+        bitrate: 311000,
+        preserveFrameTiming: true,
+      }),
+    })
+  );
 });

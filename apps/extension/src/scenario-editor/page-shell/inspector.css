@@ -304,7 +304,7 @@
   gap: 8px;
 }
 .guide-inspector-panel button:not(:disabled) {
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .guide-inspector-panel button:disabled {
   cursor: default;

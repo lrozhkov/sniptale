@@ -152,6 +152,7 @@ describe('scenario project backup restore adapter', () => {
 
   it('rejects replace when an export belongs to another scenario root', async () => {
     const target = stores();
+    target.projects.get = vi.fn(async () => projectEntry());
     target.exports.get = vi.fn(
       async () =>
         ({
@@ -187,6 +188,9 @@ describe('scenario project backup restore adapter', () => {
         strategy: 'replace',
       })
     ).rejects.toThrow('Scenario export belongs to another root');
+    expect(target.exports.put).not.toHaveBeenCalled();
+    expect(target.projects.put).not.toHaveBeenCalled();
+    expect(target.owners.delete).not.toHaveBeenCalled();
   });
 
   it('rejects replace when an editor document belongs to another scenario root', async () => {
@@ -363,7 +367,7 @@ describe('scenario project backup restore atomic publication', () => {
 
   it('replaces the complete existing scenario graph and records orphaned asset bytes', async () => {
     const target = stores();
-    const existing = projectEntry();
+    const existing = { ...projectEntry(), workspaceRevision: 17 };
     const document = {
       createdAt: 1,
       document: createPersistedEditorDocumentFixture(createEditorDocumentFixture(), 'document'),
@@ -415,13 +419,16 @@ describe('scenario project backup restore atomic publication', () => {
     expect(target.assets.delete).toHaveBeenCalledWith('asset');
     expect(target.stepDocuments.delete).toHaveBeenCalledWith('step');
     expect(target.exports.delete).toHaveBeenCalledWith('old-export');
-    expect(target.projects.delete).toHaveBeenCalledWith('project');
+    expect(target.projects.delete).not.toHaveBeenCalled();
+    expect(target.projects.put).toHaveBeenCalledWith(
+      expect.objectContaining({ id: existing.id, workspaceRevision: 18 })
+    );
     expect(pendingDelete.assetIds).toEqual(expect.arrayContaining(['asset-object', 'document']));
   });
 });
 
 it.each([2, 3, 99])(
-  'treats an existing version %i row as a restore conflict without parsing its content',
+  'skips an unreadable version %i row and refuses duplicate and replacement without writing',
   async (version) => {
     const target = stores();
     target.projects.get = vi.fn(async () => ({ id: 'project', project: { version } }));
@@ -451,6 +458,16 @@ it.each([2, 3, 99])(
         strategy: 'duplicate',
       })
     ).rejects.toThrow('conflict changed after preflight');
+    expect(target.projects.put).not.toHaveBeenCalled();
+    await expect(
+      putScenarioProjectBackupRestore({
+        operation: operation(),
+        root,
+        stores: target,
+        tx: restoreTransaction(target),
+        strategy: 'replace',
+      })
+    ).rejects.toThrow('Invalid scenario project cannot be replaced safely.');
     expect(target.projects.put).not.toHaveBeenCalled();
   }
 );
@@ -482,7 +499,7 @@ it('restores an export catalogue with its independent Trash marker intact', asyn
   expect(target.exports.put).toHaveBeenCalledWith(entry);
 });
 
-it('publishes a restored HTML body edge and queues only the replaced catalogue body for deletion', async () => {
+it.each(['old-export', 'restored-export'])('replaces HTML body ownership for %s', async (id) => {
   const target = stores();
   const old = {
     id: 'old-export',
@@ -494,6 +511,7 @@ it('publishes a restored HTML body edge and queues only the replaced catalogue b
     html: { mode: 'guide' as const, assetId: 'old-body' },
   };
   target.projects.get = vi.fn(async () => projectEntry());
+  target.exports.get = vi.fn(async (key: IDBValidKey) => (key === old.id ? old : undefined));
   target.exports.index = vi.fn(() => ({ getAll: vi.fn(async () => [old]) }));
   target.owners.get = vi.fn(async () => ({
     ownerKind: 'scenario-export',
@@ -510,7 +528,7 @@ it('publishes a restored HTML body edge and queues only the replaced catalogue b
   };
   const restored = {
     ...old,
-    id: 'restored-export',
+    id,
     filename: 'renamed.html',
     html: { mode: 'tour' as const, assetId: htmlRef.assetId },
   };
@@ -530,6 +548,8 @@ it('publishes a restored HTML body edge and queues only the replaced catalogue b
     },
   });
   expect(target.owners.delete).toHaveBeenCalledWith(['scenario-export', old.id, 'body']);
+  if (id === old.id) expect(target.exports.delete).not.toHaveBeenCalled();
+  else expect(target.exports.delete).toHaveBeenCalledExactlyOnceWith(old.id);
   expect(deletion.assetIds).toEqual(['old-body']);
   expect(target.refs.put).toHaveBeenCalledWith(htmlRef);
   expect(target.owners.put).toHaveBeenCalledWith({

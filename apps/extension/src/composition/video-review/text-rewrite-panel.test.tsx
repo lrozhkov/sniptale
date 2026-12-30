@@ -226,6 +226,8 @@ it('requires script permissions, pages and edits the proposal, and creates a hid
   expect(host.textContent).toContain('gallery.videoReview.textRewriteApplied');
   await click('recognitionDiscard');
   expect(host.querySelectorAll('textarea')).toHaveLength(1);
+  expect(host.querySelector('textarea')?.closest('details')).toBeNull();
+  expect(host.querySelector('textarea')?.value).toBe('Shorten');
 });
 
 it('keeps the instruction and editable preview after request and Apply failures', async () => {
@@ -237,8 +239,16 @@ it('keeps the instruction and editable preview after request and Apply failures'
   );
   expect(host.querySelector('textarea')?.value).toBe('Shorten');
   await click('textRewriteStart');
+  const [prompt, result] = host.querySelectorAll('textarea');
+  const request = prompt!.closest('details')!;
+  expect(request.open).toBe(false);
+  expect(request.querySelector('summary')?.textContent).toContain(
+    'gallery.videoReview.textRewritePhrases'
+  );
+  expect(result!.closest('details')).toBeNull();
   jobs.apply.mockRejectedValueOnce(new Error('write failed'));
   await click('textRewriteReplace');
+  expect(host.querySelector('[role="alert"]')?.closest('details')).toBeNull();
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
     'gallery.videoReview.speechFailed'
   );

@@ -44,6 +44,25 @@ describe('ToggleGrid', () => {
     expect(markup).not.toContain('h-10');
   });
 
+  it('shares the framed icon layout while allowing independent active buttons', () => {
+    const markup = renderToStaticMarkup(
+      <ToggleGrid
+        ariaLabel="Text style"
+        appearance="segments"
+        columns={2}
+        options={['Bold', 'Italic'].map((label) => ({
+          label,
+          active: true,
+          icon: <Bold size={15} />,
+          onToggle: () => undefined,
+        }))}
+      />
+    );
+    expect(markup).toContain('sniptale-framed-segments');
+    expect(markup).toContain('data-icon-only="true"');
+    expect(markup.match(/aria-pressed="true"/g)).toHaveLength(2);
+    expect(markup.match(/data-segment-face/g)).toHaveLength(2);
+  });
   it('invokes option toggle callbacks on click', () => {
     const onToggle = vi.fn();
     container = document.createElement('div');

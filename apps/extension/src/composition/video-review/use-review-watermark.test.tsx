@@ -194,7 +194,7 @@ it('retries an adopted logo after the acquisition signal was cancelled during fa
   await act(async () => {
     await expect(api.image(file(), undefined, cancel.signal)).rejects.toThrow();
   });
-  expect(api.error).toBeNull();
+  expect(api.error).toBe('gallery.videoReview.saveFailed');
   await act(async () => api.retry!());
   expect(commit).toHaveBeenCalledTimes(1);
   expect(io.prepare).toHaveBeenCalledTimes(1);

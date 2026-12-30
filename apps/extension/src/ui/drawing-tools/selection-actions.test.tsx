@@ -62,6 +62,7 @@ it.each([false, true])(
     const button = (suffix: string) =>
       host.querySelector<HTMLButtonElement>(`[data-ui="drawing.selection.actions.${suffix}"]`);
     render(true);
+    expect(host.querySelector('[data-ui="editor.contours"]')).toBeNull();
     expect([...host.querySelectorAll('button')].map((button) => button.dataset['ui'])).toEqual([
       'drawing.selection.actions.reveal',
       'drawing.selection.actions.delete',

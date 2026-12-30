@@ -21,7 +21,7 @@ const FIXTURE_FILES = [
   'apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts',
   'tooling/qa/guards/architecture/runtime-topology/runtime-topology.data.json',
   'README.md',
-  'docs/architecture/persistence-contracts.md',
+  'docs/architecture/storage-state-authority.md',
   'docs/security/threat-model.md',
   'docs/oss/provenance.md',
   'docs/oss/release.md',
@@ -105,7 +105,7 @@ it('does not classify retained content versions as the current database version'
   const root = createFixture();
   writeFile(
     root,
-    'docs/architecture/persistence-contracts.md',
+    'docs/architecture/storage-state-authority.md',
     '[generated project facts](../engineering/project-facts.md)\n\n' +
       'They remove only admitted owned rows and units with no references from current or retained versions. ' +
       'A first admitted legacy or format1 mutation may baseline all valid retained versions atomically.\n'
@@ -113,7 +113,7 @@ it('does not classify retained content versions as the current database version'
   expect(
     collectDocumentationProseAdvisories({
       rootDir: root,
-      targetFiles: ['docs/architecture/persistence-contracts.md'],
+      targetFiles: ['docs/architecture/storage-state-authority.md'],
     })
   ).toEqual([]);
 });
@@ -126,18 +126,18 @@ it.each([
   const root = createFixture();
   writeFile(
     root,
-    'docs/architecture/persistence-contracts.md',
+    'docs/architecture/storage-state-authority.md',
     `[generated project facts](../engineering/project-facts.md)\n\n${claim}\n`
   );
   expect(
     collectDocumentationProseAdvisories({
       rootDir: root,
-      targetFiles: ['docs/architecture/persistence-contracts.md'],
+      targetFiles: ['docs/architecture/storage-state-authority.md'],
     })
   ).toEqual([
     expect.objectContaining({
       rule: 'documentation-prose-drift',
-      file: 'docs/architecture/persistence-contracts.md',
+      file: 'docs/architecture/storage-state-authority.md',
     }),
   ]);
   expect(collectDocumentationFactViolations({ rootDir: root })).toEqual([]);

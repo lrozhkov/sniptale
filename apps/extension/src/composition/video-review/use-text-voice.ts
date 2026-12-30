@@ -4,6 +4,10 @@ import {
   parseVoiceProviderSelection,
   type VoiceProviderSelection,
 } from '@sniptale/runtime-contracts/voice-input';
+import {
+  generateDirectVoice,
+  type DirectVoiceLine,
+} from '../../workflows/video-review/direct-voice';
 import { runSpeechQueue } from '../../workflows/audio-jobs/speech-queue';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
@@ -62,7 +66,14 @@ const cleanupPreview = (session: ReviewTextVoiceAccess['session'], preview: Prev
       ? cleanupReviewTextVoicePreview(session, preview)
       : cleanupReviewTextTakePreview(session, preview);
 
-type Options = { access: ReviewTextVoiceAccess; ids: readonly string[] };
+type Options = {
+  access: ReviewTextVoiceAccess;
+  ids: readonly string[];
+  direct?: {
+    lines: readonly DirectVoiceLine[];
+    placement: NonNullable<ReviewTextTakeOptions['direct']>;
+  };
+};
 type VoiceState = {
   previews: Preview[];
   accepted: string[];
@@ -99,6 +110,10 @@ function useTextVoiceAttempt(props: Options) {
       owner.mounted = false;
       stopElapsedTicker();
       owner.active?.abort();
+      if (owner.props.direct && owner.previews.length)
+        void props.access.session.voice
+          ?.discard(owner.previews.map((take) => take.clipId))
+          .catch(() => undefined);
       for (const preview of owner.previews)
         void cleanupPreview(props.access.session, preview).catch(() => undefined);
     };
@@ -181,12 +196,13 @@ function useTextVoiceAttempt(props: Options) {
     clearError: () =>
       setState((current) => ({ ...current, error: null, providerFailureReason: null })),
     cancel: () => {
-      props.access.session.voice?.cancel();
+      const observing = props.access.session.voice?.cancel();
+      if (props.direct && observing) return;
       lifetime.current.active?.abort();
     },
     discard: (selected: readonly Preview[]) => {
       const ids = new Set(selected.map((preview) => preview.clipId));
-      if (props.access.session.voice)
+      if (ids.size && props.access.session.voice)
         void props.access.session.voice.discard([...ids]).catch(() => undefined);
       lifetime.current.previews = lifetime.current.previews.filter(
         (preview) => !ids.has(preview.clipId)
@@ -297,6 +313,7 @@ export function useReviewTextVoiceOperation(props: Options) {
   const [muteSource, setMuteSource] = useState(false);
   const takeOptions = () => ({
     muteSource,
+    ...(props.direct ? { direct: props.direct.placement } : {}),
     sourceAudioAvailable: props.access.sourceAudioAvailable,
   });
   const attempt = useTextVoiceAttempt(props);
@@ -307,18 +324,19 @@ export function useReviewTextVoiceOperation(props: Options) {
     remember(take);
     if (take.accepted) accept(take);
   };
-  const selectionKey = JSON.stringify(props.ids);
+  const selectionKey = props.direct ? 'direct' : JSON.stringify(props.ids);
   const resume = useEffectEvent(() => {
     if (!remote) return;
     void command(
-      (signal) => remote.run(null, signal, props.ids, receive, attempt.complete),
+      (signal) =>
+        remote.run(null, signal, props.ids, receive, attempt.complete, undefined, !!props.direct),
       props.ids.length
     );
   });
   useEffect(() => {
     if (!remote) return;
     const refresh = () => resume();
-    refresh();
+    if (selectionKey !== 'direct') refresh();
     window.addEventListener('sniptale-project-resumed', refresh);
     return () => window.removeEventListener('sniptale-project-resumed', refresh);
   }, [remote, selectionKey]);
@@ -331,17 +349,26 @@ export function useReviewTextVoiceOperation(props: Options) {
   return {
     ...state,
     elapsed: attempt.elapsed,
-    pendingApplyIds: applying.pendingApplyIds,
+    pendingApplyIds: remote
+      ? state.previews.filter((take) => 'remote' in take && take.pending).map((take) => take.clipId)
+      : applying.pendingApplyIds,
     apply: remote
       ? (selected: readonly Preview[]) =>
           command(async (signal) => {
             await attempt.beforeRequest();
             await remote.run(
-              { action: 'apply', ids: selected.map((item) => item.clipId), muteSource },
+              {
+                action: 'apply',
+                ids: selected.map((item) => item.clipId),
+                muteSource,
+                ...(props.direct ? { direct: props.direct.placement } : {}),
+              },
               signal,
               props.ids,
               receive,
-              attempt.complete
+              attempt.complete,
+              undefined,
+              !!props.direct
             );
           }, selected.length)
       : applying.apply,
@@ -490,6 +517,40 @@ export function useReviewTextVoiceOperation(props: Options) {
         if (!attempt.isCurrent()) throw new DOMException('Unmounted', 'AbortError');
         await attempt.beforeRequest();
         signal.throwIfAborted();
+        if (props.direct) {
+          const lines = props.direct.lines.filter((line) => selected.includes(line.id));
+          if (remote)
+            return remote.run(
+              {
+                action: 'generate-direct',
+                lines,
+                direct: props.direct.placement,
+                muteSource,
+                profile: captured,
+                approved,
+              },
+              signal,
+              props.ids,
+              receive,
+              attempt.complete,
+              undefined,
+              true
+            );
+          let completed = 0;
+          return generateDirectVoice(
+            props.access.session,
+            lines,
+            captured,
+            approved,
+            signal,
+            (preview) => {
+              if (!attempt.isCurrent()) throw new DOMException('Unmounted', 'AbortError');
+              remember(preview);
+              attempt.complete(++completed);
+            },
+            takeOptions()
+          );
+        }
         if (remote)
           return remote.run(
             { action: 'generate', ids: selected, profile: captured, approved },

@@ -15,12 +15,14 @@ import type {
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import { QuickEditExportUnavailable } from './export-unavailable';
-import { projectReviewTextFragment } from '../../features/video/review/text-projection';
+import type { projectReviewTextFragment } from '../../features/video/review/text-projection';
+import { getPreparedFont, prepareLibraryFonts } from '../fonts/prepare';
+import { reviewCaptionFontFamily, reviewCaptionFonts } from './render-fonts';
 
 type CaptionCue = ReturnType<typeof reviewCaptionsAt>[number];
 
-const captionFont = (pixels: number) =>
-  `400 ${pixels}px "Sniptale Text", ui-sans-serif, system-ui, sans-serif`;
+const captionFont = (pixels: number, style: CaptionCue['style']) =>
+  `400 ${pixels}px ${reviewCaptionFontFamily(style.font)}`;
 
 function captionPaintGeometry(cue: CaptionCue) {
   const height = cue.lines.length * cue.lineHeight + cue.padding * 2;
@@ -50,7 +52,7 @@ export function reviewCaptionInkBounds(
     top = Math.min(top, y);
     right = Math.max(right, cue.x + cue.width);
     bottom = Math.max(bottom, y + height);
-    context.font = captionFont(cue.pixels);
+    context.font = captionFont(cue.pixels, cue.style);
     for (const [index, line] of cue.lines.entries()) {
       const {
         actualBoundingBoxLeft,
@@ -82,23 +84,19 @@ export async function prepareReviewCaptions(args: {
   reservations?(context: CanvasRenderingContext2D): readonly ReviewCaptionReservation[];
 }) {
   args.signal.throwIfAborted();
-  const fontText = args.settings?.enabled
-    ? args.document?.fragments
-        .filter(
-          (fragment) =>
-            fragment.showInVideo &&
-            fragment.text.trim() &&
-            (args.project?.(fragment) ?? projectReviewTextFragment(fragment, args.segments)).ranges
-              .length
-        )
-        .map((fragment) => fragment.text)
-        .join('')
-    : undefined;
-  const visible = Boolean(fontText);
-  if (visible) {
+  const usage = reviewCaptionFonts(args);
+  const visible = usage.size > 0;
+  const fonts = [...usage.keys()].filter((font) => font !== undefined);
+  let fontText = usage.get(undefined) ?? '';
+  if (fonts.length) {
+    await prepareLibraryFonts(fonts, { signal: args.signal });
+    args.signal.throwIfAborted();
+    for (const font of fonts) if (!getPreparedFont(font)) fontText += usage.get(font);
+  }
+  if (fontText) {
     if (!document.fonts) throw new Error('Caption font loading is unavailable.');
     const faces = await document.fonts.load(
-      captionFont(args.output.height * args.settings!.style.fontSize),
+      `400 ${args.output.height * args.settings!.style.fontSize}px ${reviewCaptionFontFamily(undefined)}`,
       `Aa${fontText}`
     );
     args.signal.throwIfAborted();
@@ -122,9 +120,9 @@ export async function prepareReviewCaptions(args: {
       segments: args.segments,
       output: args.output,
       ...(args.project ? { project: args.project } : {}),
-      measure(text, pixels) {
+      measure(text, pixels, style) {
         if (!context) throw new Error('Caption measurement is unavailable.');
-        context.font = captionFont(pixels);
+        context.font = captionFont(pixels, style);
         context.textAlign = 'left';
         const metrics = context.measureText(text);
         return Math.max(
@@ -161,7 +159,7 @@ export async function prepareReviewCaptions(args: {
             const { height, y, center, first } = captionPaintGeometry(cue);
             target.roundRect(cue.x, y, cue.width, height, cue.padding);
             target.fill();
-            target.font = captionFont(cue.pixels);
+            target.font = captionFont(cue.pixels, cue.style);
             target.fillStyle = cue.style.color;
             cue.lines.forEach((line, index) =>
               target.fillText(line, center, first + (index + 0.5) * cue.lineHeight)

@@ -246,16 +246,20 @@ it('commits pending zoom before an immediate pan without snapping back or a dela
       })
     )
   );
-  const scale = host.querySelector('img')?.style.scale;
+  const zoom = Math.exp(0.08);
+  const expected = document.createElement('img').style;
+  expected.scale = String(zoom);
+  expect(host.querySelector('img')?.style.scale).toBe(expected.scale);
   await pointer(element, 'pointerdown', 0, 0);
   expect(change).toHaveBeenCalledOnce();
+  expect(change.mock.calls[0]?.[0].contentTransform.scale).toBe(zoom);
   await render(false, change.mock.calls[0]?.[0]);
   await pointer(element, 'pointermove', 40, 30);
-  expect(host.querySelector('img')?.style.scale).toBe(scale);
+  expect(host.querySelector('img')?.style.scale).toBe(expected.scale);
   expect(host.querySelector('img')?.style.translate).toBe('10% 10%');
   await pointer(element, 'pointerup', 40, 30);
   expect(change).toHaveBeenCalledTimes(2);
-  expect(change.mock.calls[1]?.[0].contentTransform.scale).toBe(Number(scale));
+  expect(change.mock.calls[1]?.[0].contentTransform.scale).toBe(zoom);
   await act(async () => vi.advanceTimersByTime(300));
   expect(change).toHaveBeenCalledTimes(2);
 });

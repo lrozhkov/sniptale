@@ -185,32 +185,28 @@ async function aiConnectionForms(page: Page, base: string, info: TestInfo) {
   await expect(
     page.getByRole('heading', { name: text('settings.secretProtection.title'), exact: true })
   ).toBeVisible();
-  const aiProtection = page.getByRole('switch', {
-    name: text('settings.secretProtection.aiParticipant'),
+  const enable = text('settings.secretProtection.enableTitle');
+  const aiProtection = page.getByRole('button', {
+    name: `${enable}: ${text('settings.secretProtection.aiParticipant')}`,
     exact: true,
   });
   await expect(aiProtection).toBeEnabled();
-  await expect(aiProtection).not.toBeChecked();
+  await expect(aiProtection).toHaveAttribute('data-enrollment', 'local');
   await expect(
-    page.getByRole('switch', {
-      name: text('settings.secretProtection.webdavParticipant'),
+    page.getByRole('button', {
+      name: `${enable}: ${text('settings.secretProtection.webdavParticipant')}`,
       exact: true,
     })
-  ).not.toBeChecked();
+  ).toHaveAttribute('data-enrollment', 'local');
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: info.outputPath('shared-secret-protection.png'), fullPage: false });
-  await page
-    .getByRole('switch', {
-      name: text('settings.secretProtection.aiParticipant'),
-      exact: true,
-    })
-    .click();
+  await aiProtection.click();
   await assertDialog(dialog);
   await expect(dialog).toContainText(text('settings.secretProtection.enableTitle'));
   await dialog.locator('input[type="password"]').first().fill('synthetic-local-draft');
   await page.screenshot({ path: info.outputPath('key-protection-draft.png'), fullPage: false });
   await cancelDialog(dialog);
-  await expect(aiProtection).not.toBeChecked();
+  await expect(aiProtection).toHaveAttribute('data-enrollment', 'local');
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -299,17 +295,18 @@ for (const locale of ['ru', 'en'] as const) {
         await expect(
           page.getByRole('heading', { name: t('settings.secretProtection.title'), exact: true })
         ).toBeVisible();
-        const ai = page.getByRole('switch', {
-          name: t('settings.secretProtection.aiParticipant'),
+        const enable = t('settings.secretProtection.enableTitle');
+        const ai = page.getByRole('button', {
+          name: `${enable}: ${t('settings.secretProtection.aiParticipant')}`,
           exact: true,
         });
-        const webdav = page.getByRole('switch', {
-          name: t('settings.secretProtection.webdavParticipant'),
+        const sync = page.getByRole('button', {
+          name: `${enable}: ${t('settings.secretProtection.webdavParticipant')}`,
           exact: true,
         });
         await expect(ai).toBeEnabled();
-        await expect(ai).not.toBeChecked();
-        await expect(webdav).not.toBeChecked();
+        await expect(ai).toHaveAttribute('data-enrollment', 'local');
+        await expect(sync).toHaveAttribute('data-enrollment', 'local');
         await page.evaluate(async () => {
           await document.fonts.ready;
           await Promise.all(
@@ -373,7 +370,7 @@ for (const locale of ['ru', 'en'] as const) {
         });
         await cancel.click();
         await expect(dialog).toHaveCount(0);
-        await expect(ai).not.toBeChecked();
+        await expect(ai).toHaveAttribute('data-enrollment', 'local');
         await ai.click();
         await expect(dialog.locator('input[type="password"]').first()).toHaveValue('');
         await dialog.getByRole('button', { name: t('common.actions.cancel'), exact: true }).click();

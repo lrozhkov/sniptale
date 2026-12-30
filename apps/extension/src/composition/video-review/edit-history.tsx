@@ -162,11 +162,11 @@ function ReviewEditHistoryRow(props: {
         >
           {formatNumber(props.index, {}, locale)}
         </span>
-        <span className="min-w-0 leading-[18px]">
+        <span className="review-history-heading leading-[18px]">
           <TextWithOverflowHint className="block truncate" text={props.children} />
           {props.detail ? (
             <span
-              className={`review-edit-history-status tabular-nums ${
+              className={`review-edit-history-status ml-auto shrink-0 tabular-nums ${
                 current ? '!text-inherit' : ''
               }`}
             >

@@ -336,10 +336,18 @@ describe('voice input Settings content', () => {
     const controller = createController({ status: { microphoneAccess: 'granted' } });
     render(controller);
     const microphoneButton = button('settings.voiceInput.start')!;
-    const shortDown = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
-    Object.defineProperty(shortDown, 'pointerId', { value: 1 });
-    const shortUp = new MouseEvent('pointerup', { bubbles: true, button: 0 });
-    Object.defineProperty(shortUp, 'pointerId', { value: 1 });
+    const shortDown = new PointerEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    });
+    const shortUp = new PointerEvent('pointerup', {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    });
     act(() => {
       microphoneButton.dispatchEvent(shortDown);
       vi.advanceTimersByTime(100);
@@ -348,10 +356,18 @@ describe('voice input Settings content', () => {
     expect(controller.actions.start).toHaveBeenCalledOnce();
     expect(controller.actions.stop).not.toHaveBeenCalled();
 
-    const heldDown = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
-    Object.defineProperty(heldDown, 'pointerId', { value: 2 });
-    const heldUp = new MouseEvent('pointerup', { bubbles: true, button: 0 });
-    Object.defineProperty(heldUp, 'pointerId', { value: 2 });
+    const heldDown = new PointerEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    });
+    const heldUp = new PointerEvent('pointerup', {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    });
     act(() => {
       microphoneButton.dispatchEvent(heldDown);
       vi.advanceTimersByTime(450);

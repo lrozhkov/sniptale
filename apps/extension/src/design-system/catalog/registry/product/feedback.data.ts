@@ -78,6 +78,7 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
     sourceFiles: [
       '@sniptale/ui/product-feedback/toast',
       'apps/extension/src/design-system/previews/product-feedback/toast/design-system.tsx',
+      'apps/extension/src/composition/video-review/feedback.tsx',
       '@sniptale/ui/styles/feedback',
       '@sniptale/ui/styles/overlays/countdown',
     ],
@@ -155,8 +156,26 @@ export const PRODUCT_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[
           'Should stay in the same neutral surface language as regular toasts.',
         ]
       ),
+      variant(
+        'video-review',
+        'Видеоредактор',
+        'Video editor',
+        'Проверьте смену уведомлений и восстановление после двух независимых сбоев.',
+        'Replace one toast with another. Recover from two independent failures.',
+        [
+          'Успех и подсказка видны 3 с, ограничение — 5 с.',
+          'Включите оба сбоя. Сверните сообщения и откройте их через индикатор. Повторите одну операцию.',
+        ],
+        [
+          'Success and information messages stay visible for 3 seconds. A warning stays visible for 5 seconds.',
+          'Enable both failures. Dismiss both messages. Use the indicator to open them again. Retry one operation.',
+        ]
+      ),
     ],
     usageContexts: [
+      usage('video-review.feedback', 'Видеоредактор > Превью', 'Video editor > Preview', [
+        'apps/extension/src/composition/video-review/feedback.tsx',
+      ]),
       usage('content.toast.runtime', 'Страница > Уведомления', 'Content > Runtime notifications', [
         '@sniptale/ui/product-feedback/toast-service',
       ]),

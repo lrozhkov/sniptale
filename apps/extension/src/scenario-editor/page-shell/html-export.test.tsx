@@ -23,6 +23,7 @@ vi.mock('./runtime/html-export', () => ({ exportGuideHtml: html }));
 vi.mock('./runtime/markdown-export', () => ({ exportGuideMarkdown: markdown }));
 import { MissingGuideHtmlImageError } from './runtime/html-images';
 import { GuideHtmlExport } from './html-export';
+import { GuideFontUnavailableError, GuideHtmlBudgetError } from './document-appearance';
 it('prevents duplicates, cancels and ignores completion after unmount', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let done: ((value: 'saved') => void) | undefined;
@@ -179,6 +180,46 @@ it('locks both formats, retains the clicked snapshot, cancels and retries HTML',
     vi.unstubAllGlobals();
   }
 });
+it('explains unavailable and legacy fonts and keeps Markdown available', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  html
+    .mockReset()
+    .mockRejectedValueOnce(new GuideFontUnavailableError(true))
+    .mockRejectedValueOnce(new GuideFontUnavailableError())
+    .mockRejectedValueOnce(new GuideHtmlBudgetError())
+    .mockRejectedValueOnce(new GuideFontUnavailableError(false, '漢'))
+    .mockResolvedValueOnce('saved');
+  const t = createTranslator('en');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(<GuideHtmlExport project={createGuideProject('Guide')} t={t} />)
+    );
+    for (const key of [
+      'scenario.editor.legacySerif',
+      'scenario.editor.fontUnavailable',
+      'scenario.editor.htmlBudget',
+    ] as const) {
+      await act(async () => host.querySelector('button')!.click());
+      expect(host.querySelector('[role=alert]')?.textContent).toBe(t(key));
+      expect(host.querySelector<HTMLButtonElement>('[data-export-format=markdown]')?.disabled).toBe(
+        false
+      );
+    }
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(
+      t('scenario.editor.fontGlyphUnavailable').replace('{character}', '漢')
+    );
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(host.textContent).toContain(t('scenario.editor.guideHtmlSaved'));
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('reports the missing image occurrence and permits a successful retry', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   html

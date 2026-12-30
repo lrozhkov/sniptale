@@ -115,10 +115,6 @@ function expectArchitectureDocPaths() {
     path.join(repoRoot, 'docs/architecture/runtime-contexts.md'),
     'utf8'
   );
-  const sharedTopology = fs.readFileSync(
-    path.join(repoRoot, 'docs/architecture/shared-topology.md'),
-    'utf8'
-  );
 
   expect(implementationRules).toContain('@sniptale/platform/observability/logger');
   expect(implementationRules).toContain(
@@ -132,21 +128,18 @@ function expectArchitectureDocPaths() {
   expect(implementationRules).not.toContain('src/shared/db.ts');
   expect(implementationRules).not.toContain('src/shared/video-types.ts');
 
-  expect(sharedTopology).toContain('packages/runtime-contracts');
-  expect(sharedTopology).toContain('apps/extension/src/composition/persistence');
-  expect(sharedTopology).toContain('packages/ui');
-  expect(sharedTopology).toContain('app-core contracts');
-  expect(sharedTopology).toContain('@sniptale/ui');
+  expect(codeOrganization).toContain('packages/runtime-contracts');
+  expect(codeOrganization).toContain('apps/extension/src/composition/persistence');
+  expect(codeOrganization).toContain('packages/ui');
+  expect(codeOrganization).toContain('app-core contracts');
+  expect(codeOrganization).toContain('@sniptale/ui');
+  expect(codeOrganization).toContain('packages/foundation');
+  expect(codeOrganization).toContain('packages/platform');
+  expect(codeOrganization).not.toContain('packages/legacy-shared');
   expect(runtimeContexts).not.toContain('src/shared/types.ts');
   expect(runtimeContexts).not.toContain('src/shared/storage.ts');
   expect(runtimeContexts).not.toContain('src/shared/db.ts');
   expect(runtimeContexts).not.toContain('src/shared/theme.ts');
-
-  expect(sharedTopology).toContain('packages/foundation');
-  expect(sharedTopology).toContain('packages/runtime-contracts');
-  expect(sharedTopology).toContain('packages/platform');
-  expect(sharedTopology).toContain('packages/ui');
-  expect(sharedTopology).not.toContain('packages/legacy-shared');
 }
 
 function expectFocusedTriggerPaths() {

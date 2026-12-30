@@ -132,17 +132,37 @@ import type {
 import { parseRecordingEntry } from '../../../../composition/persistence/recordings/index.guards';
 import { parseRecordingTelemetryEntry } from '../../../../composition/persistence/recordings/telemetry.guards';
 import { createRecordingMediaId } from '../../../../features/media-hub/media-id';
-import { assertSequenceSources } from '../../../../composition/persistence/review-workspaces/sequence-sources';
-import type { RestoredSequenceSource } from '../../../../composition/persistence/review-workspaces/backup-restore';
+import {
+  assertSequenceSources,
+  type SequenceOriginal,
+} from '../../../../composition/persistence/review-workspaces/sequence-sources';
+import { readSpeedRamps } from '../../../../features/video/review/speed-ramp-storage';
+import { collectReviewAssetReferences } from '../../../../composition/persistence/review-workspaces/asset-refs';
+import {
+  isPortableRampReview,
+  isRampSnapshot,
+  readArchiveSnapshot,
+  type ArchiveSnapshot,
+  type RestoredSequenceSource,
+} from '../../../../composition/persistence/review-workspaces/backup-restore';
 import { putWebSnapshotBackupRestore } from '../../../../composition/persistence/web-snapshots/backup-restore';
 import { parseStoredWebSnapshotRecord } from '../../../../composition/persistence/web-snapshots';
 import type { StoredWebSnapshotRecord } from '../../../../composition/persistence/web-snapshots/contracts';
 import {
+  type ArchiveMediaMetadata,
   linkedQuickEditPrefix,
   parsePortableMediaMetadata,
   preparePortableMediaOriginal,
 } from '../root-codecs/media';
 import type { ArchiveRootPublisher } from '../restore';
+import { publishMediaHubLibraryChanged } from '../../../../features/media-hub/events';
+import { FOLDER_STORES } from '../../../../composition/persistence/library-folders/store';
+import {
+  prepareArchivePlacements,
+  publishArchivePlacements,
+  type ArchiveFolderRestore,
+  type RestoredFolderItem,
+} from '../../../../composition/persistence/library-folders/restore';
 import type { StagedArchiveObject } from '../staging';
 import { rebaseTemporaryLifecycle } from '../restore-lifecycle';
 import {
@@ -221,10 +241,7 @@ async function deleteExistingMediaRoot(args: {
   await args.stores.media.delete(args.mediaId);
 }
 
-function remapMediaIdentity(
-  metadata: ReturnType<typeof parsePortableMediaMetadata>,
-  duplicate: boolean
-) {
+function remapMediaIdentity(metadata: PortableMedia, duplicate: boolean) {
   if (!duplicate) return metadata.entry;
   if (metadata.linkedSourceMediaId) {
     const prefix = metadata.videoReview ? linkedQuickEditPrefix(metadata.entry.source.kind) : '';
@@ -266,7 +283,7 @@ function remapMediaIdentity(
   return { ...metadata.entry, id: newId() };
 }
 
-type PortableMedia = ReturnType<typeof parsePortableMediaMetadata>;
+type PortableMedia = ArchiveMediaMetadata;
 
 type StagedObjectMap = ReadonlyMap<string, StagedArchiveObject>;
 
@@ -495,8 +512,10 @@ async function prepareMediaRoot(args: {
     }
   }
   const sequenceSources = new Map<string, RestoredSequenceSource>();
-  for (const [id, { media, asset }] of sequenceLinks) {
+  const originals = new Map<string, SequenceOriginal>();
+  for (const [id, { media, asset, recordingGroup }] of sequenceLinks) {
     if (!asset) throw new Error('Review sequence original bytes are missing.');
+    originals.set(id, { media, ref: asset, recordingGroup });
     sequenceSources.set(id, {
       mediaId: media.id,
       assetId: asset.assetId,
@@ -612,7 +631,7 @@ async function prepareMediaRoot(args: {
     metadata: args.metadata,
     original,
     reviewAssets,
-    ...(primary ? { sequenceSources } : {}),
+    ...(primary ? { sequenceSources, originals } : {}),
     ...(legacyReviewId ? { projectId: legacyReviewId } : {}),
     ...(source && sourceAsset
       ? {
@@ -766,22 +785,27 @@ async function detectLinkedProjectConflicts(
   stores: MediaRestoreStores,
   prepared: PreparedMediaRoot,
   sourceMediaId: string,
-  id = prepared.media.id
+  id = prepared.media.id,
+  existing?: ArchiveSnapshot | null
 ) {
   const [media, rawImage, rawReview, draft] = await Promise.all([
     stores.media.get(id),
     stores.workspaces.get(id),
-    stores.videoWorkspaces.get(id),
-    stores.videoDrafts.get(id),
+    existing === undefined ? stores.videoWorkspaces.get(id) : existing?.workspace,
+    existing === undefined ? stores.videoDrafts.get(id) : existing?.draft,
   ]);
   if (media !== undefined) throw new Error('A linked project cannot replace a Library original.');
   const image = prepared.workspace ? parseImageWorkspaceEntry(rawImage) : null;
   const sameImage = image?.sourceMediaId === sourceMediaId;
-  const review = prepared.videoReview && parseVideoWorkspace(rawReview);
+  const review = existing?.workspace ?? (prepared.videoReview && parseVideoWorkspace(rawReview));
+  const next = prepared.videoReview?.workspace;
+  const sequence = review?.formatVersion === 5 || review?.formatVersion === 7;
   const sameReview =
-    prepared.videoReview?.workspace.formatVersion === 5
-      ? review?.formatVersion === 5 && review.aggregateId === id
-      : review?.formatVersion !== 5 && review?.sourceMediaId === sourceMediaId;
+    next?.formatVersion === 5 || next?.formatVersion === 7
+      ? sequence && review.aggregateId === id
+      : !sequence &&
+        review?.sourceMediaId === sourceMediaId &&
+        (next?.formatVersion !== 6 || review.sourceAssetId === next.sourceAssetId);
   if (
     (rawImage !== undefined && !sameImage) ||
     ((rawReview !== undefined || draft !== undefined) && !sameReview)
@@ -798,12 +822,15 @@ async function detectLinkedProjectConflicts(
   };
 }
 
-async function publishPreparedMedia(args: {
-  metadata: PortableMedia;
-  objects: StagedObjectMap;
-  prepared: PreparedMediaRoot;
-  stores: MediaRestoreStores;
-}) {
+async function publishPreparedMedia(
+  tx: Parameters<typeof publishStandaloneMediaVideoReview>[0],
+  args: {
+    metadata: PortableMedia;
+    objects: StagedObjectMap;
+    prepared: PreparedMediaRoot;
+    stores: MediaRestoreStores;
+  }
+) {
   const publishSource = !args.prepared.linkedSource && !args.prepared.protectedOriginal;
   if (publishSource) {
     await publishPreparedMediaSourceInTransaction(args.prepared, args.stores);
@@ -818,7 +845,7 @@ async function publishPreparedMedia(args: {
     videoWorkspaces: args.stores.videoWorkspaces,
     videoDrafts: args.stores.videoDrafts,
   });
-  await publishStandaloneMediaVideoReview(args.prepared.videoReview, args.stores);
+  await publishStandaloneMediaVideoReview(tx, args.prepared.videoReview, args.stores);
   if (args.prepared.recording && publishSource) {
     await putRecordingBackupRestore({
       entry: args.prepared.recording,
@@ -859,6 +886,7 @@ async function publishPreparedMedia(args: {
 
 async function commitPreparedMediaRoot(args: {
   metadata: PortableMedia;
+  folders?: ArchiveFolderRestore;
   objects: StagedObjectMap;
   operation: PhysicalDeleteAssetOperation;
   prepared: PreparedMediaRoot;
@@ -870,6 +898,7 @@ async function commitPreparedMediaRoot(args: {
   return runWithIndexedDbMutation(async (db, permit) => {
     const tx = db.transaction(
       [
+        ...FOLDER_STORES,
         MEDIA_LIBRARY_STORE,
         ASSET_RESIDENCY_STORE,
         SYNC_CAPTURE_STORE,
@@ -940,7 +969,15 @@ async function commitPreparedMediaRoot(args: {
       for (const source of args.prepared.sequenceLinks.values())
         if (source !== linked) await assertLinkedProjectSourceCurrent(tx, source);
       const sequence = args.prepared.videoReview?.workspace;
-      if (sequence?.formatVersion === 5) await assertSequenceSources(tx, sequence, sequence);
+      if (sequence?.formatVersion === 5 || sequence?.formatVersion === 7)
+        await assertSequenceSources(tx, sequence, sequence);
+      let existing: ArchiveSnapshot | null | undefined;
+      if (args.prepared.videoReview && isRampSnapshot(args.prepared.videoReview)) {
+        if (!linked || (await readEnabledCaptureProfile(tx)))
+          throw new Error('Review archive requires compatible sync capture.');
+        existing = await readArchiveSnapshot(tx, args.prepared.media.id, readSpeedRamps);
+        if (existing) await assertSequenceSources(tx, existing.workspace, existing.workspace);
+      }
       const protectedSource = args.prepared.protectedOriginal;
       const legacyProjectId = args.prepared.legacyProjectId;
       if (protectedSource) {
@@ -956,7 +993,13 @@ async function commitPreparedMediaRoot(args: {
           )
         : null;
       const nativeConflict = linked
-        ? await detectLinkedProjectConflicts(stores, args.prepared, linked.media.id)
+        ? await detectLinkedProjectConflicts(
+            stores,
+            args.prepared,
+            linked.media.id,
+            args.prepared.media.id,
+            existing
+          )
         : await detectMediaConflicts(stores, args.prepared);
       const conflict = {
         ...nativeConflict,
@@ -1039,13 +1082,39 @@ async function commitPreparedMediaRoot(args: {
       await rebaseRestoredVideoReview(
         tx,
         args.prepared,
-        Boolean(legacyProjectConflict?.conflict || (linked && conflict.conflict))
+        Boolean(legacyProjectConflict?.conflict || (linked && conflict.conflict)),
+        existing
       );
       const replacedProjectId = legacyProjectConflict?.conflict
         ? legacyProjectId
         : linked && conflict.conflict
           ? args.prepared.media.id
           : null;
+      const items: RestoredFolderItem[] = [];
+      if (!protectedSource && (linked || args.prepared.media.savedIndependently !== false)) {
+        const kind = linked
+          ? args.prepared.workspace
+            ? 'image-project'
+            : 'video-review'
+          : 'media';
+        items.push({
+          source: { kind, id: args.metadata.entry.id },
+          target: { kind, id: args.prepared.media.id },
+        });
+      }
+      if (legacyProjectId) {
+        const kind = args.prepared.workspace ? 'image-project' : 'video-review';
+        items.push({
+          source: { kind, id: legacyProjectId },
+          target: { kind, id: legacyProjectId },
+        });
+      }
+      const placements = await prepareArchivePlacements(
+        tx,
+        args.session.strategy,
+        args.folders,
+        items
+      );
       const released = replacedProjectId
         ? await deleteMediaSidecars(tx, replacedProjectId, args.operation)
         : null;
@@ -1072,7 +1141,12 @@ async function commitPreparedMediaRoot(args: {
         if (args.prepared.media.kind === 'image' || args.prepared.media.kind === 'screenshot')
           await restoreImageWorkspaceIdentity(tx, args.prepared.media.id);
       }
-      await publishPreparedMedia({ ...args, stores });
+      if (released && existing && isRampSnapshot(existing)) {
+        // The legacy sidecar owner cannot enumerate references in physical 9/10 rows.
+        for (const ref of collectReviewAssetReferences(existing.workspace))
+          released.add(ref.slice('project-asset:'.length));
+      }
+      await publishPreparedMedia(tx, { ...args, stores });
       if (released) await releaseUnpublishedProjectAssets(tx, released, args.operation);
       if (args.cursorStage) {
         if (!args.prepared.recording || !args.metadata.recording?.cursorAttachment)
@@ -1118,7 +1192,9 @@ async function commitPreparedMediaRoot(args: {
         }
       );
       await captureRestoredMedia(tx, args.prepared);
+      await publishArchivePlacements(tx, placements);
       await tx.done;
+      if (placements.length) publishMediaHubLibraryChanged('update', []);
       return { conflicted: conflict.conflict, imported: true };
     } catch (error) {
       try {
@@ -1168,10 +1244,13 @@ function retainedMediaAssetIds(args: {
 export const mediaLibraryRootPublisher: ArchiveRootPublisher = {
   profile: 'media:library-item',
   prepareStaged: replaceSanitizedSnapshotPackage,
-  async checkpointSkipIfExisting({ envelope, session }) {
+  async checkpointSkipIfExisting({ envelope, session, reviewReader }) {
     const metadata = parsePortableMediaMetadata(envelope.metadata, {
       allowLibraryRelationships: true,
+      reader: reviewReader,
     });
+    // Validate the existing editor history and its originals before recording Skip.
+    if (metadata.videoReview && isPortableRampReview(metadata.videoReview)) return false;
     return runWithIndexedDbMutation(async (db) => {
       const store = metadata.linkedSourceMediaId
         ? metadata.workspace
@@ -1197,9 +1276,10 @@ export const mediaLibraryRootPublisher: ArchiveRootPublisher = {
       return true;
     });
   },
-  async publish({ envelope, session, staged, journal, lifecyclePermit }) {
+  async publish({ envelope, session, staged, journal, lifecyclePermit, folders, reviewReader }) {
     const metadata = parsePortableMediaMetadata(envelope.metadata, {
       allowLibraryRelationships: true,
+      reader: reviewReader,
     });
     const objects = objectMap(staged);
     const prepared = await prepareMediaRoot({
@@ -1286,6 +1366,7 @@ export const mediaLibraryRootPublisher: ArchiveRootPublisher = {
     }
     const result = await commitPreparedMediaRoot({
       metadata,
+      ...(folders ? { folders } : {}),
       objects,
       operation,
       prepared,

@@ -17,19 +17,12 @@ const GLASS_SELECT_PANEL_TRIGGER_SURFACE_CLASS_NAME = [
 const GLASS_SELECT_ACCENT_RING_CLASS_NAME =
   'focus-visible:ring-2 focus-visible:ring-[color:color-mix(in_srgb,var(--sniptale-color-accent)_20%,transparent)]';
 
-const GLASS_SELECT_MENU_POPUP_SURFACE_CLASS_NAME = [
-  'bg-[linear-gradient(180deg,',
-  'color-mix(in_srgb,var(--sniptale-color-surface-panel)_99%,var(--sniptale-color-surface-canvas)_1%),',
-  'color-mix(in_srgb,var(--sniptale-color-surface-panel)_96%,var(--sniptale-color-surface-canvas)_4%)),',
-  'var(--sniptale-color-surface-canvas)]',
-].join('');
+// Tailwind scans complete classes. Keep the opaque panel even if the gradient is unavailable.
+const GLASS_SELECT_MENU_POPUP_SURFACE_CLASS_NAME =
+  'bg-surface-panel [background-image:var(--sniptale-control-popup-menu-gradient)]';
 
-const GLASS_SELECT_MENU_PANEL_SURFACE_CLASS_NAME = [
-  'bg-[linear-gradient(180deg,',
-  'color-mix(in_srgb,var(--sniptale-color-surface-panel)_100%,var(--sniptale-color-surface-canvas)_0%),',
-  'color-mix(in_srgb,var(--sniptale-color-surface-panel)_97%,var(--sniptale-color-surface-canvas)_3%)),',
-  'var(--sniptale-color-surface-canvas)]',
-].join('');
+const GLASS_SELECT_MENU_PANEL_SURFACE_CLASS_NAME =
+  'bg-surface-panel [background-image:var(--sniptale-control-menu-gradient)]';
 
 const GLASS_SELECT_MENU_PANEL_SHADOW_CLASS_NAME = [
   'shadow-[0_20px_32px_color-mix(in_srgb,var(--sniptale-color-overlay)_18%,transparent),',

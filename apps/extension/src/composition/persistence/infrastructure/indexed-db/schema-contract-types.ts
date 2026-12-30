@@ -7,6 +7,8 @@ export type PersistenceDomainId =
   | 'diagnostics'
   | 'editorAssets'
   | 'editorVectorLibrary'
+  | 'fontLibrary'
+  | 'libraryFolders'
   | 'effects'
   | 'mediaLibrary'
   | 'recordings'

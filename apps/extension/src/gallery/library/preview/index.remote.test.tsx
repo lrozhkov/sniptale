@@ -194,31 +194,35 @@ function remoteButton(key: string) {
   if (!node) throw new Error(`Missing remote action ${key}`);
   return node;
 }
-it('opens the committed native identity after selected preparation and snapshot reload', async () => {
-  const item = remoteItem();
-  const native = createMediaItem({
-    id: item.remote.selection.rootId,
-    entityId: item.remote.selection.rootId,
-  });
-  prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'replica' });
-  waitReplicaMock.mockResolvedValueOnce({
-    kind: 'operation',
-    job: { state: 'ready' },
-    completion: { kind: 'replica', selection: item.remote.selection },
-  });
-  loadNativeSnapshotMock.mockResolvedValueOnce({ nextItems: [item, native] });
-  render(createProps({ item }));
-  expect(container?.querySelector('input')).toBeNull();
-  expect(container?.querySelector('[data-ui="preview.actions"]')).toBeNull();
-  await act(async () => remoteButton('remoteDownloadOpen').click());
-  expect(prepareReplicaMock).toHaveBeenCalledWith(item.remote.selection);
-  expect(loadNativeSnapshotMock).toHaveBeenCalledWith({
-    includeRemote: false,
-    signal: expect.any(AbortSignal),
-  });
-  expect(openNativeEditorMock).toHaveBeenCalledWith(native);
-  expect(openNativeEditorMock).not.toHaveBeenCalledWith(item);
-});
+it.each(['image', 'web-archive'] as const)(
+  'opens the committed native %s after selected preparation and snapshot reload',
+  async (kind) => {
+    const item = createRemoteRootGalleryItem({ ...remoteItem().remote, kind });
+    const native = createMediaItem({
+      kind,
+      id: item.remote.selection.rootId,
+      entityId: item.remote.selection.rootId,
+    });
+    prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'replica' });
+    waitReplicaMock.mockResolvedValueOnce({
+      kind: 'operation',
+      job: { state: 'ready' },
+      completion: { kind: 'replica', selection: item.remote.selection },
+    });
+    loadNativeSnapshotMock.mockResolvedValueOnce({ nextItems: [item, native] });
+    render(createProps({ item }));
+    expect(container?.querySelector('input')).toBeNull();
+    expect(container?.querySelector('[data-ui="preview.actions"]')).toBeNull();
+    await act(async () => remoteButton('remoteDownloadOpen').click());
+    expect(prepareReplicaMock).toHaveBeenCalledWith(item.remote.selection);
+    expect(loadNativeSnapshotMock).toHaveBeenCalledWith({
+      includeRemote: false,
+      signal: expect.any(AbortSignal),
+    });
+    expect(openNativeEditorMock).toHaveBeenCalledWith(native);
+    expect(openNativeEditorMock).not.toHaveBeenCalledWith(item);
+  }
+);
 
 it('reports a rejected editor launch and allows opening the remote project again', async () => {
   const item = remoteItem();
@@ -510,6 +514,7 @@ it('queues the selected competing version without preparing files or opening an 
   const item = createRemoteRootGalleryItem({
     ...original.remote,
     conflict: true,
+    deleted: true,
     versions: [
       { selection: first, label: 'Edited version', deleted: false },
       { selection: deleted, label: 'Deleted version', deleted: true },
@@ -525,6 +530,7 @@ it('queues the selected competing version without preparing files or opening an 
   });
   render(createProps({ item }));
   expect(remoteButton('remoteDownloadOpen').disabled).toBe(true);
+  expect(remoteButton('remoteChooseDeletion').disabled).toBe(false);
   const choose = [...(container?.querySelectorAll('button') ?? [])].find((button) =>
     button.textContent?.includes('Edited version')
   );
@@ -902,4 +908,44 @@ it('keeps adjacent navigation available while previewing remote materials', () =
   );
   act(() => next?.click());
   expect(onNext).toHaveBeenCalledOnce();
+});
+
+it('prepares an item in Trash without opening it or restoring it implicitly', async () => {
+  const lifecycle = { storageClass: 'library' as const, savedAt: 1, updatedAt: 2, trashedAt: 2 };
+  const item = createRemoteRootGalleryItem({ ...remoteItem().remote, lifecycle });
+  const native = createMediaItem({ entityId: item.remote.selection.rootId, lifecycle });
+  prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'trash' });
+  waitReplicaMock.mockResolvedValueOnce({
+    kind: 'operation',
+    job: { state: 'ready' },
+    completion: { kind: 'replica', selection: item.remote.selection },
+  });
+  loadNativeSnapshotMock.mockResolvedValueOnce({ nextItems: [native] });
+  render(createProps({ item, trashMode: true }));
+  await act(async () => remoteButton('remotePrepareTrash').click());
+  expect(prepareReplicaMock).toHaveBeenCalledWith(item.remote.selection);
+  expect(openNativeEditorMock).not.toHaveBeenCalled();
+  expect(container?.textContent).not.toContain('gallery.app.remoteFailed');
+});
+
+it('downloads a saved export by its own card without opening or rendering its project', async () => {
+  const item = createRemoteRootGalleryItem({
+    ...remoteItem().remote,
+    kind: 'scenario',
+    selection: { ...remoteItem().remote.selection, rootKind: 'scenario-project' },
+    scenarioExport: { id: 'saved', projectId: 'remote-root', format: 'html' },
+  });
+  const props = createProps({ item });
+  render(props);
+  const find = () =>
+    [...container!.querySelectorAll('button')].find(
+      (button) => button.textContent === 'gallery.preview.downloadOriginal'
+    );
+  await act(async () => find()!.click());
+  expect(props.onDownload).toHaveBeenCalledOnce();
+  expect(prepareReplicaMock).not.toHaveBeenCalled();
+  expect(openNativeEditorMock).not.toHaveBeenCalled();
+  render(createProps({ item: createRemoteRootGalleryItem({ ...item.remote, unavailable: true }) }));
+  expect(find()).toBeUndefined();
+  expect(container?.textContent).toContain('gallery.folders.missing');
 });

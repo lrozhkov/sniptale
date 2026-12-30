@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, MousePointer2, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
+import { ChevronLeft, ChevronRight, MousePointer2, RotateCcw, Trash2 } from 'lucide-react';
 import {
   CameraFollowMovementChoice,
   CameraFollowZoneChoice,
@@ -119,7 +120,7 @@ function clampUnit(value: number): number {
 }
 
 /** Projects normalized [0, 1] cursor coordinates into the 184x72 schematic SVG space. */
-export function projectCursorSchematicPoint(point: { x: number; y: number }): {
+function projectCursorSchematicPoint(point: { x: number; y: number }): {
   x: number;
   y: number;
 } {
@@ -147,7 +148,7 @@ export function CursorPointSchematic({
 }: {
   x: number;
   y: number;
-  prev: { x: number; y: number };
+  prev?: { x: number; y: number } | undefined;
   next?: { x: number; y: number } | undefined;
   disabled: boolean;
   dataUi: string;
@@ -186,7 +187,7 @@ export function CursorPointSchematic({
     };
   };
   const active = schematicPosition(draft ?? { x, y });
-  const from = schematicPosition(prev);
+  const from = prev ? schematicPosition(prev) : null;
   const to = next ? schematicPosition(next) : null;
   return (
     <svg
@@ -235,10 +236,10 @@ export function CursorPointSchematic({
       }}
     >
       <g stroke="currentColor" strokeWidth="2" strokeDasharray="4 3">
-        <line x1={from.x} y1={from.y} x2={active.x} y2={active.y} />
+        {from ? <line x1={from.x} y1={from.y} x2={active.x} y2={active.y} /> : null}
         {to ? <line x1={active.x} y1={active.y} x2={to.x} y2={to.y} /> : null}
       </g>
-      <circle cx={from.x} cy={from.y} r="3" fill="currentColor" opacity="0.6" />
+      {from ? <circle cx={from.x} cy={from.y} r="3" fill="currentColor" opacity="0.6" /> : null}
       {to ? <circle cx={to.x} cy={to.y} r="3" fill="currentColor" opacity="0.6" /> : null}
       <circle
         cx={active.x}
@@ -370,7 +371,7 @@ function CursorKeyActions({
           select(id, props.time);
         }}
       >
-        <Plus size={15} aria-hidden="true" />
+        <InspectorAddIcon />
       </ReviewButton>
       <ReviewButton
         className={`${reviewDeleteButtonClassName} !w-full justify-center`}
@@ -399,8 +400,14 @@ function CursorPositionFields({
   props: CursorPathEditorProps;
 }) {
   const { selected, keys, select, field, editable, change, constrained, controls } = state;
-  const selectedIndex = selected ? keys.findIndex((key) => key.id === selected.id) : -1;
-  const prevKey = selectedIndex > 0 ? keys[selectedIndex - 1] : undefined;
+  const segmentKeys = props.recordedKey
+    ? props.path.segments.find((segment) => segment.id === props.recordedKey?.segmentId)?.keys
+    : state.segment?.keys;
+  const prevKey = selected && segmentKeys?.findLast((key) => key.time < selected.time);
+  const nextTime = selected && segmentKeys?.find((key) => key.time > selected.time)?.time;
+  // At coincident times the last key is the effective endpoint on both sides.
+  const nextKey =
+    nextTime === undefined ? undefined : segmentKeys?.findLast((key) => key.time === nextTime);
   return (
     <div className="sniptale-parameter-stack">
       <ReviewDetails
@@ -414,7 +421,8 @@ function CursorPositionFields({
             <CursorPointSchematic
               x={selected.x}
               y={selected.y}
-              prev={prevKey ?? { x: 0.1, y: 0.85 }}
+              prev={prevKey}
+              next={nextKey}
               disabled={!editable || props.disabled}
               dataUi="cursorFocusPath.pointSchematic"
               onCommit={(point) => change(point)}
@@ -424,7 +432,6 @@ function CursorPositionFields({
             <CursorCurveSchematic curve={selected.interpolation} />
             <SegmentedRow<'linear' | 'smooth' | 'hold'>
               columns={3}
-              layout="stacked"
               ariaLabel={translate('videoEditor.sidebar.cursorFocusCurve')}
               label={translate('videoEditor.sidebar.cursorFocusCurve')}
               value={selected.interpolation}
@@ -603,14 +610,12 @@ export function ReviewCursorPathSettings(props: {
       </ReviewCameraFollowSettings>
 
       <ReviewButton
+        leadingIcon={RotateCcw}
         label={translate('videoEditor.sidebar.cursorFocusReset')}
         className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
         disabled={props.disabled}
         onClick={() => props.onChange(undefined)}
-      >
-        <RotateCcw size={14} aria-hidden />
-        {translate('videoEditor.sidebar.cursorFocusReset')}
-      </ReviewButton>
+      />
     </fieldset>
   );
 }
@@ -624,7 +629,7 @@ export function ReviewCameraFollowSettings(props: {
   disabled?: boolean;
   legacySensitivity: number;
   onChange(settings: CameraFollowSettings): void;
-  onReset(): void;
+  onReset?(): void;
 }) {
   const settings = props.settings;
   const label = (key: Parameters<typeof translate>[0]) => translate(key);
@@ -671,7 +676,10 @@ export function ReviewCameraFollowSettings(props: {
     />
   );
   return (
-    <fieldset className="sniptale-parameter-stack m-0 border-0 p-0" data-ui="cameraFollow.settings">
+    <fieldset
+      className="sniptale-parameter-stack m-0 border-0 p-0"
+      data-ui={props.global ? 'cameraFollow.settings' : undefined}
+    >
       <CameraFollowZoneChoice
         settings={settings}
         disabled={props.disabled}
@@ -718,13 +726,10 @@ export function ReviewCameraFollowSettings(props: {
           ? number('minimumScale', 'videoEditor.sidebar.cameraMinimumScale', 1, 4)
           : null}
       </ReviewDetails>
-      {(!props.global || !props.inherited) && (
+      {props.global && props.onReset && !props.inherited && (
         <ReviewButton
-          label={label(
-            props.global
-              ? 'videoEditor.sidebar.cameraResetDefaults'
-              : 'videoEditor.sidebar.cameraResetPolicy'
-          )}
+          leadingIcon={RotateCcw}
+          label={label('videoEditor.sidebar.cameraResetDefaults')}
           className={`${reviewTextButtonClassName} review-inspector-parameter-command justify-start`}
           disabled={props.inherited || props.disabled}
           onClick={props.onReset}

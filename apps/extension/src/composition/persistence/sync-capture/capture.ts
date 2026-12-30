@@ -561,6 +561,9 @@ export async function captureRootCheckpointInTransaction(
             : await captureScenarioProjectInTransaction(tx, expected.rootId, {
                 checkpoint,
               });
+  // Initial retries have no accepted predecessor. An empty result cannot settle the refusal.
+  if (pending.enrollmentFailure && captured?.rootKey !== pending.rootKey)
+    throw new UnsupportedSyncCaptureGraphError();
   // An unchanged review has no new snapshot. The consumed native work is already represented.
   report('acknowledged');
   return captured;

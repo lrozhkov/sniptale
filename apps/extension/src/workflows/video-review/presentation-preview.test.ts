@@ -99,7 +99,7 @@ it('uses the original late sequence lattice and a bounded unpublished writer', a
   expect(blob.type).toBe('video/mp4');
 });
 
-it('keeps ordinary voiceover offsets and authored mute source-native in a bounded preview', async () => {
+it.each([false, true])('keeps dips and mutes at the join with gain %s', async (corrected) => {
   const { createQuickEditAdvancedState } =
     await import('../../features/video/review/advanced/defaults');
   const { createNewWorkspacePresentationSettings } =
@@ -107,10 +107,21 @@ it('keeps ordinary voiceover offsets and authored mute source-native in a bounde
   const { preparePresentationPreview, renderPresentationPreview } =
     await import('./presentation-preview');
   const { buildReviewExportClipPlan } = await import('./export-lifecycle');
+  const { createBookendImagePresentation } =
+    await import('../../features/video/project/scene/bookend-media');
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   advanced.ui.tracks.audio = true;
   advanced.presentation = createNewWorkspacePresentationSettings();
+  advanced.presentation.intro = {
+    mode: 'image',
+    image: {
+      ...createBookendImagePresentation(),
+      assetId: 'project-asset:intro',
+      width: 320,
+      height: 180,
+    },
+  };
   advanced.audio.originalSpeech = {
     enabled: true,
     transcript: {
@@ -149,14 +160,27 @@ it('keeps ordinary voiceover offsets and authored mute source-native in a bounde
     },
   ];
   advanced.audio.original.ranges = [{ id: 'mute', start: 4, end: 8, volume: 0 }];
+  if (corrected) {
+    advanced.audio.normalization = 'tutorial-v1';
+    advanced.audio.speechEnhancement = [
+      {
+        kind: 'original',
+        id: 'original',
+        denoise: false,
+        phrases: [{ start: 5, end: 6, gain: 1.2, clarity: false }],
+      },
+    ];
+  }
   const input: import('./presentation-preview').PresentationPreviewInput = {
     file: new Blob(),
     advanced,
+    readMasterGain: () => 0.6,
+    readPeakDips: () => [{ start: 143880, end: 144360, db: 6 }],
     index: {
       duration: 10,
       boundaries: [0, 10],
       videoCodec: 'avc',
-      audioCodec: null,
+      audioCodec: corrected ? 'aac' : null,
       container: 'mp4',
       rotation: 0,
       width: 320,
@@ -181,14 +205,14 @@ it('keeps ordinary voiceover offsets and authored mute source-native in a bounde
     fragmentOffset: 3,
     readProjectAsset: async () => new Blob(['accepted']),
   };
-  const plan = preparePresentationPreview(input, 'outro', {
+  const plan = preparePresentationPreview(input, 'intro', {
     renderer: 'gpu',
     rasterPreset: 'current',
     frameRate: 'current',
     pausedQuality: 'same',
     showFrameRate: false,
   });
-  const blob = await renderPresentationPreview(input, plan, 'end', new AbortController().signal, {
+  const blob = await renderPresentationPreview(input, plan, 'join', new AbortController().signal, {
     audio: (args) =>
       buildReviewExportClipPlan(args, {
         openAudioSource: async () => ({
@@ -206,6 +230,16 @@ it('keeps ordinary voiceover offsets and authored mute source-native in a bounde
       expect(args.exportAudio!.originalRanges).toEqual([
         { id: 'mute', start: 4, end: 8, volume: 0 },
       ]);
+      expect(args.exportAudio!.masterGain).toBe(corrected ? 0.6 : undefined);
+      expect(args.exportAudio!.peakDips).toEqual([{ start: -120, end: 360, db: 6 }]);
+      if (corrected) {
+        expect(args.exportAudio!.originalProcessing?.segments).toEqual(
+          (await import('../../features/video/review/timeline')).buildReviewTimeMap(10, input.edits)
+        );
+        expect(args.exportAudio!.originalProcessing?.configuration).toMatchObject({
+          speechLevels: advanced.audio.speechEnhancement![0]!.phrases,
+        });
+      }
       await args.writer.writeAt(0, new Blob(['clip']));
       return {
         videoPackets: 1,

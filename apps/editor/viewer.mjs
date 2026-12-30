@@ -2,7 +2,8 @@ const { location, history, document, navigator } = globalThis;
 const russian = navigator.language.startsWith('ru');
 const status = document.createElement('div');
 status.style.cssText =
-  'position:fixed;inset:0;display:grid;place-items:center;background:#141417;padding:24px;text-align:center';
+  'position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;' +
+  'background:var(--sniptale-color-surface-canvas,#141417);color:var(--sniptale-color-text-primary,#fafafa)';
 status.textContent = russian ? 'Подключение к Sniptale…' : 'Connecting to Sniptale…';
 document.body.append(status);
 const listeners = new Set();
@@ -82,6 +83,57 @@ const key = address.hash.slice(1);
 const failed = russian
   ? 'Откройте свежую приватную ссылку через sniptale-editor show.'
   : 'Open a fresh private link with sniptale-editor show.';
+// The parent never retains a frame object graph, a settings grant or an edit request in the draft.
+function copyPaletteDraft(value) {
+  const { mode, family, overrides, version, input, reset } = value ?? {};
+  const { generation, revision } = version ?? {};
+  if (
+    !['light', 'dark'].includes(mode) ||
+    !['sniptale', 'neutral', 'nature', 'warm'].includes(family) ||
+    typeof generation !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(generation) ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    !overrides
+  )
+    return;
+  const draft = { mode, family, overrides: {}, version: { generation, revision } };
+  const fields = [
+    'accent',
+    'canvas',
+    'panel',
+    'text',
+    'secondary',
+    'field',
+    'border',
+    'hover',
+    'selected',
+    'focus',
+  ];
+  for (const key of fields) {
+    if (!Object.hasOwn(overrides, key)) continue;
+    const hex = overrides[key];
+    if (typeof hex !== 'string' || !/^#[a-fA-F0-9]{6}$/.test(hex)) return;
+    draft.overrides[key] = hex;
+  }
+  if (Object.hasOwn(overrides, 'legacy')) {
+    if (
+      overrides.legacy !== true ||
+      !['nature', 'warm'].includes(family) ||
+      !Object.keys(draft.overrides).length
+    )
+      return;
+    draft.overrides.legacy = true;
+  }
+  if (reset === true) draft.reset = true;
+  if (input) {
+    const { field, value: text } = input;
+    if (fields.includes(field) && typeof text === 'string' && /^#?[a-fA-F0-9]{0,6}$/.test(text))
+      draft.input = { field, value: text };
+  }
+  return draft;
+}
+
 function connect(token) {
   // Reload and history restoration follow the live session, even before the next URL update.
   const navigation = globalThis.performance.getEntriesByType('navigation')[0];
@@ -105,23 +157,70 @@ function connect(token) {
     preferences.add(listener);
     return () => preferences.delete(listener);
   };
-  const cached = new Map();
-  let settings;
-  function refreshSettings() {
-    const frame = document.querySelector('iframe[data-editor-settings]');
-    if (!frame) return;
-    if (settings) forgetPrivate(settings.grant);
-    settings = undefined;
-    frame.setAttribute('src', frame.src);
+  function publishPreferences(area, values) {
+    const changes = Object.fromEntries(
+      Object.entries(values).map(([key, newValue]) => [key, { newValue }])
+    );
+    for (const listener of preferences) listener(changes, area);
   }
-  const owned = (frame) =>
-    frame &&
-    frame === document.querySelector('iframe[data-editor-settings]')?.contentWindow &&
-    frame.location.pathname === '/apps/extension/src/settings/index.html' &&
-    frame.location.origin === location.origin;
+  const cached = new Map();
+  async function refreshPreferences(action) {
+    const read = connection.configure({ action });
+    const pending = cached.get(action);
+    const values = await read;
+    // A broadcast can invalidate this read while the reconnect is in progress.
+    if (cached.get(action) !== pending) return;
+    if (action === 'appearance') publishPreferences('local', values);
+    else publishPreferences('sync', { sniptale_settings: values });
+  }
+  let settings;
+  let entering;
+  let recovery;
+  const settingsFrame = () => document.querySelector('iframe[data-editor-settings]');
+  function owned(frame) {
+    try {
+      return (
+        frame &&
+        frame === settingsFrame()?.contentWindow &&
+        frame.location.pathname === '/apps/extension/src/settings/index.html' &&
+        frame.location.origin === location.origin
+      );
+    } catch {
+      return false;
+    }
+  }
+  const sameDocument = (entry) =>
+    entry.generation === opening && owned(entry.frame) && entry.document === entry.frame.document;
+  function captureSettings() {
+    entering = undefined;
+    const previous = settings;
+    if (!previous) return;
+    forgetPrivate(previous.grant);
+    settings = undefined;
+    recovery = undefined;
+    if (!sameDocument(previous)) return;
+    try {
+      const draft = copyPaletteDraft(previous.read ? previous.read() : previous.draft);
+      if (draft && sameDocument(previous))
+        recovery = { element: new WeakRef(settingsFrame()), generation: opening, draft };
+    } catch {
+      // Navigation can discard a frame as it hands off the draft.
+    }
+  }
+  function refreshSettings() {
+    captureSettings();
+    const frame = settingsFrame();
+    if (recovery?.element.deref() !== frame || recovery?.generation !== opening)
+      recovery = undefined;
+    frame?.setAttribute('src', frame.src);
+  }
   const closeSettings = () => {
+    recovery = undefined;
+    entering = undefined;
     if (!settings) return;
     const { grant } = settings;
+    settings.draft = undefined;
+    settings.read = undefined;
     forgetPrivate(grant);
     settings = undefined;
     void connection.read({ kind: 'settings-close', grant }).catch(() => undefined);
@@ -129,14 +228,32 @@ function connect(token) {
   connection.closeSettings = closeSettings;
   connection.enterSettings = async (frame, challenge) => {
     if (!owned(frame)) throw Error('denied');
-    closeSettings();
-    const grant = await connection.read({ kind: 'settings-open', challenge });
-    if (!owned(frame)) throw Error('denied');
-    settings = { frame, grant };
+    if (settings) closeSettings();
+    const request = { frame, generation: opening, document: frame.document };
+    entering = request;
+    let grant;
+    try {
+      grant = await connection.read({ kind: 'settings-open', challenge });
+    } catch (error) {
+      if (entering === request) closeSettings();
+      throw error;
+    }
+    if (entering !== request || !sameDocument(request)) {
+      if (entering === request) closeSettings();
+      void connection.read({ kind: 'settings-close', grant }).catch(() => undefined);
+      throw Error('denied');
+    }
+    entering = undefined;
+    const entry = { ...request, grant };
+    if (recovery?.element.deref() === settingsFrame() && recovery?.generation === opening)
+      entry.draft = recovery.draft;
+    recovery = undefined;
+    settings = entry;
+    const currentFrame = () => settings === entry && sameDocument(entry);
     frame.addEventListener(
       'pagehide',
       () => {
-        if (settings?.grant === grant) closeSettings();
+        if (settings === entry) closeSettings();
       },
       { once: true }
     );
@@ -147,7 +264,24 @@ function connect(token) {
       transitions,
       journal: () => connection.read({ kind: 'journal', grant }),
       journalFile: () => connection.read({ kind: 'journal-file', grant }),
-      configure: (input) => configure(input, grant),
+      configure: (input) =>
+        currentFrame() ? configure(input, grant) : Promise.reject(Error('denied')),
+      paletteDraft: {
+        bind(read) {
+          if (!currentFrame()) return () => {};
+          entry.read = read;
+          return () => {
+            if (entry.read === read) entry.read = undefined;
+          };
+        },
+        has: () => currentFrame() && !!entry.draft,
+        take() {
+          if (!currentFrame()) return;
+          const draft = entry.draft;
+          entry.draft = undefined;
+          return draft;
+        },
+      },
       effect: (input) =>
         call({
           type: 'edit',
@@ -179,7 +313,10 @@ function connect(token) {
         });
         cached.set(key, result);
       }
-      return cached.get(key).then((value) => structuredClone(value));
+      const read = cached.get(key);
+      return read.then((value) =>
+        cached.get(key) === read ? structuredClone(value) : configure({ action: key })
+      );
     }
     if (input.action === 'ai' && input.message?.type === 'AI_SETTINGS_QUERY')
       return connection.read({ kind: 'ai-query', input, grant });
@@ -238,6 +375,8 @@ function connect(token) {
       version: current?.version() ?? opening,
       change: { kind: 'navigate', projectId },
     });
+  connection.duplicateProject = (generation, version) =>
+    call({ type: 'edit', generation, version, change: { kind: 'duplicate-project' } });
   connection.newProject = (generation, version, sourceId) =>
     call({ type: 'edit', generation, version, change: { kind: 'new-project', sourceId } });
   connection.create = (id) =>
@@ -254,6 +393,8 @@ function connect(token) {
   connection.retention = (input) =>
     connection.request(opening, opening, { kind: 'retention', input });
   connection.views = (input) => connection.request(opening, opening, { kind: 'views', input });
+  connection.folderChange = (input) =>
+    connection.request(opening, opening, { kind: 'folder-change', input });
   connection.libraryChange = (input) =>
     connection.request(opening, opening, { kind: 'library-change', input });
   connection.libraryFile = (file, action, signal) =>
@@ -346,7 +487,7 @@ function connect(token) {
         payload.change?.input?.action === 'dictate'
           ? 180000
           : ['restore', 'archive'].includes(payload.change?.kind) ||
-              payload.query?.kind === 'archive-pending'
+              ['archive-pending', 'library-zip'].includes(payload.query?.kind)
             ? 3600000
             : payload.change?.kind === 'configure' ||
                 payload.query?.kind === 'waveform' ||
@@ -370,7 +511,9 @@ function connect(token) {
         grant,
         edit: payload.type === 'edit',
         restore: payload.change?.kind === 'restore',
-        navigation: ['navigate', 'create', 'new-project'].includes(payload.change?.kind),
+        navigation: ['navigate', 'create', 'new-project', 'duplicate-project'].includes(
+          payload.change?.kind
+        ),
       });
       socket.send(raw);
     });
@@ -400,8 +543,9 @@ function connect(token) {
     socket.onmessage = receive;
     socket.onclose = () => {
       ready = false;
+      captureSettings();
+      if (leaving || problem) recovery = undefined;
       forgetPrivate();
-      settings = undefined;
       if (leaving) return;
       status.style.display = 'grid';
       if (problem) {
@@ -432,10 +576,7 @@ function connect(token) {
       if (message.preferences) {
         const { values, area } = message.preferences;
         cached.delete(area === 'local' ? 'appearance' : 'preferences');
-        const changes = Object.fromEntries(
-          Object.entries(values).map(([key, newValue]) => [key, { newValue }])
-        );
-        for (const listener of preferences) listener(changes, area);
+        publishPreferences(area, values);
         return;
       }
       if (message.reply) {
@@ -493,27 +634,16 @@ function connect(token) {
       const refreshFrame = opening && (!ready || opening !== message.generation);
       const outstanding = [...calls];
       const rejoining = !ready;
+      if (!ready || refreshFrame) cached.clear();
       if (!ready) {
         const reconnect = Boolean(opening);
-        cached.clear();
         ready = true;
         if (reconnect) {
           queueMicrotask(() => globalThis.dispatchEvent(new Event('sniptale-video-status')));
-          queueMicrotask(
-            () =>
-              void connection
-                .configure({ action: 'appearance' })
-                .then((values) => {
-                  for (const listener of preferences)
-                    listener(
-                      Object.fromEntries(
-                        Object.entries(values).map(([key, newValue]) => [key, { newValue }])
-                      ),
-                      'local'
-                    );
-                })
-                .catch(() => undefined)
-          );
+          queueMicrotask(() => {
+            void refreshPreferences('appearance').catch(() => undefined);
+            void refreshPreferences('preferences').catch(() => undefined);
+          });
         }
         projectId = null;
         delay = 300;
@@ -555,6 +685,7 @@ function connect(token) {
     'pagehide',
     () => {
       leaving = true;
+      closeSettings();
       clearTimeout(retry);
       socket.close();
     },

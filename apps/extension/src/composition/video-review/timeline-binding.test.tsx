@@ -16,7 +16,12 @@ import type { ReviewAnnotationEffect } from '../../features/video/review/annotat
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { LoadedReview } from './use-session';
 import { useReviewEditorState } from './use-editor-state';
+import { createSequence } from '../../features/video/review/montage/clips';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { ReviewSequenceContext } from './use-sequence';
+import { createReviewAnnotationGeometry } from './annotation-effects-geometry';
 import { ReviewTimelineBinding } from './timeline-binding';
+import type { ReviewPlaybackRange } from './playback-range';
 import type { ReviewTimelinePreviewCallbacks } from './timeline';
 import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
@@ -221,6 +226,8 @@ function BindingHarness({
   onState,
   onAdd,
   onAddText,
+  onPlaybackRange,
+  onOpenExport,
   failure,
   clock,
   commands,
@@ -232,6 +239,8 @@ function BindingHarness({
   onState(state: ReturnType<typeof useReviewEditorState>): void;
   onAdd?: ReturnType<typeof useReviewEditorState>['annotationEffects']['add'];
   onAddText?: ReturnType<typeof useReviewEditorState>['annotationEffects']['addText'];
+  onPlaybackRange?: (range: ReviewPlaybackRange | null) => void;
+  onOpenExport?: () => void;
   failure?: ReturnType<typeof useReviewEditorState>['annotationEffects']['failure'];
   clock?: ReviewPlaybackPresentationClock;
   commands?: ReviewCommandPort;
@@ -303,7 +312,8 @@ function BindingHarness({
         onSeek={state.seek}
         onPlay={state.play}
         onPause={state.pause}
-        onOpenExport={vi.fn()}
+        onPlaybackRange={onPlaybackRange}
+        onOpenExport={onOpenExport ?? vi.fn()}
       />
     </ReviewPlaybackPresentationClockContext.Provider>
   );
@@ -367,6 +377,152 @@ it('captures annotation insertion from the live result clock after the toolbar r
     );
   } finally {
     await act(async () => root.unmount());
+    dialog.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('covers the entire selected interval only for privacy tools and clips new areas to the recording', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = resource('privacy');
+  const source = { ...loaded.source, id: 'A', assetId: 'original', hasAudio: false };
+  const sequence = createSequence(source, {
+    clipId: 'clip',
+    trackId: 'video',
+    occurrenceId: 'first',
+  });
+  const execution = prepareSequenceExecution(sequence, source, { read: vi.fn() });
+  const geometry = createReviewAnnotationGeometry({
+    source,
+    output: source,
+    background: { enabled: false },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  })!;
+  let editor!: ReturnType<typeof useReviewEditorState>['annotationEffects'];
+  const playbackRange = vi.fn();
+  const openExport = vi.fn();
+  const addText = vi.fn<ReturnType<typeof useReviewEditorState>['annotationEffects']['addText']>();
+  let time = 2;
+  let selected = true;
+  const commands = createReviewCommandFixture(() => ({
+    duration: loaded.source.duration,
+    time,
+    timelineSelection: selected
+      ? { kind: 'range', start: 0.5, end: 3.25 }
+      : { kind: 'point', time },
+  }));
+  const insert = async (value: 'blur' | 'cover' | 'rectangle', start: number, end: number) => {
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="' + translate('gallery.videoReview.shapeAdd') + '"]'
+        )!
+        .click()
+    );
+    const option = dialog.querySelector<HTMLButtonElement>('[data-preset-value="' + value + '"]')!;
+    await act(async () => option.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    const call = addText.mock.lastCall!;
+    expect(call.slice(0, 5)).toEqual([
+      { kind: 'range', start, end },
+      null,
+      expect.anything(),
+      undefined,
+      value,
+    ]);
+    if (value === 'rectangle') expect(call).toHaveLength(5);
+    else expect(call[5]).toEqual(editor.geometry.read() ? { geometry, track: 'video' } : null);
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewSequenceContext.Provider value={execution}>
+          <BindingHarness
+            loaded={loaded}
+            commands={commands}
+            onState={(state) => {
+              editor = state.annotationEffects;
+            }}
+            onAddText={addText}
+            beforeAction={(action) => action()}
+            onPlaybackRange={playbackRange}
+            onOpenExport={openExport}
+          />
+        </ReviewSequenceContext.Provider>
+      )
+    );
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="annotationEffects"] [data-review-track-select]'
+        )!
+        .click()
+    );
+    await insert('blur', 0.5, 3.25);
+    expect(addText.mock.lastCall![5]).toBeNull();
+    act(() => editor.setGeometry(geometry));
+    expect(editor.geometry.read()).not.toBeNull();
+    await insert('cover', 0.5, 3.25);
+    await insert('rectangle', 2, 4);
+    // When the playhead is beyond the selection, sample the video's plane at the range start.
+    time = 3.8;
+    await insert('cover', 0.5, 3.25);
+    selected = false;
+    time = 0.25;
+    await insert('blur', 0.25, 3.25);
+    time = 3.5;
+    await insert('cover', 3.5, 4);
+    expect(addText).toHaveBeenCalledTimes(6);
+
+    const control = (label: string) =>
+      dialog.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!;
+    // Adjacent live regions still target the viewport, with no inherited privacy arguments.
+    time = 0.25;
+    await act(async () => control(translate('gallery.videoReview.fragmentTool')).click());
+    const live = addText.mock.lastCall!;
+    expect(live).toHaveLength(4);
+    expect(live[3]).toBeDefined();
+
+    // Changing the lane presentation must keep the same target and time for the next area.
+    await act(async () => control(translate('gallery.videoReview.compactTrackHeight')).click());
+    await act(async () => control(translate('gallery.videoReview.collapseTracks')).click());
+    await act(async () => control(translate('gallery.videoReview.expandTracks')).click());
+    const width = () =>
+      dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackListWidth"]')!;
+    await act(async () => width().click());
+    expect(width().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => width().click());
+    expect(width().getAttribute('aria-expanded')).toBe('true');
+    const header = dialog.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="annotationEffects"] [data-review-track-select]'
+    )!;
+    if (!control(translate('gallery.videoReview.shapeAdd'))) await act(async () => header.click());
+    await insert('blur', 0.25, 3.25);
+    const range = { kind: 'range' as const, start: 0.25, end: 3.25 };
+    await act(async () => {
+      const timeline = timelineMockState.lastProps!;
+      timeline.onResizeCommitScope?.(true);
+      timeline.onTrackRangeCommit?.(range);
+      timeline.onResizeCommitScope?.(false);
+    });
+    expect(playbackRange).toHaveBeenCalledWith(range);
+    await act(async () => timelineMockState.lastProps!.onOpenExport?.());
+    expect(openExport).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
     dialog.remove();
     vi.unstubAllGlobals();
   }
@@ -1126,8 +1282,10 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
   let current: ReturnType<typeof useReviewEditorState> | undefined;
   const setTrackVisibility = vi.fn();
   const webcamToggle = vi.fn();
+  const updateCanvas = vi.fn().mockResolvedValue(true);
 
   function GatingHarness(options: {
+    sequence?: ReturnType<typeof createSequence>;
     hasWebcamAttached: boolean;
     webcamAvailable: boolean;
     hasAudioCodec: boolean;
@@ -1171,7 +1329,10 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
         annotationToolCancellation={state.annotationToolCancellation}
         effectSnapshots={[]}
         {...(options.hasCursorMotion ? { cursorMotion: {} as never } : {})}
-        {...(options.hasAnnotationEffects ? { annotationEffects: state.annotationEffects } : {})}
+        sequence={options.sequence}
+        {...(options.hasAnnotationEffects
+          ? { annotationEffects: { ...state.annotationEffects, updateCanvas } }
+          : {})}
         {...(options.hasText
           ? { text: {} as never, onOpenText: vi.fn(), onSelectText: vi.fn() }
           : {})}
@@ -1234,12 +1395,14 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
 
   const plus = () =>
     dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]')!;
-  const menuLabels = () =>
+  const menuItems = () =>
     Array.from(
       dialog.querySelectorAll<HTMLButtonElement>(
         '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
       )
-    ).map((node) => node.textContent);
+    );
+  const menuLabels = () => menuItems().map((node) => node.textContent);
+  const item = (label: string) => menuItems().find((node) => node.textContent === label)!;
 
   try {
     // Minimal availability: no attached webcam, no audioCodec, no cursorMotion, no annotationEffects, no text.
@@ -1294,15 +1457,40 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
     ]);
 
     // Selecting Webcam calls setTrackVisibility('webcam', true) without invoking webcam.toggle().
-    const webcamItem = Array.from(
-      dialog.querySelectorAll<HTMLButtonElement>(
-        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
-      )
-    ).find((node) => node.textContent === translate('gallery.videoReview.webcam'))!;
-    await act(async () => webcamItem.click());
+    await act(async () => item(translate('gallery.videoReview.webcam')).click());
     expect(setTrackVisibility).toHaveBeenCalledExactlyOnceWith('webcam', true);
     expect(webcamToggle).not.toHaveBeenCalled();
     expect(current).toBeDefined();
+
+    setTrackVisibility.mockClear();
+    const sequence = createSequence(
+      { ...loaded.source, id: 'A', assetId: 'original', hasAudio: false },
+      { clipId: 'clip', trackId: 'video', occurrenceId: 'first' }
+    );
+    await act(async () =>
+      root.render(
+        <GatingHarness
+          sequence={sequence}
+          hasWebcamAttached={false}
+          webcamAvailable
+          hasAudioCodec={false}
+          hasCursorMotion={false}
+          hasAnnotationEffects
+          hasText={false}
+        />
+      )
+    );
+    const graphics = translate('gallery.videoReview.annotationEffects');
+    const canvas = graphics + ' · ' + translate('gallery.videoReview.canvas');
+    await act(async () => plus().click());
+    expect(menuLabels().filter((label) => label?.startsWith(graphics))).toEqual([canvas, graphics]);
+    await act(async () => item(canvas).click());
+    expect(updateCanvas).toHaveBeenCalledExactlyOnceWith({ enabled: true });
+    expect(setTrackVisibility).not.toHaveBeenCalled();
+    await act(async () => plus().click());
+    await act(async () => item(graphics).click());
+    expect(setTrackVisibility).toHaveBeenCalledExactlyOnceWith('annotationEffects', true);
+    expect(updateCanvas).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
     await loaded.session.dispose();

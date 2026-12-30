@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import postcss from 'postcss';
 
+import { readOwnerSyntax } from '../source-index/owner-syntax.mjs';
 import { createSourceFile, ts } from '../structural-risk/ast.mjs';
 
 export const CODE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
@@ -58,7 +59,7 @@ function resourceExists(root, relativePath, readFile) {
   }
 }
 
-function resolvePackageSpecifier(specifier, fileSet, root, readFile) {
+function resolvePackageSpecifier(specifier, fileSet, root, readFile, manifests) {
   if (!specifier.startsWith('@sniptale/')) return null;
   const packagePathSuffix = specifier.slice('@sniptale/'.length);
   const separator = packagePathSuffix.indexOf('/');
@@ -66,7 +67,9 @@ function resolvePackageSpecifier(specifier, fileSet, root, readFile) {
   if (!packageName) return null;
   const exportKey = separator === -1 ? '.' : `.${packagePathSuffix.slice(separator)}`;
   const packagePath = `packages/${packageName}/package.json`;
-  const declaration = readJson(packagePath, readFile)?.exports?.[exportKey];
+  const name = `@sniptale/${packageName}`;
+  if (!manifests.has(name)) manifests.set(name, readJson(packagePath, readFile));
+  const declaration = manifests.get(name)?.exports?.[exportKey];
   let missingResourceTarget = null;
   for (const target of collectPackageTargets(declaration)) {
     const manifestTarget = normalize(path.posix.join(path.posix.dirname(packagePath), target));
@@ -83,7 +86,7 @@ function resolvePackageSpecifier(specifier, fileSet, root, readFile) {
   return missingResourceTarget ? { kind: 'missing-resource', target: missingResourceTarget } : null;
 }
 
-function resolveSpecifier({ file, specifier, fileSet, root, readFile }) {
+function resolveSpecifier({ file, specifier, fileSet, root, readFile, manifests }) {
   const cleanSpecifier = stripQueryAndHash(specifier);
   if (cleanSpecifier.startsWith('.')) {
     const base = normalize(path.posix.join(path.posix.dirname(file), cleanSpecifier));
@@ -98,7 +101,7 @@ function resolveSpecifier({ file, specifier, fileSet, root, readFile }) {
     return { kind: 'unresolved', retainedSpecifier: specifier };
   }
   if (cleanSpecifier.startsWith('@sniptale/')) {
-    const target = resolvePackageSpecifier(cleanSpecifier, fileSet, root, readFile);
+    const target = resolvePackageSpecifier(cleanSpecifier, fileSet, root, readFile, manifests);
     if (target) return { ...target, retainedSpecifier: specifier };
     if (hasExplicitResourceExtension(cleanSpecifier)) {
       return { kind: 'missing-resource', target: cleanSpecifier, retainedSpecifier: specifier };
@@ -166,7 +169,16 @@ function collectCssSpecifiers(source) {
   return edges;
 }
 
-export function collectModuleImportGraph({ files, root, readFile, version = 'current' }) {
+export function collectModuleImportGraph({
+  files,
+  root,
+  readFile,
+  version = 'current',
+  packageManifests,
+  syntaxIndex,
+  onSource,
+}) {
+  const manifests = new Map(packageManifests);
   const normalizedFiles = [...new Set(files.map(normalize))].sort();
   const fileSet = new Set(normalizedFiles);
   const codeEdges = [];
@@ -177,7 +189,10 @@ export function collectModuleImportGraph({ files, root, readFile, version = 'cur
     const source = readFile(file);
     const edges = file.endsWith('.css')
       ? collectCssSpecifiers(source)
-      : collectModuleSpecifiers(createSourceFile(file, source, { version }));
+      : readOwnerSyntax(version === 'current' ? syntaxIndex : undefined, file, source, () =>
+          collectModuleSpecifiers(createSourceFile(file, source, { version }))
+        );
+    onSource?.(file, source);
     for (const edge of edges) {
       const resolution = resolveSpecifier({
         file,
@@ -185,6 +200,7 @@ export function collectModuleImportGraph({ files, root, readFile, version = 'cur
         fileSet,
         root,
         readFile,
+        manifests,
       });
       const evidence = {
         importer: file,

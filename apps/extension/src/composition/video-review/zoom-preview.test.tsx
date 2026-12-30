@@ -3,6 +3,7 @@ import { act, StrictMode, useEffect, type ComponentProps } from 'react';
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import * as canvasModule from './zoom-preview-canvas';
 import * as raster from './zoom-preview-paint';
+import { Path2D } from '@napi-rs/canvas';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as scenePlans from '../../features/video/review/advanced/scene';
@@ -66,7 +67,7 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('Path2D', class {});
+  vi.stubGlobal('Path2D', Path2D);
   defaultLoadFrame.mockClear();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -242,8 +243,12 @@ it('loads the mapped source frame once and exposes the Area/Result switch', asyn
   const result = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.title === 'gallery.videoReview.zoomPreviewResult'
   )!;
+  const mode = view.section().querySelector('[data-ui="gallery.videoReview.previewMode"]')!;
+  expect(mode.textContent).toContain('gallery.videoReview.previewSection');
+  expect(mode.contains(result)).toBe(true);
   await act(async () => result.click());
   expect(view.section().getAttribute('data-view')).toBe('result');
+  expect(view.loadFrame).toHaveBeenCalledTimes(1);
 });
 
 it.each([false, true])(
@@ -705,6 +710,64 @@ it('keeps manual tool navigation available on an automatic 3D key', async () => 
   expect(onCommit).not.toHaveBeenCalled();
 });
 
+it('keeps pose and focus previews interactive on one loaded camera frame', async () => {
+  const authored = spatialRegion();
+  const onCommit = vi.fn();
+  const focusTarget = document.createElement('div');
+  vi.spyOn(focusTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(420, 160, 356, 200));
+  const render = async (target: HTMLDivElement | null, tool: 'tilt' | 'rotation') =>
+    act(async () =>
+      root.render(
+        <ReviewSpatialToolContext.Provider
+          value={{
+            tool,
+            onTool: vi.fn(),
+            resetTarget: null,
+            contextualToolbar: true,
+            focusTarget: target,
+          }}
+        >
+          <ReviewZoomPreview
+            region={authored}
+            spatialEdit={{ region: authored, revision: 'same-frame', onCommit }}
+            background={background}
+            source={{ width: 640, height: 360 }}
+            sourceTime={3}
+            loadFrame={defaultLoadFrame}
+            onChange={vi.fn()}
+          />
+        </ReviewSpatialToolContext.Provider>
+      )
+    );
+  await render(null, 'tilt');
+  const pose = host.querySelector('canvas')!;
+  host.append(focusTarget);
+  const calls = defaultLoadFrame.mock.calls.length;
+  await render(focusTarget, 'tilt');
+  const focus = focusTarget.querySelector('canvas')!;
+  expect(focus).not.toBeNull();
+  expect(focus.width).toBe(pose.width);
+  expect(focus.height).toBe(pose.height);
+  expect(focusTarget.querySelector('[data-tool="focus"]')).not.toBeNull();
+  expect(host.querySelector('[data-tool="tilt"]')).not.toBeNull();
+  await render(focusTarget, 'rotation');
+  expect(host.querySelector('[data-ui="gallery.videoReview.zoomPreview"] canvas')).toBe(pose);
+  expect(focusTarget.querySelector('canvas')).toBe(focus);
+  expect(onCommit).not.toHaveBeenCalled();
+  await act(async () => {
+    const center = previewButton('spatialFocusCenter');
+    center.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    center.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  expect(onCommit.mock.calls[0]?.[0]).toBe('same-frame');
+  expect(onCommit.mock.calls[0]?.[1].depthOfField.x).toBeCloseTo(0.41);
+  await render(null, 'rotation');
+  expect(focusTarget.querySelector('canvas')).toBeNull();
+  expect(host.querySelector('canvas')).toBe(pose);
+  expect(defaultLoadFrame.mock.calls.length).toBe(calls);
+});
+
 it('opens focus controls for a new 3D fragment and preserves stored focus values when switching Off', async () => {
   const authored = region({ effect: '3d' });
   const onCommit = vi.fn();
@@ -951,6 +1014,11 @@ it.each(['border', 'spotlight'] as const)(
     });
     renderPreview({ region: overlay, focus: { regions: [overlay], time: 3 } });
     await act(async () => Promise.resolve());
+    expect(
+      host.querySelector(
+        '[data-ui="gallery.videoReview.zoomPreview"] > .sniptale-parameter-stack:empty'
+      )
+    ).toBeNull();
     expect(plan).not.toHaveBeenCalled();
   }
 );

@@ -117,7 +117,7 @@ function RewriteProposalPhrase({
   const locale = useAppLocale();
   const number = (value: number) => formatNumber(value, { maximumFractionDigits: 2 }, locale);
   return (
-    <div className="min-w-0 space-y-1 rounded border border-[var(--sniptale-color-border)] p-2">
+    <div className="min-w-0 space-y-1 rounded border border-[var(--sniptale-color-border-soft)] p-2">
       <span className="text-xs tabular-nums">
         {number(index + 1)}.{' '}
         {fragment.start !== undefined && fragment.end !== undefined

@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  CopyPlus,
   Share,
   FilePlus2,
   History,
@@ -27,13 +28,15 @@ import {
   X,
 } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { InteractionSwitches } from '../../ui/native-hints/preferences';
+import { KeyboardShortcutKeys } from '../../ui/keyboard-shortcuts-dialog';
 import { translate } from '../../platform/i18n';
 import { formatHotkey } from '../../features/keyboard-shortcuts/hotkey-format';
 import { formatReviewAriaKeyshortcuts, reviewPrimaryModifierAriaKey } from './keyboard-context';
 import { reviewIconButtonClassName } from './controls';
 import { StructureOpen } from './project-structure';
 
-function shortcutColumns(withStructure: boolean) {
+function shortcutColumns(withStructure: boolean, advanced: boolean, montage: boolean) {
   const primary = (key: string) => formatReviewAriaKeyshortcuts(reviewPrimaryModifierAriaKey(key));
   const shift = (key: string) =>
     formatHotkey({ key, shiftKey: true, ctrlKey: false, metaKey: false, altKey: false });
@@ -41,8 +44,9 @@ function shortcutColumns(withStructure: boolean) {
   const arrows = '← / →';
   const extend = shift('←') + ' / ' + shift('→');
   const click = translate('gallery.videoReview.keyboardClick');
+  const drag = translate('gallery.videoReview.keyboardDrag');
   const rotate = translate('gallery.videoReview.keyboardTurn');
-  return [
+  const columns = [
     [
       {
         title: translate('gallery.videoReview.keyboardTransport'),
@@ -60,6 +64,12 @@ function shortcutColumns(withStructure: boolean) {
       {
         title: translate('gallery.videoReview.keyboardTimeline'),
         rows: [
+          ...(advanced
+            ? [
+                [translate('gallery.videoReview.clipboardCopy'), primary('C')],
+                [translate('gallery.videoReview.clipboardPaste'), primary('V')],
+              ]
+            : []),
           [translate('gallery.videoReview.keyboardTrackTools'), '1–9'],
           [translate('gallery.videoReview.keyboardRange'), extend],
           [
@@ -94,6 +104,13 @@ function shortcutColumns(withStructure: boolean) {
           [translate('gallery.videoReview.keyboardCancel'), 'Escape'],
         ],
       },
+      {
+        title: translate('gallery.videoReview.keyboardInsert'),
+        rows: [
+          [translate('gallery.videoReview.keyboardInsertStep'), arrows],
+          [translate('gallery.videoReview.keyboardInsertBounds'), 'I / O'],
+        ],
+      },
     ],
     [
       {
@@ -119,18 +136,31 @@ function shortcutColumns(withStructure: boolean) {
       {
         title: translate('gallery.videoReview.keyboardPreview'),
         rows: [
+          [translate('gallery.videoReview.keyboardToggleGraphic'), shift(click)],
+          [translate('gallery.videoReview.keyboardLockAxis'), shift(drag)],
+          [translate('gallery.videoReview.keyboardDragDuplicate'), alt(drag)],
+          [translate('gallery.videoReview.keyboardUnsnap'), primary(drag)],
+          [translate('gallery.videoReview.keyboardDuplicateGraphic'), primary('D')],
           [translate('gallery.videoReview.keyboardNudge'), '← ↑ ↓ →'],
           [translate('gallery.videoReview.keyboardNudgeLarge'), shift('← ↑ ↓ →')],
+          [translate('gallery.videoReview.keyboardEditText'), 'Enter'],
+          [translate('gallery.videoReview.keyboardSaveText'), primary('Enter')],
           [
             translate('gallery.videoReview.keyboardProportions'),
             shift(translate('gallery.videoReview.keyboardCorner')),
           ],
           [translate('gallery.videoReview.keyboardRotate'), shift(rotate)],
           [translate('gallery.videoReview.keyboardFreeRotate'), primary(rotate)],
-          [
-            translate('gallery.videoReview.keyboardUnsnap'),
-            alt(translate('gallery.videoReview.keyboardDrag')),
-          ],
+        ],
+      },
+      {
+        title: translate('gallery.videoReview.keyboardDragClip'),
+        rows: [
+          [translate('gallery.videoReview.keyboardDragCopy'), 'D'],
+          [translate('gallery.videoReview.placeFree'), '1'],
+          [translate('gallery.videoReview.placeShift'), '2'],
+          [translate('gallery.videoReview.keyboardDragReplace'), '3'],
+          [translate('gallery.videoReview.keyboardDragSnap'), alt(drag)],
         ],
       },
       {
@@ -143,9 +173,29 @@ function shortcutColumns(withStructure: boolean) {
       },
     ],
   ] as const;
+  const [[transport, timeline, focus, insert], [clips, preview, dragClip, project]] = columns;
+  return [
+    [transport, timeline, focus, ...(advanced && montage ? [insert] : [])],
+    [
+      ...(advanced && montage ? [clips] : []),
+      ...(advanced ? [preview] : []),
+      ...(advanced && montage ? [dragClip] : []),
+      project,
+    ],
+  ];
 }
 
-function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; onClose(): void }) {
+function KeyboardHelpDialog({
+  anchor,
+  onClose,
+  advanced,
+  montage,
+}: {
+  advanced: boolean;
+  montage: boolean;
+  anchor: HTMLButtonElement;
+  onClose(): void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const copyField = useRef<HTMLTextAreaElement>(null);
@@ -166,7 +216,9 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
   const columns = shortcutColumns(
     !!anchor
       .closest('[data-ui="gallery.videoReview.dialog"]')
-      ?.querySelector('[data-structure-tools]')
+      ?.querySelector('[data-structure-tools]'),
+    advanced,
+    montage
   );
   const heading = translate('gallery.keyboard.title');
   const note = translate('gallery.videoReview.keyboardContext');
@@ -235,8 +287,9 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
       }}
       className="sniptale-compact-workspace fixed inset-0 m-auto w-[min(960px,calc(100vw-32px))]
         max-h-[calc(100dvh-40px)] overflow-hidden rounded-[var(--sniptale-radius-lg)] border-0
-        bg-[var(--sniptale-color-surface-panel)] p-0 text-[var(--sniptale-color-text-primary)] shadow-2xl
-        backdrop:bg-black/60 open:flex open:flex-col"
+        bg-[var(--sniptale-color-surface-panel)] p-0 text-[var(--sniptale-color-text-primary)]
+        shadow-[var(--sniptale-shadow-floating-strong)] backdrop:bg-[var(--sniptale-color-modal-backdrop)]
+        open:flex open:flex-col"
     >
       <header className="flex shrink-0 items-center justify-between gap-3 px-5 pt-4 pb-3 sm:px-7">
         <h2 id={title} className="flex items-center gap-3 text-lg font-semibold">
@@ -268,7 +321,7 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
       >
         <div className="grid gap-6 min-[900px]:grid-cols-2 min-[900px]:gap-10">
           {columns.map((column) => (
-            <div className="min-w-0 space-y-6" key={column[0].title}>
+            <div className="min-w-0 space-y-6" key={column[0]!.title}>
               {column.map((group) => (
                 <section key={group.title}>
                   <h3 className="mb-2 text-sm font-semibold">{group.title}</h3>
@@ -282,21 +335,7 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
                           {label}
                         </dt>
                         <dd className="flex max-w-full flex-wrap items-center gap-1">
-                          {keys.split(' / ').map((part, i) => (
-                            <span key={part} className="inline-flex items-center gap-1">
-                              {i > 0 && (
-                                <span className="text-[var(--sniptale-color-text-muted)]"> / </span>
-                              )}
-                              <kbd
-                                className="inline-flex min-w-6 justify-center whitespace-nowrap rounded-md
-                                border border-[var(--sniptale-color-border-soft)]
-                                bg-[var(--sniptale-color-surface-hover)] px-1.5 font-sans text-xs font-medium
-                                leading-5"
-                              >
-                                {part}
-                              </kbd>
-                            </span>
-                          ))}
+                          <KeyboardShortcutKeys keys={keys} />
                         </dd>
                       </div>
                     ))}
@@ -307,6 +346,9 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
           ))}
         </div>
         <p className="mt-5 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">{note}</p>
+        <div className="mt-4">
+          <InteractionSwitches mode="video" />
+        </div>
       </div>
       <textarea
         ref={copyField}
@@ -323,7 +365,14 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
         }
       />
       <footer className="flex shrink-0 items-center justify-end gap-3 px-5 py-4 sm:px-7">
-        <span role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+        <span
+          role={status === 'failed' ? 'alert' : 'status'}
+          className={
+            status === 'failed'
+              ? 'text-xs text-[var(--sniptale-color-danger)]'
+              : 'text-xs text-[var(--sniptale-color-success)]'
+          }
+        >
           {status === 'failed'
             ? translate('gallery.videoReview.keyboardCopyFailed')
             : status === 'copied'
@@ -356,8 +405,12 @@ export const ExportMenuContext = createContext<{
 
 /** Rare project commands share one menu; help retains its native modal and return target. */
 export function ReviewKeyboardHelp(props: {
+  advanced?: boolean;
+  montage?: boolean;
   busy?: boolean | undefined;
+  duplicateBusy?: boolean | undefined;
   onNewProject?: (() => void) | undefined;
+  onDuplicateProject?: (() => void) | undefined;
   onSave?: (() => void) | undefined;
   onOpenEditHistory?: (() => void) | undefined;
   onBackup?: (() => void) | undefined;
@@ -388,7 +441,9 @@ export function ReviewKeyboardHelp(props: {
   useEffect(() => {
     if (!open) return;
     const items = () => [
-      ...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []),
+      ...(menu.current?.querySelectorAll<HTMLButtonElement>(
+        'button:not(:disabled, [aria-disabled="true"])'
+      ) ?? []),
     ];
     const available = items();
     (entry.current === 'last' ? available.at(-1) : available[0])?.focus({ preventScroll: true });
@@ -464,6 +519,21 @@ export function ReviewKeyboardHelp(props: {
                     </span>
                   </ProductDropdownItem>
                 ) : null}
+                {props.onDuplicateProject ? (
+                  <ProductDropdownItem
+                    role="menuitem"
+                    disabled={Boolean(props.busy || props.duplicateBusy)}
+                    onClick={() => {
+                      close();
+                      props.onDuplicateProject?.();
+                    }}
+                  >
+                    <CopyPlus size={16} aria-hidden="true" />
+                    <span data-ui="gallery.videoReview.duplicateProject">
+                      {translate('gallery.videoReview.projectDuplicateAction')}
+                    </span>
+                  </ProductDropdownItem>
+                ) : null}
                 {props.onSave ? (
                   <ProductDropdownItem
                     role="menuitem"
@@ -507,9 +577,11 @@ export function ReviewKeyboardHelp(props: {
                     </span>
                   </ProductDropdownItem>
                 )}
-                {(props.onNewProject || props.onSave || props.onBackup || exportMenu.open) && (
-                  <ProductDropdownDivider />
-                )}
+                {(props.onNewProject ||
+                  props.onDuplicateProject ||
+                  props.onSave ||
+                  props.onBackup ||
+                  exportMenu.open) && <ProductDropdownDivider />}
                 {props.onOpenEditHistory ? (
                   <ProductDropdownItem
                     role="menuitem"
@@ -534,6 +606,7 @@ export function ReviewKeyboardHelp(props: {
                   <Keyboard size={16} aria-hidden="true" />
                   {translate('gallery.keyboard.title')}
                 </ProductDropdownItem>
+                <InteractionSwitches mode="video" menu />
                 {(props.onBasicMode || props.onBackToPreview || props.onClose) && (
                   <ProductDropdownDivider />
                 )}
@@ -587,7 +660,14 @@ export function ReviewKeyboardHelp(props: {
             resolveThemeSafePortalTarget(trigger.current)
           )
         : null}
-      {anchor ? <KeyboardHelpDialog anchor={anchor} onClose={() => setAnchor(null)} /> : null}
+      {anchor ? (
+        <KeyboardHelpDialog
+          advanced={props.advanced ?? true}
+          montage={props.montage ?? true}
+          anchor={anchor}
+          onClose={() => setAnchor(null)}
+        />
+      ) : null}
     </div>
   );
 }

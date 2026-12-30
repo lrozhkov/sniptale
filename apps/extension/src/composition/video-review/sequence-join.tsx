@@ -12,7 +12,9 @@ import {
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
 import type { ReviewTransitionSettings } from '../../features/video/review/types';
 import { translate } from '../../platform/i18n';
+import { formatPreciseTime } from '../library-preview/time-format';
 import { ReviewButton, reviewTextButtonClassName, reviewTimeLabel } from './controls';
+import { ReviewInspectorColumns } from './inspector-sections';
 import type { Controls } from './use-sequence-controls';
 
 export function trackSeams(track: SequenceTrack) {
@@ -72,7 +74,7 @@ export function SequenceJoinMarkers({ controls, track }: Props) {
               style={{ left: (100 * right.start) / duration + '%' }}
               className={[
                 'absolute top-0 z-10 flex size-4 -translate-x-1/2 items-center ' +
-                  'justify-center rounded border bg-[var(--sniptale-color-surface)]',
+                  'justify-center rounded border bg-[var(--sniptale-color-surface-panel)]',
                 active
                   ? 'border-current'
                   : settings
@@ -116,23 +118,24 @@ export function ClipFadeField({
         : 'gallery.videoReview.clipFadeOut'
   );
   const join = track.joins.find((item) => (entering ? item.rightId : item.leftId) === clip.id);
-  if (join)
+  if (join) {
+    const time = entering ? clip.start : clipEnd(clip);
+    const caption = `${label} · ${labelForJoin(time)}`;
     return (
       <ReviewButton
-        label={translate('gallery.videoReview.clipFadeJoin')}
+        label={caption}
+        title={translate('gallery.videoReview.clipFadeJoin')}
         className={reviewTextButtonClassName}
         disabled={controls.blocked}
         onClick={() =>
-          controls.select(
-            { trackId: track.id, clipId: join.rightId, leftId: join.leftId },
-            entering ? clip.start : clipEnd(clip)
-          )
+          controls.select({ trackId: track.id, clipId: join.rightId, leftId: join.leftId }, time)
         }
       >
         <Blend size={14} aria-hidden />
-        {label} · {labelForJoin(entering ? clip.start : clipEnd(clip))}
+        {caption}
       </ReviewButton>
     );
+  }
   const field = entering ? 'fadeIn' : 'fadeOut';
   const requested = clip[field] ?? 0;
   const duration = spanDuration(clip);
@@ -148,7 +151,7 @@ export function ClipFadeField({
     });
   const preview = translate('gallery.videoReview.clipFadePreview');
   return (
-    <div className="sniptale-parameter-stack" data-clip-fade={edge}>
+    <div className="sniptale-parameter-stack" data-clip-fade={edge} role="group" aria-label={label}>
       <ToggleField
         presentation="segments"
         allowSwitchFallback={false}
@@ -174,7 +177,7 @@ export function ClipFadeField({
             <span className="text-xs text-[var(--sniptale-color-text-secondary)]">
               {translate('gallery.videoReview.clipFadeFit').replace(
                 '{time}',
-                reviewTimeLabel(actual)
+                formatPreciseTime(actual)
               )}
             </span>
           )}
@@ -244,15 +247,15 @@ export function SequenceJoinInspector({
       <h3 className="text-xs font-medium">{labelForJoin(right.start)}</h3>
       <Fields key={right.id} disabled={disabled} value={settings} onChange={commit} />
       {!settings && (
-        <>
+        <ReviewInspectorColumns>
           <ClipFadeField controls={controls} track={track} clip={left} edge="end" atSeam />
           <ClipFadeField controls={controls} track={track} clip={right} edge="start" atSeam />
-        </>
+        </ReviewInspectorColumns>
       )}
       {failed || controls.failed ? (
-        <span className="text-xs" role="alert">
+        <p role="alert" className="review-inspector-notice">
           {translate('gallery.videoReview.sequenceJoinConflict')}
-        </span>
+        </p>
       ) : null}
       <ReviewButton
         label={preview}

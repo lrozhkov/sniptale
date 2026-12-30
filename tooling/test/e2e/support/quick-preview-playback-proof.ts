@@ -1,3 +1,4 @@
+import { chooseInspectorValue, openPreviewDiagnostics } from './inspector-utilities';
 import { replaceNativeReviewWorkspace } from './native-review-workspace';
 import { installReviewModeChoice } from './quick-editor-media-fixture';
 import { expect, type Page } from '@playwright/test';
@@ -144,8 +145,8 @@ export function previewPlaybackControls(page: Page) {
     async choose(key: Parameters<typeof translate>[0], value: string) {
       if (!(await panel.isVisible()))
         await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
-      await panel.getByRole('button', { name: translate(key, 'en'), exact: true }).click();
-      await page.getByRole('option', { name: value, exact: true }).click();
+      if (key === 'editor.scene.previewRenderer') await openPreviewDiagnostics(panel);
+      await chooseInspectorValue(page, panel, translate(key, 'en'), value);
     },
     async seek(time: number) {
       // A real native seek exercises the mounted transport's seeking/seeked handlers.

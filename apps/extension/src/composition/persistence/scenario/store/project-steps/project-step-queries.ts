@@ -3,7 +3,7 @@ import type {
   ScenarioRecentStep,
   ScenarioPreviewStep,
 } from '../../../../../features/scenario/contracts/types/project';
-import { getScenarioAssetBlob } from '../project-records/assets';
+import { getScenarioAssetBlob, readCommittedScenarioAssetBlob } from '../project-records/assets';
 import {
   buildRecentScenarioSteps,
   buildGuidePreviewSteps,
@@ -23,6 +23,20 @@ export async function listRecentScenarioSteps(
     getAssetBlob: getScenarioAssetBlob,
     limit,
     project,
+  });
+}
+
+/** Read session previews without starting journal replay. */
+export async function readCommittedScenarioRecentSteps(
+  projectId: string,
+  limit = 7
+): Promise<ScenarioRecentStep[]> {
+  const entry = await readCommittedScenarioCurrentDocument(projectId);
+  if (!entry) return [];
+  return buildRecentScenarioSteps({
+    getAssetBlob: readCommittedScenarioAssetBlob,
+    limit,
+    project: entry.project,
   });
 }
 

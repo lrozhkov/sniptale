@@ -1,8 +1,10 @@
+import { encodeS3Path, type S3Location } from '../../contracts/sync-s3';
 import {
   parseSyncWorkspaceIdentity,
   type SyncWorkspaceIdentity,
 } from '../../contracts/sync-workspace';
 import { isSyncWorkspaceDiscoveryPrefix } from '../../contracts/messaging/contracts/runtime/sync-product';
+import { waitForSyncProductOperation } from '../../platform/runtime-messaging/sync-product-client';
 import type {
   SyncExecutorBinding,
   SyncProductFailureCode,
@@ -16,6 +18,7 @@ import {
   parseSyncConnectionIdentity,
   parseConnectionAuthentication,
   sameSyncConnectionIdentity,
+  type SyncConnectionBinding,
   type SyncConnectionIdentity,
   type SyncConnectionMetadata,
   type SyncStoragePolicy,
@@ -75,14 +78,21 @@ export interface SyncConnectionCoordinatorDependencies {
     storagePolicy: SyncStoragePolicy
   ): Promise<SyncConnectionMetadata>;
   /** Resolve only after durable revocation commits and its native admission lock releases. */
-  revokeConnection(identity: SyncConnectionIdentity): Promise<void>;
+  revokeConnection(
+    identity: SyncConnectionIdentity,
+    review?: { binding: SyncConnectionBinding; snapshotDigest: string }
+  ): Promise<void>;
   beginAuthenticationUpdate?(connection: SyncConnectionMetadata): Promise<SyncConnectionMetadata>;
   commitAuthenticationUpdate?(
     reservation: SyncConnectionMetadata,
     authentication: SyncConnectionAuthentication
   ): Promise<SyncConnectionMetadata>;
   resumeConnection?(expected: SyncConnectionIdentity): Promise<void>;
-  completeLocalOnly?(connection: SyncConnectionMetadata): Promise<'delivered' | 'incomplete'>;
+  checkLocalOnly?(connection: SyncConnectionMetadata, snapshotDigest: string): Promise<boolean>;
+  completeLocalOnly?(
+    connection: SyncConnectionMetadata,
+    snapshotDigest: string
+  ): Promise<'delivered' | 'incomplete'>;
   ensureDocument(): Promise<string>;
   /** Null selects the existing document, including a surviving document after worker restart. */
   inspectExecutor(
@@ -95,11 +105,12 @@ export interface SyncConnectionCoordinatorDependencies {
   startWorkspaceExecutor(input: WorkspaceSelection & ExecutorTarget): Promise<ExecutorReceipt>;
   createWorkspaceSelection?(
     input:
-      | { kind: 'allocation'; parentUrl: string; accountId: string }
+      | { kind: 'allocation'; parentUrl: string; accountId: string; s3?: S3Location }
       | {
           kind: 'join';
           rootUrl: string;
           accountId: string;
+          s3?: S3Location;
           expected: SyncWorkspaceIdentity | null;
           previous: SyncWorkspaceSource | null;
         }
@@ -120,6 +131,7 @@ export class SyncConnectionCoordinatorError extends Error {
       | 'selection-changed'
       | 'executor-unavailable'
       | 'binding-changed'
+      | 'catalog-changed'
       | 'receipt-invalid' = 'coordinator-refused'
   ) {
     super('Sync coordinator operation refused');
@@ -164,6 +176,11 @@ class SyncConnectionCoordinator {
 
   #exclusion = createGenerationTrackedMutationExclusion();
   #transitions = Promise.resolve();
+  #retirement: {
+    clientRequestId: string | undefined;
+    requestId: string;
+    controller: AbortController;
+  } | null = null;
 
   #enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.#transitions.then(operation);
@@ -299,8 +316,14 @@ class SyncConnectionCoordinator {
   }
   planWorkspace(
     input:
-      | { kind: 'allocation'; parentUrl: string; accountId: string }
-      | { kind: 'join'; rootUrl: string; accountId: string; previous: SyncWorkspaceSource | null }
+      | { kind: 'allocation'; parentUrl: string; accountId: string; s3?: S3Location }
+      | {
+          kind: 'join';
+          rootUrl: string;
+          accountId: string;
+          s3?: S3Location;
+          previous: SyncWorkspaceSource | null;
+        }
   ): Promise<SyncWorkspaceSource> {
     const admission = this.#operationPermit();
     if (!admission) return Promise.reject(new Error('Sync coordinator operation refused'));
@@ -403,14 +426,15 @@ class SyncConnectionCoordinator {
         refused();
       if (!(await this.#deps.hasOriginPermission(new URL(final.rootUrl).origin))) refused();
       check();
-      const rootUrl =
-        detached.prefix === ''
-          ? final.rootUrl
-          : final.rootUrl + encodeURIComponent(detached.prefix.slice(0, -1)) + '/';
+      const child = detached.prefix.slice(0, -1);
+      const encoded = final.s3 && child ? encodeS3Path(child) : encodeURIComponent(child);
+      if (encoded === null) refused();
+      const rootUrl = detached.prefix === '' ? final.rootUrl : final.rootUrl + encoded + '/';
       const selected = await this.#deps.createWorkspaceSelection({
         kind: 'join',
         rootUrl,
         accountId: final.accountId,
+        ...(final.s3 ? { s3: final.s3 } : {}),
         expected,
         previous: source,
       });
@@ -421,9 +445,10 @@ class SyncConnectionCoordinator {
   async #observeProduct(
     requestId: string,
     kind: 'inspect' | 'cancel',
-    consumer: 'settings' | 'gallery' | undefined,
+    consumer: 'settings' | 'gallery' | 'editor' | undefined,
     check: () => void,
-    advisory?: true
+    advisory?: true,
+    refresh?: { metadata: SyncConnectionMetadata; executor: ExecutorTarget }
   ): Promise<SyncProductResponse> {
     const snapshot = await this.#enqueue(async () => {
       check();
@@ -434,11 +459,24 @@ class SyncConnectionCoordinator {
     const workspaceTarget = snapshot?.workspace?.requestId === requestId;
     const productTarget = snapshot?.products?.find((item) => item.requestId === requestId);
     if (
-      (workspaceTarget && consumer === 'gallery') ||
+      refresh &&
+      (!snapshot?.binding ||
+        (snapshot.phase !== 'running' && snapshot.phase !== 'idle') ||
+        snapshot.offscreenStartupId !== refresh.executor.offscreenStartupId ||
+        snapshot.executorId !== refresh.executor.executorId ||
+        snapshot.executorRevision !== refresh.executor.executorRevision ||
+        !boundToCurrent(snapshot, refresh.metadata) ||
+        productTarget?.kind !== 'catalog-refresh')
+    )
+      refused();
+    if (
+      (workspaceTarget && (consumer === 'gallery' || consumer === 'editor')) ||
+      (productTarget?.kind === 'native-repair' && consumer !== 'gallery') ||
       (productTarget &&
         consumer === 'settings' &&
         productTarget.kind !== 'catalog-refresh' &&
         productTarget.kind !== 'cache-trim' &&
+        productTarget.kind !== 'file-read' &&
         productTarget.kind !== 'backup-prepare' &&
         productTarget.kind !== 'scenario-export-prepare' &&
         productTarget.kind !== 'library-backup-prepare' &&
@@ -484,15 +522,17 @@ class SyncConnectionCoordinator {
   async #startProduct(
     requestId: string,
     work: SyncProductWork,
-    check: () => void
-  ): Promise<SyncProductResponse> {
+    check: () => void,
+    expected?: SyncConnectionIdentity
+  ) {
     return this.#enqueue(async () => {
       check();
-      const metadata = await this.#deps.loadConnection();
+      const metadata = structuredClone(await this.#deps.loadConnection());
       if (
         !metadata ||
         metadata.phase !== 'active' ||
-        (work.kind === 'library-backup-prepare' &&
+        (expected && !sameSyncConnectionIdentity(metadata.identity, expected)) ||
+        ((work.kind === 'library-backup-prepare' || work.kind === 'native-repair') &&
           !sameSyncConnectionIdentity(metadata.identity, work.expected))
       )
         refused();
@@ -509,6 +549,9 @@ class SyncConnectionCoordinator {
         snapshot.phase === 'stopping' ||
         snapshot.phase === 'failed' ||
         snapshot.workspace?.state === 'running' ||
+        (expected &&
+          (snapshot.products?.some((job) => job.requestId === requestId) ||
+            snapshot.workspace?.requestId === requestId)) ||
         !this.#deps.productExecutor
       )
         refused();
@@ -524,11 +567,13 @@ class SyncConnectionCoordinator {
       };
       if (
         !matches(current, { ...selection, operationId: requestId, expectedRevision: 1 }) ||
+        (expected && (!current || !sameConnectionBinding(metadata.binding, current.binding))) ||
         (snapshot.phase !== 'stopped' && !boundToCurrent(snapshot, current))
       )
         refused();
-      return this.#deps.productExecutor({
-        ...target(snapshot),
+      const executor = target(snapshot);
+      const response = await this.#deps.productExecutor({
+        ...executor,
         ...(work.kind === 'thumbnail-read' ? { advisory: true as const } : {}),
         command: {
           kind: 'start',
@@ -537,6 +582,7 @@ class SyncConnectionCoordinator {
           work,
         },
       });
+      return { response, metadata, executor };
     });
   }
 
@@ -546,7 +592,7 @@ class SyncConnectionCoordinator {
       | SyncProductWork
       | { kind: 'inspect'; advisory?: true }
       | { kind: 'cancel'; advisory?: true },
-    consumer?: 'settings' | 'gallery'
+    consumer?: 'settings' | 'gallery' | 'editor'
   ): Promise<SyncProductResponse> {
     const release = this.#exclusion.acquirePermit();
     if (!release) return { success: false, error: 'Sync product command refused' };
@@ -557,6 +603,15 @@ class SyncConnectionCoordinator {
     };
     try {
       // Cancellation drains outside the transition queue while privacy can reserve exclusion.
+      const retirement = this.#retirement;
+      if (
+        retirement?.clientRequestId === requestId &&
+        consumer === 'settings' &&
+        selected.kind === 'cancel'
+      ) {
+        retirement.controller.abort();
+        return await this.#observeProduct(retirement.requestId, 'cancel', consumer, check);
+      }
       if (selected.kind === 'inspect' || selected.kind === 'cancel')
         return await this.#observeProduct(
           requestId,
@@ -565,7 +620,9 @@ class SyncConnectionCoordinator {
           check,
           selected.advisory
         );
-      return await this.#startProduct(requestId, selected, check);
+      if (selected.kind === 'native-repair' && consumer !== 'gallery') refused();
+      if (retirement?.requestId === requestId) refused();
+      return (await this.#startProduct(requestId, selected, check)).response;
     } finally {
       release();
     }
@@ -609,7 +666,8 @@ class SyncConnectionCoordinator {
   startWorkspace(input: WorkspaceSelection): Promise<ExecutorReceipt> {
     return this.#workspaceOperation(input, async (source, authentication, checkGeneration) => {
       if (!source || (await this.#deps.loadConnection())) refused();
-      if (!this.#matchesWorkspace(await this.#deps.loadWorkspace(), source)) refused();
+      const selected = await this.#deps.loadWorkspace();
+      if (!selected || !this.#matchesWorkspace(selected, source)) refused();
       const snapshot = await this.#ensureObserved(checkGeneration);
       if (
         !snapshot ||
@@ -619,16 +677,24 @@ class SyncConnectionCoordinator {
         snapshot.products?.some((item) => item.state === 'running')
       )
         refused();
+      const current = await this.#deps.loadWorkspace();
       if (
-        !this.#matchesWorkspace(await this.#deps.loadWorkspace(), source) ||
+        !current ||
+        !this.#matchesWorkspace(current, source) ||
+        current.bindingKey !== selected.bindingKey ||
         (await this.#deps.loadConnection())
       )
         refused();
       checkGeneration();
-      if (!authentication) refused();
+      const parsed = parseConnectionAuthentication(
+        authentication,
+        current.accountId,
+        current.s3 ? 's3' : 'webdav'
+      );
+      if (!parsed) refused();
       const receipt = await this.#deps.startWorkspaceExecutor({
         source,
-        authentication,
+        authentication: parsed,
         ...(input.requestId ? { requestId: input.requestId } : {}),
         ...(input.operation ? { operation: input.operation } : {}),
         ...target(snapshot),
@@ -666,11 +732,21 @@ class SyncConnectionCoordinator {
       await this.#contain(snapshot);
       checkGeneration();
       const current = await this.#deps.loadWorkspace();
-      if (!this.#matchesWorkspace(current, source) || current?.phase !== 'ready') refused();
+      if (
+        !this.#matchesWorkspace(current, source) ||
+        current?.phase !== 'ready' ||
+        current.bindingKey !== selected.bindingKey
+      )
+        refused();
       if (!(await this.#deps.hasOriginPermission(new URL(current.rootUrl).origin))) refused();
       checkGeneration();
-      if (!authentication) refused();
-      const connection = await this.#deps.enrollConnection(source, authentication, storagePolicy);
+      const parsed = parseConnectionAuthentication(
+        authentication,
+        current.accountId,
+        current.s3 ? 's3' : 'webdav'
+      );
+      if (!parsed) refused();
+      const connection = await this.#deps.enrollConnection(source, parsed, storagePolicy);
       checkGeneration();
       return connection;
     });
@@ -727,7 +803,11 @@ class SyncConnectionCoordinator {
       async (current, _identity, checkGeneration) => {
         if (!this.#deps.beginAuthenticationUpdate || !this.#deps.commitAuthenticationUpdate)
           refused();
-        const parsed = parseConnectionAuthentication(authentication, current.binding.accountId);
+        const parsed = parseConnectionAuthentication(
+          authentication,
+          current.binding.accountId,
+          current.binding.provider
+        );
         if (
           !parsed ||
           !(await this.#deps.hasOriginPermission(new URL(current.binding.rootUrl).origin))
@@ -745,23 +825,107 @@ class SyncConnectionCoordinator {
       }
     );
   }
+  /** The Settings envelope can cancel a listing but must never choose its replayable operation ID. */
+  async #reviewRetirement(
+    expected: SyncConnectionIdentity,
+    snapshotDigest: string,
+    clientRequestId?: string
+  ) {
+    if (this.#retirement || !this.#deps.checkLocalOnly || !this.#deps.productExecutor) refused();
+    const requestId = crypto.randomUUID();
+    const controller = new AbortController();
+    const admission = this.#operationPermit();
+    if (!admission) refused();
+    this.#retirement = { clientRequestId, requestId, controller };
+    const check = () => {
+      admission.checkGeneration();
+      if (controller.signal.aborted) refused();
+    };
+    try {
+      const started = await this.#startProduct(
+        requestId,
+        { kind: 'catalog-refresh', bypassCache: true },
+        check,
+        expected
+      ).finally(admission.release);
+      check();
+      const { response, metadata } = started;
+      if (
+        !response.success ||
+        response.result.kind !== 'accepted' ||
+        response.result.requestId !== requestId
+      )
+        refused();
+      // Only the start acknowledgement needs a permit. Network work and local inspection
+      // must not hold the lifecycle queue or delay privacy containment.
+      const result = await waitForSyncProductOperation(
+        requestId,
+        async () => {
+          const answer = await this.#observeProduct(
+            requestId,
+            'inspect',
+            undefined,
+            check,
+            undefined,
+            started
+          );
+          check();
+          if (
+            !answer.success ||
+            answer.result.kind !== 'operation' ||
+            answer.result.job?.requestId !== requestId ||
+            answer.result.job.kind !== 'catalog-refresh'
+          )
+            refused();
+          return answer.result;
+        },
+        controller.signal
+      );
+      check();
+      if (
+        result.job?.state !== 'ready' ||
+        result.job.failureCode !== null ||
+        result.completion?.kind !== 'catalog' ||
+        !result.completion.snapshotDigest ||
+        !/^[a-f0-9]{64}$/u.test(result.completion.snapshotDigest)
+      )
+        refused();
+      if (result.completion.snapshotDigest !== snapshotDigest) refused('catalog-changed');
+      if (!(await this.#deps.checkLocalOnly(metadata, snapshotDigest))) refused();
+      check();
+      const exclusion = this.#exclusion.reserveExclusion();
+      return { binding: metadata.binding, exclusion, generation: this.#exclusion.getGeneration() };
+    } finally {
+      this.#retirement = null;
+    }
+  }
   /** Retire one exact connection only after native revocation and observed executor drain. */
-  async localOnly(expectedInput: SyncConnectionIdentity): Promise<'delivered' | 'incomplete'> {
+  async localOnly(
+    expectedInput: SyncConnectionIdentity,
+    snapshotDigest: string,
+    clientRequestId?: string
+  ): Promise<'delivered' | 'incomplete'> {
     const expected = parseSyncConnectionIdentity(structuredClone(expectedInput));
-    if (!expected || !this.#deps.completeLocalOnly) refused();
-    const exclusion = this.#exclusion.reserveExclusion();
+    if (!expected || !this.#deps.completeLocalOnly || !/^[a-f0-9]{64}$/u.test(snapshotDigest))
+      refused();
+    const { binding, exclusion, generation } = await this.#reviewRetirement(
+      expected,
+      snapshotDigest,
+      clientRequestId
+    );
     try {
       const selected = await this.#enqueue(async () => {
         const current = await this.#deps.loadConnection();
         if (
+          generation !== this.#exclusion.getGeneration() ||
           !current ||
-          current.phase === 'updating-auth' ||
+          current.phase !== 'active' ||
+          !sameConnectionBinding(current.binding, binding) ||
           !sameSyncConnectionIdentity(current.identity, expected)
         )
           refused();
-        const binding = structuredClone(current.binding);
-        const revision = expected.revision + (current.phase === 'paused' ? 0 : 1);
-        if (current.phase !== 'paused') await this.#deps.revokeConnection(current.identity);
+        const revision = expected.revision + 1;
+        await this.#deps.revokeConnection(current.identity, { binding, snapshotDigest });
         const paused = await this.#deps.loadConnection();
         if (
           !paused ||
@@ -783,7 +947,7 @@ class SyncConnectionCoordinator {
           !sameConnectionBinding(current.binding, selected.paused.binding)
         )
           refused();
-        return this.#deps.completeLocalOnly!(current);
+        return this.#deps.completeLocalOnly!(current, snapshotDigest);
       });
     } finally {
       exclusion.release();
@@ -915,6 +1079,7 @@ class SyncConnectionCoordinator {
   }
   /** Close executor work without changing the user's durable pause selection. */
   async containForSecretProtection(): Promise<void> {
+    this.#retirement?.controller.abort();
     const reservation = this.#exclusion.reserveExclusion();
     try {
       await this.#enqueue(async () => this.#contain(await this.#observe(null), 'secrets-locked'));
@@ -924,6 +1089,7 @@ class SyncConnectionCoordinator {
   }
   /** Reserve before entering the privacy queue; release only after that operation settles. */
   reserveErasure() {
+    this.#retirement?.controller.abort();
     const reservation = this.#exclusion.reserveExclusion();
     let quiescence: Promise<void> | null = null;
     return {
@@ -946,6 +1112,7 @@ class SyncConnectionCoordinator {
           metadata = await this.#deps.loadConnection();
           workspace = metadata ? null : await this.#deps.loadWorkspace();
         } catch {
+          this.#retirement?.controller.abort();
           const reservation = this.#exclusion.reserveExclusion();
           held.release = reservation.release;
           return this.#revokeAndObserve(async () => {
@@ -958,6 +1125,7 @@ class SyncConnectionCoordinator {
             ? new URL(workspace.rootUrl).origin
             : null;
         if (origin && !isAffected(origin)) return { snapshot: null, failed: false };
+        this.#retirement?.controller.abort();
         const reservation = this.#exclusion.reserveExclusion();
         held.release = reservation.release;
         return this.#revokeAndObserve(async () => {

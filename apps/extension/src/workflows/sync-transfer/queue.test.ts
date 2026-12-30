@@ -14,12 +14,19 @@ import {
   commandSyncQueue,
   commandSyncQueueOperation,
   enqueueSyncQueueOperation,
+  failSyncQueueRun,
   loadSyncQueue,
   type SyncQueueScope,
 } from '../../composition/persistence/sync-capture/queue';
 import { loadPreparedOutgoingOperation } from '../../composition/persistence/sync-capture/outgoing';
 import { loadVerifiedOutgoingResult } from '../../composition/persistence/sync-capture/outgoing-results';
-import { scanSyncCatalog } from './catalog';
+import { mixedReviewCatalog, unsupportedImageRecord } from './review-format.test-support';
+import { scanSyncCatalog, SyncCatalogError } from './catalog';
+import { createSyncConnectionRequests } from './connection-requests';
+import { createSyncQueueManagement } from './queue-management';
+import { createS3RemoteStore } from './s3';
+import { createMultipartJournal } from '../../composition/persistence/remote-connection/multipart';
+import type { SyncConnectionMetadata } from '../../composition/persistence/remote-connection/model';
 import { dispatchPreparedOutgoing, prepareCapturedOutgoing } from './outgoing';
 import { recoverInterruptedSyncQueueOperation, runSyncQueueOperation } from './queue';
 import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
@@ -28,14 +35,17 @@ import {
   encodeSyncWorkspaceMarker,
   SYNC_WORKSPACE_MARKER_KEY,
 } from '../../contracts/sync-workspace';
-import { createSyncAttempt } from './wire-record';
+import { createSyncAttempt, hashSyncText, parseSyncAttemptText } from './wire-record';
+import { attempt, mediaEnvelope, projectWithExportsAttempt } from './incoming.test-support';
 
-const io = vi.hoisted(() => ({ database: vi.fn() }));
+const io = vi.hoisted(() => ({ database: vi.fn(), prepared: vi.fn() }));
+vi.mock('./queue-history', () => ({ deliverSyncQueueHistory: async () => true }));
 vi.mock('../../composition/persistence/infrastructure/indexed-db/core', async (original) => ({
   ...(await original<
     typeof import('../../composition/persistence/infrastructure/indexed-db/core')
   >()),
   initDB: io.database,
+  capturePreparedDatabase: io.prepared,
 }));
 
 function deferred<T>() {
@@ -91,9 +101,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const scope: SyncQueueScope = { spaceId: 'space', connectionGeneration: 3, profileCreatedAt: 1 };
-function setup() {
+function setup(selectedScope = scope) {
   const fixture = createReviewWorkspaceStoreFixture(() => false);
   io.database.mockResolvedValue(fixture.database);
+  io.prepared.mockReturnValue(fixture.database);
   const table = (name: string) => fixture.rows.get(name)!;
   table('sync_capture').set('profile', {
     version: 1,
@@ -101,8 +112,8 @@ function setup() {
     key: 'profile',
     createdAt: 1,
     enabled: true,
-    spaceId: scope.spaceId,
-    connectionGeneration: scope.connectionGeneration,
+    spaceId: selectedScope.spaceId,
+    connectionGeneration: selectedScope.connectionGeneration,
   });
   function capture(operationId = 'operation'): CapturedChange {
     const rootId = `root-${operationId}`;
@@ -111,11 +122,11 @@ function setup() {
       kind: 'sync-operation',
       key: JSON.stringify(['change', operationId]),
       createdAt: 2,
-      spaceId: scope.spaceId,
-      connectionGeneration: scope.connectionGeneration,
+      spaceId: selectedScope.spaceId,
+      connectionGeneration: selectedScope.connectionGeneration,
       rootKind: 'media',
       rootId,
-      rootKey: captureRootKey(scope.spaceId, 'media', rootId),
+      rootKey: captureRootKey(selectedScope.spaceId, 'media', rootId),
       generation: 1,
       operationId,
       basis: [],
@@ -765,3 +776,477 @@ it(
     expect(await loadPreparedOutgoingOperation(scope.spaceId, capture.operationId)).toBeNull();
   }
 );
+
+it('blocks queued publication before any write when a checked manifest requires logical v6', async () => {
+  const f = setup();
+  const capture = f.capture();
+  await enqueueSyncQueueOperation(capture);
+  const remote = memoryRemote();
+  const older = await attempt(mediaEnvelope().envelope, 'media-op');
+  const predecessor = await createSyncAttempt(older.operationText, older.attemptId);
+  remote.bodies.set(predecessor.recordKey, new Blob([predecessor.recordText]));
+  const attemptId = '00000000-0000-0000-0000-000000000002';
+  const operationText = JSON.stringify({
+    ...older.operation,
+    version: 6,
+    operationId: 'future',
+    parents: ['media-op'],
+    futureField: true,
+  });
+  const record = JSON.stringify({
+    format: 'sniptale-sync-attempt',
+    version: 1,
+    attemptId,
+    operationText,
+    operationSha256: hashSyncText(operationText),
+    objects: older.objects,
+  });
+  const key = `.sniptale/${hashSyncText(scope.spaceId)}/records/${attemptId}-${hashSyncText(record)}.json`;
+  remote.bodies.set(key, new Blob([record]));
+  const result = await execute(capture, remote.adapter, 1, {
+    loadCatalog: (admitted) =>
+      scanSyncCatalog(admitted, scope.spaceId, new AbortController().signal),
+  });
+  expect(result).toMatchObject({
+    status: 'finished',
+    operation: {
+      status: 'failed',
+      failureCode: 'invalid-workspace',
+      writeStarted: false,
+      nextDueAt: null,
+    },
+  });
+  expect(remote.calls).toContainEqual({ method: 'read', key });
+  expect(remote.writes()).toEqual([]);
+  expect(await loadPreparedOutgoingOperation(scope.spaceId, capture.operationId)).toMatchObject({
+    operationId: capture.operationId,
+    captureKey: capture.key,
+  });
+  expect(
+    await loadVerifiedOutgoingResult(scope.spaceId, scope.connectionGeneration, capture.operationId)
+  ).toBeNull();
+});
+
+it('retries a legacy internal scan failure against v5 without rewriting the pending v1 operation', async () => {
+  const f = setup();
+  const capture = f.capture();
+  await enqueueSyncQueueOperation(capture);
+  const run = await beginSyncQueueRun(scope, capture.operationId, 1);
+  const prepared = await prepareCapturedOutgoing(capture);
+  await advanceSyncQueueRun(run, 'checking');
+  // The earlier catalog capacity refusal left this durable queue state.
+  const failed = await failSyncQueueRun(run, 'internal');
+  expect(failed).toMatchObject({ status: 'failed', writeStarted: false, nextDueAt: null });
+  const remote = memoryRemote();
+  const existing = [
+    await attempt(mediaEnvelope().envelope, 'media-op'),
+    await projectWithExportsAttempt(33),
+  ];
+  for (const entry of existing) {
+    const record = await createSyncAttempt(entry.operationText, entry.attemptId);
+    remote.bodies.set(record.recordKey, new Blob([record.recordText]));
+  }
+  const retry = await commandSyncQueueOperation(
+    scope,
+    capture.operationId,
+    failed.revision,
+    'retry'
+  );
+  const result = await execute(capture, remote.adapter, retry.revision, {
+    loadCatalog: (admitted) =>
+      scanSyncCatalog(admitted, scope.spaceId, new AbortController().signal),
+  });
+  expect(result).toMatchObject({ operation: { status: 'published', outcome: 'verified' } });
+  expect(remote.writes()).toHaveLength(1);
+  const published = await parseSyncAttemptText(
+    await remote.bodies.get(remote.writes()[0]!)!.text()
+  );
+  expect(published.operation.version).toBe(1);
+  expect(JSON.stringify(published.operation)).toBe(prepared.recordText);
+  const catalog = await scanSyncCatalog(
+    remote.adapter,
+    scope.spaceId,
+    new AbortController().signal
+  );
+  expect(catalog.invalid).toEqual([]);
+  expect(catalog.operations.size).toBe(3);
+  for (const entry of existing) {
+    expect(catalog.operations.get(entry.operation.operationId)?.operationText).toBe(
+      entry.operationText
+    );
+  }
+  expect(remote.calls.some(({ key }) => key.startsWith('Files/'))).toBe(false);
+});
+
+it('retains the specific catalog capacity refusal in the queue before any remote write', async () => {
+  const f = setup();
+  const capture = f.capture('operation');
+  await enqueueSyncQueueOperation(capture);
+  const remote = memoryRemote();
+  const { SyncCatalogError } = await import('./catalog');
+  const result = await execute(capture, remote.adapter, 1, {
+    loadCatalog: async () => {
+      throw new SyncCatalogError('metadata-limit');
+    },
+  });
+  expect(result).toMatchObject({
+    status: 'finished',
+    operation: { failureCode: 'metadata-limit', writeStarted: false },
+  });
+  expect(remote.writes()).toHaveLength(0);
+});
+
+it('refuses a second request from an interrupted signed write before the next dispatch', async () => {
+  const f = setup();
+  const capture = f.capture();
+  await enqueueSyncQueueOperation(capture);
+  const remote = memoryRemote();
+  const ready = deferred<void>();
+  const resume = deferred<void>();
+  const running = execute(capture, {
+    ...remote.adapter,
+    resumeUploadKey: async (key) => key,
+    async write(key, body, signal, _source, recheck) {
+      ready.resolve();
+      await resume.promise;
+      await recheck?.();
+      await remote.adapter.write(key, body, signal);
+    },
+  });
+  await ready.promise;
+  const row = await current();
+  const stopped = await commandSyncQueueOperation(
+    scope,
+    capture.operationId,
+    row.revision,
+    'cancel'
+  );
+  resume.resolve();
+  await expect(running).resolves.toEqual({ status: 'finished', operation: stopped });
+  expect(remote.writes()).toHaveLength(0);
+});
+
+async function signedQueue(permission: () => Promise<boolean>) {
+  const spaceId = crypto.randomUUID();
+  const scope = { spaceId, connectionGeneration: 3, profileCreatedAt: 1 };
+  const f = setup(scope);
+  const s3 = {
+    endpoint: 'https://store.example',
+    region: 'auto',
+    bucket: 'sample',
+    addressing: 'path' as const,
+  };
+  const identity = { incarnation: crypto.randomUUID(), revision: 1 };
+  const connection: SyncConnectionMetadata = {
+    version: 1,
+    kind: 'sync-connection',
+    key: 'connection',
+    phase: 'active',
+    updateNonce: null,
+    identity,
+    credentialId: crypto.randomUUID(),
+    workspace: encodeSyncWorkspaceMarker(spaceId, crypto.randomUUID()).identity,
+    binding: {
+      ...scope,
+      provider: 's3',
+      s3,
+      rootUrl: 'https://store.example/sample/app/',
+      accountId: 's3',
+    },
+  };
+  f.table('sync_connection').set('connection', connection);
+  const capture = f.capture();
+  const row = await enqueueSyncQueueOperation(capture);
+  const requests = createSyncConnectionRequests({ identity, hasOriginPermission: permission });
+  const send = vi.fn(
+    async (_url: string, _init: RequestInit) => new Response(null, { status: 204 })
+  );
+  vi.stubGlobal('fetch', send);
+  const remote = createS3RemoteStore(
+    {
+      s3,
+      rootUrl: connection.binding.rootUrl,
+      authentication: async () => ({
+        kind: 's3',
+        accessKeyId: 'sample',
+        secretAccessKey: 'test-only',
+      }),
+      request: (signal, issue, check) => requests.request(signal, issue, connection, check),
+    },
+    connection
+  );
+  async function apply(command: 'pause' | 'cancel') {
+    const current = (await loadSyncQueue(scope)).operations[0]!;
+    await expect(
+      createSyncQueueManagement().command({
+        kind: 'operation',
+        scope,
+        operationId: row.operationId,
+        revision: current.revision,
+        command,
+      })
+    ).resolves.toMatchObject({ kind: 'applied' });
+  }
+  return {
+    scope,
+    connection,
+    row,
+    requests,
+    remote,
+    send,
+    apply,
+    signal: new AbortController().signal,
+  };
+}
+
+it.each(['pause', 'cancel'] as const)(
+  'stops a signed write if %s commits during the permission check',
+  async (command) => {
+    const pending = deferred<void>();
+    const permission = deferred<boolean>();
+    const f = await signedQueue(() => {
+      pending.resolve();
+      return permission.promise;
+    });
+    const running = runSyncQueueOperation({
+      scope: f.scope,
+      operationId: f.row.operationId,
+      expectedRevision: f.row.revision,
+      authorization: f.connection.identity,
+      remote: f.remote,
+      signal: f.signal,
+      authorize: async () => undefined,
+    });
+    await Promise.race([
+      pending.promise,
+      running.then((result) => {
+        throw new Error(JSON.stringify(result));
+      }),
+    ]);
+    await f.apply(command);
+    permission.resolve(true);
+    await expect(running).resolves.toMatchObject({
+      status: 'finished',
+      operation: { status: command === 'pause' ? 'paused' : 'cancelled' },
+    });
+    expect(f.send).not.toHaveBeenCalled();
+    await f.requests.close();
+  }
+);
+
+it('retries only an authorized abort after an idle queue cancellation', async () => {
+  const permission = vi.fn(async () => true);
+  const f = await signedQueue(permission);
+  const run = await beginSyncQueueRun(
+    f.scope,
+    f.row.operationId,
+    f.row.revision,
+    f.connection.identity
+  );
+  const attempt = crypto.randomUUID();
+  await advanceSyncQueueRun(run, 'writing', attempt);
+  const source = {
+    operationId: f.row.operationId,
+    objectId: 'file',
+    preparedSha256: 'a'.repeat(64),
+    sha256: 'b'.repeat(64),
+    size: 20000000,
+  };
+  const key = 'Files/' + hashSyncText(f.scope.spaceId) + '/' + attempt + '/file/movie.mp4';
+  const saved = { remoteKey: key, uploadId: 'owned+/=', parts: ['tag-1'] };
+  const journal = createMultipartJournal(f.connection, source, key);
+  const initial = { ...saved, parts: [] };
+  await journal.commit(null, initial, f.signal);
+  await journal.commit(initial, saved, f.signal);
+  await failSyncQueueRun(run, 'temporary');
+  await f.apply('pause');
+  await f.remote.releaseCancelledUploads!(f.signal);
+  expect(f.send).not.toHaveBeenCalled();
+  await f.apply('cancel');
+  const pending = deferred<void>();
+  const resume = deferred<boolean>();
+  permission.mockImplementationOnce(() => {
+    pending.resolve();
+    return resume.promise;
+  });
+  const held = f.remote.releaseCancelledUploads!(f.signal);
+  await Promise.race([
+    pending.promise,
+    held.then(() => {
+      throw new Error('Abort was not requested.');
+    }),
+  ]);
+  const queue = await loadSyncQueue(f.scope);
+  const management = createSyncQueueManagement();
+  const control = { kind: 'queue', scope: f.scope, revision: queue.connection.revision };
+  await expect(management.command({ ...control, command: 'pause' })).resolves.toMatchObject({
+    kind: 'applied',
+  });
+  resume.resolve(true);
+  await held;
+  expect(f.send).not.toHaveBeenCalled();
+  expect(await journal.read(f.signal)).toEqual(saved);
+  await expect(
+    management.command({ ...control, revision: control.revision + 1, command: 'resume' })
+  ).resolves.toMatchObject({ kind: 'applied' });
+  permission.mockResolvedValueOnce(false);
+  await f.remote.releaseCancelledUploads!(f.signal);
+  expect(permission).toHaveBeenCalledTimes(2);
+  expect(f.send).not.toHaveBeenCalled();
+  expect(await journal.read(f.signal)).toEqual(saved);
+  await f.remote.releaseCancelledUploads!(f.signal);
+  await f.remote.releaseCancelledUploads!(f.signal);
+  expect(f.send).toHaveBeenCalledOnce();
+  const [url, options] = f.send.mock.calls[0]!;
+  expect(new URL(url).pathname).toBe('/sample/app/' + key);
+  expect(new URL(url).searchParams.get('uploadId')).toBe(saved.uploadId);
+  expect(options.method).toBe('DELETE');
+  expect(await journal.read(f.signal)).toBeNull();
+  expect((await loadSyncQueue(f.scope)).operations[0]!.status).toBe('cancelled');
+  await f.requests.close();
+});
+
+it.each(['list', 'head', 'get', 'verify'] as const)(
+  'does not start a signed %s after cancellation during admission',
+  async (method) => {
+    const pending = deferred<void>();
+    const permission = deferred<boolean>();
+    const firstWrite = method === 'verify';
+    let written = false;
+    const f = await signedQueue(async () => {
+      if (firstWrite && !written) return true;
+      pending.resolve();
+      return permission.promise;
+    });
+    f.send.mockImplementation(async (_url, init) => {
+      written = init.method === 'PUT';
+      return new Response(null);
+    });
+    const running = runSyncQueueOperation({
+      scope: f.scope,
+      operationId: f.row.operationId,
+      expectedRevision: f.row.revision,
+      authorization: f.connection.identity,
+      remote: f.remote,
+      signal: f.signal,
+      authorize: async (admitted) => {
+        if (method === 'head') await admitted.stat(SYNC_WORKSPACE_MARKER_KEY, f.signal);
+        if (method === 'get') await admitted.read(SYNC_WORKSPACE_MARKER_KEY, f.signal);
+      },
+      ...(method === 'list'
+        ? {
+            loadCatalog: async (admitted: SyncRemoteStore) => {
+              await admitted.list('', { signal: f.signal });
+              throw new Error('List should not be issued.');
+            },
+          }
+        : {}),
+    });
+    await Promise.race([
+      pending.promise,
+      running.then(() => {
+        throw new Error('Missing permission barrier.');
+      }),
+    ]);
+    await f.apply('cancel');
+    permission.resolve(true);
+    await expect(running).resolves.toMatchObject({
+      status: 'finished',
+      operation: { status: 'cancelled' },
+    });
+    expect(f.send.mock.calls.map(([, init]) => init.method)).toEqual(firstWrite ? ['PUT'] : []);
+    await f.requests.close();
+  }
+);
+
+async function pendingReviewCatalog(partial: boolean) {
+  const local = setup();
+  const capture = local.capture('independent');
+  await enqueueSyncQueueOperation(capture);
+  const sources = local.nativeSources();
+  const remote = memoryRemote();
+  const { records, review } = await mixedReviewCatalog();
+  const input = partial ? [...records, unsupportedImageRecord()] : records;
+  for (const item of input) remote.bodies.set(item.recordKey, new Blob([item.recordText]));
+  const unchanged = async () => {
+    expect(local.nativeSources()).toEqual(sources);
+    for (const entry of input)
+      expect(await remote.bodies.get(entry.recordKey)?.text()).toBe(entry.recordText);
+  };
+  const loadCatalog = (admitted: SyncRemoteStore) =>
+    scanSyncCatalog(admitted, scope.spaceId, new AbortController().signal);
+  const refusal = {
+    status: 'finished',
+    operation: {
+      status: 'failed',
+      failureCode: 'invalid-workspace',
+      nextDueAt: null,
+      writeStarted: false,
+    },
+  };
+  const first = await execute(capture, remote.adapter, 1, {
+    // Reproduce the old client's refusal at the catalog boundary, without rewriting the remote bytes.
+    loadCatalog: async (admitted) => {
+      const catalog = await loadCatalog(admitted);
+      if (
+        [...catalog.operations.values()].some(
+          ({ operation }) => operation.rootKind === 'video-review' && operation.version === 6
+        )
+      )
+        throw new SyncCatalogError('unsupported-format');
+      return catalog;
+    },
+  });
+  expect(first).toMatchObject(refusal);
+  expect(remote.calls).toContainEqual({ method: 'read', key: input.at(-1)!.recordKey });
+  expect(remote.writes()).toEqual([]);
+  const prepared = await loadPreparedOutgoingOperation(scope.spaceId, capture.operationId);
+  expect(prepared).toMatchObject({ captureKey: capture.key, operationId: capture.operationId });
+  expect(
+    await loadVerifiedOutgoingResult(scope.spaceId, scope.connectionGeneration, capture.operationId)
+  ).toBeNull();
+  await unchanged();
+  const retry = await commandSyncQueueOperation(
+    scope,
+    capture.operationId,
+    (await current(capture.operationId)).revision,
+    'retry'
+  );
+  const again = await execute(capture, remote.adapter, retry.revision, { loadCatalog });
+  return { remote, capture, loadCatalog, again, unchanged, prepared, review, refusal };
+}
+
+it('retries the same local operation against unchanged mixed history with an admitted reader', async () => {
+  const { remote, capture, loadCatalog, again, unchanged, prepared, review } =
+    await pendingReviewCatalog(false);
+  expect(again).toMatchObject({ operation: { status: 'published', outcome: 'verified' } });
+  const published = await parseSyncAttemptText(
+    await remote.bodies.get(remote.writes()[0]!)!.text()
+  );
+  expect(published.operation.version).toBe(1);
+  expect(JSON.stringify(published.operation)).toBe(prepared?.recordText);
+  const graph = await loadCatalog(remote.adapter);
+  expect(graph.invalid).toEqual([]);
+  expect(graph.operations.get('review-7')?.operationText).toBe(review.operationText);
+  expect(graph.operations.get(capture.operationId)?.operationText).toBe(prepared?.recordText);
+  const observed = await execute(
+    capture,
+    remote.adapter,
+    (await current(capture.operationId)).revision,
+    { loadCatalog }
+  );
+  expect(observed).toEqual(again);
+  expect(remote.writes()).toHaveLength(1);
+  await unchanged();
+});
+
+it('keeps a legacy operation pending when a partial reader encounters another document kind', async () => {
+  const { remote, capture, again, unchanged, prepared, refusal } = await pendingReviewCatalog(true);
+  expect(again).toMatchObject(refusal);
+  expect(await loadPreparedOutgoingOperation(scope.spaceId, capture.operationId)).toEqual(prepared);
+  expect(
+    await loadVerifiedOutgoingResult(scope.spaceId, scope.connectionGeneration, capture.operationId)
+  ).toBeNull();
+  expect(remote.writes()).toEqual([]);
+  await unchanged();
+});

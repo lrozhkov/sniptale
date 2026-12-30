@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { ReviewInspectorPresentation } from './inspector-sections';
 import { createLiveTool } from './live-region-edit';
+import { createReviewCommandFixture } from './editor-fixture.test-support';
+import { useReviewEditorShortcuts } from './use-review-shortcuts';
 import * as tracking from '../../workflows/video-review/track-region';
 import {
   createQuickEditAdvancedState,
@@ -8,9 +11,10 @@ import {
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { ReviewShapeInspector } from './annotation-shape-inspector';
+import { addReviewShapeKeyAtResultTime, ReviewShapeInspector } from './annotation-shape-inspector';
 import type { ReviewKeyDragDraft } from './timeline-resize-guide';
 import {
+  createReviewPrivacy,
   createReviewRectangle,
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
@@ -19,6 +23,14 @@ import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { FollowRegion } from './live-region-follow';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
+
+function expectActionIcon(button: HTMLButtonElement, icon: string) {
+  expect(button.textContent).toContain(button.getAttribute('aria-label'));
+  expect(button.querySelectorAll('svg')).toHaveLength(1);
+  expect(button.querySelector(`svg.lucide-${icon}[aria-hidden="true"]`)).not.toBeNull();
+}
 
 it('discards a delayed placement proposal after another edit and accepts a fresh retry', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -41,7 +53,7 @@ it('discards a delayed placement proposal after another edit and accepts a fresh
     file: new File(['ignored'], 'first.webm'),
     sequenceMedia: { bind: () => ({ read: async () => ({ file: resolved }), release }) },
   } as unknown as ComponentProps<typeof FollowRegion>['resource'];
-  const changeShape = vi.fn();
+  const changeShape = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   const updated = editRectangleKeys(clip, [{ at: 0, property: 'sourceX', value: 0.2 }]);
   const spy = vi.spyOn(tracking, 'trackRegion').mockImplementation(async (plan) => {
     expect(plan.file).toBe(resolved);
@@ -68,11 +80,71 @@ it('discards a delayed placement proposal after another edit and accepts a fresh
     expect(release).toHaveBeenCalledOnce();
     await follow();
     expect(changeShape).toHaveBeenCalledOnce();
-    expect(changeShape.mock.calls[0]![1](clip)).toEqual(updated);
-    expect(release).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain(translate('gallery.videoReview.followFailed'));
+    expect(host.textContent).not.toContain(translate('gallery.videoReview.followThrough'));
+    await follow();
+    expect(changeShape.mock.calls[1]![1](clip)).toEqual(updated);
+    expect(host.textContent).toContain(translate('gallery.videoReview.followThrough'));
+    expect(release).toHaveBeenCalledTimes(3);
   } finally {
     act(() => root.unmount());
     spy.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('inserts and clears local curve values after the shape has received an outer group pose', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let clip = editRectangleKeys(createReviewRectangle(1, 4, 0), [
+    { at: 0, property: 'x', value: 0.1 },
+    { at: 2, property: 'x', value: 0.5 },
+  ]);
+  const outer = { x: 0.7, y: -0.5, aspect: 2, scale: 1.5, rotation: 90 };
+  clip.outer = outer;
+  type Editor = ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const changeShape: Editor['changeShape'] = (_id, change) => {
+    clip = change(clip);
+    return Promise.resolve(true);
+  };
+  const curveSelection = { show: vi.fn(() => vi.fn()) };
+  const editor = { changeShape, curveSelection } as unknown as Editor;
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const render = () =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewInspectorPresentation value="all">
+            <ReviewShapeInspector
+              clip={clip}
+              advanced={advanced}
+              editor={editor}
+              busy={false}
+              time={2}
+              segments={[]}
+              seek={vi.fn()}
+            />
+          </ReviewInspectorPresentation>
+        </InspectorLayout>
+      )
+    );
+  try {
+    render();
+    act(() => addReviewShapeKeyAtResultTime(curveSelection, clip.id, 2));
+    expect(clip.keys!.x![1]!.at).toBe(1);
+    expect(clip.keys!.x![1]!.value).toBeCloseTo(0.3, 10);
+    render();
+    const clear = [...host.querySelectorAll('button')].find(
+      (item) => item.getAttribute('aria-label') === translate('gallery.videoReview.shapeClear')
+    )!;
+    act(() => clear.click());
+    expect(clip.keys).toBeUndefined();
+    expect(clip.x).toBeCloseTo(0.3, 10);
+    expect(clip.outer).toEqual(outer);
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });
@@ -96,9 +168,15 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
   const hide = vi.fn();
   const show = vi.fn((_curve: Parameters<Editor['curveSelection']['show']>[0]) => hide);
   const splitShape = vi.fn();
+  const commitGesture = vi.fn();
   const editor = {
     splitShape,
     changeShape,
+    beginGesture: () => true,
+    previewGesture: (patch: Partial<typeof clip>) => {
+      clip = { ...clip, ...patch };
+    },
+    commitGesture,
     curveSelection: { show },
   } as unknown as Editor;
   const seek = vi.fn();
@@ -123,33 +201,34 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     act(() =>
       root.render(
         <InspectorLayout>
-          <ReviewShapeInspector
-            clip={clip}
-            advanced={advanced}
-            editor={editor}
-            busy={false}
-            segments={[]}
-            time={time}
-            seek={seek}
-          />
+          <ReviewInspectorPresentation value="all">
+            <ReviewShapeInspector
+              clip={clip}
+              advanced={advanced}
+              editor={editor}
+              busy={false}
+              segments={[]}
+              time={time}
+              seek={seek}
+            />
+          </ReviewInspectorPresentation>
         </InspectorLayout>
       )
     );
   }
-  function click(name: string) {
+  function click(name: string, icon?: string) {
     const button = [...host.querySelectorAll('button')].find(
       (item) => item.getAttribute('aria-label') === name
     );
     if (!button) throw new Error(name + ' ' + host.textContent);
-    if (name === translate('gallery.videoReview.shapeSplit'))
-      expect(button.textContent).toContain(name);
+    if (icon) expectActionIcon(button, icon);
     act(() => button.click());
   }
   try {
     render(1);
-    click(translate('gallery.videoReview.shapeSplit'));
+    click(translate('gallery.videoReview.shapeSplit'), 'scissors');
     expect(splitShape).not.toHaveBeenCalled();
-    click(translate('gallery.videoReview.shapeFade'));
+    click(translate('gallery.videoReview.shapeFade'), 'blend');
     expect(clip.keys?.opacity?.map((k) => k.value)).toEqual([0, 1, 1, 0]);
     const original = clip;
     render(1);
@@ -158,9 +237,28 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     render(1);
     expect(host.querySelector('[data-shape-field="opacity"]')).not.toBeNull();
     expect(host.querySelector('[data-shape-field="fill"] [data-alpha]')).toBeNull();
+    const stroke = () =>
+      host.querySelector<HTMLInputElement>(
+        `input[aria-label="${translate('videoEditor.sidebar.strokeWidthLabel')}"]`
+      );
+    const dial = stroke()!.closest('[data-ui="shared.ui.compact-inspector.numeric-dial"]')!;
+    const slider = dial.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect([slider.min, slider.max, slider.value]).toEqual(['1', '32', '4']);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '9');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(commitGesture).toHaveBeenCalledOnce();
+    expect(clip).toEqual({ ...original, kind: 'arrow', strokeWidth: 9 });
+    render(1);
+    click(translate('gallery.videoReview.shapeLine'));
+    render(1);
+    expect(stroke()?.value).toBe('9');
+    expect(clip).toEqual({ ...original, kind: 'line', strokeWidth: 9 });
     click(translate('gallery.videoReview.shapeName'));
     expect(clip).toEqual(original);
     render(1.15);
+    expect(stroke()).toBeNull();
     expect(host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')).not.toBeNull();
     expect(host.querySelector('[data-shape-field] button[aria-label*="keyframe" i]')).toBeNull();
     const toolbarButtons = [
@@ -184,19 +282,24 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     expect(show).toHaveBeenLastCalledWith(
       expect.objectContaining({ selectedId: clip.keys!.opacity![1]!.id })
     );
-    click(translate('gallery.videoReview.keySpeedGraph'));
-    const graph = show.mock.calls.at(-1)![0].speed!;
-    expect(graph.speed).toEqual({ start: 1, end: 1 });
-    act(() => graph.commit({ start: 0, end: 2 }));
-    expect(clip.keys?.opacity?.[1]?.easeWeights).toEqual([0, 1, 0]);
-    act(() => graph.commit({ start: 2, end: 0 }));
-    expect(clip.keys?.opacity?.[1]?.easeWeights).toEqual([0, 1, 0]);
+    const graph = host.querySelector('[data-ui="key-speed-graph"]')!;
+    const startSpeed = graph.querySelector<HTMLButtonElement>('[role="slider"]')!;
+    expect(startSpeed.getAttribute('aria-valuenow')).toBe('100');
+    const edit = (key: string) =>
+      act(() => {
+        startSpeed.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      });
+    edit('Home');
+    expect(clip.keys?.opacity?.[1]?.easeWeights).toEqual([0, 1 / 3, 1]);
+    edit('ArrowDown');
+    expect(clip.keys?.opacity?.[1]?.easeWeights).toEqual([0, 1 / 3, 1]);
     render(1.15);
     click(translate('gallery.videoReview.focusKeyNext'));
     expect(seek).toHaveBeenLastCalledWith(1.3);
     act(() => hold!.click());
     expect(clip.keys?.opacity?.[1]?.transition).toBe('hold');
     render(1.15);
+    expect(host.querySelector('[data-ui="key-speed-graph"]')).toBeNull();
     const points = show.mock.calls.at(-1)![0].points;
     expect(points[0]!.project).toBeUndefined();
     expect(points.at(-1)!.project).toBeUndefined();
@@ -242,7 +345,7 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     notifyStaged();
     expect(seek).toHaveBeenCalledExactlyOnceWith(1.2);
     clip = snapshot;
-    click(translate('gallery.videoReview.snapBeat'));
+    click(translate('gallery.videoReview.snapBeat'), 'magnet');
     expect(clip.keys?.opacity?.[1]).toEqual({ ...before, at: 1.2 - 1 });
     project(1.1)!.commit();
     expect(clip.keys?.opacity?.[1]?.at).toBeCloseTo(0.2);
@@ -250,12 +353,12 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     click(translate('gallery.videoReview.focusDeleteKey'));
     expect(clip.keys!.opacity).toHaveLength(4);
     render(1.15);
-    click(translate('gallery.videoReview.shapeClear'));
+    click(translate('gallery.videoReview.shapeClear'), 'eraser');
     expect(clip.opacity).toBeCloseTo(0.5);
     expect(clip.keys).toBeUndefined();
     render(1.15);
     expect(hide).toHaveBeenCalled();
-    click(translate('gallery.videoReview.shapeSplit'));
+    click(translate('gallery.videoReview.shapeSplit'), 'scissors');
     expect(splitShape).toHaveBeenCalledWith(clip.id, 1.15);
   } finally {
     act(() => root.unmount());
@@ -302,20 +405,22 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     act(() =>
       root.render(
         <InspectorLayout>
-          <ReviewShapeInspector
-            {...{ clip, resource, editor, seek, busy }}
-            time={1}
-            segments={[
-              {
-                kind: 'speed',
-                rate: 0.5,
-                sourceStart: 0,
-                sourceEnd: 4,
-                resultStart: 0,
-                resultEnd: 8,
-              },
-            ]}
-          />
+          <ReviewInspectorPresentation value="all">
+            <ReviewShapeInspector
+              {...{ clip, resource, editor, seek, busy }}
+              time={1}
+              segments={[
+                {
+                  kind: 'speed',
+                  rate: 0.5,
+                  sourceStart: 0,
+                  sourceEnd: 4,
+                  resultStart: 0,
+                  resultEnd: 8,
+                },
+              ]}
+            />
+          </ReviewInspectorPresentation>
         </InspectorLayout>
       )
     );
@@ -337,7 +442,9 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
         (b) => b.getAttribute('aria-label') === translate('gallery.videoReview.followRegion')
       )!;
     expect(button().disabled).toBe(true);
-    expect(host.textContent).toContain(translate('gallery.videoReview.liveCrop'));
+    const crop = translate('gallery.videoReview.liveCrop');
+    expect(button().getAttribute('aria-description')).toBe(crop);
+    expect(host.textContent).toContain(crop);
     expect(spy).not.toHaveBeenCalled();
     content.canvas = {
       width: 1280,
@@ -346,6 +453,7 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     };
     render(false);
     expect(button().disabled).toBe(false);
+    expect(button().hasAttribute('aria-description')).toBe(false);
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({ selectedId: clip.keys!.sourceY![0]!.id })
     );
@@ -392,13 +500,15 @@ it.each(['fit', 'reset'])('keeps focus in the editor for Undo when %s disappears
   const render = () =>
     root.render(
       <InspectorLayout>
-        <ReviewShapeInspector
-          {...{ clip, editor, layout }}
-          time={1}
-          segments={[]}
-          busy={false}
-          seek={vi.fn()}
-        />
+        <ReviewInspectorPresentation value="all">
+          <ReviewShapeInspector
+            {...{ clip, editor, layout }}
+            time={1}
+            segments={[]}
+            busy={false}
+            seek={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
       </InspectorLayout>
     );
   try {
@@ -410,6 +520,7 @@ it.each(['fit', 'reset'])('keeps focus in the editor for Undo when %s disappears
         ) +
         '"]'
     )!;
+    expectActionIcon(reset, action === 'fit' ? 'scan' : 'rotate-ccw');
     act(() => {
       reset.focus();
       reset.click();
@@ -454,26 +565,35 @@ it.each([
     act(() =>
       root.render(
         <InspectorLayout>
-          <ReviewShapeInspector
-            clip={clip}
-            editor={editor}
-            busy={false}
-            segments={[
-              {
-                kind: 'keep',
-                sourceStart: 0,
-                sourceEnd: 5,
-                resultStart: 0,
-                resultEnd: 5,
-                rate: 1,
-              },
-            ]}
-            time={1}
-            seek={vi.fn()}
-          />
+          <ReviewInspectorPresentation value="all">
+            <ReviewShapeInspector
+              clip={clip}
+              editor={editor}
+              busy={false}
+              segments={[
+                {
+                  kind: 'keep',
+                  sourceStart: 0,
+                  sourceEnd: 5,
+                  resultStart: 0,
+                  resultEnd: 5,
+                  rate: 1,
+                },
+              ]}
+              time={1}
+              seek={vi.fn()}
+            />
+          </ReviewInspectorPresentation>
         </InspectorLayout>
       )
     );
+    if (clip.sourceX !== undefined && !clip.fullFrame) {
+      const precise = host.querySelector('[data-shape-field="sourceX"]')!.closest('details')!;
+      expect(precise.open).toBe(false);
+      await act(async () => precise.querySelector('summary')!.click());
+      expect(precise.open).toBe(true);
+      expect(precise.querySelector('[data-shape-field] input:enabled')).not.toBeNull();
+    }
     const binding = host.querySelector<HTMLElement>(
       `[role="group"][aria-label="${translate('gallery.videoReview.audioBinding')}"]`
     );
@@ -481,16 +601,117 @@ it.each([
     const details = binding!.closest('details');
     expect(details).not.toBeNull();
     expect(details!.querySelector('summary')?.textContent).toContain(
-      translate('gallery.videoReview.annotationPlacement')
+      translate('gallery.videoReview.clipLinks')
     );
-    expect(binding!.closest('[data-section="rectangle"]')).not.toBeNull();
+    expect(binding!.closest('[data-section="placement"]')).not.toBeNull();
+    expect(details!.open).toBe(true);
     await act(async () => details!.querySelector('summary')!.click());
+    expect(details!.open).toBe(false);
+    await act(async () => details!.querySelector('summary')!.click());
+    expect(details!.open).toBe(true);
     const timelineOption = binding!.querySelector<HTMLButtonElement>(
       `button[aria-label="${translate('gallery.videoReview.bindTimeline')}"]`
     );
     expect(timelineOption).not.toBeNull();
     await act(async () => timelineOption!.click());
     expect(clip.binding).toBe('timeline');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('deletes only the focused property key while the editor shortcuts are mounted', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  host.dataset['ui'] = 'gallery.videoReview.dialog';
+  host.tabIndex = -1;
+  document.body.append(host);
+  const root = createRoot(host);
+  const remove = vi.fn();
+  const next = 1 + 1 / 30;
+  let clip = editRectangleKeys(createReviewRectangle(1, 5, 0), [
+    { property: 'opacity', at: 1, value: 0.6 },
+    { property: 'opacity', at: next, value: 0.6 },
+    { property: 'width', at: 1, value: 0.3 },
+  ]);
+  const width = clip.keys?.width;
+  type Editor = ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const changeShape = vi.fn<Editor['changeShape']>((_id, edit) => {
+    clip = edit(clip);
+    return Promise.resolve(true);
+  });
+  const editor = { changeShape, curveSelection: { show: vi.fn() } } as unknown as Editor;
+  const seek = vi.fn();
+  function Harness({ time }: { time: number }) {
+    useReviewEditorShortcuts({
+      commands: createReviewCommandFixture(() => ({ duration: 5, time })),
+      navigation: { start: 0, end: 5 },
+      time,
+      seek,
+      play: vi.fn(),
+      remove,
+      busy: false,
+      composerAnnotation: null,
+      boundaries: undefined,
+      exporterPhase: 'idle',
+      exporterAvailable: true,
+      run: (action) => action(),
+      undo: vi.fn(),
+      redo: vi.fn(),
+      cancelDrawing: vi.fn(),
+      pointTool: vi.fn(),
+      addComment: vi.fn(),
+      toggleCut: vi.fn(),
+    });
+    return (
+      <InspectorLayout>
+        <ReviewInspectorPresentation value="all">
+          <ReviewShapeInspector {...{ clip, editor, time, seek }} busy={false} segments={[]} />
+        </ReviewInspectorPresentation>
+      </InspectorLayout>
+    );
+  }
+  function press(node: HTMLElement, key: string, init: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    act(() => {
+      node.focus();
+      node.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  }
+  const action = (name: string) =>
+    host.querySelector<HTMLButtonElement>('[data-keyframe-action="' + name + '"]')!;
+  const stamp = () =>
+    host.querySelector('[data-ui="gallery.videoReview.keyframeTime"]')?.textContent;
+  try {
+    act(() => root.render(<Harness time={2} />));
+    const first = action('delete');
+    expect(press(first, 'Delete', { isComposing: true })).toBe(false);
+    expect(press(first, 'Delete', { repeat: true })).toBe(true);
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(press(first, 'Delete')).toBe(true);
+    expect(document.activeElement).toBe(
+      first.closest('[data-ui="gallery.videoReview.keyframePanel"]')
+    );
+    expect(remove).not.toHaveBeenCalled();
+    expect(changeShape).toHaveBeenCalledOnce();
+    expect(clip.keys?.opacity?.map((key) => key.at)).toEqual([next]);
+    expect(clip.keys?.width).toEqual(width);
+    expect(stamp()).toBe('0:01.000');
+
+    act(() => root.render(<Harness time={2} />));
+    expect(press(action('primary'), 'Delete')).toBe(true);
+    expect(changeShape).toHaveBeenCalledOnce();
+    act(() => root.render(<Harness time={1 + next} />));
+    expect(stamp()).toBe('0:01.033');
+    expect(press(action('delete'), 'Backspace')).toBe(true);
+    expect(changeShape).toHaveBeenCalledTimes(2);
+    expect(clip.keys).toEqual({ width });
+    expect(remove).not.toHaveBeenCalled();
+    expect(press(host, 'Delete')).toBe(true);
+    expect(remove).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -545,14 +766,16 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
     act(() =>
       root.render(
         <InspectorLayout>
-          <ReviewShapeInspector
-            clip={clip}
-            editor={editor}
-            busy={false}
-            segments={[]}
-            time={time}
-            seek={seek}
-          />
+          <ReviewInspectorPresentation value="all">
+            <ReviewShapeInspector
+              clip={clip}
+              editor={editor}
+              busy={false}
+              segments={[]}
+              time={time}
+              seek={seek}
+            />
+          </ReviewInspectorPresentation>
         </InspectorLayout>
       )
     );
@@ -593,6 +816,19 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
       [...panel.querySelectorAll<HTMLElement>('[data-shape-curve-option]')].map(
         (node) => node.dataset['shapeCurveOption']
       );
+    render(0);
+    expect(contentFields()).toEqual([]);
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${translate('gallery.videoReview.focusKeyNext')}"]`
+        )!
+        .click()
+    );
+    expect(seek).toHaveBeenLastCalledWith(1);
+    render(3);
+    expect(panel.textContent).toContain(translate('gallery.videoReview.keyframeNoneAtTime'));
+    render(1);
     // Individual Opacity scope shows only Opacity (with its recorded value), not Width.
     expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('opacity');
     expect(contentFields()).toEqual(['opacity']);
@@ -674,6 +910,8 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
     expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('height');
     expect(contentFields()).toEqual([]);
     expect(panel.textContent).toContain(translate('gallery.videoReview.keyframeNoKeys'));
+    expect(panel.querySelector('[data-keyframe-nav]')).toBeNull();
+    expect(panel.textContent).not.toContain(translate('gallery.videoReview.keyframeAtTime'));
     const heightViewCurve = show.mock.calls.at(-1)![0];
     expect(heightViewCurve.name).toBe(translate('gallery.videoReview.annotationHeight'));
     expect(heightViewCurve.points).toEqual([]);
@@ -737,8 +975,14 @@ it('keeps other property keys visible when viewing, switching, or editing rectan
     const clearBtn = host.querySelector<HTMLButtonElement>(
       `button[aria-label="${translate('gallery.videoReview.shapeClear')}"]`
     )!;
+    const affectedKeys = `${translate('gallery.videoReview.shapeOpacity')} (2)`;
+    expect(clearBtn.getAttribute('aria-description')).toBe(affectedKeys);
+    expect(clearBtn.title).toContain(affectedKeys);
     act(() => clearBtn.click());
     render(1.5);
+    expect(clearBtn.getAttribute('aria-description')).toBe(
+      `${translate('gallery.videoReview.annotationWidth')} (3)`
+    );
     expect(clip.keys?.opacity).toBeUndefined();
     expect(clip.keys?.width?.map((k) => k.at)).toEqual([0, 0.5, 2]);
     expect(show.mock.calls.at(-1)![0].name).toBe(translate('gallery.videoReview.annotationWidth'));
@@ -765,14 +1009,16 @@ it('labels the live fragment geometry group consistently and keeps tracking in p
     act(() =>
       root.render(
         <InspectorLayout>
-          <ReviewShapeInspector
-            clip={clip}
-            editor={editor}
-            busy={false}
-            segments={[]}
-            time={1}
-            seek={vi.fn()}
-          />
+          <ReviewInspectorPresentation value="all">
+            <ReviewShapeInspector
+              clip={clip}
+              editor={editor}
+              busy={false}
+              segments={[]}
+              time={1}
+              seek={vi.fn()}
+            />
+          </ReviewInspectorPresentation>
         </InspectorLayout>
       )
     );
@@ -801,16 +1047,30 @@ it('labels the live fragment geometry group consistently and keeps tracking in p
   }
 });
 
-it('places rectangle corner radius in Geometry instead of Placement and hides it for full-frame', () => {
+it('switches modes on one privacy area and exposes only safe appearance and motion controls', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  let clip = createReviewPrivacy(1, 4, 0, 'blur');
+  clip.fill = '#abcdefff';
+  type Editor = ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const changeShape: Editor['changeShape'] = (_id, change) => {
+    clip = change(clip);
+    return Promise.resolve(true);
+  };
+  const curveSelection = { show: vi.fn(() => vi.fn()) };
+  const commitGesture = vi.fn();
   const editor = {
-    changeShape: vi.fn(),
-    curveSelection: { show: vi.fn() },
-  } as unknown as ComponentProps<typeof ReviewShapeInspector>['editor'];
-  const render = (clip: ComponentProps<typeof ReviewShapeInspector>['clip']) =>
+    changeShape,
+    curveSelection,
+    beginGesture: () => true,
+    previewGesture: (patch: typeof clip) => {
+      clip = { ...clip, ...patch };
+    },
+    commitGesture,
+  } as unknown as Editor;
+  const render = () =>
     act(() =>
       root.render(
         <InspectorLayout>
@@ -819,22 +1079,183 @@ it('places rectangle corner radius in Geometry instead of Placement and hides it
             editor={editor}
             busy={false}
             segments={[]}
-            time={1}
+            time={2}
             seek={vi.fn()}
           />
         </InspectorLayout>
       )
     );
+  const field = (name: string) => host.querySelector('[data-shape-field="' + name + '"]');
+  const strength = () =>
+    host.querySelector<HTMLInputElement>(
+      'input[aria-label="' + translate('gallery.videoReview.privacyStrength') + '"]'
+    );
+  const choose = (label: string) => {
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="' + label + '"]')!.click());
+    render();
+  };
   try {
-    const rectangle = createReviewRectangle(1, 4, 0);
+    render();
+    expect(field('width')).not.toBeNull();
+    expect(field('height')).not.toBeNull();
+    expect(field('opacity')).toBeNull();
+    expect(field('radius')).toBeNull();
+    expect(field('fill')).toBeNull();
+    expect(host.textContent).toContain(translate('gallery.videoReview.privacyHint'));
+    expect(host.textContent).not.toContain(translate('gallery.videoReview.shapeFull'));
+    expect(host.textContent).not.toContain(translate('gallery.videoReview.shapeFade'));
+    expect(host.textContent).not.toContain(translate('gallery.videoReview.layerBlend'));
+    expect(
+      host.querySelector('[aria-label="' + translate('gallery.videoReview.shapeType') + '"]')
+    ).toBeNull();
+    expect(strength()?.value).toBe('12');
+    const dial = strength()!.closest('[data-ui="shared.ui.compact-inspector.numeric-dial"]')!;
+    const slider = dial.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect([slider.min, slider.max]).toEqual(['1', '40']);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '21');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(commitGesture).toHaveBeenCalledOnce();
+    expect(clip.privacy?.blurRadius).toBe(21);
+    render();
+    act(() => addReviewShapeKeyAtResultTime(curveSelection, clip.id, 2));
+    expect(clip.keys?.x?.[0]?.at).toBe(1);
+    render();
+    const before = structuredClone(clip);
+    choose(translate('gallery.videoReview.privacyModeCover'));
+    expect(clip).toEqual({ ...before, privacy: { mode: 'cover', blurRadius: 21 } });
+    expect(strength()).toBeNull();
+    expect(host.textContent).not.toContain(translate('gallery.videoReview.privacyHint'));
+    expect(field('fill')).not.toBeNull();
+    expect(field('fill')!.querySelector('[data-alpha]')).toBeNull();
+    expect(field('opacity')).toBeNull();
+    choose(translate('gallery.videoReview.privacyModeBlur'));
+    expect(clip).toEqual(before);
+    expect(strength()?.value).toBe('21');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps rectangle copy time across views and hides corner radius for full-frame', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const rectangle = createReviewRectangle(1, 4, 0);
+  const title = createReviewAnnotationTextClip('title', 'Caption', 1, 4, 1);
+  title.parent = shapeParent(rectangle.id, rectangle);
+  const seek = vi.fn();
+  const copyGroup = vi.fn();
+  const editor = {
+    copyGroup,
+    previewLane: { enabled: true, instances: [], textClips: [title] },
+    changeShape: vi.fn(),
+    curveSelection: { show: vi.fn() },
+  } as unknown as ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const render = (clip: typeof rectangle, presentation: 'all' | 'sections' = 'sections') =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewInspectorPresentation value={presentation}>
+            <ReviewShapeInspector
+              key={clip.id}
+              clip={clip}
+              editor={editor}
+              busy={false}
+              segments={buildReviewTimeMap(12, [])}
+              time={1}
+              seek={seek}
+            />
+          </ReviewInspectorPresentation>
+        </InspectorLayout>
+      )
+    );
+  try {
     render(rectangle);
+    const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect([...tabs].map((tab) => tab.getAttribute('aria-label') ?? tab.textContent)).toEqual([
+      translate('gallery.videoReview.liveStyle'),
+      translate('gallery.videoReview.annotationPlacement'),
+      translate('gallery.videoReview.focusPoints'),
+    ]);
+    expect(host.querySelector('[data-shape-field="fill"]')).not.toBeNull();
+    expect(host.querySelector('[data-shape-field="x"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')).toBeNull();
+    act(() => tabs[1]!.click());
+    expect(host.querySelector('[data-shape-field="x"]')).not.toBeNull();
+    const copyStart = () =>
+      host.querySelector<HTMLInputElement>(
+        `input[aria-label="${translate('gallery.videoReview.annotationStart')}"]`
+      )!;
+    await act(async () => copyStart().closest('details')!.querySelector('summary')!.click());
+    act(() => {
+      copyStart().focus();
+      copyStart().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      copyStart().blur();
+    });
+    expect(copyStart().value).toBe('4.1');
+    act(() => tabs[2]!.click());
+    expect(host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')).not.toBeNull();
+    act(() => tabs[1]!.click());
+    expect(copyStart().value).toBe('4.1');
+    render(rectangle, 'all');
+    expect(copyStart().value).toBe('4.1');
+    render(rectangle);
+    expect(copyGroup).not.toHaveBeenCalled();
+    const insert = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.shapeGroupInsert')}"]`
+    )!;
+    expectActionIcon(insert, 'copy');
+    act(() => insert.click());
+    expect(copyGroup).toHaveBeenCalledWith(rectangle.id, 4.1, seek);
+    act(() => host.querySelector<HTMLButtonElement>('[role="tab"]')!.click());
     const radius = host.querySelector<HTMLElement>('[data-shape-field="radius"]');
     expect(radius).not.toBeNull();
     const summary = radius!.closest('details')?.querySelector('summary')?.textContent;
     expect(summary).toContain(translate('gallery.videoReview.annotationGeometry'));
     expect(summary).not.toContain(translate('gallery.videoReview.annotationPlacement'));
+    const full = () =>
+      [...host.querySelectorAll<HTMLElement>('.sniptale-state-choice-parameter')]
+        .find((row) => row.textContent?.includes(translate('gallery.videoReview.shapeFull')))!
+        .querySelector<HTMLButtonElement>('[role="radio"]')!;
+    expect(full().disabled).toBe(false);
+    const second = createReviewRectangle(1, 4, 1);
+    editor.lane = {
+      enabled: true,
+      instances: [],
+      shapeClips: [rectangle, second],
+      graphicGroups: [
+        {
+          id: 'pair',
+          name: 'Pair',
+          members: [rectangle.id, second.id],
+          x: 0.5,
+          y: 0.5,
+          width: 0.5,
+          height: 0.25,
+          rotation: 0,
+          scale: 1,
+        },
+      ],
+    };
+    render(rectangle);
+    expect(full().disabled).toBe(true);
+    editor.lane = undefined;
+    const shapeType = () =>
+      host.querySelector(`[aria-label="${translate('gallery.videoReview.shapeType')}"]`);
+    expect(shapeType()).not.toBeNull();
     render({ ...rectangle, fullFrame: true });
+    expect(shapeType()).toBeNull();
     expect(host.querySelector('[data-shape-field="radius"]')).toBeNull();
+    expect(host.querySelector('[data-shape-field="fill"] button:enabled')).not.toBeNull();
+    expect(full().disabled).toBe(false);
+    render(rectangle);
+    expect(shapeType()).not.toBeNull();
+    expect(host.querySelector('[data-shape-field="radius"]')).not.toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

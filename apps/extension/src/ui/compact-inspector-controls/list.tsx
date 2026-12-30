@@ -1,6 +1,12 @@
 import type React from 'react';
-import { Plus } from 'lucide-react';
+import { DiamondPlus, Plus } from 'lucide-react';
 import { cx } from './shared';
+
+/** A single size and stroke for creation commands, including their icon-only form. */
+export function InspectorAddIcon({ keyframe = false }: { keyframe?: boolean }) {
+  const Icon = keyframe ? DiamondPlus : Plus;
+  return <Icon size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />;
+}
 
 export interface PresetListItem {
   id: string;
@@ -124,7 +130,7 @@ export function PresetList(props: {
       {props.onSave && props.saveLabel ? (
         <FileActionRow
           disabled={props.saveDisabled}
-          icon={<Plus size={15} strokeWidth={1.75} aria-hidden="true" />}
+          icon={<InspectorAddIcon />}
           onClick={props.onSave}
         >
           {props.saveLabel}

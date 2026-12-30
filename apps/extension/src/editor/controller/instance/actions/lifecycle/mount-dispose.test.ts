@@ -8,6 +8,7 @@ import { createMockDocument } from '../../bindings/test-fixtures-document';
 import { createMockController } from '../../bindings/test-fixtures';
 
 const mocks = vi.hoisted(() => ({
+  stopFontRecovery: vi.fn(),
   mountRaster: vi.fn(),
   unmountRaster: vi.fn(),
   createRasterAdapter: vi.fn(() => ({ rasterAdapter: true })),
@@ -24,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   },
   refreshViewport: vi.fn(),
 }));
+
+vi.mock('../../../document/fonts', () => ({ stopEditorFontRecovery: mocks.stopFontRecovery }));
 
 vi.mock('../../../../raster-editing/runtime', () => ({
   mountEditorRasterRuntime: mocks.mountRaster,
@@ -151,6 +154,7 @@ it('mounts pointer capture with the canvas lifecycle and detaches it on dispose'
   expect(mocks.handoff.markReady).toHaveBeenCalledWith(4);
 
   controller.viewportSyncFrame = 27;
+  const mountedCanvas = controller.canvas;
   const cancelAnimationFrameSpy = vi.spyOn(globalThis, 'cancelAnimationFrame');
   disposeEditorController(controller);
   canvasElement.dispatchEvent(
@@ -160,6 +164,7 @@ it('mounts pointer capture with the canvas lifecycle and detaches it on dispose'
   expect(canvasElement.setPointerCapture).not.toHaveBeenCalledWith(10);
   expect(mocks.detachEvents).toHaveBeenCalledOnce();
   expect(mocks.unmountRaster).toHaveBeenCalledOnce();
+  expect(mocks.stopFontRecovery).toHaveBeenCalledExactlyOnceWith(mountedCanvas);
   expect(mocks.createMagnet.mock.results[0]?.value.dispose).toHaveBeenCalledOnce();
   expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(27);
   expect(controller.canvas).toBeNull();

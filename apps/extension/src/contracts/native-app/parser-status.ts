@@ -1,4 +1,5 @@
 // policyStateIds: [] - native status parsers use static enum tables only.
+import { NATIVE_APP_SETTINGS_SCHEMA_VERSION } from '@sniptale/runtime-contracts/native-app/constants';
 import {
   appErrorCodes,
   hasLease,
@@ -69,7 +70,7 @@ export function isSettingsAccepted(value: Record<string, unknown>): boolean {
     hasProtocolVersion(value) &&
     hasLease(value) &&
     isAsciiId(value['revision']) &&
-    isPositiveInteger(value['schemaVersion']) &&
+    value['schemaVersion'] === NATIVE_APP_SETTINGS_SCHEMA_VERSION &&
     isPositiveInteger(value['acceptedAtEpochMs']) &&
     isNativeEffectiveSettings(value['effectiveSettings']) &&
     isWarnings(value['warnings'])

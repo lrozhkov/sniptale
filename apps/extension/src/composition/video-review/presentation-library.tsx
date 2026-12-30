@@ -3,15 +3,22 @@ import type { StillInput } from './sequence-image';
 import { useMediaPreview } from './media-preview';
 import { useMediaBrowser } from './media-browser';
 import { MediaLibraryList } from '../../ui/media-library-list';
-import { Film, Mic } from 'lucide-react';
+import { Check, Film, Mic } from 'lucide-react';
 import { BackgroundLibraryThumbnail } from '../background-resources/library';
 import type { BackgroundLibraryProps } from '../background-resources/picker';
 import { ReviewPresentationContext } from './review-resources';
 import { useSequenceImport } from './use-sequence-import';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { MediaDuration, ReviewSequenceLibrary } from './sequence-library';
-import { useContext, useRef, useState, type ReactNode } from 'react';
+import { MediaDuration, ReviewSequenceLibrary, useLibraryFileDrop } from './sequence-library';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PresentationCard } from './review-resources';
+import {
+  classifyBatchFile,
+  clearInternalDrag,
+  startInternalDrag,
+  subscribeInternalDrag,
+  type BatchSourceInput,
+} from './batch-import';
 
 import type { GallerySavedView } from '../persistence/gallery-saved-views';
 import {
@@ -19,6 +26,7 @@ import {
   usePresentationLibraryThumbnail,
 } from './use-presentation-library';
 import { translate } from '../../platform/i18n';
+import { needsPickerPreparation, usePickerPreparation } from '../library-preview/catalog';
 
 /** Each visible thumbnail owns and revokes its disposable Blob URL. */
 function PresentationLibraryThumbnail({
@@ -70,6 +78,8 @@ type LibraryProps = {
   kind: Kind;
   microphone?: boolean;
   onUpload?: (file: File) => void;
+  onBatchFiles?: ((files: File[]) => void) | undefined;
+  onBatchSelect?: ((items: BatchSourceInput[]) => void) | undefined;
   onStill?: ((input: StillInput, filename: string) => void) | undefined;
   types?: { images: boolean; change(images: boolean): void };
   imagePicker?: BackgroundLibraryProps;
@@ -136,16 +146,105 @@ function LibraryContent(props: LibraryProps) {
   const viewId = viewsByType[props.kind] ?? 'section:all';
   const setViewId = (id: string) => setViewsByType((current) => ({ ...current, [props.kind]: id }));
   const [imported, setImported] = useState<{ id: string; filename: string }>();
-  const input = useRef<HTMLInputElement>(null);
-  const { items, views, visibleItems, activeViewId, status, retry } = usePresentationLibrary(
-    props.kind,
-    query,
-    viewId,
-    props.microphone
+  const [selectedCards, setSelectedCards] = useState<ReadonlyMap<string, BatchSourceInput>>(
+    () => new Map()
   );
+  const [dragCount, setDragCount] = useState<number | null>(null);
+  const draggingFromHere = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  const preparation = usePickerPreparation();
+  const [preparing, setPreparing] = useState(false);
+  const [prepareFailed, setPrepareFailed] = useState(false);
+  const { folders, items, views, visibleItems, activeViewId, status, retry } =
+    usePresentationLibrary(props.kind, query, viewId, props.microphone, () => setQuery(''));
   const sequence = props.kind === 'sequence';
   const browser = useMediaBrowser(visibleItems, (item) => item, props.kind !== 'image');
   const preview = useMediaPreview(browser.rows, (item) => item, !connection, props.prepareInsert);
+  const multiSelectEnabled = !!props.onBatchSelect && !props.microphone;
+  const batchFilesEnabled = !!props.onBatchFiles && !props.microphone;
+
+  useEffect(() => {
+    const unsubscribe = subscribeInternalDrag((payload) => {
+      if (!payload) {
+        draggingFromHere.current = false;
+        setDragCount(null);
+      } else if (draggingFromHere.current) {
+        setDragCount(payload.items.length);
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (draggingFromHere.current) {
+        draggingFromHere.current = false;
+        clearInternalDrag();
+      }
+    };
+  }, []);
+
+  const toBatchSource = (item: PresentationCard): BatchSourceInput => {
+    const isImage = !sequence && props.kind === 'image';
+    return {
+      kind: 'library',
+      mediaId: item.id,
+      ...(needsPickerPreparation(item) && { choice: item }),
+      mediaKind: isImage ? 'image' : 'video',
+      filename: item.filename,
+      duration: item.duration ?? null,
+      ...(isImage ? { still: { libraryId: item.id } } : {}),
+    };
+  };
+
+  const toggleCardSelection = (item: PresentationCard) => {
+    setSelectedCards((current) => {
+      const next = new Map(current);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.set(item.id, toBatchSource(item));
+      return next;
+    });
+  };
+
+  const handleFilesChosen = (files: File[]) => {
+    if (!files.length || busy) return;
+    if (files.length === 1) {
+      const only = files[0]!;
+      const kind = classifyBatchFile(only);
+      if (batchFilesEnabled && kind === 'audio') {
+        props.onBatchFiles?.(files);
+        return;
+      }
+      if (props.onStill && kind === 'image') {
+        props.onStill({ file: only }, only.name);
+        return;
+      }
+      if (canImport && kind === 'video') {
+        void importer.upload(only);
+        return;
+      }
+      if (batchFilesEnabled && kind !== 'image') {
+        props.onBatchFiles?.(files);
+        return;
+      }
+      if (props.onUpload) {
+        props.onUpload(only);
+        return;
+      }
+      if (batchFilesEnabled) {
+        props.onBatchFiles?.(files);
+        return;
+      }
+      if (canImport) void importer.upload(only);
+      return;
+    }
+    if (batchFilesEnabled) {
+      props.onBatchFiles?.(files);
+      return;
+    }
+    const first = files[0];
+    if (!first) return;
+    if (canImport) void importer.upload(first);
+    else props.onUpload?.(first);
+  };
+
   const thumbnail = (item: PresentationCard) =>
     props.imagePicker && !connection ? (
       <BackgroundLibraryThumbnail mediaId={item.id} fit="contain" />
@@ -164,12 +263,22 @@ function LibraryContent(props: LibraryProps) {
     props.onSelect(id, file);
   });
   function select(id: string) {
-    const image = items.find((item) => item.id === id);
-    if (props.onStill && !sequence && image) props.onStill({ libraryId: id }, image.filename);
-    else props.onSelect(id);
+    const item = items.find((item) => item.id === id);
+    if (!item || item.remote?.conflict || busy) return;
+    setPrepareFailed(false);
+    setPreparing(true);
+    void preparation
+      .run([item], ([target]) => {
+        if (!target) return;
+        if (props.onStill && !sequence) props.onStill({ libraryId: target }, item.filename);
+        else props.onSelect(target);
+      })
+      .catch(() => setPrepareFailed(true))
+      .finally(() => setPreparing(false));
   }
   const canImport = sequence && !props.microphone && importer.available;
-  const busy = props.busy || importer.busy;
+  const busy = props.busy || importer.busy || preparing;
+  const fileDrop = useLibraryFileDrop(busy, batchFilesEnabled ? handleFilesChosen : undefined);
   const title =
     props.inspectorTitle ??
     translate(
@@ -182,7 +291,7 @@ function LibraryContent(props: LibraryProps) {
     selection &&
     (selection.filename
       ? { filename: selection.filename }
-      : (items.find((item) => item.id === selection.id) ??
+      : (items.find((item) => (item.folderItem?.id ?? item.id) === selection.id) ??
         (imported?.id === selection.id ? imported : undefined)));
   const options = presentationLibraryOptions({ kind: props.kind, views });
   if (props.microphone && options[0]) options[0].label = translate('gallery.videoReview.musicAll');
@@ -195,18 +304,128 @@ function LibraryContent(props: LibraryProps) {
           ? 'settings.editor.backgrounds.search'
           : 'gallery.videoReview.presentationSearchVideo'
   );
+  const renderCard = (item: PresentationCard, card: ReactNode) => {
+    const wrapped = preview.card(item, card, busy);
+    if (!multiSelectEnabled || item.remote?.conflict) return wrapped;
+    const isChecked = selectedCards.has(item.id);
+    return (
+      <div
+        key={item.id}
+        className="relative"
+        draggable={!busy}
+        data-batch-selected={isChecked ? 'true' : undefined}
+        onClickCapture={(event) => {
+          if ((event.ctrlKey || event.metaKey) && !busy) {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleCardSelection(item);
+          }
+        }}
+        onDragStart={(event) => {
+          if (busy) return;
+          const payloadItems =
+            isChecked && selectedCards.size > 0
+              ? [...selectedCards.values()]
+              : [toBatchSource(item)];
+          draggingFromHere.current = true;
+          startInternalDrag({
+            kind: 'inspector-media',
+            items: payloadItems,
+            label:
+              payloadItems.length === 1
+                ? item.filename
+                : translate('gallery.videoReview.batchSelectedCount').replace(
+                    '{count}',
+                    String(payloadItems.length)
+                  ),
+          });
+          event.dataTransfer.effectAllowed = 'copy';
+          event.dataTransfer.setData('text/plain', item.filename);
+        }}
+        onDragEnd={() => {
+          draggingFromHere.current = false;
+          clearInternalDrag();
+        }}
+      >
+        {wrapped}
+        <button
+          type="button"
+          data-ui="gallery.videoReview.batchCardToggle"
+          aria-pressed={isChecked}
+          aria-label={translate('gallery.videoReview.batchToggleSelect') + ' · ' + item.filename}
+          disabled={busy}
+          className={
+            'absolute top-1 left-1 z-10 flex h-5 w-5 items-center justify-center rounded ' +
+            'border text-[10px] transition-colors ' +
+            (isChecked
+              ? 'border-[var(--sniptale-color-accent)] ' +
+                'bg-[var(--sniptale-color-accent)] ' +
+                'text-[var(--sniptale-color-text-inverse)]'
+              : 'border-[var(--sniptale-color-border-soft)] ' +
+                'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_88%,transparent)] ' +
+                'text-transparent ' +
+                'hover:text-[var(--sniptale-color-text-secondary)]')
+          }
+          onClick={(event) => {
+            event.stopPropagation();
+            toggleCardSelection(item);
+          }}
+        >
+          <Check size={12} aria-hidden />
+        </button>
+      </div>
+    );
+  };
+  const selectionBar =
+    multiSelectEnabled && selectedCards.size > 0 ? (
+      <div
+        data-ui="gallery.videoReview.batchSelectionBar"
+        className="flex items-center justify-between gap-2 border-t border-[var(--sniptale-color-border-soft)]
+          bg-[var(--sniptale-color-surface-panel)] px-2.5 py-2 text-xs"
+      >
+        <span className="font-medium tabular-nums">
+          {translate('gallery.videoReview.batchSelectedCount').replace(
+            '{count}',
+            String(selectedCards.size)
+          )}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <ProductActionButton
+            compact
+            tone="secondary"
+            disabled={busy}
+            onClick={() => setSelectedCards(new Map())}
+          >
+            {translate('gallery.videoReview.batchClearSelection')}
+          </ProductActionButton>
+          <ProductActionButton
+            compact
+            data-ui="gallery.videoReview.batchPrepareSelected"
+            disabled={busy}
+            onClick={() => {
+              const itemsToInsert = [...selectedCards.values()];
+              setSelectedCards(new Map());
+              props.onBatchSelect?.(itemsToInsert);
+            }}
+          >
+            {translate('gallery.videoReview.batchPrepareInsert')}
+          </ProductActionButton>
+        </div>
+      </div>
+    ) : null;
+  const standalone =
+    props.standalone || !props.inspectorTitle
+      ? 'gallery.videoReview.presentationLibrary.drawer'
+      : undefined;
   return (
     <ReviewSequenceLibrary
+      navigation={folders}
       anchor={props.anchor}
       count={browser.rows.length}
       title={
         props.prepareInsert && selection ? translate('gallery.videoReview.prepareInsert') : title
       }
-      standalone={
-        props.standalone || !props.inspectorTitle
-          ? 'gallery.videoReview.presentationLibrary.drawer'
-          : undefined
-      }
+      standalone={standalone}
       query={query}
       controls={browser.controls}
       types={props.types}
@@ -215,7 +434,17 @@ function LibraryContent(props: LibraryProps) {
       options={options}
       viewId={activeViewId}
       onViewChange={setViewId}
-      onClose={props.onClose}
+      onClose={() => {
+        preparation.cancel();
+        props.onClose();
+      }}
+      selectionBar={selectionBar}
+      dragCollapsed={
+        !standalone && dragCount !== null
+          ? { count: dragCount, onCancel: clearInternalDrag }
+          : undefined
+      }
+      {...fileDrop}
       choosePreview={
         preview.item
           ? () => {
@@ -228,13 +457,18 @@ function LibraryContent(props: LibraryProps) {
       onBack={preview.item ? preview.close : selection?.back}
       confirming={selection?.confirming}
       step={
-        preview.render(thumbnail) ??
-        (selected && selection ? selection.render(selected, true) : null)
+        preview.item
+          ? preview.render(thumbnail)
+          : selection && (selected || selection.filename !== undefined)
+            ? selection.render(selected ?? { filename: selection.filename ?? '' }, true)
+            : null
       }
       busy={busy}
       onUpload={
         props.imagePicker?.onUpload ??
-        (canImport || props.onUpload ? () => input.current?.click() : undefined)
+        (canImport || props.onUpload || batchFilesEnabled
+          ? () => input.current?.click()
+          : undefined)
       }
       notice={
         <>
@@ -243,29 +477,30 @@ function LibraryContent(props: LibraryProps) {
             ref={input}
             hidden
             type="file"
+            multiple={batchFilesEnabled}
             accept={
-              props.onStill && !sequence
-                ? BACKGROUND_IMAGE_ACCEPT
-                : sequence
-                  ? 'video/webm,video/mp4,video/quicktime'
-                  : props.kind === 'media'
-                    ? 'image/*,video/*'
-                    : props.kind + '/*'
+              batchFilesEnabled
+                ? `video/webm,video/mp4,video/quicktime,${BACKGROUND_IMAGE_ACCEPT},audio/*`
+                : props.onStill && !sequence
+                  ? BACKGROUND_IMAGE_ACCEPT
+                  : sequence
+                    ? 'video/webm,video/mp4,video/quicktime'
+                    : props.kind === 'media'
+                      ? 'image/*,video/*'
+                      : props.kind + '/*'
             }
             onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
+              const files = Array.from(event.currentTarget.files ?? []);
               event.currentTarget.value = '';
-              if (!file || busy) return;
-              if (canImport) void importer.upload(file);
-              else props.onUpload?.(file);
+              handleFilesChosen(files);
             }}
           />
-          {importer.busy && (
+          {(importer.busy || preparing) && (
             <p className="review-inspector-notice" role="status">
               {translate('common.states.loading')}
             </p>
           )}
-          {importer.failed && (
+          {(importer.failed || prepareFailed) && (
             <p className="review-inspector-notice" role="alert">
               {translate('gallery.videoReview.mediaImportFailed')}
             </p>
@@ -288,6 +523,8 @@ function LibraryContent(props: LibraryProps) {
       }
     >
       <MediaLibraryList
+        navigation={folders}
+        unavailable={(item) => !!item.remote?.conflict}
         label={title}
         status={status}
         total={items.length}
@@ -304,7 +541,7 @@ function LibraryContent(props: LibraryProps) {
                 ? 'gallery.videoReview.presentationLibraryEmpty'
                 : 'gallery.videoReview.noVideos'
         )}
-        renderCard={preview.card}
+        renderCard={renderCard}
         details={preview.details}
         thumbnail={thumbnail}
       />

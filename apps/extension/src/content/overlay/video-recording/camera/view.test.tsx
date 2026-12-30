@@ -105,6 +105,26 @@ it('does not expose resize controls when camera interaction is disabled', () => 
   expect(host.querySelector('button')).toBeNull();
 });
 
+it('keeps the loading icon and camera error readable on the active panel', () => {
+  const render = (onOffer?: (sdp: string) => Promise<string>) =>
+    act(() =>
+      root.render(
+        <EmbeddedRecordingCamera enabled interactive={false} {...(onOffer ? { onOffer } : {})} />
+      )
+    );
+  render(async () => 'answer');
+  const loading = () => host.querySelector('svg')?.parentElement;
+  expect(loading()?.classList.contains('text-text-secondary')).toBe(true);
+  const peer = vi.mocked(useEmbeddedCameraPeer).mock.calls.at(-1)?.[0];
+  act(() => peer?.onError?.(new Error('camera unavailable')));
+  const error = host.querySelector('[role="alert"]');
+  expect(error?.classList.contains('text-text-primary')).toBe(true);
+  expect(error?.textContent?.trim()).toBeTruthy();
+  render();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(loading()?.classList.contains('text-text-secondary')).toBe(true);
+});
+
 it('keeps peer callbacks stable across preview and geometry rerenders', () => {
   const onOffer = vi.fn(async () => 'answer');
   const onPeerClose = vi.fn();

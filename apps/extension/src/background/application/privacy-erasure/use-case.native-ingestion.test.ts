@@ -1,5 +1,9 @@
 import { expect, it, vi } from 'vitest';
 
+import {
+  acquireNativeIngestionPermit,
+  observeNativeIngestionAuthority,
+} from '../../capture/native-app/lifecycle-gate';
 import { PrivacyErasureUseCase } from './use-case';
 import { createErasureRequest, createPorts, failed } from './use-case.test-support';
 
@@ -29,4 +33,30 @@ it('uses a fixed failure code when native runtime quiescence throws', async () =
     })
   );
   expect(JSON.stringify(result)).not.toContain('native secret');
+});
+
+it('interrupts active render during erasure and refuses new leases until the reserve drains', async () => {
+  const ports = createPorts();
+  const signal = observeNativeIngestionAuthority();
+  const permit = acquireNativeIngestionPermit();
+  if (!signal || !permit) throw new Error('Missing native authority');
+  let finishCleanup!: () => void;
+  const cleanup = new Promise<void>((resolve) => {
+    finishCleanup = resolve;
+  });
+  const blockedRead = new Promise<void>((resolve) => {
+    signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+  const retirement = blockedRead.then(() => cleanup).finally(permit);
+  const result = new PrivacyErasureUseCase(ports).execute(createErasureRequest());
+  expect(signal.aborted).toBe(true);
+  expect(observeNativeIngestionAuthority()).toBeNull();
+  await blockedRead;
+  expect(ports.nativeIngestion.cleanup).not.toHaveBeenCalled();
+  expect(ports.storage.cleanup).not.toHaveBeenCalled();
+  finishCleanup();
+  await retirement;
+  expect((await result).success).toBe(true);
+  expect(ports.nativeIngestion.cleanup).toHaveBeenCalledBefore(vi.mocked(ports.storage.cleanup));
+  expect(observeNativeIngestionAuthority()?.aborted).toBe(false);
 });

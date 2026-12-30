@@ -10,6 +10,7 @@ interface ExtensionPageLocalStorageErasureOptions {
 
 const preservedPreferenceKeys = new Set([
   'sniptale-theme-preference',
+  'sniptale-palette-paint-hint',
   'sniptale-locale-preference',
   'sniptale.gallery.filters',
   'sniptale.gallery.facet-disclosures',

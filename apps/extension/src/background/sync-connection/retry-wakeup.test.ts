@@ -843,6 +843,7 @@ it.each([
   'selection-changed',
   'executor-unavailable',
   'binding-changed',
+  'catalog-changed',
   'receipt-invalid',
 ] as const)(
   'retains the finite coordinator %s reason and continues later candidates',
@@ -1040,4 +1041,42 @@ it('contains checkpoint logger failure and continues queued retry dispatch', asy
   await expect(owner.run()).resolves.toBeUndefined();
   expect(deps.coordinator.start).toHaveBeenCalledOnce();
   owner.dispose();
+});
+
+it('continues past a durably deferred initial refusal and retries the checkpoint after restart', async () => {
+  const deps = dependencies();
+  const discoverInitialRoots = vi
+    .fn<NonNullable<SyncQueueRetryWakeupDependencies['discoverInitialRoots']>>()
+    .mockResolvedValueOnce({
+      captured: 0,
+      existing: 0,
+      refused: 1,
+      remaining: true,
+      advanced: true,
+    })
+    .mockResolvedValue({ captured: 0, existing: 0, refused: 0, remaining: false });
+  const flushCheckpoints = vi
+    .fn<NonNullable<SyncQueueRetryWakeupDependencies['flushCheckpoints']>>()
+    .mockResolvedValue({ captured: 0, skipped: 0, refused: 1, remaining: false, advanced: true });
+  const owner = createSyncQueueRetryWakeup({ ...deps, discoverInitialRoots, flushCheckpoints });
+  await owner.run();
+  expect(deps.getAlarm).toHaveBeenCalledTimes(2);
+  await owner.run();
+  expect(discoverInitialRoots).toHaveBeenCalledTimes(2);
+  expect(flushCheckpoints).toHaveBeenCalledTimes(2);
+  owner.dispose();
+  flushCheckpoints.mockResolvedValue({
+    captured: 1,
+    skipped: 0,
+    refused: 0,
+    remaining: false,
+    advanced: true,
+  });
+  const restarted = createSyncQueueRetryWakeup({ ...deps, discoverInitialRoots, flushCheckpoints });
+  await restarted.run();
+  expect(flushCheckpoints).toHaveBeenCalledTimes(3);
+  expect(flushCheckpoints.mock.invocationCallOrder[2]).toBeLessThan(
+    deps.reconcileCaptures.mock.invocationCallOrder[2]!
+  );
+  restarted.dispose();
 });

@@ -1,3 +1,4 @@
+import { ClipboardContext } from './project-clipboard';
 import { useStructure } from './project-structure';
 import { StructureOverview, SceneDragPreview } from './structure-strip';
 import { clipEnd } from '../../features/video/review/montage/clock';
@@ -54,7 +55,11 @@ import type {
 } from '../../features/video/review/advanced/types';
 import { reviewTrackStatusButtonClassName } from './controls';
 import type { ReviewClickAnimation } from '../../features/video/review/advanced/click-animation';
-import { ReviewPlaybackRangeOverlay, useReviewRulerRange } from './ruler-range';
+import {
+  ReviewPlaybackRangeOverlay,
+  useReviewRulerRange,
+  type ReviewFrameStep,
+} from './ruler-range';
 import type { ReviewPlaybackRange } from './playback-range';
 import type { ReviewBeforeAction } from './note-transitions';
 import { Eye, EyeOff } from 'lucide-react';
@@ -155,6 +160,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     duration: number;
     resultTime?: number | null;
     resultDuration?: number;
+    onFrameStep?: ReviewFrameStep | undefined;
     onSeekResult?: ((time: number) => void) | undefined;
     onFreezeDurationChange?: ((edit: ReviewEdit, duration: number) => unknown) | undefined;
     onFreezeMove?: ((edit: ReviewEdit, time: number) => unknown) | undefined;
@@ -165,7 +171,6 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     navigationRevision?: number | undefined;
     zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
     authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
-    speedEditor?: ReactNode;
     historyControls?: ReactNode;
     utilityControls?: ReactNode;
     navigationControls?: ReactNode;
@@ -275,6 +280,7 @@ function captureTimelinePointer(
 function ReviewTimelineSurface(
   props: Omit<TimelineProps, 'zoomAnchor'> & { zoomAnchor?: number | null | undefined }
 ) {
+  const clipboard = useContext(ClipboardContext);
   const insertMonitor = useContext(InsertMonitorContext);
   const sequence = useContext(SequenceControlsContext);
   const extended = !!sequence && sequence.cuts?.mode !== 'basic';
@@ -566,7 +572,6 @@ function ReviewTimelineSurface(
           onPlay={() => (props.beforeAction ?? ((action) => action()))(props.onPlay)}
           onZoom={onZoom}
         />
-        {props.speedEditor}
       </div>
       <ReviewTimelinePanes
         viewport={viewport}
@@ -607,6 +612,18 @@ function ReviewTimelineSurface(
               ref={plane.plane}
               data-ui="gallery.videoReview.timePlane"
               data-active-tool-lane={activeLane ?? undefined}
+              onContextMenu={(event) => {
+                if (!clipboard?.canPaste || event.defaultPrevented) return;
+                const bounds = event.currentTarget.getBoundingClientRect();
+                if (event.clientX < bounds.left + gutter) return;
+                event.preventDefault();
+                const time = planeTimeFromBounds(bounds, event.clientX, props.duration, gutter);
+                const row = [...(sequence?.focus.placementRows.current ?? [])].find(([, node]) => {
+                  const rect = node.getBoundingClientRect();
+                  return event.clientY >= rect.top && event.clientY <= rect.bottom;
+                });
+                clipboard.menu({ time, trackId: row?.[0] }, event.clientX, event.clientY);
+              }}
               role="slider"
               tabIndex={0}
               aria-label={translate('gallery.videoReview.position')}

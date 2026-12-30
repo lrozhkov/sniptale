@@ -20,6 +20,35 @@ import type {
 } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
 import { GuideReadDocument } from './reader-document';
+import { SCENARIO_PREVIEW_MAX_BYTES } from '../../features/scenario/tour-player/preview-contract';
+import {
+  assertPortableText,
+  embedLibraryFonts,
+  FontBudgetExceeded,
+  LibraryGlyphUnavailable,
+} from '../../workflows/fonts/embed';
+import {
+  guideDocumentFonts,
+  guideDocumentStyle,
+  guideFontUsage,
+  GuideFontUnavailableError,
+  GuideHtmlBudgetError,
+} from './document-appearance';
+
+async function guideFonts(project: GuideProject, standalone: boolean) {
+  const required = guideDocumentFonts(project, standalone);
+  try {
+    if (standalone) await assertPortableText(guideFontUsage(project));
+    if (!required.length) return { css: '', licenses: '' };
+    return await embedLibraryFonts(required, SCENARIO_PREVIEW_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof FontBudgetExceeded) throw new GuideHtmlBudgetError();
+    throw new GuideFontUnavailableError(
+      false,
+      error instanceof LibraryGlyphUnavailable ? error.character : undefined
+    );
+  }
+}
 
 /** Fixed executable digest admits saved HTML without trusting hashes supplied by an archive. */
 export async function getGuideHtmlRuntimeHash(): Promise<string> {
@@ -33,8 +62,10 @@ export async function buildGuideHtml(
   t: Translate,
   theme: 'light' | 'dark',
   media: { rasters: HtmlRaster[]; blocks: ReadonlyMap<string, number> },
-  reading: GuideReadingOptions = DEFAULT_GUIDE_READING
+  reading: GuideReadingOptions = DEFAULT_GUIDE_READING,
+  mode: 'standalone' | 'local-view' = 'standalone'
 ) {
+  const embedded = await guideFonts(project, mode === 'standalone');
   const hash = await getGuideHtmlRuntimeHash();
   const exportedProject = {
     ...project,
@@ -71,7 +102,9 @@ export async function buildGuideHtml(
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <meta httpEquiv="Content-Security-Policy" content={policy} />
           <title>{project.name}</title>
-          <style>{tokens + fonts + base + documentCss + viewerCss + navigationCss}</style>
+          <style>
+            {tokens + fonts + embedded.css + base + documentCss + viewerCss + navigationCss}
+          </style>
         </head>
         <body>
           <pre hidden data-guide-interface-font-license="">
@@ -80,6 +113,11 @@ export async function buildGuideHtml(
           <pre hidden data-guide-document-font-license="">
             {documentLicense}
           </pre>
+          {embedded.licenses && (
+            <pre hidden data-guide-font-licenses="">
+              {embedded.licenses}
+            </pre>
+          )}
           <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
             <defs>
               {media.rasters.map((raster, index) => (
@@ -95,7 +133,9 @@ export async function buildGuideHtml(
           </svg>
           <main className="guide-html-shell">
             <header className="guide-html-heading">
-              <h1>{project.name}</h1>
+              <h1 style={{ fontFamily: guideDocumentStyle(project.style)['--guide-font'] }}>
+                {project.name}
+              </h1>
               <div data-guide-pagination="" hidden>
                 <button type="button" data-guide-previous="">
                   {t('scenario.editor.guideReaderPrevious')}

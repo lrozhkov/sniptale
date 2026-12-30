@@ -12,7 +12,10 @@ import { formatPreciseTime } from '../library-preview/time-format';
 import { createReviewPlaybackRange, type ReviewPlaybackRange } from './playback-range';
 import type { ReviewBeforeAction } from './note-transitions';
 
+export type ReviewFrameStep = (event: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>) => void;
+
 type RulerOptions = {
+  onFrameStep?: ReviewFrameStep | undefined;
   duration: number;
   time: number;
   busy?: boolean | undefined;
@@ -240,7 +243,8 @@ class RulerGestureSession {
     }
     if (event.key.startsWith('Arrow')) {
       if (!event.repeat) this.cancel();
-      start(event);
+      if (options.onFrameStep) options.onFrameStep(event);
+      else start(event);
       return;
     }
     this.cancel();

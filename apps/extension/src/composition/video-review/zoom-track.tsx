@@ -920,9 +920,11 @@ function ReviewZoomRegionBlock(
   const pieces =
     sequence && !props.dragging ? sequenceRanges(authoredRegion.visualAnchor) : undefined;
   const locale = useAppLocale();
-  const isKeyedZoom =
-    quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
-  const scaleLabel = `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, locale)}×`;
+  const scaleLabel =
+    quickEditFocusType(authoredRegion) === 'zoom' && !authoredRegion.keys?.length
+      ? `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, locale)}×`
+      : undefined;
+  const blockLabel = scaleLabel ? `${label} · ${scaleLabel}` : label;
   const tone = reviewTimelineItemTone(
     props.selected,
     reviewFocusTrack(region) === 'zoom' ? 'focus' : 'neutral'
@@ -1220,16 +1222,13 @@ function ReviewZoomRegionBlock(
         props.range.end
       }
       tabIndex={0}
-      aria-label={label}
-      title={`${label}${region.spotlight || region.border || isKeyedZoom ? '' : ` · ${scaleLabel}`}`}
+      aria-label={blockLabel}
+      title={blockLabel}
       data-review-hint={reviewTimelineHint(
         kindLabel,
         region.start,
         region.end,
-        [
-          region.spotlight || region.border || isKeyedZoom ? '' : scaleLabel,
-          cutOverlap ? translate('gallery.videoReview.cutOverlapHint') : '',
-        ]
+        [scaleLabel, cutOverlap ? translate('gallery.videoReview.cutOverlapHint') : '']
           .filter(Boolean)
           .join('\n')
       )}
@@ -1391,22 +1390,8 @@ function ReviewZoomRegionBlock(
               <ZoomIn size={13} aria-hidden="true" />
             )
           }
-          name={translate(
-            region.effect === '3d'
-              ? 'gallery.videoReview.focus3d'
-              : region.border
-                ? 'gallery.videoReview.focusBorder'
-                : region.spotlight?.effect === 'magnify'
-                  ? 'gallery.videoReview.focusLens'
-                  : region.spotlight
-                    ? 'gallery.videoReview.focusSpotlight'
-                    : 'gallery.videoReview.zoomRegionLabel'
-          )}
-          value={
-            region.effect === '3d' || region.spotlight || region.border || isKeyedZoom
-              ? undefined
-              : scaleLabel
-          }
+          name={kindLabel}
+          value={scaleLabel}
         />
       </span>
       <ReviewKeyframeMarkers

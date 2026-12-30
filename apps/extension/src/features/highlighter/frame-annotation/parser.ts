@@ -14,7 +14,6 @@ import {
 import {
   parseBorderSettings,
   parseBlurSettings,
-  isCalloutSettings,
   normalizeCalloutSettings,
   isFocusSettings,
   isStepBadgeSettings,
@@ -26,6 +25,20 @@ const MAX_NESTING_DEPTH = 24;
 const MAX_COLLECTION_ITEMS = 2_000;
 
 export function parseFrameAnnotationSnapshot(value: unknown): FrameAnnotationSnapshotV1 | null {
+  return parseSnapshot(value, 'shared');
+}
+
+/** Allows library references only inside editor documents and their raster jobs. */
+export function parseEditorFrameAnnotationSnapshot(
+  value: unknown
+): FrameAnnotationSnapshotV1 | null {
+  return parseSnapshot(value, 'editor');
+}
+
+function parseSnapshot(
+  value: unknown,
+  scope: 'shared' | 'editor'
+): FrameAnnotationSnapshotV1 | null {
   if (!isRecord(value) || value['version'] !== FRAME_ANNOTATION_SNAPSHOT_VERSION) return null;
   if (
     !isSafeId(value['id']) ||
@@ -61,16 +74,14 @@ export function parseFrameAnnotationSnapshot(value: unknown): FrameAnnotationSna
     borderSettings === null ||
     blurSettings === null ||
     !isFocusSettings(value['focusSettings']) ||
-    !isStepBadgeSettings(value['stepBadge']) ||
-    !isCalloutSettings(value['callout']) ||
-    !isAdditionalCallouts(value['additionalCallouts'])
+    !isStepBadgeSettings(value['stepBadge'])
   )
     return null;
 
-  const primaryCallout = normalizeCalloutSettings(value['callout']);
-  const additionalCallouts = Array.isArray(value['additionalCallouts'])
-    ? (value['additionalCallouts'].map(normalizeCalloutSettings) as CalloutSettings[])
-    : undefined;
+  const primaryCallout = normalizeCalloutSettings(value['callout'], scope);
+  if (primaryCallout === null) return null;
+  const additionalCallouts = parseAdditionalCallouts(value['additionalCallouts'], scope);
+  if (additionalCallouts === null) return null;
   if (!primaryCallout && additionalCallouts?.length) return null;
   const snapshot: FrameAnnotationSnapshotV1 = {
     id: value['id'],
@@ -100,13 +111,19 @@ export function parseFrameAnnotationSnapshot(value: unknown): FrameAnnotationSna
   return normalizeFrameAnnotationSnapshot(snapshot);
 }
 
-function isAdditionalCallouts(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (Array.isArray(value) &&
-      value.length <= MAX_FRAME_CALLOUTS - 1 &&
-      value.every(isCalloutSettings))
-  );
+function parseAdditionalCallouts(
+  value: unknown,
+  scope: 'shared' | 'editor'
+): CalloutSettings[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_FRAME_CALLOUTS - 1) return null;
+  const result: CalloutSettings[] = [];
+  for (const entry of value) {
+    const callout = normalizeCalloutSettings(entry, scope);
+    if (!callout) return null;
+    result.push(callout);
+  }
+  return result;
 }
 
 export function serializeFrameAnnotationSnapshot(snapshot: FrameAnnotationSnapshotV1): string {
@@ -118,7 +135,7 @@ export function parseSerializedFrameAnnotationSnapshot(
 ): FrameAnnotationSnapshotV1 | null {
   if (typeof value !== 'string' || value.length === 0 || value.length > 1_000_000) return null;
   try {
-    return parseFrameAnnotationSnapshot(JSON.parse(value) as unknown);
+    return parseEditorFrameAnnotationSnapshot(JSON.parse(value) as unknown);
   } catch {
     return null;
   }

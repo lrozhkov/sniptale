@@ -2,6 +2,9 @@ import { serializeEditorCanvasObject } from '../../document/serialization';
 import type { Canvas, FabricObject } from 'fabric';
 import { blobToDataUrl } from '../../../../platform/media-utils/data-url';
 import { renderEditorCanvasToBlob } from '../../document/export';
+import { deferEditorFontRecovery, getEditorExportFonts } from '../../document/fonts';
+import { LibraryFontUnavailable, prepareLibraryFonts } from '../../../../workflows/fonts/prepare';
+import { translate } from '../../../../platform/i18n';
 import { CUSTOM_JSON_PROPS } from '../../../document/model';
 import type { EditorRenderToDataUrlOptions } from '../../../document/model/render-options';
 import { flushActiveFrameAnnotationDraft } from '../../../frame-annotation/draft-coordinator';
@@ -41,11 +44,35 @@ async function renderEditorWithFrameAnnotationsInTurn(options: {
   options.renderOptions.signal?.throwIfAborted();
   if (options.draftPolicy !== 'committed') flushActiveFrameAnnotationDraft();
   const { canvas } = options;
-  const entries = collectFrameAnnotationProxies(canvas.getObjects());
+  const objects = canvas.getObjects();
+  const fonts = getEditorExportFonts(objects);
+  const entries = collectFrameAnnotationProxies(objects);
+  if (!fonts.length && !entries.length) {
+    return blobToDataUrl(await renderEditorCanvasToBlob(canvas, options.renderOptions));
+  }
+  let signature = createCanvasVisualSignature(canvas);
+  if (fonts.length) {
+    const { signal } = options.renderOptions;
+    const resumeLayout = deferEditorFontRecovery(canvas);
+    try {
+      await prepareLibraryFonts(fonts, { strict: true, ...(signal ? { signal } : {}) });
+      signal?.throwIfAborted();
+      if (createCanvasVisualSignature(canvas) !== signature) {
+        throw new Error('Editor image changed while loading fonts');
+      }
+    } catch (error) {
+      if (error instanceof LibraryFontUnavailable) {
+        throw new Error(translate('fonts.unavailable'), { cause: error });
+      }
+      throw error;
+    } finally {
+      resumeLayout?.();
+    }
+    if (resumeLayout && entries.length) signature = createCanvasVisualSignature(canvas);
+  }
   if (entries.length === 0)
     return blobToDataUrl(await renderEditorCanvasToBlob(canvas, options.renderOptions));
 
-  const signature = createCanvasVisualSignature(canvas);
   const output = await rasterizeFrameAnnotations({
     transport: frameAnnotationRasterTransport,
     ...(options.renderOptions.signal ? { signal: options.renderOptions.signal } : {}),

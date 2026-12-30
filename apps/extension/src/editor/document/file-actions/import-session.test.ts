@@ -2,6 +2,20 @@ import { expect, it } from 'vitest';
 import { DEFAULT_BROWSER_FRAME_STATE } from '../../../features/editor/document/constants';
 import { createEditorDocumentFixture } from '../page-session/document.test-support';
 import { parseImportedEditorDocument } from './import-session';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
+
+it('keeps mirrored parts and zero stroke width while rejecting a downgraded contour', () => {
+  const contour = createCompoundObjectFixture();
+  const file = {
+    ...createEditorDocumentFixture(),
+    version: 5,
+    canvasJson: JSON.stringify({ objects: [contour] }),
+  };
+  expect(JSON.parse(parseImportedEditorDocument(JSON.stringify(file)).canvasJson)).toMatchObject({
+    objects: [contour],
+  });
+  expect(() => parseImportedEditorDocument(JSON.stringify({ ...file, version: 4 }))).toThrow();
+});
 
 const base = { sourceWidth: 801, sourceHeight: 601, canvasWidth: 801, canvasHeight: 601 };
 function session(compositionBase: typeof base) {

@@ -230,28 +230,55 @@ describe('migration admission policy', () => {
     ).resolves.toMatchObject({ status: 'backup-required' });
   });
 
-  it('rejects insufficient and unknown quota before admitting a transforming migration', async () => {
-    const needsSpace = migration({ estimateAdditionalBytes: async () => 80 });
-    vi.stubGlobal('navigator', {
-      storage: { estimate: vi.fn(async () => ({ quota: 100, usage: 30 })) },
-    });
-    await expect(evaluateDatabaseMigrationPlan(1, [needsSpace])).resolves.toMatchObject({
-      availableBytes: 70,
-      requiredBytes: 80,
-      status: 'insufficient-space',
-    });
-    vi.stubGlobal('navigator', { storage: { estimate: vi.fn(async () => ({})) } });
-    await expect(evaluateDatabaseMigrationPlan(1, [needsSpace])).resolves.toMatchObject({
-      availableBytes: 0,
-      status: 'insufficient-space',
-    });
-    vi.stubGlobal('navigator', {
-      storage: { estimate: vi.fn(async () => Promise.reject(new Error('unavailable'))) },
-    });
-    await expect(evaluateDatabaseMigrationPlan(1, [needsSpace])).resolves.toMatchObject({
-      availableBytes: 0,
-      status: 'insufficient-space',
-    });
+  it('distinguishes unknown quota from measured space and admits the exact threshold', async () => {
+    const requiredBytes = 524288;
+    const plan = [
+      migration({
+        fromDatabaseVersion: 95,
+        toDatabaseVersion: 96,
+        estimateAdditionalBytes: async () => requiredBytes,
+      }),
+    ];
+    const inspect = () => evaluateDatabaseMigrationPlan(95, plan);
+    const unavailable = {
+      databaseVersion: 95,
+      requiredBytes,
+      status: 'quota-unavailable',
+      targetDatabaseVersion: DB_VERSION,
+    };
+    vi.stubGlobal('navigator', {});
+    await expect(inspect()).resolves.toEqual(unavailable);
+    const estimate = vi.fn<() => Promise<StorageEstimate>>();
+    vi.stubGlobal('navigator', { storage: { estimate } });
+    estimate.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(inspect()).resolves.toEqual(unavailable);
+    for (const incomplete of [
+      {},
+      { quota: requiredBytes },
+      { usage: 0 },
+      { quota: Number.NaN, usage: 0 },
+      { quota: Number.POSITIVE_INFINITY, usage: 0 },
+      { quota: requiredBytes, usage: Number.NaN },
+      { quota: -1, usage: 0 },
+      { quota: requiredBytes, usage: -1 },
+    ]) {
+      estimate.mockResolvedValueOnce(incomplete);
+      await expect(inspect()).resolves.toEqual(unavailable);
+    }
+
+    for (const availableBytes of [0, requiredBytes - 1]) {
+      estimate.mockResolvedValueOnce({
+        quota: requiredBytes,
+        usage: requiredBytes - availableBytes,
+      });
+      await expect(inspect()).resolves.toEqual({
+        ...unavailable,
+        availableBytes,
+        status: 'insufficient-space',
+      });
+    }
+    estimate.mockResolvedValueOnce({ quota: requiredBytes, usage: 0 });
+    await expect(inspect()).resolves.toEqual({ databaseVersion: DB_VERSION, status: 'ready' });
   });
 
   it('admits a registered non-destructive migration after quota proof', async () => {

@@ -1,6 +1,7 @@
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { useResolvedPortalTheme } from '@sniptale/ui/theme/safe-portal';
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react';
+import { subscribeAppTheme } from '../../ui/theme';
 import type { QuickEditUiState } from '../../features/video/review/advanced/types';
 
 /** Disposable picker preview follows the resolved theme; only Apply reaches the UI writer. */
@@ -20,22 +21,30 @@ export function useReviewWorkspaceColor(
   } | null>(null);
   useLayoutEffect(() => {
     if (!ready) return;
-    const node = container.current;
-    setAutomatic(
-      node
-        ? normalizePaintColor(
-            getComputedStyle(node).getPropertyValue('--sniptale-color-surface-canvas').trim()
-          )
-        : null
-    );
-    setPreview(null);
+    const updateAutomatic = () => {
+      const node = container.current;
+      setAutomatic(
+        node
+          ? normalizePaintColor(
+              getComputedStyle(node).getPropertyValue('--sniptale-color-surface-canvas').trim()
+            )
+          : null
+      );
+    };
+    updateAutomatic();
+    return subscribeAppTheme(updateAutomatic);
   }, [container, theme, ready]);
+
+  useLayoutEffect(() => {
+    setPreview(null);
+  }, [theme, ready]);
   const style: CSSProperties & { '--sniptale-review-workspace-color'?: string | undefined } = {
     '--sniptale-review-workspace-color':
       preview?.theme === theme && preview.base === saved ? preview.color : saved,
   };
   return {
     theme,
+    canReset: saved !== undefined,
     value: saved ?? automatic,
     style,
     preview(color: string) {

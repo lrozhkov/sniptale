@@ -5,6 +5,7 @@ import {
   UNKNOWN_MEDIA_REFERENCES,
   rowReferenceKey,
 } from '../infrastructure/indexed-db/row-index-contract';
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import { materializeWorkspaceHead } from '../review-workspaces/storage';
 import {
   mediaDependencyTarget,
@@ -179,7 +180,7 @@ async function matchingReviews(
 /** Reuse evidence only within this transaction while its dependency stores stay unchanged. */
 export function createDeletionDependencyReader(
   tx: DependencyReadTransaction,
-  options?: { scopeReviewHistoryToPrimary: true }
+  options?: { scopeReviewHistoryToPrimary: true; reader?: RampFormat | undefined }
 ) {
   const unknownRows = new Map<string, Promise<unknown[]>>();
   const heads = new Map<string, Promise<unknown>>();
@@ -199,8 +200,8 @@ export function createDeletionDependencyReader(
   // Exact-only matches may contain large histories unique to one selected root.
   const materialize = (id: string, head: unknown, shared: boolean) =>
     shared
-      ? readOnce(sharedReviews, id, () => materializeWorkspaceHead(tx, head))
-      : materializeWorkspaceHead(tx, head);
+      ? readOnce(sharedReviews, id, () => materializeWorkspaceHead(tx, head, options?.reader))
+      : materializeWorkspaceHead(tx, head, options?.reader);
 
   return async (root: MediaDependencyTarget, videoProjectAssetId?: string) => {
     const keysForRoot = [rowReferenceKey('media', root.id), UNKNOWN_MEDIA_REFERENCES];

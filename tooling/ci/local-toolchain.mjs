@@ -9,6 +9,7 @@ import {
   validateNpmInputs,
   validateNpmRuntimeEnvironment,
 } from './npm-runtime.mjs';
+import { npmAdapterFiles } from './npm-adapter/verify.mjs';
 import { createRuntimeParityReceipt } from './runtime-parity.mjs';
 
 function sha256(bytes) {
@@ -79,6 +80,20 @@ function validateLock(lock) {
   }
 }
 
+function npmRuntimeDigest() {
+  const files = [
+    'npm-runtime.mjs',
+    'runtime-parity.mjs',
+    ...npmAdapterFiles.map((name) => 'npm-adapter/' + name),
+  ];
+  const inputs = files.map((name) => [
+    name,
+    sha256(fs.readFileSync(path.join('tooling/ci', name))),
+  ]);
+  inputs.push(['package.json', sha256(fs.readFileSync('tooling/configs/ci/npm/package.json'))]);
+  return Buffer.from(sha256(JSON.stringify(inputs)), 'hex');
+}
+
 function readLockedToolchainInputs() {
   const lockBytes = fs.readFileSync('tooling/configs/ci/toolchain.lock.json');
   const mutationPackageBytes = fs.readFileSync('tooling/test/mutation/package.json');
@@ -97,7 +112,9 @@ function readLockedToolchainInputs() {
 
 export function resolveLocalExecutionEnvironmentIdentity() {
   const { lockBytes, mutationLockBytes, mutationPackageBytes } = readLockedToolchainInputs();
-  const toolchain = sha256(Buffer.concat([lockBytes, mutationPackageBytes, mutationLockBytes]));
+  const toolchain = sha256(
+    Buffer.concat([lockBytes, npmRuntimeDigest(), mutationPackageBytes, mutationLockBytes])
+  );
   return {
     kind: 'host-wsl',
     digest: `sha256:${sha256(
@@ -132,6 +149,7 @@ function provisionNpmRuntime({ environment, lock, root }) {
     fs.cpSync(path.join('tooling/configs/ci/npm', name), path.join(root, name));
   validateNpmInputs(root, lock);
   run('npm', ['ci', '--ignore-scripts', '--prefix', root], {
+    cwd: root,
     env: normalizedProxyEnvironment(environment),
   });
   normalizeNpmRuntime(root, lock);
@@ -312,6 +330,7 @@ export async function ensureLocalToolchain({ environment = process.env, lane = '
     Buffer.concat([
       Buffer.from(`${lane}\0`),
       lockBytes,
+      npmRuntimeDigest(),
       ...(lane === 'release' ? [mutationPackageBytes, mutationLockBytes] : []),
     ])
   );

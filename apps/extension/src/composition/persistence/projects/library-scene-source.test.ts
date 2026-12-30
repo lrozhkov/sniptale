@@ -79,6 +79,22 @@ it.each<MediaAssetSource>([
     );
     const selected = await readLibrarySceneSource(media.id, 'video');
     expect(selected.ref).toEqual(ref);
+    if (source.kind === 'project-export') {
+      const { mimeType: _implicit, ...legacy } = createProjectExportEntry({
+        id: source.exportId,
+        projectId: source.projectId,
+        assetId: ref.assetId,
+        size: ref.size,
+      });
+      const exports = rows.get('project_exports')!;
+      exports.set(legacy.id, legacy);
+      await expect(readLibrarySceneSource(media.id, 'video')).resolves.toMatchObject({ ref });
+      exports.set(legacy.id, { ...legacy, mimeType: 'video/mp4' });
+      await expect(readLibrarySceneSource(media.id, 'video')).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+      exports.set(legacy.id, legacy);
+    }
     expect(selected.entry?.id ?? null).toBe(source.kind === 'project-asset' ? 'scene' : null);
     await expect(readLibrarySceneSource(media.id, 'image')).rejects.toMatchObject({
       code: 'unavailable',

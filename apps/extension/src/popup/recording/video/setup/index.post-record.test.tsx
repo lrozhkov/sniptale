@@ -291,6 +291,8 @@ it('recovers from a rejected durable result read through an explicit localized r
     button.textContent?.includes(translate('popup.video.postRecordRetry'))
   );
   expect(retryButton).toBeDefined();
+  expect(retryButton?.className).toContain('var(--sniptale-color-accent-fill)');
+  expect(retryButton?.className).toContain('var(--sniptale-color-text-on-accent)');
 
   await act(async () => retryButton?.click());
   await act(async () => Promise.resolve());

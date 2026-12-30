@@ -48,6 +48,14 @@ vi.mock('./frame', () => ({
   },
 }));
 
+import {
+  emptyFolderSnapshot,
+  indexFolders,
+  type FolderSnapshot,
+} from '../../../features/media-hub/folders/model';
+import type { GalleryFolders } from '../../state/useGalleryFolders';
+import { GalleryFolderContext, type FolderView } from '../folders/navigation';
+import { createMediaItem } from '../test-support/items';
 import { BackupExportModalContent } from './backup-export-content';
 import type { BackupExportModalProps } from './types';
 import en from '../../../platform/i18n/catalogs/en.json';
@@ -72,6 +80,7 @@ function createExportOptions(
 function createLocalSummary(): MediaHubLocalBackupSummary {
   return {
     approximateSizeBytes: 4096,
+    folderCount: 17,
     assetCount: 5,
     draftCount: 0,
     dataClasses: {
@@ -118,6 +127,7 @@ function findButton(label: string): HTMLButtonElement {
 }
 
 function renderBackupExportModal(args: {
+  view?: FolderView;
   isExporting?: boolean;
   onClose?: () => void;
   onExport?: (options: MediaHubBackupExportOptions) => Promise<void>;
@@ -137,18 +147,20 @@ function renderBackupExportModal(args: {
 
   act(() => {
     root?.render(
-      <BackupExportModalContent
-        options={args.options ?? createExportOptions()}
-        summary={args.summary === undefined ? createLocalSummary() : args.summary}
-        {...(args.isExporting === undefined ? {} : { isExporting: args.isExporting })}
-        {...(args.omittedRootCount === undefined
-          ? {}
-          : { omittedRootCount: args.omittedRootCount })}
-        {...(args.preparation === undefined ? {} : { preparation: args.preparation })}
-        onClose={onClose}
-        onExport={onExport}
-        onInspect={onInspect}
-      />
+      <GalleryFolderContext.Provider value={args.view ?? null}>
+        <BackupExportModalContent
+          options={args.options ?? createExportOptions()}
+          summary={args.summary === undefined ? createLocalSummary() : args.summary}
+          {...(args.isExporting === undefined ? {} : { isExporting: args.isExporting })}
+          {...(args.omittedRootCount === undefined
+            ? {}
+            : { omittedRootCount: args.omittedRootCount })}
+          {...(args.preparation === undefined ? {} : { preparation: args.preparation })}
+          onClose={onClose}
+          onExport={onExport}
+          onInspect={onInspect}
+        />
+      </GalleryFolderContext.Provider>
     );
   });
 
@@ -180,6 +192,8 @@ it('renders backup disclosure counts and requires an explicit export click', asy
   expect(modalFramePropsMock).toHaveBeenCalledWith(
     expect.objectContaining({ title: 'gallery.backupExportModal.title' })
   );
+  expect(container?.textContent).toContain('gallery.folders.folders');
+  expect(container?.textContent).toContain('17');
   expect(container?.textContent).toContain('gallery.backupExportModal.classMedia');
   expect(container?.textContent).toContain('gallery.backupExportModal.classTelemetry');
   expect(container?.textContent).toContain('gallery.backupExportModal.classSavedViews');
@@ -219,6 +233,7 @@ it('renders backup disclosure counts and requires an explicit export click', asy
   expect(onExport).toHaveBeenCalledWith(
     expect.objectContaining({
       includeSourceMetadata: false,
+      includeFolders: false,
       includeTelemetry: false,
       includeWebSnapshots: false,
     })
@@ -544,4 +559,65 @@ it('respects external isExporting state while keeping cancel available', () => {
 
   expect(onExport).not.toHaveBeenCalled();
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('removes all structural metadata from the support preset for a selected branch', async () => {
+  const { onExport } = renderBackupExportModal({
+    options: createExportOptions({
+      scope: 'selected',
+      selected: { mediaAssetIds: ['a'], scenarioProjectIds: [], videoProjectIds: [] },
+      includeFolders: true,
+      folderIds: ['sensitive'],
+      folderRevision: 'private',
+      folderItems: [{ kind: 'media', id: 'a' }],
+    }),
+  });
+  expect(container?.textContent).toContain('gallery.folders.changed');
+  expect(findButton('gallery.backupExportModal.export').disabled).toBe(true);
+  await act(async () => findButton('gallery.backupExportModal.supportBundle').click());
+  await act(async () => findButton('gallery.backupExportModal.export').click());
+  expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ includeFolders: false }));
+  const options = vi.mocked(onExport).mock.calls[0]![0];
+  expect(options).not.toHaveProperty('folderItems');
+  expect(options).not.toHaveProperty('folderIds');
+  expect(options).not.toHaveProperty('folderRevision');
+});
+
+it('shows only selected paths and empty descendants until the support preset removes them', async () => {
+  const snapshot: FolderSnapshot = {
+    ...emptyFolderSnapshot(),
+    folders: [
+      { tree: 'files', id: 'a', name: 'Selected branch', parentId: null, revision: '1' },
+      { tree: 'files', id: 'b', name: 'Empty child', parentId: 'a', revision: '2' },
+      { tree: 'files', id: 'c', name: 'Other branch', parentId: null, revision: '3' },
+    ],
+    placements: [{ item: { kind: 'media', id: 'photo' }, folderId: 'a', revision: '4' }],
+  };
+  renderBackupExportModal({
+    view: {
+      folders: { snapshot, index: indexFolders(snapshot) } as GalleryFolders,
+      allItems: [
+        createMediaItem({ id: 'photo', filename: 'selected.png' }),
+        createMediaItem({ id: 'other', filename: 'unrelated.png' }),
+      ],
+      busy: false,
+      query: '',
+      open: vi.fn(),
+      backup: vi.fn(),
+    },
+    options: createExportOptions({
+      scope: 'selected',
+      selected: { mediaAssetIds: ['photo'], scenarioProjectIds: [], videoProjectIds: [] },
+      includeFolders: true,
+      folderIds: ['a'],
+      folderRevision: snapshot.revision,
+      folderItems: [{ kind: 'media', id: 'photo' }],
+    }),
+  });
+  expect(container?.textContent).toContain('Selected branch › Empty child');
+  expect(container?.textContent).toContain('Selected branch › selected.png');
+  expect(container?.textContent).not.toContain('Other branch');
+  expect(container?.textContent).not.toContain('unrelated.png');
+  await act(async () => findButton('gallery.backupExportModal.supportBundle').click());
+  expect(container?.textContent).not.toContain('Selected branch');
 });

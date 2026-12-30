@@ -4,7 +4,6 @@ import { focusReviewRegion, reviewKeyboardTarget, reviewOwnsNavigation } from '.
 import { ProductModal, ProductModalHeader } from '@sniptale/ui/product-modal';
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { translate } from '../../platform/i18n';
-import { NativeHints } from '../../ui/native-hints';
 
 /** Modal lifecycle and keyboard modality belong to the editor surface. */
 export function ReviewDialog({ children }: { children: ReactNode }) {
@@ -56,6 +55,7 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
         ref={dialog}
         tabIndex={-1}
         data-ui="gallery.videoReview.dialog"
+        data-hint-mode="video"
         onKeyDownCapture={(event) => {
           committingField.current = false;
           const target = reviewKeyboardTarget(event.nativeEvent);
@@ -125,7 +125,6 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           'text-[var(--sniptale-color-text-primary)] outline-none',
         ].join(' ')}
       >
-        <NativeHints excludeSelector={'[data-ui="gallery.videoReview.timeline"]'} />
         {children}
       </dialog>
     </CommandPressScope.Provider>

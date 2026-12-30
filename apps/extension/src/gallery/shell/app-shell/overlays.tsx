@@ -254,6 +254,7 @@ function renderPreviewOverlayPanel(
 }
 
 function GalleryPreviewOverlay(props: GalleryPreviewOverlayProps) {
+  if (props.state.storage.libraryPage) return null;
   const previewItem = props.state.preview.session.item;
   return previewItem ? renderPreviewOverlayPanel(props, previewItem) : null;
 }

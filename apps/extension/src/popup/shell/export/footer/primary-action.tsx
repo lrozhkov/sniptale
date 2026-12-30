@@ -1,4 +1,5 @@
-import { Check, Download, FileArchive, FileCode, Library, X } from 'lucide-react';
+import { Check, Download, FileArchive, FileCode, X } from 'lucide-react';
+import { IrisLibrary } from '../../../../ui/application-icons';
 
 import { translate } from '../../../../platform/i18n/popup';
 import { PopupActionButton } from '../../../../ui/popup-shell/action-button';
@@ -46,7 +47,7 @@ export function ExportFooterPrimaryActionButton(props: {
 
   const action =
     props.destination === 'save'
-      ? { icon: Library, label: translate('popup.export.saveToLibraryButton') }
+      ? { icon: IrisLibrary, label: translate('popup.export.saveToLibraryButton') }
       : props.destination === 'html'
         ? { icon: FileCode, label: translate('popup.export.packageDestinationHtml') }
         : props.destination === 'export'

@@ -4,6 +4,7 @@ import type {
   NativeHistoryInboundMessage,
   NativeHistoryOutboundMessage,
 } from '../../../contracts/native-app/attachment-message-types';
+import type { NativeSetHistoryScope } from '../../../composition/persistence/recordings/native-history/contracts';
 import { createNativeRecordingHistoryStore } from '../../../composition/persistence/recordings/native-history/store';
 import { createRecordingCursorTrajectoryStore } from '../../../composition/persistence/recordings/cursor-trajectory/store';
 import { createRecordingEventsStore } from '../../../composition/persistence/recordings/recording-events/store';
@@ -16,12 +17,14 @@ import { mapNativeRecordingTelemetry } from './telemetry';
 
 const logger = createLogger({ namespace: 'NativeRecordingHistoryIngestion' });
 interface HistoryIngestionDependencies {
+  scope?: NativeSetHistoryScope;
   currentLeaseId(): string | null;
   enabled(kind: 'cursor' | 'events'): boolean;
 }
 /** The recording controller serializes this owner with video work for the same source. */
 export function createNativeRecordingHistoryIngestion(deps: HistoryIngestionDependencies) {
-  const intents = createNativeRecordingHistoryStore();
+  const { scope } = deps;
+  const intents = createNativeRecordingHistoryStore(undefined, scope);
   const puller = createNativeRecordingHistoryPuller({
     intents,
     currentLeaseId: deps.currentLeaseId,
@@ -42,6 +45,19 @@ export function createNativeRecordingHistoryIngestion(deps: HistoryIngestionDepe
     incoming?: NativeHistoryInboundMessage
   ) {
     if (!owns(lease)) return null;
+    if (scope) {
+      const { offer } = scope;
+      if (recordingId !== offer.recordingId || lease !== offer.controllerLeaseId) return null;
+      const previous = await intents.setParentLease();
+      const existing = await intents.read(recordingId);
+      if (!owns(lease)) return null;
+      if (existing && previous !== lease) await intents.rebind(offer);
+      const intent = await intents.plan(
+        offer,
+        !existing && previous !== lease ? previous : undefined
+      );
+      return owns(lease) ? { intent } : null;
+    }
     let parent = await getNativeTransferSession(recordingId);
     if (!owns(lease) || parent?.kind !== 'recording-complete') return null;
     if (parent.controllerLeaseId !== lease) {
@@ -119,9 +135,9 @@ export function createNativeRecordingHistoryIngestion(deps: HistoryIngestionDepe
       try {
         if (!owns(lease)) return [];
         const before = await intents.read(recordingId);
-        await saveNativeRecordingHistory(recordingId, kind);
+        await saveNativeRecordingHistory(recordingId, kind, undefined, scope);
         if (!owns(lease)) return [];
-        const receipt = await readPublishedNativeHistory(recordingId, kind);
+        const receipt = await readPublishedNativeHistory(recordingId, kind, scope);
         if (!owns(lease)) return [];
         const identity = {
           protocolVersion: 2 as const,
@@ -166,7 +182,7 @@ export function createNativeRecordingHistoryIngestion(deps: HistoryIngestionDepe
           });
         }
         const after = await intents.read(recordingId);
-        if (before?.phase === 'pending' && after?.phase === 'complete' && owns(lease)) {
+        if (!scope && before?.phase === 'pending' && after?.phase === 'complete' && owns(lease)) {
           const parent = await getNativeTransferSession(recordingId);
           if (parent?.metadata.openEditor && owns(lease))
             await openVideoEditorPage({ kind: 'recording', id: recordingId }).catch(

@@ -218,7 +218,7 @@ function GradientPrimaryControls({
             icon: (
               <span
                 aria-hidden="true"
-                className="block h-3 w-3 rounded-[2px] shadow-[inset_0_0_0_1px_#7776]"
+                className="block h-3 w-3 rounded-[2px] shadow-[var(--sniptale-shadow-swatch)]"
                 style={{ backgroundColor: stop.color }}
               />
             ),

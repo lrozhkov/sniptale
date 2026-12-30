@@ -1,13 +1,15 @@
 import { getQuickActionDisplayName } from '../../../../../features/quick-actions-presets/catalog';
 import type { QuickAction, ViewportPreset } from '../../../../../contracts/settings';
-import { formatHotkeyShort, getQuickActionMeta } from '../meta';
+import { getQuickActionAriaShortcut, getQuickActionMeta } from '../meta';
 
 export type QuickActionListDensity = 'regular' | 'compact' | 'dense' | 'tight';
 
 interface QuickActionItemState {
   disabled: boolean;
+  description: string;
+  label: string;
   meta: string;
-  title: string;
+  shortcut: string | undefined;
 }
 
 export const disabledQuickActionListItemClassName = [
@@ -55,24 +57,6 @@ function getQuickActionListIconClassName(density: QuickActionListDensity) {
   }
 }
 
-function buildQuickActionTitle(
-  action: QuickAction,
-  presets: ViewportPreset[],
-  disabledTitle?: string | null
-): string {
-  const parts = [getQuickActionDisplayName(action), getQuickActionMeta(action, presets)];
-
-  if (action.hotkey) {
-    parts.push(formatHotkeyShort(action.hotkey));
-  }
-
-  if (disabledTitle) {
-    parts.push(disabledTitle);
-  }
-
-  return parts.filter(Boolean).join(' • ');
-}
-
 export function getQuickActionItemState({
   action,
   presets,
@@ -80,12 +64,16 @@ export function getQuickActionItemState({
 }: {
   action: QuickAction;
   presets: ViewportPreset[];
-  disabledTitle?: string | null;
+  disabledTitle?: string | null | undefined;
 }): QuickActionItemState {
+  const disabled = Boolean(disabledTitle);
+  const meta = getQuickActionMeta(action, presets);
   return {
-    disabled: Boolean(disabledTitle),
-    meta: getQuickActionMeta(action, presets),
-    title: buildQuickActionTitle(action, presets, disabledTitle),
+    disabled,
+    label: getQuickActionDisplayName(action),
+    description: disabledTitle || meta,
+    meta,
+    shortcut: !disabled && action.status ? getQuickActionAriaShortcut(action.hotkey) : undefined,
   };
 }
 

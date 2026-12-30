@@ -1,8 +1,10 @@
 import { projectSpeech } from '../../features/video/review/montage/material-time';
 import { durationOf } from '../../features/video/review/document';
-import type {
-  ReviewTextFragment,
-  ReviewVoiceTextSnapshot,
+import {
+  addReviewTextFragment,
+  createReviewTextDocument,
+  type ReviewTextFragment,
+  type ReviewVoiceTextSnapshot,
 } from '../../features/video/review/text-document';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -17,11 +19,15 @@ export interface ReviewTextTakeOptions {
   muteSource?: boolean;
   volume?: number;
   sourceAudioAvailable?: (() => boolean) | undefined;
+  /** A direct batch shares one insertion point and optional upper bound in result seconds. */
+  direct?: { at: number; end?: number | undefined; subtitles: boolean };
 }
 
 export interface ReviewTextTakePreview {
   clipId: string;
   textSnapshot: ReviewVoiceTextSnapshot;
+  /** Unapplied direct speech has no authored fragment in the workspace. */
+  draft?: { workspaceId: string; workspaceGeneration: string | null };
   geometry: string;
   duration: number;
   resultStart: number;
@@ -104,13 +110,30 @@ export function captureReviewTextTakeBasis(session: Session, id: string) {
 /** Every kind retains the same immutable text/placement basis; only AI retains a profile. */
 export function assertReviewTextTakeBasis(
   session: Session,
-  preview: Pick<ReviewTextTakePreview, 'expiresAt' | 'geometry' | 'textSnapshot'>
+  preview: Pick<ReviewTextTakePreview, 'expiresAt' | 'geometry' | 'textSnapshot' | 'draft'>
 ) {
   const snapshot = preview.textSnapshot;
+  if (Date.now() >= preview.expiresAt || preview.geometry !== reviewTextTakeGeometry(session))
+    throw new Error('stale');
+  if (preview.draft) {
+    const { workspace } = session.getSnapshot().snapshot;
+    if (
+      preview.draft.workspaceId !== workspace.aggregateId ||
+      preview.draft.workspaceGeneration !== (workspace.generation ?? null) ||
+      !Number.isFinite(preview.expiresAt) ||
+      snapshot.kind !== 'ai' ||
+      !snapshot.profile ||
+      !snapshot.text.trim() ||
+      snapshot.revision !== 0 ||
+      snapshot.timingRevision !== 0 ||
+      snapshot.timeDomain !== 'result' ||
+      snapshot.start !== 0
+    )
+      throw new Error('stale');
+    return;
+  }
   const fragment = readReviewTextTakeFragment(session, snapshot.textId);
   if (
-    Date.now() >= preview.expiresAt ||
-    preview.geometry !== reviewTextTakeGeometry(session) ||
     fragment.revision !== snapshot.revision ||
     fragment.timingRevision !== snapshot.timingRevision ||
     fragment.start !== snapshot.start ||
@@ -133,6 +156,7 @@ export async function applyReviewTextTake(args: {
 }) {
   const { session, preview, signal } = args;
   signal.throwIfAborted();
+  if (preview.draft || args.options?.direct) throw new Error('invalid-request');
   const previous = preview.publication;
   if (previous) {
     const accepted = await withVoiceoverAttachmentLock(previous.assetId, async () => {
@@ -226,24 +250,53 @@ export function prepareReviewTextTakeContent(
     state.document.edits
   );
   const end = map.at(-1)?.resultEnd ?? 0;
+  const direct = options?.direct;
+  const limit = direct?.end ?? end;
+  let cursor = direct?.at;
+  let text = direct?.subtitles ? (before.text ?? createReviewTextDocument()) : undefined;
+  const textIds = new Set(before.text?.fragments.map((fragment) => fragment.id));
   const ids = new Set(before.audio.voiceover.map((clip) => clip.id));
   const clips = entries.map(({ preview, assetId, duration }) => {
+    const start = cursor ?? preview.resultStart;
+    const stop = start + duration;
     if (
       !Number.isFinite(preview.duration) ||
-      !Number.isFinite(preview.resultStart) ||
+      !Number.isFinite(duration) ||
+      !Number.isFinite(start) ||
       Math.abs(duration - preview.duration) > 0.001 ||
-      preview.resultStart + duration > end
+      // Allow only floating point noise when adding adjacent result-time intervals.
+      stop > limit + (direct ? 1e-9 : 0)
     )
       throw new Error('duration');
     if (ids.has(preview.clipId)) throw new Error('stale');
     ids.add(preview.clipId);
     const textSnapshot = structuredClone(preview.textSnapshot);
-    const origin = readReviewTextTakeFragment(session, textSnapshot.textId).origin;
     delete textSnapshot.occurrenceId;
-    if (state.document.sequence && origin?.kind === 'original' && origin.occurrenceId)
-      textSnapshot.occurrenceId = origin.occurrenceId;
+    if (direct) {
+      if (textIds.has(textSnapshot.textId)) throw new Error('stale');
+      textIds.add(textSnapshot.textId);
+      textSnapshot.start = start;
+      textSnapshot.end = stop;
+      cursor = stop;
+      if (text) {
+        const added = addReviewTextFragment(text, {
+          id: textSnapshot.textId,
+          text: textSnapshot.text,
+          start,
+          end: stop,
+        });
+        if (!added.ok) throw new Error('invalid-request');
+        text = added.document;
+      }
+    } else {
+      const origin = readReviewTextTakeFragment(session, textSnapshot.textId).origin;
+      if (state.document.sequence && origin?.kind === 'original' && origin.occurrenceId)
+        textSnapshot.occurrenceId = origin.occurrenceId;
+    }
     return {
-      ...importedAudioClip(assetId, duration, preview.resultStart, end),
+      ...importedAudioClip(assetId, duration, start, end),
+      // Keep the decoded duration even if end - start loses a fraction of a sample.
+      ...(direct ? { duration } : {}),
       ...(options?.volume !== undefined ? { volume: options.volume } : {}),
       id: preview.clipId,
       binding: 'timeline' as const,
@@ -255,6 +308,7 @@ export function prepareReviewTextTakeContent(
     before,
     after: {
       ...before,
+      ...(text ? { text } : {}),
       audio: {
         ...before.audio,
         ...(options?.muteSource
@@ -264,7 +318,7 @@ export function prepareReviewTextTakeContent(
                 mutes: [
                   ...(before.audio.original.mutes ?? []),
                   ...entries.map(({ preview }) => ({
-                    id: crypto.randomUUID(),
+                    id: direct ? `mute-${preview.clipId}` : crypto.randomUUID(),
                     kind: 'take' as const,
                     clipId: preview.clipId,
                   })),

@@ -4,7 +4,8 @@ import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
-import { guideDocumentStyle } from './document-appearance';
+import { guideDocumentFonts, guideDocumentStyle } from './document-appearance';
+import { prepareLibraryFonts } from '../../workflows/fonts/prepare';
 import { GuideExportWorkspace } from './export-workspace';
 import { GuideInspectorGroup } from './inspector';
 import { GuideReadDocument } from './reader-document';
@@ -51,6 +52,8 @@ export function GuidePrint({
     setPending(true);
     setFailed(false);
     try {
+      const fonts = guideDocumentFonts(project);
+      if (fonts.length) await prepareLibraryFonts(fonts, { strict: true, portable: true });
       await document.fonts.ready;
       await Promise.all(
         [...(documentRef.current?.querySelectorAll('img') ?? [])].map((image) => image.decode())

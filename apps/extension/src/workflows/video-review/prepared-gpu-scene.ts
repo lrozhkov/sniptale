@@ -178,7 +178,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
   };
   return {
     bindBackground,
-    async bind(frame: Frame) {
+    async bind(frame: Frame, movingGraphics = false) {
       const { radius, scene } = frame;
       const { layout } = frame.geometry;
       if (layout.spatial || needsCanonical(frame.geometry.resultTime)) return null;
@@ -300,6 +300,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           annotationTextTime: frame.resultTime,
           includeAnnotationText: !frame.omitAnnotationText,
           preparedWindow: true,
+          movingGraphics,
           fps: frame.fps ?? 30,
           original: window,
           picture: video,
@@ -317,7 +318,13 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
         // Its placement node belongs to this slot throughout playback.
         for (const batch of [overlays.contentLayers, overlays.viewportLayers]) {
           for (const overlay of batch) {
-            if (overlay.opacity !== undefined || overlay.imageFilters || overlay.orientation) {
+            if (
+              overlay.blend ||
+              overlay.alphaMask ||
+              overlay.opacity !== undefined ||
+              overlay.imageFilters ||
+              overlay.orientation
+            ) {
               activeLayers[next++] = overlay;
               continue;
             }

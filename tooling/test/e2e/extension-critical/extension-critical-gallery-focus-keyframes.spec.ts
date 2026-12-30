@@ -266,37 +266,65 @@ async function waitForPointDrawerSettled(drawer: Locator) {
 async function expectPointFormAlignment(drawer: Locator, locale: 'en' | 'ru') {
   const preview = drawer.locator('[data-ui="gallery.videoReview.zoomPreview"] > div:has(canvas)');
   await expect(preview).toBeVisible();
-  const previewBox = (await preview.boundingBox())!;
-  const scale = drawer.locator(
-    `.sniptale-parameter-row:has(button[aria-label="${translate('gallery.videoReview.zoomScale', locale)}"])`
-  );
-  const animation = drawer
-    .locator('summary')
-    .filter({ hasText: translate('videoEditor.sidebar.inspectorGroupAnimation', locale) });
+  const scale = drawer.locator('.sniptale-parameter-row').filter({
+    has: drawer
+      .page()
+      .getByText(translate('gallery.videoReview.zoomScale', locale), { exact: true }),
+  });
+  const precise = drawer.locator('summary').filter({
+    hasText: translate('gallery.videoReview.precisePosition', locale),
+  });
+  const animation = drawer.locator('summary').filter({
+    hasText: translate('videoEditor.sidebar.inspectorGroupAnimation', locale),
+  });
   const outgoing = drawer.locator('[data-ui="gallery.videoReview.focusKeyTransition"]');
   const blur = drawer.locator(
     '[data-ui="gallery.videoReview.motionBlurSettings"][data-phase="key"]'
   );
-  for (const [name, locator] of [
-    ['scale', scale.locator('.sniptale-parameter-value')],
-    ['animation disclosure', animation.locator('svg').last()],
-    ['outgoing curve', outgoing.locator('.sniptale-parameter-value')],
-    ['motion blur', blur.locator('.sniptale-parameter-value')],
+  for (const [name, row] of [
+    ['scale', scale],
+    ['outgoing curve', outgoing],
+    ['motion blur', blur],
   ] as const) {
-    const box = (await locator.boundingBox())!;
-    expect(Math.abs(box.x + box.width - previewBox.x - previewBox.width), name).toBeLessThanOrEqual(
-      1
-    );
+    const field = (await row.boundingBox())!;
+    const label = (await row.locator('.sniptale-parameter-name').boundingBox())!;
+    const value = (await row.locator('.sniptale-parameter-value').boundingBox())!;
+    expect(Math.abs(label.x - field.x), name).toBeLessThanOrEqual(1);
+    expect(Math.abs(value.x + value.width - field.x - field.width), name).toBeLessThanOrEqual(1);
   }
-  for (const [name, locator] of [
-    ['scale', scale.locator('.sniptale-parameter-name')],
-    ['animation disclosure', animation.locator('h3')],
-    ['outgoing curve', outgoing.locator('.sniptale-parameter-name')],
-    ['motion blur', blur.locator('.sniptale-parameter-name')],
-  ] as const) {
-    const box = (await locator.boundingBox())!;
-    expect(Math.abs(box.x - previewBox.x), name).toBeLessThanOrEqual(1);
+  // The preview and scale can occupy separate columns. The headings use the same inset in both.
+  const metrics = (summary: Locator) =>
+    summary.evaluate((node) => {
+      const heading = node.querySelector('h3,h4')!;
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(heading);
+      return {
+        inset: heading.getBoundingClientRect().left - rect.left,
+        end: rect.right - node.lastElementChild!.getBoundingClientRect().right,
+        weight: style.fontWeight,
+        size: style.fontSize,
+      };
+    });
+  const previewBox = (await preview.boundingBox())!;
+  const scaleBox = (await scale.boundingBox())!;
+  const positionBox = (await precise.boundingBox())!;
+  const animationBox = (await animation.boundingBox())!;
+  expect(Math.abs(positionBox.x - scaleBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(positionBox.width - scaleBox.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(animationBox.x - previewBox.x)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(animationBox.x + animationBox.width - scaleBox.x - scaleBox.width)
+  ).toBeLessThanOrEqual(1);
+  const expected = await metrics(animation);
+  expect(expected).toMatchObject({ inset: 12, end: 8, weight: '600' });
+  const position = precise.locator('..');
+  const initial = await position.evaluate((node: HTMLDetailsElement) => node.open);
+  for (const open of [initial, !initial]) {
+    await expect(position).toHaveJSProperty('open', open);
+    expect(await metrics(precise)).toEqual(expected);
+    await precise.click();
   }
+  await expect(position).toHaveJSProperty('open', initial);
 }
 
 async function backToPointList(inspector: Locator) {
@@ -1718,7 +1746,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           .locator('summary')
           .filter({ hasText: phaseHeading('gallery.videoReview.zoomTransitionOut') })
       ).toBeVisible();
-      await expect(deleteKey).toHaveCount(0);
+      await expect(deleteKey).toBeVisible();
+      await expect(deleteKey).toBeDisabled();
       await endMarker.press('Delete');
       await expect(endMarker).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(readKeys).toEqual(blurredKeys);
@@ -1734,7 +1763,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           .locator('summary')
           .filter({ hasText: phaseHeading('gallery.videoReview.focusKeyTransition') })
       ).toBeVisible();
-      await expect(deleteKey).toHaveCount(0);
+      await expect(deleteKey).toBeVisible();
+      await expect(deleteKey).toBeDisabled();
       await drawer
         .locator('summary')
         .filter({

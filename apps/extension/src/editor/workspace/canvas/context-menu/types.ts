@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import type { Canvas } from 'fabric';
 import type { EditorVectorClipboardAvailability } from '../../../controller/public-api/vector-element-clipboard';
 import type { EditorLayerItem } from '../../../../features/editor/document/types';
+import type { CompoundActions } from '../../../controller/layer-actions/compound';
 
 export const EDITOR_CANVAS_CONTEXT_ZONE_DATA_UI = 'editor.canvas.context-zone';
 export const EDITOR_CANVAS_CONTEXT_MENU_DATA_UI = 'editor.canvas.context-menu';
@@ -10,7 +11,7 @@ export const EDITOR_CANVAS_VIEWPORT_DATA_UI = 'editor.canvas.viewport';
 export const EDITOR_CANVAS_EMPTY_DROPZONE_DATA_UI = 'editor.canvas.empty-dropzone';
 
 type CanvasContextMenuKind = 'no-image' | 'blank' | 'single' | 'multi';
-export type CanvasContextMenuSubmenu = 'arrange' | 'transform' | 'view';
+export type CanvasContextMenuSubmenu = 'arrange' | 'transform' | 'view' | 'contours';
 type CanvasContextMenuSubmenuSide = 'left' | 'right';
 
 interface CanvasContextMenuLayerSnapshot {
@@ -48,6 +49,7 @@ export type CanvasContextMenuItem =
   | {
       id: string;
       items: CanvasContextMenuActionItem[];
+      compound?: { actions: CompoundActions; close: () => void };
       label: string;
       type: 'submenu';
     }
@@ -63,6 +65,8 @@ interface CanvasContextMenuCanvas {
 }
 
 export interface CanvasContextMenuController {
+  getCreateMaskAction?: () => null | (() => boolean);
+  getCompoundActions?: () => CompoundActions | null;
   applyLayerTransformation: (
     id: string,
     transformationId: 'flip-horizontal' | 'flip-vertical' | 'rotate-left' | 'rotate-right'

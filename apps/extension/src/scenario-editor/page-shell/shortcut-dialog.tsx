@@ -5,21 +5,15 @@ import {
   KeyboardShortcutsDialog,
   type KeyboardCommand,
 } from '../../ui/keyboard-shortcuts-dialog';
-import { formatHotkey } from '../../features/keyboard-shortcuts/hotkey-format';
+import { InteractionSwitches } from '../../ui/native-hints/preferences';
+import { formatPrimaryShortcut } from '../../features/keyboard-shortcuts/hotkey-format';
 import type { Translate } from '../../platform/i18n';
-
-function getScenarioPrimaryShortcut(key: string, shiftKey = false): string {
-  const apple = /Mac|iPod|iPhone|iPad/.test(
-    typeof navigator === 'undefined' ? '' : navigator.platform || navigator.userAgent
-  );
-  return formatHotkey({ key, ctrlKey: !apple, metaKey: apple, altKey: false, shiftKey });
-}
 
 /** Shows real scenario editor keyboard commands with direct clipboard copy. */
 export function GuideShortcutDialog({ t, onClose }: { t: Translate; onClose: () => void }) {
   const editing: KeyboardCommand[] = [
-    [t('scenario.editor.guideUndo'), getScenarioPrimaryShortcut('Z')],
-    [t('scenario.editor.guideRedo'), getScenarioPrimaryShortcut('Z', true)],
+    [t('scenario.editor.guideUndo'), formatPrimaryShortcut('Z')],
+    [t('scenario.editor.guideRedo'), formatPrimaryShortcut('Z', true)],
     [t('scenario.editor.keyboardEditBlock'), 'Enter / F2'],
     [t('scenario.editor.keyboardFinishText'), 'Enter / Escape'],
     [t('scenario.editor.keyboardExitBlock'), 'Escape'],
@@ -30,13 +24,13 @@ export function GuideShortcutDialog({ t, onClose }: { t: Translate; onClose: () 
     [t('scenario.editor.keyboardFrameImage'), '← ↑ ↓ →'],
     [t('scenario.editor.keyboardZoomImage'), `Ctrl+${t('scenario.editor.keyboardWheel')}`],
     [t('scenario.editor.keyboardReorderAction'), 'Alt+↑ / Alt+↓'],
-    [t('scenario.editor.keyboardDuplicateAction'), getScenarioPrimaryShortcut('D')],
+    [t('scenario.editor.keyboardDuplicateAction'), formatPrimaryShortcut('D')],
     [t('scenario.editor.keyboardDeleteAction'), 'Delete / Backspace'],
     [t('scenario.editor.keyboardResizePanel'), '← → / Home / End / Enter'],
   ];
   const navigation: KeyboardCommand[] = [
     [t('scenario.editor.keyboardReaderSteps'), '← / →'],
-    [t('scenario.editor.keyboardPrint'), getScenarioPrimaryShortcut('P')],
+    [t('scenario.editor.keyboardPrint'), formatPrimaryShortcut('P')],
     [t('scenario.editor.keyboardMenuNav'), '↑ ↓ / Home / End'],
     [t('scenario.editor.keyboardClose'), 'Escape'],
   ];
@@ -66,6 +60,7 @@ export function GuideShortcutDialog({ t, onClose }: { t: Translate; onClose: () 
       copyLabel={t('scenario.editor.keyboardCopy')}
       copiedLabel={t('scenario.editor.keyboardCopied')}
       copyFailedLabel={t('scenario.editor.keyboardCopyFailed')}
+      preferences={<InteractionSwitches mode="scenario" />}
       onClose={onClose}
     >
       <div className="min-w-0 space-y-4">

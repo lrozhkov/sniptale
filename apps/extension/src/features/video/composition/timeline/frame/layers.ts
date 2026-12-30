@@ -364,7 +364,7 @@ function sampleNativeRectangle(
   if (!motion.enabled || motion.dormant) return null;
   const elapsed = animationElapsed(clip, time);
   if (elapsed === null) return null;
-  if (!motion.keys && !motion.fullFrame) return clip;
+  if (!motion.keys && !motion.fullFrame && !motion.outer) return clip;
   const frame = nativeRectangleValues(clip, plane, elapsed);
   return {
     ...clip,

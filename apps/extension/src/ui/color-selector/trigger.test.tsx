@@ -462,3 +462,57 @@ it('declares framed presentation only when the framed value actually exists', ()
   renderTrigger({}, false);
   expect(trigger()?.hasAttribute('data-framed-color')).toBe(false);
 });
+
+it.each(['#11223380', '#1234', 'transparent', '#12zz33', ' #112233', '#abc'])(
+  'rejects local HEX %s before inline normalization on input and paste',
+  async (value) => {
+    const onCommit = vi.fn();
+    const onOpenPicker = vi.fn();
+    const onLocalInputChange = vi.fn();
+    renderTrigger({ localOnly: true, onLocalInputChange, onCommit, onOpenPicker }, true);
+    const input = await enterValue(value, 'Enter');
+    expect(input.value).toBe(value);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => value } });
+    act(() => {
+      input.dispatchEvent(paste);
+      getButton('shared.ui.colorSelectorChooseColor')?.click();
+    });
+    expect(paste.defaultPrevented).toBe(true);
+    expect(onLocalInputChange).toHaveBeenLastCalledWith(value);
+    expect(onOpenPicker).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+    await enterValue('112233', 'Enter');
+    expect(onLocalInputChange).toHaveBeenLastCalledWith(null);
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('#112233');
+  }
+);
+
+it('keeps focus restoration free of a duplicate HEX hint only in the palette editor', () => {
+  renderTrigger({ localOnly: true });
+  const button = getButton('shared.ui.colorSelectorChooseColor')!;
+  expect(button.hasAttribute('data-own-hints')).toBe(true);
+  expect(button.hasAttribute('title')).toBe(false);
+  const descriptionId = button.getAttribute('aria-describedby');
+  expect(document.getElementById(descriptionId!)?.textContent).toBe('#123456');
+  renderTrigger();
+  expect(button.hasAttribute('data-own-hints')).toBe(false);
+  expect(button.hasAttribute('aria-describedby')).toBe(false);
+  expect(document.getElementById(descriptionId!)).toBeNull();
+  expect(button.title).toBe('#123456');
+});
+
+it('restores a partial local HEX as text only and cancels it with Escape', async () => {
+  const onCommit = vi.fn();
+  const onLocalInputChange = vi.fn();
+  renderTrigger({ localOnly: true, initialLocalInput: '#012', onLocalInputChange, onCommit });
+  const input = container!.querySelector('input')!;
+  expect(input.value).toBe('#012');
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  });
+  expect(onLocalInputChange).toHaveBeenCalledWith(null);
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(getButton('Grid color'));
+});

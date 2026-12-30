@@ -1,4 +1,5 @@
 import type { AISecretUnlockResponse } from '../../contracts/messaging/ai-secret-unlock';
+import type { SyncCacheRepairTarget } from '../../contracts/sync-cache';
 import { aiSecretUnlockResponseSchema } from '../../contracts/messaging/contracts/ai-secret-unlock-schemas';
 import {
   parseSyncProductResult,
@@ -21,12 +22,18 @@ import type {
   SyncProductResult,
   SyncRemoteSelection,
   SyncNativeEditingRoot,
+  SyncOriginalDownloadUsage,
 } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 
 const SETTLED_CHANNEL = 'sniptale-sync-product-settled';
 const RECOVERY_INTERVAL_MS = 30_000;
 type SettledKind = 'product' | 'workspace' | 'queue';
 type OperationResult = Extract<SyncProductResult, { kind: 'operation' }>;
+
+/** Each transfer has a random ID. The caller verifies the completion before using the Blob. */
+export function openSyncFileChannel(channelId: string): BroadcastChannel {
+  return new BroadcastChannel('sniptale-library-file:' + channelId);
+}
 
 function subscribeSettled(callback: (requestId: string, kind: SettledKind) => void): () => void {
   let channel: BroadcastChannel;
@@ -99,13 +106,81 @@ export function subscribeToSyncProductSettled(callback: () => void): () => void 
   });
 }
 
+/** Subscribe before the first read. Only the owner's inspection can prove completion. */
+export function waitForSyncProductOperation(
+  requestId: string,
+  inspectOperation: () => Promise<SyncProductResult>,
+  signal?: AbortSignal
+): Promise<OperationResult> {
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    let inspecting = false;
+    let inspectAgain = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: () => void = () => undefined;
+    const cleanup = () => {
+      finished = true;
+      unsubscribe();
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      cleanup();
+      reject(signal?.reason ?? new DOMException('Operation observation aborted', 'AbortError'));
+    };
+    const inspect = async () => {
+      if (finished) return;
+      if (inspecting) {
+        inspectAgain = true;
+        return;
+      }
+      inspecting = true;
+      clearTimeout(timer);
+      try {
+        const result = await inspectOperation();
+        if (finished) return;
+        if (result.kind !== 'operation') throw new Error('Sync product observation refused');
+        if (!result.job || result.job.state !== 'running') {
+          cleanup();
+          resolve(result);
+        }
+      } catch (error) {
+        if (!finished) {
+          cleanup();
+          reject(error);
+        }
+      } finally {
+        inspecting = false;
+        if (!finished) {
+          if (inspectAgain) {
+            inspectAgain = false;
+            void inspect();
+          } else
+            timer = setTimeout(() => {
+              void inspect();
+            }, RECOVERY_INTERVAL_MS);
+        }
+      }
+    };
+    unsubscribe = subscribeSettled((id, kind) => {
+      if (id === requestId && kind === 'product') void inspect();
+    });
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    else void inspect();
+  });
+}
+
 /** Typed finite product actions; runtime owners derive all privileged admission values. */
 export function createSyncProductClient() {
   const transport = createRuntimeMessagingTransport();
-  async function command(input: SyncProductCommand): Promise<SyncProductResult> {
+  async function command(
+    input: SyncProductCommand,
+    requestId: string = crypto.randomUUID()
+  ): Promise<SyncProductResult> {
     const response = await transport.sendRuntimeMessage({
       type: MessageType.SYNC_PRODUCT_COMMAND,
-      requestId: crypto.randomUUID(),
+      requestId,
       command: input,
     });
     if (!response.success) throw new Error('Sync product command refused');
@@ -143,72 +218,32 @@ export function createSyncProductClient() {
     });
     return pendingUnlock;
   }
-  function waitForOperation(
-    requestId: string,
-    signal?: AbortSignal,
-    advisory?: true
-  ): Promise<OperationResult> {
-    return new Promise((resolve, reject) => {
-      let finished = false;
-      let inspecting = false;
-      let inspectAgain = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let unsubscribe: () => void = () => undefined;
-      const cleanup = () => {
-        finished = true;
-        unsubscribe();
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', abort);
-      };
-      const abort = () => {
-        cleanup();
-        reject(signal?.reason ?? new DOMException('Operation observation aborted', 'AbortError'));
-      };
-      const inspect = async () => {
-        if (finished) return;
-        if (inspecting) {
-          inspectAgain = true;
-          return;
-        }
-        inspecting = true;
-        clearTimeout(timer);
-        try {
-          const result = await command({
-            kind: 'inspect',
-            requestId,
-            ...(advisory ? { advisory } : {}),
-          });
-          if (finished) return;
-          if (result.kind !== 'operation') throw new Error('Sync product observation refused');
-          if (!result.job || result.job.state !== 'running') {
-            cleanup();
-            resolve(result);
-          }
-        } catch (error) {
-          if (!finished) {
-            cleanup();
-            reject(error);
-          }
-        } finally {
-          inspecting = false;
-          if (!finished) {
-            if (inspectAgain) {
-              inspectAgain = false;
-              void inspect();
-            } else
-              timer = setTimeout(() => {
-                void inspect();
-              }, RECOVERY_INTERVAL_MS);
-          }
-        }
-      };
-      unsubscribe = subscribeSettled((id, kind) => {
-        if (id === requestId && kind === 'product') void inspect();
-      });
-      signal?.addEventListener('abort', abort, { once: true });
-      if (signal?.aborted) abort();
-      else void inspect();
-    });
+  function waitForOperation(requestId: string, signal?: AbortSignal, advisory?: true) {
+    return waitForSyncProductOperation(
+      requestId,
+      () => command({ kind: 'inspect', requestId, ...(advisory ? { advisory } : {}) }),
+      signal
+    );
+  }
+  async function switchToLocalOnly(
+    expected: SyncConnectionIdentity,
+    snapshotDigest: string,
+    signal?: AbortSignal
+  ) {
+    signal?.throwIfAborted();
+    const requestId = crypto.randomUUID();
+    const cancel = () => {
+      void command({ kind: 'cancel', requestId }).catch(() => undefined);
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      return await command({ kind: 'connection-local-only', expected, snapshotDigest }, requestId);
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
   }
   return {
     waitForOperation,
@@ -216,28 +251,67 @@ export function createSyncProductClient() {
     startSyncUnlock,
     readOwnSyncUnlock: (requestId: string): Promise<AISecretUnlockResponse> =>
       syncUnlock({ operation: 'status', requestId }),
-    updateConnectionAuthentication: (
-      input: Omit<Extract<SyncProductCommand, { kind: 'connection-authentication' }>, 'kind'>
-    ) => command({ kind: 'connection-authentication', ...input }),
+    updateConnectionAuthentication: ({
+      expected,
+      authentication,
+    }: Omit<Extract<SyncProductCommand, { kind: 'connection-authentication' }>, 'kind'>) =>
+      command({ kind: 'connection-authentication', expected, authentication }),
     resumeConnection: (expected: SyncConnectionIdentity) =>
       command({ kind: 'connection-resume', expected }),
-    switchToLocalOnly: (expected: SyncConnectionIdentity) =>
-      command({ kind: 'connection-local-only', expected }),
+    switchToLocalOnly,
     subscribeToWorkspaceSettled,
-    createWorkspace: (
-      input: Omit<Extract<SyncProductCommand, { kind: 'workspace-create' }>, 'kind'>
-    ) => command({ kind: 'workspace-create', ...input }),
-    discoverWorkspace: (
-      input: Omit<Extract<SyncProductCommand, { kind: 'workspace-discover' }>, 'kind'>
-    ) => command({ kind: 'workspace-discover', ...input }),
-    joinWorkspace: (input: Omit<Extract<SyncProductCommand, { kind: 'workspace-join' }>, 'kind'>) =>
-      command({ kind: 'workspace-join', ...input }),
-    retryWorkspace: (
-      input: Omit<Extract<SyncProductCommand, { kind: 'workspace-retry' }>, 'kind'>
-    ) => command({ kind: 'workspace-retry', ...input }),
-    enrollWorkspace: (
-      input: Omit<Extract<SyncProductCommand, { kind: 'workspace-enroll' }>, 'kind'>
-    ) => command({ kind: 'workspace-enroll', ...input }),
+    createWorkspace: ({
+      parentUrl,
+      accountId,
+      authentication,
+      s3,
+    }: Omit<Extract<SyncProductCommand, { kind: 'workspace-create' }>, 'kind'>) =>
+      command({
+        kind: 'workspace-create',
+        parentUrl,
+        accountId,
+        authentication,
+        ...(s3 ? { s3 } : {}),
+      }),
+    discoverWorkspace: ({
+      rootUrl,
+      accountId,
+      authentication,
+      previous,
+      s3,
+    }: Omit<Extract<SyncProductCommand, { kind: 'workspace-discover' }>, 'kind'>) =>
+      command({
+        kind: 'workspace-discover',
+        rootUrl,
+        accountId,
+        authentication,
+        previous,
+        ...(s3 ? { s3 } : {}),
+      }),
+    joinWorkspace: ({
+      source,
+      prefix,
+      expected,
+      authentication,
+    }: Omit<Extract<SyncProductCommand, { kind: 'workspace-join' }>, 'kind'>) =>
+      command({ kind: 'workspace-join', source, prefix, expected, authentication }),
+    retryWorkspace: ({
+      source,
+      authentication,
+      operation,
+    }: Omit<Extract<SyncProductCommand, { kind: 'workspace-retry' }>, 'kind'>) =>
+      command({
+        kind: 'workspace-retry',
+        source,
+        authentication,
+        ...(operation ? { operation } : {}),
+      }),
+    enrollWorkspace: ({
+      source,
+      authentication,
+      storagePolicy,
+    }: Omit<Extract<SyncProductCommand, { kind: 'workspace-enroll' }>, 'kind'>) =>
+      command({ kind: 'workspace-enroll', source, authentication, storagePolicy }),
     abandonWorkspace: (source: SyncWorkspaceSource) =>
       command({ kind: 'workspace-abandon', source }),
     readCacheStatus: () => command({ kind: 'cache-status' }),
@@ -249,6 +323,18 @@ export function createSyncProductClient() {
     pinNative: (root: SyncNativeEditingRoot, pinned: boolean) =>
       command({ kind: 'cache-pin', root, pinned }),
     releaseNative: (root: SyncNativeEditingRoot) => command({ kind: 'native-release', root }),
+    /** Request a check of the displayed version through the existing foreground executor. */
+    repairNative: async (root: SyncNativeEditingRoot, repair: SyncCacheRepairTarget) => {
+      const { incarnation, revision } = repair.expected;
+      const work = parseSyncProductWork({
+        kind: 'native-repair',
+        root: { rootKind: root.rootKind, rootId: root.rootId },
+        expected: { incarnation, revision },
+        operationId: repair.operationId,
+      });
+      if (work?.kind !== 'native-repair') throw new Error('Sync product command refused');
+      return command(work);
+    },
     readCheckpointPolicy: () => command({ kind: 'checkpoint-policy' }),
     setCheckpointInterval: (intervalMs: SyncCheckpointInterval) =>
       command({ kind: 'checkpoint-interval', intervalMs }),
@@ -288,6 +374,7 @@ export function createSyncProductClient() {
         kind: 'library-backup-prepare',
         expected: { incarnation: target.expected.incarnation, revision: target.expected.revision },
         options: {
+          ...(input.requireFolders === true ? { requireFolders: true } : {}),
           includeDrafts: input.includeDrafts,
           includeSourceMetadata: input.includeSourceMetadata,
           includeTelemetry: input.includeTelemetry,
@@ -300,13 +387,18 @@ export function createSyncProductClient() {
         throw new Error('Library backup selection is invalid.');
       return command(work);
     },
+    prepareMediaOriginal: (rootId: string, originalUsage: SyncOriginalDownloadUsage) =>
+      command({ kind: 'backup-prepare', root: { rootKind: 'media', rootId }, originalUsage }),
     prepareNativeBackup: (root: SyncNativeEditingRoot, includeMontageHistory?: true) =>
       command({
         kind: 'backup-prepare',
         root,
         ...(includeMontageHistory ? { includeMontageHistory } : {}),
       }),
-    prepareNative: (root: SyncNativeEditingRoot) => command({ kind: 'native-prepare', root }),
+    prepareNative: (root: SyncNativeEditingRoot, fromPicker?: true) =>
+      command({ kind: 'native-prepare', root, ...(fromPicker ? { fromPicker } : {}) }),
+    readSelectedFile: (target: Omit<Extract<SyncProductWork, { kind: 'file-read' }>, 'kind'>) =>
+      command({ kind: 'file-read', ...target }),
     prepareScenarioExport: (
       target: Omit<Extract<SyncProductWork, { kind: 'scenario-export-prepare' }>, 'kind'>
     ) =>
@@ -314,6 +406,7 @@ export function createSyncProductClient() {
         kind: 'scenario-export-prepare',
         projectId: target.projectId,
         exportId: target.exportId,
+        ...(target.originalUsage ? { originalUsage: target.originalUsage } : {}),
       }),
     prepareReplica: (selection: SyncRemoteSelection, preserveNative?: true) =>
       command({

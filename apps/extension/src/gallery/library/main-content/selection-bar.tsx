@@ -1,13 +1,15 @@
+import { useContext } from 'react';
+import { GalleryFolderContext } from '../folders/navigation';
+import { galleryFile } from '../folders/items';
 import { GalleryDeletionActions } from '../deletion/actions';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { isGalleryScenarioExportItem } from '../items';
-import { getGalleryPrimaryShortcut, getGalleryShortcutTitle } from '../keyboard/shortcut-labels';
-import { Archive, Download, FolderArchive, X } from 'lucide-react';
+import { isGalleryRemoteItem, isGalleryScenarioExportItem } from '../items';
+import { getGalleryPrimaryShortcut } from '../keyboard/shortcut-labels';
+import { Archive, Download, FolderArchive, FolderInput, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { GalleryTagInputDisclosure } from '../tags/disclosure';
 import type { GalleryMainContentProps } from './types';
-import { isGalleryMediaItem } from '../items';
 
 type GallerySelectionBarProps = Pick<
   GalleryMainContentProps,
@@ -89,11 +91,13 @@ function GallerySelectionActions(
         <Archive className="h-4 w-4" aria-hidden="true" />
         <span className="hidden @[980px]:inline">{translate('gallery.app.selectionBackup')}</span>
       </ProductActionButton>
-      <GalleryDeletionActions
-        toolbar
-        disabled={disabled}
-        onDelete={(opening) => props.onDeleteMany(props.selectedItems, opening)}
-      />
+      {!props.selectedItems.some(isGalleryRemoteItem) && (
+        <GalleryDeletionActions
+          toolbar
+          disabled={disabled}
+          onDelete={(opening) => props.onDeleteMany(props.selectedItems, opening)}
+        />
+      )}
     </>
   );
 }
@@ -113,12 +117,16 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
     selectionTagDraft,
   } = props;
 
+  const view = useContext(GalleryFolderContext);
   if (selectedItems.length === 0) {
     return null;
   }
 
-  const selectedMediaItemCount = selectedItems.filter(isGalleryMediaItem).length;
+  const files = selectedItems.filter(galleryFile);
+  const selectedMediaItemCount = files.length;
+  const remote = selectedItems.some(isGalleryRemoteItem);
   const downloadsSingleOriginal = selectedMediaItemCount === 1;
+  const legacy = files.some((item) => item.type === 'scenario-export' && !item.exportEntry.html);
   const downloadLabel = translate(
     downloadsSingleOriginal ? 'gallery.preview.downloadOriginal' : 'gallery.app.selectionZip'
   );
@@ -151,7 +159,8 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
         type="button"
         disabled={disabled}
         aria-label={translate('gallery.app.clearSelection')}
-        title={getGalleryShortcutTitle(translate('gallery.app.clearSelection'), 'Escape')}
+        title={translate('gallery.app.clearSelection')}
+        aria-keyshortcuts={disabled ? undefined : 'Escape'}
         onClick={onClearSelection}
         className={['sniptale-dismiss-button', galleryClearSelectionClassName].join(' ')}
       >
@@ -161,34 +170,58 @@ export function GallerySelectionBar(props: GallerySelectionBarProps) {
         aria-hidden="true"
         className="mx-0.5 h-5 w-px shrink-0 bg-[var(--sniptale-color-border-soft)]"
       />
-      {selectedItems.some((item) => !isGalleryScenarioExportItem(item)) ? (
-        <>
-          <GallerySelectionTagInput
-            {...(allTags === undefined ? {} : { allTags })}
-            disabled={disabled}
-            onApplySelectionTag={onApplySelectionTag}
-            onSelectionTagDraftChange={onSelectionTagDraftChange}
-            selectionTagDraft={selectionTagDraft}
-          />
-          <ProductActionButton
-            tone="secondary"
-            compact
-            type="button"
-            disabled={disabled}
-            aria-label={downloadLabel}
-            title={downloadLabel}
-            onClick={onSelectionZip}
-            className={gallerySelectionActionClassName}
-          >
-            {downloadsSingleOriginal ? (
-              <Download className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <FolderArchive className="h-4 w-4" aria-hidden="true" />
-            )}
-            <span className="hidden @[980px]:inline">{downloadLabel}</span>
-          </ProductActionButton>
-        </>
-      ) : null}
+      {view?.folders.snapshot && (
+        <ProductActionButton
+          tone="secondary"
+          compact
+          type="button"
+          disabled={disabled}
+          aria-label={translate('gallery.folders.move')}
+          title={translate('gallery.folders.move')}
+          onClick={() => view.folders.setDialog({ kind: 'place', items: selectedItems })}
+          className={gallerySelectionActionClassName}
+        >
+          <FolderInput className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden @[980px]:inline">{translate('gallery.folders.move')}</span>
+        </ProductActionButton>
+      )}
+      {!remote && selectedItems.some((item) => !isGalleryScenarioExportItem(item)) && (
+        <GallerySelectionTagInput
+          {...(allTags === undefined ? {} : { allTags })}
+          disabled={disabled}
+          onApplySelectionTag={onApplySelectionTag}
+          onSelectionTagDraftChange={onSelectionTagDraftChange}
+          selectionTagDraft={selectionTagDraft}
+        />
+      )}
+      {legacy && <span role="status">{translate('gallery.folders.missing')}</span>}
+      {files.length > 0 && !legacy && (
+        <ProductActionButton
+          tone="secondary"
+          compact
+          type="button"
+          disabled={disabled}
+          aria-label={downloadLabel}
+          title={downloadLabel}
+          onClick={() => {
+            if (
+              view?.folders.snapshot &&
+              (files.length > 1 || remote || files.length !== selectedItems.length)
+            )
+              view.folders.setDialog({ kind: 'download', items: files });
+            else onSelectionZip();
+          }}
+          className={gallerySelectionActionClassName}
+        >
+          {downloadsSingleOriginal ? (
+            <Download className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <FolderArchive className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span className="hidden @[980px]:inline">{downloadLabel}</span>
+        </ProductActionButton>
+      )}
+      {remote && <span className="text-xs">{translate('gallery.folders.remoteSelection')}</span>}
       <GallerySelectionActions
         disabled={disabled}
         onDeleteMany={onDeleteMany}
@@ -226,10 +259,9 @@ export function GalleryFoundResultsBar(props: GalleryFoundResultsProps) {
         type="button"
         disabled={props.disabled || props.count === 0}
         className={gallerySelectionActionClassName}
-        title={getGalleryShortcutTitle(
-          translate('gallery.app.selectAllResults'),
-          getGalleryPrimaryShortcut('A')
-        )}
+        aria-keyshortcuts={
+          props.disabled || props.count === 0 ? undefined : getGalleryPrimaryShortcut('A').aria
+        }
         onClick={props.onSelectAll}
       >
         {translate('gallery.app.selectAllResults')}

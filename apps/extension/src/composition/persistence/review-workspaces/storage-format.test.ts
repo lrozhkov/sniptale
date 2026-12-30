@@ -6,9 +6,14 @@ import {
 import { readReviewAnnotationEffectDocument } from '../../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { expect, it } from 'vitest';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { SpeedRamp } from '../../../features/video/review/speed-ramp';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { compositionOf } from '../../../features/video/review/montage/composition';
-import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../../features/video/review/montage/history';
 import { createQuickEditZoomRegion } from '../../../features/video/review/advanced/zoom';
 import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 import type { VideoWorkspace } from './contracts';
@@ -26,6 +31,11 @@ import {
   materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
   projectAssetRowKeys,
+  prepareRampWorkspaceStorage,
+  readPhysicalStorageFormatVersion,
+  readTransientStorageFormat,
+  workspaceStorageBaselineRow,
+  workspaceStorageOperationRow,
   workspaceStorageCurrentDocumentRow,
   workspaceStorageEffectSnapshotsRow,
   workspaceStorageHead,
@@ -52,6 +62,25 @@ const workspace: VideoWorkspace = {
     },
   ],
 };
+
+it('distinguishes a physical head from a logical workspace and a transient write receipt', () => {
+  for (const version of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+    const head = { formatVersion: version, historyLength: 0 };
+    const receipt = Object.defineProperty({}, 'storageFormatVersion', { value: version });
+    expect(readPhysicalStorageFormatVersion(head)).toBe(version);
+    expect(readPhysicalStorageFormatVersion({ formatVersion: version })).toBeUndefined();
+    expect(readPhysicalStorageFormatVersion(receipt)).toBeUndefined();
+    expect(readTransientStorageFormat(receipt)).toBe(version);
+    expect(readTransientStorageFormat(head)).toBeUndefined();
+  }
+  for (const version of [1, 11, 4.5, '8', null, undefined]) {
+    const head = { formatVersion: version, historyLength: 0 };
+    expect(readPhysicalStorageFormatVersion(head)).toBeUndefined();
+    expect(readTransientStorageFormat({ storageFormatVersion: version })).toBeUndefined();
+  }
+  expect(readPhysicalStorageFormatVersion(null)).toBeUndefined();
+  expect(readTransientStorageFormat(null)).toBeUndefined();
+});
 
 it('materializes the complete retained logical history from unordered physical rows', () => {
   const head = workspaceStorageHead(workspace, ['indexed:v1']);
@@ -851,4 +880,239 @@ it('separates immutable effectSnapshots from ordinal 0 baseline into ordinal -2 
     JSON.stringify(input.effectSnapshots)
   ).byteLength;
   expect(baselineBytes).toBeLessThan(effectSnapshotsBytes);
+});
+
+function physicalRampProjects() {
+  const review = format6Workspace();
+  const montage = sequenceWorkspace().input;
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 2.45,
+  } as const;
+  const edit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    audio: 'speed',
+    rate: 4,
+    ramp,
+  } as const;
+  const sequence = montage.baseline!.sequence!;
+  const row = sequence.tracks[0]!;
+  const clip = { ...row.clips[0]!, sourceStart: 2, sourceEnd: 10, rate: 4, ramp };
+  const changed = { ...sequence, tracks: [{ ...row, clips: [clip] }] };
+  const change = differenceOfSequence(sequence, changed);
+  const reviewOp = { id: 'speed-op', at: 1, target: 'edit', before: null, after: edit } as const;
+  const montageOp = { id: 'speed-op', at: 1, target: 'sequence', action: 'speed', change } as const;
+  const inputs: VideoWorkspace[] = [
+    { ...review, baseline: { ...review.baseline!, edits: [edit] }, history: [], cursor: 0 },
+    { ...review, history: [reviewOp], cursor: 0 },
+    { ...montage, baseline: { ...montage.baseline!, sequence: changed }, history: [], cursor: 0 },
+    { ...montage, history: [montageOp], cursor: 0 },
+  ];
+  return { review, montage, inputs };
+}
+
+it('refuses ramp baselines and redo in legacy physical rows', () => {
+  const { review, montage, inputs } = physicalRampProjects();
+  for (const input of inputs) {
+    const head = workspaceStorageHead(input, [], 5);
+    const rows = workspaceStorageRows(input, 5);
+    const before = structuredClone({ head, rows });
+    expect(head.formatVersion).toBe(input.formatVersion === 4 ? 7 : 8);
+    const result = materializeAndInspectWorkspaceStorage(head, rows);
+    expect(result.logical).toBe(head);
+    expect(result.inspected?.workspace ?? null).toBeNull();
+    expect(parseVideoWorkspace(result.logical)).toBeNull();
+    const future = { ...head, formatVersion: head.formatVersion + 2 };
+    expect(materializeAndInspectWorkspaceStorage(future, rows).inspected).toBeNull();
+    expect({ head, rows }).toEqual(before);
+  }
+  for (const input of [review, montage]) {
+    const head = workspaceStorageHead(input, [], 5);
+    const rows = workspaceStorageRows(input, 5);
+    expect(materializeAndInspectWorkspaceStorage(head, rows).inspected?.workspace).toEqual(input);
+  }
+});
+
+it('inspects complete ramp rows only with the matching reader and no warm admission', () => {
+  const { inputs } = physicalRampProjects();
+  expect(materializeAndInspectWorkspaceStorage(workspace, [], readSpeedRamps)).toEqual({
+    logical: null,
+    inspected: null,
+  });
+  for (const input of inputs) {
+    const previous = workspaceStorageHead(input, [], 5);
+    const head = { ...previous, formatVersion: input.formatVersion === 4 ? 9 : 10 };
+    const rows = workspaceStorageRows(input, 5).reverse();
+    const before = structuredClone({ head, rows });
+    const read = (raw: unknown, evidence: readonly unknown[] = rows) =>
+      materializeAndInspectWorkspaceStorage(raw, evidence, readSpeedRamps).inspected?.workspace ??
+      null;
+    for (const bad of [
+      previous,
+      { ...head, formatVersion: head.formatVersion === 9 ? 10 : 9 },
+      { ...head, formatVersion: 11 },
+      { ...head, historyBytes: head.historyBytes! + 1 },
+      { ...head, currentDocumentDigest: '0'.repeat(64) },
+      { ...head, cursor: 1 },
+    ])
+      expect(read(bad)).toBeNull();
+    expect(read(head, rows.slice(1))).toBeNull();
+    expect(read(head, [rows[1], ...rows.slice(1)])).toBeNull();
+    const expected = { ...input, formatVersion: input.formatVersion === 4 ? 6 : 7 };
+    const result = materializeAndInspectWorkspaceStorage(head, rows, readSpeedRamps);
+    expect(result.logical).toEqual(expected);
+    expect(result.inspected?.workspace).toEqual(expected);
+    expect(result.inspected?.document).toEqual(input.baseline);
+    expect(getAdmittedVideoWorkspaceSnapshot(result.inspected?.workspace)).toBeNull();
+    expect(parseVideoWorkspace(result.logical)).toBeNull();
+    expect({ head, rows }).toEqual(before);
+  }
+});
+
+it('rebuilds a fitted duration ramp on both sides of the cursor and rejects a missing redo row', () => {
+  const review = format6Workspace();
+  const fitted = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, inSeconds: 0.4, outSeconds: 0.8, curve: 'smooth' },
+    { mode: 'duration', duration: 2 }
+  ).resize({ mode: 'duration', duration: 0.8 });
+  const { rate, entryEnd: _entry, exitStart: _exit, ...motion } = fitted.profile;
+  const ramp = {
+    ...motion,
+    requested: fitted.requested,
+    version: 1,
+    mode: 'duration',
+    windowStart: 0,
+    windowEnd: motion.seconds,
+  } as const;
+  const edit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate,
+    audio: 'speed',
+    ramp,
+  } as const;
+  const op = { id: 'change', at: 2, target: 'edit', before: null, after: edit } as const;
+  // A full gain-only operation must still match its original byte count after a cold read.
+  const content = review.baseline!.advancedContent;
+  const gain = {
+    id: 'gain',
+    at: 1,
+    target: 'advancedContent' as const,
+    before: content,
+    after: {
+      ...content,
+      audio: { ...content.audio, original: { ...content.audio.original, volume: 0.5 } },
+    },
+  };
+  const model = { ...review, formatVersion: 6 as const, history: [gain, op] };
+  const keys = ['project-asset:example'];
+  for (const cursor of [1, 2, 1]) {
+    const input = { ...model, cursor };
+    const before = structuredClone(input);
+    const unchecked = JSON.parse(JSON.stringify(input));
+    expect(() => workspaceStorageHead(unchecked, keys)).toThrow();
+    expect(() => workspaceStorageRows(unchecked)).toThrow();
+    expect(() => workspaceStorageBaselineRow(unchecked)).toThrow();
+    expect(() => workspaceStorageOperationRow(unchecked, 0)).toThrow();
+    expect(() => workspaceStorageCurrentDocumentRow(unchecked)).toThrow();
+    expect(workspaceStorageEffectSnapshotsRow(unchecked)).toBeNull();
+    const prepared = prepareRampWorkspaceStorage(input, () => keys);
+    if (!prepared) throw new Error('Expected complete Review rows');
+    const { head, rows } = structuredClone(prepared);
+    expect(head.formatVersion).toBe(9);
+    expect(head.usageReferenceKeys).toEqual(keys);
+    expect(prepared.head.usageReferenceKeys).not.toBe(keys);
+    expect(rows.map((row) => row.ordinal)).toEqual([-2, -1, 0, 1, 2]);
+    expect(materializeAndInspectWorkspaceStorage(head, rows).inspected).toBeNull();
+    const incomplete = rows.slice(0, -1);
+    const partial = materializeAndInspectWorkspaceStorage(head, incomplete, readSpeedRamps);
+    expect(partial.inspected?.workspace ?? null).toBeNull();
+    expect(parseVideoWorkspace(partial.logical)).toBeNull();
+    expect(input).toEqual(before);
+    expect(prepared).toEqual({ head, rows });
+
+    const retry = materializeAndInspectWorkspaceStorage(head, rows, readSpeedRamps).inspected;
+    expect(retry?.workspace).toEqual(input);
+    expect(retry?.document?.edits).toEqual(cursor === 2 ? [edit] : []);
+    expect(getAdmittedVideoWorkspaceSnapshot(retry?.workspace)).toBeNull();
+    expect(retry?.workspace?.history).toEqual([gain, op]);
+    expect(retry?.document?.advancedContent.audio.original.volume).toBe(0.5);
+  }
+  const invalid = { ...op, after: { ...edit, ramp: { ...ramp, windowEnd: 0 } } };
+  expect(
+    prepareRampWorkspaceStorage({ ...model, history: [model.history[0]!, invalid] }, () => {
+      throw new Error('Unexpected usage calculation');
+    })
+  ).toBeNull();
+  expect(prepareRampWorkspaceStorage(model, () => keys)).not.toBeNull();
+});
+
+it('preserves sequence recording starts and speed redo in a complete detached snapshot', () => {
+  const { inputs } = physicalRampProjects();
+  const original = inputs[3]!;
+  const baseline = original.baseline!;
+  const sequence = baseline.sequence!;
+  const recording = { id: 'a', groupId: 'session', role: 'display' as const };
+  for (const stamp of [{}, { startedAt: 0 }, { startedAt: 3.125 }]) {
+    const source = {
+      ...sequence.sources[0]!,
+      mediaId: 'recording:a',
+      recording: { ...recording, ...stamp },
+    };
+    for (const cursor of [0, 1]) {
+      const input = {
+        ...original,
+        formatVersion: 7 as const,
+        cursor,
+        baseline: { ...baseline, sequence: { ...sequence, sources: [source] } },
+      };
+      const before = structuredClone(input);
+      const unchecked = JSON.parse(JSON.stringify(input));
+      expect(() => workspaceStorageRows(unchecked)).toThrow();
+      expect(() => workspaceStorageHead(unchecked, [])).toThrow();
+      const prepared = prepareRampWorkspaceStorage(input, () => []);
+      if (!prepared) throw new Error('Expected complete Sequence rows');
+      const { head, rows } = prepared;
+      expect(head.formatVersion).toBe(10);
+      expect(head.sequenceSummary?.duration).toBeCloseTo(cursor === 0 ? 12 : 2.45, 12);
+      expect(head.historyOperationIds).toEqual(['speed-op']);
+      const serialized = JSON.parse(JSON.stringify(prepared));
+      const read = materializeAndInspectWorkspaceStorage(
+        serialized.head,
+        serialized.rows,
+        readSpeedRamps
+      );
+      expect(read.inspected?.workspace).toEqual(input);
+      expect(read.inspected?.document?.sequence?.sources[0]?.recording).toStrictEqual(
+        source.recording
+      );
+      expect(getAdmittedVideoWorkspaceDocument(read.inspected?.workspace)).toBeNull();
+      const last = rows.at(-1)!;
+      if (!('operation' in last)) throw new Error('Expected retained speed operation');
+      last.operation.id = 'damaged';
+      expect(
+        materializeAndInspectWorkspaceStorage(head, rows, readSpeedRamps).inspected?.workspace ??
+          null
+      ).toBeNull();
+      expect(input).toEqual(before);
+      expect(prepareRampWorkspaceStorage(input, () => [])).toEqual(serialized);
+    }
+  }
 });

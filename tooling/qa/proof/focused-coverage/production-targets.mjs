@@ -7,6 +7,21 @@ import { isCoverageExcluded, isCoverageTargetFile } from '../coverage/test-cover
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
+const THEME_RESOURCES = new Set([
+  'packages/ui/src/styles/design-tokens.css',
+  'apps/extension/src/composition/library-preview/video-player.css',
+  'apps/extension/src/composition/video-review/structure.css',
+  'apps/extension/src/settings/shell/page/interface.css',
+  'apps/extension/src/ui/color-selector/picker.css',
+  'packages/ui/src/default-colors/constants.ts',
+  'apps/extension/public/popup-theme-paint.js',
+]);
+
+// These exact inputs have readers but no code coverage target. Never bypass the registry.
+export function isThemeResource(file) {
+  return THEME_RESOURCES.has(file) && (!isCoverageTargetFile(file) || isCoverageExcluded(file));
+}
+
 let productionFileCache = null;
 
 function createMappingViolation(rule, file, message) {
@@ -116,14 +131,14 @@ function collectProductionDataViolations(mapping) {
       createMappingViolation(
         'focused-coverage-owner-mapping-data-files',
         '<unknown>',
-        'Mapped data files must form a nonempty array of unique exact JSON paths.'
+        'Mapped data files must form a nonempty array of unique exact resource paths.'
       ),
     ];
   }
   return files.flatMap((file) => {
     if (
       typeof file !== 'string' ||
-      !file.endsWith('.json') ||
+      (!file.endsWith('.json') && !isThemeResource(file)) ||
       file.includes('\\') ||
       /[?*[\]{}]/u.test(file) ||
       path.posix.isAbsolute(file) ||
@@ -134,7 +149,7 @@ function collectProductionDataViolations(mapping) {
         createMappingViolation(
           'focused-coverage-owner-mapping-data-path',
           typeof file === 'string' ? file : '<unknown>',
-          'Mapped data requires an exact repository-relative JSON file path.'
+          'Mapped data requires an exact repository-relative JSON path or a registered theme resource.'
         ),
       ];
     }

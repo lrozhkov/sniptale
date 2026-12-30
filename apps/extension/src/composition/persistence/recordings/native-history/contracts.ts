@@ -9,7 +9,7 @@ import type {
 } from '../../../../features/video/project/recording-events/types';
 import type { RecordingCursorTrajectoryWriter } from '../cursor-trajectory/contracts';
 import type { RecordingEventsWriter } from '../recording-events/contracts';
-import type { IDBPDatabase } from 'idb';
+import type { IDBPDatabase, IDBPTransaction } from 'idb';
 
 /** Recordings persistence owns this private field in the completed Native transfer parent. */
 export interface NativeRecordingHistoryIntent {
@@ -54,7 +54,7 @@ export interface NativeRecordingHistoryDependencies {
 }
 export interface NativeRecordingHistoryParent extends Record<string, unknown> {
   id: string;
-  kind: 'recording-complete';
+  kind: 'recording-complete' | 'recording-set-history';
   controllerLeaseId: string;
   sha256: string;
   createdAt: number;
@@ -67,6 +67,20 @@ export interface NativeRecordingHistoryParent extends Record<string, unknown> {
     history?: unknown;
   };
 }
+/** Passed only by the live set owner. Never copied into the intent or a recovery journal. */
+export interface NativeSetHistoryScope {
+  binding: string;
+  offer: NativeRecordingHistoryOffer;
+  stores: readonly string[];
+  signal: AbortSignal;
+  assertCurrent(): void;
+  check(
+    tx:
+      | IDBPTransaction<unknown, string[], 'readonly'>
+      | IDBPTransaction<unknown, string[], 'readwrite'>
+  ): Promise<void>;
+}
+
 export class NativeRecordingHistoryError extends Error {
   constructor(readonly code: 'invalid' | 'missing' | 'retired' | 'conflict' | 'stale-root') {
     super('Native recording history operation failed.');

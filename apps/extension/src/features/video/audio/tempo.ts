@@ -7,7 +7,12 @@ type TempoSampleReader = (channel: number, frame: number) => number;
  * Call inputRange before render to load a bounded source window; retain the processor
  * across output chunks and reset it only at an actual edit boundary.
  */
-export function createTempoProcessor(sampleRate: number, channels: number, rate: number) {
+export function createTempoProcessor(
+  sampleRate: number,
+  channels: number,
+  rate: number,
+  sourceSeconds?: (outputSeconds: number) => number
+) {
   if (
     !Number.isFinite(sampleRate) ||
     sampleRate < 8000 ||
@@ -20,8 +25,21 @@ export function createTempoProcessor(sampleRate: number, channels: number, rate:
     rate > 16
   )
     throw new RangeError('Invalid tempo parameters');
-  const hop = Math.round(sampleRate * 0.02);
   const search = Math.round(sampleRate * 0.012);
+  // At 4× a 20 ms synthesis hop skips 80 ms of input, losing a short click entirely.
+  // Limit each mapped analysis step to one search radius, retaining one grain size
+  // across both edges and the plateau so the overlap and stereo phase never reset.
+  const hop =
+    sourceSeconds && rate > 1
+      ? Math.max(1, Math.floor(search / rate))
+      : Math.round(sampleRate * 0.02);
+  const nominalAt = (grain: number) => {
+    const frame = grain * hop;
+    if (!sourceSeconds) return Math.round(frame * rate);
+    const input = Math.round(sourceSeconds(frame / sampleRate) * sampleRate);
+    if (!Number.isSafeInteger(input) || input < 0) throw new RangeError('Invalid tempo clock');
+    return input;
+  };
   const tail = Array.from({ length: channels }, () => new Float32Array(hop));
   let nextGrain = 0;
   let pending = Array.from({ length: channels }, () => new Float32Array(0));
@@ -29,7 +47,7 @@ export function createTempoProcessor(sampleRate: number, channels: number, rate:
   let outputFrame = 0;
 
   const makeGrain = (read: TempoSampleReader) => {
-    const nominal = Math.round(nextGrain * hop * rate);
+    const nominal = nominalAt(nextGrain);
     const start = nextGrain === 0 ? 0 : findAlignment(read, tail, nominal, search, hop);
     const grain = Array.from({ length: channels }, () => new Float32Array(hop));
     for (let i = 0; i < hop; i++) {
@@ -48,8 +66,8 @@ export function createTempoProcessor(sampleRate: number, channels: number, rate:
       if (rate === 1) return { start: outputFrame, end: outputFrame + count };
       const grains = Math.ceil(Math.max(0, count - (pending[0]!.length - pendingOffset)) / hop);
       return {
-        start: Math.max(0, Math.round(nextGrain * hop * rate) - search),
-        end: Math.round((nextGrain + Math.max(0, grains - 1)) * hop * rate) + search + 2 * hop,
+        start: Math.max(0, nominalAt(nextGrain) - search),
+        end: nominalAt(nextGrain + Math.max(0, grains - 1)) + search + 2 * hop,
       };
     },
     render(read: TempoSampleReader, count: number): Float32Array<ArrayBuffer>[] {

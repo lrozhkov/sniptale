@@ -1,4 +1,5 @@
 // policyStateIds: [] - response key and value sets are immutable IPC validation policy.
+import { hasExactKeys } from '@sniptale/runtime-contracts/validation/primitives';
 import type {
   SettingsTransferChangeSummary,
   SettingsTransferConflict,
@@ -36,14 +37,16 @@ export function isSettingsTransferResponse(value: unknown): value is SettingsTra
   if (
     !isRecord(value) ||
     !isBoolean(value['success']) ||
-    !OPERATIONS.has(String(value['operation']))
+    !isString(value['operation']) ||
+    !OPERATIONS.has(value['operation'])
   ) {
     return false;
   }
   if (!value['success']) {
     return (
       hasExactKeys(value, ['success', 'operation', 'errorCode', 'error']) &&
-      ERROR_CODES.has(String(value['errorCode'])) &&
+      isString(value['errorCode']) &&
+      ERROR_CODES.has(value['errorCode']) &&
       isBoundedString(value['error'], 4_096)
     );
   }
@@ -79,7 +82,7 @@ function isInspection(value: unknown): boolean {
       'summary',
       'exactRestoreAvailable',
     ]) ||
-    !isSha256(value['fingerprint']) ||
+    !isSettingsTransferDigest(value['fingerprint']) ||
     !isTransferPackage(value['package']) ||
     !isTransferTree(value['tree']) ||
     !Array.isArray(value['conflicts']) ||
@@ -99,7 +102,8 @@ function isReport(value: unknown): boolean {
     hasExactKeys(value, [...summaryKeys, 'status', 'strategy', 'appliedNodeIds']) &&
     isSummary(value) &&
     value['status'] === 'committed' &&
-    STRATEGIES.has(String(value['strategy'])) &&
+    isString(value['strategy']) &&
+    STRATEGIES.has(value['strategy']) &&
     isStringArray(value['appliedNodeIds'])
   );
 }
@@ -140,8 +144,9 @@ function isConflict(value: unknown): value is SettingsTransferConflict {
     (value['kind'] === 'scalar' || value['kind'] === 'item') &&
     Array.isArray(value['allowedDecisions']) &&
     value['allowedDecisions'].length > 0 &&
-    value['allowedDecisions'].every((decision) => DECISIONS.has(String(decision))) &&
-    DECISIONS.has(String(value['defaultDecision'])) &&
+    value['allowedDecisions'].every((decision) => isString(decision) && DECISIONS.has(decision)) &&
+    isString(value['defaultDecision']) &&
+    DECISIONS.has(value['defaultDecision']) &&
     value['allowedDecisions'].includes(value['defaultDecision'])
   );
 }
@@ -223,7 +228,8 @@ function isCount(value: unknown): boolean {
   return isNumber(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
-function isSha256(value: unknown): boolean {
+/** Both the local state fingerprint and contrast acceptance use lowercase SHA-256. */
+export function isSettingsTransferDigest(value: unknown): value is string {
   return isString(value) && /^[0-9a-f]{64}$/u.test(value);
 }
 
@@ -235,9 +241,4 @@ function isBoundedFileText(value: unknown): value is string {
 
 function isBoundedString(value: unknown, maxLength: number): value is string {
   return isString(value) && value.length > 0 && value.length <= maxLength;
-}
-
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value);
-  return actual.length === keys.length && keys.every((key) => key in value);
 }

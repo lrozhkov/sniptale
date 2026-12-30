@@ -1,4 +1,5 @@
 import { createGuideProject } from '../../../../features/scenario/project/public';
+import { emptyFolderSnapshot } from '../../../../features/media-hub/folders/model';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   buildScenarios: vi.fn(),
   buildVideoProjects: vi.fn(),
   readAsset: vi.fn(),
+  readFolders: vi.fn(),
   db: { get: vi.fn(), getAll: vi.fn(), getAllFromIndex: vi.fn(), transaction: vi.fn() },
   listGalleryViews: vi.fn(),
 }));
@@ -19,6 +21,9 @@ vi.mock('../../../../composition/persistence/infrastructure/indexed-db/core', as
   initDB: vi.fn(async () => mocks.db),
 }));
 vi.mock('./effect-bundles', () => ({ buildEffectBundleRootInventory: mocks.buildEffects }));
+vi.mock('../../../../composition/persistence/library-folders/commands', () => ({
+  readLibraryFolders: mocks.readFolders,
+}));
 vi.mock('./media', () => ({ buildMediaRootInventory: mocks.buildMedia }));
 vi.mock('./scenario-projects', () => ({
   buildScenarioProjectRootInventory: mocks.buildScenarios,
@@ -61,7 +66,10 @@ import { reviewFixture } from '../root-publication/media.review-assets.test-supp
 import { createPersistedEditorDocumentFixture } from '../../../../composition/persistence/document-assets/test-support';
 import { createEditorDocumentFixture } from '../../../../editor/document/page-session/document.test-support';
 import { createLibraryLifecycle } from '../../../../composition/persistence/library-lifecycle/contracts';
-import { createMediaHubBackupExportOptions } from '../options';
+import {
+  createMediaHubBackupExportOptions,
+  SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS,
+} from '../options';
 import {
   buildMediaHubBackupExportPlanFromLibraryV6,
   prepareMediaHubBackupRootsFromLibraryV6,
@@ -93,9 +101,69 @@ beforeEach(() => {
   mocks.buildScenarios.mockResolvedValue([]);
   mocks.buildVideoProjects.mockResolvedValue([]);
   mocks.listGalleryViews.mockResolvedValue([]);
+  mocks.readFolders.mockResolvedValue(emptyFolderSnapshot());
 });
 
 describe('media backup v6 dependency admission', () => {
+  it('keeps empty branches of both trees and never reads folders for support', async () => {
+    mocks.db.getAll.mockResolvedValue([]);
+    const folders = [
+      { tree: 'files', id: 'one', name: 'Private files', parentId: null },
+      { tree: 'projects', id: 'two', name: 'Private projects', parentId: null },
+      { tree: 'projects', id: 'three', name: 'Empty', parentId: 'two' },
+    ];
+    mocks.readFolders.mockResolvedValue({
+      ...emptyFolderSnapshot(),
+      folders: folders.map((row) => ({ ...row, revision: 'local' })),
+    });
+    const full = await buildMediaHubBackupExportPlanFromLibraryV6(
+      createMediaHubBackupExportOptions()
+    );
+    expect(full.manifest.libraryFolders).toEqual({
+      version: 1,
+      scope: 'all',
+      folders,
+      placements: [],
+    });
+    const selection = createMediaHubBackupExportOptions({
+      scope: 'selected',
+      selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: [] },
+      folderIds: ['two'],
+      folderRevision: 'initial',
+    });
+    const partial = await buildMediaHubBackupExportPlanFromLibraryV6(selection, {
+      requireSelected: true,
+    });
+    expect(partial.manifest.libraryFolders).toEqual({
+      version: 1,
+      scope: 'selected',
+      folders: folders.slice(1),
+      placements: [],
+    });
+    mocks.readFolders.mockClear();
+    const support = await buildMediaHubBackupExportPlanFromLibraryV6(
+      SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS
+    );
+    expect(support.manifest.libraryFolders).toBeUndefined();
+    expect(mocks.readFolders).not.toHaveBeenCalled();
+  });
+
+  it('refuses incomplete or stale folder selections before writing an archive', async () => {
+    mocks.db.getAll.mockResolvedValue([]);
+    const selection = createMediaHubBackupExportOptions({
+      scope: 'selected',
+      folderIds: ['one'],
+      folderRevision: 'old',
+    });
+    await expect(buildMediaHubBackupExportPlanFromLibraryV6(selection)).rejects.toThrow(
+      'folders changed'
+    );
+    mocks.readFolders.mockResolvedValue({ ...emptyFolderSnapshot(), incomplete: true });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions())
+    ).rejects.toThrow('folder inventory is incomplete');
+  });
+
   it('excludes implicit dependencies that belong only to an omitted selected Montage', async () => {
     const explicit = createMediaLibraryEntry({ id: 'selected-original' });
     const privateOriginal = createMediaLibraryEntry({

@@ -1,9 +1,13 @@
+import { hasVariableSpeed } from '../../features/video/review/time-segment';
+import { sameReviewValue } from '../../features/video/review/history-equality';
 import { nearestReviewBoundary } from '../../features/video/review/cuts';
 import { originalAudioGainAt } from '../../features/video/review/advanced/original-audio';
 import type { QuickEditOriginalAudio } from '../../features/video/review/advanced/types';
 import {
   buildReviewAudioTimeMap,
   buildReviewTimeMap,
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
   sourceToReviewResult,
   type ReviewTimeSegment,
 } from '../../features/video/review/timeline';
@@ -289,6 +293,7 @@ export function createReviewTransportController(
 class ReviewTransportController {
   private configuration: ReviewTransportConfiguration;
   private segments: readonly ReviewTimeSegment[];
+  private variableSpeed: boolean;
   private timeMap: ReviewTransportTimeMapSnapshot;
   private epoch = 0;
   private mapRevision = 0;
@@ -335,6 +340,7 @@ class ReviewTransportController {
   ) {
     this.configuration = configuration;
     this.segments = buildReviewTimeMap(configuration.duration, configuration.edits);
+    this.variableSpeed = this.segments.some(hasVariableSpeed);
     this.timeMap = {
       mapRevision: 0,
       duration: configuration.duration,
@@ -531,6 +537,7 @@ class ReviewTransportController {
       this.suspensionBlockedForPlay = false;
       this.cancelNativeAlignment();
       this.segments = next;
+      this.variableSpeed = next.some(hasVariableSpeed);
       if (this.range?.result) {
         const result = retimeReviewResultRange(this.range.result, before, next);
         this.range =
@@ -1114,7 +1121,7 @@ class ReviewTransportController {
     now: number,
     audioClock: ReviewTransportAudioClock | null
   ): boolean {
-    if (this.configuration.retainCutTime || this.configuration.silent) {
+    if (this.configuration.retainCutTime || (this.configuration.silent && !this.variableSpeed)) {
       this.reference = null;
       return false;
     }
@@ -1196,8 +1203,8 @@ class ReviewTransportController {
     }
   }
 
-  private newProjection(start: number, clock: ReviewTransportAudioClock) {
-    return { start, floor: start, offset: 0, pending: clock.outputTime === null };
+  private newProjection(start: number, clock: ReviewTransportAudioClock | null) {
+    return { start, floor: start, offset: 0, pending: clock?.outputTime === null };
   }
 
   /** Calibration is derived from the one graph reference; reads never schedule or publish work. */
@@ -1251,7 +1258,7 @@ class ReviewTransportController {
     if (index < 0 && time === this.resultDuration())
       index = this.segments.findLastIndex((part) => part.kind !== 'cut');
     const part = this.segments[index];
-    const sourceTime = part ? part.sourceStart + (time - part.resultStart) * part.rate : null;
+    const sourceTime = part ? logicalSourceTime(part, time) : null;
     return {
       epoch: this.epoch,
       mapRevision: this.mapRevision,
@@ -1385,7 +1392,7 @@ class ReviewTransportController {
     return part
       ? part.kind === 'cut' || part.kind === 'freeze'
         ? part.resultStart
-        : part.resultStart + (source - part.sourceStart) / part.rate
+        : reviewSegmentResultTime(part, source)
       : this.resultDuration();
   }
 
@@ -1500,9 +1507,7 @@ class ReviewTransportController {
           ? time > segment.resultStart && time <= segment.resultEnd
           : time >= segment.resultStart && time < segment.resultEnd)
     );
-    return part
-      ? part.sourceStart + (time - part.resultStart) * part.rate
-      : this.configuration.duration;
+    return part ? logicalSourceTime(part, time) : this.configuration.duration;
   }
 
   private commitSeek(
@@ -1985,15 +1990,22 @@ class ReviewTransportController {
         this.dependencies.audio.start({ position: start, seekRevision: this.seekRevision });
       }
       const audioClock = this.readAudioClock();
-      if (audioClock !== null && start.resultTime !== null)
+      // A constant native playbackRate cannot drive a ramp, even for a file with no audio.
+      // Keep native alignment and surface handoff under their existing ownership checks.
+      if (
+        start.resultTime !== null &&
+        (audioClock !== null || (this.variableSpeed && !this.configuration.retainCutTime))
+      ) {
+        const monotonic = this.dependencies.now() / 1000;
         this.reference = {
-          kind: 'audio',
+          kind: audioClock ? 'audio' : 'monotonic',
           resultTime: start.resultTime,
-          clock: audioClock.graphTime,
-          monotonic: this.dependencies.now() / 1000,
-          identity: audioClock.identity,
+          clock: audioClock?.graphTime ?? monotonic,
+          monotonic,
+          identity: audioClock?.identity ?? null,
           projection: this.newProjection(start.resultTime, audioClock),
         };
+      }
       this.mode = 'playing';
       this.failure = null;
       this.completePlayStartAttempt(attempt, start);
@@ -2514,9 +2526,7 @@ class ReviewTransportController {
     const part = this.segments.find(
       (segment) => segment.kind !== 'cut' && time >= segment.resultStart && time < segment.resultEnd
     );
-    const source = part
-      ? part.sourceStart + (time - part.resultStart) * part.rate
-      : this.configuration.duration;
+    const source = part ? logicalSourceTime(part, time) : this.configuration.duration;
     return { part, source };
   }
 
@@ -2653,6 +2663,11 @@ class ReviewTransportController {
   }
 }
 
+/** A hold's playhead stays at the insertion. Only its decoded sample uses frameTime. */
+function logicalSourceTime(segment: ReviewTimeSegment, time: number) {
+  return segment.kind === 'freeze' ? segment.sourceStart : reviewSegmentSourceTime(segment, time);
+}
+
 function sameSegments(left: readonly ReviewTimeSegment[], right: readonly ReviewTimeSegment[]) {
   return (
     left.length === right.length &&
@@ -2665,6 +2680,7 @@ function sameSegments(left: readonly ReviewTimeSegment[], right: readonly Review
         part.resultStart === other.resultStart &&
         part.resultEnd === other.resultEnd &&
         part.rate === other.rate &&
+        sameReviewValue(part.ramp, other.ramp) &&
         part.freezeId === other.freezeId &&
         part.frameTime === other.frameTime &&
         part.frameDuration === other.frameDuration

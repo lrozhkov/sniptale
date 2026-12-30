@@ -15,6 +15,35 @@ type ContentShadowRootRegistration = {
 let hasInitializedContentShadowRoot = false;
 let initializedContentRegistration: ContentShadowRootRegistration | null = null;
 const retiredContentShadowRoots = new WeakSet<ShadowRoot>();
+const privateInputRoots = new WeakMap<Element, ShadowRoot | null>();
+
+// Window listeners see only the host. Keep the closed root in the isolated world.
+export function registerPrivateContentInputRoot(root: ShadowRoot): () => void {
+  privateInputRoots.set(root.host, root);
+  return () => {
+    // A keydown already in flight still contains this host after the picker closes.
+    privateInputRoots.set(root.host, null);
+  };
+}
+
+export function isPrivateContentInputHost(host: EventTarget): boolean {
+  const root = host instanceof Element ? privateInputRoots.get(host) : undefined;
+  // A page listener can move focus during keydown. The closed input then disappears
+  // from both the public event path and activeElement. Only a focused button is safe.
+  return root !== undefined && !(root?.activeElement instanceof HTMLButtonElement);
+}
+
+export function resolvePrivateContentInput(
+  host: EventTarget,
+  pointer?: MouseEvent
+): HTMLInputElement | null {
+  const root = host instanceof Element ? privateInputRoots.get(host) : undefined;
+  if (!root?.host.isConnected) return null;
+  const target = pointer
+    ? root.elementFromPoint?.(pointer.clientX, pointer.clientY)
+    : root.activeElement;
+  return target instanceof HTMLInputElement && target.getRootNode() === root ? target : null;
+}
 
 function mutationRemovedHost(records: MutationRecord[], host: Element): boolean {
   return records.some((record) =>

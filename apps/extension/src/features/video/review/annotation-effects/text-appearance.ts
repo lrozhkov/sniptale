@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLibraryFont, type LibraryFont } from '@sniptale/runtime-contracts/validation/text';
 
 /** Geometry is expressed in em, except font size which is a fraction of the output height. */
 const color = z.string().regex(/^#[0-9a-f]{6}$/iu);
@@ -52,11 +53,21 @@ function numeric(key: keyof typeof textAppearanceRanges) {
   return z.number().min(min).max(max);
 }
 
-const appearanceSchema = z
+const familySchema = z.union([
+  z.enum(REVIEW_TEXT_FONT_FAMILIES),
+  z.custom<LibraryFont>(isLibraryFont),
+]);
+
+/** Project validation is independent of the currently installed font files. */
+export function reviewTextWeightRange(family: z.infer<typeof familySchema>) {
+  return isLibraryFont(family) ? { minWeight: 1, maxWeight: 1000 } : reviewTextTypefaces[family];
+}
+
+export const reviewTextAppearanceSchema = z
   .strictObject({
     version: z.literal(1),
-    family: z.enum(REVIEW_TEXT_FONT_FAMILIES),
-    weight: z.number().int().min(100).max(900),
+    family: familySchema,
+    weight: z.number().int(),
     align: z.enum(['left', 'center', 'right']),
     lineHeight: numeric('lineHeight'),
     letterSpacing: numeric('letterSpacing'),
@@ -84,14 +95,14 @@ const appearanceSchema = z
     }),
   })
   .refine(({ family, weight }) => {
-    const { minWeight, maxWeight } = reviewTextTypefaces[family];
+    const { minWeight, maxWeight } = reviewTextWeightRange(family);
     return weight >= minWeight && weight <= maxWeight;
   });
 
-export type ReviewTextAppearance = z.infer<typeof appearanceSchema>;
+export type ReviewTextAppearance = z.infer<typeof reviewTextAppearanceSchema>;
 
 export function parseReviewTextAppearance(value: unknown): ReviewTextAppearance | null {
-  const parsed = appearanceSchema.safeParse(value);
+  const parsed = reviewTextAppearanceSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 
@@ -137,12 +148,12 @@ export function textAppearanceField(key: string, style: ReviewTextAppearance) {
   if (key === 'family')
     return { ...state, values: REVIEW_TEXT_FONT_FAMILIES, weights: reviewTextTypefaces };
   if (key === 'weight') {
-    const { minWeight: min, maxWeight: max } = reviewTextTypefaces[style.family];
+    const { minWeight: min, maxWeight: max } = reviewTextWeightRange(style.family);
     return { ...state, min, max, step: 1 };
   }
-  if (key === 'align') return { ...state, values: appearanceSchema.shape.align.options };
+  if (key === 'align') return { ...state, values: reviewTextAppearanceSchema.shape.align.options };
   if (key === 'background.mode')
-    return { ...state, values: appearanceSchema.shape.background.shape.mode.options };
+    return { ...state, values: reviewTextAppearanceSchema.shape.background.shape.mode.options };
   if (field === 'enabled') return { ...state, values: [true, false] };
   if (field === 'color') return { ...state, format: '#RRGGBB' };
   if (Object.hasOwn(textAppearanceRanges, key))

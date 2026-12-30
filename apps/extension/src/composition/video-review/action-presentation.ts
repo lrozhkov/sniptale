@@ -29,7 +29,7 @@ type PresentationState = Pick<
   setMode(mode: 'basic' | 'advanced'): void;
   setActiveSelection(selection: ReviewSelection): void;
   activeSelection: ReviewSelection;
-  setMessage(value: string): void;
+  setMessage(value: string, tone?: 'error'): void;
 };
 
 /** One guarded continuation flushes preceding content, then submits a patch-only history batch. */
@@ -62,7 +62,7 @@ export async function changeRecordedActionAudio(
       return true;
     });
   } catch {
-    state.setMessage(translate('gallery.videoReview.saveFailed'));
+    state.setMessage(translate('gallery.videoReview.saveFailed'), 'error');
   }
 }
 

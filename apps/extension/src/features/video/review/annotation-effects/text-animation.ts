@@ -1,7 +1,19 @@
 import type { ReviewTimeSegment } from '../time-segment';
 import { resolveReviewAnnotationTextTime } from './timing';
 import { textTransitionFields, textLoopFields } from './types';
-import type { ReviewAnnotationTextClip, ReviewTextLoop, ReviewTextTransition } from './types';
+import type {
+  ReviewAnnotationTextClip,
+  ReviewTextLoop,
+  ReviewTextTransition,
+  TextMotionFields,
+  TextMotionValues,
+} from './types';
+
+function initialMotion<Fields extends TextMotionFields>(fields: Fields) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, field]) => [key, field.initial])
+  ) as TextMotionValues<Fields>;
+}
 
 const ease = (progress: number) => 1 - (1 - progress) ** 3;
 const clamp = (progress: number) => Math.max(0, Math.min(1, progress));
@@ -14,13 +26,6 @@ export function createReviewAnnotationTextClip(
   end: number,
   order: number
 ): ReviewAnnotationTextClip {
-  const transition: ReviewTextTransition = {
-    preset: textTransitionFields.preset.initial,
-    duration: textTransitionFields.duration.initial,
-    direction: textTransitionFields.direction.initial,
-    distance: textTransitionFields.distance.initial,
-    stagger: textTransitionFields.stagger.initial,
-  };
   return {
     id,
     enabled: true,
@@ -31,13 +36,9 @@ export function createReviewAnnotationTextClip(
     transform: { x: 0.15, y: 0.38, width: 0.7, height: 0.24, rotation: 0 },
     color: '#ffffff',
     fontSize: 0.075,
-    entrance: { ...transition },
-    loop: {
-      preset: textLoopFields.preset.initial,
-      period: textLoopFields.period.initial,
-      amount: textLoopFields.amount.initial,
-    },
-    exit: { ...transition },
+    entrance: initialMotion(textTransitionFields),
+    loop: initialMotion(textLoopFields),
+    exit: initialMotion(textTransitionFields),
   };
 }
 
@@ -54,6 +55,23 @@ interface TextMotion {
   wipe: number;
   shine: number;
   shinePosition: number;
+}
+
+/** Apply the group angle after the slide, bounce or loop offset in its authored pixel axes. */
+export function reviewTextMotionCenter(
+  clip: Pick<ReviewAnnotationTextClip, 'transform' | 'motionRotation'>,
+  motion: Pick<TextMotion, 'x' | 'y'>,
+  plane: { width: number; height: number }
+) {
+  const { transform, motionRotation = 0 } = clip;
+  const x = (transform.x + transform.width / 2) * plane.width;
+  const y = (transform.y + transform.height / 2) * plane.height;
+  const dx = motion.x * (transform.width * plane.width);
+  const dy = motion.y * (transform.height * plane.height);
+  if (!motionRotation) return { x: x + dx, y: y + dy };
+  const c = Math.cos(motionRotation),
+    s = Math.sin(motionRotation);
+  return { x: x + dx * c - dy * s, y: y + dy * c + dx * s };
 }
 
 const STILL: Readonly<TextMotion> = {

@@ -1,3 +1,5 @@
+import { renderServer } from './render-server';
+import { RENDER_ORIGIN_PERMISSION } from '../../../contracts/native-app/render';
 import { browserPermissions } from '@sniptale/platform/browser/permissions';
 import type { NativeAppRuntimeService } from './service-types';
 
@@ -29,11 +31,27 @@ export function initializeNativeAppPermissionLifecycle(
     }
   };
 
-  const handlePermissionChange = (permissions: chrome.permissions.Permissions) => {
-    if (includesNativeMessagingPermission(permissions)) void reconcile();
-  };
-  const unsubscribeAdded = browserPermissions.subscribeToAdded(handlePermissionChange);
-  const unsubscribeRemoved = browserPermissions.subscribeToRemoved(handlePermissionChange);
+  const unsubscribeAdded = browserPermissions.subscribeToAdded((permissions) => {
+    if (active && includesNativeMessagingPermission(permissions)) void reconcile();
+  });
+  const unsubscribeRemoved = browserPermissions.subscribeToRemoved((permissions) => {
+    if (!active) return;
+    // A rapid regrant cannot preserve a revoked connection or its recovery authority.
+    const native = includesNativeMessagingPermission(permissions);
+    if (native) {
+      generation += 1;
+      service.disconnectForPermissionRevocation();
+    }
+    const { origins } = permissions;
+    const loopback = origins?.some((origin) => coversRenderOrigin(origin));
+    if (native || loopback) service.revokeRenderPermission();
+    if (origins?.length)
+      void renderServer
+        .permissionRemoved((httpsOrigin) =>
+          origins.some((origin) => coversRenderOrigin(origin, httpsOrigin))
+        )
+        .catch(() => undefined);
+  });
   void reconcile();
 
   return () => {
@@ -42,4 +60,19 @@ export function initializeNativeAppPermissionLifecycle(
     unsubscribeAdded();
     unsubscribeRemoved();
   };
+}
+
+function coversRenderOrigin(pattern: string, httpsOrigin?: string): boolean {
+  if (pattern === '<all_urls>') return true;
+  if (!httpsOrigin && pattern === RENDER_ORIGIN_PERMISSION) return true;
+  const match = /^(https?|\*):\/\/([^/]+)\//.exec(pattern);
+  if (!match) return false;
+  const [, scheme, name] = match;
+  const url = new URL(httpsOrigin ?? 'http://127.0.0.1');
+  if (scheme !== '*' && scheme + ':' !== url.protocol) return false;
+  if (name === '*' || name === url.hostname) return true;
+  return (
+    !!name?.startsWith('*.') &&
+    (url.hostname === name.slice(2) || url.hostname.endsWith(name.slice(1)))
+  );
 }

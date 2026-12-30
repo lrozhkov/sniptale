@@ -11,6 +11,7 @@ export type ViewerPreparationRoot = {
   appContainer: HTMLDivElement;
   host: HTMLElement;
   ownsHost: boolean;
+  disposeTheme?: () => void;
 };
 
 function resolveOrCreateHost(): { host: HTMLElement; ownsHost: boolean } {
@@ -28,7 +29,9 @@ function resolveOrCreateShadowRoot(host: HTMLElement): ShadowRoot {
 
 export function createViewerPreparationRoot(): ViewerPreparationRoot {
   const { host, ownsHost } = resolveOrCreateHost();
-  initializeAppTheme('system', host, { applyColorSchemeInline: false });
+  const disposeTheme = ownsHost
+    ? initializeAppTheme('system', host, { applyColorSchemeInline: false })
+    : undefined;
 
   const shadow = resolveOrCreateShadowRoot(host);
   const { appContainer } = initializeContentUiRoots(shadow);
@@ -37,10 +40,11 @@ export function createViewerPreparationRoot(): ViewerPreparationRoot {
     document.body.appendChild(host);
   }
 
-  return { appContainer, host, ownsHost };
+  return { appContainer, host, ownsHost, ...(disposeTheme ? { disposeTheme } : {}) };
 }
 
 export function disposeViewerPreparationRoot(root: ViewerPreparationRoot): void {
+  root.disposeTheme?.();
   if (root.ownsHost) {
     root.host.remove();
   }

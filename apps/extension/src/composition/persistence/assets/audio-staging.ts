@@ -12,6 +12,7 @@ import {
 import {
   AUDIO_OUTPUT_MAX_BYTES,
   AUDIO_STAGING_TTL_MS,
+  isAudioDraftJobScope,
   isAudioStagingId,
   isAudioSourceJobScope,
   isProjectAudioJobScope,
@@ -99,6 +100,14 @@ async function assertScopeExists(scope: AudioJobScope): Promise<void> {
     workspace.revision !== scope.workspaceRevision
   )
     throw new Error('Stale audio staging scope.');
+  if (isAudioDraftJobScope(scope)) {
+    if (
+      workspace.aggregateId !== scope.workspaceId ||
+      (workspace.generation ?? null) !== scope.workspaceGeneration
+    )
+      throw new Error('Stale audio staging scope.');
+    return;
+  }
   const document = replayReviewHistory(
     workspace.history,
     workspace.cursor,
@@ -139,23 +148,25 @@ export async function writeAudioStaging(args: {
 }): Promise<AudioStagedHandle> {
   validateId(args.id);
   const mimeType = args.blob.type;
+  const scope = parseAudioJobScope(args.scope);
   if (
     (mimeType !== 'audio/wav' && mimeType !== 'audio/mpeg') ||
     args.blob.size <= 0 ||
     args.blob.size > AUDIO_OUTPUT_MAX_BYTES ||
-    !parseAudioJobScope(args.scope)
+    !scope
   )
     throw new Error('Invalid staged audio.');
   // Admit the database before taking a lease; a fresh read under the lease prevents post-erasure recreation.
-  await assertScopeExists(args.scope);
+  await assertScopeExists(scope);
   return runWithPersistenceMutationTransition(async () => {
-    await assertScopeExists(args.scope);
+    await assertScopeExists(scope);
     args.signal?.throwIfAborted();
     const root = await directory(true);
     await collectExpired(root);
     return navigator.locks.request(`sniptale:audio-staging:${args.id}`, async () => {
       args.signal?.throwIfAborted();
-      if (isProjectAudioJobScope(args.scope)) await assertScopeExists(args.scope);
+      if (isProjectAudioJobScope(scope) || isAudioDraftJobScope(scope))
+        await assertScopeExists(scope);
       let ownsFiles = false;
       let writable: FileSystemWritableFileStream | undefined;
       try {
@@ -171,7 +182,7 @@ export async function writeAudioStaging(args: {
         writable = await metadata.createWritable();
         await writable.write(
           JSON.stringify({
-            scope: args.scope,
+            scope,
             mimeType,
             size: args.blob.size,
             expiresAt: Date.now() + AUDIO_STAGING_TTL_MS,
@@ -192,7 +203,9 @@ export async function writeAudioStaging(args: {
         }
         args.signal?.throwIfAborted();
         await writable.close();
-        if (isProjectAudioJobScope(args.scope)) await assertScopeExists(args.scope);
+        if (isProjectAudioJobScope(scope) || isAudioDraftJobScope(scope))
+          await assertScopeExists(scope);
+        args.signal?.throwIfAborted();
         return { id: args.id, mimeType, size: args.blob.size };
       } catch (error) {
         await writable?.abort().catch(() => undefined);
@@ -215,7 +228,8 @@ export async function readAudioStaging(
   if (isScenarioSpeechScope(scope)) await assertScenarioSpeechScope(scope);
   const root = await directory(false);
   return navigator.locks.request(`sniptale:audio-staging:${handle.id}`, async () => {
-    if (isProjectAudioJobScope(scope)) await assertScopeExists(scope);
+    if (isProjectAudioJobScope(scope) || isAudioDraftJobScope(scope))
+      await assertScopeExists(scope);
     const metadataFile = await (await root.getFileHandle(`${handle.id}.json`)).getFile();
     if (metadataFile.size > 4096) throw new Error('Invalid audio staging metadata.');
     const metadata: unknown = JSON.parse(await metadataFile.text());
@@ -241,7 +255,8 @@ export async function readAudioStaging(
       throw new Error('Stale audio staging.');
     const file = await (await root.getFileHandle(handle.id)).getFile();
     if (file.size !== size) throw new Error('Incomplete audio staging.');
-    if (isProjectAudioTextJobScope(scope)) await assertScopeExists(scope);
+    if (isProjectAudioTextJobScope(scope) || isAudioDraftJobScope(scope))
+      await assertScopeExists(scope);
     if (isScenarioSpeechScope(scope)) await assertScenarioSpeechScope(scope);
     return new File([file], mimeType === 'audio/wav' ? 'audio.wav' : 'audio.mp3', {
       type: mimeType,

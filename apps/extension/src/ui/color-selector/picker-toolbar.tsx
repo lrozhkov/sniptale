@@ -100,7 +100,7 @@ export function PickerToolbar(props: {
         max={359}
         value={Math.round(props.hue)}
         onChange={props.onHueChange}
-        background="linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)"
+        background="var(--sniptale-hue-range-gradient)"
       />
       <div className="flex items-center justify-end gap-1">
         {props.showTransparentAction ? (

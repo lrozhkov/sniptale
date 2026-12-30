@@ -1,5 +1,11 @@
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { placementProcessing } from '../../audio/effects/catalog';
+import { firstSpeechLevel } from '../../audio/speech-levels';
+import {
+  speechProcessing,
+  type ReviewSpeechEnhancement,
+  type ReviewSpeechProcessing,
+} from '../speech-enhancement';
 import { duplicateAudioProcessing } from '../../audio/effects/presets';
 import {
   buildAudioFadeEnvelope,
@@ -13,8 +19,13 @@ import {
 } from '../../audio/source-attenuation';
 import { audioClipFields, type QuickEditOriginalAudio } from '../advanced/types';
 import type { QuickEditAudioPlanEntry } from '../advanced/audio-plan';
-import type { ReviewTimeSegment } from '../time-segment';
-import { reviewSegmentSourceTime } from '../timeline';
+import {
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  fileWindow,
+  type ReviewTimeSegment,
+} from '../time-segment';
+import { movingTimeAt, sourceAtMovingTime, SpeedRamp } from '../speed-ramp';
 import { firstSegmentEndingAfterResult } from '../voiceover-edits';
 import { sameReviewValue } from '../history-value';
 import { splitAt } from './clips';
@@ -74,6 +85,27 @@ export function sequenceTrackHasAudio(sequence: ReviewSequence, track?: Sequence
   return !!track?.clips.some(
     (clip) => !clip.cut && !clip.audio?.detached && audio.has(clip.sourceId)
   );
+}
+
+/** Offer only microphone placements that share an admitted recording group with the video. */
+export function sequenceRecordingMicrophones(sequence: ReviewSequence, track?: SequenceTrack) {
+  const sources = new Map(sequence.sources.map((source) => [source.id, source.recording]));
+  const clips = track?.clips ?? sequence.tracks.flatMap((item) => item.clips);
+  const groups = new Set(
+    clips
+      .filter((clip) => !clip.cut)
+      .flatMap(({ sourceId }) => {
+        const group = sources.get(sourceId)?.groupId;
+        return group ? [group] : [];
+      })
+  );
+  if (!track && groups.size !== 1) return [];
+  return sequence.sounds.filter((sound) => {
+    const source = sources.get(sound.sourceId);
+    return (
+      sound.lane === 'voiceover' && source?.role === 'microphone' && groups.has(source.groupId)
+    );
+  });
 }
 
 function validVolume(volume: number) {
@@ -194,6 +226,28 @@ function clipAudio(
 
 type AudioWindow = Pick<SequenceSound, 'audioAdvance' | 'audioEnd'>;
 
+function movingAudio(span: SequenceMediaSpan, advance: number, limit: number) {
+  const parent = span.ramp!;
+  const motion = SpeedRamp.restore(parent, span.rate, span.sourceStart, span.sourceEnd);
+  const window = motion.window(span.sourceStart, Math.min(limit, parent.sourceEnd));
+  const elapsed = movingTimeAt(window, Math.min(window.sourceEnd, window.sourceStart + advance));
+  return { window, elapsed };
+}
+
+/** A split records file seconds already heard, even when a hold crosses a speed transition. */
+export function soundAdvance(span: SequenceMediaSpan, initial: number): number {
+  if (!span.ramp)
+    return span.holds.reduce(
+      (t, hold) => (hold.shiftAudio ? t : t + hold.duration * span.rate),
+      initial
+    );
+  const extra = span.holds.reduce((t, hold) => (hold.shiftAudio ? t : t + hold.duration), 0);
+  if (!extra && !initial) return 0;
+  const { window, elapsed } = movingAudio(span, initial, span.ramp.sourceEnd);
+  const end = elapsed + (span.ramp.windowEnd - span.ramp.windowStart) + extra;
+  return Math.max(0, sourceAtMovingTime(window, Math.min(end, window.duration)) - span.sourceEnd);
+}
+
 /** Split pieces of one continuous insertion share the advance from unpaused holds. */
 function trackAudioClocks(clips: readonly SequenceClip[]) {
   const clocks: { resultEnd: number; window: AudioWindow }[] = [];
@@ -220,9 +274,7 @@ function trackAudioClocks(clips: readonly SequenceClip[]) {
       const resultEnd = next && endsAt(clip, next.start) ? next.start : clipEnd(clip);
       const window: AudioWindow = {};
       if (advance) window.audioAdvance = advance;
-      for (const hold of clip.holds) {
-        if (!hold.shiftAudio) advance += hold.duration * clip.rate;
-      }
+      advance = soundAdvance(clip, advance);
       if (advance && i < tail) window.audioEnd = clips[tail]!.sourceEnd;
       clocks.push({ resultEnd, window });
     }
@@ -264,6 +316,7 @@ export function detachSequenceSound(
     sourceStart: clip.sourceStart,
     sourceEnd: clip.sourceEnd,
     rate: clip.rate,
+    ...(clip.ramp ? { ramp: structuredClone(clip.ramp) } : {}),
     holds: clip.holds.map((hold) => ({ ...hold, id: ids() })),
     offset: clip.audio?.offset ?? 0,
     ...(clip.audio?.speedMode ? { speedMode: clip.audio.speedMode } : {}),
@@ -320,10 +373,7 @@ function editSound(sound: SequenceSound, edit: SoundEdit, ids: SequenceIds): Seq
   )
     throw new RangeError('invalid-sound-boundary');
   const [left, right] = splitAt(sound, time, ids);
-  const advance = left.holds.reduce(
-    (value, hold) => value + (hold.shiftAudio ? 0 : hold.duration * sound.rate),
-    sound.audioAdvance ?? 0
-  );
+  const advance = soundAdvance(left, sound.audioAdvance ?? 0);
   const first: SequenceSound = {
     ...left,
     gains: gainsForClip(sound, left, time),
@@ -371,6 +421,43 @@ export function editSequenceSound(
   return { ...sequence, sounds: sounds.map(relink), tracks: sequence.tracks.map(relink) };
 }
 
+/** Unpaused holds consume moving seconds. Only the opted-in holds leave silent gaps. */
+function rampSoundSegments(
+  span: SequenceMediaSpan,
+  segments: ReviewTimeSegment[],
+  advance: number,
+  limit: number
+): ReviewTimeSegment[] {
+  if (!advance && span.holds.every((hold) => hold.shiftAudio))
+    return segments.filter((part) => part.kind !== 'freeze');
+  const { window, elapsed } = movingAudio(span, advance, limit);
+  const audible: ReviewTimeSegment[] = [];
+  let cursor = elapsed;
+  let index = 0;
+  for (const part of segments) {
+    if (cursor >= window.duration) break;
+    if (part.kind === 'freeze' && span.holds[index++]!.shiftAudio) continue;
+    const end = Math.min(window.duration, cursor + (part.resultEnd - part.resultStart));
+    const sourceStart = sourceAtMovingTime(window, cursor);
+    const sourceEnd = sourceAtMovingTime(window, end);
+    const duration = end - cursor;
+    audible.push({
+      sourceStart,
+      sourceEnd,
+      resultStart: part.resultStart,
+      resultEnd:
+        end === window.duration
+          ? Math.min(part.resultEnd, part.resultStart + duration)
+          : part.resultEnd,
+      kind: 'speed',
+      rate: span.rate,
+      ramp: { ...window, sourceStart, sourceEnd, offset: window.offset + cursor, duration },
+    });
+    cursor = end;
+  }
+  return audible;
+}
+
 /** Holds advance either the audio clock or silence. The next pause stays at its scene instant. */
 function soundSegments(span: SequenceMediaSpan, window: AudioWindow, resultEnd?: number) {
   const segments = spanSegments(span);
@@ -378,6 +465,7 @@ function soundSegments(span: SequenceMediaSpan, window: AudioWindow, resultEnd?:
   if (last && resultEnd !== undefined) last.resultEnd = resultEnd;
   let advance = window.audioAdvance ?? 0;
   const limit = window.audioEnd ?? span.sourceEnd;
+  if (span.ramp) return rampSoundSegments(span, segments, advance, limit);
   const audible: ReviewTimeSegment[] = [];
   let index = 0;
   for (const part of segments) {
@@ -409,27 +497,12 @@ interface AudioPart extends ReviewTimeSegment {
   occurrence: string;
   source: SequenceSource;
   audio: Pick<QuickEditOriginalAudio, 'volume' | 'audioProcessing'> & { ranges: AudioGainRange[] };
+  manual: QuickEditOriginalAudio['audioProcessing'];
   gains: readonly SequenceGain[];
   resultRanges: readonly AudioGainRange[];
   silence: SequenceRange[];
   shared: string | undefined;
   priority: number;
-}
-
-/** Shift within the file. The video clock does not change, even at an uncovered edge. */
-function fileWindow(segment: ReviewTimeSegment, offset: number, duration: number) {
-  const first = segment.sourceStart - offset;
-  const last = segment.sourceEnd - offset;
-  const resultStart = segment.resultStart + Math.max(0, -first) / segment.rate;
-  const resultEnd = segment.resultEnd - Math.max(0, last - duration) / segment.rate;
-  if (resultStart >= resultEnd || first >= duration || last <= 0) return null;
-  return {
-    ...segment,
-    resultStart,
-    resultEnd,
-    sourceStart: Math.max(0, first),
-    sourceEnd: Math.min(duration, last),
-  };
 }
 
 /** Shared system audio has one owner even if the preferred track is attenuated to zero. */
@@ -470,7 +543,7 @@ function routeSharedAudio(rows: AudioPart[][]) {
 }
 
 type AudioSequence = Pick<ReviewSequence, 'sources' | 'sounds'> & {
-  tracks: readonly Pick<SequenceTrack, 'audio' | 'clips' | 'gains'>[];
+  tracks: readonly (Pick<SequenceTrack, 'audio' | 'clips' | 'gains'> & { id?: string })[];
 };
 
 /** An independent sound can still abut video or another sound at a fractional join. */
@@ -496,6 +569,7 @@ function soundEnds(sequence: AudioSequence) {
 
 /** Effective controls are ephemeral and shared with the other sounds on each lane. */
 export interface SequenceAudioMix {
+  speechEnhancement?: ReviewSpeechEnhancement[];
   mode: 'advanced' | 'basic';
   occurrences?: readonly { occurrenceId: string; ranges: AudioGainRange[] }[];
   original: QuickEditOriginalAudio;
@@ -522,7 +596,8 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
     offset: number,
     speedMode: 'speed' | 'mute' | undefined,
     window: AudioWindow,
-    resultEnd?: number
+    resultEnd?: number,
+    trackId?: string
   ): AudioPart[] {
     const input = sources.get(span.sourceId);
     if (!input?.source.hasAudio || settings.muted || (span.rate !== 1 && speedMode === 'mute'))
@@ -548,7 +623,19 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
         if (voice) takes.push(voice);
       }
     }
-    const audioProcessing = placementProcessing(settings.audioProcessing, master?.audioProcessing);
+    // A plain source needs no effect catalog in a file-only composition.
+    const manual =
+      settings.audioProcessing !== undefined || master?.audioProcessing !== undefined
+        ? placementProcessing(settings.audioProcessing, master?.audioProcessing)
+        : undefined;
+    const audioProcessing =
+      'lane' in span
+        ? span.lane === 'voiceover'
+          ? speechProcessing(manual, mix?.speechEnhancement, 'sound', span.id)
+          : manual
+        : speechProcessing(manual, mix?.speechEnhancement, 'occurrence', span.occurrenceId, {
+            trackId,
+          });
     const audio = {
       ...settings,
       volume: settings.volume * (master?.volume ?? 1),
@@ -577,6 +664,7 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
           lane: 'lane' in span ? span.lane : 'original',
           occurrence: 'occurrenceId' in span ? span.occurrenceId : span.id,
           audio,
+          manual,
           gains,
           resultRanges:
             'lane' in span ? [] : (levels.get(span.occurrenceId) ?? mix?.original.ranges ?? []),
@@ -598,7 +686,8 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
         clip.audio?.offset ?? 0,
         clip.audio?.speedMode,
         clock.window,
-        clock.resultEnd
+        clock.resultEnd,
+        track.id
       );
     });
   });
@@ -624,6 +713,22 @@ export function createSequenceAudioPlan(sequence: AudioSequence, mix?: SequenceA
   routeSharedAudio(rows);
   return Object.assign((time: number) => mixAt(rows, time), {
     entries: () => rows.flatMap(playbackEntries),
+    // Keep individual identities for corrections even when the regular renderer can join takes.
+    speechParts: () =>
+      rows.flatMap((row, index) =>
+        row.flatMap((part) => {
+          if (part.lane === 'music') return [];
+          return playbackEntries([part], index).map((entry) => ({
+            entry,
+            target: {
+              kind: part.lane === 'original' ? ('occurrence' as const) : ('sound' as const),
+              id: part.occurrence,
+            },
+            ...(part.lane === 'original' ? { trackIndex: index } : {}),
+            microphone: part.source.recording?.role === 'microphone',
+          }));
+        })
+      ),
   });
 }
 
@@ -685,8 +790,9 @@ function appendLevels(part: AudioPart, origin: number, points: [number, number][
       add(part.fade.start + at);
   }
   for (const range of part.audio.ranges) {
-    add(part.resultStart + (range.start - part.sourceStart) / part.rate);
-    add(part.resultStart + (range.end - part.sourceStart) / part.rate);
+    for (const at of [range.start, range.end]) {
+      if (at > part.sourceStart && at < part.sourceEnd) add(reviewSegmentResultTime(part, at));
+    }
   }
   for (const range of [...part.silence, ...part.resultRanges]) {
     add(range.start);
@@ -728,6 +834,7 @@ function followsSignal(left: AudioPart, right: AudioPart) {
     left.lane === right.lane &&
     left.source === right.source &&
     left.rate === right.rate &&
+    sameReviewValue(left.ramp?.profile, right.ramp?.profile) &&
     left.resultEnd === right.resultStart &&
     left.sourceEnd === right.sourceStart &&
     (left.lane === 'original'
@@ -749,6 +856,14 @@ function playbackEntries(row: AudioPart[], rowIndex: number) {
       tail = next;
     }
     if (!points.some(([, value]) => value > 0)) continue;
+    // Test the full joined window. A later half can contain the only corrected phrase.
+    const processing: ReviewSpeechProcessing | undefined = first.audio.audioProcessing;
+    const levels = processing?.speechLevels;
+    const phrase = levels?.[firstSpeechLevel(levels, first.sourceStart)];
+    const audioProcessing =
+      levels && !processing?.denoise?.enabled && (!phrase || phrase.start >= tail.sourceEnd)
+        ? first.manual
+        : processing;
     entries.push({
       lane: first.lane,
       source: { kind: 'sequence', sourceId: first.source.id },
@@ -757,11 +872,18 @@ function playbackEntries(row: AudioPart[], rowIndex: number) {
       duration: tail.resultEnd - first.resultStart,
       sourceOffset: first.sourceStart,
       playbackRate: first.rate,
+      ...(first.ramp && {
+        ramp: {
+          ...first.ramp,
+          sourceEnd: tail.sourceEnd,
+          duration: tail.resultEnd - first.resultStart,
+        },
+      }),
       volume: 1,
       fadeIn: 0,
       fadeOut: 0,
       sequenceGain: points,
-      ...(first.audio.audioProcessing ? { audioProcessing: first.audio.audioProcessing } : {}),
+      ...(audioProcessing ? { audioProcessing } : {}),
     });
   }
   return entries;

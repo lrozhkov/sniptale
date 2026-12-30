@@ -264,6 +264,27 @@ describe('EditorInspectorDocumentActions', () => {
     DOCUMENT_ACTIONS_TEST_TIMEOUT_MS
   );
 
+  it('describes hidden image content on project export for keyboard and mouse users', async () => {
+    await renderDocumentActions();
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-ui="editor.file-actions.action.export-session"]'
+    )!;
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    const hint = document.getElementById(button.getAttribute('aria-describedby')!);
+    expect(hint?.textContent).toBe(translate('editor.toolbar.layerMaskProject'));
+    expect(hint?.getAttribute('role')).toBe('tooltip');
+    expect(button.nextElementSibling).toBe(hint);
+    expect(button.classList.contains('peer')).toBe(true);
+    expect(hint?.classList.contains('peer-hover:block')).toBe(true);
+    expect(hint?.classList.contains('peer-focus-visible:block')).toBe(true);
+    expect(
+      document
+        .querySelector('[data-ui="editor.file-actions.action.save-image"]')
+        ?.hasAttribute('aria-describedby')
+    ).toBe(false);
+  });
+
   it('renders a flat file menu with image format visible immediately', async () => {
     await expectFileMenuFlatFormatState();
   });

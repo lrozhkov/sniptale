@@ -14,11 +14,13 @@ import {
 } from '../../features/scenario/project/public';
 import type { Translate } from '../../platform/i18n';
 import {
+  guideDocumentFonts,
   guideDocumentStyle,
   guideTextAppearance,
   guideBlockWidthStyle,
 } from './document-appearance';
 import { guideNoteTypes } from './note-block';
+import { useScenarioFonts } from './fonts';
 
 /** Semantic document rendering shared by local reading and subsequent output adapters. */
 export function GuideReadDocument({
@@ -36,6 +38,7 @@ export function GuideReadDocument({
   renderImage?: (block: GuideImageBlock) => ReactNode;
   t: Translate;
 }) {
+  const fontStatus = useScenarioFonts(guideDocumentFonts(project));
   const numbers = resolveGuideNumbering(project.items);
   const pages = new Map(
     guideReadingPages(project.items).flatMap((page) =>
@@ -44,6 +47,7 @@ export function GuideReadDocument({
   );
   return (
     <div className="guide-document guide-read-document" style={guideDocumentStyle(project.style)}>
+      {fontStatus === 'failed' && <p role="alert">{t('scenario.editor.fontUnavailable')}</p>}
       {project.items
         .filter(
           (item) => (!itemId || item.id === itemId) && (!itemIds || itemIds.includes(item.id))

@@ -7,7 +7,12 @@ import {
   createGuideProject,
   createGuideStep,
 } from '../../features/scenario/project/public';
-import { GuideImageDropZone, GUIDE_IMAGE_DRAG_TYPE } from './image-drop';
+import {
+  GuideImageDropZone,
+  GUIDE_IMAGE_DRAG_TYPE,
+  GUIDE_LIBRARY_IMAGE_DRAG_TYPE,
+  writeGuideLibraryImageDrag,
+} from './image-drop';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -73,6 +78,35 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
 });
+it('allows one in-window drag to authorize a prepared image and rejects replay', async () => {
+  const read = vi.fn().mockResolvedValue({ id: 'admitted' });
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const setData = vi.fn();
+  writeGuideLibraryImageDrag(
+    { setData },
+    {
+      id: 'listing-id',
+      folderItem: { kind: 'media', id: 'admitted' },
+    }
+  );
+  expect(read).not.toHaveBeenCalled();
+  const data = setData.mock.calls[0]?.[1];
+  expect(data).not.toContain('listing-id');
+  expect(data).not.toContain('admitted');
+  const drop = async () => {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { types: [GUIDE_LIBRARY_IMAGE_DRAG_TYPE], files: [], getData: () => data },
+    });
+    await act(async () => host.querySelector('h2')!.dispatchEvent(event));
+  };
+  await drop();
+  await drop();
+  expect(read).toHaveBeenCalledExactlyOnceWith({ kind: 'prepare-library-item', id: 'listing-id' });
+  expect(files).toHaveBeenCalledOnce();
+  expect(files.mock.calls[0]?.[0]).toEqual([{ kind: 'library', mediaId: 'admitted' }]);
+});
+
 function drag(
   selector: string,
   type = 'drop',

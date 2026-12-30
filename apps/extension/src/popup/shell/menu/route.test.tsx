@@ -119,6 +119,18 @@ it('runs canonical transient screenshot downloads without persisting quick actio
       ?.click();
   });
 
+  const pending = container.querySelector<HTMLButtonElement>(
+    '[data-popup-hint="popup.home.captureFullHint"]'
+  )!;
+  expect(pending.dataset['hintLabel']).toBe('popup.home.capturePendingLabel');
+  expect(pending.textContent).toBe(pending.dataset['hintLabel']);
+  expect(pending.hasAttribute('data-hint-description')).toBe(false);
+  expect(
+    container
+      .querySelector('[data-popup-hint="popup.home.quickEditTabHint"]')
+      ?.getAttribute('data-hint-description')
+  ).toBe('popup.home.capturePendingLabel');
+
   expect(mocks.triggerScreenshotCapture).toHaveBeenCalledWith({
     screenshotMode: 'full',
     viewportPresetId: null,
@@ -154,6 +166,10 @@ it('uses the shared screenshot icon set for visible, full-page, and selection ca
     'popup.home.captureSelectionHint',
   ].map((title) => container.querySelector<HTMLButtonElement>(`[data-popup-hint="${title}"]`));
   expect(captureButtons.every((button) => button?.className.includes('group '))).toBe(true);
+  for (const button of captureButtons) {
+    expect(button?.dataset['hintLabel']).toBe(button?.textContent);
+    expect(button?.dataset['hintDescription']).toBe(button?.dataset['popupHint']);
+  }
   expect(
     captureButtons.every((button) =>
       button?.querySelector('svg')?.getAttribute('class')?.includes('group-hover:scale-110')
@@ -186,18 +202,14 @@ it('wires the workspace, direct page tools and menu-only footer', async () => {
   expect(mocks.openVideoEditor).toHaveBeenCalledOnce();
   expect(mocks.openImageEditor).toHaveBeenCalledOnce();
   expect(mocks.openScenarioEditor).toHaveBeenCalledOnce();
-  expect(
-    [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('popup.home.imageEditorLabel'))
-      ?.querySelector('svg')
-      ?.getAttribute('data-ui')
-  ).toBe('popup.image-editor-icon');
-  expect(
-    [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('popup.home.scenarioEditorLabel'))
-      ?.querySelector('svg')
-      ?.getAttribute('class')
-  ).toContain('lucide-book-open');
+  const apps = container.querySelectorAll('[data-ui="popup.menu.workspace"] button');
+  expect(apps).toHaveLength(4);
+  const icons = ['library', 'image-editor', 'video-editor', 'guides-tours'];
+  apps.forEach((button, index) => {
+    const icon = button.querySelector('svg');
+    expect(icon?.classList.contains(`lucide-iris-${icons[index]}`)).toBe(true);
+    expect(icon?.getAttribute('aria-hidden')).toBe('true');
+  });
   expect(mocks.openScreenshotMode.mock.calls).toEqual([
     ['drawing'],
     ['highlighter'],
@@ -282,6 +294,10 @@ it('renders page tools as disabled when the active tab cannot run them', async (
     container.querySelector<HTMLButtonElement>('[data-ui="popup.menu.tool-action.design-review"]'),
   ];
   expect(buttons.every((button) => button?.disabled)).toBe(true);
+  for (const button of buttons) {
+    expect(button?.dataset['hintLabel']).toBe(button?.textContent);
+    expect(button?.dataset['hintDescription']).toBe('Page unavailable');
+  }
   expect(buttons.every((button) => button?.className.includes('disabled:opacity-45'))).toBe(true);
   act(() => buttons.forEach((button) => button?.click()));
   expect(mocks.openScreenshotMode).not.toHaveBeenCalled();
@@ -366,6 +382,9 @@ it('keeps window or screen capture available when only tab capture is blocked', 
   );
   expect(desktopButton?.disabled).toBe(false);
   expect(editTabButton?.disabled).toBe(true);
+  expect(editTabButton?.dataset['hintLabel']).toBe('popup.home.quickEditTabLabel');
+  expect(editTabButton?.dataset['hintDescription']).toBe('Tab capture blocked');
+  expect(desktopButton?.dataset['hintDescription']).toBe('popup.home.quickDesktopEditHint');
 
   await act(async () => desktopButton?.click());
   expect(mocks.triggerScreenshotCapture).toHaveBeenCalledWith(

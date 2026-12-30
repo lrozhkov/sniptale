@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 
-import { createTempRoot, importFresh, writeFile } from '../../../../test-support/test-helpers';
+import {
+  createTempRoot,
+  importFresh,
+  writeFile,
+  writeJson,
+} from '../../../../test-support/test-helpers';
 
 function createPassingPackageJson() {
   return {
@@ -17,7 +22,7 @@ function createPassingPackageJson() {
     devDependencies: {
       '@types/react': '^19.3.0',
       '@types/react-dom': '^19.3.0',
-      '@vitejs/plugin-react': '^6.1.0',
+      '@vitejs/plugin-react': '^6.4.0',
     },
   };
 }
@@ -47,7 +52,27 @@ function writeConfigPolicyPackageJson(root, packageJson) {
   );
 }
 
-function writePassingConfigPolicyFixture(root) {
+function writeNodeConfig(root: string, noEmit: boolean | undefined) {
+  writeJson(root, 'tsconfig.node.json', {
+    compilerOptions: {
+      strict: true,
+      composite: true,
+      allowJs: true,
+      noEmit,
+      forceConsistentCasingInFileNames: true,
+      noUncheckedSideEffectImports: true,
+      verbatimModuleSyntax: true,
+    },
+  });
+}
+
+function writePassingConfigPolicyFixture(root, withIde = true) {
+  if (withIde)
+    writeFile(
+      root,
+      'jsconfig.json',
+      JSON.stringify({ files: [], references: [{ path: './tsconfig.node.json' }] })
+    );
   writeConfigPolicyPackageJson(root, createPassingPackageJson());
   writeFile(
     root,
@@ -57,6 +82,7 @@ function writePassingConfigPolicyFixture(root) {
     "target": "ES2024",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     /* Baseline guardrail */
+    "strict": true,
     "forceConsistentCasingInFileNames": true,
     "noUncheckedSideEffectImports": true,
     "verbatimModuleSyntax": true
@@ -64,21 +90,7 @@ function writePassingConfigPolicyFixture(root) {
 }
 `
   );
-  writeFile(
-    root,
-    'tsconfig.node.json',
-    JSON.stringify(
-      {
-        compilerOptions: {
-          forceConsistentCasingInFileNames: true,
-          noUncheckedSideEffectImports: true,
-          verbatimModuleSyntax: true,
-        },
-      },
-      null,
-      2
-    )
-  );
+  writeNodeConfig(root, true);
   writeFile(
     root,
     'apps/extension/manifest.json',
@@ -167,6 +179,43 @@ it('passes when runtime baseline config matches policy', async () => {
   expect(module.collectConfigPolicyViolations({ rootDir: root })).toEqual([]);
 });
 
+it('rejects a Node project that could emit over JavaScript inputs', async () => {
+  const rootDir = createTempRoot('verify-config-policy-emit-');
+  writePassingConfigPolicyFixture(rootDir);
+  const { collectConfigPolicyViolations } = await importConfigPolicyModule();
+
+  for (const noEmit of [undefined, false]) {
+    writeNodeConfig(rootDir, noEmit);
+    expect(collectConfigPolicyViolations({ rootDir })).toEqual([
+      {
+        file: 'tsconfig.node.json',
+        rule: 'config-policy',
+        message: 'compilerOptions.noEmit must be true',
+      },
+    ]);
+  }
+});
+
+it('rejects a missing, malformed or misdirected Node project link for editors', async () => {
+  const rootDir = createTempRoot('verify-config-policy-ide-');
+  writePassingConfigPolicyFixture(rootDir, false);
+  const { collectConfigPolicyViolations } = await importConfigPolicyModule();
+  const expectRejected = () => {
+    expect(collectConfigPolicyViolations({ rootDir })).toContainEqual(
+      expect.objectContaining({ file: 'jsconfig.json', rule: 'config-policy' })
+    );
+  };
+  expectRejected();
+  for (const source of [
+    '{',
+    '{"files":[],"references":[{"path":"./tsconfig.json"}]}',
+    '{"files":["app.ts"],"references":[{"path":"./tsconfig.node.json"}]}',
+  ]) {
+    writeFile(rootDir, 'jsconfig.json', source);
+    expectRejected();
+  }
+});
+
 it('does not accept a literal Vite build target even when it matches the manifest today', async () => {
   const root = createTempRoot('verify-config-policy-vite-comment-');
   writePassingConfigPolicyFixture(root);
@@ -199,11 +248,27 @@ it('rejects lockfile engine drift independently from the root package', async ()
   });
 });
 
+it('rejects the previous React plugin minor even when other versions match', async () => {
+  const root = createTempRoot('verify-config-policy-react-plugin-');
+  const packageJson = createPassingPackageJson();
+  packageJson.devDependencies['@vitejs/plugin-react'] = '^6.1.2';
+  writePassingConfigPolicyFixture(root);
+  writeConfigPolicyPackageJson(root, packageJson);
+  const module = await importConfigPolicyModule();
+
+  expect(module.collectConfigPolicyViolations({ rootDir: root })).toEqual([
+    expect.objectContaining({
+      file: 'package.json',
+      message: expect.stringContaining('devDependencies.@vitejs/plugin-react'),
+    }),
+  ]);
+});
+
 it('rejects malformed versions that merely share the governed prefix', async () => {
   const root = createTempRoot('verify-config-policy-version-prefix-');
   const packageJson = createPassingPackageJson();
   packageJson.dependencies.react = '^19.3.not-semver';
-  packageJson.devDependencies['@vitejs/plugin-react'] = '^6.1.preview';
+  packageJson.devDependencies['@vitejs/plugin-react'] = '^6.4.preview';
   writePassingConfigPolicyFixture(root);
   writeConfigPolicyPackageJson(root, packageJson);
   const module = await importConfigPolicyModule();

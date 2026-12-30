@@ -1,7 +1,7 @@
 import { discardHistorySnapshotCopies } from '../history-snapshot-binding';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { isNativeHistoryPublicationGrant } from './guards';
-import type { NativeHistoryPublicationGrant } from './contracts';
+import type { NativeHistoryPublicationGrant, NativeSetHistoryScope } from './contracts';
 import { createNativeRecordingHistoryStore } from './store';
 import { createRecordingCursorTrajectoryStore } from '../cursor-trajectory/store';
 import { createRecordingEventsStore } from '../recording-events/store';
@@ -33,6 +33,7 @@ interface NativeHistoryCommitCondition {
   publicationId: string;
 }
 export interface NativeHistoryPublicationPorts {
+  scope?: NativeSetHistoryScope;
   read(recordingId: string): Promise<RecordingTelemetryEntry | undefined>;
   hash(entry: RecordingTelemetryEntry | null): string | null;
   commit(
@@ -108,8 +109,11 @@ export function withNativeHistoryDescriptor(
   }
   return entry;
 }
-async function alreadyPublished(grant: NativeHistoryPublicationGrant) {
-  const intent = await createNativeRecordingHistoryStore().read(grant.recordingId);
+async function alreadyPublished(
+  grant: NativeHistoryPublicationGrant,
+  scope?: NativeSetHistoryScope
+) {
+  const intent = await createNativeRecordingHistoryStore(undefined, scope).read(grant.recordingId);
   if (
     !intent ||
     intent.operationId !== grant.operationId ||
@@ -156,7 +160,7 @@ async function publishReady(
       throw new Error('Invalid Native history snapshot reference.');
   } else if (ref || journal.assetRefs.length)
     throw new Error('An empty history cannot contain a snapshot file.');
-  if (await alreadyPublished(grant)) {
+  if (await alreadyPublished(grant, ports.scope)) {
     await ports.commit(entry, condition(payload, journal), lifecyclePermit);
     await cancelAssetPublication(journal, lifecyclePermit);
     return;
@@ -208,7 +212,7 @@ export async function publishNativeHistorySnapshotJournal(
     return publishReady(journal, payload, ports, lifecyclePermit);
   if (journal.assetRefs.length !== 0)
     throw new Error('Native preparation cannot claim snapshot files.');
-  if (await alreadyPublished(payload.grant)) {
+  if (await alreadyPublished(payload.grant, ports.scope)) {
     await ports.commit(payload.entry, condition(payload, journal), lifecyclePermit);
     return;
   }

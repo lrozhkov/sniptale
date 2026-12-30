@@ -234,7 +234,7 @@ it('deletes from the adjacent action without activating the underlying comment',
   });
   const button = host.querySelector<HTMLButtonElement>('.sniptale-callout-delete-handle')!;
   expect(button.style.width).toBe('26px');
-  expect(button.style.cursor).toBe('pointer');
+  expect(button.style.cursor).toBe('var(--sniptale-action-cursor, pointer)');
   act(() => button.click());
   expect(onDelete).toHaveBeenCalledOnce();
   expect(onUnderlyingClick).not.toHaveBeenCalled();

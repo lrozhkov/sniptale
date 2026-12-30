@@ -1,3 +1,4 @@
+import { DEFAULT_COLOR_CANVAS_SELECTION_FILL } from '@sniptale/ui/default-colors/constants';
 import {
   buildDrawingStrokeOutline,
   buildDrawingArrowOutline,
@@ -417,7 +418,7 @@ export function renderDrawingMarquee(
 ): void {
   const bounds = createDrawingBounds(start, current);
   context.save();
-  context.fillStyle = 'rgba(37, 99, 235, 0.08)';
+  context.fillStyle = DEFAULT_COLOR_CANVAS_SELECTION_FILL;
   context.strokeStyle = readCanvasChromeColors(context.canvas).selection;
   context.lineWidth = 1;
   context.setLineDash([]);

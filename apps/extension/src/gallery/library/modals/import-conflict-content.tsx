@@ -66,6 +66,12 @@ function ImportSummary({ summary }: Pick<ImportConflictModalProps, 'summary'>) {
         label={translate('gallery.importModal.thumbnails')}
         value={summary.thumbnailCount}
       />
+      {summary.folderCount !== undefined && (
+        <ImportSummaryRow
+          label={translate('gallery.folders.folders')}
+          value={summary.folderCount}
+        />
+      )}
       {summary.conflicts.length > 0 ? (
         <ImportSummaryRow
           label={translate('gallery.importModal.conflicts')}

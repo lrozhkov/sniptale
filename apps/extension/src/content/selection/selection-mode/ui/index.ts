@@ -24,9 +24,7 @@ export function createDragFrame(dom: SelectionModeDom, visual: ResolvedBorderPre
   if (!dom.overlayContainer || dom.dragFrame) return;
 
   const dragFrame = document.createElement('div');
-  const dragOverlay = createSelectionModeDragOverlay(
-    dom.dragMaskBackground ?? 'rgba(0, 0, 0, 0.45)'
-  );
+  const dragOverlay = createSelectionModeDragOverlay(dom.dragMaskBackground ?? undefined);
   dragFrame.className = 'sniptale-selection-drag-frame';
   dragFrame.style.cssText = getSelectionDragFrameStyle(visual);
 

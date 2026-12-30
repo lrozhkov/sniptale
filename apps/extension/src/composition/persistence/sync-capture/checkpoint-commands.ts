@@ -1,6 +1,7 @@
 import type { IDBPTransaction } from 'idb';
 import { capturePreparedDatabase } from '../infrastructure/indexed-db/core';
 import {
+  LIBRARY_FOLDER_STATE_STORE,
   SYNC_CAPTURE_STORE,
   SYNC_CONNECTION_STORE,
   SYNC_OUTBOX_STORE,
@@ -30,7 +31,12 @@ import {
 } from './contracts';
 
 type Transaction = IDBPTransaction<unknown, string[], 'readwrite'>;
-const stores = [SYNC_CAPTURE_STORE, SYNC_CONNECTION_STORE, SYNC_OUTBOX_STORE];
+const stores = [
+  SYNC_CAPTURE_STORE,
+  SYNC_CONNECTION_STORE,
+  SYNC_OUTBOX_STORE,
+  LIBRARY_FOLDER_STATE_STORE,
+];
 const prefix = '["pending-checkpoint",';
 class SyncCheckpointCommandError extends Error {
   constructor(readonly code: 'invalid-data' | 'selection-changed' | 'paused') {
@@ -187,7 +193,14 @@ export async function requestSyncCheckpointFlush(
       )
         throw new SyncCheckpointCommandError('selection-changed');
       await update(row);
-    } else await visitPending(tx, scope, update);
+    } else {
+      await visitPending(tx, scope, update);
+      const state = tx.objectStore(LIBRARY_FOLDER_STATE_STORE);
+      if ((await state.get('revision')) && (await state.index('kind').count('dirty'))) {
+        await state.put({ key: 'flush', kind: 'flush', through: now });
+        result.updated++;
+      }
+    }
     return result;
   });
 }

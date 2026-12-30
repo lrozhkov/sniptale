@@ -40,8 +40,8 @@ export function DesignReviewMeasureProjection(props: { model: MeasureModel; acti
           });
         return (
           <g key={index}>
-            <line {...points} stroke="white" strokeWidth={3} />
-            <line {...points} stroke="#111827" strokeWidth={1} />
+            <line {...points} stroke="var(--sniptale-color-marker-ink)" strokeWidth={3} />
+            <line {...points} stroke="var(--sniptale-color-guide-ink)" strokeWidth={1} />
             {label ? (
               <>
                 <line
@@ -49,7 +49,7 @@ export function DesignReviewMeasureProjection(props: { model: MeasureModel; acti
                   y1={label.anchorY}
                   x2={label.left + label.width / 2}
                   y2={label.top + label.height / 2}
-                  stroke="#111827"
+                  stroke="var(--sniptale-color-guide-ink)"
                   strokeWidth={1}
                   strokeDasharray="2 2"
                 />
@@ -60,13 +60,13 @@ export function DesignReviewMeasureProjection(props: { model: MeasureModel; acti
                   width={label.width}
                   height={label.height}
                   rx={3}
-                  fill="#111827"
+                  fill="var(--sniptale-color-guide-ink)"
                 />
                 <text
                   x={label.left + label.width / 2}
                   y={label.top + 14}
                   textAnchor="middle"
-                  fill="white"
+                  fill="var(--sniptale-color-marker-ink)"
                   fontSize={11}
                   fontFamily="var(--sniptale-font-interface)"
                 >
@@ -143,7 +143,7 @@ function MeasureTargetOutline({
         width={rect.width}
         height={rect.height}
         fill="none"
-        stroke="white"
+        stroke="var(--sniptale-color-marker-ink)"
         strokeWidth={3}
       />
       <rect
@@ -152,7 +152,7 @@ function MeasureTargetOutline({
         width={rect.width}
         height={rect.height}
         fill="none"
-        stroke="#111827"
+        stroke="var(--sniptale-color-guide-ink)"
         strokeWidth={1}
         strokeDasharray={index ? '4 3' : undefined}
       />
@@ -163,13 +163,13 @@ function MeasureTargetOutline({
         width={20}
         height={18}
         rx={3}
-        fill="#111827"
+        fill="var(--sniptale-color-guide-ink)"
       />
       <text
         x={(badge?.x ?? -100) + 10}
         y={(badge?.y ?? -100) + 13}
         textAnchor="middle"
-        fill="white"
+        fill="var(--sniptale-color-marker-ink)"
         fontSize={11}
         fontFamily="var(--sniptale-font-interface)"
       >

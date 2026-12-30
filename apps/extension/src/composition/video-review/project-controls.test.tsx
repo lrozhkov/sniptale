@@ -388,3 +388,145 @@ it('does not switch away from a project replaced while requesting its checkpoint
     f.cleanup();
   }
 });
+
+it('flushes edits, blocks concurrent copies, retries by id and reopens after failure', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  requestExit.mockReset().mockResolvedValue({ kind: 'checkpoint-exit', outcome: 'requested' });
+  const snapshot: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:quick-project:orig',
+      generation: 'gen-orig',
+      sourceMediaId: 'recording:source',
+      formatVersion: 4,
+      sourceAssetId: 'asset',
+      source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 3,
+      history: [],
+      cursor: 0,
+      advanced: createQuickEditAdvancedState(),
+      createdAt: 1,
+      updatedAt: 2,
+      project: {
+        name: 'My Video',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+      },
+    },
+    draft: null,
+  };
+  let current: ReviewSessionState = {
+    snapshot,
+    document: projectReviewWorkspace(snapshot),
+    autosaveEnabled: true,
+    dirty: false,
+    pending: 0,
+    error: null,
+  };
+  const saveBuffered = vi.fn(async () => snapshot);
+  const flush = vi.fn(async () => undefined);
+  const onOpenCopy = vi
+    .fn<(aggregateId: string, name: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('open failed'))
+    .mockResolvedValue(undefined);
+  const deferred = projectDeferred<{
+    snapshot: VideoWorkspaceSnapshot;
+    aggregateId: string;
+    name: string;
+    sourceMediaId: string;
+  }>();
+  const duplicateProject = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('QuotaExceededError'))
+    .mockImplementationOnce(() => deferred.promise);
+
+  const state = {
+    session: {
+      rename: vi.fn(async () => snapshot),
+      saveBuffered,
+      getCheckpointExitReceipt: () => null,
+      getSnapshot: () => current,
+    },
+    canStart: () => true,
+    setBusy: vi.fn(),
+    beforeAction: (action: () => void) => action(),
+    run: async (action: () => Promise<unknown>) => action(),
+  };
+
+  let commands!: ReturnType<typeof useReviewProjectCommands>;
+  function Harness() {
+    commands = useReviewProjectCommands(state, flush, vi.fn(), {
+      onOpenCopy,
+      duplicateProject,
+    });
+    return commands.duplicateNotice;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<Harness />));
+
+    // 1. Refuses to duplicate when an unsaved recovery draft remains after saveBuffered.
+    current = {
+      ...current,
+      snapshot: {
+        ...snapshot,
+        draft: {
+          aggregateId: snapshot.workspace.aggregateId,
+          revision: 1,
+          annotation: { id: 'd', text: 'Unsaved', anchor: { kind: 'point', time: 1 } },
+          before: null,
+          updatedAt: 2,
+        },
+      },
+    };
+    await act(async () => commands.duplicateProject!());
+    expect(duplicateProject).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-ui="gallery.videoReview.duplicateNotice"]')).not.toBeNull();
+
+    // Clear draft; first duplicate fails with quota error -> shows Retry and keeps stable newProjectId.
+    current = { ...current, snapshot };
+    await act(async () => commands.duplicateProject!());
+    expect(duplicateProject).toHaveBeenCalledTimes(1);
+    const firstNewProjectId = duplicateProject.mock.calls[0]![0].newProjectId;
+    expect(firstNewProjectId).toMatch(/^recording:quick-project:/);
+    const retryButton = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.retryDuplicate"]'
+    );
+    expect(retryButton).not.toBeNull();
+
+    // 2. Retry starts pending duplicate; second click while pending is ignored.
+    await act(async () => {
+      retryButton!.click();
+      commands.duplicateProject!();
+    });
+    expect(duplicateProject).toHaveBeenCalledTimes(2);
+    expect(duplicateProject.mock.calls[1]![0].newProjectId).toBe(firstNewProjectId);
+    expect(commands.duplicating).toBe(true);
+
+    // 3. Duplicate succeeds, but opening the copy fails -> shows "Open again" with created ID.
+    await act(async () => {
+      deferred.resolve({
+        snapshot,
+        aggregateId: firstNewProjectId,
+        name: 'My Video — copy',
+        sourceMediaId: 'recording:source',
+      });
+    });
+    expect(commands.duplicating).toBe(false);
+    expect(onOpenCopy).toHaveBeenCalledExactlyOnceWith(firstNewProjectId, 'My Video — copy');
+    const openAgain = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.openDuplicateAgain"]'
+    );
+    expect(openAgain).not.toBeNull();
+
+    // 4. Clicking "Open again" opens the already created copy without duplicating again.
+    await act(async () => openAgain!.click());
+    expect(duplicateProject).toHaveBeenCalledTimes(2);
+    expect(onOpenCopy).toHaveBeenCalledTimes(2);
+    expect(onOpenCopy).toHaveBeenLastCalledWith(firstNewProjectId, 'My Video — copy');
+    expect(host.querySelector('[data-ui="gallery.videoReview.duplicateNotice"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

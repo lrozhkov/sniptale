@@ -9,6 +9,7 @@ import {
 } from '../../../features/scenario/project/public';
 import { createTranslator } from '../../../platform/i18n';
 import { TourImageDropZone, TOUR_RESOURCE_DRAG_TYPE } from './image-drop';
+import { GUIDE_LIBRARY_IMAGE_DRAG_TYPE, writeGuideLibraryImageDrag } from '../image-drop';
 let host: HTMLDivElement;
 let root: Root;
 const imported = vi.fn();
@@ -65,6 +66,26 @@ async function drop(selector: string, transfer: object) {
   Object.defineProperty(event, 'dataTransfer', { value: transfer });
   await act(async () => node.dispatchEvent(event));
 }
+it('keeps the existing tour image when the prepared id differs from the issued choice', async () => {
+  fixture();
+  const read = vi.fn().mockResolvedValue({ id: 'replaced' });
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const setData = vi.fn();
+  writeGuideLibraryImageDrag(
+    { setData },
+    {
+      id: 'selection',
+      folderItem: { kind: 'media', id: 'original' },
+    }
+  );
+  await drop('[data-tour-drop-slide]', {
+    types: [GUIDE_LIBRARY_IMAGE_DRAG_TYPE],
+    getData: () => setData.mock.calls[0]?.[1],
+  });
+  expect(imported).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
+});
 it('routes files to replacement, between slides, or canvas append through the same importer', async () => {
   fixture();
   const file = new File(['image'], 'image.png', { type: 'image/png' });

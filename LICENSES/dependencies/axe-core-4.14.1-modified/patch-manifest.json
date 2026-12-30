@@ -1,0 +1,20 @@
+{
+  "package": "axe-core",
+  "version": "4.14.1",
+  "resolved": "https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz",
+  "integrity": "sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==",
+  "license": {
+    "sha256": "60dbeebcfd7b2d0d008caf10826c7d49fd3799dc0368f2b82529d360c415cc2a"
+  },
+  "payload": {
+    "sha256": "957ec66001dfc4617019c1a36948442b6155724df745f9d8504a1bea17d2c23f"
+  },
+  "sourcePatchSha256": "f58fe28e5d4cb01aba01fa48aadacfa52d1e66ea52a2a394f15978b6f1f609a4",
+  "files": [
+    {
+      "path": "axe.js",
+      "beforeSha256": "fd334aa2da229d401b8f58a11644cd1ae520d8a2418a74905988f2db940ffd4b",
+      "afterSha256": "65a32501915c6f3baeb1d387be3171f87185f64186e7a442ab9c51b4291dca15"
+    }
+  ]
+}

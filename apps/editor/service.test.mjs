@@ -1,14 +1,16 @@
 import { createDiagnostics } from './diagnostics.mjs';
-import { createServer } from 'node:http';
+import { createServer, request as ipcRequest } from 'node:http';
+import { createHash } from 'node:crypto';
 import { Socket } from 'node:net';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchEditorBrowser, outputSink } from './browser.mjs';
 import { connect, listen, createDispatcher } from './service.mjs';
+import { bindReviewClient } from './wake.mjs';
 
 const request = { type: 'text.create', requestId: 'a' };
 function setup(execute, active = () => true) {
@@ -73,6 +75,201 @@ test('rejects an old connection after replacement on the same socket', async () 
   }
 });
 
+function endpoint(socket, instance) {
+  return process.platform === 'win32'
+    ? '\\\\.\\pipe\\sniptale-' + createHash('sha256').update(instance).digest('hex')
+    : socket;
+}
+
+async function exchange(socketPath, path, headers, input) {
+  const req = ipcRequest({ socketPath, path, headers, method: headers ? 'POST' : 'GET' });
+  const response = once(req, 'response');
+  req.end(JSON.stringify(input));
+  const [stream] = await response;
+  const parts = [];
+  for await (const part of stream) parts.push(part);
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
+test('requires a supported Editor API before commands, grants and private routes', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  let calls = 0;
+  const dispatch = (command) => (command.type ? ++calls : null);
+  const journal = createDiagnostics({ buildId: 'b'.repeat(64), version: '4.3.2', protocol: 1 });
+  let stop;
+  t.after(async () => {
+    await stop?.();
+    await rm(dir, { recursive: true, force: true });
+  });
+  stop = await listen(socket, dispatch, undefined, undefined, journal, dispatch, new Map());
+  const instance =
+    process.platform === 'win32'
+      ? await readFile(socket, 'utf8')
+      : (await exchange(socket, '/session')).value;
+  const send = (path, headers, input) => exchange(endpoint(socket, instance), path, headers, input);
+  const identity = { 'x-sniptale-instance': instance };
+  const verified = { ...identity, 'x-sniptale-editor-api': '1' };
+  assert.deepEqual(await send('/editor-api', { 'x-sniptale-editor-api': '1' }), {
+    error: 'closed',
+  });
+  assert.deepEqual(await send('/editor-api', verified), {
+    value: { instance, editorApiVersion: 1 },
+  });
+  for (const header of [undefined, '2', '01', '1, 2']) {
+    const headers = header ? { ...identity, 'x-sniptale-editor-api': header } : identity;
+    for (const path of [
+      '/',
+      '/mcp',
+      '/grant',
+      '/mcp-grant',
+      '/audio-grants',
+      '/media',
+      '/import',
+      '/preview',
+      '/desktop',
+      '/heartbeat',
+      '/ticket',
+      '/url',
+      '/ai',
+      '/show',
+      '/settings',
+      '/signal',
+    ])
+      assert.deepEqual(await send(path, headers, request), { error: 'incompatible-editor-api' });
+    const doctor = await send('/', headers, { type: 'diagnostics.doctor' });
+    assert.equal(doctor.value.server, true);
+    assert.equal(doctor.value.editorApiVersion, header ? 1 : undefined);
+    assert.deepEqual(
+      await send('/mcp', headers, { type: 'diagnostics.doctor', path: 'unexpected' }),
+      {
+        error: 'invalid-request',
+      }
+    );
+    assert.equal(
+      (await send('/mcp', headers, { type: 'diagnostics.logs' })).value.entries.length,
+      1
+    );
+  }
+  assert.equal(calls, 0);
+  // The earlier v1 client already sends an explicit version on each working request.
+  assert.deepEqual(await send('/', verified, request), { value: 1 });
+});
+
+test('pins Editor API proof to the IPC connection and requires a complete legacy doctor', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const instance = crypto.randomUUID();
+  if (process.platform === 'win32') await writeFile(socket, instance);
+  const accepted = { instance, editorApiVersion: 1 };
+  const health = { server: true, browser: false, session: null, buildId: 'f'.repeat(64) };
+  const legacy = { ...health, packageVersion: '5.6.7', editorApiVersion: 1 };
+  let probe,
+    doctor = legacy;
+  const seen = [];
+  const checked = new WeakSet();
+  const server = createServer(async (req, res) => {
+    const reply = (value) => res.end(JSON.stringify({ value }));
+    const refuse = () => res.writeHead(400).end(JSON.stringify({ error: 'invalid-request' }));
+    if (req.url === '/session') return reply(instance);
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = Buffer.concat(parts).toString('utf8');
+    assert.equal(req.headers['x-sniptale-instance'], instance);
+    assert.equal(req.headers['x-sniptale-editor-api'], '1');
+    if (req.url === '/editor-api') {
+      assert.equal(body, '');
+      assert.equal(req.headers['x-sniptale-thread'], undefined);
+      if (!probe) return refuse();
+      if (probe === 'disconnect') res.setHeader('connection', 'close');
+      checked.add(req.socket);
+      return reply(probe === 'disconnect' ? accepted : probe);
+    }
+    if (['/', '/mcp'].includes(req.url) && JSON.parse(body).type === 'diagnostics.doctor') {
+      assert.deepEqual(JSON.parse(body), { type: 'diagnostics.doctor' });
+      if (!doctor) return refuse();
+      checked.add(req.socket);
+      return reply(doctor);
+    }
+    seen.push({ path: req.url, body, checked: checked.has(req.socket) });
+    return reply(true);
+  });
+  t.after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  server.listen(endpoint(socket, instance));
+  await once(server, 'listening');
+  const client = await connect(socket, { media: [join(dir, 'private.png')] });
+  const grant = { type: 'media.import', file: 'private.png' };
+  const incompatible = { message: 'incompatible-editor-api' };
+  await assert.rejects(
+    client.mcp({ type: 'diagnostics.doctor', path: 'unexpected' }),
+    /invalid-request/
+  );
+  for (doctor of [
+    undefined,
+    health,
+    { ...health, editorApiVersion: 1 },
+    { ...legacy, server: false },
+    { ...legacy, editorApiVersion: 2 },
+    { ...legacy, editorApiVersion: '1' },
+    { ...legacy, extra: true },
+  ]) {
+    await assert.rejects(client(request), incompatible);
+    await assert.rejects(client.mcp(grant), incompatible);
+  }
+  doctor = health;
+  for (const send of [client, client.mcp])
+    assert.deepEqual(await send({ type: 'diagnostics.doctor' }), health);
+  doctor = legacy;
+  for (probe of [
+    {},
+    { ...accepted, instance: crypto.randomUUID() },
+    { ...accepted, editorApiVersion: 2 },
+  ]) {
+    await assert.rejects(client.importVideo({ path: 'private' }), incompatible);
+    await assert.rejects(client.preview('private'), incompatible);
+    await assert.rejects(client.ai({ token: 'private' }), incompatible);
+    await assert.rejects(client.mcp(request), incompatible);
+  }
+  for (const send of [client, client.mcp]) {
+    let adapterCalls = 0;
+    probe = { ...accepted, editorApiVersion: 2 };
+    const binding = bindReviewClient(send, {}, null, undefined, () => ({
+      attach() {
+        adapterCalls++;
+        probe = { ...accepted, editorApiVersion: 2 };
+        return 'idle';
+      },
+      detach() {
+        adapterCalls++;
+      },
+    }));
+    const attach = { type: 'review.attach', requestId: 'attach', client: 'codex' };
+    await assert.rejects(binding.invoke(attach), incompatible);
+    assert.equal(adapterCalls, 0);
+    probe = accepted;
+    await assert.rejects(binding.invoke(attach), incompatible);
+    assert.equal(adapterCalls, 2);
+    binding.close();
+  }
+  probe = 'disconnect';
+  await assert.rejects(client(grant), /closed/);
+  assert.deepEqual(seen, []);
+  probe = undefined;
+  assert.equal(await client(request), true);
+  assert.equal(await client.mcp(request), true);
+  probe = accepted;
+  assert.equal(await client(grant), true);
+  assert.equal(await client.mcp(grant), true);
+  assert.deepEqual(
+    seen.map((row) => row.path),
+    ['/', '/mcp', '/grant', '/mcp-grant']
+  );
+  assert(seen.every((row) => row.checked));
+});
+
 for (const type of ['voice.attach', 'voice.generate'])
   test('retries only the original pending publication for ' + type, async () => {
     let calls = 0;
@@ -98,6 +295,83 @@ test('retries local attachment only with the identical generated cue', async () 
   await assert.rejects(dispatch({ ...cue, textId: 'changed' }), /request-conflict/);
   assert.equal(await dispatch(cue), 2);
   assert.equal(await dispatch(cue), 2);
+});
+
+test('CLI and MCP discover approved direct speech and share one private paid request', async (t) => {
+  const { actionHelp, runSequence } = await import('./requests.mjs');
+  const { editingToolSchemas, parseEditingRequest } =
+    await import('@sniptale/runtime-contracts/video/editing');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const received = [];
+  const version = crypto.randomUUID();
+  const selection = {
+    approvedDestination: 'sha256:' + 'b'.repeat(64),
+    approvedModelCode: 'model',
+    approvedProviderId: crypto.randomUUID(),
+    modelId: crypto.randomUUID(),
+  };
+  const dispatch = createDispatcher({
+    active: () => true,
+    parse: parseEditingRequest,
+    validate: () => true,
+    execute: async (command) => {
+      if (command.type === 'editor.diagnostics') return [];
+      received.push(command);
+      return { ids: ['take-1', 'take-2'], dirty: false, version: crypto.randomUUID() };
+    },
+  });
+  const stop = await listen(socket, dispatch, undefined, undefined, createDiagnostics());
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const cli = await connect(socket, { catalog: () => editingToolSchemas(false, true) });
+  const tools = editingToolSchemas();
+  const recipe = actionHelp(tools, 'narration');
+  const indexed = actionHelp(tools, 'index').find((entry) => entry.name === 'voice.generate');
+  assert.equal(indexed.paid, true);
+  assert(indexed.recipes.includes('narration'));
+  const guide = await cli.mcp({ type: 'editor.guide', action: 'narration' });
+  assert.deepEqual(JSON.parse(guide.guide), recipe);
+  const draft = { ...recipe.example.draft, instructions: 'Private direction', speed: 0.8 };
+  for (const [send, retry] of [
+    [cli, cli.mcp],
+    [cli.mcp, cli],
+  ]) {
+    const input = {
+      ...recipe.example,
+      draft,
+      version,
+      selection,
+      requestId: crypto.randomUUID(),
+      muteSource: true,
+      volume: 0.8,
+    };
+    for (const invalid of [
+      { requestId: undefined },
+      { version: undefined },
+      { selection: undefined },
+      { selection: { ...selection, apiKey: 'secret' } },
+      { textId: 'cue' },
+      { draft: { ...draft, generateRemaining: 1 } },
+      { draft: { ...draft, reuseRequestId: input.requestId } },
+    ])
+      await assert.rejects(send({ ...input, ...invalid }), /invalid-request/);
+    const receipt = await send(input);
+    assert.deepEqual(received.at(-1), input);
+    assert.deepEqual(await retry(input), receipt);
+    await assert.rejects(retry({ ...input, draft: { ...draft, at: 4 } }), /request-conflict/);
+  }
+  assert.equal(received.length, 2);
+  const step = { type: 'voice.generate', draft: { text: 'Single', at: 0 }, selection };
+  await assert.rejects(runSequence(cli, { version, steps: [step] }), /invalid-step:0/);
+  await runSequence(cli, { version, steps: [{ ...step, requestId: crypto.randomUUID() }] });
+  assert.equal(received.length, 3);
+  assert.deepEqual(received[2].draft, step.draft);
+  const logs = await cli.mcp({ type: 'diagnostics.logs' });
+  assert(logs.entries.some((row) => row.message === 'voice.generate'));
+  assert.doesNotMatch(JSON.stringify(logs), /Open settings|Private direction|secret/);
 });
 
 test('requires a fresh inspection before resuming an ambiguous voice commit', async () => {
@@ -233,6 +507,15 @@ test('browser downloads keep their names and survive shutdown without overwritin
     JSON.stringify({ download: { default_directory: downloads } })
   );
   await writeFile(join(downloads, 'clip.mp4'), 'original');
+  // Linux Chromium uses the process locale to convert non-ASCII download names.
+  if (process.platform === 'linux') {
+    const locale = process.env.LC_ALL;
+    process.env.LC_ALL = 'C.UTF-8';
+    t.after(() => {
+      if (locale === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = locale;
+    });
+  }
   const context = await launchEditorBrowser({ directory, headless: true });
   try {
     const page = context.pages()[0];
@@ -602,6 +885,29 @@ test('limits IPC diagnostics to known fields and keeps service events without Ga
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('reports the build of the running service without reading the current package again', async () => {
+  const buildId = 'f'.repeat(64);
+  const journal = createDiagnostics({ buildId, version: '4.3.2', protocol: 1 });
+  const result = await journal.query({ type: 'diagnostics.doctor' }, async () => null);
+  assert.deepEqual(result, { server: true, browser: false, session: null, buildId });
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const stop = await listen(socket, async () => null, undefined, undefined, journal);
+  try {
+    const client = await connect(socket);
+    for (const send of [client, client.mcp]) {
+      assert.deepEqual(await send({ type: 'diagnostics.doctor' }), {
+        ...result,
+        packageVersion: '4.3.2',
+        editorApiVersion: 1,
+      });
+    }
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('bounds diagnostics while Gallery is unavailable', async () => {
   const journal = createDiagnostics();
   for (let i = 0; i < 600; i++) journal.record('editor', 'saved', 'info', i);
@@ -934,6 +1240,365 @@ test('assigns ordinary IDs, preserves paid requests and waits for the same expor
   });
 });
 
+async function exportClients(t, result) {
+  const { editingToolSchemas, editorTools, parseEditingRequest } =
+    await import('@sniptale/runtime-contracts/video/editing');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const received = [];
+  const dispatch = createDispatcher({
+    active: () => true,
+    parse: parseEditingRequest,
+    validate: (command, value) =>
+      editorTools.find((tool) => tool.name === command.type).output.safeParse(value).success,
+    execute: async (command) => {
+      received.push(command);
+      if (command.type === 'export.capabilities') return { version: command.version, ...result };
+      return { jobId: command.requestId, version: command.version, ...result };
+    },
+  });
+  const stop = await listen(socket, dispatch);
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const cli = await connect(socket, { catalog: () => editingToolSchemas(false, true) });
+  return { cli, received, tools: editingToolSchemas() };
+}
+
+test('CLI and MCP discover saved export profiles without a job, file or grant', async (t) => {
+  const { actionHelp } = await import('./requests.mjs');
+  const providers = [
+    {
+      provider: 'browser',
+      status: 'available',
+      profiles: [{ container: 'webm', codec: 'av1', audio: 'opus' }],
+    },
+    { provider: 'server', status: 'unavailable', reason: 'not-configured' },
+  ];
+  const { cli, received, tools } = await exportClients(t, { providers });
+  const type = 'export.capabilities';
+  const version = crypto.randomUUID();
+  const command = { type, version };
+  const recipe = actionHelp(tools, 'render');
+  assert.deepEqual(recipe.inspect, { type, version: 'VERSION' });
+  assert.equal(
+    actionHelp(
+      tools.filter((tool) => tool.name !== type),
+      'render'
+    ).inspect,
+    undefined
+  );
+  const guide = await cli.mcp({ type: 'editor.guide', action: 'render' });
+  assert.deepEqual(JSON.parse(guide.guide), recipe);
+  assert.deepEqual(actionHelp(tools, type).inputSchema.required, ['version']);
+  for (const call of [cli, cli.mcp]) {
+    assert.deepEqual(await call(command), { version, providers });
+    for (const extra of [
+      { version: 'latest' },
+      { requestId: crypto.randomUUID() },
+      { waitMs: 0 },
+      { file: 'clip.wav' },
+      { render: { provider: 'server' } },
+      { destination: 'gallery' },
+    ]) {
+      await assert.rejects(call({ ...command, ...extra }), /invalid-request/);
+    }
+  }
+  assert.deepEqual(received, [command, command]);
+  const stale = await exportClients(t, { providers, version: crypto.randomUUID() });
+  const malformed = await exportClients(t, { providers, token: 'private' });
+  for (const useMcp of [false, true]) {
+    await assert.rejects((useMcp ? stale.cli.mcp : stale.cli)(command), /stale/);
+    await assert.rejects((useMcp ? malformed.cli.mcp : malformed.cli)(command), /unknown-result/);
+  }
+});
+
+test('shows MP4 size examples only when both commands support the filter', async () => {
+  const { editingToolSchemas } = await import('@sniptale/runtime-contracts/video/editing');
+  const { actionHelp } = await import('./requests.mjs');
+  const tools = editingToolSchemas();
+  const { local } = actionHelp(tools, 'render');
+  assert.ok(local.sizeInspect && local.size);
+  assert.match(local.source, /full track covers the background/);
+  assert.match(local.source, /montage\.edit position/);
+  assert.notEqual(local.sizeInspect.render, local.size.render);
+  for (const name of ['export.capabilities', 'export.start']) {
+    const older = structuredClone(tools);
+    const fields = older.find((tool) => tool.name === name).inputSchema.properties;
+    delete fields.render;
+    if (name === 'export.capabilities') delete fields.container;
+    const previous = actionHelp(older, 'render').local;
+    assert.deepEqual(previous.example, local.example);
+    assert.deepEqual(previous.mp4, local.mp4);
+    assert.equal(previous.sizeInspect, undefined);
+    assert.equal(previous.size, undefined);
+  }
+});
+
+test('CLI and MCP check an MP4 size target without starting a job', async (t) => {
+  const { actionHelp } = await import('./requests.mjs');
+  const profile = { container: 'mp4', codec: 'avc', audio: 'aac' };
+  const providers = [{ provider: 'server', status: 'available', profiles: [profile] }];
+  const { cli, received, tools } = await exportClients(t, { providers });
+  const { local } = actionHelp(tools, 'render');
+  const guide = await cli.mcp({ type: 'editor.guide', action: 'render' });
+  assert.deepEqual(JSON.parse(guide.guide).local, local);
+  const type = 'export.capabilities';
+  const schema = actionHelp(tools, type).inputSchema;
+  assert.deepEqual(Object.keys(schema.properties).sort(), ['container', 'render', 'version']);
+  assert.deepEqual(schema.required, ['version']);
+  const render = { provider: 'server', codec: 'avc', preset: 'size', targetBytes: 8874171 };
+  assert.deepEqual(local.sizeInspect, { type, version: 'VERSION', container: 'mp4', render });
+  const version = crypto.randomUUID();
+  const input = { ...local.sizeInspect, version };
+  for (const send of [cli, cli.mcp]) {
+    assert.deepEqual(await send(input), { version, providers });
+    for (const invalid of [
+      { type, version, container: 'mp4' },
+      { type, version, render },
+      { ...input, render: { provider: 'server', codec: 'avc', preset: 'size' } },
+      { ...input, render: { ...render, preset: 'balanced' } },
+      { ...input, settings: { frameRate: 30 } },
+      { ...input, waitMs: 0 },
+      { ...input, renderTicket: crypto.randomUUID() },
+    ]) {
+      await assert.rejects(send(invalid), /invalid-request/);
+    }
+  }
+  assert.deepEqual(received, [input, input]);
+});
+
+test('CLI and MCP share one MP4 size export and reject a changed target', async (t) => {
+  const { actionHelp } = await import('./requests.mjs');
+  const result = { state: 'ready', progress: 1 };
+  const { cli, received, tools } = await exportClients(t, result);
+  const { size, sizeInspect } = actionHelp(tools, 'render').local;
+  const { waitMs, ...request } = size;
+  assert.equal(waitMs, 30000);
+  assert.deepEqual(request, {
+    type: 'export.start',
+    format: 'video',
+    destination: 'download',
+    container: sizeInspect.container,
+    render: sizeInspect.render,
+    verify: true,
+  });
+  const version = crypto.randomUUID();
+  const expected = [];
+  for (const [send, retry] of [
+    [cli, cli.mcp],
+    [cli.mcp, cli],
+  ]) {
+    const requestId = crypto.randomUUID();
+    const input = { ...request, version, requestId };
+    const ready = await send({ ...input, waitMs });
+    assert.deepEqual(ready, { jobId: requestId, version, ...result });
+    assert.deepEqual(await retry({ ...input, waitMs: 0 }), ready);
+    const render = { ...request.render, targetBytes: request.render.targetBytes + 1 };
+    await assert.rejects(retry({ ...input, render }), /request-conflict/);
+    expected.push(input);
+  }
+  assert.deepEqual(received, expected);
+});
+
+test('CLI and MCP share one explicit AV1 export across retries', async (t) => {
+  const { actionHelp } = await import('./requests.mjs');
+  const result = {
+    state: 'ready',
+    progress: 1,
+    verification: { duration: 2, audio: true, samples: [0, 1, 1.9] },
+  };
+  const { cli, received, tools } = await exportClients(t, result);
+  const recipe = actionHelp(tools, 'render');
+  const indexed = actionHelp(tools, 'index').find((entry) => entry.name === 'export.start');
+  assert.ok(indexed.recipes.includes('render'));
+  const guide = await cli.mcp({ type: 'editor.guide', action: 'render' });
+  assert.deepEqual(JSON.parse(guide.guide), recipe);
+  const { waitMs, ...example } = recipe.example;
+  assert.equal(waitMs, 30000);
+  assert.equal(example.verify, true);
+  assert.equal(example.container, 'webm');
+  assert.deepEqual(example.render, { provider: 'browser', codec: 'av1' });
+  const version = crypto.randomUUID();
+  const expected = [];
+  for (const [send, retry, requestId] of [
+    [cli, cli.mcp, '01948aa1-1234-7000-8000-0123456789ab'],
+    [cli.mcp, cli, crypto.randomUUID()],
+  ]) {
+    const input = { ...example, version, requestId, settings: { frameRate: 30 } };
+    expected.push(input);
+    const ready = await send({ ...input, waitMs });
+    assert.deepEqual(ready, { jobId: requestId, version, ...result });
+    assert.deepEqual(await retry({ ...input, waitMs: 0 }), ready);
+    await assert.rejects(
+      retry({ ...input, render: { ...input.render, codec: 'vp9' } }),
+      /request-conflict/
+    );
+  }
+  assert.deepEqual(received, expected);
+});
+
+test('CLI and MCP reject invalid render options and preserve the first refusal', async (t) => {
+  const failure = { state: 'failed', progress: 0, error: 'unsupported' };
+  const { cli, received } = await exportClients(t, failure);
+  const version = crypto.randomUUID();
+  const expected = [];
+  for (const send of [cli, cli.mcp]) {
+    const requestId = crypto.randomUUID();
+    const start = { type: 'export.start', version, requestId, format: 'video' };
+    for (const invalid of [
+      { ...start, render: { preset: 'size' } },
+      { ...start, render: { targetBytes: 10485760 } },
+      { ...start, render: { provider: 'server', url: 'https://example.invalid' } },
+      { ...start, settings: { codec: 'av1' } },
+      { ...start, format: 'archive', render: {} },
+      { ...start, format: 'material', material: { kind: 'frame', time: 0 }, render: {} },
+      { type: 'frames.render', version, times: [0], render: { codec: 'av1' } },
+    ])
+      await assert.rejects(send(invalid), /invalid-request/);
+    const render = { provider: 'desktop', preset: 'size', targetBytes: 10485760 };
+    expected.push({ ...start, render });
+    const job = await send({ ...start, render, waitMs: 30000 });
+    assert.deepEqual(job, { jobId: requestId, version, ...failure });
+    assert.deepEqual(await send({ ...start, render }), job);
+  }
+  assert.deepEqual(received, expected);
+});
+
+test('waits for one admitted export without resubmitting or cancelling it', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const version = crypto.randomUUID();
+  const requestId = crypto.randomUUID();
+  const start = { type: 'export.start', requestId, version, format: 'video' };
+  const calls = [];
+  const { parseEditingRequest } = await import('@sniptale/runtime-contracts/video/editing');
+  const stop = await listen(socket, (command) => {
+    calls.push(parseEditingRequest(command));
+    const state = command.type === 'export.start' ? 'running' : 'ready';
+    return { state, jobId: requestId, version };
+  });
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const send = await connect(socket);
+  await assert.rejects(send({ ...start, waitMs: 30001 }), /invalid-request/);
+  const settings = { frameRate: 60, frameRateMode: 'adaptive' };
+  for (const call of [send, send.mcp]) {
+    await assert.rejects(call({ ...start, settings }), /unsupported-frame-rate-mode/);
+    await assert.rejects(
+      call({ type: 'frames.render', times: [0], version, settings }),
+      /unsupported-frame-rate-mode/
+    );
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await send(start)).state, 'running');
+  assert.equal((await send.mcp({ ...start, waitMs: 0 })).state, 'running');
+  assert.deepEqual(await send({ ...start, waitMs: 30000 }), {
+    state: 'ready',
+    jobId: requestId,
+    version,
+  });
+  assert.deepEqual(calls, [
+    start,
+    start,
+    start,
+    { type: 'export.status', jobId: requestId, waitMs: 0 },
+  ]);
+});
+
+test('uses only keys in the local input format for file imports', async () => {
+  const { editorInputPath } = await import('./commands.mjs');
+  const { secret } = await import('./connection.mjs');
+  const key = secret();
+  assert.equal(editorInputPath(key), '/input/' + key);
+  for (const invalid of [null, 12, [key], '', key.slice(1), key + '0', 'A'.repeat(64), key + '\n'])
+    assert.throws(() => editorInputPath(invalid), /input-unavailable/);
+});
+
+test('rejects a changed export before accepting the bytes and releases the input', async (t) => {
+  const { withEditorInput } = await import('./file-input.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-input-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'test.txt');
+  await writeFile(file, 'first');
+  let opened;
+  await assert.rejects(
+    withEditorInput(file, 'invalid-export', async (input) => {
+      opened = input;
+      const bytes = await input.readFile('utf8');
+      await writeFile(file, 'changed');
+      return bytes;
+    }),
+    /invalid-export/
+  );
+  assert.equal(opened.fd, -1);
+  assert.equal(await readFile(file, 'utf8'), 'changed');
+});
+
+test('saves only complete profile exports without replacing another writer', async (t) => {
+  const { saveOutput } = await import('./requests.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const profile = join(dir, 'profile');
+  await mkdir(profile);
+  const out = join(dir, 'copy.webm');
+  const file = join(profile, crypto.randomUUID() + '.webm');
+  const job = { state: 'ready', jobId: crypto.randomUUID(), file, progress: 1 };
+  const save = (change = {}, path = out) => saveOutput({}, { ...job, ...change }, path, profile);
+  const bytes = Buffer.alloc(1024 * 1024 + 19, 42);
+  await writeFile(file, bytes, { mode: 0o600 });
+  const results = await Promise.allSettled([save(), save()]);
+  assert.equal(results.filter((item) => item.status === 'fulfilled').length, 1);
+  assert.equal(results.find((item) => item.status === 'rejected').reason.code, 'EEXIST');
+  assert.deepEqual(await readFile(out), bytes);
+  await writeFile(out, 'other');
+  await assert.rejects(save(), { code: 'EEXIST' });
+  assert.deepEqual(await readFile(file), bytes);
+  assert.equal(await readFile(out, 'utf8'), 'other');
+  const wrong = join(profile, crypto.randomUUID() + '.webm');
+  if (process.platform !== 'win32') {
+    await symlink(out, wrong);
+    await assert.rejects(save({ file: wrong }), /invalid-export/);
+  }
+  for (const path of [
+    out,
+    join(dir, crypto.randomUUID() + '.webm'),
+    join(profile, 'settings.json'),
+  ])
+    await assert.rejects(save({ file: path }), /invalid-export/);
+  await assert.rejects(save({ state: 'failed', error: 'audio-encoder' }), /audio-encoder/);
+  assert.deepEqual(await save({ state: 'running', file: undefined }), {
+    ...job,
+    state: 'running',
+    file: undefined,
+  });
+  const sink = outputSink(profile);
+  const route = {
+    request: () => ({ postDataBuffer: () => Buffer.from('encoded') }),
+    fulfill: ({ status, body }) => status ?? body,
+    abort: () => 403,
+  };
+  sink.grant({ requestId: 'published', format: 'video', destination: 'gallery' });
+  assert.equal(await sink.receive(route, '/output/published/write'), 403);
+  const grant = { format: 'material', material: { kind: 'audio', scope: 'full' } };
+  sink.grant({ ...grant, requestId: 'wrong' });
+  assert.equal(await sink.receive(route, '/output/wrong/write'), 'ok');
+  assert.equal(await sink.receive(route, '/output/wrong/mp4'), 500);
+  sink.grant({ ...grant, requestId: 'right' });
+  assert.equal(await sink.receive(route, '/output/right/write'), 'ok');
+  const wav = await sink.receive(route, '/output/right/wav');
+  const saved = await save({ file: wav }, join(dir, 'mix.wav'));
+  assert.equal(await readFile(saved.file, 'utf8'), 'encoded');
+  assert.equal(
+    (await readdir(profile)).some((name) => name.endsWith('.part')),
+    false
+  );
+  assert.deepEqual((await readdir(dir)).sort(), ['copy.webm', 'mix.wav', 'profile']);
+});
+
 test('the media shortcut forwards only the attached CLI owner', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'editor-'));
   const socket = join(dir, 'api.sock');
@@ -946,7 +1611,8 @@ test('the media shortcut forwards only the attached CLI owner', async (t) => {
     socket,
     (cmd, owner) => {
       if (cmd.type === 'project.list') return { active: 'p', version: 'v' };
-      if (cmd.type === 'media.import') return owner ?? 'unbound';
+      if (['media.import', 'montage.source', 'templates.read', 'tracks.read'].includes(cmd.type))
+        return owner ?? 'unbound';
       return { connectionId, paused: false };
     },
     undefined,
@@ -966,6 +1632,28 @@ test('the media shortcut forwards only the attached CLI owner', async (t) => {
   const client = await connect(socket);
   process.env.CODEX_THREAD_ID = thread;
   await client.desktop('session.attach');
+  for (const name of ['montage.source', 'templates.read']) {
+    assert.equal(await client.desktopMcp({ name, _meta: { threadId: thread } }), connectionId);
+    assert.equal(
+      await client.desktopMcp({ name, _meta: { threadId: crypto.randomUUID() } }),
+      'unbound'
+    );
+    assert.equal(client.desktopMcp({ name }), undefined);
+  }
+  const fonts = { name: 'tracks.read', arguments: { catalog: { kind: 'fonts' } } };
+  assert.equal(await client.desktopMcp({ ...fonts, _meta: { threadId: thread } }), connectionId);
+  assert.equal(
+    await client.desktopMcp({ ...fonts, _meta: { threadId: crypto.randomUUID() } }),
+    'unbound'
+  );
+  assert.equal(
+    client.desktopMcp({
+      name: 'tracks.read',
+      arguments: { path: ['audio'] },
+      _meta: { threadId: thread },
+    }),
+    undefined
+  );
   const input = { path, target: 'background', version: 'v' };
   assert.equal(await client.media(input), connectionId);
   process.env.CODEX_THREAD_ID = crypto.randomUUID();
@@ -1087,6 +1775,55 @@ test('MCP frame batches retain the requested clock and order and stop on stale o
     }, request),
     /stale/
   );
+});
+
+test('waits for the admitted project after local navigation and forwards its owner', async (t) => {
+  const { executeEditing, openedProject, waitForProject } = await import('./commands.mjs');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sniptaleLibraryCommand');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'sniptaleLibraryCommand', previous);
+    else delete globalThis.sniptaleLibraryCommand;
+  });
+  const calls = [];
+  globalThis.sniptaleLibraryCommand = async (command, owner) => {
+    calls.push({ command, owner });
+    return { active: 'created' };
+  };
+  for (const type of ['project.copy', 'project.fromLibrary']) {
+    const command = { type, version: crypto.randomUUID() };
+    const { value } = await executeEditing({ ...command, desktopOwner: 'owner' });
+    assert.deepEqual(calls.pop(), { command, owner: 'owner' });
+    assert.equal(openedProject(command, value), 'created');
+    assert.throws(() => openedProject(command, { active: null }), /unknown-result/);
+    await assert.rejects(
+      waitForProject(async () => ({ projectId: 'old' }), 'created'),
+      /closed/
+    );
+    await waitForProject(async () => ({ projectId: 'created', mode: 'advanced' }), 'created');
+  }
+  assert.throws(
+    () => openedProject({ type: 'project.open', projectId: 'one' }, { active: 'other' }),
+    /unknown-result/
+  );
+  assert.equal(openedProject({ type: 'project.list' }, { active: 'current' }), undefined);
+});
+
+test('accepts a bounded local font grant and refuses unsupported files', async (t) => {
+  const { loadImages } = await import('./service.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'font-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'title.woff2');
+  await writeFile(path, Buffer.from([1, 2, 3]));
+  const grant = await loadImages([path]);
+  assert.deepEqual(grant.get('title.woff2'), Buffer.from([1, 2, 3]));
+  const handle = await open(path, 'r+');
+  try {
+    await handle.truncate(12 * 2 ** 20 + 1);
+  } finally {
+    await handle.close();
+  }
+  await assert.rejects(loadImages([path]), /invalid-image-grant/);
+  await assert.rejects(loadImages([path + '.txt']), /invalid-image/);
 });
 
 test('refuses a replaced video grant and admits an explicit retry', async (t) => {
@@ -1231,7 +1968,7 @@ test('offers discoverable, contract-valid recipes without adding editing tools',
   const version = crypto.randomUUID();
   const check = (request) =>
     parseEditingRequest({ ...request, version, requestId: crypto.randomUUID() });
-  for (const name of ['return', 'group', 'budget']) {
+  for (const name of ['return', 'group', 'privacy', 'budget']) {
     const recipe = actionHelp(tools, name);
     assert.ok(index.some((item) => item.recipes?.includes(name)));
     assert.deepEqual(JSON.parse(compactHelp(recipe)), recipe);
@@ -1246,6 +1983,13 @@ test('offers discoverable, contract-valid recipes without adding editing tools',
         assert.ok(
           operations[1].changes.some((c) => c.path.join('.') === 'enter.type' && c.value === 'none')
         );
+      } else if (name === 'privacy') {
+        assert.deepEqual(operations[0].privacy, { mode: 'cover' });
+        const plan = check({ ...recipe.example, operations: [recipe.update] });
+        assert.deepEqual(plan.operations[0].changes, [
+          { action: 'set', path: ['privacy', 'mode'], value: 'blur' },
+          { action: 'set', path: ['privacy', 'blurRadius'], value: 18 },
+        ]);
       } else {
         const [shape, title, copy] = operations;
         assert.equal(title.parent.id, '$' + shape.ref);
@@ -1458,6 +2202,42 @@ test('describeRates reads separate speed preset metadata, leaves edits.rate open
   );
 });
 
+test('CLI and MCP expose both ramp locks and reserve preset rates for constant timeline speed', async () => {
+  const { actionHelp, describeRates } = await import('./requests.mjs');
+  const { editingToolSchemas, parseEditingRequest } =
+    await import('@sniptale/runtime-contracts/video/editing');
+  const { default: Ajv } = await import('ajv/dist/2020.js');
+  const version = crypto.randomUUID();
+  for (const mcp of [false, true]) {
+    const tools = describeRates(editingToolSchemas(false, mcp), {
+      commands: { speed: { rates: [2, 4] } },
+    });
+    const {
+      examples: [fixedSpeed, fixedTime],
+    } = actionHelp(tools, 'ramp');
+    const custom = { ...fixedSpeed, rate: 1.3 };
+    for (const [type, body] of [
+      ['timeline.edit', { edit: custom }],
+      ['montage.edit', { edit: fixedTime }],
+      ['edit.batch', { timeline: [custom], operations: [] }],
+    ]) {
+      const schema = tools.find((tool) => tool.name === type).inputSchema;
+      const validate = new Ajv({ strict: false, validateFormats: false }).compile(schema);
+      const input = { version, dryRun: true, ...body };
+      assert.ok(validate(input), JSON.stringify(validate.errors));
+      const request = { ...input, type, requestId: crypto.randomUUID() };
+      assert.deepEqual(parseEditingRequest(request), request);
+      const invalid = structuredClone(input);
+      const edit = invalid.edit ?? invalid.timeline[0];
+      if (edit.rate === undefined) edit.rate = 2;
+      else delete edit.rate;
+      assert.ok(!validate(invalid));
+      if (type === 'timeline.edit')
+        assert.ok(!validate({ ...input, edit: { ...custom, ramp: undefined } }));
+    }
+  }
+});
+
 test('every declared guide field resolves in ReviewDocument and routes every root field', async () => {
   const { actionHelp, describeFields } = await import('./requests.mjs');
   const { editingToolSchemas } = await import('@sniptale/runtime-contracts/video/editing');
@@ -1480,15 +2260,58 @@ test('every declared guide field resolves in ReviewDocument and routes every roo
   assert.deepEqual([...roots], [], 'Missing track routes: ' + [...roots].join(', '));
 
   const timing = actionHelp(tools, 'timing');
-  assert.deepEqual(timing.fields.special, ['edits', 'sequence.tracks.clips']);
+  assert.deepEqual(timing.fields.special, ['edits', 'clips', 'sequence.tracks.clips']);
   for (const query of ['edits', 'sequence', 'sequence.tracks.clips', 'clips']) {
     assert.deepEqual(actionHelp(tools, query), timing, query);
   }
   assert.ok(describeFields(types, 'edits', true).length > 0);
   const clipFields = describeFields(types, 'sequence.tracks.clips', true)[0].fields;
   assert.ok(clipFields.id && clipFields.rate);
+  const targets = describeFields(types, 'clips', true)[0].fields;
+  assert.ok(targets.id && targets.rate && targets.edits && targets.occurrenceId);
+  assert.throws(() => describeFields(types, 'clips.assetId', true), /unknown-field:assetId/);
   assert.throws(
-    () => describeFields(types, 'clips', true),
-    /unknown-field:clips available: .*sequence.*edits/
+    () => describeFields(types, 'unknownTrack', true),
+    /unknown-field:unknownTrack available: .*sequence.*edits/
   );
+});
+
+test('CLI and MCP use the same local example without a client-supplied ticket', async (t) => {
+  const { actionHelp } = await import('./requests.mjs');
+  const { cli, received, tools } = await exportClients(t, { state: 'running', progress: 0 });
+  const help = actionHelp(tools, 'render');
+  assert.equal(
+    actionHelp(
+      tools.filter((tool) => tool.name !== 'export.capabilities'),
+      'render'
+    ).local,
+    undefined
+  );
+  const recipe = JSON.parse((await cli.mcp({ type: 'editor.guide', action: 'render' })).guide);
+  assert.deepEqual(recipe.local, help.local);
+  const expected = [];
+  for (const [example, container, codec] of [
+    [recipe.local.example, 'webm', 'vp9'],
+    [recipe.local.mp4, 'mp4', 'avc'],
+  ]) {
+    const { waitMs, ...request } = example;
+    assert.equal(waitMs, 30000);
+    assert.deepEqual(request, {
+      type: 'export.start',
+      format: 'video',
+      container,
+      render: { provider: 'server', codec, preset: 'balanced' },
+      verify: true,
+    });
+    for (const send of [cli, cli.mcp]) {
+      const input = { ...request, version: crypto.randomUUID(), requestId: crypto.randomUUID() };
+      await assert.rejects(
+        send({ ...input, renderTicket: crypto.randomUUID() }),
+        /invalid-request/
+      );
+      assert.equal((await send({ ...input, waitMs: 0 })).jobId, input.requestId);
+      expected.push(input);
+    }
+  }
+  assert.deepEqual(received, expected);
 });

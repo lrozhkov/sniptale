@@ -6,6 +6,7 @@ import { runTimelineActivity } from '../runtime/observability/timeline-context.m
 export async function collectAuditProfileResult({
   profileId,
   reusedControlIds = [],
+  diagnostic = false,
   session,
   progressReporter = createAuditProgressReporter,
   stepCollector = collectAuditSteps,
@@ -17,7 +18,11 @@ export async function collectAuditProfileResult({
       throw new Error(`Audit proof reuse is not required by profile ${profile.id}: ${controlId}`);
     }
   }
-  const executionProfile = { ...profile, reusedControlIds: reusedControls };
+  const executionProfile = {
+    ...profile,
+    reusedControlIds: reusedControls,
+    ...(diagnostic ? { diagnostic: true } : {}),
+  };
   const context = { mode: `profile:${profile.id}`, scope: 'workspace' };
   session?.attachRepositoryContext(context);
   const onProgress = session ? progressReporter({ session }) : undefined;

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewFeedbackProvider, ReviewFeedbackHost } from './feedback';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { act, useState, Suspense, startTransition } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -121,7 +122,14 @@ function setup(
       </ReviewTimelineResizeGuide>
     );
   }
-  act(() => root.render(<Harness />));
+  act(() =>
+    root.render(
+      <ReviewFeedbackProvider>
+        <Harness />
+        <ReviewFeedbackHost />
+      </ReviewFeedbackProvider>
+    )
+  );
   const lane = host.querySelector<HTMLElement>('[data-original-audio-lane]')!;
   vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
   lane.setPointerCapture = vi.fn();
@@ -162,11 +170,25 @@ function setup(
     },
     setBusy(value: boolean) {
       busy = value;
-      act(() => root.render(<Harness />));
+      act(() =>
+        root.render(
+          <ReviewFeedbackProvider>
+            <Harness />
+            <ReviewFeedbackHost />
+          </ReviewFeedbackProvider>
+        )
+      );
     },
     setEdits(edits: ReviewEdit[]) {
       currentEdits = edits;
-      act(() => root.render(<Harness />));
+      act(() =>
+        root.render(
+          <ReviewFeedbackProvider>
+            <Harness />
+            <ReviewFeedbackHost />
+          </ReviewFeedbackProvider>
+        )
+      );
     },
     close() {
       act(() => root.unmount());
@@ -387,7 +409,9 @@ it('requires the audio tool for drawing, ignores overlapping ranges and edits in
       f.editor.patchOriginal(id, { end: 1 });
     });
     expect(f.editor.selectedOriginal).toMatchObject({ start: 2, end: 5 });
-    expect(f.editor.originalFeedback).toBe('overlap');
+    expect(f.host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioOverlap')
+    );
     const change = (label: string, value: string) => {
       const input = f.host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
       expect(input).not.toBeNull();
@@ -427,14 +451,13 @@ it('requires the audio tool for drawing, ignores overlapping ranges and edits in
     f.send('pointermove', 600);
     f.send('pointerup', 600);
     expect(f.editor.selectedOriginal).toMatchObject({ start: 1, end: 6, volume: 1.5 });
-    act(() =>
-      f.host
-        .querySelector<HTMLButtonElement>(
-          `button[aria-label="${translate('gallery.videoReview.muteAudioRange')}"]`
-        )!
-        .click()
-    );
+    const muteRange = f.host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.muteAudioRange')}"]`
+    )!;
+    expect(muteRange.disabled).toBe(false);
+    act(() => muteRange.click());
     expect(f.editor.selectedOriginal!.volume).toBe(0);
+    expect(muteRange.disabled).toBe(true);
     expect(block.textContent).toBe('');
     expect(block.classList.contains('review-timeline-item-cut')).toBe(true);
     expect(block.classList.contains('review-timeline-item-selected')).toBe(true);
@@ -456,6 +479,36 @@ it('requires the audio tool for drawing, ignores overlapping ranges and edits in
         .click()
     );
     expect(f.editor.selectedOriginal).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+it('keeps the level and silence hint visible and restores volume only for the same range', () => {
+  const f = setup();
+  try {
+    act(() => f.editor.addOriginal({ kind: 'range', start: 1, end: 2 }));
+    const mixer = f.host.querySelector('.sniptale-disclosure-shell')!;
+    const details = mixer.querySelector('details')!;
+    const summary = details.querySelector('summary')!;
+    expect(summary.textContent).toContain('50%');
+    act(() => {
+      summary.click();
+      details.dispatchEvent(new Event('toggle'));
+    });
+    expect(details.open).toBe(false);
+    const hint = translate('gallery.videoReview.audioRangeSpeedHint');
+    expect(f.host.textContent).toContain(hint);
+    expect(mixer.textContent).not.toContain(hint);
+
+    act(() => f.editor.setDefaultOriginalVolume(0));
+    act(() => f.editor.addOriginal({ kind: 'range', start: 3, end: 4 }));
+    expect(details.open).toBe(false);
+    expect(summary.textContent).toContain('0%');
+    act(() => mixer.querySelector<HTMLButtonElement>('[aria-pressed="true"]')!.click());
+    expect(f.editor.selectedOriginal?.volume).toBe(1);
+    expect(f.editor.originalRanges[0]!.volume).toBe(0.5);
+    expect(summary.textContent).toContain('100%');
   } finally {
     f.close();
   }
@@ -493,12 +546,16 @@ it('explains rejected short and fully cut ranges without leaving the drawing too
     act(() => f.editor.addOriginal({ kind: 'range', start: 2, end: 2.005 }));
     expect(f.editor.selectedOriginal).toBeNull();
     expect(f.editor.originalTool).toBe(true);
-    expect(f.editor.originalFeedback).toBe('too-short');
+    expect(f.host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioTooShort')
+    );
     f.setEdits([{ id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 }]);
     act(() => f.editor.addOriginal({ kind: 'range', start: 2, end: 4 }));
     expect(f.editor.selectedOriginal).toBeNull();
     expect(f.editor.originalTool).toBe(true);
-    expect(f.editor.originalFeedback).toBe('cut');
+    const toast = f.host.querySelector('.sniptale-toast-warning[role="status"]');
+    expect(toast?.textContent).toBe(translate('gallery.videoReview.originalAudioCut'));
+    expect(toast?.querySelector('button')).toBeNull();
   } finally {
     f.close();
   }
@@ -540,13 +597,17 @@ it('moves the range body without changing duration and bounds movement by neighb
   }
 });
 
-it('keeps audio placement feedback state without inserting messages into the track', () => {
+it('shows an audio placement warning without inserting messages into the track', () => {
   const f = setup();
   try {
     act(() => f.editor.addOriginal({ kind: 'range', start: 2, end: 5 }));
     act(() => f.editor.addOriginal({ kind: 'range', start: 3, end: 4 }));
-    expect(f.editor.originalFeedback).toBe('overlap');
-    expect(f.host.textContent).not.toContain(translate('gallery.videoReview.originalAudioOverlap'));
+    expect(f.host.querySelector('[data-original-audio-lane]')?.textContent).not.toContain(
+      translate('gallery.videoReview.originalAudioOverlap')
+    );
+    expect(f.host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioOverlap')
+    );
   } finally {
     f.close();
   }

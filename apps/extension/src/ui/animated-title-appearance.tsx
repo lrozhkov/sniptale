@@ -1,3 +1,6 @@
+import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import { getPreparedFont, prepareLibraryFonts } from '../workflows/fonts/prepare';
 import {
   textFontSize,
   textAppearanceRanges,
@@ -8,8 +11,17 @@ import {
 } from '../features/video/review/annotation-effects/text-appearance';
 import type { ReviewAnnotationTextClip } from '../features/video/review/annotation-effects/types';
 import { translate } from '../platform/i18n';
-import { ColorField, NumericRow, SelectField, ToggleField } from './compact-inspector-controls';
-import type { ComponentType } from 'react';
+import {
+  ColorField,
+  CompactSelect,
+  NumericRow,
+  SegmentedRow,
+  SelectField,
+  ToggleField,
+} from './compact-inspector-controls';
+import { InspectorColumn, InspectorParameterRow } from './compact-inspector-controls/layout';
+import { FontField } from './font-field';
+import { useEffect, useState, type ComponentType } from 'react';
 import type { InspectorDisclosureProps } from './compact-inspector-controls/shared';
 
 type Props = {
@@ -61,6 +73,101 @@ function TextColor(props: {
   );
 }
 
+const titlePresets = {
+  golos: 'face-golos',
+  literata: 'face-literata',
+  'jetbrains-mono': 'face-jetbrains',
+  oswald: 'face-oswald',
+  legacy: 'legacy',
+} as const;
+
+function TitleFontFields({
+  style,
+  text,
+  disabled,
+  selectClassName,
+  update,
+}: {
+  style: ReviewTextAppearance;
+  text: string;
+  disabled: boolean;
+  selectClassName: string;
+  update(edit: (style: ReviewTextAppearance) => ReviewTextAppearance): void;
+}) {
+  const { family, weight } = style;
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!isLibraryFont(family) || getPreparedFont(family)) return;
+    const controller = new AbortController();
+    void prepareLibraryFonts([family], { signal: controller.signal }).then(
+      () => {
+        if (!controller.signal.aborted && getPreparedFont(family)) refresh((value) => value + 1);
+      },
+      () => undefined
+    );
+    return () => controller.abort();
+  }, [family]);
+  const selected = isLibraryFont(family) ? family : titlePresets[family];
+  const preset = REVIEW_TEXT_FONT_FAMILIES.find((key) => titlePresets[key] === selected);
+  const range = isLibraryFont(family) ? getPreparedFont(family) : reviewTextTypefaces[family];
+  const weights = new Set([weight]);
+  if (range) {
+    weights.add(range.minWeight).add(range.maxWeight);
+    for (let value = 100; value <= range.maxWeight; value += 100)
+      if (value >= range.minWeight) weights.add(value);
+  }
+  const choose = (
+    next: ReviewTextAppearance['family'],
+    { minWeight, maxWeight }: { minWeight: number; maxWeight: number }
+  ) =>
+    update((current) => ({
+      ...current,
+      family: next,
+      weight: Math.min(maxWeight, Math.max(minWeight, current.weight)),
+    }));
+  const label = translate('gallery.videoReview.annotationTextFamily');
+  return (
+    <>
+      <InspectorParameterRow label={label} className={selectClassName}>
+        <FontField
+          editor="video"
+          label={label}
+          value={selected}
+          text={text}
+          weight={weight}
+          disabled={disabled}
+          onChange={choose}
+        >
+          {(name: string) => (
+            <CompactSelect
+              aria-label={label}
+              appearance="plain"
+              disabled={disabled}
+              value={preset ?? ''}
+              placeholder={name}
+              options={REVIEW_TEXT_FONT_FAMILIES.map((value) => ({
+                value,
+                label: translate(`gallery.videoReview.annotationTextTypeface_${value}`),
+              }))}
+              onChange={(value) => choose(value, reviewTextTypefaces[value])}
+            />
+          )}
+        </FontField>
+      </InspectorParameterRow>
+      <SelectField
+        className={selectClassName}
+        label={translate('gallery.videoReview.annotationTextWeight')}
+        disabled={disabled || weights.size === 1}
+        value={String(weight)}
+        options={[...weights]
+          .sort((a, b) => a - b)
+          .map((value) => ({ value: String(value), label: String(value) }))}
+        onChange={(value) => update((current) => ({ ...current, weight: Number(value) }))}
+      />
+    </>
+  );
+}
+
 /** Uses the same versioned appearance model as the video frame renderer. */
 export function ReviewAnnotationTextAppearance({
   clip,
@@ -71,7 +178,6 @@ export function ReviewAnnotationTextAppearance({
   selectClassName,
 }: Props) {
   const style = clip.appearance ?? legacyReviewTextAppearance;
-  const { minWeight, maxWeight } = reviewTextTypefaces[style.family];
   const update = (edit: (appearance: ReviewTextAppearance) => ReviewTextAppearance) =>
     change((item) => ({
       ...item,
@@ -107,54 +213,27 @@ export function ReviewAnnotationTextAppearance({
   );
   return (
     <>
-      <ToggleField
-        presentation="segments"
-        label={label('gallery.videoReview.annotationEnabled')}
-        value={clip.enabled}
-        disabled={disabled}
-        onChange={(enabled) => change((item) => ({ ...item, enabled }))}
-      />
+      {!clip.enabled && (
+        <ToggleField
+          presentation="segments"
+          label={label('gallery.videoReview.annotationEnabled')}
+          value={clip.enabled}
+          disabled={disabled}
+          onChange={(enabled) => change((item) => ({ ...item, enabled }))}
+        />
+      )}
       <div className="sniptale-inspector-columns">
         <Details
           label={label('gallery.videoReview.annotationTextFont')}
           preferenceId="text-font"
           initiallyOpen
         >
-          <SelectField
-            className={selectClassName}
-            label={label('gallery.videoReview.annotationTextFamily')}
+          <TitleFontFields
+            style={style}
+            text={clip.text}
             disabled={disabled}
-            value={style.family}
-            options={REVIEW_TEXT_FONT_FAMILIES.map((value) => ({
-              value,
-              label: translate(`gallery.videoReview.annotationTextTypeface_${value}`),
-            }))}
-            onChange={(family) => {
-              const { minWeight, maxWeight } = reviewTextTypefaces[family];
-              update((current) => ({
-                ...current,
-                family,
-                weight: Math.min(maxWeight, Math.max(minWeight, current.weight)),
-              }));
-            }}
-          />
-          <SelectField
-            className={selectClassName}
-            label={label('gallery.videoReview.annotationTextWeight')}
-            disabled={disabled}
-            value={String(style.weight)}
-            options={Array.from(
-              new Set([
-                ...Array.from(
-                  { length: (maxWeight - minWeight) / 100 + 1 },
-                  (_, index) => minWeight + index * 100
-                ),
-                style.weight,
-              ])
-            )
-              .sort((a, b) => a - b)
-              .map((weight) => ({ value: String(weight), label: String(weight) }))}
-            onChange={(value) => patch({ weight: Number(value) })}
+            selectClassName={selectClassName}
+            update={update}
           />
           {number(
             'gallery.videoReview.annotationTextFontSize',
@@ -168,15 +247,29 @@ export function ReviewAnnotationTextAppearance({
             disabled={disabled}
             onChange={(color) => change((item) => ({ ...item, color }))}
           />
-          <SelectField
-            className={selectClassName}
+          <SegmentedRow<ReviewTextAppearance['align']>
             label={label('gallery.videoReview.annotationTextAlign')}
-            disabled={disabled}
+            ariaLabel={label('gallery.videoReview.annotationTextAlign')}
             value={style.align}
             options={[
-              { value: 'left', label: label('gallery.videoReview.annotationTextAlignLeft') },
-              { value: 'center', label: label('gallery.videoReview.annotationTextAlignCenter') },
-              { value: 'right', label: label('gallery.videoReview.annotationTextAlignRight') },
+              {
+                value: 'left',
+                disabled,
+                label: label('gallery.videoReview.annotationTextAlignLeft'),
+                icon: <AlignLeft size={15} aria-hidden />,
+              },
+              {
+                value: 'center',
+                disabled,
+                label: label('gallery.videoReview.annotationTextAlignCenter'),
+                icon: <AlignCenter size={15} aria-hidden />,
+              },
+              {
+                value: 'right',
+                disabled,
+                label: label('gallery.videoReview.annotationTextAlignRight'),
+                icon: <AlignRight size={15} aria-hidden />,
+              },
             ]}
             onChange={(align) => patch({ align })}
           />
@@ -193,7 +286,7 @@ export function ReviewAnnotationTextAppearance({
             (letterSpacing) => patch({ letterSpacing })
           )}
         </Details>
-        <div className="sniptale-parameter-stack">
+        <InspectorColumn>
           <Details
             label={label('gallery.videoReview.annotationTextBackground')}
             preferenceId="text-background"
@@ -296,12 +389,6 @@ export function ReviewAnnotationTextAppearance({
             />
             {style.shadow.enabled && (
               <div className={dependentClassName}>
-                {number(
-                  'gallery.videoReview.annotationTextShadowOpacity',
-                  style.shadow.opacity,
-                  textAppearanceRanges['shadow.opacity'],
-                  (opacity) => shadow({ opacity })
-                )}
                 <Details
                   label={label('gallery.videoReview.annotationTextShadowDetails')}
                   preferenceId="text-shadow-details"
@@ -312,6 +399,12 @@ export function ReviewAnnotationTextAppearance({
                     disabled={disabled}
                     onChange={(color) => shadow({ color })}
                   />
+                  {number(
+                    'gallery.videoReview.annotationTextShadowOpacity',
+                    style.shadow.opacity,
+                    textAppearanceRanges['shadow.opacity'],
+                    (opacity) => shadow({ opacity })
+                  )}
                   {number(
                     'gallery.videoReview.annotationTextShadowBlur',
                     style.shadow.blur,
@@ -334,7 +427,7 @@ export function ReviewAnnotationTextAppearance({
               </div>
             )}
           </Details>
-        </div>
+        </InspectorColumn>
       </div>
     </>
   );

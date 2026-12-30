@@ -25,6 +25,8 @@ type PersistedImageHistoryValue =
 /** Native history owns immutable bytes through ordinary asset references, not embedded payloads. */
 export interface PersistedImageHistory {
   version: 1 | 2;
+  /** Incompatible readers must decline the entire graph before staging its files. */
+  requiresDocumentVersion?: 6 | 7 | 8;
   epoch: string;
   cursor: number;
   snapshots: readonly { assetId: string }[];
@@ -86,7 +88,12 @@ export function parsePersistedImageHistory(
 ): PersistedImageHistory | null {
   if (
     !isPlainRecord(value) ||
-    Object.keys(value).length !== 6 ||
+    (Object.hasOwn(value, 'requiresDocumentVersion')
+      ? (value['requiresDocumentVersion'] !== 6 &&
+          value['requiresDocumentVersion'] !== 7 &&
+          value['requiresDocumentVersion'] !== 8) ||
+        Object.keys(value).length !== 7
+      : Object.keys(value).length !== 6) ||
     (value['version'] !== 1 && value['version'] !== 2) ||
     typeof value['epoch'] !== 'string' ||
     !value['epoch'].length ||
@@ -127,12 +134,32 @@ export function parsePersistedImageHistory(
   }
   return {
     version: value['version'],
+    ...(value['requiresDocumentVersion'] === 6 ||
+    value['requiresDocumentVersion'] === 7 ||
+    value['requiresDocumentVersion'] === 8
+      ? { requiresDocumentVersion: value['requiresDocumentVersion'] }
+      : {}),
     epoch: value['epoch'],
     cursor: value['cursor'],
     snapshots,
     values,
     actions,
   };
+}
+
+/** Compact snapshots carry the logical version at their root, including both sides of the cursor. */
+export function imageHistoryDocumentVersion(snapshots: readonly string[]): 6 | 7 | 8 | undefined {
+  let required: 6 | 7 | 8 | undefined;
+  for (const text of snapshots) {
+    const snapshot: unknown = JSON.parse(text);
+    if (!isPlainRecord(snapshot)) throw new Error('Image history metadata must be an object.');
+    const version = snapshot['version'];
+    if (version === 6 || version === 7 || version === 8) {
+      if (!required || version > required) required = version;
+    } else if (version !== 2 && version !== 3 && version !== 4 && version !== 5)
+      throw new Error('Unsupported image history document version.');
+  }
+  return required;
 }
 
 /** Stable byte roles are shared by publication, deletion, backup, sync and physical retention. */

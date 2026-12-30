@@ -74,6 +74,21 @@ export function parseQaWorkerEnvelope(value, fallbackMessage) {
   throw new Error('QA worker result envelope requires a boolean ok field.');
 }
 
+// Only the parent creates these errors. Serialized names, stacks and messages
+// from a child never authorize continuing the schedule.
+export class LocalLaneFailure extends Error {}
+
+export function parseQaWorkerMessage(message, running, label) {
+  if (message === 'lane-running' && !running) return { running: true };
+  if (running && message === 'lane-timeout') throw new LocalLaneFailure('worker timed out');
+  if (running && message === 'lane-assertion')
+    throw new LocalLaneFailure('worker assertion failed');
+  const envelope = parseQaWorkerEnvelope(message, `${label} failed.`);
+  if (!envelope.ok) throw envelope.error;
+  if (!running) throw new Error(`${label} sent a result before validating its input.`);
+  return { value: envelope.value };
+}
+
 export function parseQaStep(value, label) {
   const step = assertRecord(value, label);
   if (typeof step.label !== 'string' || !STEP_STATUSES.has(step.status)) {
@@ -104,6 +119,11 @@ export function parseQaStep(value, label) {
     throw new Error(`${label}.durationMs must be a non-negative finite number when present.`);
   }
   if (step.durationMs != null) parsed.durationMs = step.durationMs;
+  if (step.interrupted != null) {
+    if (typeof step.interrupted !== 'boolean')
+      throw new Error(label + '.interrupted must be a boolean.');
+    parsed.interrupted = step.interrupted;
+  }
   if (step.exitCode != null) {
     if (!Number.isInteger(step.exitCode) || step.exitCode < 0) {
       throw new Error(`${label}.exitCode must be a non-negative integer when present.`);
@@ -144,6 +164,7 @@ export function parseQaStep(value, label) {
     step.status !== 'failed' &&
     ((parsed.failures?.length ?? 0) > 0 ||
       (parsed.violations?.length ?? 0) > 0 ||
+      parsed.interrupted ||
       (parsed.exitCode ?? 0) !== 0)
   ) {
     throw new Error(`${label} has failure evidence with non-failed status.`);

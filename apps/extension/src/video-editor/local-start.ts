@@ -1,5 +1,12 @@
 import { listGallerySavedViews } from '../composition/persistence/gallery-saved-views';
 import {
+  pickerMediaRows,
+  pickerProjects,
+  pickerSyncActive,
+  preparePickerMedia,
+  readPickerRemote,
+} from '../composition/library-preview/catalog';
+import {
   getMediaAssetBlob,
   getMediaLibraryEntry,
   getMediaThumbnail,
@@ -19,7 +26,6 @@ import { subscribeToMediaHubEvents } from '../features/media-hub/events';
 import { blobsHaveSameContent, matchesMediaFile } from '../features/media-hub/media-file-conflicts';
 import { createRecordingMediaId } from '../features/media-hub/media-id';
 import { requireMediaImportMimeType } from '../features/media-hub/media-import-profile';
-import { createVideoThumbnailBlob } from '../platform/media-utils/video-thumbnails';
 import type { VideoEditorTarget } from '../platform/navigation/extension-pages/video-editor';
 import { importLocalMediaFile } from '../workflows/media-hub/import-file';
 
@@ -98,16 +104,39 @@ export function localStart(open: (target: LocalReview) => void): ReviewStartSour
   return {
     local: true,
     async list() {
-      const [workspaces, items, views] = await Promise.all([
+      const [workspaces, items, views, cards, active] = await Promise.all([
         listVideoWorkspaceSummaries(),
         library(),
         listGallerySavedViews().catch(() => []),
+        readPickerRemote(),
+        pickerSyncActive(),
       ]);
+      const projects = workspaces
+        .filter((workspace) => workspace.lifecycle.trashedAt === undefined)
+        .map((workspace) => ({ ...workspace, thumbnailId: workspace.aggregateId }));
+      const remote = pickerProjects(
+        cards,
+        'video-review',
+        workspaces.map((item) => item.aggregateId)
+      );
+      const hidden = items.filter(
+        (item) => item.savedIndependently === false || item.lifecycle?.trashedAt !== undefined
+      );
       return {
-        projects: workspaces
-          .filter((workspace) => workspace.lifecycle.trashedAt === undefined)
-          .map((workspace) => ({ ...workspace, thumbnailId: workspace.aggregateId })),
-        videos: startVideos(items),
+        projects: [
+          ...projects,
+          ...remote.map((item) => ({
+            aggregateId: item.id,
+            thumbnailId: item.id,
+            folderItem: item.folderItem,
+            prepare: item.prepare,
+            name: item.title,
+            updatedAt: item.updatedAt,
+            source: null,
+            unavailableReason: item.unavailable ? ('missing-source' as const) : null,
+          })),
+        ],
+        videos: startVideos([...pickerMediaRows(items, cards, active), ...hidden]),
         views,
       };
     },
@@ -120,16 +149,14 @@ export function localStart(open: (target: LocalReview) => void): ReviewStartSour
       signal.throwIfAborted();
       const cached = await getMediaThumbnail(id);
       signal.throwIfAborted();
-      if (cached) return cached.blob;
-      const blob = await getMediaAssetBlob(id);
-      signal.throwIfAborted();
-      return blob?.type.startsWith('video/') ? createVideoThumbnailBlob(blob) : undefined;
+      return cached?.blob;
     },
     async open(aggregateId) {
       open({ aggregateId });
     },
     async create(video, operation) {
-      const { target } = await original(video.id, operation.signal, video);
+      const id = await preparePickerMedia(video, operation.signal);
+      const { target } = await original(id, operation.signal, video.folderItem ? undefined : video);
       operation.opening();
       open(target);
     },

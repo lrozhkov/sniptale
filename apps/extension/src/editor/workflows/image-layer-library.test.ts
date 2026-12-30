@@ -98,3 +98,28 @@ it('refuses obsolete, removed, aborted and unsupported image reads', async () =>
   mocks.original.mockResolvedValue(new Blob(['svg'], { type: 'image/svg+xml' }));
   await expect(readImageLayerLibraryFile(item!)).rejects.toThrow('Invalid editor raster');
 });
+
+it('checks the prepared identity and refuses replacement during a remote preview read', async () => {
+  const [local] = await listImageLayerLibrary();
+  const remote = {
+    ...local!,
+    id: 'catalog-version',
+    folderItem: { kind: 'media' as const, id: source.id },
+    prepare: vi.fn().mockResolvedValue(source.id),
+  };
+  const barrier = Promise.withResolvers<Blob>();
+  const started = Promise.withResolvers<void>();
+  mocks.original.mockImplementationOnce(() => {
+    started.resolve();
+    return barrier.promise;
+  });
+  const pending = readImageLayerLibraryFile(remote);
+  await started.promise;
+  expect(mocks.original).toHaveBeenCalledWith(source.id, { throwOnUnreadable: true });
+  mocks.entry.mockResolvedValue({ ...source, originalSaveId: 'replacement' });
+  barrier.resolve(original);
+  await expect(pending).rejects.toThrow('unavailable');
+  mocks.entry.mockResolvedValue(source);
+  expect((await readImageLayerLibraryFile(remote)).name).toBe(source.filename);
+  expect(remote.prepare).toHaveBeenCalledTimes(2);
+});

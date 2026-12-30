@@ -77,7 +77,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   color: var(--sniptale-color-text-secondary);
   transition: color 0.15s;
 }

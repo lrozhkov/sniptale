@@ -166,8 +166,8 @@ it('keeps conflict recovery accessible while a Basic comment is being edited', a
     await act(async () => {
       await expect(fixture.flush()).rejects.toMatchObject({ code: 'conflict' });
     });
-    const reload = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-      (button) => button.textContent?.trim() === 'gallery.videoReview.reload'
+    const reload = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-issue="save"][role="alert"] button[aria-label="gallery.videoReview.reload"]'
     );
     expect(reload?.disabled).toBe(false);
     await act(async () => reload?.click());

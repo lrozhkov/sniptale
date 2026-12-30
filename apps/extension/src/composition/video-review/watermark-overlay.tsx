@@ -1,4 +1,5 @@
 import { reviewWatermarkAssets } from '../../workflows/video-review/asset-bytes';
+import { prepareReviewWatermarkFont } from '../../workflows/video-review/render-fonts';
 import {
   useCallback,
   useEffect,
@@ -159,12 +160,18 @@ function useWatermarkResource(props: OverlayProps, resourceKey: string | undefin
     let prepared: WatermarkRenderer | null = null;
     const controller = new AbortController();
     setResource(null);
-    void createWatermarkRenderer(
-      latest.current.settings,
-      { width, height },
-      reviewWatermarkAssets(),
-      controller.signal
-    ).then(
+    const settings = latest.current.settings;
+    const prepare = async () => {
+      const font = prepareReviewWatermarkFont(settings, controller.signal);
+      if (font) await font;
+      return createWatermarkRenderer(
+        settings,
+        { width, height },
+        reviewWatermarkAssets(),
+        controller.signal
+      );
+    };
+    void prepare().then(
       (renderer) => {
         if (!active) {
           renderer.dispose();

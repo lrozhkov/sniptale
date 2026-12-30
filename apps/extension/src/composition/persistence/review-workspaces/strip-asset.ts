@@ -5,10 +5,11 @@ import type {
   QuickEditAdvancedContent,
   QuickEditAdvancedState,
 } from '../../../features/video/review/advanced/types';
-import type { VideoWorkspace } from './contracts';
+import { isRampWorkspace, type VideoWorkspace } from './contracts';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { collectReviewAssetReferences, collectSequenceProjectAssetReferences } from './asset-refs';
 import { retainedSequenceSources } from './sequence-sources';
-import { parseVideoWorkspace } from './parser';
+import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
 
 function stripBackground<T>(background: T, assetId: string): T | { enabled: false } {
   if (!isRecord(background)) return background;
@@ -346,7 +347,9 @@ export function stripReviewAssetReference(
     revision: workspace.revision + 1,
     updatedAt,
   } satisfies VideoWorkspace;
-  const parsed = parseVideoWorkspace(candidate);
+  const parsed = isRampWorkspace(candidate)
+    ? inspectVideoWorkspace(candidate, readSpeedRamps).workspace
+    : parseVideoWorkspace(candidate);
   if (!parsed || collectReviewAssetReferences(parsed).has(assetId)) {
     throw new Error('Quick-edit asset removal could not be validated.');
   }

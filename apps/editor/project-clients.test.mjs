@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { projectClients, projectRequests } from './project-clients.mjs';
 
@@ -236,4 +237,269 @@ test('releases the correct navigation veto on disconnect and fences stale marks'
     [owner, false, true],
     [owner, false, false],
   ]);
+});
+
+test('routes project duplication only for the current host selection and deduplicates retry', async (t) => {
+  const { connectProjects } = await import('./project-clients.mjs');
+  const generation = crypto.randomUUID(),
+    version = crypto.randomUUID();
+  const calls = [];
+  globalThis.sniptaleLibraryCommand = {
+    session: () => generation,
+    duplicate: (...args) => {
+      calls.push(args);
+      return 'copy';
+    },
+  };
+  t.after(() => {
+    delete globalThis.sniptaleLibraryCommand;
+  });
+  const clients = await connectProjects(
+    {
+      evaluate: async (fn, input) => (input === undefined ? undefined : fn(input)),
+      exposeBinding: () => {},
+    },
+    { disconnect() {} }
+  );
+  const socket = { readyState: 1 };
+  const packet = {
+    type: 'edit',
+    requestId: crypto.randomUUID(),
+    generation,
+    version,
+    change: { kind: 'duplicate-project' },
+  };
+  assert.equal((await clients.request(socket, packet)).accepted, 'copy');
+  assert.equal((await clients.request(socket, packet)).accepted, 'copy');
+  assert.deepEqual(calls, [[generation, version]]);
+});
+
+test('routes folder reads and replays a placement once in the same Gallery generation', async (t) => {
+  const { connectProjects } = await import('./project-clients.mjs');
+  const generation = crypto.randomUUID();
+  const calls = [];
+  globalThis.sniptaleLibraryCommand = {
+    session: () => generation,
+    readFolders: (current, query) => {
+      assert.equal(current, generation);
+      return { enabled: query.enabled };
+    },
+    folderChange: (current, input) => {
+      calls.push([current, input]);
+      return { revision: 'saved' };
+    },
+  };
+  t.after(() => {
+    delete globalThis.sniptaleLibraryCommand;
+  });
+  const clients = await connectProjects(
+    {
+      evaluate: async (fn, input) => (input === undefined ? undefined : fn(input)),
+      exposeBinding: () => {},
+    },
+    { disconnect() {} }
+  );
+  const socket = { readyState: 1 };
+  const query = { kind: 'library-folders', surface: 'gallery', enabled: true };
+  const read = await clients.request(socket, {
+    type: 'read',
+    requestId: crypto.randomUUID(),
+    generation,
+    query,
+  });
+  assert.deepEqual(read.accepted, { enabled: true });
+  const input = {
+    command: {
+      type: 'create',
+      id: 'a',
+      name: 'Group',
+      tree: 'files',
+      parentId: null,
+      expectedRevision: 'initial',
+      commandId: crypto.randomUUID(),
+    },
+    targets: [],
+  };
+  const packet = {
+    type: 'edit',
+    requestId: crypto.randomUUID(),
+    generation,
+    version: generation,
+    change: { kind: 'folder-change', input },
+  };
+  const first = await clients.request(socket, packet);
+  assert.deepEqual(first.accepted, { revision: 'saved' });
+  assert.deepEqual(await clients.request(socket, { ...packet, recover: true }), first);
+  assert.deepEqual(calls, [[generation, input]]);
+});
+
+test('reconnect and revoked settings grant', async (t) => {
+  const { connectProjects } = await import('./project-clients.mjs');
+  const { settingsAccess } = await import('./settings-access.mjs');
+  let now = 0;
+  const settings = settingsAccess(() => now);
+  const generation = randomUUID();
+  const messages = [];
+  const socket = { readyState: 1, send() {} };
+  const observer = { readyState: 1, send: (raw) => messages.push(JSON.parse(raw)) };
+  const overrides = { accent: '#2A765A', legacy: true };
+  const light = { selected: 'nature', overrides: { nature: overrides } };
+  const palettes = { schemaVersion: 2, light, dark: { selected: 'sniptale', overrides: {} } };
+  const hidden = { ...light, overrides: { ...light.overrides, warm: { secondary: '#737373' } } };
+  const expected = { generation: randomUUID(), revision: 0 };
+  const privateValue = {
+    status: 'ready',
+    version: { ...expected, revision: 1 },
+    palettes: { ...palettes, light: hidden },
+  };
+  const appearance = { 'sniptale-interface-palettes': palettes };
+  const restored = { ...palettes, light: { selected: 'neutral', overrides: {} } };
+  const restoredAppearance = { 'sniptale-interface-palettes': restored };
+  const frame = {};
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const published = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  let writes = 0;
+  const page = {
+    evaluate: (fn, input) => (String(fn).includes('addEventListener') ? undefined : fn(input)),
+    mainFrame: () => frame,
+    exposeBinding(name, binding) {
+      if (name !== 'sniptalePaletteAuthorized') return;
+      globalThis.sniptalePaletteAuthorized = async (ticket) => {
+        assert.equal(binding({ frame: {} }, ticket), false);
+        const admitted = binding({ frame }, ticket);
+        assert.equal(binding({ frame }, ticket), false);
+        return admitted;
+      };
+    },
+  };
+  globalThis.sniptaleLibraryCommand = {
+    inLibrary: () => true,
+    session: () => generation,
+    async configure(id, input, allowed) {
+      assert.equal(id, generation);
+      assert.equal(Object.hasOwn(input, 'grant'), false);
+      if (input.action === 'appearance') return appearance;
+      if (input.pause) {
+        entered.resolve();
+        await release.promise;
+      }
+      if (!(await allowed())) return { result: { status: 'unavailable' } };
+      if (input.action !== 'palette-change') return { result: privateValue };
+      if (input.conflict) return { result: { status: 'conflict' } };
+      writes++;
+      if (input.change?.action === 'undo') {
+        published.resolve();
+        await reply.promise;
+        const selected = { ...restored.light, overrides: { warm: hidden.overrides.warm } };
+        return {
+          result: {
+            status: 'ready',
+            version: { ...expected, revision: 2 },
+            palettes: { ...restored, light: selected },
+          },
+          appearance: restoredAppearance,
+        };
+      }
+      return { result: privateValue, appearance };
+    },
+  };
+  t.after(() => {
+    delete globalThis.sniptaleLibraryCommand;
+    delete globalThis.sniptalePaletteAuthorized;
+  });
+  const clients = await connectProjects(
+    page,
+    { library() {}, disconnect() {} },
+    null,
+    null,
+    settings
+  );
+  await clients.join(socket);
+  await clients.join(observer);
+  messages.length = 0;
+  const challenge = () =>
+    settings.challenge({
+      headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'iframe' },
+    });
+  let grant = settings.enter(socket, generation, challenge());
+  const packet = (action, extra) => ({
+    type: 'edit',
+    requestId: randomUUID(),
+    generation,
+    version: generation,
+    change: { kind: 'configure', grant, input: { action, ...extra } },
+  });
+  const read = (action) =>
+    clients.request(observer, {
+      type: 'read',
+      requestId: randomUUID(),
+      generation,
+      query: { kind: 'preferences', action },
+    });
+  assert.deepEqual((await read('appearance')).accepted, appearance);
+  for (const action of ['palette-prepare', 'palette-read', 'palette-change']) {
+    assert.equal((await read(action)).error, 'unavailable');
+    const command = packet(action);
+    assert.equal((await clients.request(observer, command)).error, 'denied');
+    const stale = { ...command, generation: randomUUID() };
+    assert.equal((await clients.request(socket, stale)).error, 'denied');
+  }
+  for (const action of ['palette-prepare', 'palette-read'])
+    assert.deepEqual((await clients.request(socket, packet(action))).accepted, privateValue);
+  const conflict = packet('palette-change', { conflict: true });
+  assert.deepEqual((await clients.request(socket, conflict)).accepted, { status: 'conflict' });
+  assert.equal(messages.length, 0);
+  const delayed = clients.request(socket, packet('palette-change', { pause: true }));
+  await entered.promise;
+  now += 900000;
+  release.resolve();
+  assert.equal((await delayed).error, 'denied');
+  assert.equal(writes, 0);
+  assert.equal(messages.length, 0);
+  grant = settings.enter(socket, generation, challenge());
+  const change = {
+    action: 'apply',
+    mode: 'light',
+    family: 'nature',
+    overrides,
+    contrastAcceptance: {
+      action: 'apply',
+      expected,
+      mode: 'light',
+      family: 'nature',
+      selected: 'nature',
+      overrides: light.overrides,
+    },
+  };
+  const apply = packet('palette-change', { schemaVersion: 2, expected, change });
+  const result = await clients.request(socket, apply);
+  assert.deepEqual(result.accepted, privateValue);
+  assert.deepEqual(await clients.request(socket, apply), result);
+  assert.deepEqual(messages, [{ preferences: { area: 'local', values: appearance } }]);
+  assert.equal(writes, 1);
+  const undo = packet('palette-change', {
+    schemaVersion: 2,
+    expected: privateValue.version,
+    change: { action: 'undo', mode: 'light', family: 'nature', selected: 'neutral', overrides: {} },
+  });
+  assert.equal((await clients.request(observer, undo)).error, 'denied');
+  const restoring = clients.request(socket, undo);
+  await Promise.race([published.promise, restoring]);
+  settings.revoke(socket, grant);
+  reply.resolve();
+  const denied = { requestId: undo.requestId, generation, error: 'denied' };
+  assert.deepEqual(await restoring, denied);
+  assert.deepEqual(await clients.request(socket, { ...undo, recover: true }), denied);
+  assert.equal(messages.length, 2);
+  assert.deepEqual(messages[1], { preferences: { area: 'local', values: restoredAppearance } });
+  assert.equal(writes, 2);
+  grant = settings.enter(socket, generation, challenge());
+  const freshRead = packet('palette-read');
+  assert.equal((await clients.request(socket, freshRead)).accepted.status, 'ready');
+  clients.disconnect(socket);
+  assert.equal((await clients.request(socket, freshRead)).error, 'denied');
+  assert.equal((await clients.request(socket, apply)).error, 'denied');
+  assert.equal(writes, 2);
 });

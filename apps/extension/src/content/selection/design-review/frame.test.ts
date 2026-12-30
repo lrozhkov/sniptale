@@ -72,7 +72,8 @@ describe('design review frame', () => {
     showDesignReviewFrame(target, true);
     expect(firstFrame?.dataset['state']).toBe('selected');
     expect(firstFrame?.style.border).toBe('2px solid rgb(0, 0, 0)');
-    expect(firstFrame?.style.background).toBe('transparent');
+    expect(firstFrame?.style.backgroundColor).toBe('transparent');
+    expect(firstFrame?.style.backgroundImage).toBe('none');
 
     hideDesignReviewFrame();
     expect(firstFrame?.style.display).toBe('none');

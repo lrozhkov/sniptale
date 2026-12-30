@@ -5,8 +5,6 @@ import {
   AppWindow,
   Copy,
   Crop,
-  Film,
-  Library,
   MessageSquarePlus,
   MonitorPlay,
   MonitorUp,
@@ -37,7 +35,12 @@ import { useActiveTabCapabilities } from '../tab-access/capabilities';
 import { usePopupPageAccessRuntime, type PopupPageAccessRuntime } from '../runtime/page-access';
 import { PageAccessControls } from '../page-access/controls';
 import type { PopupStartupDescriptor } from '../startup/descriptor';
-import { ImageEditorIcon, ScenarioEditorIcon } from '@sniptale/ui/editor-chrome';
+import {
+  IrisGuidesTours,
+  IrisImageEditor,
+  IrisLibrary,
+  IrisVideoEditor,
+} from '../../../ui/application-icons';
 
 type MenuAction = {
   icon: ComponentType<{ className?: string }>;
@@ -63,11 +66,11 @@ function buildCaptureConfig(
 
 const workspaceActions = (launchVideoEditor: () => void) =>
   [
-    { icon: Library, labelKey: 'popup.home.libraryLabel', onClick: () => openLibrary() },
-    { icon: ImageEditorIcon, labelKey: 'popup.home.imageEditorLabel', onClick: openImageEditor },
-    { icon: Film, labelKey: 'popup.home.videoEditorLabel', onClick: launchVideoEditor },
+    { icon: IrisLibrary, labelKey: 'popup.home.libraryLabel', onClick: () => openLibrary() },
+    { icon: IrisImageEditor, labelKey: 'popup.home.imageEditorLabel', onClick: openImageEditor },
+    { icon: IrisVideoEditor, labelKey: 'popup.home.videoEditorLabel', onClick: launchVideoEditor },
     {
-      icon: ScenarioEditorIcon,
+      icon: IrisGuidesTours,
       labelKey: 'popup.home.scenarioEditorLabel',
       onClick: openScenarioEditor,
     },
@@ -312,25 +315,31 @@ function MenuCaptureActions(props: {
   pendingAction: string | null;
   onCapture(actionKey: string, mode: ScreenshotCaptureConfig['screenshotMode']): Promise<void>;
 }) {
+  const pending = props.pendingAction !== null ? translate('popup.home.capturePendingLabel') : null;
   return (
     <div className="grid grid-cols-3 gap-2">
-      {getCaptureActions().map(({ icon: Icon, label, hint, mode }) => (
-        <button
-          key={mode}
-          type="button"
-          className={CAPTURE_BUTTON_CLASS_NAME}
-          disabled={Boolean(props.disabledReason) || props.pendingAction !== null}
-          data-popup-hint={props.disabledReason ?? hint}
-          onClick={() => void props.onCapture(`download:${mode}`, mode)}
-        >
-          <Icon className={CAPTURE_ICON_CLASS_NAME} />
-          <span className={CAPTURE_LABEL_CLASS_NAME}>
-            {props.pendingAction === `download:${mode}`
-              ? translate('popup.home.capturePendingLabel')
-              : label}
-          </span>
-        </button>
-      ))}
+      {getCaptureActions().map(({ icon: Icon, label, hint, mode }) => {
+        const action = `download:${mode}`;
+        const current = props.pendingAction === action;
+        const caption = current ? pending : label;
+        return (
+          <button
+            key={mode}
+            type="button"
+            className={CAPTURE_BUTTON_CLASS_NAME}
+            disabled={Boolean(props.disabledReason) || props.pendingAction !== null}
+            data-popup-hint={props.disabledReason ?? hint}
+            data-hint-label={caption}
+            data-hint-description={
+              props.disabledReason ?? (current ? undefined : (pending ?? hint))
+            }
+            onClick={() => void props.onCapture(action, mode)}
+          >
+            <Icon className={CAPTURE_ICON_CLASS_NAME} />
+            <span className={CAPTURE_LABEL_CLASS_NAME}>{caption}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -347,33 +356,34 @@ function MenuQuickScenarios(props: {
   ): Promise<void>;
   onRecordTab(): void;
 }) {
+  const pending = props.pendingAction !== null ? translate('popup.home.capturePendingLabel') : null;
   const scenarios = [
     {
       icon: Paintbrush,
       label: translate('popup.home.quickEditTabLabel'),
-      title: props.disabledReason ?? translate('popup.home.quickEditTabHint'),
-      disabled: Boolean(props.disabledReason) || props.pendingAction !== null,
+      reason: props.disabledReason,
+      hint: translate('popup.home.quickEditTabHint'),
       onClick: () => void props.onCapture('edit-tab', 'visible', 'edit'),
     },
     {
       icon: Copy,
       label: translate('popup.home.quickCopyTabLabel'),
-      title: props.disabledReason ?? translate('popup.home.quickCopyTabHint'),
-      disabled: Boolean(props.disabledReason) || props.pendingAction !== null,
+      reason: props.disabledReason,
+      hint: translate('popup.home.quickCopyTabHint'),
       onClick: () => void props.onCapture('copy-tab', 'visible', 'copy'),
     },
     {
       icon: MonitorUp,
       label: translate('popup.home.quickDesktopEditLabel'),
-      title: props.desktopDisabledReason ?? translate('popup.home.quickDesktopEditHint'),
-      disabled: Boolean(props.desktopDisabledReason) || props.pendingAction !== null,
+      reason: props.desktopDisabledReason,
+      hint: translate('popup.home.quickDesktopEditHint'),
       onClick: () => void props.onCapture('edit-desktop', 'desktop', 'edit'),
     },
     {
       icon: MonitorPlay,
       label: translate('popup.home.quickRecordTabLabel'),
-      title: props.recordDisabledReason ?? translate('popup.home.quickRecordTabHint'),
-      disabled: Boolean(props.recordDisabledReason) || props.pendingAction !== null,
+      reason: props.recordDisabledReason,
+      hint: translate('popup.home.quickRecordTabHint'),
       onClick: props.onRecordTab,
     },
   ];
@@ -385,8 +395,10 @@ function MenuQuickScenarios(props: {
           key={label}
           type="button"
           className={QUICK_SCENARIO_BUTTON_CLASS_NAME}
-          disabled={scenario.disabled}
-          data-popup-hint={scenario.title}
+          disabled={Boolean(scenario.reason) || props.pendingAction !== null}
+          data-popup-hint={scenario.reason ?? scenario.hint}
+          data-hint-label={label}
+          data-hint-description={scenario.reason ?? pending ?? scenario.hint}
           onClick={scenario.onClick}
         >
           <Icon className={MENU_SMALL_ICON_CLASS_NAME} />
@@ -431,6 +443,7 @@ function MenuWorkspace({ launchVideoEditor }: { launchVideoEditor(): void }) {
         {workspaceActions(launchVideoEditor).map(({ icon: Icon, labelKey, onClick }) => (
           <button
             key={labelKey}
+            data-hint-label={translate(labelKey)}
             type="button"
             className={QUICK_SCENARIO_BUTTON_CLASS_NAME}
             onClick={onClick}
@@ -461,18 +474,22 @@ function MenuToolbarButton({
   mode: ToolbarWorkingMode;
   onOpen(mode: ToolbarWorkingMode): Promise<void>;
 }) {
+  const label = translate(labelKey);
+  const hint = disabledReason ?? translate(hintKey);
   return (
     <button
       type="button"
       className={QUICK_SCENARIO_BUTTON_CLASS_NAME}
       data-ui={`popup.menu.tool-action.${mode}`}
-      data-popup-hint={disabledReason ?? translate(hintKey)}
+      data-popup-hint={hint}
+      data-hint-label={label}
+      data-hint-description={hint}
       disabled={Boolean(disabledReason)}
       onClick={() => void onOpen(mode)}
     >
       <Icon className={MENU_SMALL_ICON_CLASS_NAME} />
       <span className="sniptale-interface-label min-h-6 text-[10px] font-medium leading-3">
-        {translate(labelKey)}
+        {label}
       </span>
     </button>
   );

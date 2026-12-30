@@ -4,6 +4,7 @@ import { cancelReviewRemoteJob, keepReviewRemoteJobAlive } from './remote-job-po
 import { browserRuntime } from '@sniptale/platform/browser/runtime';
 import {
   AUDIO_JOB_PORT_NAME,
+  isAudioDraftJobScope,
   isScenarioSpeechScope,
   AUDIO_JOB_TIMEOUT_MS,
   AUDIO_JOB_KEEPALIVE_MS,
@@ -55,11 +56,11 @@ export function runReviewSpeechJob(
     let cancellationCleanup: Promise<void> = Promise.resolve();
     const cancelled = () => finish(undefined, new DOMException('Cancelled', 'AbortError'));
     const cancel = () => {
-      if (!isScenarioSpeechScope(start.scope)) {
+      if (!isScenarioSpeechScope(start.scope) && !isAudioDraftJobScope(start.scope)) {
         cancelReviewRemoteJob(port, start.requestId, finish);
         return;
       }
-      // Scenario Apply waits for worker settlement so an accepted import cannot race a paid scope.
+      // Wait for settlement and discard any staged audio that crossed the cancellation in flight.
       cancelling = true;
       controller.abort();
       try {

@@ -6,6 +6,7 @@ import type {
   AIConnectionObservation,
   AIModelOperationObservations,
 } from './ai-catalog';
+import type { InteractionPatch, InteractionPreferences } from './interaction';
 import type { PageLaunchPreferences } from '../page-launch';
 import type { QuickActionAppearance } from '../quick-action-appearance';
 import type { AIModelAudioParameters, AIModelOperation } from './model-operation';
@@ -216,6 +217,7 @@ export interface LocalStoragePolicy {
 import type { FilenameRules } from '../../features/file-naming/rules';
 
 export interface Settings {
+  interaction?: InteractionPreferences;
   pageLaunch?: PageLaunchPreferences;
   /** Undefined selects defaults; null records an unusable stored rule and selects strict fallback. */
   filenameRules?: FilenameRules | null;
@@ -253,6 +255,7 @@ export type ScreenshotCapturePreferences = ScreenshotImagePreferences & {
 
 export type NormalizedSettings = Omit<
   Settings,
+  | 'interaction'
   | 'externalSnapshotAssetRedirectsEnabled'
   | 'externalSnapshotLinksEnabled'
   | 'exportResourceLimits'
@@ -260,6 +263,7 @@ export type NormalizedSettings = Omit<
   | 'localStoragePolicy'
   | 'pagePackageCaptureTiming'
 > & {
+  interaction: InteractionPreferences;
   externalSnapshotAssetRedirectsEnabled: boolean;
   externalSnapshotLinksEnabled: boolean;
   exportResourceLimits: ExportResourceLimits;
@@ -270,6 +274,7 @@ export type NormalizedSettings = Omit<
 
 export type SettingsPatch = Omit<
   Partial<Settings>,
+  | 'interaction'
   | 'contentToolbar'
   | 'pageLaunch'
   | 'contextMenu'
@@ -283,6 +288,7 @@ export type SettingsPatch = Omit<
   | 'saveCapturesToGallery'
   | 'voiceInput'
 > & {
+  interaction?: InteractionPatch;
   contentToolbar?: Partial<ContentToolbarPreferences>;
   pageLaunch?: Partial<PageLaunchPreferences>;
   contextMenu?: Partial<ContextMenuSettings>;

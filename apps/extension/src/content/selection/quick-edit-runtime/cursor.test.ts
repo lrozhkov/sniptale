@@ -84,7 +84,7 @@ describe('quick edit cursor enablement', () => {
       /\.sniptale-extension-surface[\s\S]*?cursor:\s*default\s*!important;/
     );
     expect(stylesheet).toMatch(
-      /\.sniptale-extension-surface[\s\S]*?button:not\(:disabled\)[\s\S]*?cursor:\s*pointer\s*!important;/
+      /\.sniptale-extension-surface[\s\S]*?button:not\(:disabled\)[\s\S]*?cursor:\s*var\(--sniptale-action-cursor, pointer\);/
     );
 
     const style = document.createElement('style');
@@ -106,6 +106,8 @@ describe('quick edit cursor enablement', () => {
     expect(getComputedStyle(paragraph).cursor).toBe('default');
     expect(getComputedStyle(document.body).userSelect).toBe('text');
     expect(getComputedStyle(toolbarButton).cursor).toBe('pointer');
+    toolbar.style.setProperty('--sniptale-action-cursor', 'crosshair');
+    expect(getComputedStyle(toolbarButton).cursor).toBe('crosshair');
 
     document.body.classList.add('sniptale-quick-edit-text-cursor');
     expect(getComputedStyle(paragraph).cursor).toBe('text');

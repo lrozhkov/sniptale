@@ -7,14 +7,18 @@ import {
   videoPartBytes,
   presentationVideoBytes,
   presentationVideoName,
+  editingFontName,
   guideTool,
+  exportCapabilitiesTool,
   desktopTools,
   editorSignal,
+  diagnosticTools,
+  editingProtocolVersion,
   showSessionTool,
 } from '@sniptale/runtime-contracts/video/editing';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
-import { createServer, request } from 'node:http';
+import { Agent, createServer, request } from 'node:http';
 import { createConnection } from 'node:net';
 import { basename, isAbsolute, extname } from 'node:path';
 import { open } from 'node:fs/promises';
@@ -23,6 +27,8 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 
 // A JSON editing request cannot supply this private discriminator.
 const privateCommand = Symbol('private-command');
+const apiHeader = 'x-sniptale-editor-api';
+const commandRoute = (path) => path === '/' || path === '/mcp';
 
 export async function readConfiguration(stream) {
   try {
@@ -186,7 +192,9 @@ async function grantImage(images, path, temporary = false) {
   if (
     typeof path !== 'string' ||
     !isAbsolute(path) ||
-    (!/\.(png|jpe?g|webp)$/i.test(path) && !presentationVideoName.test(path))
+    (!/\.(png|jpe?g|webp)$/i.test(path) &&
+      !presentationVideoName.test(path) &&
+      !editingFontName.test(path))
   )
     throw new Error('invalid-image');
   const file = await open(path, 'r');
@@ -199,7 +207,8 @@ async function grantImage(images, path, temporary = false) {
     if (
       !stat.isFile() ||
       !stat.size ||
-      stat.size > (video ? presentationVideoBytes : 16 * 2 ** 20) ||
+      stat.size >
+        (video ? presentationVideoBytes : (editingFontName.test(path) ? 12 : 16) * 2 ** 20) ||
       images.size >= 16 ||
       images.has(key)
     )
@@ -330,6 +339,24 @@ export async function listen(
       if (!windows && req.method === 'GET' && req.url === '/session')
         return res.end(JSON.stringify({ value: instance }));
       if (req.headers['x-sniptale-instance'] !== instance) throw new Error('closed');
+      if (req.method === 'POST' && req.url === '/editor-api')
+        return res.end(
+          JSON.stringify({ value: { instance, editorApiVersion: editingProtocolVersion } })
+        );
+      const compatible = req.headers[apiHeader] === String(editingProtocolVersion);
+      const command =
+        req.method === 'POST' && commandRoute(req.url)
+          ? await body(req, compatible ? 2 ** 20 : 1024)
+          : undefined;
+      if (journal && diagnosticTools.some((tool) => tool.name === command?.type)) {
+        const value = await journal.query(
+          command,
+          diagnostics,
+          req.headers[apiHeader] !== undefined
+        );
+        return res.end(JSON.stringify({ value }));
+      }
+      if (!compatible) throw Error('incompatible-editor-api');
       if (req.method === 'POST' && req.url === '/audio-grants')
         return res.end(JSON.stringify({ value: startupAudio }));
       if (req.method === 'POST' && ticket && req.url === '/ticket')
@@ -406,23 +433,18 @@ export async function listen(
         journal.record('delivery', signal.data, signal.data === 'accepted' ? 'info' : 'warn');
         return res.end(JSON.stringify({ value: true }));
       }
-      if (req.method !== 'POST' || (req.url !== '/' && req.url !== '/mcp'))
-        throw new Error('invalid-request');
-      const command = await body(req, 2 ** 20);
+      if (command === undefined) throw new Error('invalid-request');
       if (command?.type === showSessionTool.name) {
         if (!present || !showSessionTool.request.safeParse(command).success)
           throw Error('invalid-request');
         await present(false);
         return res.end(JSON.stringify({ value: { requested: true } }));
       }
-      const value =
-        journal && ['diagnostics.logs', 'diagnostics.doctor'].includes(command?.type)
-          ? await journal.query(command, diagnostics)
-          : await ordinary(
-              command,
-              req.url === '/mcp' ? 'mcp' : 'cli',
-              desktop.owner(req.headers['x-sniptale-thread'])
-            );
+      const value = await ordinary(
+        command,
+        req.url === '/mcp' ? 'mcp' : 'cli',
+        desktop.owner(req.headers['x-sniptale-thread'])
+      );
       res.end(JSON.stringify({ value }));
     } catch (error) {
       res.statusCode = 400;
@@ -460,15 +482,21 @@ export async function listen(
 // Waiting belongs to the requesting client. Never hold the editor command queue while polling.
 async function waitForOutput(command, send, mcp, signal) {
   const preview = command.type === 'preview.range';
-  const waitMs = command.waitMs ?? (!preview && mcp ? 20000 : 0);
+  const starting = command.type === 'export.start';
+  const waitMs =
+    command.waitMs === undefined ? (!preview && !starting && mcp ? 20000 : 0) : command.waitMs;
   if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > 30000) throw Error('invalid-request');
   if (signal?.aborted) throw Error('cancelled');
   const deadline = Date.now() + waitMs;
-  const jobId = preview ? command.requestId : command.jobId;
+  const jobId = preview || starting ? command.requestId : command.jobId;
   const status = { type: 'export.status', jobId, waitMs: 0 };
-  let job = await send(command);
+  // A client wait is not part of the idempotent export request.
+  const input = { ...command };
+  if (starting) delete input.waitMs;
+  let job = await send(input);
   for (;;) {
-    if (job.jobId !== jobId || (preview && job.version !== command.version)) throw Error('stale');
+    if (job.jobId !== jobId || ((preview || starting) && job.version !== command.version))
+      throw Error('stale');
     if (signal?.aborted) {
       if (preview && job.state === 'running') await send({ type: 'export.cancel', jobId });
       throw Error('cancelled');
@@ -485,6 +513,66 @@ async function waitForOutput(command, send, mcp, signal) {
   }
 }
 
+async function supportsEditorApi(endpoint, options, instance) {
+  try {
+    const api = await send(endpoint, { ...options, path: '/editor-api' }, undefined, {
+      limit: 512,
+    });
+    return api?.instance === instance && api.editorApiVersion === editingProtocolVersion;
+  } catch (error) {
+    if (editingProtocolVersion !== 1 || error.message !== 'invalid-request') throw error;
+  }
+  // The earlier v1 service confirms its API only in a versioned doctor reply.
+  const command = { type: 'diagnostics.doctor' };
+  const value = await send(endpoint, { ...options, path: '/' }, command, {
+    reuse: true,
+    limit: 4096,
+  });
+  const doctor = diagnosticTools.find((tool) => tool.name === command.type).output.safeParse(value);
+  return (
+    doctor.success &&
+    doctor.data.server &&
+    doctor.data.editorApiVersion === 1 &&
+    doctor.data.packageVersion !== undefined &&
+    doctor.data.buildId !== undefined &&
+    doctor.data.browser === (doctor.data.session !== null)
+  );
+}
+
+function rejectUnknownApi(error) {
+  if (error.code || error.message === 'closed') throw error;
+  throw Error('incompatible-editor-api');
+}
+
+async function postEditor(endpoint, instance, path, command, thread) {
+  const headers = { 'x-sniptale-instance': instance, [apiHeader]: String(editingProtocolVersion) };
+  const diagnostic =
+    commandRoute(path) && diagnosticTools.find((tool) => tool.name === command?.type);
+  if (diagnostic) {
+    const input = diagnostic.request.safeParse(command);
+    if (!input.success) throw Error('invalid-request');
+    const value = await send(endpoint, { method: 'POST', path, headers }, input.data).catch(
+      rejectUnknownApi
+    );
+    const result = diagnostic.output.safeParse(value);
+    if (!result.success) throw Error('incompatible-editor-api');
+    return result.data;
+  }
+  // The profile endpoint can be replaced between calls. Never write a payload to a fresh socket.
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const options = { method: 'POST', headers, agent };
+  try {
+    const compatible = await supportsEditorApi(endpoint, options, instance).catch(rejectUnknownApi);
+    if (!compatible) throw Error('incompatible-editor-api');
+    if (path === '/editor-api') return;
+    if (typeof thread === 'string' && /^[a-f0-9-]{36}$/.test(thread))
+      headers['x-sniptale-thread'] = thread;
+    return await send(endpoint, { ...options, path }, command, { reuse: true });
+  } finally {
+    agent.destroy();
+  }
+}
+
 export async function connect(socketPath, { audio = [], media = [], trackTypes, catalog } = {}) {
   const windows = process.platform === 'win32';
   const instance = windows
@@ -493,20 +581,7 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
   if (typeof instance !== 'string' || !/^[0-9a-f-]{36}$/.test(instance)) throw new Error('closed');
   const endpoint = windows ? pipe(instance) : socketPath;
   const post = (path, command, thread) =>
-    send(
-      endpoint,
-      {
-        method: 'POST',
-        path,
-        headers: {
-          'x-sniptale-instance': instance,
-          ...(typeof thread === 'string' && /^[a-f0-9-]{36}$/.test(thread)
-            ? { 'x-sniptale-thread': thread }
-            : {}),
-        },
-      },
-      command
-    ).catch((error) => {
+    postEditor(endpoint, instance, path, command, thread).catch((error) => {
       if (error.code === 'EPERM' || error.code === 'EACCES')
         throw new Error('editor-access-denied', { cause: error });
       if (error.code) throw new Error('closed', { cause: error });
@@ -525,8 +600,11 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
       const { action, field } = parsed.data;
       if (field !== undefined && action) throw Error('invalid-request');
       const examples =
+        'Use editor.guide action narration for paid voice.generate from text with optional subtitles. ' +
         'Save before audio.import {target:"music", file:"music.wav", at:0, volume:0.18, fadeOut:1}. ' +
         'Export saved edits with export.start {format:"video",settings:{frameRate:30},verify:true}. ' +
+        'Use editor.guide with action render for an Advanced AV1 example in WebM. ' +
+        'Use settings.frameRate 0 for the source rate, or choose 24, 30, or 60 FPS. ' +
         'Include the current version for each write.';
       return {
         audio: [
@@ -539,10 +617,20 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
               JSON.stringify(actionHelp(await catalog(), action ?? 'index')),
       };
     }
+    if (command?.type === exportCapabilitiesTool.name) {
+      const parsed = exportCapabilitiesTool.request.safeParse(command);
+      if (!parsed.success) throw Error('invalid-request');
+      const value = await post(mcp ? '/mcp' : '/', parsed.data, thread);
+      const result = exportCapabilitiesTool.output.safeParse(value);
+      if (!result.success) throw Error('unknown-result');
+      if (result.data.version !== parsed.data.version) throw Error('stale');
+      return result.data;
+    }
     if (automaticRequestId(command?.type) && !Object.hasOwn(command, 'requestId'))
       command = { ...command, requestId: randomUUID() };
     if (
       command?.type === 'export.status' ||
+      (command?.type === 'export.start' && command.waitMs !== undefined) ||
       (command?.type === 'preview.range' && command.waitMs)
     ) {
       return waitForOutput(
@@ -578,10 +666,12 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
       : post(mcp ? '/mcp' : '/', command, thread);
   };
   const call = (command, signal) => invoke(command, false, undefined, signal);
+  call.checkApi = () => post('/editor-api');
   call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
   call.signal = (event) => post('/signal', event);
   call.preview = (uri) => post('/preview', uri);
   call.mcp = Object.assign((command, signal) => invoke(command, true, undefined, signal), {
+    checkApi: call.checkApi,
     preview: call.preview,
     heartbeat: call.heartbeat,
     signal: call.signal,
@@ -597,7 +687,13 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
     if (!tool) {
       if (
         typeof _meta?.threadId === 'string' &&
-        (automaticRequestId(name) || name === 'voice.generate' || name === 'voice.attach')
+        (automaticRequestId(name) ||
+          name === exportCapabilitiesTool.name ||
+          name === 'voice.generate' ||
+          name === 'voice.attach' ||
+          name === 'montage.source' ||
+          name === 'templates.read' ||
+          (name === 'tracks.read' && args?.catalog?.kind === 'fonts'))
       )
         return invoke({ ...args, type: name }, true, _meta.threadId, signal);
       return;
@@ -614,12 +710,20 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
   return call;
 }
 
-async function send(socketPath, options, command) {
+async function send(socketPath, options, command, { reuse = false, limit = 64 * 2 ** 20 } = {}) {
   const req = request({ socketPath, agent: false, ...options });
   const response = once(req, 'response');
-  req.end(JSON.stringify(command));
+  if (reuse && !req.reusedSocket) req.destroy(Error('closed'));
+  else req.end(JSON.stringify(command));
   const [stream] = await response;
-  const result = await body(stream, 64 * 2 ** 20);
-  if (result.error) throw new Error(result.error);
+  const result = await body(stream, limit);
+  if (
+    stream.statusCode === 400 &&
+    typeof result?.error === 'string' &&
+    !Object.hasOwn(result, 'value')
+  )
+    throw new Error(result.error);
+  if (stream.statusCode !== 200 || !result || Object.hasOwn(result, 'error'))
+    throw Error('unknown-result');
   return result.value;
 }

@@ -1,3 +1,5 @@
+import { SpeedRamp } from './speed-ramp';
+import { reviewSegmentResultTime, reviewSegmentSourceTime } from './time-segment';
 import { planReviewCutTransitions, snapReviewRange } from './cuts';
 import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
 import type { ReviewAnchor, ReviewEdit } from './types';
@@ -13,10 +15,7 @@ export type ReviewFragmentSelection = Extract<ReviewAnchor, { kind: 'range' }> &
 function sourceAt(segment: ReviewTimeSegment, time: number): number {
   if (time <= segment.resultStart || segment.kind === 'freeze') return segment.sourceStart;
   if (time >= segment.resultEnd) return segment.sourceEnd;
-  return Math.min(
-    segment.sourceEnd,
-    segment.sourceStart + (time - segment.resultStart) * segment.rate
-  );
+  return Math.min(segment.sourceEnd, reviewSegmentSourceTime(segment, time));
 }
 
 function resultProjection(map: readonly ReviewTimeSegment[], result: Bounds) {
@@ -54,10 +53,9 @@ function sourceFragmentOffset(map: readonly ReviewTimeSegment[], time: number): 
     (part) => time < part.sourceEnd || (part.kind === 'freeze' && time === part.sourceStart)
   );
   if (!segment) return map.at(-1)?.resultEnd ?? 0;
-  return (
-    segment.resultStart +
-    (segment.rate > 0 && segment.kind !== 'cut' ? (time - segment.sourceStart) / segment.rate : 0)
-  );
+  return segment.rate > 0 && segment.kind !== 'cut'
+    ? reviewSegmentResultTime(segment, time)
+    : segment.resultStart;
 }
 
 /** Trim a temporary export. The requested clock names the clip, and result bounds align its effects. */
@@ -117,7 +115,19 @@ export function createReviewFragment(args: {
     if (!(start < end && edit.start < end && edit.end > start)) return [];
     // Preserve the authored phase and split for a partial transition.
     if (edit.kind === 'transition') return [edit];
-    return [{ ...edit, start: Math.max(start, edit.start), end: Math.min(end, edit.end) }];
+    const clipped = { ...edit, start: Math.max(start, edit.start), end: Math.min(end, edit.end) };
+    if (edit.kind === 'speed' && edit.ramp) {
+      const motion = SpeedRamp.restore(edit.ramp, edit.rate, edit.start, edit.end);
+      return [
+        {
+          ...edit,
+          start: clipped.start,
+          end: clipped.end,
+          ramp: motion.store(clipped.start, clipped.end),
+        },
+      ];
+    }
+    return [clipped];
   });
 
   const ids = new Set(args.edits.map((edit) => edit.id));

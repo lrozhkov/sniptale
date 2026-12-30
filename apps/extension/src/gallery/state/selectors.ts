@@ -20,7 +20,7 @@ import type {
   GalleryViewMode,
   SortMode,
 } from './types';
-import { isGalleryMediaItem, type GalleryItem } from '../library/items';
+import { type GalleryItem } from '../library/items';
 import { createGalleryDateFormatter } from '../library/ui/date';
 import { getGalleryDateBucketLabel } from './date-facets';
 import {
@@ -475,7 +475,7 @@ export function collapseGalleryRecordingGroups(items: GalleryItem[]): GalleryIte
   const emittedGroups = new Set<string>();
 
   return items.filter((item) => {
-    if (!isGalleryMediaItem(item) || !item.recordingGroupView) {
+    if (!item.recordingGroupView) {
       return true;
     }
 
@@ -492,12 +492,12 @@ export function getActiveStorageBarClass(
   pressure: 'critical' | 'warning' | 'normal' | undefined
 ): string {
   if (pressure === 'critical') {
-    return 'bg-rose-500';
+    return 'bg-[var(--sniptale-color-text-danger)]';
   }
 
   if (pressure === 'warning') {
-    return 'bg-amber-400';
+    return 'bg-[var(--sniptale-color-text-warning)]';
   }
 
-  return 'bg-emerald-400';
+  return 'bg-status-success';
 }

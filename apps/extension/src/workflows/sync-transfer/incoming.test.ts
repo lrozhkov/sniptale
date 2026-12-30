@@ -16,9 +16,11 @@ import { createScenarioProjectEntry } from '../../composition/persistence/scenar
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { parseRootEnvelope } from '../media-hub-backup/v6/codec';
+import { StagedObjectIntegrityMismatch } from '../media-hub-backup/v6/staging';
 import { projectSyncCatalog } from './catalog-graph';
 import { createSyncAttempt, hashSyncText, parseSyncAttemptText } from './wire-record';
 import { prepareCatalogReplica, applyCatalogDeletion } from './incoming';
+import { portableScenarioHistoryBlob } from './prepared-scenario';
 
 import {
   mediaId,
@@ -105,7 +107,10 @@ vi.mock('../../composition/persistence/sync-capture/replica-publication', () => 
 vi.mock('../../composition/persistence/sync-capture/apply-deletion', () => ({
   applyCatalogDeletionNative: io.deletion,
 }));
-vi.mock('../media-hub-backup/v6/staging', () => ({ stageRootObjects: io.stage }));
+vi.mock('../media-hub-backup/v6/staging', async (original) => ({
+  ...(await original<typeof import('../media-hub-backup/v6/staging')>()),
+  stageRootObjects: io.stage,
+}));
 beforeEach(() => {
   vi.clearAllMocks();
   resetIncomingTestIO(io);
@@ -264,6 +269,48 @@ it('uses a second physical alternative when the first original is missing', asyn
   });
   expect(journal.payload.input.sourceDigest).toBe(hashSyncText(f.selected.operationText));
   expect(f.reads).toHaveLength(2);
+});
+it('accepts a repaired attempt after a streamed digest failure without changing the receipt', async () => {
+  const f = await fixture(false, true);
+  const key = f.selected.objects[0]!.remoteKey;
+  f.data.set(key, new Blob(['bad']));
+  io.stage.mockImplementationOnce(
+    async (
+      args: Parameters<typeof import('../media-hub-backup/v6/staging').stageRootObjects>[0]
+    ) => {
+      const source = await args.readObject(args.objects[0]!);
+      await source.pipeTo(new WritableStream());
+      throw new StagedObjectIntegrityMismatch('Root object checksum does not match.');
+    }
+  );
+  const reserveObject = vi.fn();
+  const result = await prepareCatalogReplica({
+    ...f,
+    rootKind: 'media',
+    rootId: mediaId,
+    signal: new AbortController().signal,
+    downloadAllowance: { reserveObject },
+  });
+  expect(result.payload.input.sourceDigest).toBe(hashSyncText(f.selected.operationText));
+  expect(f.reads).toEqual([...f.data.keys()]);
+  expect(reserveObject).toHaveBeenCalledTimes(2);
+  expect(io.journal).toHaveBeenCalledOnce();
+});
+
+it('never retries a staging cleanup failure as remote corruption', async () => {
+  const f = await fixture(false, true);
+  const failure = new AggregateError([new StagedObjectIntegrityMismatch()], 'cleanup failed');
+  io.stage.mockRejectedValueOnce(failure);
+  await expect(
+    prepareCatalogReplica({
+      ...f,
+      rootKind: 'media',
+      rootId: mediaId,
+      signal: new AbortController().signal,
+    })
+  ).rejects.toBe(failure);
+  expect(io.stage).toHaveBeenCalledOnce();
+  expect(io.journal).not.toHaveBeenCalled();
 });
 it('rejects unreadable metadata, unavailable dependencies and cancellation before original downloads', async () => {
   const f = await fixture(true);
@@ -731,7 +778,7 @@ it('restores a parent-retained export to the same native identity on its first m
   expect(io.predecessor).toHaveBeenCalledWith(
     expect.objectContaining({
       expectedLocalGeneration: 0,
-      exportSource: { projectId: 'parent', sha256: sha },
+      exportSource: { projectId: 'parent', createdAt: projectExport.createdAt, sha256: sha },
     })
   );
   expect(io.restoreStaged).toHaveBeenCalledWith(
@@ -948,6 +995,38 @@ it('keeps an authored image document resource required when it is also the thumb
   expect(f.reads).toEqual([]);
 });
 
+it('reconstructs both Scenario editing branches with the published revision and temporary lifecycle', () => {
+  const project = createGuideProject('Guide', 'guide', 1);
+  const entry = createScenarioProjectEntry({
+    project,
+    existing: undefined,
+    updatedAt: 1,
+    editingHistory: {
+      version: 1,
+      past: [{ ...project, name: 'Before' }],
+      future: [{ ...project, name: 'After' }],
+    },
+  });
+  const published = {
+    ...entry,
+    lifecycle: { savedAt: null, storageClass: 'temporary' as const, updatedAt: 1 },
+    lastAcceptedActionId: '00000000-0000-4000-8000-000000000001',
+  };
+  const expected = encodePortableScenarioProjectEntry(published).editingHistory;
+  expect(expected).toBeDefined();
+  const local = {
+    ...entry,
+    workspaceRevision: published.workspaceRevision + 1,
+    lifecycle: { ...published.lifecycle, updatedAt: 27 },
+  };
+  const restored = portableScenarioHistoryBlob(local, published);
+  expect(portableScenarioHistoryBlob(local, { ...published, id: 'foreign' })).toBeUndefined();
+  expect(local.workspaceRevision).toBe(published.workspaceRevision + 1);
+  expect(local.lifecycle.updatedAt).toBe(27);
+  expect(local).not.toHaveProperty('lastAcceptedActionId');
+  return expect(restored?.text()).resolves.toBe(JSON.stringify(expected));
+});
+
 it('reuses canonical local Scenario history and immutable saved HTML without any remote binary GET', async () => {
   const f = await fixture();
   const project = createGuideProject('Guide', 'guide', 1);
@@ -965,6 +1044,10 @@ it('reuses canonical local Scenario history and immutable saved HTML without any
     )
   );
   const portableHistory = new Blob([JSON.stringify(history)], { type: 'application/json' });
+  expect(portableScenarioHistoryBlob({ ...entry, history: [] })).toBeUndefined();
+  const localHistory = portableScenarioHistoryBlob(entry);
+  expect(localHistory?.type).toBe(portableHistory.type);
+  expect(await localHistory?.text()).toBe(await portableHistory.text());
   const historySha = hashSyncText(JSON.stringify(history));
   const htmlRef = { ...ref('resident-html'), mimeType: 'text/html' };
   const envelope = parseRootEnvelope({

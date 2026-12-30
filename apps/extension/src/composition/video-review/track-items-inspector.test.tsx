@@ -153,6 +153,9 @@ it('navigates source and authored rows, filters, pages and removes through the a
     toggle(1);
     toggle(2);
     expect(host.querySelectorAll('[data-selected]')).toHaveLength(2);
+    const current = host.querySelectorAll('button[aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]?.closest('li')?.getAttribute('data-track-item')).toBe('focus1');
     await click('trackItemsClearSelection');
     expect(host.querySelectorAll('[data-selected]')).toHaveLength(0);
     const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -207,6 +210,39 @@ it('navigates source and authored rows, filters, pages and removes through the a
     toggle(0);
     await click('trackItemsDeleteSelected');
     expect(documentState.edits).toEqual([]);
+    const speechTrack = {
+      ...sequenceFixture().tracks[0]!,
+      gains: [{ id: 'one', start: 1, end: 3, volume: 0.5, fadeIn: 0, fadeOut: 0 }],
+    };
+    const removeOriginal = vi.fn();
+    const gainEditor = {
+      ...props,
+      audio: { ...props.audio, speechTrack, removeOriginal },
+      state: {
+        ...props.state,
+        advanced: {
+          ...advanced,
+          audio: {
+            ...advanced.audio,
+            original: { ...advanced.audio.original, ranges: speechTrack.gains },
+          },
+        },
+      },
+    };
+    Object.assign(documentState, { sequence: { ...sequenceFixture(), tracks: [speechTrack] } });
+    act(() => root.render(<ReviewTrackItemsInspector {...gainEditor} track="originalAudio" />));
+    toggle(1);
+    await click('trackItemsDeleteSelected');
+    expect(removeOriginal).toHaveBeenCalledWith('one');
+    const second = { ...speechTrack.gains[0]!, id: 'two', start: 4, end: 5 };
+    speechTrack.gains.push(second);
+    act(() =>
+      root.render(<ReviewTrackItemsInspector {...gainEditor} track="originalAudio" key="second" />)
+    );
+    toggle(0);
+    expect(host.textContent).toContain('trackItemsOneGain');
+    await click('trackItemsDeleteSelected');
+    expect(removeOriginal).toHaveBeenCalledTimes(1);
     Object.assign(documentState, { sequence: sequenceFixture() });
     await act(async () =>
       root.render(<ReviewTrackItemsInspector {...props} key="sequence" track="source" />)
@@ -682,6 +718,7 @@ it('moves checked graphic layers together and keeps content and screen stacks se
   const host = document.createElement('div');
   const root = createRoot(host);
   const reorder = vi.fn();
+  const open = vi.fn();
   const rows = ['back', 'middle', 'content', 'front'].map((id, layerOrder) => ({
     id,
     label: id,
@@ -693,21 +730,30 @@ it('moves checked graphic layers together and keeps content and screen stacks se
     removable: true,
     selection: { kind: 'annotation-effect' as const, id },
   }));
-  function render(locked: boolean) {
+  function render(locked: boolean, items = rows) {
     act(() =>
       root.render(
         <GraphicsLayers
-          rows={rows}
+          rows={items}
           locked={locked}
           disabled={false}
-          onOpen={vi.fn()}
+          onOpen={open}
           onReorder={reorder}
         />
       )
     );
   }
   try {
+    render(false, rows.slice(2));
+    expect(host.textContent).not.toContain('gallery.videoReview.graphicsLayersHint');
+    expect(host.querySelector('input, [draggable]')).toBeNull();
+    const buttons = host.querySelectorAll('button');
+    expect(buttons).toHaveLength(2);
+    act(() => buttons[1]!.click());
+    expect(open).toHaveBeenCalledWith(rows[2], buttons[1], true);
+    expect(reorder).not.toHaveBeenCalled();
     render(false);
+    expect(host.textContent).toContain('gallery.videoReview.graphicsLayersHint');
     const layers = [...host.querySelectorAll<HTMLElement>('[data-graphic-layer]')];
     expect(layers.map((node) => node.dataset['graphicLayer'])).toEqual([
       'front',
@@ -715,33 +761,34 @@ it('moves checked graphic layers together and keeps content and screen stacks se
       'back',
       'content',
     ]);
+    expect(layers[3]!.querySelectorAll('button')).toHaveLength(1);
+    expect(layers[3]!.querySelector('input, [draggable]')).toBeNull();
     for (const index of [0, 1]) act(() => layers[index]!.querySelector('input')!.click());
     const down = layers[0]!.querySelector<HTMLButtonElement>('[aria-label*="graphicsLayerDown"]')!;
     act(() => down.click());
     expect(reorder).toHaveBeenCalledWith(['front', 'middle', 'back'], ['back', 'front', 'middle']);
-    const transfer = { setData: vi.fn(), setDragImage: vi.fn() };
-    const drag = (target: Element, type: string) => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: 10 });
-      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+    const grip = layers[0]!.querySelector<HTMLButtonElement>('[aria-label*="graphicsLayerDrag"]')!;
+    const press = (key: string) => {
       act(() => {
-        target.dispatchEvent(event);
+        grip.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
       });
     };
-    const grip = layers[0]!.querySelector('[draggable="true"]')!;
-    drag(grip, 'dragstart');
-    drag(layers[3]!, 'drop');
+    press(' ');
+    press('ArrowDown');
     expect(reorder).toHaveBeenCalledTimes(1);
-    drag(layers[2]!, 'dragover');
-    expect(layers[2]!.dataset['insert']).toBe('after');
-    drag(layers[2]!, 'drop');
+    expect(host.querySelector('[data-graphic-layer]')).toBe(layers[2]);
+    press(' ');
     expect(reorder).toHaveBeenCalledTimes(2);
     expect(reorder).toHaveBeenLastCalledWith(
       ['front', 'middle', 'back'],
       ['back', 'front', 'middle']
     );
     render(true);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.trackEditBlocked'
+    );
     expect(down.disabled).toBe(true);
-    expect(host.querySelector('[draggable="true"]')).toBeNull();
+    expect(grip.disabled).toBe(true);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
@@ -864,6 +911,12 @@ it('hides empty track actions and preserves search, selection, cursor and sequen
     setSearch('no-match');
     expect(host.querySelector('.review-history-selection')).not.toBeNull();
     expect(host.querySelector('.review-history-selection')?.hasAttribute('data-empty')).toBe(false);
+    expect(host.querySelector('.review-history-selection')?.textContent).toContain(
+      'gallery.videoReview.historySelected: 1 · gallery.videoReview.historyHiddenSelected: 1'
+    );
+    setSearch('');
+    expect(host.textContent).not.toContain('gallery.videoReview.historyHiddenSelected');
+    expect(host.querySelector('[data-track-item="cursor-1"][data-selected]')).not.toBeNull();
 
     // 3. Non-removable-only track (originalAudio without ranges) shows search but omits selection block.
     act(() =>

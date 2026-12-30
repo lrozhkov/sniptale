@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
+import { createRemoteRootGalleryItem } from '../library/items/adapters';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -406,4 +407,66 @@ it('prepares grid geometry only when items, width or mode change', () => {
     root?.render(<HookProbe {...props} viewport={{ ...props.viewport, gridWidth: 640 }} />)
   );
   expect(selectorMocks.createGalleryGridMetrics).toHaveBeenCalledTimes(2);
+});
+
+it('counts and displays a remote web snapshot only in Trash without granting local commands', () => {
+  const props = createProbeProps('healthy');
+  const remote = createRemoteRootGalleryItem({
+    source: 'remote',
+    kind: 'web-archive',
+    label: 'Page',
+    tags: [],
+    size: 20,
+    createdAt: 1,
+    updatedAt: 2,
+    mimeType: null,
+    conflict: false,
+    deleted: false,
+    unavailable: false,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 2 },
+    selection: {
+      rootKind: 'media',
+      rootId: 'page',
+      operationId: 'trash',
+      sourceDigest: 'a'.repeat(64),
+    },
+  });
+  props.library.items = [remote];
+  props.filters.state.selectedIds = new Set([remote.id]);
+  act(() => root?.render(<HookProbe {...props} />));
+  expect(latestValue?.trashSummary.count).toBe(1);
+  expect(latestValue?.allItems).toEqual([]);
+  props.filters.state.trashMode = true;
+  act(() => root?.render(<HookProbe {...props} />));
+  expect(latestValue?.allItems).toEqual([remote]);
+  expect(latestValue?.selectedItems).toEqual([]);
+});
+
+it('scopes counts, tags and grid input together without dropping a hidden selection', async () => {
+  const { emptyFolderSnapshot, indexFolders } =
+    await import('../../features/media-hub/folders/model');
+  const props = createProbeProps('healthy');
+  const sibling = { ...item, id: 'outside', tags: ['sibling'] };
+  props.library.items = [item, sibling];
+  props.filters.state.selectedIds = new Set([item.id, sibling.id]);
+  props.folderScope = {
+    tree: 'files',
+    folderId: 'here',
+    everywhere: false,
+    index: indexFolders({
+      ...emptyFolderSnapshot(),
+      folders: [{ id: 'here', tree: 'files', name: 'Here', parentId: null, revision: 'f' }],
+      placements: [{ item: { kind: 'media', id: item.id }, folderId: 'here', revision: 'p' }],
+    }),
+  };
+  act(() => root?.render(<HookProbe {...props} />));
+  expect(selectorMocks.getGalleryCounts).toHaveBeenLastCalledWith([item]);
+  expect(selectorMocks.getAllGalleryTags).toHaveBeenLastCalledWith([item]);
+  expect(selectorMocks.getFilteredGalleryItems).toHaveBeenLastCalledWith(
+    expect.objectContaining({ items: [item] })
+  );
+  expect(latestValue?.selectedItems).toEqual([item, sibling]);
+  props.folderScope = { ...props.folderScope, everywhere: true };
+  act(() => root?.render(<HookProbe {...props} />));
+  expect(selectorMocks.getGalleryCounts).toHaveBeenLastCalledWith([item, sibling]);
 });

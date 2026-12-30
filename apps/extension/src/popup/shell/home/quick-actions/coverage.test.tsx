@@ -29,7 +29,6 @@ vi.mock('./block-items/item', () => ({
 }));
 
 import { QuickActionsBlock } from './block';
-import { QuickActionListItem } from './block-items/item';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -91,7 +90,9 @@ it('omits the disabled title when the quick-action block remains interactive', a
   });
 });
 
-it('hides the hotkey chip when a quick action has no hotkey', async () => {
+it('hides shortcut keys when a quick action has no binding', async () => {
+  const { QuickActionListItem } =
+    await vi.importActual<typeof import('./block-items/item')>('./block-items/item');
   await renderNode(
     <QuickActionListItem
       action={createQuickAction('no-hotkey', { hotkey: null }) as never}
@@ -101,5 +102,6 @@ it('hides the hotkey chip when a quick action has no hotkey', async () => {
     />
   );
 
-  expect(container?.textContent).not.toContain('Ctrl+Shift+K');
+  expect(container?.querySelector('button')?.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(container?.querySelector('kbd')).toBeNull();
 });

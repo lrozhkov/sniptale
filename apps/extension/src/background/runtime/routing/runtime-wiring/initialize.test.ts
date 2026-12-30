@@ -237,11 +237,11 @@ vi.mock('../../../application/privacy-erasure/composition', () => ({
   configureSecretProtectionPrivacyErasurePort: vi.fn(),
   configureNativeIngestionPrivacyErasureCleanupPort,
   configureScreenshotPrivacyErasureCleanupPort,
-  eraseLocalExtensionDataFromBackground,
   configureAudioJobPrivacyErasurePort,
   configureDesignReviewSessionPrivacyErasurePort,
   configureSyncPrivacyErasurePort,
 }));
+vi.mock('./privacy-erasure', () => ({ eraseLocalExtensionDataFromBackground }));
 vi.mock('../../native-app/privacy-erasure', () => ({
   nativeIngestionPrivacyErasureCleanupAdapter: nativeIngestionCleanupAdapter,
 }));
@@ -274,6 +274,7 @@ vi.mock('../../../voice-input/telemetry-port', async (importOriginal) => ({
 }));
 
 import {
+  cleanupScreenshotModeAfterNavigation,
   createModeState,
   initializeBackgroundContextMenus,
   nativeAppConnect,
@@ -374,7 +375,21 @@ it('registers all background listeners through the runtime-wiring owner', async 
   expect(registerExtensionCommandListener).toHaveBeenCalledWith(state);
   expect(subscribeToLocaleChanges).toHaveBeenCalledOnce();
   expect(nativeAppConnect).toHaveBeenCalledTimes(1);
-  expect(registerWebSnapshotViewerPorts).toHaveBeenCalledWith(state.webSnapshotViewerPorts);
+  expect(registerWebSnapshotViewerPorts).toHaveBeenCalledWith(
+    state.webSnapshotViewerPorts,
+    expect.any(Function)
+  );
+  registerWebSnapshotViewerPorts.mock.calls[0]?.[1](7);
+  expect(state.highlighterModeState.has(7)).toBe(false);
+  expect(state.quickEditModeState.has(7)).toBe(false);
+  expect(cleanupScreenshotModeAfterNavigation).toHaveBeenCalledWith(
+    7,
+    state.screenshotModeState,
+    state.viewportState,
+    state.viewportOwnerState,
+    state.webSnapshotViewerPorts,
+    'viewer-disconnect'
+  );
   expect(createRetryWakeup).toHaveBeenCalledOnce();
   await vi.waitFor(() => expect(runRetryWakeup).toHaveBeenCalledOnce());
   expect(initializeBackgroundContextMenus).toHaveBeenCalledWith({
@@ -391,7 +406,10 @@ it('creates a disposable viewer port registry when runtime state omits it', () =
 
   initializeBackgroundRuntime(state);
 
-  expect(registerWebSnapshotViewerPorts).toHaveBeenCalledWith(expect.any(Map));
+  expect(registerWebSnapshotViewerPorts).toHaveBeenCalledWith(
+    expect.any(Map),
+    expect.any(Function)
+  );
 });
 
 it('registers the security control only in the security E2E build', async () => {

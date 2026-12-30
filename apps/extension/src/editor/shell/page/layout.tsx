@@ -3,7 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { translate } from '../../../platform/i18n';
-import { NativeHints } from '../../../ui/native-hints';
+import { LibraryPageNavigation } from '../../../ui/library-page-navigation';
 import { EditorCommandPalette } from '../command-palette';
 import { CanvasWrapper } from '../../workspace/canvas';
 import {
@@ -91,7 +91,6 @@ export function EditorPageLayout(props: {
       className={EDITOR_PAGE_ROOT_CLASS_NAME}
       onContextMenuCapture={handleEditorPageContextMenuCapture}
     >
-      <NativeHints buttonLabelsWithin="[data-ui^='editor.raster.']" />
       <div
         className={`absolute inset-0 min-h-0 min-w-0 ${
           !props.hasImage && props.startPage ? 'invisible pointer-events-none' : ''
@@ -119,6 +118,11 @@ export function EditorPageLayout(props: {
       {!props.hasImage && props.startPage && props.openStatus !== 'loading' ? (
         <div className="absolute inset-0 z-40" data-ui="editor.page.start">
           {props.startPage}
+        </div>
+      ) : null}
+      {!props.hasImage && props.startPage ? (
+        <div className="absolute left-3 top-3 z-[60]">
+          <LibraryPageNavigation disabled={confirmRecovery !== null} />
         </div>
       ) : null}
       {props.openStatus === 'switching' ? (

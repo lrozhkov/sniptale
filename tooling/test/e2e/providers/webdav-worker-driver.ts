@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 
 interface WorkerTarget {
@@ -37,10 +38,12 @@ export async function launchWebdavWorkerDriver(options: DriverOptions) {
     (!options.userDataDir || !/^[a-p]{32}$/u.test(options.restoreExtensionId))
   )
     throw new Error('Restored extension requires its existing profile and identity');
+  if (!process.env['PLAYWRIGHT_BROWSERS_PATH'])
+    throw new Error('Set PLAYWRIGHT_BROWSERS_PATH before starting the WebDAV browser');
   const ownProfile = options.userDataDir === undefined;
   const profile = options.userDataDir ?? (await mkdtemp(join(tmpdir(), 'sniptale-webdav-worker-')));
   const browser = spawn(
-    resolve('.playwright-browsers/chromium-1248/chrome-linux64/chrome'),
+    chromium.executablePath(),
     [
       '--headless=new',
       '--no-sandbox',

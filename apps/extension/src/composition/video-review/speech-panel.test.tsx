@@ -35,6 +35,11 @@ function catalogFixtureMessages(language: AppLocale): Record<string, string> {
 }
 
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { editSequenceSound } from '../../features/video/review/montage/audio';
+import { insertRecordingGroup } from '../../features/video/review/montage/recording-group';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { SequenceSoundSelection } from './sequence-audio';
+import { SpeechAccessContext, type SpeechAccess } from './use-speech-enhancement';
 import {
   addReviewTextFragment,
   createReviewTextDocument,
@@ -287,7 +292,7 @@ async function mount(
   mocks.apply.mockResolvedValue(undefined);
   mocks.wasApplied.mockResolvedValue(false);
   const onSelectText = vi.fn();
-  const render = async (selection?: { start: number; end: number }) =>
+  const render = async (selection?: typeof originalSelection, sourceAudioAvailable?: boolean) =>
     act(async () =>
       root!.render(
         <ReviewSpeechPanel
@@ -299,6 +304,7 @@ async function mount(
               : undefined
           }
           selection={selection}
+          sourceAudioAvailable={sourceAudioAvailable}
           beforeAction={(action) => action()}
           flushAdvanced={async () => undefined}
           registerSpeechFlush={guard.register}
@@ -330,21 +336,61 @@ async function click(label: string) {
 }
 it('keeps selected-only intent and blocks consent when the ruler interval disappears', async () => {
   const { render } = await mount(false, { start: 1, end: 4 });
+  const missing = translate('gallery.videoReview.recognitionSelectionMissing');
   await click(translate('gallery.videoReview.recognitionSelection'));
   await click(translate('gallery.videoReview.recognitionStart'));
   expect(button(translate('gallery.videoReview.speechConsentContinue')).disabled).toBe(false);
   await render();
   expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true);
   expect(button(translate('gallery.videoReview.speechConsentContinue')).disabled).toBe(true);
-  expect(host.textContent).toContain(translate('gallery.videoReview.recognitionSelectionMissing'));
+  expect(host.textContent).toContain(missing);
   expect(mocks.prepare).not.toHaveBeenCalled();
   expect(mocks.run).not.toHaveBeenCalled();
   await click(translate('common.actions.cancel'));
+  expect(button(translate('gallery.videoReview.recognitionStart')).disabled).toBe(true);
+  expect(host.textContent).toContain(missing);
   await click(translate('gallery.videoReview.recognitionSelection'));
+  expect(host.textContent).not.toContain(missing);
   await click(translate('gallery.videoReview.recognitionStart'));
   await click(translate('gallery.videoReview.speechConsentContinue'));
   expect(mocks.prepare).toHaveBeenCalledOnce();
   expect(mocks.prepare.mock.calls[0]?.[5]).not.toHaveProperty('selection');
+});
+it('does not reuse approval for a different ruler interval or for the whole recording', async () => {
+  const { render } = await mount(false, { start: 1, end: 4 });
+  const scope = translate('gallery.videoReview.recognitionSelection');
+  const start = translate('gallery.videoReview.recognitionStart');
+  const proceed = translate('gallery.videoReview.speechConsentContinue');
+  await click(scope);
+  await click(start);
+  await render({ start: 2, end: 4 });
+  expect(button(proceed).disabled).toBe(true);
+  await click(translate('common.actions.cancel'));
+  await recognize();
+  expect(mocks.prepare).toHaveBeenCalledOnce();
+  await click(scope);
+  await click(start);
+  expect(button(proceed).disabled).toBe(false);
+  expect(mocks.prepare).toHaveBeenCalledOnce();
+});
+it('explains unavailable source audio and preserves the scope until audio returns', async () => {
+  const range = { start: 1, end: 4 };
+  const { render } = await mount(false, range);
+  const start = translate('gallery.videoReview.recognitionStart');
+  const message = translate('gallery.videoReview.originalAudioUnavailable');
+  await click(translate('gallery.videoReview.recognitionSelection'));
+  await render(range, false);
+  expect(button(start).disabled).toBe(true);
+  expect(host.textContent).toContain(message);
+  await render(range, true);
+  expect(host.textContent).not.toContain(message);
+  expect(button(start).disabled).toBe(false);
+  await click(start);
+  await render(range, false);
+  expect(button(translate('gallery.videoReview.speechConsentContinue')).disabled).toBe(true);
+  expect(host.textContent).toContain(message);
+  expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true);
+  expect(mocks.prepare).not.toHaveBeenCalled();
 });
 async function recognize() {
   await click(translate('gallery.videoReview.recognitionStart'));
@@ -428,6 +474,13 @@ it('uses one expandable phrase and allows all phrases to be collapsed', async ()
   await act(async () => toggle(1));
   expect(host.querySelectorAll('textarea')).toHaveLength(1);
   expect(host.querySelector('textarea')?.value).toBe('second phrase');
+  for (const section of ['audio', 'recognition']) {
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][aria-controls$="-${section}"]`)!.click()
+    );
+    if (section === 'audio') expect(rows()).toHaveLength(0);
+  }
+  expect(host.querySelector('textarea')?.value).toBe('second phrase');
   await act(async () => toggle(1));
   expect(host.querySelectorAll('textarea')).toHaveLength(0);
 });
@@ -435,6 +488,9 @@ it('applies only on explicit acceptance and enables another recognition after ac
   const { proposal } = await mount();
   await recognize();
   expect(mocks.apply).not.toHaveBeenCalled();
+  const first = host.querySelector('[data-ui="gallery.videoReview.textPhrase"]')!;
+  const apply = button(translate('gallery.videoReview.recognitionApply'));
+  expect(apply.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   mocks.apply.mockImplementationOnce(async () => {
     const before = createQuickEditAdvancedState();
     proposal.receipt = {
@@ -448,6 +504,7 @@ it('applies only on explicit acceptance and enables another recognition after ac
   await click(translate('gallery.videoReview.recognitionApply'));
   expect(mocks.apply.mock.calls[0]?.[3]).toBe('add');
   expect(host.textContent).toContain(translate('gallery.videoReview.recognitionAdded'));
+  expect(host.textContent).not.toContain(translate('gallery.videoReview.recognitionMode'));
   expect(button(translate('gallery.videoReview.recognitionStart')).disabled).toBe(false);
 });
 it('requires an explicit replacement choice and preserves a failed Apply result for retry', async () => {
@@ -475,6 +532,66 @@ it('requires an explicit replacement choice and preserves a failed Apply result 
   expect(button(translate('gallery.videoReview.recognitionApply')).disabled).toBe(false);
   expect(button(translate('gallery.videoReview.recognitionDiscard')).disabled).toBe(true);
   expect(host.textContent).toContain(translate('gallery.videoReview.recognitionReceiptHint'));
+});
+async function editRecognitionPhrase() {
+  const expand = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.textPhrase"] button[aria-expanded]'
+  )!;
+  await act(async () => expand.click());
+  const field = host.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      field,
+      'Corrected phrase'
+    );
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+it('protects edited phrases from a second recognition until Apply succeeds', async () => {
+  await mount();
+  await recognize();
+  const start = translate('gallery.videoReview.recognitionStart');
+  const apply = translate('gallery.videoReview.recognitionApply');
+  const hint = translate('gallery.videoReview.recognitionPendingEdits');
+  expect(button(start).disabled).toBe(false);
+  await editRecognitionPhrase();
+  expect(button(start).disabled).toBe(true);
+  expect(host.textContent).toContain(hint);
+  await click(start);
+  expect(mocks.prepare).toHaveBeenCalledOnce();
+  mocks.apply.mockRejectedValueOnce(new Error('save failed'));
+  await click(apply);
+  expect(button(start).disabled).toBe(true);
+  expect(host.querySelector('textarea')?.value).toBe('Corrected phrase');
+  await click(apply);
+  expect(mocks.apply.mock.calls[1]?.[1]).toMatchObject({
+    document: { fragments: [{ text: 'Corrected phrase' }, { text: 'second phrase' }] },
+  });
+  expect(button(start).disabled).toBe(false);
+  expect(host.textContent).not.toContain(hint);
+});
+it('guards pending consent after a phrase edit and permits explicit discard', async () => {
+  await mount();
+  await recognize();
+  mocks.destination = 'b';
+  const selector = host.querySelector<HTMLSelectElement>('select[aria-label="configured model"]')!;
+  await act(async () => selector.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  await act(async () => {
+    selector.value = 'model';
+    selector.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const start = translate('gallery.videoReview.recognitionStart');
+  const confirm = translate('gallery.videoReview.speechConsentContinue');
+  await click(start);
+  expect(button(confirm).disabled).toBe(false);
+  await editRecognitionPhrase();
+  expect(button(confirm).disabled).toBe(true);
+  await click(confirm);
+  expect(mocks.prepare).toHaveBeenCalledOnce();
+  await click(translate('common.actions.cancel'));
+  await click(translate('gallery.videoReview.recognitionDiscard'));
+  expect(button(start).disabled).toBe(false);
+  expect(mocks.apply).not.toHaveBeenCalled();
 });
 it('discards the disposable result without modifying canonical text', async () => {
   const { session } = await mount();
@@ -667,7 +784,7 @@ it('shows gain and processing in Basic without starting recognition or model req
       <ReviewOriginalSpeechPanel
         session={session}
         original={{ file: new Blob(['source']), sourceAssetId: 'source' }}
-        masterAudio={{ volume: 1, muted: false }}
+        masterAudio={{ volume: 0.37, muted: true }}
         masterDisabled={false}
         onMasterVolumeChange={change}
         onProcessingChange={processing}
@@ -679,6 +796,11 @@ it('shows gain and processing in Basic without starting recognition or model req
     )
   );
   expect(host.textContent).toContain(translate('gallery.videoReview.volume'));
+  const volume = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.volume')}"]`
+  )!;
+  expect(volume.value).toBe('37');
+  expect(change).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain(translate('gallery.videoReview.recognitionTitle'));
   expect(host.querySelector('[data-ui="gallery.videoReview.speechRecognition"]')).toBeNull();
   expect(host.querySelector('[data-ui="audio.processing-fields"]')).toBeNull();
@@ -697,6 +819,108 @@ it('shows gain and processing in Basic without starting recognition or model req
   expect(mocks.remember).not.toHaveBeenCalled();
   expect(recognitionHook).not.toHaveBeenCalled();
   recognitionHook.mockRestore();
+});
+
+it('opens the linked microphone or its selected split without recognizing or changing the recording', async () => {
+  const { session } = await mount();
+  const base = sequenceFixture(10);
+  const screen = base.sources[0]!;
+  const grouped = insertRecordingGroup(
+    {
+      ...base,
+      sources: [{ ...screen, recording: { id: 'screen', role: 'display', groupId: 'lesson' } }],
+    },
+    [
+      {
+        offset: 0,
+        source: {
+          ...screen,
+          id: 'mic',
+          mediaId: 'recording:mic',
+          assetId: 'mic-asset',
+          width: 0,
+          height: 0,
+          mimeType: 'audio/webm',
+          recording: { id: 'voice', role: 'microphone', groupId: 'lesson' },
+        },
+      },
+    ],
+    () => 'take'
+  );
+  const open = vi.fn();
+  const change = vi.fn();
+  const { document: current, snapshot } = session.getSnapshot();
+  const file = new File(['video'], 'lesson.webm');
+  const show = (sequence: typeof grouped) => {
+    const access: SpeechAccess = {
+      resource: {
+        source: snapshot.workspace.source,
+        file,
+        telemetry: null,
+        url: 'local',
+        session,
+      },
+      model: {
+        document: { ...current, sequence },
+        advanced: snapshot.workspace.advanced,
+        selection: { kind: 'point', time: 0 },
+        segments: [],
+        playbackRange: null,
+        resultDuration: 10,
+        playing: false,
+      },
+      disabled: false,
+      track: sequence.tracks[0],
+      index: null,
+      pause: vi.fn(),
+      position: () => ({ resultTime: 0 }),
+      flush: async () => undefined,
+      change,
+    };
+    return act(async () =>
+      root!.render(
+        <SpeechAccessContext value={access}>
+          <SequenceSoundSelection value={{ open }}>
+            <ReviewOriginalSpeechPanel
+              session={session}
+              original={{ file, sourceAssetId: 'source' }}
+              masterAudio={{ volume: 1, muted: false }}
+              masterDisabled={false}
+              onMasterVolumeChange={change}
+              onProcessingChange={change}
+              recognitionEnabled={false}
+              beforeAction={(action) => action()}
+              flushAdvanced={access.flush}
+              registerSpeechFlush={() => () => {}}
+            />
+          </SequenceSoundSelection>
+        </SpeechAccessContext>
+      )
+    );
+  };
+  await show(grouped);
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-effects"]')!.click()
+  );
+  const label = translate('gallery.videoReview.enhanceSpeechMic');
+  await click(label);
+  expect(open).toHaveBeenCalledExactlyOnceWith(grouped.sounds[0]);
+  const split = editSequenceSound(
+    grouped,
+    'take',
+    { kind: 'split', time: 4 },
+    () => 'second',
+    new Set()
+  );
+  await show(split);
+  await click(label);
+  const choices = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  const second = choices.find((node) => node.textContent?.includes('4.0–10.0'));
+  expect(second).toBeDefined();
+  await act(async () => second!.click());
+  expect(open).toHaveBeenLastCalledWith(split.sounds[1]);
+  expect(change).not.toHaveBeenCalled();
+  expect(mocks.prepare).not.toHaveBeenCalled();
 });
 
 it('renders unavailable model warning with bdi once before the recognition action row', async () => {

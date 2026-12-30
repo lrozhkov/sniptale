@@ -201,6 +201,18 @@ function connectedStatus(revision = 1): SyncProductStatus {
     workspaceJob: null,
   };
 }
+it('does not prepare or automatically resume a paused local-only selection', async () => {
+  const f = setup(async () => false, connectedStatus());
+  const flush = vi.spyOn(f.client, 'flushCheckpoints');
+  const resume = vi.spyOn(f.client, 'resumeConnection');
+  await act(async () => f.controller.activate());
+  await act(async () => f.controller.prepareLocalOnly());
+  expect(f.latest()?.localOnly).toBeNull();
+  expect(f.latest()?.message).toBeNull();
+  expect(flush).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+  f.controller.dispose();
+});
 it('holds duplicate credential submission through shared unlock and cancels continuation on disposal', async () => {
   let unlock!: () => void;
   const ensureUnlocked = vi.fn(
@@ -242,4 +254,116 @@ it('reloads the reservation after refusal so explicit retry uses fresh identity'
     authentication,
   });
   expect(f.latest()?.status?.connection?.phase).toBe('paused');
+});
+
+it.each([
+  ['catalog-storage', 'catalogStorage'],
+  ['metadata-limit', 'catalogCapacity'],
+  ['invalid-data', 'catalogIncomplete'],
+] as const)(
+  'reports %s in Settings and admits a successful catalog retry',
+  async (failureCode, message) => {
+    const f = setup(async () => false);
+    await act(async () => f.controller.activate());
+    const requestId = '12345678-0000-4000-8000-000000000001';
+    vi.spyOn(f.client, 'refreshCatalog').mockResolvedValue({ kind: 'accepted', requestId });
+    vi.spyOn(f.client, 'waitForOperation')
+      .mockResolvedValueOnce({
+        kind: 'operation',
+        job: { requestId, kind: 'catalog-refresh', state: 'failed', failureCode },
+        completion: null,
+      })
+      .mockResolvedValueOnce({
+        kind: 'operation',
+        job: { requestId, kind: 'catalog-refresh', state: 'ready', failureCode: null },
+        completion: { kind: 'catalog', count: 1 },
+      });
+    await act(async () => f.controller.refresh());
+    expect(f.latest()?.message).toBe(message);
+    await act(async () => f.controller.refresh());
+    expect(f.latest()?.message).toBe('refreshed');
+  }
+);
+
+const s3Authentication = {
+  kind: 's3' as const,
+  accessKeyId: 'private-test-id',
+  secretAccessKey: 'private-test-key',
+  sessionToken: 'private-test-token',
+};
+
+function s3Status(revision = 1): SyncProductStatus {
+  const status = connectedStatus(revision);
+  return {
+    ...status,
+    connection: {
+      ...status.connection!,
+      accountId: 's3',
+      rootUrl: 'https://storage.example/library/workspace/',
+      s3: {
+        endpoint: 'https://storage.example',
+        bucket: 'library',
+        region: 'us-east-1',
+        addressing: 'path',
+      },
+    },
+  };
+}
+
+it('does not dispatch S3 credential repair after disposal during unlock', async () => {
+  let unlock!: () => void;
+  const ensureUnlocked = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        unlock = resolve;
+      })
+  );
+  const f = setup(async () => false, s3Status(), ensureUnlocked);
+  const update = vi.spyOn(f.client, 'updateConnectionAuthentication');
+  await act(async () => f.controller.activate());
+  const saved = vi.fn();
+  const pending = f.controller.updateAuthentication(s3Authentication, saved);
+  await f.controller.updateAuthentication(s3Authentication, saved);
+  expect(ensureUnlocked).toHaveBeenCalledOnce();
+  f.controller.dispose();
+  f.controller.activate();
+  unlock();
+  await pending;
+  expect(update).not.toHaveBeenCalled();
+  expect(saved).not.toHaveBeenCalled();
+  expect(JSON.stringify(f.snapshots)).not.toContain('private-test-');
+});
+
+it('retries S3 credential repair only against the refreshed revision', async () => {
+  const f = setup(async () => false, s3Status());
+  const update = vi
+    .spyOn(f.client, 'updateConnectionAuthentication')
+    .mockRejectedValueOnce(new Error('private-test-transport'))
+    .mockResolvedValue({ kind: 'status', status: s3Status(5) });
+  await act(async () => f.controller.activate());
+  const saved = vi.fn();
+  vi.mocked(f.client.readStatus).mockResolvedValue({ kind: 'status', status: s3Status(3) });
+  await f.controller.updateAuthentication(s3Authentication, saved);
+  expect(f.latest()?.message).toBe('failed');
+  expect(saved).not.toHaveBeenCalled();
+  await f.controller.updateAuthentication(s3Authentication, saved);
+  expect(update.mock.calls.map(([input]) => input.expected.revision)).toEqual([1, 3]);
+  expect(saved).toHaveBeenCalledOnce();
+  expect(f.latest()?.status?.connection).toEqual(s3Status(5).connection);
+  expect(JSON.stringify(f.snapshots)).not.toContain('private-test-');
+});
+
+it('refuses to rotate keys across WebDAV and S3 even when the account label matches', async () => {
+  const status = connectedStatus();
+  status.connection!.accountId = 's3';
+  const f = setup(async () => false, status);
+  const update = vi.spyOn(f.client, 'updateConnectionAuthentication');
+  await act(async () => f.controller.activate());
+  await f.controller.updateAuthentication(s3Authentication, vi.fn());
+  await f.refresh(s3Status());
+  await f.controller.updateAuthentication(
+    { kind: 'basic', username: 's3', password: 'test' },
+    vi.fn()
+  );
+  expect(update).not.toHaveBeenCalled();
 });

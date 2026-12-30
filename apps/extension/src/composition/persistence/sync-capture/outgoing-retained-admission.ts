@@ -7,8 +7,10 @@ import { readAssetResidencyCopyInTransaction } from '../assets/residency';
 import { ASSET_REFS_STORE } from '../infrastructure/indexed-db/core.stores';
 import { parseSyncConnectionIdentity } from '../remote-connection/model';
 import { checkSyncConnectionAdmission } from '../remote-connection/store';
+import { isRampWorkspace, isSequenceWorkspace } from '../review-workspaces/contracts';
 import { parseScenarioExportEntry } from '../scenario/read-guards';
-import type { CapturedChange, PreparedCaptureOperation } from './contracts';
+import { MAX_CAPTURE_ROWS, type CapturedChange, type PreparedCaptureOperation } from './contracts';
+import { parseProjectExportParts } from './project-export-parts';
 
 function digest(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -152,7 +154,8 @@ function retainedSlotRefs(
   } else if (change.kind === 'video-review') {
     mediaSource(
       change.rows.source,
-      change.rows.review.workspace.formatVersion !== 5 &&
+      !isRampWorkspace(change.rows.review.workspace) &&
+        !isSequenceWorkspace(change.rows.review.workspace) &&
         change.rows.review.workspace.aggregateId !== change.rows.source.media.id
     );
     for (const row of records(metadata['reviewSources'])) {
@@ -235,8 +238,30 @@ export async function admitNativeRetainedObjects(
   )
     return refused();
   const envelope = wire['envelope'];
-  const metadata = envelope['metadata'];
-  if (!isRecord(metadata) || !Array.isArray(envelope['objects'])) return refused();
+  const rawMetadata = envelope['metadata'];
+  if (!isRecord(rawMetadata) || !Array.isArray(envelope['objects'])) return refused();
+  let metadata = rawMetadata;
+  if (
+    capture.change.kind === 'video-review' &&
+    isRampWorkspace(capture.change.rows.review.workspace)
+  ) {
+    const sourceId = capture.change.rows.source.media.id;
+    if (
+      wire['version'] !== 6 ||
+      wire['reviewSourceMediaId'] !== sourceId ||
+      metadata['linkedSourceMediaId'] !== sourceId
+    )
+      return refused();
+  }
+  if (
+    capture.change.kind === 'video-project' &&
+    capture.change.rows.exports.length > MAX_CAPTURE_ROWS
+  ) {
+    if (wire['version'] !== 5) return refused();
+    const exports = parseProjectExportParts(capture.rootId, metadata['projectExports']).flat();
+    if (exports.length !== capture.change.rows.exports.length) return refused();
+    metadata = { ...rawMetadata, projectExports: exports };
+  }
   for (const binding of proposed.retainedObjects ?? []) {
     const descriptors = envelope['objects'].filter(
       (item: unknown) => isRecord(item) && item['objectId'] === binding.objectId

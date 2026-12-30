@@ -1,4 +1,5 @@
 import { buildReviewActionAudioPlan } from '../../features/video/review/action-audio';
+import { replayReviewHistory, reviewDocumentBaseline } from '../../features/video/review/document';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { quickEditAudioSourceKey } from '../../features/video/review/advanced/audio-plan';
 import { readFile } from 'node:fs/promises';
@@ -7,8 +8,14 @@ import { expect, it, vi } from 'vitest';
 import {
   chooseReviewAudioCodec,
   renderReviewAudio,
+  reviewExportAudioParts,
   type ReviewExportClipPlan,
 } from './audio-render';
+import { exportReviewedVideo, measureReviewMix, renderReviewMixWindow } from './export-lifecycle';
+import { createReviewExportFixture } from './export-lifecycle.test-support';
+import { exportReviewedMaterial } from './material-export';
+import { createReviewMixCache, reviewPeakSignal } from './mix-cache';
+import { reviewMixRenderers } from './mix-render';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { resolveOriginalSourceAudio } from '../../features/video/review/advanced/original-audio-mutes';
 
@@ -107,7 +114,7 @@ function installAudioContext(silenceWithoutSources = false) {
       destinations: unknown[];
     }>;
   }[] = [];
-  let onRender = () => {};
+  let onRender: (result: TestAudioBuffer) => void = () => {};
   vi.stubGlobal('AudioBuffer', TestAudioBuffer);
   vi.stubGlobal(
     'OfflineAudioContext',
@@ -170,21 +177,23 @@ function installAudioContext(silenceWithoutSources = false) {
         };
       }
       async startRendering() {
-        onRender();
         const result = new TestAudioBuffer({
           numberOfChannels: this.channels,
           length: this.frames,
           sampleRate: this.rate,
         });
-        if (!silenceWithoutSources || this.window.sources?.length)
+        if (!silenceWithoutSources || this.window.sources?.length) {
           result.getChannelData(0).fill(0.5, 960);
+          if (this.channels > 1) result.getChannelData(1).fill(-0.25, 960);
+        }
+        onRender(result);
         return result;
       }
     }
   );
   return {
     windows,
-    onRender(action: () => void) {
+    onRender(action: (result: TestAudioBuffer) => void) {
       onRender = action;
     },
   };
@@ -224,6 +233,174 @@ function decodedSample(timestamp: number, duration: number, channels = 1) {
     data: new Float32Array(Math.round(duration * 48_000) * channels).fill(0.25),
   });
 }
+
+it('applies the master adjustment once to the complete sum across PCM windows', async () => {
+  const fixture = await audioFixture();
+  try {
+    audioMock.samples.mockReturnValue([]);
+    const plan: ReviewExportClipPlan = {
+      entries: [],
+      buffers: new Map(),
+      originalVolume: 1,
+      originalMuted: false,
+      masterGain: 0.25,
+    };
+    const levels = [];
+    for await (const sample of renderReviewAudio(
+      fixture.track,
+      { sourceStart: 0, sourceEnd: 1.1, resultStart: 0, resultEnd: 1.1, rate: 1, kind: 'keep' },
+      false,
+      new AbortController().signal,
+      plan
+    )) {
+      const plane = new Float32Array(sample.numberOfFrames);
+      sample.copyTo(plane, { planeIndex: 0, format: 'f32-planar' });
+      levels.push(plane[0]);
+    }
+    expect(levels).toEqual([0.125, 0.125]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+it.each([undefined, 0.25])(
+  'attenuates the stereo sum across a window seam at master gain %s',
+  async (masterGain) => {
+    installAudioContext();
+    try {
+      const plan: ReviewExportClipPlan = {
+        entries: [],
+        buffers: new Map(),
+        originalVolume: 1,
+        originalMuted: false,
+        masterGain,
+        peakDips: [
+          { start: 11_900, end: 12_100, db: 3 },
+          { start: 59_980, end: 60_020, db: 6 },
+        ],
+      };
+      const channels = [new Float32Array(52_800), new Float32Array(52_800)];
+      for await (const sample of renderReviewAudio(
+        null,
+        {
+          sourceStart: 2,
+          sourceEnd: 3.1,
+          resultStart: 0.25,
+          resultEnd: 1.35,
+          rate: 1,
+          kind: 'keep',
+        },
+        false,
+        new AbortController().signal,
+        plan
+      )) {
+        const first = Math.round(sample.timestamp * 48_000) - 12_000;
+        for (const [planeIndex, data] of channels.entries())
+          sample.copyTo(data.subarray(first), { planeIndex, format: 'f32-planar' });
+      }
+      const gain = 10 ** (-6 / 20);
+      for (const [index, plane] of channels.entries()) {
+        const base = (index ? -0.25 : 0.5) * (masterGain ?? 1);
+        expect(plane[0]).toBeCloseTo(base * 10 ** (-3 / 20), 6);
+        expect(plane[820]).toBe(base);
+        expect(plane[47_740]).toBe(base);
+        expect(plane[47_860]).toBeCloseTo((base * (1 + gain)) / 2, 6);
+        for (const frame of [47_980, 47_999, 48_000, 48_019])
+          expect(plane[frame]).toBeCloseTo(base * gain, 6);
+        expect(plane[48_380]).toBeCloseTo((base * (1 + gain)) / 2, 6);
+        expect(plane[48_740]).toBe(base);
+        expect(plane.at(-1)).toBe(base);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it('uses the same measured peak in a draft audition, committed video and encoded WAV', async () => {
+  const pcm = await audioFixture();
+  try {
+    const { args, deps } = createReviewExportFixture();
+    const { workspace } = args.snapshot;
+    workspace.advanced.ui.mode = 'advanced';
+    workspace.history = [];
+    workspace.cursor = 0;
+    workspace.source.duration = 1;
+    args.index = { ...args.index, duration: 1, boundaries: [0, 1], audioCodec: 'opus' };
+    const resource = await deps.loadVideoReviewSource();
+    const query = { ...args, resource, mixCache: createReviewMixCache() };
+    vi.spyOn(reviewMixRenderers, 'openAudioTrack').mockResolvedValue({
+      track: pcm.track,
+      dispose() {},
+    });
+    // Web Audio returns the final sum with a single over-range sample at 0.5 s.
+    let first = 0;
+    pcm.onRender((buffer) => {
+      for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+        const plane = buffer.getChannelData(channel).subarray(960);
+        for (let i = 0; i < plane.length; i++)
+          plane[i] = i + first === 24_000 ? 1.1 : 0.1 * Math.sin(((i + first) * Math.PI) / 24);
+      }
+    });
+    const raw = await measureReviewMix(query);
+    expect(raw.peaks).toHaveLength(1);
+    expect(raw.limited).toBe(true);
+    const dips = raw.peaks![0]!.dips;
+    const draft = structuredClone(
+      replayReviewHistory([], 0, workspace.source, reviewDocumentBaseline(workspace))
+    );
+    const correction = { signal: reviewPeakSignal(draft, workspace.advanced.ui), count: 1, dips };
+    draft.advancedContent.audio.peakReduction = correction;
+    const corrected = await measureReviewMix({ ...query, document: draft });
+    expect(corrected.truePeak).toBeLessThan(0);
+    expect(corrected.normalizedTruePeak).toBeLessThanOrEqual(-1);
+    expect(Math.abs(corrected.normalizedLoudness! + 18)).toBeLessThan(0.5);
+    const window = { start: 0.5, end: 0.55 };
+    first = 24_000;
+    const before = await renderReviewMixWindow({ ...query, window });
+    const after = await renderReviewMixWindow({ ...query, window, document: draft });
+    const peak = 1.1 * 10 ** (-dips[0]!.db / 20);
+    expect(before.getChannelData(0)[0]).toBeCloseTo(1.1, 6);
+    expect(after.getChannelData(0)[0]).toBeCloseTo(peak, 6);
+    expect(after.getChannelData(0)[1_212]).toBe(before.getChannelData(0)[1_212]);
+    await exportReviewedVideo(query, deps);
+    expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+      expect.not.objectContaining({ exportAudio: expect.anything() })
+    );
+    workspace.advanced.audio.peakReduction = correction;
+    const wavDeps = {
+      loadVideoReviewSource: deps.loadVideoReviewSource,
+      openAudioTrack: reviewMixRenderers.openAudioTrack,
+    };
+    const excerpt = await exportReviewedMaterial(
+      {
+        ...args,
+        material: { kind: 'audio', scope: 'selection', selection: { kind: 'range', ...window } },
+      },
+      wavDeps
+    );
+    const excerptPcm = new DataView(await excerpt.file.arrayBuffer());
+    expect(excerptPcm.getInt16(44, true) / 32767).toBeCloseTo(peak, 4);
+    first = 0;
+    workspace.advanced.audio.normalization = 'tutorial-v1';
+    const masterGain = 10 ** (corrected.gainDb / 20);
+    await exportReviewedVideo(query, deps);
+    expect(deps.writeReviewPackets).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        exportAudio: expect.objectContaining({ peakDips: dips, masterGain }),
+      })
+    );
+    const full = await exportReviewedMaterial(
+      { ...args, material: { kind: 'audio', scope: 'full' } },
+      wavDeps
+    );
+    const fullPcm = new DataView(await full.file.arrayBuffer());
+    const offset = 44 + 24_000 * fullPcm.getUint16(32, true);
+    expect(fullPcm.getInt16(offset, true) / 32767).toBeCloseTo(peak * masterGain, 4);
+  } finally {
+    pcm.cleanup();
+  }
+});
 
 it('uses only the stereo sequence mix across window boundaries with stepped and ramped gain', async () => {
   const fixture = await audioFixture();
@@ -1147,3 +1324,75 @@ it.each([true, false])(
     }
   }
 );
+
+it('retains the original ramp phase and gain boundary inside a presentation fragment', async () => {
+  const edits = [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 2,
+      end: 10,
+      requestedStart: 2,
+      requestedEnd: 10,
+      rate: 4,
+      audio: 'speed',
+      ramp: {
+        version: 1,
+        mode: 'speed',
+        curve: 'smooth',
+        sourceStart: 2,
+        sourceEnd: 10,
+        seconds: 2.45,
+        inSeconds: 0.4,
+        outSeconds: 0.8,
+        windowStart: 0,
+        windowEnd: 2.45,
+      },
+    },
+  ] as const;
+  const segments = buildReviewTimeMap(12, edits);
+  const plan: ReviewExportClipPlan = {
+    entries: [],
+    buffers: new Map(),
+    originalMuted: false,
+    originalVolume: 1,
+    originalTimeline: { segments, edits, offset: 2.2 },
+    originalRanges: [{ id: 'step', start: 3, end: 10, volume: 0 }],
+  };
+  const fragment = {
+    sourceStart: 0,
+    sourceEnd: 0.4,
+    rate: 1,
+    kind: 'keep',
+    resultStart: 0,
+    resultEnd: 0.4,
+  } as const;
+  const parts = [...reviewExportAudioParts(fragment, false, plan)];
+  expect(parts).toHaveLength(1);
+  expect(parts[0]!.segment.ramp?.offset).toBeCloseTo(0.2, 12);
+  expect(parts[0]!.segment.sourceStart).toBeCloseTo(2.3125, 12);
+  expect(parts[0]!.segment.sourceEnd).toBeCloseTo(3.8, 12);
+  const fixture = await audioFixture();
+  try {
+    audioMock.packets = Array.from({ length: 100 }, (_, i) => ({
+      timestamp: 2 + i * 0.02,
+      duration: 0.02,
+      data: new Uint8Array([0xf8, 0]),
+    }));
+    audioMock.samples.mockImplementation(() => [decodedSample(2, 2)]);
+    for await (const sample of renderReviewAudio(
+      fixture.track,
+      fragment,
+      false,
+      new AbortController().signal,
+      plan
+    ))
+      expect(sample.numberOfFrames).toBe(19200);
+    const input = fixture.windows[0]!.sources![0]!.buffer!.getChannelData(0);
+    // 20 ms resampling context precedes 200 ms of audible output.
+    expect(input[960 + 9599]).toBeCloseTo(0.25, 4);
+    expect(input[960 + 9601]).toBe(0);
+  } finally {
+    fixture.cleanup();
+  }
+});

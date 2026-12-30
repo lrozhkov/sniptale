@@ -1,8 +1,10 @@
 import { labelAperture } from '../../features/video/project/motion/live-region';
 import { arrowHeadSize } from '../../features/video/composition/draw/shape';
+import { drawReviewGraphic } from '../../features/video/composition/draw/annotation-graphics';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import {
+  reviewTextMotionCenter,
   reviewTextRevealUnit,
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
@@ -133,8 +135,7 @@ function animatedTextInk(
   const angle = transform.rotation + motion.rotation;
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
-  const x = (transform.x + transform.width * (0.5 + motion.x)) * plane.width;
-  const y = (transform.y + transform.height * (0.5 + motion.y)) * plane.height;
+  const { x, y } = reviewTextMotionCenter(clip, motion, plane);
   const localX = (ink.x + ink.width / 2) * motion.scaleX;
   const localY = (ink.y + ink.height / 2) * motion.scaleY;
   const centerX = (x + localX * cosine - localY * sine) * density.width;
@@ -170,6 +171,76 @@ function animatedTextInk(
   };
 }
 
+type Shape = Extract<ReviewGraphic, { kind: string }>;
+
+/** Leave one raster pixel for the antialiased edge outside the rotated body and connector ends. */
+function figureHalfSize(clip: Shape, plane: Size, density: Size) {
+  const { width, height, rotation } = clip.frame;
+  const angle = (rotation * Math.PI) / 180;
+  const c = Math.abs(Math.cos(angle)),
+    s = Math.abs(Math.sin(angle));
+  const cap =
+    clip.kind === 'arrow' || clip.kind === 'line' ? Math.max(1, clip.strokeWidth ?? 1) / 2 : 0;
+  const head = clip.kind === 'arrow' ? (clip.headSize ?? arrowHeadSize(clip.strokeWidth ?? 1)) : 0;
+  const padX = Math.max(cap, head * (c + s / 2));
+  const padY = Math.max(cap, head * (s + c / 2));
+  return {
+    halfWidth:
+      ((c * width * plane.width + s * height * plane.height) * density.width) / 2 +
+      1 +
+      padX * density.width,
+    halfHeight:
+      ((s * width * plane.width + c * height * plane.height) * density.height) / 2 +
+      1 +
+      padY * density.height,
+  };
+}
+
+/** Keep a complete local raster even when the pointer takes one end outside the viewport. */
+export function preparedReviewShapeLayer(
+  clip: Shape,
+  plane: Size,
+  backing: Size,
+  time: number,
+  primitives: Pick<ReviewGpuRasterPrimitives, 'material'>
+): GpuPreviewLayer | null {
+  const density = { width: backing.width / plane.width, height: backing.height / plane.height };
+  const { halfWidth, halfHeight } = figureHalfSize(clip, plane, density);
+  const size = { width: Math.ceil(2 * halfWidth), height: Math.ceil(2 * halfHeight) };
+  if (size.width > backing.width || size.height > backing.height) return null;
+  const { x, y, width, height, rotation, radius, opacity, fill } = clip.frame;
+  const dx = (x + width / 2) * backing.width - size.width / 2;
+  const dy = (y + height / 2) * backing.height - size.height / 2;
+  const role = 'preview-gpu-figure:' + clip.id;
+  const key = JSON.stringify([
+    plane,
+    backing,
+    clip.kind,
+    clip.strokeWidth,
+    clip.headSize,
+    width,
+    height,
+    rotation,
+    radius,
+    opacity,
+    fill,
+  ]);
+  const ink = primitives.material(role, key, size, (ctx) =>
+    drawReviewGraphic(ctx, clip, time, plane, { ...backing, x: -dx, y: -dy })
+  );
+  return {
+    source: ink.source,
+    rect: {
+      x: dx / density.width,
+      y: dy / density.height,
+      width: size.width / density.width,
+      height: size.height / density.height,
+    },
+    inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    ...(ink.revision ? { cache: { key: role, revision: ink.revision } } : {}),
+  };
+}
+
 /** Enclose the existing text painter's output on its original integer pixel grid. */
 export function preparedReviewTextBatchBounds(args: {
   clips: readonly ReviewGraphic[];
@@ -188,23 +259,8 @@ export function preparedReviewTextBatchBounds(args: {
     bottom = -Infinity;
   for (const clip of clips) {
     if ('kind' in clip) {
-      const { x, y, width, height, rotation } = clip.frame;
-      const angle = (rotation * Math.PI) / 180;
-      const c = Math.abs(Math.cos(angle)),
-        s = Math.abs(Math.sin(angle));
-      // Round caps and short arrows can extend past the authored box.
-      const cap = (clip.strokeWidth ?? 0) / 2;
-      const head = clip.kind === 'arrow' ? arrowHeadSize(clip.strokeWidth ?? 1) : 0;
-      const padX = Math.max(cap, head * (c + s / 2));
-      const padY = Math.max(cap, head * (s + c / 2));
-      const halfWidth =
-        ((c * width * plane.width + s * height * plane.height) * density.width) / 2 +
-        1 +
-        padX * density.width;
-      const halfHeight =
-        ((s * width * plane.width + c * height * plane.height) * density.height) / 2 +
-        1 +
-        padY * density.height;
+      const { x, y, width, height } = clip.frame;
+      const { halfWidth, halfHeight } = figureHalfSize(clip, plane, density);
       const cx = (x + width / 2) * target.width,
         cy = (y + height / 2) * target.height;
       left = Math.min(left, cx - halfWidth);
@@ -313,8 +369,9 @@ export function preparedReviewTextLayer(args: {
   const { transform } = clip;
   const sx = target.width / plane.width,
     sy = target.height / plane.height;
-  const x = target.x / sx + (transform.x + transform.width * (0.5 + motion.x)) * plane.width;
-  const y = target.y / sy + (transform.y + transform.height * (0.5 + motion.y)) * plane.height;
+  const center = reviewTextMotionCenter(clip, motion, plane);
+  const x = target.x / sx + center.x;
+  const y = target.y / sy + center.y;
   const angle = transform.rotation + motion.rotation;
   const c = Math.cos(angle),
     s = Math.sin(angle);

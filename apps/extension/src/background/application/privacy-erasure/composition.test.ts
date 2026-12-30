@@ -42,7 +42,7 @@ vi.mock('../../media/privacy-erasure/cleanup', () => ({
 }));
 vi.mock('./runtime-cleanup', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./runtime-cleanup')>()),
-  backgroundRuntimeCleanupAdapter: { cleanup: runtimeCleanupMock },
+  createBackgroundRuntimeCleanupAdapter: () => ({ cleanup: runtimeCleanupMock }),
   configureBackgroundRuntimeScreenshotCleanupPort: screenshotCleanupPortMock,
 }));
 
@@ -57,8 +57,8 @@ import {
   configureScreenshotPrivacyErasureCleanupPort,
   configureSyncPrivacyErasurePort,
   configureSecretProtectionPrivacyErasurePort,
-  eraseLocalExtensionDataFromBackground,
 } from './composition';
+import { eraseLocalExtensionDataFromBackground } from '../../runtime/routing/runtime-wiring/privacy-erasure';
 
 const verifiedParticipant = {
   id: 'verified-owner',
@@ -217,9 +217,9 @@ it('uses the explicitly configured sync lifecycle port before cleanup', async ()
 
 it('fails closed before any cleanup when runtime has not configured sync quiescence', async () => {
   vi.resetModules();
-  const composition = await import('./composition');
+  const wiring = await import('../../runtime/routing/runtime-wiring/privacy-erasure');
 
-  const result = await composition.eraseLocalExtensionDataFromBackground(
+  const result = await wiring.eraseLocalExtensionDataFromBackground(
     {
       type: MessageType.ERASE_LOCAL_EXTENSION_DATA,
       includeAiProviderSecrets: true,

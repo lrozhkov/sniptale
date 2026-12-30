@@ -7,8 +7,20 @@ import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { createSequenceProjection } from '../../features/video/review/montage/projection';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type { ReviewSequenceMediaView } from './sequence-media';
+import type { SequenceFilterRoute } from '../video/preview-performance-observation';
+
+/** Nested intervals within source acquisition. Only complex layers filter before publication. */
+export interface SequenceObservation {
+  measure<T>(
+    phase: 'sequenceDecode' | 'sequenceDraw' | 'sequenceFilter',
+    read: () => Promise<T>
+  ): Promise<T>;
+  filter(route: SequenceFilterRoute, raster: { width: number; height: number }): void;
+}
 
 export interface ReviewSequenceExecution {
+  /** In-memory binding for a verified one-file job. Never a URL or a project field. */
+  readonly isolatedSource?: { readonly key: string; readonly file: Blob };
   live?: boolean;
   sequence: ReviewSequence;
   boundaries: ReadonlyMap<number, number>;

@@ -41,6 +41,12 @@ export type DatabaseAdmissionStatus =
       targetDatabaseVersion: number;
     }
   | {
+      databaseVersion: number;
+      requiredBytes: number;
+      status: 'quota-unavailable';
+      targetDatabaseVersion: number;
+    }
+  | {
       availableBytes: number;
       databaseVersion: number;
       requiredBytes: number;
@@ -254,6 +260,26 @@ async function inspectCurrentDatabase(db: IDBPDatabase): Promise<DatabaseAdmissi
   return { databaseVersion: db.version, status: 'ready' };
 }
 
+async function estimateAvailableBytes(): Promise<number | null> {
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    const quota = estimate?.quota;
+    const usage = estimate?.usage;
+    if (
+      typeof quota !== 'number' ||
+      !Number.isFinite(quota) ||
+      quota < 0 ||
+      typeof usage !== 'number' ||
+      !Number.isFinite(usage) ||
+      usage < 0
+    )
+      return null;
+    return Math.max(0, quota - usage);
+  } catch {
+    return null;
+  }
+}
+
 export async function evaluateDatabaseMigrationPlan(
   databaseVersion: number,
   plan: readonly DatabaseMigrationDescriptor[],
@@ -297,16 +323,15 @@ export async function evaluateDatabaseMigrationPlan(
     };
   }
   if (requiredBytes > 0) {
-    let estimate: StorageEstimate | undefined;
-    try {
-      estimate = await navigator.storage?.estimate?.();
-    } catch {
-      estimate = undefined;
+    const availableBytes = await estimateAvailableBytes();
+    if (availableBytes === null) {
+      return {
+        databaseVersion,
+        requiredBytes,
+        status: 'quota-unavailable',
+        targetDatabaseVersion: DB_VERSION,
+      };
     }
-    const availableBytes =
-      estimate?.quota === undefined || estimate.usage === undefined
-        ? 0
-        : Math.max(0, estimate.quota - estimate.usage);
     if (availableBytes < requiredBytes) {
       return {
         availableBytes,

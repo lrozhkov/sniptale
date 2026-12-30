@@ -19,6 +19,8 @@ vi.mock('../../../../../platform/i18n', async (importOriginal) => ({
 vi.mock('@sniptale/platform/browser/action', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/platform/browser/action')>()),
   browserAction: {
+    setIcon: vi.fn().mockResolvedValue(undefined),
+    setBadgeTextColor: vi.fn().mockResolvedValue(undefined),
     setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
     setBadgeText: vi.fn().mockResolvedValue(undefined),
     setTitle: vi.fn().mockResolvedValue(undefined),
@@ -57,7 +59,9 @@ function installCountdownTimerHarness() {
     vi.setSystemTime(10_000);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    resetVideoRecordingRuntimeState();
+    await vi.advanceTimersByTimeAsync(500);
     vi.useRealTimers();
   });
 }
@@ -88,6 +92,7 @@ describe('video-session-state active badge rendering', () => {
       status: VideoRecordingStatus.COUNTDOWN,
       countdownEndsAt: 12_100,
     });
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(browserAction.setBadgeBackgroundColor).toHaveBeenCalledWith({
       color: DEFAULT_COLOR_ACCENT,
@@ -105,26 +110,29 @@ describe('video-session-state active badge rendering', () => {
     );
   });
 
-  it('formats recording and paused durations across short, medium, and long badges', () => {
+  it('formats recording and paused durations across short, medium, and long badges', async () => {
     setVideoRecordingRuntimeState({
       status: VideoRecordingStatus.RECORDING,
       duration: 125,
     });
-    expectLastBadgeText('2:05');
-    expectLastActionTitle('background.runtime.actionRecordingPrefix 02:05');
+    await vi.advanceTimersByTimeAsync(0);
+    expectLastBadgeText('𝟐:𝟎𝟓');
+    expectLastActionTitle('background.runtime.actionRecordingPrefix 0:02:05');
 
     setVideoRecordingRuntimeState({
       status: VideoRecordingStatus.PAUSED,
       duration: 901,
     });
-    expectLastBadgeText('15m');
-    expectLastActionTitle('background.runtime.actionPausedPrefix 15:01');
+    await vi.advanceTimersByTimeAsync(174);
+    expectLastBadgeText('𝟏𝟓m');
+    expectLastActionTitle('background.runtime.actionPausedPrefix 0:15:01');
 
     setVideoRecordingRuntimeState({
       status: VideoRecordingStatus.RECORDING,
       duration: 3665,
     });
-    expectLastBadgeText('1h');
+    await vi.advanceTimersByTimeAsync(174);
+    expectLastBadgeText('𝟎𝟏h');
     expectLastActionTitle('background.runtime.actionRecordingPrefix 1:01:05');
   });
 });
@@ -145,6 +153,7 @@ describe('video-session-state pending badge rendering', () => {
       })
     );
 
+    await Promise.resolve();
     expectLastBadgeText('...');
     expectLastActionTitle('background.runtime.actionSavingRecording');
 

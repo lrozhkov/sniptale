@@ -427,9 +427,11 @@ export function ReviewProjectSources(props: {
 export function ReviewOriginalChoices({
   sources,
   selected,
+  disabled,
   onSelect,
 }: {
   sources: Originals;
+  disabled?: boolean;
   selected?: string | undefined;
   onSelect(id: string): void;
 }) {
@@ -456,6 +458,7 @@ export function ReviewOriginalChoices({
             type="button"
             compact
             aria-pressed={selected === item.id}
+            disabled={!!disabled}
             tone={selected === item.id ? 'primary' : 'secondary'}
             onClick={() => onSelect(item.id)}
             title={description}

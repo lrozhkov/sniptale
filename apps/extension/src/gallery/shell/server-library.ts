@@ -1,3 +1,27 @@
+import {
+  FolderError,
+  MAX_PLACEMENTS,
+  folderItemKey,
+  indexFolders,
+  parseFolderCommand,
+  type FolderTarget,
+} from '../../features/media-hub/folders/model';
+import {
+  readFolderMode,
+  saveFolderMode,
+  readLibraryFolders,
+} from '../../composition/persistence/library-folders/commands';
+import { applyCatalogFolderCommand } from '../../workflows/sync-transfer/catalog-view';
+import { createOutputFilename } from '../../workflows/file-naming';
+import { runWithAssetResourceRead } from '../../composition/persistence/assets/resource-sessions';
+import { createLibraryFileReader } from '../../workflows/sync-transfer/editing-admission';
+import {
+  canMoveGalleryCard,
+  canSelectGalleryCard,
+  galleryFolderTarget,
+  galleryFile,
+  scopeGalleryItems,
+} from '../library/folders/items';
 import { listVideoProjectsForEditing } from '../../composition/persistence/review-workspaces/summaries';
 import { reviewChoice } from '../library/review-target';
 import { getRecordingTelemetry } from '../../composition/persistence/recordings/telemetry';
@@ -160,17 +184,171 @@ export async function applyLibraryChange(
   }
 }
 
-export async function libraryDownload(
+export async function readConnectedFolders(input: unknown, library: boolean) {
+  const { surface, enabled } = z
+    .strictObject({
+      kind: z.literal('library-folders'),
+      surface: z.string().regex(/^[a-z-]{1,48}$/),
+      enabled: z.boolean().optional(),
+    })
+    .parse(input);
+  if (!library && surface === 'gallery') throw Error('invalid');
+  if (enabled !== undefined) await saveFolderMode(surface, enabled);
+  const [snapshot, mode] = await Promise.all([readLibraryFolders(), readFolderMode(surface)]);
+  if (library) return { snapshot, enabled: mode };
+  return {
+    enabled: mode,
+    snapshot: {
+      ...snapshot,
+      folders: snapshot.folders.filter((folder) => folder.tree === 'files'),
+      placements: snapshot.placements.filter((entry) => entry.item.kind === 'media'),
+      conflicts: [],
+    },
+  };
+}
+
+function matches(item: GalleryItem, requested: FolderTarget) {
+  const actual = galleryFolderTarget(item);
+  return (
+    canMoveGalleryCard(item) &&
+    folderItemKey(actual) === folderItemKey(requested) &&
+    actual.remote?.operationId === requested.remote?.operationId &&
+    actual.remote?.sourceDigest === requested.remote?.sourceDigest
+  );
+}
+
+export async function applyConnectedFolderChange(
   versions: ReturnType<typeof libraryVersions>,
   catalog: Map<string, GalleryItem>,
   input: unknown
 ) {
-  const query = z
-    .strictObject({ kind: z.literal('library-download'), target, original: z.boolean() })
+  const parsed = z
+    .strictObject({
+      command: z.unknown(),
+      targets: z.array(target).max(MAX_PLACEMENTS),
+    })
     .parse(input);
+  const command = parseFolderCommand(parsed.command);
+  if (!command) throw Error('invalid');
+  if (command.type === 'place') {
+    const current = versions.resolve(catalog, parsed.targets);
+    if (
+      current.length !== command.items.length ||
+      current.some((item, index) => !matches(item, command.items[index]!))
+    )
+      throw Error('stale');
+  } else if (parsed.targets.length) throw Error('invalid');
+  try {
+    return await applyCatalogFolderCommand(command);
+  } catch (error) {
+    return { error: error instanceof FolderError ? error.code : 'unavailable' };
+  }
+}
+
+const zipQuery = z.strictObject({
+  kind: z.literal('library-zip'),
+  ticket: z.uuid(),
+  targets: z.array(target).min(1).max(MAX_PLACEMENTS),
+  preserve: z.boolean(),
+  relativeTo: z.string().min(1).max(512).nullable(),
+  revision: z.string().min(1).max(512).nullable(),
+});
+
+async function connectedZip(
+  versions: ReturnType<typeof libraryVersions>,
+  catalog: Map<string, GalleryItem>,
+  query: z.infer<typeof zipQuery>,
+  signal: AbortSignal
+) {
+  const items = versions.resolve(catalog, query.targets);
+  if (
+    items.some(
+      (item) =>
+        !galleryFile(item) ||
+        !canSelectGalleryCard(item) ||
+        item.lifecycle?.trashedAt !== undefined ||
+        item.folderVersionConflict
+    )
+  )
+    throw Error('invalid');
+  if (query.relativeTo && !query.preserve) throw Error('invalid');
+  const snapshot = query.preserve ? await readLibraryFolders() : null;
+  if (snapshot && snapshot.revision !== query.revision) throw Error('stale');
+  if (query.relativeTo && snapshot) {
+    const index = indexFolders(snapshot);
+    const ids = new Set(items.map((item) => item.id));
+    const contents = scopeGalleryItems(
+      [...catalog.values()].filter((item) => item.lifecycle?.trashedAt === undefined),
+      { tree: 'files', folderId: query.relativeTo, index, everywhere: false },
+      true
+    );
+    if (contents.length !== ids.size || contents.some((item) => !ids.has(item.id)))
+      throw Error('stale');
+  }
+  const { writeGalleryZip } = await import('../library/actions/selection-export');
+  const name = await createOutputFilename({
+    category: 'archives',
+    type: 'media-hub-assets',
+    extension: 'zip',
+  });
+  const stream = new TransformStream<Uint8Array, Uint8Array>();
+  const blob = new Response(stream.readable).blob();
+  void blob.catch(() => undefined);
+  try {
+    await writeGalleryZip(
+      {
+        writable: stream.writable,
+        close: () => stream.writable.close(),
+        abort: (error) => stream.writable.abort(error),
+      },
+      items,
+      signal,
+      snapshot
+        ? {
+            items,
+            snapshot,
+            preserve: true,
+            relativeTo: query.relativeTo,
+          }
+        : undefined
+    );
+    const file = new File([await blob], name, { type: 'application/zip' });
+    signal.throwIfAborted();
+    versions.resolve(catalog, query.targets);
+    return { file, omitted: 0 };
+  } catch (error) {
+    await stream.writable.abort().catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function libraryDownload(
+  versions: ReturnType<typeof libraryVersions>,
+  catalog: Map<string, GalleryItem>,
+  input: unknown,
+  signal = new AbortController().signal
+) {
+  const query = z
+    .discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('library-download'),
+        target,
+        original: z.boolean(),
+        ticket: z.uuid().optional(),
+      }),
+      zipQuery,
+    ])
+    .parse(input);
+  if (query.kind === 'library-zip') return connectedZip(versions, catalog, query, signal);
   const [item] = versions.resolve(catalog, [query.target]);
-  if (!item || !isGalleryMediaItem(item)) throw Error('invalid');
-  const blob = await previewMediaFile(item, query.original);
+  if (!item || !galleryFile(item)) throw Error('invalid');
+  const blob = isGalleryMediaItem(item)
+    ? await previewMediaFile(item, query.original)
+    : await runWithAssetResourceRead(() =>
+        createLibraryFileReader(signal)(galleryFolderTarget(item))
+      );
+  signal.throwIfAborted();
+  if (!blob) throw Error('unavailable');
   versions.resolve(catalog, [query.target]);
   const filename = query.original ? (item.originalFilename ?? item.filename) : item.filename;
   return { file: new File([blob], filename, { type: blob.type }), omitted: 0 };

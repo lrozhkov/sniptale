@@ -7,6 +7,7 @@ import {
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import { SelectField, SegmentedRow, TextareaField } from '../compact-inspector-controls';
 import { InspectorParameterRow } from '../compact-inspector-controls/layout';
+import { TextWithOverflowHint } from '../compact-inspector-controls/overflow-hint';
 import {
   resolveCompactUnitLabel,
   type CompactInspectorUnit,
@@ -66,9 +67,11 @@ export function EffectControlChoices(props: {
     const value = entries[selected]?.label ?? '';
     return (
       <InspectorParameterRow label={label}>
-        <span id={descriptionId} className="min-w-0 truncate text-xs">
-          {value}
-        </span>
+        <TextWithOverflowHint
+          id={descriptionId}
+          className="min-w-0 truncate text-xs"
+          text={value}
+        />
         <ProductGlassSwitch
           role="switch"
           aria-label={label}

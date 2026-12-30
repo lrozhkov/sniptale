@@ -1,3 +1,4 @@
+import { DEFAULT_COLOR_CANVAS_SELECTION } from '@sniptale/ui/default-colors/constants';
 import { Point, util, type Control } from 'fabric';
 import { isDrawingControlCaptured } from '../../drawing/object/controls/chrome';
 import { renderCanvasSelectionHandle } from '../../../ui/drawing-tools/selection-chrome';
@@ -120,7 +121,7 @@ export function patchEdgeControl(
           top,
           key === 'ml' || key === 'mr' ? 'vertical' : 'horizontal',
           {
-            color: object.cornerStrokeColor || '#2563eb',
+            color: object.cornerStrokeColor || DEFAULT_COLOR_CANVAS_SELECTION,
             active: isDrawingControlCaptured(object, key),
           }
         );

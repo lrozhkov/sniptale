@@ -173,6 +173,7 @@ export async function projectImageHistoryMetadata(args: {
       jsonValues.set(unit.id, packed ? packedValues.get(unit.id)! : await readJson(unit.assetId));
   const used = new Set<string>();
   const snapshots: { assetId: string; json: string }[] = [];
+  let required: 6 | 7 | 8 | undefined;
   for (const [index, { assetId }] of args.history.snapshots.entries()) {
     const snapshot = args.projectSnapshot(
       packed ? packed.snapshots[index]! : await readJson(assetId)
@@ -202,8 +203,15 @@ export async function projectImageHistoryMetadata(args: {
       { bounds: EDITOR_IMAGE_HISTORY_DECODE_BOUNDS, requirePooledObjects: true }
     );
     if (!isEditorDocument(document)) throw new Error('Image history snapshot metadata is invalid.');
+    if (
+      (document.version === 6 || document.version === 7 || document.version === 8) &&
+      (!required || document.version > required)
+    )
+      required = document.version;
     snapshots.push({ assetId, json: snapshot });
   }
+  if (required !== args.history.requiresDocumentVersion)
+    throw new Error('Image history document version mismatch.');
   const values = args.history.values.filter((unit) => used.has(unit.id));
   return {
     snapshots,

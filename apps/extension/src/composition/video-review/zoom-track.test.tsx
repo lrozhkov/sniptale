@@ -547,6 +547,8 @@ it('formats timeline scale and tooltip with one localized decimal without mutati
     const view = renderTrack([region], vi.fn());
     expect(view.blocks[0]!.textContent).toContain(expected);
     expect(view.blocks[0]!.title).toContain(expected);
+    expect(view.blocks[0]!.getAttribute('aria-label')).toContain(expected);
+    expect(view.blocks[0]!.dataset['reviewHint']).toContain(expected);
     expect(view.blocks[0]!.textContent).not.toContain('666666');
     expect(region.transform.scale).toBe(1.6666666667);
   }
@@ -555,6 +557,16 @@ it('formats timeline scale and tooltip with one localized decimal without mutati
   expect(view.blocks[0]!.title).toContain('2×');
   expect(view.blocks[0]!.title).not.toContain('2,0');
   locale.value = 'en';
+});
+
+it('omits the unused zoom scale from 3D camera labels and hints', () => {
+  const view = renderTrack([{ ...zoom('camera', 2, 4), effect: '3d' }], vi.fn());
+  const camera = view.blocks[0]!;
+  expect(camera.textContent).toContain('gallery.videoReview.focus3d');
+  expect(camera.textContent).not.toContain('×');
+  expect(camera.title).not.toContain('×');
+  expect(camera.getAttribute('aria-label')).not.toContain('×');
+  expect(camera.dataset['reviewHint']).not.toContain('×');
 });
 
 it('marks disabled focus content as muted without disabling selection', async () => {
@@ -1194,15 +1206,17 @@ it.each([
     const blockWidthPercent = Number.parseFloat(block.style.width);
     const markerLeftPercent = Number.parseFloat(marker.style.left);
     const expectedDisplayTime = projection.display.resultToDisplay(presentedTime!);
-    const blockStartDisplay = (blockLeftPercent / 100) * projection.display.duration;
-    const blockWidthDisplay = (blockWidthPercent / 100) * projection.display.duration;
-    expect.soft(blockStartDisplay).toBeCloseTo(start, 6);
-    expect.soft(blockWidthDisplay).toBeCloseTo(span, 6);
+    // Compare percentages after CSSOM serialization, which rounds repeating fractions.
+    const expectedPercent = (seconds: number) => {
+      const probe = document.createElement('div');
+      probe.style.width = (seconds / projection.display.duration) * 100 + '%';
+      return Number.parseFloat(probe.style.width);
+    };
+    expect.soft(blockLeftPercent).toBe(expectedPercent(start));
+    expect.soft(blockWidthPercent).toBe(expectedPercent(span));
     expect.soft(Number.parseFloat(earlyMarker.style.left)).toBeCloseTo(12.5, 4);
     expect.soft(markerLeftPercent).toBeCloseTo(37.5, 4);
-    expect
-      .soft(blockStartDisplay + (blockWidthDisplay * markerLeftPercent) / 100)
-      .toBeCloseTo(expectedDisplayTime, 6);
+    expect.soft(start + (span * markerLeftPercent) / 100).toBeCloseTo(expectedDisplayTime, 6);
 
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(async () => {

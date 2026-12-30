@@ -7,6 +7,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import JSZip from 'jszip';
+import { buildIdentity } from './build-identity.mjs';
+import { verifyPackagedBuild } from './verify-packaged-build.mjs';
 
 import {
   getForbiddenReleaseArtifactPathReason,
@@ -14,6 +16,8 @@ import {
   verifyReleaseArtifactFiles,
 } from '../artifact-security/artifact-security.mjs';
 import { collectReleaseLegalSourceFiles } from '../policy/oss-release-policy.mjs';
+
+export { verifyPackagedBuild };
 
 const ARCHIVE_FILE_DATE = new Date('1980-01-01T00:00:00.000Z');
 const MAX_RELEASE_ARCHIVE_FILE_BYTES = 50 * 1024 * 1024;
@@ -223,15 +227,22 @@ export async function createReleaseArchive({ date = new Date(), repoRoot = proce
 
   await verifyReleaseArtifactFiles({ files: archiveFiles, repoRoot });
 
-  await fs.mkdir(releaseDir, { recursive: true });
-  await fs.writeFile(
-    archivePath,
-    await zip.generateAsync({
-      type: 'nodebuffer',
-      compression: 'DEFLATE',
-      compressionOptions: { level: 9 },
-    })
+  const source = JSON.parse(
+    await fs.readFile(path.join(repoRoot, 'apps/extension/manifest.json'), 'utf8')
   );
+  if (source.version !== version) throw Error('Extension and package versions differ.');
+  const bytes = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 9 },
+  });
+  await verifyPackagedBuild(bytes, {
+    version,
+    versionName: source.version_name,
+    ...buildIdentity(repoRoot),
+  });
+  await fs.mkdir(releaseDir, { recursive: true });
+  await fs.writeFile(archivePath, bytes);
   await verifyReleaseArchivePath(archivePath, { repoRoot });
 
   return archivePath;

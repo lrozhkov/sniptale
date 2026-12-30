@@ -36,6 +36,9 @@ vi.mock('../../../platform/page-context/dom', () => ({
   applyContentRuntimeTheme: applyContentRuntimeThemeMock,
 }));
 
+const theme = vi.hoisted(() => ({ subscribe: vi.fn((_notify: () => void) => () => {}) }));
+vi.mock('../../../../ui/theme', () => ({ subscribeAppTheme: theme.subscribe }));
+
 import { createOverlayContainer, createSelectionModeDom } from './container';
 
 beforeEach(() => {
@@ -102,7 +105,29 @@ function registerOverlayContainerTest() {
     expect(dom.overlayContainer?.classList.contains('sniptale-extension-surface')).toBe(true);
     expect(dom.overlayContainer?.dataset['theme']).toBe('dark');
     expect(dom.overlayContainer?.style.colorScheme).toBe('dark');
-    expect(dom.dragMaskBackground).toBe('rgba(9, 9, 11, 0.656)');
+    // The CSSOM resolves 0.656 to the nearest alpha byte, 167 of 255.
+    const expected = document.createElement('span').style;
+    expected.backgroundColor = '#09090ba7';
+    expect(dom.dragMaskBackground).toBe(expected.backgroundColor);
+    expect(theme.subscribe).toHaveBeenCalledOnce();
+    dom.dragOverlay = document.createElement('canvas');
+    const ctx = { clearRect: vi.fn(), fillRect: vi.fn(), fillStyle: '' };
+    Object.defineProperty(dom.dragOverlay, 'getContext', { value: () => ctx });
+    dom.paintedDragRect = { x: 11, y: 17, width: 140, height: 85 };
+    const previous = dom.overlayContainer;
+    const style = vi
+      .spyOn(window, 'getComputedStyle')
+      .mockReturnValueOnce(
+        Object.assign(document.createElement('span').style, { backgroundColor: 'rgb(9, 23, 45)' })
+      );
+    try {
+      theme.subscribe.mock.calls[0]![0]();
+      expect(dom.overlayContainer).toBe(previous);
+      expect(ctx.fillStyle).toBe('rgb(9, 23, 45)');
+      expect(ctx.fillRect).toHaveBeenCalledWith(0, 17, 11, 85);
+    } finally {
+      style.mockRestore();
+    }
     expect(dom.overlayContainer?.querySelector('style')?.textContent).toContain(
       '.sniptale-selection-size-panel'
     );

@@ -207,3 +207,101 @@ describe('theme hydration failure handling', () => {
     dispose();
   });
 });
+
+it('keeps an isolated surface out of page storage when the extension API is absent', async () => {
+  localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+  const get = vi.spyOn(Storage.prototype, 'getItem');
+  const set = vi.spyOn(Storage.prototype, 'setItem');
+  const theme = await importThemeModule();
+  const host = document.createElement('div');
+  const dispose = theme.initializeAppTheme('system', host);
+  window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY }));
+  expect(host.dataset['theme']).toBe('light');
+  expect(theme.getStoredThemePreference()).toBeNull();
+  expect(document.documentElement.dataset['theme']).toBeUndefined();
+  await expect(theme.setAppThemePreference('dark')).rejects.toThrow('unavailable');
+  expect(get).not.toHaveBeenCalledWith(THEME_STORAGE_KEY);
+  expect(get).not.toHaveBeenCalledWith('sniptale-palette-paint-hint');
+  expect(set).not.toHaveBeenCalled();
+  dispose();
+});
+
+it('preserves the last accepted appearance on read failure and retries explicitly', async () => {
+  setupObservableBrowserStorage('dark');
+  const theme = await importThemeModule();
+  const dispose = theme.initializeExtensionPageTheme();
+  await vi.waitFor(() => expect(theme.getStoredThemePreference()).toBe('dark'));
+  const accepted = theme.getAppThemeSnapshot();
+  browserStorageMocks.get.mockRejectedValueOnce(new Error('offline'));
+  await expect(theme.refreshAppTheme()).rejects.toThrow('offline');
+  expect(theme.getAppThemeSnapshot()).toBe(accepted);
+  expect(document.documentElement.dataset['theme']).toBe('dark');
+
+  browserStorageMocks.get.mockResolvedValue({ [THEME_STORAGE_KEY]: 'light' });
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('quota');
+  });
+  await expect(theme.setAppThemePreference('light')).resolves.toBe('light');
+  expect(blocked).toHaveBeenCalledWith(THEME_STORAGE_KEY, 'light');
+  expect(document.documentElement.dataset['theme']).toBe('light');
+  expect(browserStorageMocks.set).toHaveBeenCalledOnce();
+  blocked.mockRestore();
+  await theme.refreshAppTheme();
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+  dispose();
+});
+
+it('reports a fallback on failed startup and when only the validity of the pair changes', async () => {
+  setupObservableBrowserStorage(undefined, { rejectGet: true });
+  const theme = await importThemeModule();
+  const dispose = theme.initializeExtensionPageTheme();
+  try {
+    const fallback = () => theme.getAppThemeSnapshot().paletteFallback;
+    await vi.waitFor(() => expect(fallback()).toBe('unavailable'));
+    expect(theme.getAppThemeSnapshot().hydrated).toBe(false);
+    browserStorageMocks.get.mockResolvedValue({ 'sniptale-interface-palettes': null });
+    await theme.refreshAppTheme();
+    expect(fallback()).toBe('invalid');
+    const current = theme.getAppThemeSnapshot();
+    browserStorageMocks.get.mockResolvedValue({});
+    await theme.refreshAppTheme();
+    expect(fallback()).toBeNull();
+    expect(theme.getAppThemeSnapshot().colors).toEqual(current.colors);
+    expect(theme.getAppThemeSnapshot().changeId).toBeGreaterThan(current.changeId);
+    expect(browserStorageMocks.set).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
+
+it('delivers one update for local fallback writes and re-reads on storage clear', async () => {
+  const theme = await importThemeModule();
+  const dispose = theme.initializeExtensionPageTheme();
+  const changed = vi.fn();
+  const release = theme.subscribeAppTheme(changed);
+  await theme.setAppThemePreference('dark');
+  expect(changed).toHaveBeenCalledOnce();
+  window.dispatchEvent(new StorageEvent('storage', { key: 'other' }));
+  window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY }));
+  expect(changed).toHaveBeenCalledOnce();
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent('storage', { key: null }));
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(document.documentElement.dataset['theme']).toBe('light');
+  release();
+  dispose();
+});
+
+it('does not downgrade browser writes to the page cache when the API disappears', async () => {
+  setupObservableBrowserStorage('dark');
+  const theme = await importThemeModule();
+  const dispose = theme.initializeExtensionPageTheme();
+  await vi.waitFor(() => expect(theme.getStoredThemePreference()).toBe('dark'));
+  browserStorageMocks.isAvailable.mockReturnValue(false);
+  await expect(theme.setAppThemePreference('light')).rejects.toThrow('unavailable');
+  await expect(theme.refreshAppTheme()).rejects.toThrow('unavailable');
+  expect(theme.getStoredThemePreference()).toBe('dark');
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+  expect(browserStorageMocks.set).not.toHaveBeenCalled();
+  dispose();
+});

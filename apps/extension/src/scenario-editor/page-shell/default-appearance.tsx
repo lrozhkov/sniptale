@@ -5,6 +5,7 @@ import type {
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { Translate } from '../../platform/i18n';
 import { GuideStyleFields } from './style-controls';
+import type { GuideFontSample } from './document-appearance';
 import { GuideHtmlImageFields } from './html-image-fields';
 import { GuideInspectorGroup } from './inspector';
 import { Images } from 'lucide-react';
@@ -12,6 +13,7 @@ import { Images } from 'lucide-react';
 /** Document defaults use the same canonical updater and history as selected-item edits. */
 export function GuideDefaultAppearance({
   style,
+  sample,
   htmlImages,
   onHtmlImagesChange,
   disabled,
@@ -19,6 +21,7 @@ export function GuideDefaultAppearance({
   t,
 }: {
   style: GuideStyle;
+  sample?: GuideFontSample;
   htmlImages: GuideHtmlImageSettings;
   onHtmlImagesChange: (patch: Partial<GuideHtmlImageSettings>) => void;
   disabled: boolean;
@@ -29,6 +32,7 @@ export function GuideDefaultAppearance({
     <div className="guide-default-appearance">
       <GuideStyleFields
         style={style}
+        sample={sample}
         disabled={disabled}
         t={t}
         onChange={(patch) => onApply({ ...style, ...patch }, false)}

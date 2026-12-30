@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BrowserStorageChangeListener } from '@sniptale/platform/browser/storage-types';
 import type { QuickAction } from '../../../contracts/settings';
+import { registerPrivateContentInputRoot, isPrivateContentInputHost } from '../dom-host/ui-roots';
 
 const trustedEventMocks = vi.hoisted(() => ({
   isTrustedKeyboardEvent: vi.fn(() => true),
@@ -58,6 +59,48 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+it('leaves Ctrl+A to the focused private input and resumes hotkeys outside it', async () => {
+  const triggerQuickAction = createTriggerQuickAction();
+  const runtime = createQuickActionHotkeyRuntime({
+    shouldIgnoreEvent: (event) => event.composedPath().some(isPrivateContentInputHost),
+    getActions: async () => [
+      createQuickAction({
+        hotkey: { altKey: false, ctrlKey: true, key: 'a', metaKey: false, shiftKey: false },
+      }),
+    ],
+    triggerQuickAction,
+  });
+  const overlay = document.body.appendChild(document.createElement('div'));
+  const outer = overlay.attachShadow({ mode: 'open' });
+  const host = outer.appendChild(document.createElement('div'));
+  const root = host.attachShadow({ mode: 'closed' });
+  const input = root.appendChild(document.createElement('input'));
+  const button = root.appendChild(document.createElement('button'));
+  const unregister = registerPrivateContentInputRoot(root);
+  const selectAll = () =>
+    new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      ctrlKey: true,
+      key: 'a',
+    });
+  runtime.start();
+  try {
+    await flushAsyncWork();
+    input.focus();
+    expect(input.dispatchEvent(selectAll())).toBe(true);
+    expect(triggerQuickAction).not.toHaveBeenCalled();
+    button.focus();
+    expect(button.dispatchEvent(selectAll())).toBe(false);
+    expect(triggerQuickAction).toHaveBeenCalledOnce();
+  } finally {
+    runtime.stop();
+    unregister();
+    overlay.remove();
+  }
 });
 
 it('matches enabled quick-action hotkeys and calls the trigger owner', async () => {

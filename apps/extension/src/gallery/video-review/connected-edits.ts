@@ -5,6 +5,7 @@ import type {
   ReviewSequenceAdmission,
 } from '../../workflows/video-review/session-types';
 import type { EditorAction, EditorReceipt } from './project-commands';
+import type { TemplateSequenceCommand } from '../../composition/video-review/tool-template-commit';
 import type { LoadedReview } from '../../composition/video-review/use-session';
 
 type Session = LoadedReview['session'];
@@ -199,6 +200,12 @@ export function connectedEdits(
         case 'insert':
           if (!('mediaId' in input)) return Promise.reject(new Error('invalid'));
           return command({ kind: 'sequence', command: structuredClone(input) }, available);
+        case 'insert-batch':
+        case 'copy-clips':
+        case 'paste-clips':
+        case 'structure':
+        case 'layer-style':
+        case 'style-visibility':
         case 'appearance':
         case 'style':
         case 'target':
@@ -217,6 +224,9 @@ export function connectedEdits(
         case 'composition':
         case 'position':
         case 'remove-position':
+        case 'clip-framing':
+        case 'canvas-layout':
+        case 'framing-default':
         case 'clip-fade':
         case 'sync':
         case 'decoration':
@@ -238,7 +248,11 @@ export function connectedEdits(
         case 'hold':
         case 'update-hold':
           return command({ kind: 'sequence', command: structuredClone(input) }, available);
+        case 'background':
+        case 'binding':
+          return Promise.reject(new Error('invalid'));
         default:
+          void (input satisfies never);
           return Promise.reject(new Error('invalid'));
       }
     },
@@ -311,7 +325,8 @@ export function connectedEdits(
   function importVideo(
     file: File | import('../../composition/video-review/sequence-image').StillInput,
     copy: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    audio = false
   ) {
     const version = cursor().version;
     return ordered(async () => {
@@ -320,12 +335,29 @@ export function connectedEdits(
       const { importedVideo } = await send(
         version,
         file instanceof File
-          ? { kind: 'sequence-video', file, signal, copy }
+          ? { kind: 'sequence-video', file, signal, copy, ...(audio && { audio: true as const }) }
           : { kind: 'sequence-video', still: true, ...file, signal, copy: false }
       );
       if (typeof importedVideo !== 'string' || !importedVideo) throw Error('unknown-result');
       return importedVideo;
     });
   }
-  return { ...commands, pointer, interaction, acquireAnnotation, upload, importVideo };
+  const importAudio = (file: File, copy: boolean, signal: AbortSignal) =>
+    importVideo(file, copy, signal, true);
+  function commitSequenceTemplate(steps: TemplateSequenceCommand[]) {
+    if (steps.length === 1) return commands.commitSequence(steps[0]!);
+    const styles = steps.filter((step) => step.kind !== 'track-audio');
+    if (styles.length !== steps.length) throw Error('invalid');
+    return command({ kind: 'sequence-styles', commands: styles });
+  }
+  return {
+    ...commands,
+    commitSequenceTemplate,
+    pointer,
+    interaction,
+    acquireAnnotation,
+    upload,
+    importVideo,
+    importAudio,
+  };
 }

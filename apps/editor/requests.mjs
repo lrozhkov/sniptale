@@ -1,11 +1,56 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { editorTools, parseEditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { link, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import {
+  editingProtocolVersion,
+  editorTools,
+  parseEditingRequest,
+} from '@sniptale/runtime-contracts/video/editing';
+import { withEditorInput } from './file-input.mjs';
 
 // Examples use the installed operations. Only explicit help requests receive their payloads.
 const recipes = new Map([
+  [
+    'quick',
+    {
+      tool: 'edit.batch',
+      use: 'Short demo with one wait, one title and one close-up. Adapt the times, label and target to the recording.',
+      example: {
+        type: 'edit.batch',
+        dryRun: true,
+        timeline: [{ kind: 'cut', start: 3, end: 5 }],
+        operations: [
+          {
+            type: 'title.create',
+            timeDomain: 'result',
+            start: 0,
+            end: 1.6,
+            text: 'Save a copy',
+            template: 'block',
+            fontSize: 0.065,
+            box: { x: 0.1, y: 0.76, width: 0.8, height: 0.15 },
+          },
+          {
+            type: 'focus.create',
+            timeDomain: 'result',
+            start: 1.8,
+            end: 3.6,
+            centerX: 0.65,
+            centerY: 0.4,
+            scale: 1.8,
+          },
+        ],
+      },
+      check: [
+        'Choose an interval on the original. Set the title and focus times on the shorter result.',
+        'Place the title in clear space. Keep the action and the result visible.',
+        'Set version from the project. Check the batch. Resolve issues before you remove dryRun.',
+        'Apply once, save, and check one sheet across the cut. For a video, set verify to true.',
+      ],
+    },
+  ],
   [
     'rows',
     {
@@ -135,6 +180,54 @@ const recipes = new Map([
     },
   ],
   [
+    'narration',
+    {
+      tool: 'voice.generate',
+      use: 'Save first. Get permission for two paid requests to the provider and model in voice.profile.',
+      example: {
+        type: 'voice.generate',
+        draft: { text: 'Open settings.\nChoose a language.', at: 2, subtitles: true },
+      },
+      supply:
+        'Add version, a unique requestId UUID and the exact profile.selection as selection. ' +
+        'Use result seconds for at and optional end. Omit subtitles for audio only.',
+      check:
+        'Read project.inspect. Match ids to voiceover and compare each textId with the corresponding text interval.',
+      retry:
+        'For retry-attachment, repeat the same request. To move retained takes, put the previous UUID in ' +
+        'draft.reuseRequestId. Change only requestId and draft.at or draft.end. ' +
+        'For speech-incomplete:ready:remaining, ' +
+        'check the failure first. With new approval, set draft.generateRemaining to the missing count. ' +
+        'Keep the original text, profile and version. Never repeat uncertain paid work.',
+    },
+  ],
+  [
+    'render',
+    {
+      tool: 'export.start',
+      use: 'Request AV1 video in WebM from the browser. Use Advanced mode. Save the project first.',
+      example: {
+        type: 'export.start',
+        format: 'video',
+        container: 'webm',
+        render: { provider: 'browser', codec: 'av1' },
+        verify: true,
+        waitMs: 30000,
+      },
+      supply:
+        'Add the saved version. Use a new requestId UUID. In MCP, omit type. ' +
+        'For a size target, use render.preset "size" with render.targetBytes. ' +
+        'Omit settings.quality for this preset. The browser estimates the size.',
+      check:
+        'While running, use export.status with the same jobId. Check verification and the file. ' +
+        'For a project with sound, check for AV1 video and Opus audio.',
+      retry:
+        'If the result is uncertain, check the original ID. ' +
+        'On unsupported, keep the requested codec, container and provider. Never remove sound or effects. ' +
+        'Get approval for changes. Use a new requestId for changed input.',
+    },
+  ],
+  [
     'budget',
     {
       tool: 'project.inspect',
@@ -173,6 +266,45 @@ const recipes = new Map([
       ],
       speech:
         'Do not change speech speed without approval. Never repeat paid synthesis to adjust timing.',
+    },
+  ],
+  [
+    'privacy',
+    {
+      tool: 'edit.batch',
+      actions: ['shape.create', 'object.edit'],
+      use: 'Cover sensitive text on a video track. Blur can leave text readable.',
+      example: {
+        type: 'edit.batch',
+        dryRun: true,
+        operations: [
+          {
+            type: 'shape.create',
+            timeDomain: 'result',
+            start: 1,
+            end: 3,
+            privacy: { mode: 'cover' },
+            values: { x: 0.2, y: 0.38, width: 0.6, height: 0.12 },
+          },
+        ],
+      },
+      update: {
+        type: 'object.edit',
+        id: 'OBJECT_ID',
+        action: 'update',
+        changes: [
+          { action: 'set', path: ['privacy', 'mode'], value: 'blur' },
+          { action: 'set', path: ['privacy', 'blurRadius'], value: 18 },
+        ],
+      },
+      check: [
+        'Measure the box in fractions of the original video. Use result seconds for the interval.',
+        'For multiple video tracks, set graphicTrack to the video track ID from tracks.read.',
+        'Set the current version. Check the batch before you apply it.',
+        'Read the returned objectId with tracks.read. Use it for OBJECT_ID in a separate batch.',
+        'Set values.fill to an opaque color (#RRGGBBff). Use 1–40 pixels for blurRadius. The default is 12.',
+        'Check the result frames and the export. The project and its backup retain the original.',
+      ],
     },
   ],
 ]);
@@ -507,6 +639,8 @@ const topics = new Map([
       },
       steps: [
         'Check title.create templates and captions.style separately. Use tools group for a reusable badge.',
+        'Read captions.style in project.inspect. Set style.margin to 0–0.5 of frame height. Default is 0.05.',
+        'For a 10% bottom margin, set style.position to "bottom" and style.margin to 0.1. Omit font to keep it.',
       ],
     },
   ],
@@ -518,21 +652,113 @@ const topics = new Map([
       tools: { 'frames.render': [], 'export.start': [] },
       fields: {},
       steps: [
+        'Set settings.frameRate to 0 for the source rate or to 24, 30, or 60 FPS. Omit frameRateMode.',
         'Use the same settings.detailEnhancement on result frames and export. Verify the file and codec on this host.',
+        'Save once. Call export.start with waitMs 30000 and verify true for video. Poll only while running.',
+        'For Advanced video, see the render example. Set render.codec separately from container and settings.',
+        'Omit render for archives, materials and frames. Desktop requires Gallery. See tools render.',
+        'For a selected range, set selection.start and selection.end in main result seconds. For a file, use download.',
+        'Use format material for a frame, audio, animation, subtitles, chapters, markers or a report.',
+        'For presentation-aac, MP4 needs AAC. Keep sound and effects. Use WebM only with permission.',
       ],
     },
   ],
   [
     'timing',
     {
-      aliases: ['trim', 'retime', 'timeline', 'clips'],
+      aliases: ['trim', 'retime', 'timeline', 'clips', 'sequence'],
       use: 'Change cuts and speed in one batch.',
       tools: { 'edit.batch': ['cut', 'speed', 'update', 'delete', 'duplicate'] },
-      fields: { special: ['edits', 'sequence.tracks.clips'] },
+      fields: { special: ['edits', 'clips', 'sequence.tracks.clips'] },
       steps: [
         'Use tracks clips to read clip IDs. ' +
           'With more than one insertion, set clipId on each timeline item and use one clip per batch.',
         'Inspect the current IDs. Use one timeline array. Check result timing before you place titles.',
+      ],
+    },
+  ],
+  [
+    'speed ramps',
+    {
+      aliases: ['ramp', 'ramps', 'speed ramp'],
+      use: 'Accelerate or slow down a continuous recording. Keep the result duration or the middle speed.',
+      tools: { 'timeline.edit': ['speed'], 'edit.batch': ['speed'], 'montage.edit': ['speed'] },
+      fields: { special: ['edits', 'clips', 'sequence.tracks.clips', 'sequence.sounds'] },
+      steps: [
+        'Select Advanced. Read project.inspect and tracks.read path ["clips"]. Use the current version.',
+        'Use source seconds in timeline.edit and edit.batch.timeline. Repeat clipId for repeated sources.',
+        'For montage.edit, use result seconds before the change. List the primary video track first.',
+        'Add a linked camera track to trackIds. Use microphoneSoundIds for linked microphones.',
+        'Without ramp, timeline.edit uses presets. With ramp, the middle speed can be 0.0625 to 16.',
+        'Use seconds for each edge. Zero gives an instant change. Duration includes holds. Edges exclude holds.',
+        'Use smooth or linear. Use rate with mode speed. Omit rate with mode duration.',
+        'Ripple moves all later clips. Shift moves collisions. Free needs space. Overwrite trims neighbors.',
+        'Use dryRun. Check speed.profiles, moved, removed, linked and lostTransitions.',
+        'Get permission before a destructive change. Copy speed.confirmation to confirmSpeed on the same request.',
+        'Keep the version. Remove inspectAt and dryRun. Use a new requestId.',
+        'Read project.inspect with at to check scene.rate.',
+      ],
+      examples: [
+        {
+          kind: 'speed',
+          start: 2,
+          end: 10,
+          audio: 'speed',
+          rate: 4,
+          ramp: { mode: 'speed', curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+        },
+        {
+          kind: 'speed',
+          range: { start: 2, end: 10 },
+          trackIds: ['SCREEN_ID'],
+          audio: 'speed',
+          spacing: 'ripple',
+          ramp: { mode: 'duration', duration: 2, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+        },
+      ],
+    },
+  ],
+  [
+    'montage',
+    {
+      aliases: [
+        'multitrack',
+        'insert clip',
+        'chapters',
+        'markers',
+        'join',
+        'video track',
+        'clip placement',
+        'clip crop',
+      ],
+      use: 'Assemble clips on video tracks. Edit scenes, chapters, markers, masks, gains and joins.',
+      tools: {
+        'montage.source': [],
+        'montage.edit': [
+          'insert',
+          'split',
+          'trim',
+          'structure',
+          'join',
+          'clip-framing',
+          'framing-default',
+          'canvas-layout',
+        ],
+      },
+      fields: { special: ['sequence.tracks', 'sequence.sources', 'sequence.structure'] },
+      steps: [
+        'Read tracks sequence. Use result seconds for positions and source seconds for trim.',
+        'Use montage.source to list local videos and audio. For insert-batch.audio, ' +
+          'use the audio mediaId and duration in seconds. Skip audio without a duration.',
+        'For a new video, use media.import with target clip and --media.',
+        'Use composition to change a scene background. Preserve the existing background in appearance and style.',
+        'Supply mediaId to montage.source. Copy source.id and source.duration into expected for insert.',
+        'Use framing-default before insertion. Read sequence.tracks.clips.framing before clip-framing.',
+        'Trim in place with crop. Set basis to crop to fit that area. Check scene.videos with project.inspect.',
+        'Use tools montage.edit ACTION for the input. Read the new IDs after each write.',
+        'For an existing track set newTrack and mute to false. Omit camera. Use clip-audio for one clip.',
+        'Use structure.value for the complete list of scenes and markers. Preserve existing entries.',
+        'Use structure.operation for a move, copy or removal. Save before audio previews or export.',
       ],
     },
   ],
@@ -573,20 +799,23 @@ function actionsOf(tools) {
       ['edit', fields.edit],
     ];
     return groups.flatMap(([field, union]) =>
-      (union?.oneOf ?? []).map((schema) => {
-        const key = schema.properties.type?.const ?? schema.properties.kind?.const;
-        const recipe = Array.from(recipes).find(
-          ([, value]) => value.tool === tool.name && value.actions?.includes(key)
-        );
-        return {
-          ...(key === 'track.patch' ? { topic: 'click' } : {}),
-          ...(recipe ? { recipe: recipe[0] } : {}),
-          tool: tool.name,
-          field,
-          action: key,
-          dryRun: !['animation', 'lottie'].includes(key),
-          schema,
-        };
+      (union?.oneOf ?? []).flatMap((schema) => {
+        const tag = schema.properties.type ?? schema.properties.kind;
+        const keys = tag.enum ?? [tag.const];
+        return keys.map((key) => {
+          const recipe = Array.from(recipes).find(
+            ([, value]) => value.tool === tool.name && value.actions?.includes(key)
+          );
+          return {
+            ...(key === 'track.patch' ? { topic: 'click' } : {}),
+            ...(recipe ? { recipe: recipe[0] } : {}),
+            tool: tool.name,
+            field,
+            action: key,
+            dryRun: Boolean(fields.dryRun) && !['animation', 'lottie'].includes(key),
+            schema,
+          };
+        });
       })
     );
   });
@@ -604,14 +833,32 @@ export function describeRates(tools, model) {
     throw new Error('missing-speed-rates');
   }
   for (const entry of actionsOf(tools)) {
-    if (entry.action === 'speed') entry.schema.properties.rate.enum = [...values];
+    if (entry.action === 'speed' && entry.tool !== 'montage.edit') {
+      entry.schema.allOf = [
+        ...(entry.schema.allOf ?? []),
+        {
+          if: { not: { required: ['ramp'] } },
+          then: { properties: { rate: { enum: [...values] } } },
+        },
+      ];
+      entry.schema.properties.rate.examples = [...values];
+    }
   }
   return tools;
 }
 
 export function previewRequest(raw) {
-  if (!['timeline.edit', 'edit.batch'].includes(raw?.type))
-    throw new Error('check-requires-timeline.edit-or-edit.batch');
+  if (
+    ![
+      'timeline.edit',
+      'edit.batch',
+      'montage.edit',
+      'audio.peaks',
+      'graphics.transform',
+      'templates.apply',
+    ].includes(raw?.type)
+  )
+    throw new Error('check-requires-previewable-command');
   const definition = editorTools.find((tool) => tool.name === raw.type);
   const preview = { ...raw, requestId: randomUUID(), dryRun: true };
   const parsed = definition.request.safeParse(preview);
@@ -642,13 +889,85 @@ export function compactHelp(value) {
       : v
   );
 }
+
+function addLocalSizeExamples(tools, { inspect, local }) {
+  const supported = [inspect.type, local.mp4.type].every((name) => {
+    const fields = tools.find((tool) => tool.name === name)?.inputSchema?.properties;
+    return fields?.container && fields.render;
+  });
+  if (!supported) return;
+
+  const render = { ...local.mp4.render, preset: 'size', targetBytes: 8874171 };
+  local.sizeInspect = { ...inspect, container: local.mp4.container, render };
+  local.size = { ...local.mp4, destination: 'download', render: { ...render } };
+  local.use +=
+    '\nFor an MP4 size target, set render.targetBytes in local.sizeInspect. Run that check first. ' +
+    'For local.size, use the same version, container and render. Add a new requestId UUID.';
+  local.source +=
+    '\nFor local.size, use one full 1920x1080 AVC SDR MP4 without rotation. ' +
+    'Use a constant rate of 30 FPS and a duration of up to 30 seconds. ' +
+    'A full track covers the background. Canvas padding cannot expose it. ' +
+    'For a visible border, use a single static window in the track position. ' +
+    'Check montage.edit position and get permission before you change the project.';
+  local.check +=
+    '\nSet a target of up to 16 MiB in whole bytes for the entire file. ' +
+    'Check the actual size. It can differ from the target.';
+}
+
 export function actionHelp(tools, name, action) {
   const recipe = recipes.get(name);
-  if (!action && recipe && tools.some((tool) => tool.name === recipe.tool))
-    return structuredClone(recipe);
+  if (!action && recipe && tools.some((tool) => tool.name === recipe.tool)) {
+    const help = structuredClone(recipe);
+    if (name === 'render' && tools.some((tool) => tool.name === 'export.capabilities')) {
+      help.inspect = { type: 'export.capabilities', version: 'VERSION' };
+      help.local = {
+        use:
+          'Use the local server only with permission in a managed editor. ' +
+          'Check export.capabilities for the saved version. ' +
+          'The check sends no video and grants no permission. ' +
+          'Continue only if server is available with the requested container and both codecs. ' +
+          'For balanced export, use inspect first. ' +
+          'Select local.example for WebM or local.mp4 for MP4.',
+        source:
+          'For balanced export, use one full 12-second AVC/AAC MP4 at 160x90 and 10 FPS. ' +
+          'Use one opaque solid background. Keep the intro and outro effects off.\n' +
+          'For MP4 output, use mono AAC-LC at 48 kHz. Keep the original audio. ' +
+          'Omit other effects and selection. Keep the default download destination.',
+        example: {
+          ...help.example,
+          render: { provider: 'server', codec: 'vp9', preset: 'balanced' },
+        },
+        mp4: {
+          ...help.example,
+          container: 'mp4',
+          render: { provider: 'server', codec: 'avc', preset: 'balanced' },
+        },
+        rate:
+          'For the source rate, omit settings or set settings.frameRate to 0. ' +
+          'MP4 requires the source rate. For WebM, you can also set settings.frameRate to 30. ' +
+          'Omit other settings.',
+        check:
+          'The input and recipe together must fit in 16 MiB. The output limit is 16 MiB. ' +
+          'Check WebM for VP9 and Opus. Check MP4 for AVC and the original AAC audio. ' +
+          'If you lose the reply, check export.status with the original ID.',
+      };
+      addLocalSizeExamples(tools, help);
+      help.use +=
+        ' Check the saved version for the requested video and audio codecs. Use the same version for export.';
+    }
+    return help;
+  }
   const actions = actionsOf(tools);
   const entries = availableTopics(tools, actions);
   if (!action && name !== 'index') {
+    const [toolName, step, ...rest] = name.trim().split(/\s+/);
+    const tool = tools.find((entry) => entry.name === toolName);
+    if (tool && !rest.length) {
+      if (!step) return structuredClone(tool);
+      const detail = actions.find((entry) => entry.tool === toolName && entry.action === step);
+      if (!detail) throw Error('unknown-action');
+      return detail;
+    }
     const matches = actions.filter((item) => item.action === name);
     if (!matches.length) {
       const guide = taskGuide(entries, name);
@@ -735,6 +1054,10 @@ export async function runSequence(send, plan) {
     if (
       ![
         'timeline.edit',
+        'montage.edit',
+        'graphics.transform',
+        'templates.apply',
+        'audio.peaks',
         'tracks.switch',
         'edit.batch',
         'project.save',
@@ -801,6 +1124,40 @@ async function* frameBatches(send, request) {
   }
 }
 
+export function editorApiAdvice(doctor) {
+  if (doctor.server && doctor.editorApiVersion !== editingProtocolVersion)
+    return requestErrorMessage('incompatible-editor-api');
+}
+
+export function requestErrorMessage(message) {
+  if (message === 'incompatible-editor-api' || /^step:\d+:incompatible-editor-api;/.test(message))
+    return (
+      message +
+      ' — Save your work. Restart sniptale-editor serve with the current ' +
+      'package and the same profile. Check sniptale-editor doctor or diagnostics.doctor before retrying.'
+    );
+  if (
+    message.endsWith('speed-confirmation-required') ||
+    message.endsWith('invalid-speed-confirmation')
+  )
+    return (
+      message +
+      ' — Run dryRun again. Check speed.removed and speed.lostTransitions. ' +
+      'After approval, copy speed.confirmation to confirmSpeed. ' +
+      'Keep the edit and version. Use a new requestId.'
+    );
+  if (message.endsWith('invalid-speed-ramp') || message.endsWith('invalid-speed-goal'))
+    return (
+      message +
+      ' — Set rate from 0.0625 to 16 or set duration with holds. ' +
+      'Use nonnegative edges. Their sum cannot exceed the moving time. See tools ramp.'
+    );
+  return message === 'unsupported-frame-rate-mode'
+    ? message +
+        ': omit settings.frameRateMode. Set settings.frameRate to 0 for the source rate or to 24, 30, or 60 FPS.'
+    : message;
+}
+
 // Keep a single MCP reply within the service response budget even after splitting.
 export async function collectFrames(send, request) {
   let result;
@@ -826,7 +1183,7 @@ export async function saveFrames(
   send,
   arg,
   out,
-  { sheet, sample, from, to, source, settings } = {}
+  { sheet, sample, from, to, source, settings, 'source-id': selectedId } = {}
 ) {
   let overrides;
   if (settings !== undefined) {
@@ -841,7 +1198,13 @@ export async function saveFrames(
     type: 'project.inspect',
   });
   if (sample !== undefined && !source && frameTimeline?.error) throw Error(frameTimeline.error);
-  const limit = source ? duration : (frameTimeline?.duration ?? resultDuration);
+  let limit = source ? duration : (frameTimeline?.duration ?? resultDuration);
+  if (selectedId !== undefined && sample !== undefined) {
+    const sources = await send({ type: 'tracks.read', path: ['sequence', 'sources'] });
+    if (sources.version !== version) throw Error('stale');
+    limit = sources.value.find((item) => item.id === selectedId)?.duration;
+    if (!limit) throw Error('missing-source');
+  }
   let sourceId;
   let parts = arg?.split(',');
   if (sample !== undefined) {
@@ -877,6 +1240,7 @@ export async function saveFrames(
       times: parts.slice(i, i + 8).map(Number),
       sheet,
       ...(source ? { timeDomain: 'source' } : {}),
+      ...(selectedId !== undefined ? { sourceId: selectedId } : {}),
       ...(settings !== undefined ? { settings: overrides } : {}),
     };
     for await (const response of frameBatches(send, request)) {
@@ -922,7 +1286,8 @@ export function describeFields(model, path = '', compact = false) {
     nodes = [...refs].flatMap(variants);
   }
   return nodes.map(({ type, fields, values, additional }) => ({
-    type: compact && values ? undefined : type,
+    type:
+      compact && values ? undefined : compact && fields && type.startsWith('{') ? 'object' : type,
     values,
     additional: types[additional]?.type,
     fields:
@@ -993,6 +1358,11 @@ export function trackReadRequest(arg, extra) {
       catalog: { kind: 'objects', ...(id ? { id } : {}), ...(at === undefined ? {} : { at }) },
     };
   }
+  if (arg === 'fonts' && (!extra.length || (extra.length === 1 && extra[0] === 'portable')))
+    return {
+      type: 'tracks.read',
+      catalog: { kind: 'fonts', ...(extra.length && { portable: true }) },
+    };
   if (arg === 'transitions' && extra.length <= 1)
     return { type: 'tracks.read', catalog: { kind: arg, ...(extra[0] ? { name: extra[0] } : {}) } };
   if (arg === 'animations' && !extra.length) return { type: 'tracks.read', catalog: { kind: arg } };
@@ -1006,6 +1376,48 @@ export function trackReadRequest(arg, extra) {
         ?.split('.')
         .map((k) => (/^\d+$/.test(k) ? Number(k) : k)) ?? [],
   };
+}
+
+// Publish only complete files. A concurrent writer keeps its destination.
+async function publishOutput(out, write, signal) {
+  const folder = await mkdtemp(join(dirname(out), '.sniptale-output-'));
+  const temp = join(folder, 'media');
+  try {
+    await write(temp);
+    signal?.throwIfAborted();
+    await link(temp, out);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/** Copy a completed profile export, or retrieve a bounded preview from its resource owner. */
+export async function saveOutput(send, job, out, directory) {
+  if (job.state === 'running') return job;
+  if (job.preview) return savePreview(send, job, out);
+  if (job.mediaId) throw Error('gallery-has-no-output-path');
+  if (job.state !== 'ready')
+    throw Error(job.error ?? (job.state === 'cancelled' ? 'cancelled' : 'export-failed'));
+  const file = job.file;
+  if (
+    typeof file !== 'string' ||
+    join(directory, basename(file)) !== file ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:webm|mp4|zip|wav|png|gif|webp|vtt|srt|csv|txt|md)$/.test(
+      basename(file)
+    )
+  )
+    throw Error('invalid-export');
+  await publishOutput(out, async (temp) => {
+    await withEditorInput(file, 'invalid-export', async (input, opened) => {
+      if (opened.nlink !== 1n) throw Error('invalid-export');
+      await pipeline(
+        input.createReadStream({ autoClose: false }),
+        createWriteStream(temp, { flags: 'wx', mode: 0o600 })
+      );
+      if ((await lstat(temp, { bigint: true })).size !== opened.size) throw Error('invalid-export');
+    });
+  });
+  return { ...job, file: out };
 }
 
 /** Only the local CLI chooses a path. Never expose a filesystem sink to MCP. */
@@ -1025,16 +1437,11 @@ export async function savePreview(send, job, out, signal) {
   const data = Buffer.from(blob, 'base64');
   if (data.length !== job.preview.bytes || mimeType !== job.preview.mimeType)
     throw Error('invalid-preview');
-  // Publish a complete file exclusively, including when another writer wins during the render.
-  const folder = await mkdtemp(join(dirname(out), '.sniptale-preview-'));
-  const temp = join(folder, 'media');
-  try {
-    await writeFile(temp, data, { flag: 'wx', mode: 0o600, signal });
-    signal?.throwIfAborted();
-    await link(temp, out);
-  } finally {
-    await rm(folder, { recursive: true, force: true });
-  }
+  await publishOutput(
+    out,
+    (temp) => writeFile(temp, data, { flag: 'wx', mode: 0o600, signal }),
+    signal
+  );
   return { ...job, file: out };
 }
 
@@ -1067,6 +1474,7 @@ export async function previewFile(send, mode, out, options, signal) {
     end,
     levels: mode !== 'sheet',
     timeDomain: options.source ? 'source' : 'result',
+    ...(options['source-id'] !== undefined ? { sourceId: options['source-id'] } : {}),
     waitMs: 30000,
   });
   const job = await send(request, signal);

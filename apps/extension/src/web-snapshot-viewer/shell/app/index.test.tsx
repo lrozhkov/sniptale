@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   loadWebSnapshotPackage: vi.fn(),
   loggerError: vi.fn(),
   loggerWarn: vi.fn(),
+  libraryPage: false,
   printWebSnapshotImageProjection: vi.fn(),
   printWebSnapshotProjection: vi.fn(),
   readSnapshotIdFromLocation: vi.fn(),
@@ -54,6 +55,10 @@ vi.mock('../../../features/web-snapshot/html-export', () => ({
 
 vi.mock('./route', () => ({
   readSnapshotIdFromLocation: mocks.readSnapshotIdFromLocation,
+}));
+vi.mock('../../../ui/library-page-navigation', () => ({
+  LibraryPageNavigation: () =>
+    mocks.libraryPage ? <button type="button" data-testid="library-navigation" /> : null,
 }));
 vi.mock('../../viewer/frame-navigation', () => ({
   blockSnapshotFrameNavigation: mocks.blockSnapshotFrameNavigation,
@@ -161,6 +166,7 @@ beforeEach(() => {
   mocks.createWebSnapshotHtmlExport.mockReset();
   mocks.latestFrameLoad = null;
   mocks.loadWebSnapshotPackage.mockReset();
+  mocks.libraryPage = false;
   mocks.loggerError.mockReset();
   mocks.loggerWarn.mockReset();
   mocks.printWebSnapshotProjection.mockReset();
@@ -274,6 +280,44 @@ it('revokes object URLs from a snapshot load that resolves after unmount', async
   expect(mocks.revokeWebSnapshotObjectUrls).toHaveBeenCalledWith(['blob:late']);
 });
 
+it('keeps Library navigation through loading, failure, retry and a collapsed toolbar', async () => {
+  mocks.libraryPage = true;
+  let rejectLoad!: (error: Error) => void;
+  mocks.loadWebSnapshotPackage
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectLoad = reject;
+      })
+    )
+    .mockResolvedValueOnce(createLoadedPackage({ objectUrls: ['blob:document'] }));
+  const navigationCount = () =>
+    container?.querySelectorAll('[data-testid="library-navigation"]').length;
+
+  await act(async () => root?.render(<WebSnapshotViewerApp />));
+  expect(container?.querySelector('[role="status"]')).toBeTruthy();
+  expect(navigationCount()).toBe(1);
+  await act(async () => rejectLoad(new Error('Unavailable')));
+  expect(container?.querySelector('[role="alert"]')).toBeTruthy();
+  expect(navigationCount()).toBe(1);
+
+  const retry = Array.from(container?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent === translate('common.actions.retry', 'en')
+  );
+  await act(async () => retry?.click());
+  expect(mocks.loadWebSnapshotPackage).toHaveBeenNthCalledWith(2, 'snapshot-1');
+  expect(container?.querySelector('header [data-testid="library-navigation"]')).toBeTruthy();
+  await loadSnapshotIframe();
+  const collapse = container?.querySelector<HTMLButtonElement>(
+    `button[aria-label="${translate('webSnapshotViewer.app.collapseToolbar', 'en')}"]`
+  );
+  act(() => collapse?.click());
+  expect(container?.querySelector('header')).toBeNull();
+  expect(navigationCount()).toBe(1);
+  act(() => root?.unmount());
+  root = null;
+  expect(mocks.revokeWebSnapshotObjectUrls).toHaveBeenCalledWith(['blob:document']);
+});
+
 it('collapses the whole toolbar and restores it from a compact overlay control', async () => {
   mocks.loadWebSnapshotPackage.mockResolvedValue(createLoadedPackage({}));
 
@@ -282,6 +326,7 @@ it('collapses the whole toolbar and restores it from a compact overlay control',
   });
 
   expect(document.title).toBe('Page title · Web Snapshot');
+  expect(container?.querySelector('[data-testid="library-navigation"]')).toBeNull();
   expect(container?.textContent).toContain('Page title');
   expect(container?.textContent).toContain('https://example.com/page');
   expect(container?.querySelector('[data-testid="snapshot-metadata"]')?.textContent).toContain(
@@ -440,7 +485,9 @@ it('opens with the static document and switches explicitly to the screenshot', a
   expect(image?.style.maxWidth).toBe('');
   Object.defineProperty(image, 'naturalWidth', { configurable: true, value: 1000 });
   act(() => image?.dispatchEvent(new Event('load')));
-  expect(image?.style.width).toBe('711.1111111111111px');
+  const expected = document.createElement('img').style;
+  expected.width = `${(1000 * 1024) / 1440}px`;
+  expect(image?.style.width).toBe(expected.width);
   expect(container?.querySelector('iframe')).toBeNull();
   const screenshotDownload = container?.querySelector<HTMLAnchorElement>(
     `a[aria-label="${translate('webSnapshotViewer.app.downloadScreenshot', 'en')}"]`

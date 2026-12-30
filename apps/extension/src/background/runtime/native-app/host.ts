@@ -10,15 +10,15 @@ const HOST_NAMES: Record<NativeAppChannel, string> = {
 
 export function resolveNativeAppChannel(): NativeAppChannel {
   const manifest = runtimeInfo.getManifest();
-  const versionName = manifest.version_name ?? manifest.version ?? '';
-  const name = manifest.name ?? '';
-  if (/\bdev\b|local|unpacked/i.test(`${name} ${versionName}`)) {
+  // The isolated Desktop lab changes only the manifest of a release ZIP.
+  if (
+    manifest.version_name === `${manifest.version} dev laboratory` &&
+    runtimeInfo.getURL('') === 'chrome-extension://elhndangpenapadjimfoodlaenpcndpo/'
+  )
     return 'dev';
-  }
-  if (/\bbeta\b/i.test(`${name} ${versionName}`)) {
-    return 'beta';
-  }
-  return 'stable';
+  return typeof __SNIPTALE_NATIVE_CHANNEL__ === 'undefined'
+    ? 'stable'
+    : __SNIPTALE_NATIVE_CHANNEL__;
 }
 
 export function resolveNativeHostName(channel = resolveNativeAppChannel()): string {

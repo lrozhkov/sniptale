@@ -2,6 +2,7 @@ import { installRuntimeLogCapture } from '../../composition/persistence/diagnost
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createLogger } from '@sniptale/platform/observability/logger';
+import { NativeHints } from '../native-hints';
 import { initializeExtensionPageTheme } from '../theme/index';
 import { PageBootstrapErrorBoundary } from './page-bootstrap-error-boundary';
 import { prepareTranslations } from '../../platform/i18n';
@@ -109,10 +110,6 @@ export function renderPageShell(options: RenderPageShellOptions): Root | null {
   if (options.captureRuntimeLog ?? true) installRuntimeLogCapture(options.namespace);
   const logger = createLogger({ namespace: options.namespace });
 
-  if (options.initializeTheme ?? true) {
-    initializeExtensionPageTheme();
-  }
-
   const container = resolveRootContainer();
   if (!container) {
     logger.error('Page bootstrap root container is missing');
@@ -120,6 +117,8 @@ export function renderPageShell(options: RenderPageShellOptions): Root | null {
   }
 
   const root = createRoot(container);
+  const disposeTheme =
+    (options.initializeTheme ?? true) ? initializeExtensionPageTheme() : undefined;
   const element = wrapBootstrapElement(options.element, options.strictMode, logger);
   const profile = options.catalogProfile ?? PAGE_PROFILES[options.namespace];
   if (profile) {
@@ -131,12 +130,35 @@ export function renderPageShell(options: RenderPageShellOptions): Root | null {
         initialPreparation={preparation}
         onRendered={options.onRendered}
       >
-        {element}
+        <NativeHints
+          mode={
+            profile === 'editor'
+              ? 'image'
+              : profile === 'scenario-editor'
+                ? 'scenario'
+                : profile === 'video-editor'
+                  ? 'video'
+                  : undefined
+          }
+          settingsPage={profile === 'settings'}
+        >
+          {element}
+        </NativeHints>
       </PreparedPage>
     );
   } else {
     root.render(element);
     options.onRendered?.();
   }
-  return root;
+  if (!disposeTheme) return root;
+  return {
+    render: (children) => root.render(children),
+    unmount() {
+      try {
+        root.unmount();
+      } finally {
+        disposeTheme();
+      }
+    },
+  };
 }

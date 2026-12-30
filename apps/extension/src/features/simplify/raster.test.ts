@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Image as CanvasImage } from 'canvas';
+import { Image as CanvasImage } from '@napi-rs/canvas';
 import { afterEach, expect, it, vi } from 'vitest';
 import { claimCompactGraphics } from './engine/compact-graphics.mjs';
 import { createSimplifyRaster } from './raster';
@@ -113,10 +113,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 it.each([10, 55, 90] as const)(
   'replaces uniform colored antialiased labels at sensitivity %s',
-  (sensitivity) => {
+  async (sensitivity) => {
     vi.stubGlobal('Image', CanvasImage);
     const image = new Image();
     image.src = `data:image/png;base64,${readFileSync(resolve('apps/extension/src/features/simplify/fixtures/antialiased-labels.png')).toString('base64')}`;
+    await image.decode();
     const source = canvas(image.width, image.height);
     source.context.drawImage(image, 0, 0);
     const raster = createSimplifyRaster(

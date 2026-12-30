@@ -33,8 +33,8 @@ function createDeferred<T>() {
   return { promise, reject, resolve };
 }
 
-function Harness() {
-  latestState = useContentSurfaceState();
+function Harness({ host }: { host: 'content' | 'viewer' }) {
+  latestState = useContentSurfaceState(host);
   return null;
 }
 
@@ -43,13 +43,13 @@ function getLatestState() {
   return latestState as ReturnType<typeof useContentSurfaceState>;
 }
 
-async function renderHarness() {
+async function renderHarness(host: 'content' | 'viewer' = 'content') {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
 
   await act(async () => {
-    root?.render(<Harness />);
+    root?.render(<Harness host={host} />);
     await Promise.resolve();
   });
 }
@@ -79,6 +79,23 @@ afterEach(() => {
   container = null;
   latestState = null;
   vi.unstubAllGlobals();
+});
+
+it('keeps viewer toolbar visibility local without waking a content pin session', async () => {
+  await renderHarness('viewer');
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await getLatestState().setPinToTab(true)).toBe(false);
+    getLatestState().setPinnedToolbarVisible(true);
+  });
+  expect(getLatestState().isToolbarVisible).toBe(true);
+  act(() => getLatestState().setPinnedToolbarVisible(false));
+  expect(getLatestState().isToolbarVisible).toBe(false);
+  expect(getLatestState().pinToTabAvailable).toBe(false);
+  expect(pinSessionMocks.load).not.toHaveBeenCalled();
+  expect(pinSessionMocks.write).not.toHaveBeenCalled();
+  expect(pinSessionMocks.writeVisibility).not.toHaveBeenCalled();
 });
 
 it('rolls the optimistic pin toggle back when background persistence fails', async () => {

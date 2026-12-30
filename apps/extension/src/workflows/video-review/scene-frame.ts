@@ -23,7 +23,11 @@ import type {
 import type { CanvasCommentExport } from '../../features/video/review/comments';
 import { drawReviewBackgroundPaint, type createReviewBackgroundPainter } from './scene-background';
 import { drawReviewComments } from './render-comments';
-import { drawReviewSceneShadow, reviewSpatialSourceRect } from './scene-shadow';
+import {
+  drawReviewSceneShadow,
+  reviewSpatialSourceRect,
+  type createReviewExportShadowCache,
+} from './scene-shadow';
 import {
   drawReviewPreparedSource,
   reviewExportWindowSampling,
@@ -533,6 +537,39 @@ export function clipReviewScene(
   context.clip();
 }
 
+/** Keep the moving source and every overlay out of the reusable solid backdrop. */
+function paintReviewSceneBase(
+  context: CanvasRenderingContext2D,
+  args: Parameters<typeof drawReviewSceneSample>[1]
+) {
+  const { layout, background, exportShadow } = args;
+  const motion = computeQuickEditSceneCamera(layout, background);
+  const window = motion.windowClip;
+  const radius = background.enabled ? background.layout.cornerRadius * motion.scale : 0;
+  const scale = (args.sceneScale ?? 1) * motion.scale;
+  const rasterScale = args.shadowRasterScale ?? 1;
+  const paint = (target: CanvasRenderingContext2D) => {
+    if (!args.planeOnly) drawReviewSceneBackground(target, args);
+    if (!args.backgroundOnly)
+      drawReviewSceneShadow(target, background, window, radius, scale, rasterScale);
+  };
+  if (exportShadow) {
+    if (
+      args.planeOnly ||
+      args.backgroundOnly ||
+      args.exportSampling ||
+      layout.spatial ||
+      context !== args.backgroundCacheContext ||
+      motion.scale !== 1 ||
+      motion.backgroundScale !== 1
+    )
+      exportShadow.clear();
+    else if (exportShadow.draw(context, { background, window, radius, scale, rasterScale }, paint))
+      return;
+  }
+  paint(context);
+}
+
 /**
  * One scene draw for export: full-canvas paint, rounded content clip, and the
  * camera-transformed frame. Content-attached overlays burn inside the content
@@ -561,6 +598,7 @@ function drawReviewSceneSample(
       ): void;
     };
     backgroundCacheContext?: CanvasRenderingContext2D;
+    exportShadow?: ReturnType<typeof createReviewExportShadowCache>;
     resources?: RenderResources | undefined;
     commentSpace?: ReviewCommentSpace | undefined;
     backgroundPainter?: Pick<ReturnType<typeof createReviewBackgroundPainter>, 'draw'> | undefined;
@@ -619,17 +657,8 @@ function drawReviewSceneSample(
     );
     return;
   }
-  if (!args.planeOnly) drawReviewSceneBackground(context, args);
+  paintReviewSceneBase(context, args);
   if (args.backgroundOnly) return;
-  const motion = computeQuickEditSceneCamera(layout, background);
-  drawReviewSceneShadow(
-    context,
-    background,
-    motion.windowClip,
-    background.enabled ? background.layout.cornerRadius * motion.scale : 0,
-    (args.sceneScale ?? 1) * motion.scale,
-    args.shadowRasterScale
-  );
   context.save();
   try {
     clipReviewScene(context, layout, background);

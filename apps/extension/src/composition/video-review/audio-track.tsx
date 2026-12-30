@@ -1,3 +1,4 @@
+import { reviewSegmentSourceTime } from '../../features/video/review/time-segment';
 import { timelineDragScroll, useTimelineDragScroll } from './timeline-geometry';
 import { reviewTimelineHint } from './timeline-hints';
 import {
@@ -84,6 +85,8 @@ import {
 } from '../../features/video/review/held-audio-edit';
 import type { ReviewAudioAsset } from './review-resources';
 import type { ReviewAudioLane } from './use-review-audio';
+import { classifyBatchFile, dispatchTimelineDrop } from './batch-import';
+import { useTimelineMediaDrop } from './sequence-drag-preview';
 
 // Keep continuous beds together above the shorter effects, independently of picker order.
 const musicRowOrder: Record<ReviewMusicRole, number> = { music: 0, ambience: 1, sfx: 2 };
@@ -242,13 +245,6 @@ function invertCutSuppressedVoiceoverDisplayEnd(
     cursor = next;
   }
   return (display.parts.at(-1)?.segment.sourceEnd ?? rangeStart) + (snappedDisplay - cursor);
-}
-
-/** A drag carries files when the payload list or the Files type is present. */
-function dragHasFiles(event: DragEvent<HTMLElement>) {
-  return (
-    event.dataTransfer.files.length > 0 || Array.from(event.dataTransfer.types).includes('Files')
-  );
 }
 
 interface AudioDragState {
@@ -425,6 +421,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
     ]
   );
   const dropTarget = useAudioLaneDrop(props);
+  const { overlay: dropOverlay, ...dropProps } = dropTarget;
   const drag = useRef<AudioDragState | null>(null);
   const boundary = drag.current;
   const boundaryRange = preview ? reviewVoiceoverRange(preview.clip) : null;
@@ -591,11 +588,12 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
         data-ui="gallery.videoReview.audioLane"
         data-audio-lane={props.lane}
         data-review-roles-expanded={hasRoles ? 'true' : undefined}
-        {...dropTarget}
+        {...dropProps}
         style={{
           height: rowCount * metrics.step,
         }}
       >
+        {dropOverlay}
         {clipGeometry.flatMap(({ clip, shown, cutSuppressed, duration, bounds, pieces }) => (
           <ReviewAudioClipBlock
             compact={props.compact}
@@ -865,7 +863,11 @@ function editIndependentAudioClip(args: {
   const endAligned = edge === 'move' && args.anchor === 'end';
   const time = Math.max(0, args.target - (endAligned ? result.end - result.start : 0));
   const part = reviewSegmentAtResult(segments, time);
-  const source = part ? part.sourceStart + (time - part.resultStart) * part.rate : last.sourceEnd;
+  const source = part
+    ? part.kind === 'freeze'
+      ? part.sourceStart
+      : reviewSegmentSourceTime(part, time)
+    : last.sourceEnd;
   const target = clip.sourceAnchor ? source : time;
   const duration = clip.sourceAnchor ? last.sourceEnd : last.resultEnd;
   return edge === 'move'
@@ -1499,66 +1501,74 @@ function useAudioLaneDrop(props: {
   projection?: ReviewTrackProjection | undefined;
   onDropFile?: ((file: File, timelineTime: number) => void) | undefined;
 }) {
-  const [dropHover, setDropHover] = useState(false);
-  const dropDepth = useRef(0);
   const drop = props.onDropFile;
+  const computeTime = (
+    event: Pick<DragEvent<HTMLDivElement>, 'currentTarget' | 'clientX' | 'altKey'>
+  ) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (props.projection?.audioTimeline && rect.width > 0) {
+      const display = props.projection.display;
+      const time = ((event.clientX - rect.left) / rect.width) * display.duration;
+      return Math.max(0, display.displayToResult(time));
+    }
+    const sourceDuration = props.projection?.originalDuration ?? props.duration;
+    const sourceTime =
+      rect.width > 0
+        ? reviewTimelinePointerSource(event.clientX, rect, sourceDuration, props.projection)
+        : 0;
+    return props.lane === 'voiceover'
+      ? Math.max(0, Math.min(sourceTime, sourceDuration))
+      : (props.projection?.output(sourceTime) ?? Math.max(0, Math.min(sourceTime, props.duration)));
+  };
+
+  const { handlers, overlay, active } = useTimelineMediaDrop({
+    duration: props.duration,
+    blocked: props.busy,
+    computeTime,
+    inspect(items) {
+      const hasAudio = items.some((item) => item.kind === 'file' || item.mediaKind === 'audio');
+      const hasVisual = items.some((item) => item.kind === 'library' && item.mediaKind !== 'audio');
+      if (!hasAudio || hasVisual) {
+        return { blocked: translate('gallery.videoReview.batchDropVisualOnAudioBlocked') };
+      }
+      const spanDuration = items.reduce(
+        (sum, item) => (item.kind === 'library' && item.duration ? sum + item.duration : sum),
+        0
+      );
+      return { spanDuration: spanDuration > 0 ? spanDuration : undefined };
+    },
+    onDrop(request) {
+      if (!drop) return;
+      if (request.kind === 'files' && request.files.length === 1) {
+        const only = request.files[0]!;
+        const kind = classifyBatchFile(only);
+        if (kind === 'audio' || kind === null) {
+          drop(only, request.time);
+          return;
+        }
+      }
+      const dispatched = dispatchTimelineDrop({ ...request, audioLane: props.lane });
+      if (!dispatched && request.kind === 'files') {
+        const firstAudio = request.files.find((file) => classifyBatchFile(file) === 'audio');
+        if (firstAudio) drop(firstAudio, request.time);
+      }
+    },
+  });
+
   return drop
     ? {
-        'data-drop-active': dropHover ? 'true' : undefined,
+        ...handlers,
+        overlay,
+        'data-drop-active': active ? 'true' : undefined,
         className: `relative h-8 rounded bg-[var(--sniptale-color-surface-hover)] ${
-          dropHover
+          active
             ? 'outline-2 outline-offset-[-1px] outline-[var(--sniptale-color-border-accent-strong)]'
             : ''
         }`,
-        onDragEnter: (event: DragEvent<HTMLDivElement>) => {
-          if (props.busy || !dragHasFiles(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          dropDepth.current += 1;
-          setDropHover(true);
-        },
-        onDragOver: (event: DragEvent<HTMLDivElement>) => {
-          if (props.busy || !dragHasFiles(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          event.dataTransfer.dropEffect = 'copy';
-        },
-        onDragLeave: (event: DragEvent<HTMLDivElement>) => {
-          if (dropDepth.current === 0) return;
-          event.preventDefault();
-          dropDepth.current = Math.max(0, dropDepth.current - 1);
-          if (dropDepth.current === 0) setDropHover(false);
-        },
-        onDrop: (event: DragEvent<HTMLDivElement>) => {
-          if (props.busy || !dragHasFiles(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          dropDepth.current = 0;
-          setDropHover(false);
-          const file = event.dataTransfer.files[0];
-          if (!file) return;
-          const rect = event.currentTarget.getBoundingClientRect();
-          if (props.projection?.audioTimeline && rect.width > 0) {
-            const display = props.projection.display;
-            const time = ((event.clientX - rect.left) / rect.width) * display.duration;
-            drop(file, display.displayToResult(time));
-            return;
-          }
-          const sourceDuration = props.projection?.originalDuration ?? props.duration;
-          const sourceTime =
-            rect.width > 0
-              ? reviewTimelinePointerSource(event.clientX, rect, sourceDuration, props.projection)
-              : 0;
-          drop(
-            file,
-            props.lane === 'voiceover'
-              ? Math.max(0, Math.min(sourceTime, sourceDuration))
-              : (props.projection?.output(sourceTime) ??
-                  Math.max(0, Math.min(sourceTime, props.duration)))
-          );
-        },
       }
     : {
+        overlay: null,
+        'data-review-drop-scope': '',
         className: 'relative h-8 rounded bg-[var(--sniptale-color-surface-hover)]',
       };
 }

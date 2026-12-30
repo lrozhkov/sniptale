@@ -1,4 +1,5 @@
 import { normalizePaintColor } from '@sniptale/foundation/paint';
+import { isReviewOutputCodec, type ReviewOutputCodec } from './output-codecs';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseReviewOperation, parseReviewSource } from './validation';
 import { buildReviewTimeMap } from './timeline';
@@ -32,7 +33,7 @@ export interface ReviewPresentationProvenance {
   watermarkBaked: boolean;
   output: {
     format: 'mp4' | 'webm';
-    videoCodec: 'avc' | 'hevc' | 'vp8' | 'vp9';
+    videoCodec: ReviewOutputCodec;
     width: number;
     height: number;
     frameRateMode: 'constant' | 'adaptive';
@@ -124,10 +125,7 @@ function parseOutput(value: unknown): ReviewPresentationProvenance['output'] | n
   const { format, videoCodec, width, height, frameRateMode } = value;
   if (
     (format !== 'mp4' && format !== 'webm') ||
-    (videoCodec !== 'avc' &&
-      videoCodec !== 'hevc' &&
-      videoCodec !== 'vp8' &&
-      videoCodec !== 'vp9') ||
+    !isReviewOutputCodec(format, videoCodec) ||
     !integer(width) ||
     !integer(height) ||
     width < 1 ||
@@ -135,12 +133,6 @@ function parseOutput(value: unknown): ReviewPresentationProvenance['output'] | n
     width > 16384 ||
     height > 16384 ||
     (frameRateMode !== 'constant' && frameRateMode !== 'adaptive')
-  )
-    return null;
-  if (
-    format === 'mp4'
-      ? videoCodec !== 'avc' && videoCodec !== 'hevc' && videoCodec !== 'vp9'
-      : videoCodec !== 'vp8' && videoCodec !== 'vp9'
   )
     return null;
   return { format, videoCodec, width, height, frameRateMode };

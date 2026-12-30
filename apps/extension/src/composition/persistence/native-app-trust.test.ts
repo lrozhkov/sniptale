@@ -3,7 +3,7 @@ import {
   isNativeAppTrusted,
   trustNativeAppClient,
   forgetNativeAppClient,
-  isNativeAppAutoConnectPaused,
+  readNativeAppAutoConnectPause,
   setNativeAppAutoConnectPaused,
 } from './native-app-trust';
 import { installPersistenceLockManagerForTests } from './infrastructure/mutation-barrier';
@@ -113,8 +113,31 @@ it('serializes session Quit and resume without changing persistent trust', async
     setNativeAppAutoConnectPaused(storage, true, () => true),
     setNativeAppAutoConnectPaused(storage, false, () => true),
   ]);
-  expect(await isNativeAppAutoConnectPaused(storage)).toBe(false);
+  expect(await readNativeAppAutoConnectPause(storage)).toBe(false);
   expect(await isNativeAppTrusted(storage, hostName, clientId)).toBe(false);
+});
+
+it('clears a delayed version refusal through the same transaction barrier as Quit', async () => {
+  const storage = createStorage();
+  const started = deferred();
+  const finish = deferred();
+  const set = storage.set.getMockImplementation();
+  storage.set.mockImplementationOnce(async (items) => {
+    started.resolve();
+    await finish.promise;
+    await set?.(items);
+  });
+  let current = true;
+  const refusal = setNativeAppAutoConnectPaused(storage, 'app-upgrade-required', () => current);
+  await started.promise;
+  current = false;
+  const retry = setNativeAppAutoConnectPaused(storage, false, () => true);
+  finish.resolve();
+  expect(await refusal).toBe(false);
+  expect(await retry).toBe(true);
+  expect(await readNativeAppAutoConnectPause(storage)).toBe(false);
+  await storage.set({ 'sniptale.nativeApp.autoConnectPaused': 'host-supplied-message' });
+  expect(await readNativeAppAutoConnectPause(storage)).toBe(false);
 });
 
 it('does not recreate an invalidated session pause after erasure or replacement', async () => {
@@ -130,7 +153,7 @@ it('preserves a session pause after resume failure and permits an explicit retry
   await expect(setNativeAppAutoConnectPaused(storage, false, () => true)).rejects.toThrow(
     'session unavailable'
   );
-  expect(await isNativeAppAutoConnectPaused(storage)).toBe(true);
+  expect(await readNativeAppAutoConnectPause(storage)).toBe(true);
   expect(await setNativeAppAutoConnectPaused(storage, false, () => true)).toBe(true);
-  expect(await isNativeAppAutoConnectPaused(storage)).toBe(false);
+  expect(await readNativeAppAutoConnectPause(storage)).toBe(false);
 });

@@ -5,7 +5,7 @@ import {
 } from '@sniptale/runtime-contracts/audio-effects';
 import { browserStorage } from '../infrastructure/browser-storage';
 import {
-  runWithPersistenceDomainMutationLock,
+  tryRunWithPersistenceDomainMutationLock,
   type PersistenceMutationPermit,
 } from '../infrastructure/mutation-barrier';
 import {
@@ -26,6 +26,7 @@ interface AudioPresetPersistencePorts {
 export type AudioPresetCommand =
   | { kind: 'save'; id: string; preset: unknown }
   | { kind: 'rename'; id: string; name: string }
+  | { kind: 'update'; id: string; preset: unknown }
   | { kind: 'delete'; id: string }
   | { kind: 'default'; id: string | null }
   | { kind: 'toggle'; id: string }
@@ -43,6 +44,19 @@ function requireCatalog(value: unknown): AudioPresetCatalog {
 }
 function samePreset(a: AudioProcessingPreset, b: AudioProcessingPreset): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function updatedPreset(
+  entry: AudioPresetCatalog['presets'][number],
+  command: Extract<AudioPresetCommand, { kind: 'rename' | 'update' }>,
+  defaultId: string | null,
+  createId: () => string
+) {
+  if (command.kind === 'rename') return renameAudioPreset(entry.preset, command.name);
+  const preset = parseAudioProcessingPreset(command.preset);
+  if (!preset || (entry.id === defaultId && !materializeAudioProcessingPreset(preset, createId)))
+    return null;
+  return preset;
 }
 
 /** Callers inject the existing storage and cross-context mutation authority. Reads have no writes. */
@@ -92,7 +106,11 @@ export function createAudioPresetCatalogOwner(ports: AudioPresetPersistencePorts
             updatedAt: time,
             preset: saved,
           });
-        } else if (prepared.kind === 'rename' || prepared.kind === 'delete') {
+        } else if (
+          prepared.kind === 'rename' ||
+          prepared.kind === 'update' ||
+          prepared.kind === 'delete'
+        ) {
           if (
             !entry ||
             !previous ||
@@ -102,12 +120,14 @@ export function createAudioPresetCatalogOwner(ports: AudioPresetPersistencePorts
             return result('refused');
           if (prepared.kind === 'delete') {
             if (next.preferences.defaultId === id) return result('refused');
+            // A retry can carry a pre-create basis if the first acknowledgement was lost.
+            next.generation = createId();
             next.presets = next.presets.filter((item) => item.id !== id);
             next.preferences.disabledIds = next.preferences.disabledIds.filter(
               (item) => item !== id
             );
           } else {
-            const preset = renameAudioPreset(entry.preset, prepared.name);
+            const preset = updatedPreset(entry, prepared, next.preferences.defaultId, createId);
             if (!preset || entry.revision === Number.MAX_SAFE_INTEGER) return result('refused');
             if (samePreset(preset, entry.preset)) return result('unchanged');
             next.presets = next.presets.map((item) =>
@@ -161,6 +181,10 @@ export function createBrowserAudioPresetCatalogOwner() {
       (await browserStorage.local.get([AUDIO_PRESET_STORAGE_KEY]))[AUDIO_PRESET_STORAGE_KEY],
     write: (catalog, permit) =>
       browserStorage.local.set({ [AUDIO_PRESET_STORAGE_KEY]: catalog }, permit),
-    runMutation: (operation) => runWithPersistenceDomainMutationLock('audio-presets', operation),
+    runMutation: async (operation) => {
+      const result = await tryRunWithPersistenceDomainMutationLock('audio-presets', operation);
+      if (result === null) throw new Error('Audio preset change refused during erasure');
+      return result;
+    },
   });
 }

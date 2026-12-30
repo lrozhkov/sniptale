@@ -5,9 +5,11 @@ import {
   validReviewTransitionSplit,
 } from './transition-edit';
 import { parsePaint } from '@sniptale/foundation/paint';
-import { isReviewSpeedRate } from './speed';
+import { speedRamp } from './speed-ramp';
+import { parseSpeedRamp, readSpeedRamps, type RampFormat } from './speed-ramp-storage';
+import { isReviewSpeedRate, isSequenceRate } from './speed';
 import { CANVAS_COMMENT_LIMITS } from './comments';
-import { loadQuickEditAdvancedContentState } from './advanced/validation';
+import { loadQuickEditAdvancedContentState, reviewMotionFits } from './advanced/validation';
 import { buildReviewTimeMap } from './timeline';
 import { parseReviewSequence, parseSequenceOperation } from './montage/parser';
 import { reviewHistoryContent } from './history-value';
@@ -36,7 +38,8 @@ const identity = (value: unknown): value is string =>
 /** Admits every field of a retained document baseline; no corrupt prefix is discarded. */
 export function parseReviewDocumentBaseline(
   value: unknown,
-  duration: number
+  duration: number,
+  format?: RampFormat
 ): ReviewDocument | null {
   if (
     !isRecord(value) ||
@@ -51,10 +54,14 @@ export function parseReviewDocumentBaseline(
   const canvasComments = value['canvasComments'];
   if (!Array.isArray(annotations) || !Array.isArray(edits) || !Array.isArray(canvasComments))
     return null;
-  const sequence = 'sequence' in value ? parseReviewSequence(value['sequence']) : undefined;
+  const sequence = 'sequence' in value ? parseReviewSequence(value['sequence'], format) : undefined;
   if (sequence === null || (sequence && edits.length > 0)) return null;
-  const advancedContent = loadQuickEditAdvancedContentState(value['advancedContent']);
-  if (!advancedContent || (sequence && !sequenceBindingsFit(sequence, advancedContent)))
+  const advancedContent = loadQuickEditAdvancedContentState(value['advancedContent'], format);
+  if (
+    !advancedContent ||
+    (sequence && !sequenceBindingsFit(sequence, advancedContent)) ||
+    (!sequence && format === readSpeedRamps && !reviewMotionFits(advancedContent, duration))
+  )
     return null;
   // A free note can outlive a shortened track. New anchors are bounded at their own revision.
   const retainedTime = sequence ? Number.MAX_SAFE_INTEGER : duration;
@@ -67,7 +74,7 @@ export function parseReviewDocumentBaseline(
     annotationValues.push(parsed);
   }
   for (const raw of edits) {
-    const parsed = parseEdit(raw, duration);
+    const parsed = parseEdit(raw, duration, format);
     if (!parsed) return null;
     editValues.push(parsed);
   }
@@ -197,12 +204,14 @@ export function parseReviewAnnotation(
   };
 }
 
-function parseEdit(value: unknown, duration: number): ReviewEdit | null {
+function parseEdit(value: unknown, duration: number, format?: RampFormat): ReviewEdit | null {
   if (
     !isRecord(value) ||
     !identity(value['id']) ||
     !time(value['start'], duration) ||
     !time(value['end'], duration) ||
+    speedRamp in value ||
+    ('ramp' in value && (format !== readSpeedRamps || value['kind'] !== 'speed')) ||
     !time(value['requestedStart'], duration) ||
     !time(value['requestedEnd'], duration) ||
     value['requestedStart'] > value['requestedEnd']
@@ -269,13 +278,12 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
   }
   const rate = value['rate'];
   const audio = value['audio'];
-  if (
-    value['kind'] !== 'speed' ||
-    !isReviewSpeedRate(rate) ||
-    (audio !== 'speed' && audio !== 'mute')
-  )
-    return null;
-  return { ...range, kind: 'speed', rate, audio };
+  if (value['kind'] !== 'speed' || (audio !== 'speed' && audio !== 'mute')) return null;
+  if (!('ramp' in value))
+    return isReviewSpeedRate(rate) ? { ...range, kind: 'speed', rate, audio } : null;
+  if (!isSequenceRate(rate)) return null;
+  const ramp = parseSpeedRamp(value['ramp'], rate, range.start, range.end, duration);
+  return ramp ? { ...range, kind: 'speed', rate, audio, ramp } : null;
 }
 
 /** Parses shared marker and bubble metadata against its native clock bound. */
@@ -357,7 +365,7 @@ export type ReviewOperationLifetime = 'retained' | 'transient';
 
 const admittedOperations = new WeakMap<
   object,
-  { operation: ReviewOperation; duration: number; bytes?: number }
+  { operation: ReviewOperation; duration: number; format: RampFormat | undefined; bytes?: number }
 >();
 const admittedImmutableValues = new WeakSet<object>();
 const operationEncoder = new TextEncoder();
@@ -376,23 +384,25 @@ export function isAdmittedImmutableReviewValue(value: unknown): boolean {
 /** Finds a detached immutable operation already admitted for this exact source duration. */
 export function getAdmittedReviewOperation(
   value: unknown,
-  duration: number
+  duration: number,
+  format?: RampFormat
 ): ReviewOperation | null {
   if (!isRecord(value)) return null;
   // Only this parser's outputs enter the memo. External frozen objects are not admitted.
   const admitted = admittedOperations.get(value);
-  return admitted?.duration === duration ? admitted.operation : null;
+  return admitted?.duration === duration && admitted.format === format ? admitted.operation : null;
 }
 
 /** Reuses only detached immutable outputs admitted for the same source duration. */
 export function parseReviewOperation(
   value: unknown,
   duration: number,
-  lifetime: ReviewOperationLifetime = 'retained'
+  lifetime: ReviewOperationLifetime = 'retained',
+  format?: RampFormat
 ): ReviewOperation | null {
-  const admitted = getAdmittedReviewOperation(value, duration);
+  const admitted = getAdmittedReviewOperation(value, duration, format);
   if (admitted) return admitted;
-  const parsed = parseReviewOperationValue(value, duration);
+  const parsed = parseReviewOperationValue(value, duration, format);
   if (!parsed || lifetime === 'transient') return parsed;
   const detached = structuredClone(parsed);
   freezeOperationValue(detached);
@@ -403,7 +413,7 @@ export function parseReviewOperation(
     admittedImmutableValues.add(content.before);
     admittedImmutableValues.add(content.after);
   }
-  admittedOperations.set(detached, { operation: detached, duration });
+  admittedOperations.set(detached, { operation: detached, duration, format });
   return detached;
 }
 
@@ -499,7 +509,8 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
 function parseReviewEditBatchDeleteSteps(
   rawSteps: unknown,
   minLength: number,
-  duration: number
+  duration: number,
+  format?: RampFormat
 ): ReviewEditBatchDeleteStep[] | null {
   if (!Array.isArray(rawSteps) || rawSteps.length < minLength) return null;
   const steps: ReviewEditBatchDeleteStep[] = [];
@@ -511,7 +522,7 @@ function parseReviewEditBatchDeleteSteps(
       step['after'] !== null
     )
       return null;
-    const before = parseEdit(step['before'], duration);
+    const before = parseEdit(step['before'], duration, format);
     if (!before || seenIds.has(before.id)) return null;
     seenIds.add(before.id);
     steps.push({ before, after: null });
@@ -520,10 +531,14 @@ function parseReviewEditBatchDeleteSteps(
 }
 
 /** Parses both undo values, preserving no unvalidated extension properties. */
-function parseReviewOperationValue(value: unknown, duration: number): ReviewOperation | null {
+function parseReviewOperationValue(
+  value: unknown,
+  duration: number,
+  format?: RampFormat
+): ReviewOperation | null {
   if (!isRecord(value) || !identity(value['id']) || !finite(value['at']) || value['at'] < 0)
     return null;
-  if (value['target'] === 'sequence') return parseSequenceOperation(value);
+  if (value['target'] === 'sequence') return parseSequenceOperation(value, format);
   const metadata = { id: value['id'], at: value['at'] };
   if (value['target'] === 'annotation') {
     const before =
@@ -538,8 +553,8 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
     return { ...metadata, target: 'annotation', before, after };
   }
   if (value['target'] === 'edit') {
-    const before = value['before'] === null ? null : parseEdit(value['before'], duration);
-    const after = value['after'] === null ? null : parseEdit(value['after'], duration);
+    const before = value['before'] === null ? null : parseEdit(value['before'], duration, format);
+    const after = value['after'] === null ? null : parseEdit(value['after'], duration, format);
     if (
       (!before && value['before'] !== null) ||
       (!after && value['after'] !== null) ||
@@ -559,7 +574,7 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
   if (value['target'] === 'editBatch') {
     const flags = parseReviewEditPolicyFlags(value);
     if (!flags) return null;
-    const operations = parseReviewEditBatchDeleteSteps(value['operations'], 2, duration);
+    const operations = parseReviewEditBatchDeleteSteps(value['operations'], 2, duration, format);
     if (!operations) return null;
     return {
       ...metadata,
@@ -576,8 +591,8 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
     const ids = new Set<string>();
     for (const input of raw) {
       if (isRecord(input) && input['kind'] === 'replace') {
-        const before = parseEdit(input['before'], duration);
-        const after = input['after'] === null ? null : parseEdit(input['after'], duration);
+        const before = parseEdit(input['before'], duration, format);
+        const after = input['after'] === null ? null : parseEdit(input['after'], duration, format);
         if (
           !before ||
           ids.has(before.id) ||
@@ -590,23 +605,23 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
         ids.add(before.id);
         continue;
       }
-      const edit = parseEdit(input, duration);
+      const edit = parseEdit(input, duration, format);
       if (!edit || ids.has(edit.id)) return null;
       ids.add(edit.id);
       edits.push(edit);
     }
-    const before = loadQuickEditAdvancedContentState(value['before']);
-    const after = loadQuickEditAdvancedContentState(value['after']);
+    const before = loadQuickEditAdvancedContentState(value['before'], format);
+    const after = loadQuickEditAdvancedContentState(value['after'], format);
     if (!before || !after) return null;
     return { ...metadata, target: 'timelineInsertBatch', edits, before, after, ...flags };
   }
   if (value['target'] === 'timelineDeleteBatch') {
     const flags = parseReviewEditPolicyFlags(value);
     if (!flags) return null;
-    const edits = parseReviewEditBatchDeleteSteps(value['edits'], 1, duration);
+    const edits = parseReviewEditBatchDeleteSteps(value['edits'], 1, duration, format);
     if (!edits) return null;
-    const before = loadQuickEditAdvancedContentState(value['before']);
-    const after = loadQuickEditAdvancedContentState(value['after']);
+    const before = loadQuickEditAdvancedContentState(value['before'], format);
+    const after = loadQuickEditAdvancedContentState(value['after'], format);
     if (!before || !after) return null;
     return {
       ...metadata,
@@ -646,8 +661,8 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
     return { ...metadata, target: 'sourceAudio', before, after };
   }
   if (value['target'] === 'advancedContent') {
-    const before = loadQuickEditAdvancedContentState(value['before']);
-    const after = loadQuickEditAdvancedContentState(value['after']);
+    const before = loadQuickEditAdvancedContentState(value['before'], format);
+    const after = loadQuickEditAdvancedContentState(value['after'], format);
     if (!before || !after) return null;
     return { ...metadata, target: 'advancedContent', before, after };
   }

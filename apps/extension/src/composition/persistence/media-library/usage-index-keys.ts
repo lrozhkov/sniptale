@@ -1,5 +1,5 @@
 import { parseVideoProjectEntry } from '../projects/read-guards';
-import type { VideoWorkspace } from '../review-workspaces/contracts';
+import type { RampWorkspace, VideoWorkspace } from '../review-workspaces/contracts';
 import type { ReviewDocument } from '../../../features/video/review/types';
 import { replayReviewHistory } from '../../../features/video/review/document';
 import { collectSequenceReferences } from '../../../features/video/review/montage/references';
@@ -33,10 +33,10 @@ export function withVideoProjectUsage<T extends object>(
 
 /** Video placement is distinct from the physical dependencies of Undo and Redo. */
 export function activeReviewMedia(
-  workspace: VideoWorkspace,
+  workspace: VideoWorkspace | RampWorkspace,
   current?: ReviewDocument
 ): ReadonlySet<string> {
-  if (workspace.formatVersion !== 5)
+  if (workspace.formatVersion !== 5 && workspace.formatVersion !== 7)
     return new Set([workspace.sourceMediaId ?? workspace.aggregateId]);
   const document =
     current ??
@@ -46,7 +46,10 @@ export function activeReviewMedia(
   return new Set(collectSequenceReferences(document.sequence).active.keys());
 }
 
-export function reviewWorkspaceUsageKeys(workspace: VideoWorkspace, current?: ReviewDocument) {
+export function reviewWorkspaceUsageKeys(
+  workspace: VideoWorkspace | RampWorkspace,
+  current?: ReviewDocument
+) {
   const keys = new Set([USAGE_INDEX_MARKER]);
   for (const id of activeReviewMedia(workspace, current))
     keys.add(usageReferenceKey('library-asset', id));

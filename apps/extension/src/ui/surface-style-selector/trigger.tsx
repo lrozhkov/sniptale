@@ -15,7 +15,7 @@ import {
 import '../compact-inspector-controls/inspector-select.css';
 
 const PREVIEW_FRAME_CLASS_NAME = [
-  'rounded-[8px] border bg-white p-[2px] shadow-sm',
+  'rounded-[8px] border p-[2px] shadow-sm',
   'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_85%,transparent)]',
 ].join(' ');
 
@@ -56,7 +56,7 @@ export function SurfaceStyleTrigger(props: {
             : PREVIEW_FRAME_CLASS_NAME
         }
         style={{
-          backgroundImage: 'conic-gradient(#d1d5db 25%, #fff 0 50%, #d1d5db 0 75%, #fff 0)',
+          backgroundImage: 'var(--sniptale-swatch-checkerboard)',
           backgroundSize: '8px 8px',
         }}
       >

@@ -61,7 +61,10 @@ it('posts acquire with browser identity and a persisted profile key without push
 
   service.connect();
   expect(port.postMessage).toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'extension.hello' })
+    expect.objectContaining({
+      type: 'extension.hello',
+      capabilities: expect.arrayContaining(['render-jobs-v1']),
+    })
   );
 
   port.emitMessage(createNativeHello());
@@ -79,7 +82,12 @@ it('posts acquire with browser identity and a persisted profile key without push
   expect(port.postMessage).not.toHaveBeenCalledWith(
     expect.objectContaining({ type: 'extension.settings.sync' })
   );
-  expect((await service.getStatus()).controllerLease?.controllerLeaseId).toBe('lease-1');
+  const status = await service.getStatus();
+  expect(status.controllerLease?.controllerLeaseId).toBe('lease-1');
+  expect(status.capabilities?.renderJobs).toBeUndefined();
+  expect(port.postMessage).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'extension.render.request' })
+  );
 });
 
 it('reuses the same profile key for reconnect acquire requests', async () => {

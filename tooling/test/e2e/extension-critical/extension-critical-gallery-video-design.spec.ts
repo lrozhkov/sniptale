@@ -1,5 +1,7 @@
+import { openPreviewDiagnostics } from '../support/inspector-utilities';
 import { expect, test, type Page, type Locator, type TestInfo } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
+import { test as extensionTest } from '../support/extension-fixture';
 import { startHostServer } from '../support/host-server';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
@@ -360,20 +362,32 @@ async function checkSelectedSectionColors(button: Locator) {
   await expect(button.locator('svg')).toHaveCSS('stroke', colors.expectedForeground);
 }
 
-test('product catalog renders migrated parameter families', async ({ page }, info) => {
-  const host = await startHostServer();
-  try {
+extensionTest(
+  'product catalog renders migrated parameter families',
+  async ({ page, extensionId }, info) => {
     await page.setViewportSize({ width: 1280, height: 560 });
-    await applyHarnessBootstrap(page, {
-      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': 'light' },
+    await page.goto(
+      `chrome-extension://${extensionId}/apps/extension/src/design-system/index.html#components`
+    );
+    await page.evaluate(() => chrome.storage.local.set({ 'sniptale-locale-preference': 'en' }));
+    await page.reload();
+    await page.locator('[data-ui="design-system.theme-preview.light"]').click();
+    await expect(page.locator('[data-ui="design-system.theme-surface"]')).toHaveAttribute(
+      'data-theme',
+      'light'
+    );
+    await page
+      .getByRole('searchbox', {
+        name: translate('designSystem.page.searchPlaceholder', 'en'),
+        exact: true,
+      })
+      .fill('shared.ui.compact-inspector-controls');
+    const fields = page.locator('.component-list [data-page="input"]');
+    if ((await fields.getAttribute('aria-current')) !== 'true') await fields.click();
+    await expect(fields).toHaveAttribute('aria-current', 'true');
+    const entry = page.locator('.component-example').filter({
+      has: page.getByRole('heading', { name: 'Stepper', exact: true }),
     });
-    await page.goto(`${host.origin}/apps/extension/src/design-system/index.html`);
-    await page.getByRole('searchbox').first().fill('compact-inspector-controls');
-    const entry = page.locator('article').filter({
-      has: page.getByText('Compact inspector controls', { exact: true }),
-    });
-    const summary = entry.locator(':scope > button');
-    if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
     const names = entry.locator('.sniptale-parameter-name');
     await expect(names.first()).toHaveCSS('font-size', '13px');
     await expect(names.first()).toHaveCSS('font-family', /Sniptale Interface/);
@@ -382,10 +396,8 @@ test('product catalog renders migrated parameter families', async ({ page }, inf
       path: info.outputPath('product-parameter-catalog.png'),
       fullPage: false,
     });
-  } finally {
-    host.server.close();
   }
-});
+);
 
 async function exerciseResetConfirmation(page: Page, label: Label, info: TestInfo) {
   await page.keyboard.press('Escape');
@@ -597,6 +609,7 @@ async function exercisePreviewCommands(page: Page, label: Label, info: TestInfo)
   });
   await frameRate.click();
   await expect(frameRate).toHaveAttribute('aria-checked', 'true');
+  await openPreviewDiagnostics(preview);
   const reset = preview.getByRole('button', {
     name: label('gallery.videoReview.previewReset'),
     exact: true,
@@ -762,7 +775,7 @@ for (const [theme, viewport] of [
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       const items = page.locator('[data-ui="gallery.videoReview.trackItems"]:visible');
       const search = items.getByRole('searchbox');
-      const rows = items.locator('[data-track-item="source"]');
+      const rows = items.locator('[data-ui="gallery.videoReview.projectSource"]');
       await expect(rows).toHaveCount(1);
       const bounds = await search.boundingBox();
       await search.fill('missing-source');

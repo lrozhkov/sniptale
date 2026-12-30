@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
-import { chooseInspectorValue } from '../support/inspector-utilities';
+import { chooseInspectorValue, openPreviewDiagnostics } from '../support/inspector-utilities';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { startHostServer } from '../support/host-server';
@@ -82,7 +82,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
     page.on('pageerror', (error) => errors.push(error.message));
     const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
     const review = page.locator('[data-ui="gallery.videoReview.dialog"]');
-    const inspector = review.locator('[data-ui="gallery.videoReview.inspector"]');
+    const inspector = review.locator('[data-ui="gallery.videoReview.previewInspector"]');
     const fields = inspector.locator('[data-ui="gallery.videoReview.presentationInspector"]');
     const slot = index === 0 ? 'intro' : 'outro';
     const slotLabel = label(
@@ -91,12 +91,10 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         : 'gallery.videoReview.presentationOutro'
     );
     const section = fields.locator(`section[aria-label="${slotLabel}"]`);
-    // Returning to Source settings remounts the slot chooser on Beginning.
-    const showScene = async () => {
-      await review
-        .locator('[data-review-header-track="source"] [data-review-track-select]')
+    const showPresentation = async () => {
+      await inspector
+        .getByRole('tab', { name: label('gallery.videoReview.presentation'), exact: true })
         .click();
-      await inspector.locator('[data-inspector-tab-motion="presentation"] [role="tab"]').click();
       await fields.getByRole('tab', { name: slotLabel, exact: true }).click();
     };
     const settled = () => expect(fields).toHaveAttribute('aria-busy', 'false');
@@ -132,7 +130,8 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await review
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
-      await showScene();
+      await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+      await showPresentation();
       await section
         .getByRole('button', {
           name: label('gallery.videoReview.presentationBookend'),
@@ -215,14 +214,17 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       expect(await modalGpuCount(page)).toBe(legacyBefore);
       await page.keyboard.press('Escape');
       await expect(modal).toHaveCount(0);
-      await review.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
+      await inspector
+        .getByRole('tab', { name: label('gallery.videoReview.previewSection'), exact: true })
+        .click();
+      await openPreviewDiagnostics(inspector);
       await chooseInspectorValue(
         page,
-        review.locator('[data-ui="gallery.videoReview.previewInspector"]'),
+        inspector,
         label('editor.scene.previewRenderer'),
         label('editor.scene.previewRendererGpu')
       );
-      await showScene();
+      await showPresentation();
       await settled();
       await trigger.click();
       // Closing a pending job must not leave a stale modal or prevent the next request.

@@ -2,7 +2,50 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { InspectorDisclosureView } from './disclosure';
+import { InspectorGroupReset, InspectorDisclosureView } from './disclosure';
+
+it('keeps reset accessible when collapsed and restores focus without opening the section', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const change = vi.fn();
+  const reset = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <InspectorDisclosureView
+          dataUi="gallery.videoReview.disclosure"
+          label="Appearance"
+          open={false}
+          onOpenChange={change}
+          bodyClassName="body"
+          actions={
+            <InspectorGroupReset label="Reset appearance" disabled={false} onClick={reset} />
+          }
+        >
+          <input />
+        </InspectorDisclosureView>
+      )
+    );
+    const button = host.querySelector('button')!;
+    expect(button.closest('[hidden], summary')).toBeNull();
+    expect(button.title).toBe('Reset appearance');
+    expect(button.getAttribute('aria-label')).toBe(button.title);
+    expect(button.textContent).toBe('');
+    expect(button.getAttribute('data-local-space-activation')).toBe('true');
+    button.focus();
+    act(() => button.click());
+    expect(document.activeElement).toBe(host.querySelector('summary'));
+    expect(change).not.toHaveBeenCalled();
+    expect(reset).toHaveBeenCalledOnce();
+    expect(host.querySelector('details')?.open).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('applies shared disclosure styling by default and delegates expansion to the current owner', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

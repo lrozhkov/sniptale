@@ -30,7 +30,6 @@ type Template = GradientTemplateResources['presets'][number];
 type CatalogView = 'list' | 'grid';
 type TemplateCommand = { id: string; kind: 'menu' | 'rename' } | null;
 
-const CHECKERBOARD = 'conic-gradient(#c4c4c4 25%, #eee 0 50%, #c4c4c4 0 75%, #eee 0)';
 const ROW_STYLES = {
   grid: {
     select: [
@@ -85,7 +84,7 @@ function TemplateResourceRow(props: {
   const preview = {
     backgroundImage: [
       serializePaintToCss({ kind: 'gradient', gradient: template.gradient }),
-      CHECKERBOARD,
+      'var(--sniptale-swatch-checkerboard)',
     ].join(', '),
     backgroundSize: '100% 100%, 12px 12px',
   };
@@ -420,7 +419,7 @@ function TemplateResourceActions(props: {
       }}
       className={[
         'rounded-[4px] border-0 bg-[var(--sniptale-color-surface-panel)] p-[5px] text-xs leading-4',
-        'text-[var(--sniptale-color-text-primary)] shadow-[0_6px_24px_#0004]',
+        'text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-floating-strong)]',
       ].join(' ')}
       onKeyDown={(event) => handleResourceMenuKey(event, close)}
     >

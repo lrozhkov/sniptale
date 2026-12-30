@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import { createReviewPrivacy } from '../../../features/video/review/annotation-effects/shape';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { planSequenceEdit } from '../../../features/video/review/montage/history';
 import { sequenceFixture } from '../../../features/video/review/montage/test-support';
@@ -15,6 +17,10 @@ import {
   retainedWorkspaceReplacementStart,
 } from './history-retention';
 import { inspectVideoWorkspace } from './parser';
+import {
+  materializeAndInspectWorkspaceStorage,
+  prepareRampWorkspaceStorage,
+} from './storage-format';
 
 it.each([0, 600, 1190])(
   'preserves current and every retained Undo/Redo result around cursor %i',
@@ -243,6 +249,143 @@ it('admits only a matching retained baseline after immutable operation reuse', (
     ),
   };
   expect(retainedWorkspaceReplacementStart(previous, empty)).toBe(previous.cursor);
+});
+
+function longProject() {
+  const advanced = createQuickEditAdvancedState();
+  const history = Array.from({ length: 54 }, (_, i) => ({
+    id: 'step-' + i,
+    at: i + 1,
+    target: 'annotation' as const,
+    before: null,
+    after: { id: 'note-' + i, text: 'Memo', anchor: { kind: 'point' as const, time: 1 } },
+  }));
+  return {
+    aggregateId: 'project',
+    sourceAssetId: 'bytes-A',
+    source: { duration: 12, width: 1920, height: 1080, mimeType: 'video/webm', size: 100 },
+    project: { name: 'Project', lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 } },
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    advanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    history,
+    cursor: history.length,
+  };
+}
+
+const ramp = {
+  version: 1,
+  mode: 'speed',
+  curve: 'smooth',
+  sourceStart: 2,
+  sourceEnd: 10,
+  seconds: 2.45,
+  inSeconds: 0.4,
+  outSeconds: 0.8,
+  windowStart: 0,
+  windowEnd: 2.45,
+} as const;
+
+it('keeps a review ramp exclusive to redo after folding older operations', () => {
+  const base = longProject();
+  const edit = {
+    id: 'ramp',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp,
+  };
+  const last = { id: 'speed', at: 55, target: 'edit', before: null, after: edit };
+  const input = { ...base, formatVersion: 6, history: [...base.history, last] };
+  const original = inspectVideoWorkspace(input, readSpeedRamps);
+  if (!original.workspace) throw new Error('Expected review with retained redo');
+  const before = structuredClone(original.workspace);
+  const { workspace, start } = compactVideoWorkspaceHistory(original.workspace);
+  expect(start).toBeGreaterThan(0);
+  expect(workspace.formatVersion).toBe(6);
+  expect(workspace.baseline?.edits).toEqual([]);
+  expect(workspace.history.slice(workspace.cursor)).toEqual([last]);
+  expect(inspectVideoWorkspace(workspace).workspace).toBeNull();
+  expect(inspectVideoWorkspace(workspace, readSpeedRamps).document).toEqual(original.document);
+  const redo = inspectVideoWorkspace(
+    { ...workspace, cursor: workspace.cursor + 1 },
+    readSpeedRamps
+  );
+  expect(redo.document?.edits).toEqual([edit]);
+  const stored = prepareRampWorkspaceStorage(original.workspace, (retained, current) => {
+    expect(retained).toEqual(workspace);
+    expect(current).toEqual(original.document);
+    return [];
+  });
+  if (!stored) throw new Error('Expected compacted Review');
+  expect(stored.head.formatVersion).toBe(9);
+  expect(stored.head.historyStart).toBe(0);
+  expect(stored.head.historyLength).toBe(workspace.history.length);
+  const read = materializeAndInspectWorkspaceStorage(stored.head, stored.rows, readSpeedRamps);
+  expect(read.inspected?.workspace).toEqual(workspace);
+  expect(read.inspected?.document).toEqual(original.document);
+  expect(original.workspace).toEqual(before);
+});
+
+it('preserves sequence version and the inherited mask window after the speed edit is gone', () => {
+  const base = longProject();
+  const shape = createReviewPrivacy(2, 2.4, 0, 'cover');
+  const span = { start: 2, end: 3, offset: 0, rate: 4, ramp: { ...ramp, windowEnd: 0.4 } };
+  const annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [{ ...shape, visualAnchor: [span] }],
+  };
+  const advanced = { ...base.advanced, annotationEffects };
+  const source = sequenceFixture();
+  const row = source.tracks[0]!;
+  const binding = {
+    id: 'link',
+    itemId: shape.id,
+    kind: 'shape',
+    position: 'layer',
+    time: 'material',
+  };
+  const clip = { ...row.clips[0]!, bindings: [binding] };
+  const sequence = { ...source, tracks: [{ ...row, clips: [clip] }] };
+  const input = {
+    ...base,
+    formatVersion: 7,
+    advanced,
+    baseline: {
+      ...base.baseline,
+      sequence,
+      advancedContent: { ...base.baseline.advancedContent, annotationEffects },
+    },
+  };
+  const original = inspectVideoWorkspace(input, readSpeedRamps);
+  if (!original.workspace) throw new Error('Expected sequence with a retained mask');
+  const before = structuredClone(original.workspace);
+  const { workspace, start } = compactVideoWorkspaceHistory(original.workspace);
+  expect(start).toBeGreaterThan(0);
+  expect(workspace.formatVersion).toBe(7);
+  expect(workspace.baseline?.sequence?.tracks[0]?.clips[0]?.ramp).toBeUndefined();
+  expect(workspace.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor).toEqual([span]);
+  const stored = prepareRampWorkspaceStorage(original.workspace, () => []);
+  if (!stored) throw new Error('Expected compacted Sequence');
+  expect(stored.head.formatVersion).toBe(10);
+  const read = materializeAndInspectWorkspaceStorage(stored.head, stored.rows, readSpeedRamps);
+  expect(read.inspected?.workspace).toEqual(workspace);
+  expect(read.inspected?.document).toEqual(original.document);
+  expect(inspectVideoWorkspace(workspace).workspace).toBeNull();
+  expect(inspectVideoWorkspace(workspace, readSpeedRamps).document).toEqual(original.document);
+  expect(original.workspace).toEqual(before);
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

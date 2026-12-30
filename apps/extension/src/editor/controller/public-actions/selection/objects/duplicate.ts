@@ -1,3 +1,4 @@
+import { restoreImagePresentation } from '../../../../objects/image-style';
 import {
   ActiveSelection,
   Group,
@@ -24,6 +25,8 @@ import {
   restoreRasterPixelProjection,
   setRasterPixelSource,
 } from '../../../../raster-editing/pixel-projection';
+import { restorePixelMasks } from '../../../../raster-editing/mask-pixels';
+import { MAX_LAYER_MASK_PIXELS } from '../../../../../features/editor/document/layer-mask';
 import { getMutableEditorSelection } from './active-selection';
 import { bindClonedVectorResources, collectSelectionVectorDefinitions } from './vector-resources';
 import {
@@ -50,6 +53,22 @@ function refreshScenarioBlurIdentity(object: FabricObject): void {
 /** Assign independent identities to a cloned selection and its logical descendants. */
 export function refreshEditorCloneIdentities(object: FabricObject): string {
   object.sniptaleId = crypto.randomUUID();
+  for (const key of ['sniptaleLayerMask', 'sniptaleFilterMask'] as const) {
+    const original = object[key];
+    if (original?.kind !== 'vector') continue;
+    const mask = structuredClone(original);
+    mask.shape.id = crypto.randomUUID();
+    if ('compound' in mask.shape)
+      for (const part of mask.shape.compound.parts) part.id = crypto.randomUUID();
+    object[key] = mask;
+  }
+  if (object.sniptaleCompoundShape) {
+    const shape = structuredClone(object.sniptaleCompoundShape);
+    shape.parts.forEach((part) => {
+      part.id = crypto.randomUUID();
+    });
+    object.sniptaleCompoundShape = shape;
+  }
   refreshScenarioBlurIdentity(object);
   const drawing = readEditorDrawingObject(object);
   if (drawing) writeEditorDrawingObject(object, { ...drawing, id: object.sniptaleId });
@@ -127,14 +146,31 @@ async function cloneEditorSelectionObject(args: {
     args.nextLabelIndex(clone.sniptaleType ?? 'image')
   );
   try {
+    await restorePixelMasks(clone);
     await restoreRasterPixelProjection(clone, new Map());
     await prepareStoredRasterEffects(clone, args.reserve);
+    restoreImagePresentation(clone);
     args.prepareObject(clone);
     return clone;
   } catch (error) {
     clone.dispose();
     throw error;
   }
+}
+
+function maskPixels(object: FabricObject): number {
+  if (object instanceof Group)
+    return object.getObjects().reduce((sum, child) => sum + maskPixels(child), 0);
+  let pixels = 0;
+  for (const mask of [object.sniptaleLayerMask, object.sniptaleFilterMask]) {
+    if (mask?.kind === 'pixel') pixels += mask.shape.bitmap.width * mask.shape.bitmap.height;
+  }
+  return pixels;
+}
+
+function checkMaskCapacity(objects: FabricObject[]) {
+  if (objects.reduce((sum, item) => sum + maskPixels(item), 0) > MAX_LAYER_MASK_PIXELS)
+    throw new RangeError('Layer masks exceed the canvas pixel limit');
 }
 
 export async function duplicateEditorSelection(options: {
@@ -150,6 +186,7 @@ export async function duplicateEditorSelection(options: {
   if (!canvas || !activeObjects) {
     return;
   }
+  checkMaskCapacity([...(canvas.getObjects?.() ?? []), ...activeObjects]);
   const definitions = collectSelectionVectorDefinitions(canvas, activeObjects);
 
   const parent = activeObjects[0]?.parent;
@@ -203,7 +240,9 @@ export async function duplicateEditorSelection(options: {
       return;
   }
   try {
-    createRasterEffectProjectionBudget([...(canvas.getObjects?.() ?? activeObjects), ...clones]);
+    const combined = [...(canvas.getObjects?.() ?? activeObjects), ...clones];
+    checkMaskCapacity(combined);
+    createRasterEffectProjectionBudget(combined);
   } catch (error) {
     clones.forEach((clone) => clone.dispose());
     throw error;

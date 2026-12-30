@@ -1,7 +1,7 @@
 import { settingsInsetSurfaceClassName } from '../../../section-surface/classes';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { useId, useMemo, useState, type RefObject } from 'react';
+import { useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { writeBrowserClipboardText } from '@sniptale/platform/browser/clipboard';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import type {
@@ -12,7 +12,10 @@ import type {
   SettingsTransferTreeNode,
 } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
+import type { paletteWarnings } from '../../../../contracts/settings/interface-palette';
 import { CheckboxField } from '../../../../ui/compact-inspector-controls';
+import { standardPaletteScope, type AppTheme } from '../../../../ui/theme';
+import { INTERFACE_PALETTE_NODE_ID } from '../../../../workflows/settings-transfer';
 import {
   SettingsControlRow,
   SettingsGroup,
@@ -127,24 +130,37 @@ export function ImportFilePicker(props: {
 
 type ImportReviewProps = {
   inspection: SettingsTransferInspection;
+  theme: AppTheme;
   selected: Set<string>;
   strategy: SettingsTransferStrategy;
   decisions: Record<string, SettingsTransferConflictDecision>;
   confirmed: boolean;
+  warnings: ReturnType<typeof paletteWarnings>;
+  contrastConfirmed: boolean;
   busy: boolean;
   onToggle: (node: SettingsTransferTreeNode, checked: boolean) => void;
   onBulkToggle: (nodes: readonly SettingsTransferTreeNode[], checked: boolean) => void;
   onStrategyChange: (strategy: SettingsTransferStrategy) => void;
   onDecisionChange: (id: string, decision: SettingsTransferConflictDecision) => void;
   onConfirmedChange: (confirmed: boolean) => void;
+  onContrastConfirmedChange: (confirmed: boolean) => void;
+  onExcludePalettes: () => void;
   onCommit: () => void;
 };
 
 export function ImportReview(props: ImportReviewProps) {
   const destructiveBlocked = props.strategy === 'exact-restore' && !props.confirmed;
+  const contrastBlocked = props.warnings.length > 0 && !props.contrastConfirmed;
   const emptySelection = props.selected.size === 0;
   const disabledReasonId = useId();
   const confirmId = useId();
+  const contrastId = useId();
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const disabledReasons = [
+    emptySelection && disabledReasonId,
+    contrastBlocked && contrastId,
+    destructiveBlocked && confirmId,
+  ].filter(Boolean);
 
   return (
     <div className={`mt-3 ${settingsCompactWorkbenchClassName} space-y-3`}>
@@ -174,13 +190,65 @@ export function ImportReview(props: ImportReviewProps) {
         <ImportConflictTable
           inspection={props.inspection}
           selected={props.selected}
+          strategy={props.strategy}
           decisions={props.decisions}
           disabled={props.busy}
           onChange={props.onDecisionChange}
         />
       </SettingsGroup>
 
-      <div className="space-y-3 px-2">
+      <div
+        {...standardPaletteScope(props.theme)}
+        ref={actionsRef}
+        role="group"
+        aria-label={translate('settings.settingsTransfer.apply')}
+        tabIndex={-1}
+        className="sniptale-settings-form sniptale-settings-group-width space-y-3 rounded-[4px] p-3"
+      >
+        {props.warnings.length > 0 ? (
+          <div
+            id={contrastId}
+            className={[
+              'space-y-2 rounded-[4px] border border-[var(--sniptale-color-border-strong)]',
+              'px-3 py-2 text-[13px] leading-[18px]',
+            ].join(' ')}
+          >
+            <p className="m-0">{translate('settings.settingsTransfer.paletteContrastWarning')}</p>
+            <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 font-medium">
+              {props.warnings.map(({ mode, family }) => (
+                <li key={`${mode}-${family}`}>
+                  {translate(`settings.appearance.palette.${mode}`)}
+                  {' · '}
+                  {translate(`settings.appearance.palette.${family}`)}
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-start gap-2">
+                <CheckboxField
+                  standalone
+                  className="mt-0.5 shrink-0"
+                  label={translate('settings.settingsTransfer.paletteContrastConfirm')}
+                  value={props.contrastConfirmed}
+                  disabled={props.busy}
+                  onChange={props.onContrastConfirmedChange}
+                />
+                <span>{translate('settings.settingsTransfer.paletteContrastConfirm')}</span>
+              </label>
+              <ProductActionButton
+                compact
+                tone="secondary"
+                disabled={props.busy}
+                onClick={() => {
+                  props.onExcludePalettes();
+                  actionsRef.current?.focus();
+                }}
+              >
+                {translate('settings.settingsTransfer.excludePalettes')}
+              </ProductActionButton>
+            </div>
+          </div>
+        ) : null}
         {props.strategy === 'exact-restore' ? (
           <label
             id={confirmId}
@@ -207,10 +275,8 @@ export function ImportReview(props: ImportReviewProps) {
           <ProductActionButton
             compact
             tone="primary"
-            aria-describedby={
-              emptySelection ? disabledReasonId : destructiveBlocked ? confirmId : undefined
-            }
-            disabled={props.busy || emptySelection || destructiveBlocked}
+            aria-describedby={disabledReasons.join(' ') || undefined}
+            disabled={props.busy || disabledReasons.length > 0}
             onClick={props.onCommit}
           >
             {props.busy
@@ -262,13 +328,17 @@ function ImportStrategy(props: {
 
 function ImportConflictTable(props: {
   inspection: SettingsTransferInspection;
+  strategy: SettingsTransferStrategy;
   selected: ReadonlySet<string>;
   decisions: Record<string, SettingsTransferConflictDecision>;
   disabled?: boolean;
   onChange: (id: string, decision: SettingsTransferConflictDecision) => void;
 }) {
   const conflicts = buildVisibleSettingsTransferConflicts({
-    conflicts: props.inspection.conflicts,
+    // Exact restore replaces each selected field. Only tree exclusion can keep the local pair.
+    conflicts: props.inspection.conflicts.filter(
+      ({ id }) => props.strategy !== 'exact-restore' || id !== INTERFACE_PALETTE_NODE_ID
+    ),
     selected: props.selected,
     tree: props.inspection.tree,
   });

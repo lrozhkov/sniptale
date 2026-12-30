@@ -608,7 +608,7 @@ for (const type of ['border', 'spotlight'] as const) {
               const paint = host.querySelector<HTMLElement>(
                 '.pointer-events-none.absolute.inset-0'
               )!;
-              expect(paint.style.transform).toBe('translate(0px, 0px) scale(1)');
+              expect(paint.style.transform).toBe('translate(0px) scale(1)');
             }
             const frame = host.querySelector<HTMLElement>('[data-focus-frame]')!;
             expect(parseFloat(frame.style.top)).toBeCloseTo((expected.y / output.height) * 100);

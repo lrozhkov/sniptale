@@ -468,3 +468,26 @@ it.each([0, 60000, 300000, 900000, 1800000, 3600000])(
     expect(f.rows).toEqual(before);
   }
 );
+
+it('leaves other folder work scheduled on an editor exit and flushes it on the global command', async () => {
+  const f = setup();
+  const row = pending(f, 'root');
+  const state = f.table('library_folder_state');
+  state.set('revision', { key: 'revision', kind: 'revision', revision: 'r' });
+  state.set('dirty:folder:test', { key: 'dirty:folder:test', kind: 'dirty', revision: 'r' });
+  await requestSyncCheckpointFlush(scope, authorization, {
+    rootKind: row.rootKind,
+    rootId: row.rootId,
+    revision: row.revision,
+  });
+  expect(f.table('library_folder_state').has('flush')).toBe(false);
+  await expect(requestSyncCheckpointFlush(scope, authorization)).resolves.toEqual({
+    updated: 1,
+    alreadyDue: 1,
+  });
+  expect(f.table('library_folder_state').get('flush')).toEqual({
+    key: 'flush',
+    kind: 'flush',
+    through: 10000,
+  });
+});

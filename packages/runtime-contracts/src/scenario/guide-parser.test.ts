@@ -155,6 +155,29 @@ function project(items: GuideProject['items'] = []): GuideProject {
   };
 }
 
+it('retains the original guide tokens and admits only portable font identities in step templates', () => {
+  const item = step();
+  const guide = project([item]);
+  guide.purpose = 'step-template';
+  guide.style.font = 'serif';
+  item.styleOverrides.font = 'face-literata';
+  expect(parseGuideProject(guide)).toEqual({ status: 'ok', project: guide });
+  guide.style.font = `face-file-${'a'.repeat(64)}`;
+  item.styleOverrides = {};
+  expect(parseGuideProject(guide)).toEqual({ status: 'ok', project: guide });
+  for (const font of [
+    'face-unknown',
+    `face-system-4152-${'a'.repeat(64)}`,
+    'url(x)',
+    { font: 'sans' },
+  ]) {
+    expect(parseGuideProject({ ...guide, style: { ...guide.style, font } }).status).toBe('invalid');
+    expect(
+      parseGuideProject({ ...guide, items: [{ ...item, styleOverrides: { font } }] }).status
+    ).toBe('invalid');
+  }
+});
+
 function capture(): GuideCaptureSource {
   return {
     kind: 'capture',

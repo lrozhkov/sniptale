@@ -17,8 +17,8 @@ import { createQuickEditZoomRegion } from './advanced/zoom';
 import { createQuickEditWatermark } from '../project/scene/watermark';
 import { reviewAdvancedContentBaseline } from './document';
 import { projectReviewVoiceover } from './voiceover-edits';
-import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
-import { anchorReviewVisualDisplay } from './visual-anchor';
+import { buildReviewTimeMap, createReviewDisplayMap, sourceToReviewResult } from './timeline';
+import { anchorReviewVisualDisplay, resolveReviewVisualAnchorTime } from './visual-anchor';
 import {
   createQuickEditSourceStyle,
   projectQuickEditSourceStyles,
@@ -36,7 +36,10 @@ import {
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type { QuickEditAdvancedContent } from './advanced/types';
 import { createCanvasComment } from './comments';
-import { parseReviewOperation } from './validation';
+import { parseReviewDocumentBaseline, parseReviewOperation } from './validation';
+import { SpeedRamp, speedRamp } from './speed-ramp';
+import { readSpeedRamps } from './speed-ramp-storage';
+import { createReviewPrivacy } from './annotation-effects/shape';
 import type { ReviewAnnotation, ReviewDocument, ReviewOperation, ReviewSource } from './types';
 
 const source: ReviewSource = {
@@ -4170,4 +4173,99 @@ it('admits timeline focus to the end of B after A and retains it across a shorte
   expect(replayReviewHistory([], 0, source, shorter)).toEqual(shorter);
   expect(shorter.advancedContent.zoom.regions[0]!.start).toBe(14);
   expect(source.duration).toBe(12);
+});
+
+it('replays a curve-only revision and retains a privacy clock after speed removal', () => {
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 2.45,
+  };
+  const speed = {
+    id: 'v',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    kind: 'speed',
+    rate: 4,
+    audio: 'speed',
+    ramp,
+  };
+  const changed = { ...speed, ramp: { ...ramp, curve: 'linear' } };
+  const visualAnchor = [
+    { start: 2, end: 3, offset: 0, rate: 4, ramp: { ...ramp, windowEnd: 0.4 } },
+  ];
+  const shape = { ...createReviewPrivacy(2, 2.4, 0, 'cover'), visualAnchor };
+  const advancedContent = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [], shapeClips: [shape] },
+  };
+  const doc = { annotations: [], canvasComments: [], advancedContent, edits: [speed] };
+  const baseline = parseReviewDocumentBaseline(doc, source.duration, readSpeedRamps)!;
+  expect(baseline).toEqual(doc);
+  expect(parseReviewDocumentBaseline({ ...doc, edits: [] }, 9, readSpeedRamps)).toBeNull();
+  const history = [
+    { id: 'curve', at: 1, target: 'edit', before: speed, after: changed },
+    { id: 'remove', at: 2, target: 'edit', before: changed, after: null },
+  ].map((entry) =>
+    parseReviewOperation(
+      { ...entry, ...CANONICAL_REVIEW_EDIT_FLAGS },
+      source.duration,
+      'retained',
+      readSpeedRamps
+    )!
+  );
+  for (const cursor of [0, 1, 2, 1, 2]) {
+    const current = replayReviewHistory(history, cursor, source, baseline);
+    expect(current.edits).toEqual(cursor === 2 ? [] : [cursor ? changed : speed]);
+    const json = JSON.parse(JSON.stringify(current));
+    expect(parseReviewDocumentBaseline(json, source.duration)).toBeNull();
+    const restored = parseReviewDocumentBaseline(json, source.duration, readSpeedRamps)!;
+    const mask = restored.advancedContent.annotationEffects!.shapeClips![0]!;
+    expect(mask).toEqual(shape);
+    const segments = buildReviewTimeMap(source.duration, restored.edits);
+    const time = sourceToReviewResult(2.3125, segments)!;
+    expect(resolveReviewVisualAnchorTime(mask.visualAnchor!, segments, time)).toBeCloseTo(0.2, 12);
+  }
+  expect(() => replayReviewHistory(history.slice(1), 1, source, baseline)).toThrow(
+    ReviewHistoryError
+  );
+  const first = history[0]!;
+  if (first.target !== 'edit' || first.before?.kind !== 'speed' || !first.before.ramp)
+    throw new Error('missing-speed');
+  const { ramp: retained, ...plain } = first.before;
+  const before = { ramp: retained, ...plain };
+  const broken = { ...before, ramp: { ...before.ramp, windowEnd: 1 } };
+  expect(() => applyReviewOperation(baseline, { ...first, before, after: broken }, source)).toThrow(
+    ReviewHistoryError
+  );
+  expect(applyReviewOperation(baseline, { ...first, before }, source).edits).toEqual([changed]);
+  const constant = applyReviewOperation(baseline, { ...first, before, after: plain }, source);
+  expect(constant.edits).toEqual([plain]);
+  const restore = { ...first, before: plain, after: before };
+  expect(applyReviewOperation(constant, restore, source).edits).toEqual([before]);
+  const draft = { ...plain, [speedRamp]: SpeedRamp.create(retained, { mode: 'speed', rate: 4 }) };
+  expect(
+    parseReviewOperation({ ...restore, before: draft }, 12, 'retained', readSpeedRamps)
+  ).toBeNull();
+  for (const stale of [broken, draft, structuredClone(draft)]) {
+    expect(() => applyReviewOperation(baseline, { ...first, before: stale }, source)).toThrow(
+      ReviewHistoryError
+    );
+  }
+  expect(() => applyReviewOperation(constant, { ...restore, before: draft }, source)).toThrow(
+    ReviewHistoryError
+  );
+  expect(() => applyReviewOperation(constant, { ...restore, after: draft }, source)).toThrow(
+    ReviewHistoryError
+  );
+  expect(baseline).toEqual(doc);
 });

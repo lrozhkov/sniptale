@@ -1,67 +1,69 @@
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { z } from 'zod';
 import { createReviewAnnotationTextClip } from './text-animation';
 import {
   legacyReviewTextAppearance,
-  parseReviewTextAppearance,
-  type ReviewTextAppearance,
+  reviewTextAppearanceSchema,
+  textFontSize,
 } from './text-appearance';
 import type { ReviewAnnotationTextClip } from './types';
-import { parseTextLoop, parseTextTransition } from './validation';
+import { textLoopSchema, textTransitionSchema } from './validation';
 
-export type ReviewTextTemplate = Pick<
-  ReviewAnnotationTextClip,
-  'color' | 'fontSize' | 'entrance' | 'loop' | 'exit'
-> & { version: 1; appearance: ReviewTextAppearance };
+// Freeze the original wire keys. Later motion fields belong to sparse tool snapshots.
+const v1Transition = textTransitionSchema.pick({
+  preset: true,
+  direction: true,
+  duration: true,
+  distance: true,
+  stagger: true,
+});
+const v1Loop = textLoopSchema.pick({ preset: true, period: true, amount: true });
+const transition = z.strictObject(v1Transition.shape);
+export const reviewTextTemplateSchema = z.strictObject({
+  version: z.literal(1),
+  color: z.string().regex(/^#[0-9a-f]{6}$/iu),
+  fontSize: z.number().min(textFontSize.min).max(textFontSize.max),
+  appearance: reviewTextAppearanceSchema,
+  entrance: transition,
+  loop: z.strictObject(v1Loop.shape),
+  exit: transition,
+});
+
+export type ReviewTextTemplate = z.infer<typeof reviewTextTemplateSchema>;
 
 /** A template contains appearance and motion only. It has no project or clip identity. */
 export function parseReviewTextTemplate(raw: unknown): ReviewTextTemplate | null {
-  if (
-    !isRecord(raw) ||
-    raw['version'] !== 1 ||
-    typeof raw['color'] !== 'string' ||
-    !/^#[0-9a-f]{6}$/iu.test(raw['color']) ||
-    typeof raw['fontSize'] !== 'number' ||
-    !Number.isFinite(raw['fontSize']) ||
-    raw['fontSize'] < 0.005 ||
-    raw['fontSize'] > 0.5
-  )
-    return null;
-  const appearance = parseReviewTextAppearance(raw['appearance']);
-  const entrance = parseTextTransition(raw['entrance']);
-  const loop = parseTextLoop(raw['loop']);
-  const exit = parseTextTransition(raw['exit']);
-  if (!appearance || !entrance || !loop || !exit) return null;
-  return {
-    version: 1,
-    color: raw['color'],
-    fontSize: raw['fontSize'],
-    appearance,
-    entrance,
-    loop,
-    exit,
-  };
+  const parsed = reviewTextTemplateSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
+const v1Capture = z.object({
+  ...reviewTextTemplateSchema.shape,
+  version: z.literal(1).default(1),
+  appearance: reviewTextAppearanceSchema.prefault(legacyReviewTextAppearance),
+  entrance: v1Transition,
+  loop: v1Loop,
+  exit: v1Transition,
+});
+
+/** Project only v1 settings from an admitted clip for legacy consumers. */
 export function captureReviewTextTemplate(clip: ReviewAnnotationTextClip): ReviewTextTemplate {
-  const { color, fontSize, entrance, loop, exit } = clip;
-  const settings = {
-    version: 1 as const,
-    color,
-    fontSize,
-    appearance: clip.appearance ?? legacyReviewTextAppearance,
-    entrance,
-    loop,
-    exit,
-  };
-  // Canonical keys keep comparisons stable across project and profile reads.
-  return parseReviewTextTemplate(settings) ?? structuredClone(settings);
+  return v1Capture.parse(clip);
 }
 
 export function applyReviewTextTemplate(
   clip: ReviewAnnotationTextClip,
-  { version: _version, ...template }: ReviewTextTemplate
+  template: ReviewTextTemplate
 ): ReviewAnnotationTextClip {
-  return { ...clip, ...structuredClone(template) };
+  const parsed = parseReviewTextTemplate(template);
+  if (!parsed) return clip;
+  const { version: _version, entrance, loop, exit, ...style } = parsed;
+  return {
+    ...clip,
+    ...style,
+    entrance: { ...clip.entrance, ...entrance },
+    loop: { ...clip.loop, ...loop },
+    exit: { ...clip.exit, ...exit },
+  };
 }
 
 const defaults = captureReviewTextTemplate(createReviewAnnotationTextClip('', '', 0, 1, 0));

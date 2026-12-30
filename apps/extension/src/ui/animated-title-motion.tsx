@@ -30,13 +30,17 @@ const textMotionGroups = {
   squeeze: 'Motion',
 } as const;
 
-type MotionProps = PhaseFields & { phaseClassName: string };
+type MotionPhase = 'entrance' | 'hold' | 'exit';
+type MotionProps = PhaseFields & {
+  phaseClassName: string;
+  selection?: { id: MotionPhase; onChange(id: MotionPhase): void };
+};
 
 export function AnimatedTitleMotion(props: MotionProps) {
   return <MotionPhases key={props.clip.id} {...props} />;
 }
 
-function MotionPhases({ phaseClassName, ...fields }: MotionProps) {
+function MotionPhases({ phaseClassName, selection, ...fields }: MotionProps) {
   const { clip } = fields;
   const phases = [
     {
@@ -55,7 +59,9 @@ function MotionPhases({ phaseClassName, ...fields }: MotionProps) {
       preset: clip.exit.preset,
     },
   ] as const;
-  const [active, setActive] = useState<(typeof phases)[number]['id']>('entrance');
+  const [local, setLocal] = useState<MotionPhase>('entrance');
+  const active = selection?.id ?? local;
+  const setActive = selection?.onChange ?? setLocal;
   const phase = phases.find((item) => item.id === active)!;
   return (
     <div className="grid min-w-0 gap-2">

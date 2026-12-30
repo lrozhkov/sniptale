@@ -308,6 +308,19 @@ export type PreviewPipelineVariant = {
   tint: boolean;
 };
 
+// The first six entries index the fixed-function blend table. The others read the backdrop.
+const blendIndex: Record<NonNullable<GpuPreviewLayer['blend']>, number> = {
+  over: 0,
+  add: 1,
+  mask: 2,
+  erase: 3,
+  screen: 4,
+  atop: 5,
+  multiply: 6,
+  overlay: 7,
+  difference: 8,
+};
+
 export function previewPipelineVariant(
   layer: GpuPreviewLayer,
   external: boolean
@@ -315,18 +328,7 @@ export function previewPipelineVariant(
   return {
     ...(layer.border ? { border: true as const } : {}),
     ...(layer.backgroundWave ? { backgroundWave: true as const } : {}),
-    blend:
-      layer.blend === 'atop'
-        ? 5
-        : layer.blend === 'screen'
-          ? 4
-          : layer.blend === 'erase'
-            ? 3
-            : layer.blend === 'mask'
-              ? 2
-              : layer.blend === 'add'
-                ? 1
-                : 0,
+    blend: blendIndex[layer.blend ?? 'over'],
     external,
     effects: !!layer.lens || requiresGpuPreviewFilter(layer),
     masked: !!layer.alphaMask,
@@ -497,7 +499,9 @@ export function validateGpuPreviewFrame(
     validSize(output, maximumTextureDimension);
     validLogicalSize(logical);
     layers.forEach((layer, index) => {
-      const path = `${prefix}/${index}`;
+      const path = prefix + '/' + index;
+      if (layer.blend === 'multiply' || layer.blend === 'overlay' || layer.blend === 'difference')
+        targetKeys.add(prefix + '/backdrop');
       if (layer.imageFilters) {
         const program = compileSourceImageFilters(
           layer.imageFilters.stack,

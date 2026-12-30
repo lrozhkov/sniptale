@@ -13,7 +13,7 @@ import { ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls'
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { browserPermissions } from '@sniptale/platform/browser/permissions';
 import { createSyncProductClient } from '../../../../platform/runtime-messaging/sync-product-client';
-import { translate, useAppLocale } from '../../../../platform/i18n';
+import { formatDateTime, translate, useAppLocale } from '../../../../platform/i18n';
 import {
   SettingsControlRow,
   SettingsGroup,
@@ -29,8 +29,21 @@ import {
 } from '../../../section-surface/classes';
 import {
   createSyncConnectionController,
+  s3ConnectionFailure,
   type SyncConnectionViewState,
 } from './sync-connection-controller';
+import { S3_ACCOUNT_ID } from '../../../../contracts/sync-s3';
+import {
+  emptyS3Address,
+  emptyS3Credentials,
+  keepsS3Draft,
+  restoreS3Address,
+  s3Credentials,
+  s3Destination,
+  type S3AddressDraft,
+  type S3DraftScope,
+} from './sync-connection-input';
+import { S3AddressFields, S3CredentialFields, S3Scope } from './sync-connection-s3';
 
 const connectionFields = [
   { name: 'url', type: 'url', autoComplete: 'url' },
@@ -65,6 +78,7 @@ function ConnectionFieldRow({
       <div className="sniptale-text-value" data-framed="">
         <ProductInput
           ref={inputRef}
+          className="sniptale-input-compact"
           id={fieldId}
           type={field.type}
           autoComplete={field.autoComplete}
@@ -130,12 +144,19 @@ function ConnectedCredentialControls({
 }) {
   const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState('');
+  const [keys, setKeys] = useState(emptyS3Credentials);
   const connection = state.status?.connection;
-  useEffect(() => {
+  const close = () => {
     setEditing(false);
     setPassword('');
-  }, [connection?.expected.incarnation, connection?.expected.revision]);
+    setKeys(emptyS3Credentials);
+  };
   if (!connection) return null;
+  const authentication = connection.s3
+    ? s3Credentials(keys)
+    : password
+      ? { kind: 'basic' as const, username: connection.accountId, password }
+      : null;
   return (
     <SettingsGroup>
       <div className="flex flex-wrap gap-2 px-2">
@@ -144,10 +165,7 @@ function ConnectedCredentialControls({
           tone="secondary"
           type="button"
           disabled={disabled}
-          onClick={() => {
-            setEditing(true);
-            setPassword('');
-          }}
+          onClick={() => setEditing(true)}
         >
           {translate('settings.syncConnection.updateCredentials')}
         </ProductActionButton>
@@ -166,39 +184,41 @@ function ConnectedCredentialControls({
           className="ml-2 space-y-3 border-l-2 border-[var(--sniptale-color-border-soft)] pl-3 pt-1"
           onSubmit={(event) => {
             event.preventDefault();
-            void controller.updateAuthentication(
-              { kind: 'basic', username: connection.accountId, password },
-              () => {
-                setPassword('');
-                setEditing(false);
-              }
-            );
+            if (authentication) void controller.updateAuthentication(authentication, close);
           }}
         >
-          <ConnectionFields
-            form={{
-              mode: 'join',
-              url: connection.rootUrl,
-              account: connection.accountId,
-              username: connection.accountId,
-              password,
-            }}
-            disabled={disabled}
-            workspaceLocked
-            credentialsOnly
-            onChange={(name, value) => {
-              if (name === 'password') setPassword(value);
-            }}
-          />
+          {connection.s3 ? (
+            <S3CredentialFields draft={keys} disabled={disabled} onChange={setKeys} />
+          ) : (
+            <ConnectionFields
+              form={{
+                mode: 'join',
+                url: connection.rootUrl,
+                account: connection.accountId,
+                username: connection.accountId,
+                password,
+              }}
+              disabled={disabled}
+              workspaceLocked
+              credentialsOnly
+              onChange={(name, value) => {
+                if (name === 'password') setPassword(value);
+              }}
+            />
+          )}
           <p className="max-w-[560px] px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
-            {translate('settings.syncConnection.credentialAccountHint')}
+            {translate(
+              connection.s3
+                ? 'settings.syncConnection.s3RotationHint'
+                : 'settings.syncConnection.credentialAccountHint'
+            )}
           </p>
           <div className="flex flex-wrap gap-2 px-2">
             <ProductActionButton
               compact
               tone="primary"
               type="submit"
-              disabled={disabled || !password}
+              disabled={disabled || !authentication}
             >
               {translate('settings.syncConnection.saveCredentials')}
             </ProductActionButton>
@@ -207,10 +227,7 @@ function ConnectedCredentialControls({
               tone="secondary"
               type="button"
               disabled={disabled}
-              onClick={() => {
-                setPassword('');
-                setEditing(false);
-              }}
+              onClick={close}
             >
               {translate('common.actions.cancel')}
             </ProductActionButton>
@@ -244,29 +261,70 @@ function SyncConnectionForm({
     username: '',
     password: '',
   });
+  const workspace = status?.workspace;
+  const [s3, setS3] = useState<S3AddressDraft | null>(() =>
+    workspace?.s3 ? restoreS3Address(workspace.s3, workspace.rootUrl) : null
+  );
+  const [keys, setKeys] = useState(emptyS3Credentials);
+  const draftScope = useRef<S3DraftScope | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [storageConfirmed, setStorageConfirmed] = useState(false);
   const choicesId = useId();
   const endpointEdited = useRef(false);
-  const source = status?.workspace?.source;
-  const workspaceUrl = status?.workspace?.rootUrl;
-  const workspaceAccount = status?.workspace?.accountId;
+  const source = workspace?.source;
+  const incarnation = source?.identity.incarnation;
+  const workspaceUrl = workspace?.rootUrl;
+  const workspaceAccount = workspace?.accountId;
+  const { endpoint, region, bucket, addressing } = workspace?.s3 ?? {};
+  const allocation = source?.kind === 'allocation';
+  const locked = ready || allocation;
   const presenceKind = state.localPresence;
   useEffect(() => {
     setSelected(null);
     setStorageConfirmed(false);
-    if (workspaceUrl !== undefined && workspaceAccount !== undefined && !endpointEdited.current)
-      setForm((previous) => ({
-        ...previous,
-        url: workspaceUrl,
-        account: workspaceAccount,
-      }));
+  }, [source?.kind, source?.identity.incarnation, source?.identity.revision]);
+  useEffect(() => {
+    if (!incarnation || workspaceUrl === undefined || workspaceAccount === undefined) {
+      setKeys(emptyS3Credentials);
+      draftScope.current = null;
+      return;
+    }
+    if (endpoint && region && bucket && addressing) {
+      const nativeS3 = { endpoint, region, bucket, addressing };
+      if (endpointEdited.current && !locked) return;
+      const keep = keepsS3Draft(
+        draftScope.current,
+        nativeS3,
+        workspaceUrl,
+        incarnation,
+        allocation
+      );
+      if (keep && draftScope.current?.step === 'observed') return;
+      if (!keep) setKeys(emptyS3Credentials);
+      draftScope.current = { step: 'observed', s3: nativeS3, rootUrl: workspaceUrl, incarnation };
+      setS3(restoreS3Address(nativeS3, workspaceUrl));
+      setForm({
+        mode: allocation ? 'create' : 'join',
+        url: '',
+        account: '',
+        username: '',
+        password: '',
+      });
+    } else if (!endpointEdited.current || locked) {
+      setS3(null);
+      setKeys(emptyS3Credentials);
+      setForm((previous) => ({ ...previous, url: workspaceUrl, account: workspaceAccount }));
+    }
   }, [
-    source?.kind,
-    source?.identity.incarnation,
-    source?.identity.revision,
     workspaceUrl,
     workspaceAccount,
+    incarnation,
+    endpoint,
+    region,
+    bucket,
+    addressing,
+    locked,
+    allocation,
   ]);
   const discoveryRevision = discovery
     ? JSON.stringify([discovery.source, discovery.candidates])
@@ -274,24 +332,53 @@ function SyncConnectionForm({
   useEffect(() => {
     setSelected(null);
   }, [discoveryRevision]);
-  const authentication = () => ({
-    kind: 'basic' as const,
-    username: form.username,
-    password: form.password,
-  });
-  const onEnrolled = () => setForm((previous) => ({ ...previous, password: '' }));
+  const authentication = s3
+    ? s3Credentials(keys)
+    : { kind: 'basic' as const, username: form.username, password: form.password };
+  const s3Mode = locked ? 'locked' : form.mode;
+  const destination = s3 && s3Destination(s3, s3Mode);
+  const candidate = selected === null ? null : discovery?.candidates[selected];
+  const scope = s3 && candidate ? s3Destination(s3, 'join', candidate.prefix) : destination;
+  const onEnrolled = () => {
+    setKeys(emptyS3Credentials);
+    setForm((previous) => ({ ...previous, password: '' }));
+  };
+  const connect = (mode: 'create' | 'join') => {
+    if (!authentication) return;
+    if (s3) {
+      if (!destination) return;
+      draftScope.current = { ...destination, step: mode };
+      endpointEdited.current = false;
+      void controller.connect(
+        {
+          mode,
+          url: destination.rootUrl,
+          accountId: S3_ACCOUNT_ID,
+          s3: destination.s3,
+          authentication,
+        },
+        onEnrolled
+      );
+    } else {
+      void controller.connect(
+        { mode, url: form.url.trim(), accountId: form.account.trim(), authentication },
+        onEnrolled
+      );
+    }
+  };
   const submit = () => {
+    if (!authentication || (s3 && !scope)) return;
     if (ready)
-      void controller.resumeWorkspace('enroll', authentication(), onEnrolled, storageConfirmed);
+      void controller.resumeWorkspace('enroll', authentication, onEnrolled, storageConfirmed);
     else if (discovery) {
-      if (selected !== null) void controller.selectWorkspace(selected, authentication());
-    } else if (status?.workspace?.source.kind === 'allocation')
-      void controller.resumeWorkspace('retry', authentication(), onEnrolled);
-    else void controller.connect(form, onEnrolled);
+      if (selected === null || !candidate) return;
+      if (scope) draftScope.current = { ...scope, step: 'join' };
+      void controller.selectWorkspace(selected, authentication);
+    } else if (allocation) void controller.resumeWorkspace('retry', authentication, onEnrolled);
+    else connect(form.mode);
   };
   const running = status?.workspaceJob?.state === 'running';
-  const allocation = status?.workspace?.source.kind === 'allocation';
-  const credentialsMissing = !form.username || !form.password;
+  const credentialsMissing = s3 ? !authentication : !form.username || !form.password;
   const setupAction = ready
     ? 'enroll'
     : discovery
@@ -301,9 +388,15 @@ function SyncConnectionForm({
         : status?.workspace
           ? 'repeatSearch'
           : form.mode === 'create'
-            ? 'connect'
+            ? s3
+              ? 's3Connect'
+              : 'connect'
             : 'search';
-  const hasDraftInput = Boolean(form.url || form.account || form.username || form.password);
+  const hasDraftInput = s3
+    ? Boolean(
+        s3.endpoint || s3.bucket || s3.region || s3.prefix || Object.values(keys).some(Boolean)
+      )
+    : Boolean(form.url || form.account || form.username || form.password);
   useEffect(() => {
     if (!hasDraftInput) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -312,25 +405,29 @@ function SyncConnectionForm({
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasDraftInput]);
-  const handleModeChange = (value: 'join' | 'create') => {
-    if (value === form.mode && !status?.workspace) return;
-    if (value === 'create')
-      void controller.selectCreate().then((allowed) => {
-        if (allowed) {
-          controller.invalidateSetup();
-          endpointEdited.current = false;
-          setSelected(null);
-          setStorageConfirmed(false);
-          setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
-        }
-      });
-    else {
-      controller.invalidateSetup();
-      endpointEdited.current = false;
-      setSelected(null);
-      setStorageConfirmed(false);
-      setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
-    }
+  const invalidate = (credentialsOnly = false) => {
+    controller.invalidateSetup(credentialsOnly);
+    setSelected(null);
+    setStorageConfirmed(false);
+  };
+  const handleProviderChange = (provider: 'webdav' | 's3') => {
+    if (workspace || Boolean(s3) === (provider === 's3')) return;
+    invalidate();
+    endpointEdited.current = false;
+    draftScope.current = null;
+    setKeys(emptyS3Credentials);
+    setS3(provider === 's3' ? emptyS3Address : null);
+    setForm({ mode: form.mode, url: '', account: '', username: '', password: '' });
+  };
+  const handleModeChange = async (value: 'join' | 'create') => {
+    if (value === form.mode && !workspace) return;
+    if (value === 'create' && !(await controller.selectCreate())) return;
+    invalidate();
+    endpointEdited.current = false;
+    draftScope.current = null;
+    setKeys(emptyS3Credentials);
+    if (workspace && s3) setS3({ ...s3, prefix: '' });
+    setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
   };
   return (
     <form
@@ -341,7 +438,25 @@ function SyncConnectionForm({
       className="space-y-3 pt-1"
       data-ui="settings.sync-setup"
     >
-      <div className="max-w-[560px] px-2">
+      <div className="max-w-[560px] space-y-2 px-2">
+        <CompactSegmentedSelector<'webdav' | 's3'>
+          columns={2}
+          ariaLabel={translate('settings.syncConnection.provider')}
+          value={s3 ? 's3' : 'webdav'}
+          options={[
+            {
+              value: 'webdav',
+              label: translate('settings.syncConnection.webdav'),
+              disabled: busy || disabled || Boolean(workspace),
+            },
+            {
+              value: 's3',
+              label: translate('settings.syncConnection.s3'),
+              disabled: busy || disabled || Boolean(workspace),
+            },
+          ]}
+          onChange={handleProviderChange}
+        />
         <CompactSegmentedSelector<'join' | 'create'>
           columns={2}
           ariaLabel={translate('settings.syncConnection.title')}
@@ -358,34 +473,65 @@ function SyncConnectionForm({
               disabled: busy || disabled,
             },
           ]}
-          onChange={handleModeChange}
+          onChange={(mode) => void handleModeChange(mode)}
         />
       </div>
-      <div className="space-y-1">
-        <ConnectionFields
-          form={
-            ready && status?.workspace
-              ? { ...form, url: status.workspace.rootUrl, account: status.workspace.accountId }
-              : form
-          }
-          disabled={disabled || (busy && ready)}
-          workspaceLocked={ready || allocation}
-          onChange={(name, value) => {
-            if (name === 'url' || name === 'account') endpointEdited.current = true;
-            controller.invalidateSetup();
-            setSelected(null);
-            setStorageConfirmed(false);
-            setForm((previous) => ({ ...previous, [name]: value }));
-          }}
-        />
-      </div>
-      <p className="max-w-[560px] px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
-        {translate(
-          form.mode === 'create'
-            ? 'settings.syncConnection.createHint'
-            : 'settings.syncConnection.httpsHint'
-        )}
-      </p>
+      {s3 ? (
+        <>
+          <S3AddressFields
+            draft={s3}
+            mode={s3Mode}
+            destination={scope}
+            disabled={disabled || locked}
+            onChange={(address) => {
+              endpointEdited.current = true;
+              draftScope.current = null;
+              invalidate();
+              setKeys(emptyS3Credentials);
+              setS3(address);
+            }}
+          />
+          <S3CredentialFields
+            draft={keys}
+            disabled={disabled || (busy && locked)}
+            onChange={(credentials) => {
+              invalidate(true);
+              setKeys(credentials);
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <div className="space-y-1">
+            <ConnectionFields
+              form={
+                ready && workspace
+                  ? { ...form, url: workspace.rootUrl, account: workspace.accountId }
+                  : form
+              }
+              disabled={disabled || (busy && ready)}
+              workspaceLocked={locked}
+              onChange={(name, value) => {
+                if (name === 'url' || name === 'account') endpointEdited.current = true;
+                invalidate(name === 'username' || name === 'password');
+                setForm((previous) => ({ ...previous, [name]: value }));
+              }}
+            />
+          </div>
+          <p className="max-w-[560px] px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+            {translate(
+              form.mode === 'create'
+                ? 'settings.syncConnection.createHint'
+                : 'settings.syncConnection.httpsHint'
+            )}
+          </p>
+        </>
+      )}
+      {!ready ? (
+        <p className="max-w-[560px] px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+          {translate('settings.syncConnection.onDemandDescription')}
+        </p>
+      ) : null}
       {discovery ? (
         <div
           className="mx-2 space-y-2 border-t border-[var(--sniptale-color-border-soft)] pt-3"
@@ -491,7 +637,7 @@ function SyncConnectionForm({
             (ready && !storageConfirmed) ||
             (discovery && selected === null) ||
             (allocation && (status?.workspace?.phase === 'allocating' || state.setupInvalidated)) ||
-            (!status?.workspace && (!form.url || !form.account))
+            (s3 ? !scope : !workspace && (!form.url || !form.account))
           }
         >
           {translate(`settings.syncConnection.${setupAction}`)}
@@ -501,8 +647,8 @@ function SyncConnectionForm({
             compact
             tone="secondary"
             type="button"
-            disabled={busy || credentialsMissing}
-            onClick={() => void controller.connect({ ...form, mode: 'join' }, onEnrolled)}
+            disabled={busy || credentialsMissing || Boolean(s3 && !destination)}
+            onClick={() => connect('join')}
           >
             {translate('settings.syncConnection.repeatSearch')}
           </ProductActionButton>
@@ -610,27 +756,57 @@ function getWorkspaceFailure({
   status,
   busy,
   message,
-}: SyncConnectionViewState): 'workspaceInterrupted' | 'workspaceTemporary' | 'failed' | null {
+}: SyncConnectionViewState):
+  | 'workspaceInterrupted'
+  | 'workspaceTemporary'
+  | 'failed'
+  | ReturnType<typeof s3ConnectionFailure> {
   if (busy || message || !status?.workspace) return null;
   const job = status.workspaceJob;
   if (!job) return null;
   if (job.state === 'interrupted') return 'workspaceInterrupted';
+  if (status.workspace.s3) {
+    const problem = s3ConnectionFailure(job.failureCode);
+    if (problem) return problem;
+    if (job.state === 'discovered') {
+      for (const issue of job.discovery.issues) {
+        const reason = s3ConnectionFailure(issue.code);
+        if (reason) return reason;
+      }
+    }
+  }
   if (job.state !== 'failed') return null;
   return job.failureCode === 'temporary' ? 'workspaceTemporary' : 'failed';
+}
+
+function LocalOnlyCheckTime({ checkedAt }: { checkedAt: number }) {
+  const locale = useAppLocale();
+  return (
+    <span className="block tabular-nums">
+      {translate('settings.syncConnection.refreshed')}{' '}
+      {formatDateTime(checkedAt, { dateStyle: 'short', timeStyle: 'medium' }, locale)}
+    </span>
+  );
 }
 
 function LocalOnlyConfirmation({
   state,
   controller,
+  s3,
 }: {
   state: NonNullable<SyncConnectionViewState['localOnly']>;
+  s3: boolean;
   controller: ReturnType<typeof createSyncConnectionController>;
 }) {
   const running = state.phase !== 'confirm';
   return (
     <ProductConfirmDialog
       title={translate('settings.syncConnection.localOnly')}
-      confirmText={translate('settings.syncConnection.localOnlyConfirm')}
+      confirmText={translate(
+        s3
+          ? 'settings.syncConnection.localOnlyConfirmS3'
+          : 'settings.syncConnection.localOnlyConfirm'
+      )}
       cancelText={translate('common.actions.cancel')}
       confirmDisabled={running}
       isLoading={false}
@@ -642,6 +818,14 @@ function LocalOnlyConfirmation({
       message={
         <>
           <span className="block">{translate('settings.syncConnection.localOnlyDescription')}</span>
+          {state.changed ? (
+            <span className="mt-3 block" role="alert">
+              {translate('settings.syncConnection.localOnlyCatalogChanged')}
+            </span>
+          ) : null}
+          <span className="mt-3 block">
+            <LocalOnlyCheckTime checkedAt={state.plan.checkedAt} />
+          </span>
           <span className="mt-3 block">
             {translate('settings.syncConnection.remoteItems')}: {state.plan.missing.length}
           </span>
@@ -715,6 +899,7 @@ export function SyncConnectionSection() {
   const disabled = busy || workspaceRunning || Boolean(catalogJob) || status === null;
   const ready = status?.workspace?.phase === 'ready' && !state.setupInvalidated;
   const connected = Boolean(status?.connection);
+  const selectedStorage = status?.connection ?? status?.workspace;
 
   const localOnlyFeedback = Boolean(message?.startsWith('localOnly'));
   const isNeutralMessage =
@@ -744,6 +929,10 @@ export function SyncConnectionSection() {
       className={isNeutralMessage ? neutralBannerClassName : dangerBannerClassName}
     >
       {translate(`settings.syncConnection.${message}`)}
+      {(message === 'localOnlyReady' || message === 'localOnlyReadyHistoryGap') &&
+      state.localOnlyCheckedAt !== undefined ? (
+        <LocalOnlyCheckTime checkedAt={state.localOnlyCheckedAt} />
+      ) : null}
     </p>
   ) : null;
   const statusText = translate(
@@ -797,14 +986,29 @@ export function SyncConnectionSection() {
             {status === null ? (
               <p className="text-xs text-[var(--sniptale-color-text-secondary)]">{statusText}</p>
             ) : null}
-            {status?.connection ? (
-              <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
-                {status.connection.rootUrl}
-              </p>
+            {selectedStorage ? (
+              <>
+                <p className="text-[13px] text-[var(--sniptale-color-text-secondary)]">
+                  {translate(
+                    selectedStorage.s3
+                      ? 'settings.syncConnection.s3'
+                      : 'settings.syncConnection.webdav'
+                  )}
+                </p>
+                <p
+                  className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]"
+                  data-ui="settings.sync-root-url"
+                >
+                  {selectedStorage.rootUrl}
+                </p>
+              </>
             ) : null}
-            {status?.workspace && !connected ? (
-              <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
-                {status.workspace.rootUrl}
+            {status?.connection?.s3 ? (
+              <S3Scope s3={status.connection.s3} rootUrl={status.connection.rootUrl} />
+            ) : null}
+            {connected ? (
+              <p className="max-w-[560px] text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+                {translate('settings.syncConnection.wholeLibrary')}
               </p>
             ) : null}
             {workspaceRunning ? (
@@ -851,7 +1055,7 @@ export function SyncConnectionSection() {
               compact
               tone="secondary"
               type="button"
-              disabled={disabled || status?.connection?.phase === 'updating-auth'}
+              disabled={disabled || status?.connection?.phase !== 'active'}
               onClick={() => void controller.prepareLocalOnly()}
             >
               {translate('settings.syncConnection.localOnly')}
@@ -904,8 +1108,13 @@ export function SyncConnectionSection() {
       {connected ? (
         <SyncCheckpointControls state={state} controller={controller} disabled={disabled} />
       ) : null}
-      {connected ? (
-        <ConnectedCredentialControls state={state} controller={controller} disabled={disabled} />
+      {status?.connection ? (
+        <ConnectedCredentialControls
+          key={`${status.connection.expected.incarnation}:${status.connection.expected.revision}`}
+          state={state}
+          controller={controller}
+          disabled={disabled}
+        />
       ) : (
         <SettingsGroup>
           <SettingsSecretProtectionParticipantSummary participant="webdav" />
@@ -913,7 +1122,11 @@ export function SyncConnectionSection() {
       )}
 
       {state.localOnly ? (
-        <LocalOnlyConfirmation state={state.localOnly} controller={controller} />
+        <LocalOnlyConfirmation
+          state={state.localOnly}
+          controller={controller}
+          s3={Boolean(status?.connection?.s3)}
+        />
       ) : null}
     </section>
   );

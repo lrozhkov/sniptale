@@ -4,6 +4,7 @@ import {
   isSelectAllShortcut,
 } from '../../../features/keyboard-shortcuts/hotkeys';
 
+import { leaveMaskEdit } from '../layer-actions/layer-mask-edit';
 import { isEditableObject } from '../../document/model';
 import { isInteractiveShortcutTarget, isTextbox } from '../core/helpers';
 import { isTextTarget } from '../events/text-target';
@@ -51,11 +52,39 @@ export function handleEditorWindowKeyDown(options: EditorWindowKeyDownOptions): 
   const activeTextbox = activeObject && isTextbox(activeObject) ? activeObject : null;
   const isEditingTextboxSelection = Boolean(activeTextbox?.isEditing);
   const isEditingTextboxInput = ownsFabricTextboxInput(activeTextbox, options.target);
+  // A part is a transient transform handle. It can be moved but never deleted or duplicated.
+  const part =
+    activeObject?.sniptaleType === 'compound-shape' && !activeObject.sniptaleCompoundShape;
+  const maskButton =
+    part &&
+    typeof HTMLButtonElement !== 'undefined' &&
+    options.target instanceof HTMLButtonElement &&
+    !!activeObject?.sniptaleId &&
+    options.target.dataset['editorMaskId'] === activeObject.sniptaleId;
+  if (
+    part &&
+    options.code === 'Enter' &&
+    !options.isComposing &&
+    (maskButton || !isInteractiveShortcutTarget(options.target)) &&
+    options.canvas &&
+    !options.canvas._currentTransform &&
+    leaveMaskEdit(options.canvas)
+  ) {
+    options.syncRuntimeState?.();
+    return { preventDefault: true };
+  }
+  const partArrow = part && options.code.startsWith('Arrow');
+  const fromPartRow =
+    (partArrow || (part && options.key === 'Escape')) &&
+    typeof HTMLButtonElement !== 'undefined' &&
+    options.target instanceof HTMLButtonElement &&
+    !!activeObject?.sniptaleId &&
+    (maskButton || options.target.dataset['editorLayerId'] === activeObject.sniptaleId);
   const action = resolveEditorKeyboardAction({
     hasCanvas: Boolean(options.canvas),
     targetIsInteractive: isSelectAllShortcut(options)
       ? isLocalSelectAllTarget(options.target)
-      : isInteractiveShortcutTarget(options.target),
+      : !fromPartRow && isInteractiveShortcutTarget(options.target),
     code: options.code,
     key: options.key,
     ctrlKey: options.ctrlKey,
@@ -63,7 +92,7 @@ export function handleEditorWindowKeyDown(options: EditorWindowKeyDownOptions): 
     altKey: options.altKey,
     shiftKey: options.shiftKey,
     isComposing: options.isComposing,
-    hasSelection: Boolean(options.canvas?.getActiveObjects().filter(isEditableObject).length),
+    hasSelection: partArrow || Boolean(options.canvas?.getActiveObjects().some(isEditableObject)),
     hasCropGuide: options.hasCropGuide,
     ...(options.hasDrawSession === undefined ? {} : { hasDrawSession: options.hasDrawSession }),
     activeTool: options.activeTool,

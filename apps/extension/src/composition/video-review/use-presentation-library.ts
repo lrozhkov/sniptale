@@ -5,7 +5,10 @@ import {
   type PresentationCard,
 } from './review-resources';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { listMediaLibrary, getMediaThumbnail } from '../persistence/media-library';
+import { getMediaThumbnail } from '../persistence/media-library';
+import { listPickerMedia } from '../library-preview/catalog';
+import { usePickerFolders } from '../library-preview/folders';
+import { useFolderNavigation } from '../../ui/library-folders';
 import { listGallerySavedViews, type GallerySavedView } from '../persistence/gallery-saved-views';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { matchesLibraryFilters } from '../../features/media-hub/library-filters';
@@ -15,7 +18,8 @@ export function usePresentationLibrary(
   kind: 'image' | 'video' | 'media' | 'sequence',
   appliedQuery: string,
   viewId: string,
-  microphone = false
+  microphone = false,
+  clear = () => {}
 ) {
   const connection = useContext(ReviewPresentationContext);
   const [rows, setRows] = useState<PresentationCard[]>([]);
@@ -32,7 +36,7 @@ export function usePresentationLibrary(
       ? remoteSequence
         ? connection.list(true)
         : connection.list()
-      : Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+      : Promise.all([listPickerMedia(), listGallerySavedViews()]);
     void listing
       .then(([rows, savedViews]) => {
         if (!active) return;
@@ -75,9 +79,16 @@ export function usePresentationLibrary(
     [savedViews, kind, microphone]
   );
 
-  const selected = viewId.startsWith('view:')
-    ? views.find((view) => view.id === viewId.slice(5))
-    : undefined;
+  const folders = useFolderNavigation(
+    usePickerFolders(microphone ? 'video-microphone' : 'video-' + kind),
+    items,
+    appliedQuery,
+    clear
+  );
+  const selected =
+    !folders.enabled && viewId.startsWith('view:')
+      ? views.find((view) => view.id === viewId.slice(5))
+      : undefined;
   const activeViewId = selected
     ? viewId
     : viewId === 'section:image' && kind !== 'video'
@@ -97,7 +108,9 @@ export function usePresentationLibrary(
             : 'all';
   const visibleItems = items.filter(
     (item) =>
-      (section === 'all' ||
+      folders.accepts(item) &&
+      (folders.enabled ||
+        section === 'all' ||
         (section === 'video'
           ? kind === 'sequence' || item.kind === 'video'
           : item.kind !== 'video')) &&
@@ -105,6 +118,7 @@ export function usePresentationLibrary(
       (!selected || matchesLibraryFilters(item, selected.filters, Date.now()))
   );
   return {
+    folders,
     items,
     views,
     visibleItems,

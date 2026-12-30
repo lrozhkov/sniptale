@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 import { translate } from '../support/catalog-fixture';
+import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extension-browser-launch';
 import { startHostServer } from '../support/host-server';
 import { createInlineWorkerBundlePlugin } from '../support/inline-worker-bundle';
 import { readFixtureReviewWorkspace, seedReviewVideo } from '../support/quick-editor-media-fixture';
@@ -785,15 +786,16 @@ for (const variant of [
 }
 
 for (const locale of ['en', 'ru'] as const) {
-  test(`editable text stays on the Gallery annotation lane in ${locale}`, async ({
-    page,
-  }, info) => {
+  test(`editable text stays on the Gallery annotation lane in ${locale}`, async ({}, info) => {
     test.setTimeout(90_000);
     const size = locale === 'ru' ? { width: 1280, height: 560 } : { width: 1920, height: 900 };
-    await page.setViewportSize(size);
+    const extension = await launchExtensionBrowser({ viewport: size });
+    extension.context.setDefaultTimeout(12_000);
+    const page = await extension.context.newPage();
+    const base = `chrome-extension://${extension.extensionId}/apps/extension/src/`;
+    const gallery = base + 'gallery/index.html';
     if (locale === 'ru')
       await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }));
-    const host = await startHostServer();
     const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
     const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
     const button = (key: Parameters<typeof translate>[0]) =>
@@ -829,10 +831,22 @@ for (const locale of ['en', 'ru'] as const) {
       await page.getByRole('option', { name, exact: true }).click();
     };
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
-    const templatesTrigger = inspector.getByRole('button', {
-      name: label('gallery.videoReview.annotationTextTemplates'),
-      exact: true,
-    });
+    const templatesTrigger = dialog.locator('[data-ui="gallery.videoReview.templateMenuTrigger"]');
+    const templateMenu = dialog.locator('[data-ui="gallery.videoReview.templateMenu"]');
+    const openLibrary = async () => {
+      await templatesTrigger.click();
+      await templateMenu.getByRole('menuitem', { name: label('toolTemplates.all') }).click();
+      await expect(drawer).toBeVisible();
+    };
+    const chooseTemplate = async (name: string) => {
+      await openLibrary();
+      await drawer.getByRole('searchbox').fill(name);
+      await drawer.getByRole('button', { name, exact: true }).click();
+      await drawer
+        .getByRole('button', { name: label('gallery.videoReview.presetDrawerApply'), exact: true })
+        .click();
+      await expect(drawer).toBeHidden();
+    };
     const drawerTemplate = (title: string) =>
       drawer.getByRole('button', { name: title, exact: true });
     const selectPresetOption = async (control: Locator, name: string) => {
@@ -843,28 +857,26 @@ for (const locale of ['en', 'ru'] as const) {
       await expect(drawer).toBeHidden();
     };
     try {
-      await page.addInitScript((locale) => {
-        // The HTTP harness resets its chrome.storage mock on navigation. Replay the value that
-        // the app actually wrote, as a persistent browser profile does on a new page.
-        const saved = sessionStorage.getItem('gallery-template-proof');
-        window.__sniptaleHarnessBootstrap = {
-          preserveMediaLibrary: true,
-          storage: {
+      const theme = locale === 'ru' ? 'dark' : 'light';
+      await page.goto(gallery);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await page.evaluate(
+        async ({ locale, theme }) => {
+          await chrome.storage.local.set({
             'sniptale-locale-preference': locale,
-            'sniptale-theme-preference': locale === 'ru' ? 'dark' : 'light',
+            'sniptale-theme-preference': theme,
             sniptale_quick_preview_preferences: {
               rasterPreset: locale === 'ru' ? 'current' : '360p',
               frameRate: locale === 'ru' ? 'current' : '30',
               pausedQuality: 'same',
               showFrameRate: false,
             },
-            ...(saved ? { sniptale_gallery_annotation_text_templates: JSON.parse(saved) } : {}),
-          },
-        };
-      }, locale);
-      const theme = locale === 'ru' ? 'dark' : 'light';
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
-      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+          });
+          localStorage.setItem('sniptale-locale-preference', locale);
+          localStorage.setItem('sniptale-theme-preference', theme);
+        },
+        { locale, theme }
+      );
       await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
       await page.reload();
       await open();
@@ -886,16 +898,23 @@ for (const locale of ['en', 'ru'] as const) {
       await text.press('Tab');
       await expect.poll(async () => (await clip())?.text).toBe('Заголовок 👩🏽‍💻');
 
-      const video = dialog.locator('[data-ui="gallery.videoReview.stage"] video').first();
-      await video.evaluate((node: HTMLVideoElement) => {
-        node.currentTime = 0.8;
-      });
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.seeking)).toBe(false);
+      const seek = async (time: number) => {
+        const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+        const duration = Number(await ruler.getAttribute('aria-valuemax'));
+        const bounds = await ruler.boundingBox();
+        if (!bounds || !duration) throw new Error('Missing timeline ruler');
+        await ruler.click({
+          position: { x: (bounds.width * time) / duration, y: bounds.height / 2 },
+        });
+        await page.mouse.move(20, 20);
+        // Pixel rounding at both viewport sizes stays within one 30 fps frame.
+        await expect
+          .poll(async () => Math.abs(Number(await ruler.getAttribute('aria-valuenow')) - time))
+          .toBeLessThan(1 / 30);
+      };
+      await seek(0.8);
       const selectBuiltinTemplate = (name: 'clean' | 'block' | 'marker') =>
-        selectPresetOption(
-          templatesTrigger,
-          label(`gallery.videoReview.annotationTextTemplate_${name}`)
-        );
+        chooseTemplate(label(`gallery.videoReview.annotationTextTemplate_${name}`));
       const original = (await clip())!;
       await selectBuiltinTemplate('block');
       await expect.poll(clip).toMatchObject({
@@ -921,39 +940,29 @@ for (const locale of ['en', 'ru'] as const) {
       await expect.poll(async () => (await clip())?.appearance?.background.mode).toBe('marker');
       await selectBuiltinTemplate('clean');
       await expect.poll(clip).toEqual(original);
-      await expect(templatesTrigger.locator('.review-preset-trigger-value')).toHaveText(
-        label('gallery.videoReview.annotationTextTemplate_clean')
+      await expect(templatesTrigger).toHaveAccessibleName(
+        label('toolTemplates.title.text') +
+          ' · ' +
+          label('gallery.videoReview.annotationTextTemplate_clean')
       );
-      await dialog.locator('.review-inspector-scroll').evaluate((panel) => {
-        panel.scrollTop = 0;
-      });
-      const personalDisclosure = inspector
-        .locator('[data-ui="gallery.videoReview.disclosure"]')
-        .filter({
-          has: page.locator('summary', {
-            hasText: label('gallery.videoReview.annotationTextTemplatesPersonal'),
-          }),
-        });
-      const openPersonalTemplates = async () => {
-        if ((await personalDisclosure.getAttribute('open')) === null) {
-          await personalDisclosure.locator('summary').click();
-        }
-      };
+      await expect(inspector.locator('.review-text-template-picker')).toHaveCount(0);
       await expect(
-        dialog.locator('[data-ui="gallery.videoReview.inspector"] header h2')
+        dialog.locator(
+          '[data-ui="gallery.videoReview.inspector"] header .review-track-heading-title'
+        )
       ).toHaveText(label('gallery.videoReview.annotationText'));
-      await expect(personalDisclosure).not.toHaveAttribute('open', '');
-      await openPersonalTemplates();
-      const personal = inspector.getByRole('group', {
-        name: label('gallery.videoReview.annotationTextTemplatesPersonal'),
+      const personal = dialog.locator('[data-ui="gallery.videoReview.templatePanel"]');
+      const saveAs = templateMenu.getByRole('menuitem', {
+        name: label('gallery.videoReview.annotationTextTemplateSave') + '…',
         exact: true,
       });
-      const saveAs = personal.getByRole('button', {
-        name: label('gallery.videoReview.annotationTextTemplateSave'),
-        exact: true,
-      });
+      await templatesTrigger.press('ArrowDown');
+      await expect(templateMenu.getByRole('menuitemradio').first()).toBeFocused();
+      await expect(templateMenu.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
       await expect(saveAs).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: info.outputPath('text-template-picker.png'), fullPage: false });
+      await page.keyboard.press('Escape');
+      await expect(templatesTrigger).toBeFocused();
 
       const move = dialog.getByRole('button', {
         name: label('gallery.videoReview.annotationTextMove'),
@@ -968,30 +977,45 @@ for (const locale of ['en', 'ru'] as const) {
         exact: true,
       });
       await appearanceTab.click();
-      const alignment = inspector.getByRole('button', {
-        name: label('gallery.videoReview.annotationTextAlign'),
+      const alignmentLabel = label('gallery.videoReview.annotationTextAlign');
+      const alignment = inspector.getByRole('group', { name: alignmentLabel, exact: true });
+      const left = alignment.getByRole('button', {
+        name: label('gallery.videoReview.annotationTextAlignLeft'),
         exact: true,
       });
-      await selectCatalogOption(alignment, label('gallery.videoReview.annotationTextAlignLeft'));
+      const center = alignment.getByRole('button', {
+        name: label('gallery.videoReview.annotationTextAlignCenter'),
+        exact: true,
+      });
+      await expect(inspector.getByText(alignmentLabel, { exact: true })).toBeVisible();
+      await expect(center).toHaveAttribute('aria-pressed', 'true');
+      const fontBox = (await inspector.locator('.sniptale-font-field').boundingBox())!;
+      const alignmentBox = (await alignment.boundingBox())!;
+      expect(alignmentBox.x).toBe(fontBox.x);
+      expect(alignmentBox.width).toBeLessThan(fontBox.width);
+      await left.click();
       await expect.poll(async () => (await clip())?.appearance?.align).toBe('left');
       await inspector
         .getByRole('tab', { name: label('gallery.videoReview.annotationText') })
         .click();
-      await expect(templatesTrigger.locator('.review-preset-trigger-value')).toHaveText(
-        label('gallery.videoReview.annotationTextTemplate_clean')
-      );
+      await expect(templatesTrigger).toHaveAccessibleName(label('toolTemplates.title.text'));
       await appearanceTab.click();
       const leftAligned = (await move.boundingBox())!;
       expect(Math.abs(leftAligned.x - body.x)).toBeLessThanOrEqual(1);
       expect(Math.abs(leftAligned.width - body.width)).toBeLessThanOrEqual(1);
-      await selectCatalogOption(alignment, label('gallery.videoReview.annotationTextAlignCenter'));
+      await expect(left).toHaveAttribute('aria-pressed', 'true');
+      await center.press('Enter');
+      await expect(center).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(async () => (await clip())?.appearance?.align).toBe('center');
       const x = body.x + body.width / 2;
       const y = body.y + body.height / 2;
       await page.mouse.move(x, y);
       await page.mouse.down();
+      // Hold Control after picking the title to avoid magnetic alignment near the centre.
+      await page.keyboard.down('Control');
       await page.mouse.move(x + 18, y + 10, { steps: 4 });
       await page.mouse.up();
+      await page.keyboard.up('Control');
       await expect.poll(async () => (await clip())?.transform.x ?? 0).toBeGreaterThan(0.15);
       const moved = (await move.boundingBox())!;
       expect(Math.abs(moved.x - body.x - 18)).toBeLessThanOrEqual(2);
@@ -1087,8 +1111,14 @@ for (const locale of ['en', 'ru'] as const) {
         const initialWidth = await scrollOwner.evaluate((node) =>
           Number.parseFloat(getComputedStyle(node).width)
         );
-        for (const width of [320, 523, 524, 525, 800]) {
+        for (const width of [320, 338, 523, 524, 525, 800]) {
           await resizeInspector(page, dialog, width, scrollOwner, width === 800 ? 1 : 0);
+          if (width === 338 || width === 800) {
+            await templatesTrigger.click();
+            await expect(saveAs).toBeInViewport({ ratio: 1 });
+            await page.keyboard.press('Escape');
+            await expect(templatesTrigger).toBeFocused();
+          }
           await expect
             .poll(() => scrollOwner.evaluate((node) => node.scrollWidth <= node.clientWidth))
             .toBe(true);
@@ -1100,10 +1130,7 @@ for (const locale of ['en', 'ru'] as const) {
         loop: { preset: 'shine', period: 2.25 },
         exit: { preset: 'blur', duration: 0.48 },
       });
-      await video.evaluate((node: HTMLVideoElement) => {
-        node.currentTime = 1.2;
-      });
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.seeking)).toBe(false);
+      await seek(1.2);
       const rendered = dialog.locator('canvas[data-preview-front="true"]');
       await expect(rendered).toBeVisible();
       await expect
@@ -1182,9 +1209,7 @@ for (const locale of ['en', 'ru'] as const) {
       await page.screenshot({ path: info.outputPath('text-placement.png'), fullPage: false });
       const saved = await clip();
       const savedProject = projectId();
-      await page.goto(
-        `${host.origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(savedProject!)}&mode=edit`
-      );
+      await page.goto(`${gallery}?mediaId=${encodeURIComponent(savedProject!)}&mode=edit`);
       await expect(dialog).toBeVisible();
       await plates.filter({ hasText: 'Заголовок' }).click();
       await expect(inspector).toBeVisible();
@@ -1206,7 +1231,7 @@ for (const locale of ['en', 'ru'] as const) {
       await inspector
         .getByRole('tab', { name: label('gallery.videoReview.annotationText') })
         .click();
-      await openPersonalTemplates();
+      await templatesTrigger.click();
       await saveAs.click();
       const name = personal.getByRole('textbox', {
         name: label('gallery.videoReview.annotationTextTemplateName'),
@@ -1215,7 +1240,8 @@ for (const locale of ['en', 'ru'] as const) {
       await expect(name).toBeFocused();
       await name.press('Escape');
       await expect(name).toHaveCount(0);
-      await expect(saveAs).toBeFocused();
+      await expect(templatesTrigger).toBeFocused();
+      await templatesTrigger.click();
       await saveAs.click();
       await name.fill('Мой титр');
       const confirmSave = personal.getByRole('button', {
@@ -1223,20 +1249,36 @@ for (const locale of ['en', 'ru'] as const) {
         exact: true,
       });
       await expect(confirmSave).toBeInViewport({ ratio: 1 });
-      await page.screenshot({ path: info.outputPath('text-template-save.png'), fullPage: false });
+      await page.screenshot({
+        path: info.outputPath('text-template-save.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
       await confirmSave.click();
       await expect(name).toHaveCount(0);
-      await page.evaluate(() => {
-        const profile = window.__sniptaleHarness?.getStorageState();
-        const saved = profile?.['sniptale_gallery_annotation_text_templates'];
-        if (!saved) throw new Error('Missing profile template write');
-        sessionStorage.setItem('gallery-template-proof', JSON.stringify(saved));
-      });
-      await page.goto(
-        `${host.origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(savedProject!)}&mode=edit`
+      const editor = await extension.context.newPage();
+      await editor.goto(
+        base + 'video-editor/index.html?workspaceId=' + encodeURIComponent(savedProject!)
       );
+      const tab = editor.locator('[data-ui="gallery.videoReview.dialog"]');
+      await tab
+        .locator(
+          '[data-ui="gallery.videoReview.annotationEffectsLane"] [data-annotation-effect-id]'
+        )
+        .filter({ hasText: 'Заголовок' })
+        .click();
+      const bookmark = tab.locator('[data-ui="gallery.videoReview.templateMenuTrigger"]');
+      await expect(bookmark).toHaveAccessibleName(
+        label('toolTemplates.title.text') + ' · Мой титр'
+      );
+      await bookmark.press('ArrowDown');
+      await expect(tab.getByRole('menuitemradio', { checked: true })).toContainText('Мой титр');
+      await editor.keyboard.press('Escape');
+      await expect(bookmark).toBeFocused();
+      await editor.close();
+      await page.goto(`${gallery}?mediaId=${encodeURIComponent(savedProject!)}&mode=edit`);
       await expect(dialog).toBeVisible();
-      await button('gallery.videoReview.moreActions').click();
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
       await page
         .getByRole('menuitem', {
           name: label('videoEditor.app.newProjectAction'),
@@ -1249,7 +1291,7 @@ for (const locale of ['en', 'ru'] as const) {
         .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
         .click();
       await button('gallery.videoReview.annotationTextAdd').click();
-      await selectPresetOption(templatesTrigger, 'Мой титр');
+      await chooseTemplate('Мой титр');
       await text.fill('Новый проект');
       await text.press('Tab');
       await expect.poll(projectId).not.toBe(savedProject);
@@ -1263,17 +1305,20 @@ for (const locale of ['en', 'ru'] as const) {
         exit: custom.exit,
       });
       const reused = await clip();
-      await openPersonalTemplates();
-      const update = personal.getByRole('button', {
-        name: label('gallery.videoReview.annotationTextTemplateUpdate'),
-        exact: true,
-      });
-      await update.click();
-      const target = label('gallery.videoReview.annotationTextTemplateUpdateTarget').replace(
-        '{name}',
-        'Мой титр'
-      );
-      await expect(personal.getByRole('form', { name: target, exact: true })).toBeVisible();
+      await openLibrary();
+      const manage = (title: string) =>
+        drawer.getByRole('button', {
+          name: label('toolTemplates.manage').replace('{name}', title),
+          exact: true,
+        });
+      await manage('Мой титр').click();
+      await drawer
+        .getByRole('button', {
+          name: label('gallery.videoReview.annotationTextTemplateUpdate'),
+          exact: true,
+        })
+        .click();
+      await expect(personal.getByRole('form')).toBeVisible();
       await expect(name).toHaveValue('Мой титр');
       await name.fill('Мой титр 2');
       await personal
@@ -1283,48 +1328,104 @@ for (const locale of ['en', 'ru'] as const) {
         })
         .click();
       await expect(name).toHaveCount(0);
-      await expect(templatesTrigger.locator('.review-preset-trigger-value')).toHaveText(
-        'Мой титр 2'
-      );
-      await templatesTrigger.click();
       await expect(drawer).toBeVisible();
       await expect(drawerTemplate('Мой титр 2')).toBeVisible();
       await expect(drawerTemplate('Мой титр')).toHaveCount(0);
       await drawer.getByRole('searchbox').press('Escape');
       await expect(drawer).toBeHidden();
+      await expect(templatesTrigger).toHaveAccessibleName(
+        label('toolTemplates.title.text') + ' · Мой титр 2'
+      );
       await expect.poll(clip).toEqual(reused);
-      const deleteTemplate = personal.getByRole('button', {
-        name: label('gallery.videoReview.annotationTextTemplateDelete'),
-        exact: true,
-      });
-      await deleteTemplate.click();
-      await expect(deleteTemplate).toHaveCount(0);
-      await templatesTrigger.click();
+      await openLibrary();
+      await manage('Мой титр 2').click();
+      await drawer
+        .getByRole('button', {
+          name: label('gallery.videoReview.annotationTextTemplateDelete'),
+          exact: true,
+        })
+        .click();
+      await personal
+        .getByRole('button', {
+          name: label('gallery.videoReview.annotationTextTemplateDelete'),
+          exact: true,
+        })
+        .click();
       await expect(drawer).toBeVisible();
       await expect(drawerTemplate('Мой титр 2')).toHaveCount(0);
       await drawer.getByRole('searchbox').press('Escape');
       await expect(drawer).toBeHidden();
       const newSaved = await clip();
-      await page.evaluate(() => {
-        const profile = window.__sniptaleHarness?.getStorageState();
-        sessionStorage.setItem(
-          'gallery-template-proof',
-          JSON.stringify(profile?.['sniptale_gallery_annotation_text_templates'])
-        );
-      });
       await page.reload();
       await expect(dialog).toBeVisible();
       await plates.filter({ hasText: 'Новый проект' }).click();
-      await templatesTrigger.click();
-      await expect(drawer).toBeVisible();
+      await openLibrary();
       await expect(drawerTemplate('Мой титр 2')).toHaveCount(0);
       await drawer.getByRole('searchbox').press('Escape');
       await expect(drawer).toBeHidden();
       await expect.poll(clip).toEqual(newSaved);
+
+      // Both selected titles keep their text and timing across one Apply, Undo and Redo.
+      const titles = async () => {
+        const workspace = await readNativeReviewWorkspace(page, projectId()!);
+        if (!workspace) return [];
+        return (
+          replayReviewHistory(
+            workspace.history,
+            workspace.cursor,
+            workspace.source,
+            reviewDocumentBaseline(workspace)
+          ).advancedContent.annotationEffects?.textClips ?? []
+        );
+      };
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      await button('gallery.videoReview.annotationTextAdd').click();
+      await expect(plates).toHaveCount(2);
+      await expect.poll(async () => (await titles()).length).toBe(2);
+      const previousTitles = await titles();
+      await plates.filter({ hasText: 'Новый проект' }).click({ modifiers: ['Control'] });
+      const batch = dialog.locator('[data-ui="gallery.videoReview.timelineBatchInspector"]');
+      await expect(batch).toBeVisible();
+      await templatesTrigger.click();
+      await expect(saveAs).toHaveCount(0);
+      await templateMenu.getByRole('menuitem', { name: label('toolTemplates.all') }).click();
+      await drawerTemplate(label('gallery.videoReview.annotationTextTemplate_marker')).click();
+      const applyBoth = drawer.getByRole('button', {
+        name: label('toolTemplates.applyCount').replace('{count}', '2'),
+        exact: true,
+      });
+      await expect(applyBoth).toBeEnabled();
+      await expect(applyBoth).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: info.outputPath('text-template-group.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
+      expect(await titles()).toEqual(previousTitles);
+      await applyBoth.click();
+      await expect(drawer).toBeHidden();
+      await expect(batch).toBeVisible();
+      await expect
+        .poll(async () => (await titles()).map((item) => item.appearance?.background.mode))
+        .toEqual(['marker', 'marker']);
+      const updatedTitles = await titles();
+      const titlePlacement = (items: typeof previousTitles) =>
+        items.map(({ id, text, start, end, transform }) => ({ id, text, start, end, transform }));
+      expect(titlePlacement(updatedTitles)).toEqual(titlePlacement(previousTitles));
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(titles).toEqual(previousTitles);
+      await button('gallery.videoReview.redo').click();
+      await expect.poll(titles).toEqual(updatedTitles);
+    } catch (error) {
+      await page.screenshot({
+        path: info.outputPath('text-template-failure.png'),
+        fullPage: false,
+      });
+      throw error;
     } finally {
-      await new Promise<void>((resolve, reject) =>
-        host.server.close((error) => (error ? reject(error) : resolve()))
-      );
+      await closeExtensionBrowser(extension, { removeUserDataDir: true });
     }
   });
 }
@@ -2174,19 +2275,18 @@ test('Gallery marker title survives reload without subtitles', async ({ page }, 
     const witness = 'AAA\u2003\u2003\u2003AAA';
     await text.fill(witness);
     await text.press('Tab');
-    await inspector
-      .getByRole('button', {
-        name: label('gallery.videoReview.annotationTextTemplates'),
-        exact: true,
-      })
-      .click();
+    await dialog.locator('[data-ui="gallery.videoReview.templateMenuTrigger"]').click();
+    await dialog.getByRole('menuitem', { name: label('toolTemplates.all') }).click();
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
     await drawer
       .getByRole('button', {
         name: label('gallery.videoReview.annotationTextTemplate_marker'),
         exact: true,
       })
-      .dblclick();
+      .click();
+    await drawer
+      .getByRole('button', { name: label('gallery.videoReview.presetDrawerApply'), exact: true })
+      .click();
     await expect(drawer).toBeHidden();
     await expect
       .poll(() => new URL(page.url()).searchParams.get('mediaId'))

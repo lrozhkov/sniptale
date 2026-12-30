@@ -35,6 +35,10 @@ vi.mock('./flow/process', async (importOriginal) => ({
 vi.mock('./capability', () => ({
   assertQuickActionSupported: assertQuickActionSupportedMock,
 }));
+vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sniptale/platform/browser/runtime')>()),
+  runtimeInfo: { getURL: (path: string) => `chrome-extension://test/${path}` },
+}));
 
 vi.mock('./notifications', () => ({
   notifyDuplicateCapture: notifyDuplicateCaptureMock,
@@ -42,6 +46,7 @@ vi.mock('./notifications', () => ({
 }));
 
 import { handleQuickAction } from './index';
+import { createViewerPortRegistration } from '../page-preparation/viewer-ports.test-support';
 import { TabRuntimeCapability } from '@sniptale/runtime-contracts/tab-capabilities/types';
 import { DEFAULT_SETTINGS } from '../../../composition/persistence/settings';
 import type { QuickActionRuntimeContext } from './flow/shared';
@@ -110,6 +115,25 @@ it('short-circuits duplicate captures', async () => {
   expect(assertQuickActionSupportedMock).not.toHaveBeenCalled();
   expect(notifyDuplicateCaptureMock).toHaveBeenCalledWith(12);
   expect(args.captureGuardState.isCapturing).toBe(true);
+});
+
+it('keeps a Library quick action bound to the admitted viewer during preparation', async () => {
+  const args = createArgs();
+  args.tab.url = 'chrome-extension://test/apps/extension/src/gallery/index.html';
+  const url =
+    'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one';
+  const registration = createViewerPortRegistration({
+    sender: { documentId: 'snapshot', frameId: 6, url },
+  });
+  const ports = new Map([[12, registration]]);
+  await handleQuickAction({ ...args, webSnapshotViewerPorts: ports });
+  ports.set(12, createViewerPortRegistration({}));
+  expect(processQuickActionMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      pageCapability: TabRuntimeCapability.OwnedSnapshotViewer,
+      webSnapshotViewerPorts: new Map([[12, registration]]),
+    })
+  );
 });
 
 it('rejects unsupported tabs before entering the capture flow', async () => {

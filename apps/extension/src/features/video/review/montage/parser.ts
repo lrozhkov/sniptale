@@ -1,3 +1,8 @@
+import {
+  activeLayerStyle,
+  layerStyleSchema,
+  type LayerStyle,
+} from '../annotation-effects/layer-style';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseWindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
@@ -18,16 +23,20 @@ import {
 } from '../advanced/validation';
 import { sameReviewValue } from '../history-value';
 import { parseSequenceSourceFacts } from '../source-identity';
+import { readSpeedRamps, storedSpeedRamp, type RampFormat } from '../speed-ramp-storage';
 import { isSequenceRate } from '../speed';
 import { parseReviewTransitionSettings } from '../transition-edit';
 import { spanDuration } from './clock';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
 import { validateSequence, type SequenceCommand } from './commands';
+import { clipFramingSchema } from './framing';
 import type { SequenceChange } from './history';
 import {
   sequenceActions,
   videoOutputLanes,
   type ReviewSequence,
+  type SequenceClip,
+  type SequenceTrack,
   type SequenceMediaSpan,
   type SequenceRange,
 } from './model';
@@ -262,6 +271,7 @@ const span = {
   sourceStart: time,
   sourceEnd: time,
   rate: z.number().refine(isSequenceRate),
+  ramp: storedSpeedRamp.exactOptional(),
   holds: z
     .array(
       z.strictObject({
@@ -278,16 +288,21 @@ const span = {
     .refine(distinct),
 };
 function validSpan(value: SequenceMediaSpan) {
-  const duration = spanDuration(value);
-  return (
-    value.sourceStart <= value.sourceEnd &&
-    duration > 0 &&
-    Number.isFinite(value.start + duration) &&
-    value.holds.every(
-      (hold, index) =>
-        hold.at >= (value.holds[index - 1]?.at ?? value.sourceStart) && hold.at <= value.sourceEnd
-    )
-  );
+  if (value.sourceStart > value.sourceEnd || (value.ramp && 'still' in value)) return false;
+  try {
+    const duration = spanDuration(value);
+    return (
+      duration > 0 &&
+      Number.isFinite(value.start + duration) &&
+      value.holds.every(
+        (hold, index) =>
+          hold.at >= (value.holds[index - 1]?.at ?? value.sourceStart) && hold.at <= value.sourceEnd
+      )
+    );
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
 }
 
 const requested = z.strictObject({ start: time, end: time }).refine(positive).exactOptional();
@@ -311,7 +326,7 @@ const bindings = z
       id,
       ...target,
       anchor: stored((value) => {
-        const spans = parseReviewVisualAnchor(value, 172800);
+        const spans = parseReviewVisualAnchor(value, 172800, { format: readSpeedRamps });
         return spans && isCanonicalReviewVisualAnchor(spans) ? spans : null;
       }).exactOptional(),
       time: z.enum(['material', 'project']),
@@ -329,6 +344,7 @@ const clips = z
       .strictObject({
         ...span,
         occurrenceId: id,
+        framing: clipFramingSchema.exactOptional(),
         followers: z
           .array(
             z.strictObject({
@@ -402,6 +418,9 @@ const webcamLayout = z
 export function isWebcamLayout(value: unknown) {
   return webcamLayout.safeParse(value).success;
 }
+
+/** Video layers support blends and masks. Only graphic shapes support combine. */
+export const sequenceLayerStyleSchema = layerStyleSchema.refine((style) => !style.combine);
 const properties = {
   webcam: webcamLayout.exactOptional(),
   name: id.refine((value) => !/[\r\n]/.test(value)).exactOptional(),
@@ -409,6 +428,7 @@ const properties = {
   locked: z.boolean(),
   gaps: live.hidden.min(1).exactOptional(),
   visible: z.boolean(),
+  layerStyle: sequenceLayerStyleSchema.exactOptional(),
   styleHidden: z.literal(true).exactOptional(),
   hiddenLanes: z
     .array(z.enum(videoOutputLanes))
@@ -422,8 +442,14 @@ const properties = {
   position: basePosition,
   decoration: decoration.exactOptional(),
 };
+function canonicalTrack<T extends { layerStyle?: LayerStyle }>(track: T) {
+  if (track.layerStyle && !activeLayerStyle(track.layerStyle)) delete track.layerStyle;
+  return track;
+}
 const tracks = z
-  .array(z.strictObject({ ...properties, clips, joins, positions, ...live }))
+  .array(
+    z.strictObject({ ...properties, clips, joins, positions, ...live }).transform(canonicalTrack)
+  )
   .refine(distinct);
 const percent = z.number().min(0).max(100);
 const scene = {
@@ -467,6 +493,7 @@ const scene = {
                       .strictObject({
                         ...span,
                         occurrenceId: id,
+                        framing: clipFramingSchema.exactOptional(),
                         syncOffset: z.number().min(-86400).max(86400).exactOptional(),
                       })
                       .refine(validSpan)
@@ -528,11 +555,13 @@ const composition = z.strictObject({
     .refine(distinct)
     .refine((items) => items.every((item, i) => !i || items[i - 1]!.time < item.time)),
 });
-export function isSequenceComposition(value: unknown) {
-  return composition.safeParse(value).success;
+export function isSequenceComposition(value: unknown, format?: RampFormat) {
+  const result = composition.safeParse(value);
+  return result.success && (format === readSpeedRamps || !hasFragmentRamp(result.data));
 }
 
-const structure = z.strictObject({
+/** Scene and marker edits use the same bounds and identities as stored sequences. */
+export const sequenceStructureSchema = z.strictObject({
   scenes: z
     .array(
       z.strictObject({
@@ -563,8 +592,13 @@ const structure = z.strictObject({
     .max(20000)
     .refine(distinct),
 });
+const framingSettings = {
+  defaultFit: z.enum(['contain', 'cover']).exactOptional(),
+  canvasLayout: z.literal(true).exactOptional(),
+};
 const sequence = z.strictObject({
-  structure: structure.exactOptional(),
+  ...framingSettings,
+  structure: sequenceStructureSchema.exactOptional(),
   composition: composition.exactOptional(),
   sources,
   tracks,
@@ -573,13 +607,53 @@ const sequence = z.strictObject({
   unplaced: unplaced.min(1).exactOptional(),
 });
 
+function hasBoundRamp(value: Pick<SequenceTrack, 'bindings'>) {
+  return !!value.bindings?.some((binding) => binding.anchor?.some((span) => span.ramp));
+}
+
+function hasClipRamp(value: SequenceClip) {
+  return !!value.ramp || hasBoundRamp(value);
+}
+
+function hasTrackRamp(value: SequenceTrack) {
+  return hasBoundRamp(value) || value.clips.some(hasClipRamp);
+}
+
+function hasFragmentRamp(value: NonNullable<ReviewSequence['composition']>) {
+  return [value.initial, ...value.points].some((scene) =>
+    scene.items.some((item) => item.fragment?.montage?.clips.some((clip) => clip.ramp))
+  );
+}
+
+/** A format decision covers both sides, including detached audio and snapshot-only edits. */
+function hasChangeRamp(value: SequenceChange) {
+  if (value.removed.some(hasTrackRamp) || value.added.some(hasTrackRamp)) return true;
+  return (['before', 'after'] as const).some(
+    (side) =>
+      value.composition?.[side].some(hasFragmentRamp) ||
+      value.sounds?.[side].some((sound) => sound.ramp) ||
+      value.updates.some(
+        (entry) =>
+          entry.properties?.[side].some(hasBoundRamp) || entry.clips?.[side].some(hasClipRamp)
+      )
+  );
+}
+
 /** Validate the complete graph only after every retained field has been admitted. */
-export function parseReviewSequence(value: unknown): ReviewSequence | null {
+export function parseReviewSequence(value: unknown, format?: RampFormat): ReviewSequence | null {
   const result = sequence.safeParse(value);
   if (!result.success) return null;
+  const data = result.data;
+  if (
+    format !== readSpeedRamps &&
+    (data.tracks.some(hasTrackRamp) ||
+      data.sounds.some((sound) => sound.ramp) ||
+      (data.composition && hasFragmentRamp(data.composition)))
+  )
+    return null;
   try {
-    validateSequence(result.data);
-    return result.data;
+    validateSequence(data);
+    return data;
   } catch (error) {
     if (error instanceof RangeError) return null;
     throw error;
@@ -600,7 +674,9 @@ function replacement<T extends z.ZodType>(items: T) {
 const update = z
   .strictObject({
     id,
-    properties: replacement(z.array(z.strictObject(properties)).length(1)),
+    properties: replacement(
+      z.array(z.strictObject(properties).transform(canonicalTrack)).length(1)
+    ),
     clips: replacement(clips),
     joins: replacement(joins),
     positions: replacement(positions),
@@ -616,7 +692,8 @@ const update = z
 
 const change = z
   .strictObject({
-    structure: replacement(z.array(structure).max(1)).exactOptional(),
+    framing: replacement(z.array(z.strictObject(framingSettings)).length(1)).exactOptional(),
+    structure: replacement(z.array(sequenceStructureSchema).max(1)).exactOptional(),
     composition: replacement(z.array(composition).max(1)).exactOptional(),
     unplaced: replacement(unplaced).exactOptional(),
     sources: replacement(sources),
@@ -628,12 +705,14 @@ const change = z
     updates: z.array(update),
   })
   .refine((entry) => {
+    if (entry.framing && entry.framing.index !== 0) return false;
     if (!distinct([...entry.removed, ...entry.added, ...entry.updates])) return false;
     if (!entry.order)
       return (
         !entry.removed.length &&
         !entry.added.length &&
         !!(
+          entry.framing ||
           entry.structure ||
           entry.composition ||
           entry.sources ||
@@ -659,28 +738,35 @@ const change = z
   });
 
 /** A replacement can be a partial run. Validate its references against the full state on replay. */
-export function parseSequenceChange(value: unknown): SequenceChange | null {
+export function parseSequenceChange(value: unknown, format?: RampFormat): SequenceChange | null {
   const result = change.safeParse(value);
-  return result.success ? result.data : null;
+  return result.success && (format === readSpeedRamps || !hasChangeRamp(result.data))
+    ? result.data
+    : null;
 }
 
 const sequenceAction = z.enum(sequenceActions satisfies readonly SequenceCommand['kind'][]);
 
-const contentState = stored(loadQuickEditAdvancedContentState, true);
-const operation = z.strictObject({
-  id,
-  at: time,
-  target: z.literal('sequence'),
-  action: sequenceAction,
-  change,
-  content: z
-    .strictObject({ before: contentState, after: contentState })
-    .refine(({ before, after }) => !sameReviewValue(before, after))
-    .exactOptional(),
-});
+function operationSchema(format?: RampFormat) {
+  const contentState = stored((raw) => loadQuickEditAdvancedContentState(raw, format), true);
+  return z.strictObject({
+    id,
+    at: time,
+    target: z.literal('sequence'),
+    action: sequenceAction,
+    change,
+    content: z
+      .strictObject({ before: contentState, after: contentState })
+      .refine(({ before, after }) => !sameReviewValue(before, after))
+      .exactOptional(),
+  });
+}
+const operation = operationSchema();
+const rampOperation = operationSchema(readSpeedRamps);
 
 /** Keep the action for history labels. Only the admitted difference is applied on replay. */
-export function parseSequenceOperation(value: unknown) {
-  const parsed = operation.safeParse(value);
-  return parsed.success ? parsed.data : null;
+export function parseSequenceOperation(value: unknown, format?: RampFormat) {
+  const allow = format === readSpeedRamps;
+  const parsed = (allow ? rampOperation : operation).safeParse(value);
+  return parsed.success && (allow || !hasChangeRamp(parsed.data.change)) ? parsed.data : null;
 }

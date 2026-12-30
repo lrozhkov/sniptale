@@ -15,10 +15,12 @@ vi.mock('../platform/i18n/catalog-transport', () => ({
 
 beforeAll(() => prepareCompositionTranslations('gallery', 'en'));
 import type { DatabaseAdmissionStatus } from './persistence/infrastructure/indexed-db/admission';
-import { translate } from '../platform/i18n';
+import { translate, usePageLocaleMetadata } from '../platform/i18n';
 import { formatBytes } from '../platform/i18n/format-bytes';
 import { LibraryAdmission } from './library-admission';
 
+const initialLang = document.documentElement.lang;
+const initialTitle = document.title;
 let container: HTMLDivElement;
 let root: Root;
 
@@ -31,6 +33,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  document.documentElement.lang = initialLang;
+  document.title = initialTitle;
 });
 
 async function renderWithStatus(status: DatabaseAdmissionStatus) {
@@ -93,6 +97,61 @@ it.each([
     expect(container.textContent).toContain(formatBytes(2));
     expect(container.textContent).toContain(formatBytes(1));
   }
+});
+
+it('retries an unknown quota without a false zero or destructive reset', async () => {
+  function ReadyLibrary() {
+    usePageLocaleMetadata('gallery.app.documentTitle');
+    return <div>library-ready</div>;
+  }
+  document.documentElement.lang = 'ru';
+  const unknown = {
+    databaseVersion: 95,
+    requiredBytes: 524288,
+    status: 'quota-unavailable' as const,
+    targetDatabaseVersion: 103,
+  };
+  const prepare = vi
+    .fn<() => Promise<DatabaseAdmissionStatus>>()
+    .mockResolvedValueOnce(unknown)
+    .mockResolvedValueOnce(unknown)
+    .mockResolvedValueOnce({ ...unknown, availableBytes: 0, status: 'insufficient-space' })
+    .mockResolvedValueOnce({ databaseVersion: 103, status: 'ready' });
+  const reset = vi.fn();
+  await act(async () => {
+    root.render(
+      <LibraryAdmission prepare={prepare} reset={reset}>
+        <ReadyLibrary />
+      </LibraryAdmission>
+    );
+  });
+  const retry = async () => {
+    const button = container.querySelector('button');
+    expect(button?.textContent).toBe(translate('gallery.recovery.retry'));
+    expect(container.textContent).not.toContain(translate('gallery.recovery.reset'));
+    expect(container.textContent).not.toContain('library-ready');
+    await act(async () => button?.click());
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.title).toBe(translate('gallery.recovery.quotaUnavailableTitle'));
+    expect(container.textContent).toContain(translate('gallery.recovery.quotaUnavailableTitle'));
+    expect(container.textContent).toContain(translate('gallery.recovery.quotaUnavailableBody'));
+    expect(container.textContent).toContain(formatBytes(unknown.requiredBytes));
+    expect(container.textContent).not.toContain(translate('gallery.recovery.availableSpace'));
+    expect(container.textContent).not.toContain(translate('gallery.recovery.spaceBody'));
+    expect(container.textContent).not.toContain(formatBytes(0));
+    await retry();
+  }
+  expect(document.title).toBe(translate('gallery.recovery.spaceTitle'));
+  expect(container.textContent).toContain(translate('gallery.recovery.spaceTitle'));
+  expect(container.textContent).toContain(formatBytes(0));
+  await retry();
+  expect(container.textContent).toContain('library-ready');
+  expect(document.documentElement.lang).toBe('en');
+  expect(document.title).toBe(translate('gallery.app.documentTitle'));
+  expect(prepare).toHaveBeenCalledTimes(4);
+  expect(reset).not.toHaveBeenCalled();
 });
 
 it('surfaces a failed journal resume as a localized retryable reset state', async () => {

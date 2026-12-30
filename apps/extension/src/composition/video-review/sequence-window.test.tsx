@@ -161,6 +161,7 @@ it('outlines the published circular cell including its offset within the video',
     layers: [
       {
         trackId: track.id,
+        clip: track.clips[0],
         opacity: 1,
         source: base.sources[0],
         placement: { x: 0.25, y: 0, width: 0.5, height: 0.5 },

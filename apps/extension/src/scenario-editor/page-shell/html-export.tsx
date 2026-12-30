@@ -5,14 +5,25 @@ import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/gu
 import type { Translate } from '../../platform/i18n';
 import { exportGuideHtml } from './runtime/html-export';
 import { MissingGuideHtmlImageError } from './runtime/html-images';
+import { GuideFontUnavailableError, GuideHtmlBudgetError } from './document-appearance';
 import { guideHtmlImages } from './html-image-settings';
 import { DEFAULT_GUIDE_READING, type GuideReadingOptions } from './reader-pages';
 import { exportGuideMarkdown } from './runtime/markdown-export';
 
 type ExportFeedback = {
   format: 'html' | 'markdown';
-  status: 'idle' | 'pending' | 'saved' | 'history-failed' | 'failed' | 'missing-image';
+  status:
+    | 'idle'
+    | 'pending'
+    | 'saved'
+    | 'history-failed'
+    | 'failed'
+    | 'html-budget'
+    | 'missing-image'
+    | 'legacy-font'
+    | 'missing-font';
   missingNumber?: number;
+  character?: string;
 };
 
 /** Classifies one command outcome without acquiring or publishing another export. */
@@ -23,6 +34,11 @@ function exportFailure(
 ): Omit<ExportFeedback, 'format'> {
   if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError'))
     return { status: 'idle' };
+  if (error instanceof GuideHtmlBudgetError) return { status: 'html-budget' };
+  if (error instanceof GuideFontUnavailableError) {
+    if (error.character) return { status: 'missing-font', character: error.character };
+    return { status: error.legacy ? 'legacy-font' : 'missing-font' };
+  }
   if (error instanceof MissingGuideHtmlImageError)
     return {
       status: 'missing-image',
@@ -48,6 +64,11 @@ const exportMessages = {
 /** Both formats share a single translated feedback surface. */
 function exportFeedbackText(feedback: ExportFeedback, t: Translate): string {
   if (feedback.status === 'idle') return '';
+  if (feedback.status === 'html-budget') return t('scenario.editor.htmlBudget');
+  if (feedback.status === 'legacy-font') return t('scenario.editor.legacySerif');
+  if (feedback.character)
+    return t('scenario.editor.fontGlyphUnavailable').replace('{character}', feedback.character);
+  if (feedback.status === 'missing-font') return t('scenario.editor.fontUnavailable');
   if (feedback.status === 'missing-image')
     return t('scenario.editor.htmlMissingImage').replace(
       '{number}',
@@ -104,7 +125,14 @@ export function GuideHtmlExport({
       if (job.current === controller) job.current = null;
     }
   };
-  const isError = status === 'failed' || status === 'missing-image' || status === 'history-failed';
+  const isError = [
+    'failed',
+    'html-budget',
+    'missing-image',
+    'history-failed',
+    'legacy-font',
+    'missing-font',
+  ].includes(status);
   return (
     <div className="guide-html-export">
       <ProductActionButton

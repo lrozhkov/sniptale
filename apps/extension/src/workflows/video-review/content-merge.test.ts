@@ -24,3 +24,45 @@ it('merges different properties of a stable region and rejects a conflicting par
   remote.zoom.regions = [];
   expect(() => mergeReviewContent(base, manual, remote)).toThrow('conflict');
 });
+
+it('keeps independent edits when another writer changed the inherited caption font', () => {
+  const base = content();
+  const style = {
+    position: 'bottom',
+    font: 'face-golos',
+    fontSize: 0.04,
+    color: '#ffffffff',
+    background: '#000000ff',
+  } as const;
+  base.captions = { enabled: true, style };
+  base.text = {
+    version: 1,
+    fragments: [
+      {
+        id: 'cue',
+        text: 'Line',
+        originalText: '',
+        timeDomain: 'result',
+        start: 0,
+        end: 1,
+        revision: 0,
+        timingRevision: 0,
+        showInVideo: true,
+        alignment: 'manual',
+      },
+    ],
+  };
+  const remote = structuredClone(base);
+  remote.captions!.style.font = 'face-literata';
+  const proposed = structuredClone(base);
+  proposed.text!.fragments[0]!.showInVideo = false;
+  const merged = mergeReviewContent(base, proposed, remote);
+  expect(merged.text?.fragments[0]?.showInVideo).toBe(false);
+  expect(merged.captions?.style.font).toBe('face-literata');
+  proposed.text!.fragments[0]!.style = { ...style, margin: 0.25 };
+  expect(() => mergeReviewContent(base, proposed, remote)).toThrow('conflict');
+  proposed.text!.fragments[0]!.style = { ...style, font: 'face-oswald', margin: 0.25 };
+  const selected = mergeReviewContent(base, proposed, remote);
+  expect(selected.text?.fragments[0]?.style?.font).toBe('face-oswald');
+  expect(selected.captions?.style.font).toBe('face-literata');
+});

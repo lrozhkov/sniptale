@@ -1,0 +1,62 @@
+name: Additional reports
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  TRUSTED_CONTROL_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+  PROOF_LANE: ${{ github.event_name == 'pull_request_target' && 'proof' || 'release' }}
+
+jobs:
+  advisory-artifacts:
+    name: Additional reports
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          {
+            ref: '${{ env.TRUSTED_CONTROL_SHA }}',
+            path: trusted-control,
+            fetch-depth: 0,
+            persist-credentials: false,
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          {
+            ref: '${{ env.CANDIDATE_SHA }}',
+            path: candidate,
+            fetch-depth: 0,
+            persist-credentials: false,
+          }
+      - uses: ./trusted-control/.github/actions/setup-locked-node
+        with: { repository-root: trusted-control }
+      - name: Install dependencies
+        working-directory: candidate
+        run: |
+          npm ci --ignore-scripts
+          node tooling/ci/mediabunny/normalize.mjs
+      - name: Install mutation tools
+        if: env.PROOF_LANE == 'release'
+        working-directory: candidate
+        run: npm ci --ignore-scripts --prefix tooling/test/mutation
+      - name: Collect additional reports
+        working-directory: candidate
+        run: node tooling/ci/advisory-artifacts.mjs "$PROOF_LANE"
+      - name: Upload additional reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: advisory-evidence-${{ env.CANDIDATE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            candidate/.tmp/repo-audit
+            candidate/.tmp/mutation
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: ${{ github.event_name == 'pull_request_target' && 14 || 30 }}

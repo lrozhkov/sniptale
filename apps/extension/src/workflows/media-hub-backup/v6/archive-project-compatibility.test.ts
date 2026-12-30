@@ -227,7 +227,10 @@ it('keeps the v3 resource ceiling and refuses unknown layouts in v4 admission', 
     })
   ).toThrow('resource profile');
   expect(() => parseManifestV6({ ...manifest, layout: 'library-folders-v8' })).toThrow(
-    'Unsupported'
+    'Media backup folders are missing.'
+  );
+  expect(() => parseManifestV6({ ...manifest, layout: 'library-folders-v9' })).toThrow(
+    'Unsupported media backup v6 layout'
   );
 });
 

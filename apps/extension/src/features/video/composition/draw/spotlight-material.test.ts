@@ -72,6 +72,32 @@ it('produces unchanged mask content once and lends immutable pixels to concurren
   second.dispose();
   expect(allocated.dispose).toHaveBeenCalledOnce();
 });
+it('lends only ready stock masks without allocating on a miss or releasing active reads', () => {
+  const owner = fixture();
+  const pool = resources();
+  const read = () => owner.borrowStock(output, [frame], pool);
+  expect(read()).toBeUndefined();
+  owner.acquirePlayback(output, [frame], pool).dispose();
+  expect(read()).toBeUndefined();
+  const exact = owner.acquire(output, [frame], pool);
+  exact.dispose();
+  expect(owner.borrowStock({ ...output, height: 900 }, [frame], pool)).toBeUndefined();
+  expect(owner.borrowStock(output, [{ ...frame, blur: 20 }], pool)).toBeUndefined();
+  expect(owner.borrowStock(output, [frame], resources())).toBeUndefined();
+  const held = read()!;
+  expect(held.blur).toBe(exact.blur);
+  expect(held.dim).toBe(exact.dim);
+  expect(owner.releaseIdle()).toBe(false);
+  const allocation = vi.mocked(createSceneSpotlightMasks).mock.results[1]!.value!;
+  owner.dispose();
+  expect(read()).toBeUndefined();
+  expect(allocation.dispose).not.toHaveBeenCalled();
+  held.dispose();
+  held.dispose();
+  expect(allocation.dispose).toHaveBeenCalledOnce();
+  expect(createSceneSpotlightMasks).toHaveBeenCalledTimes(2);
+});
+
 it('preserves borrowed old pixels while changed geometry uses a temporary material', () => {
   const owner = fixture();
   const first = owner.acquire(output, [frame]);

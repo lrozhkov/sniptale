@@ -1,4 +1,5 @@
-import { FileCode, Library, Package } from 'lucide-react';
+import { FileCode, Package } from 'lucide-react';
+import { IrisLibrary } from '../../../../ui/application-icons';
 import { useState } from 'react';
 
 import { translate } from '../../../../platform/i18n/popup';
@@ -15,7 +16,7 @@ const destinations = [
   },
   {
     value: 'save',
-    icon: Library,
+    icon: IrisLibrary,
     label: 'popup.export.packageDestinationLibrary',
     description: 'popup.export.packageDestinationLibraryShortDescription',
   },

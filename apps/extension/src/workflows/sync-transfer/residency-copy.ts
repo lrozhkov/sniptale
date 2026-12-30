@@ -1,4 +1,5 @@
 import { digestBackupObject } from '../media-hub-backup/v6/shared-objects';
+import { StagedObjectIntegrityMismatch } from '../media-hub-backup/v6/staging';
 import type { scanSyncCatalog } from './catalog';
 import { RemoteContentMismatch, verifyRemoteObject } from './remote-object-integrity';
 import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
@@ -25,6 +26,28 @@ function digestKey(sha256: string, size: number): string {
   return `${sha256}:${size}`;
 }
 
+/** Health checks and staging may retry only a missing body or a proven byte mismatch. */
+export function isUnavailablePhysicalCopy(error: unknown): boolean {
+  return (
+    (error instanceof SyncRemoteError && error.code === 'missing') ||
+    error instanceof RemoteContentMismatch ||
+    error instanceof StagedObjectIntegrityMismatch
+  );
+}
+
+/** Return detached candidate keys. Only a fresh streamed verification proves the contents. */
+export function catalogCopiesForDigest(
+  index: CatalogCopyIndex,
+  sha256: string,
+  size: number
+): CatalogCopy[] {
+  return (index.copies.get(digestKey(sha256, size)) ?? [])
+    .filter(
+      (copy) => copy.spaceId === index.spaceId && copy.size === size && copy.sha256 === sha256
+    )
+    .map((copy) => ({ ...copy }));
+}
+
 /** Index checked physical alternatives once; native identities need not match sender IDs. */
 export function indexCatalogCopies(
   catalog: Awaited<ReturnType<typeof scanSyncCatalog>>,
@@ -40,9 +63,11 @@ export function indexCatalogCopies(
   ]);
   for (const entry of catalog.operations.values()) {
     const operation = entry.operation;
+    const descriptors = entry.compact?.objects ?? operation.envelope?.objects;
     if (
       operation.spaceId !== spaceId ||
-      !operation.envelope ||
+      operation.kind === 'delete' ||
+      !descriptors ||
       unavailable.has(operation.operationId)
     )
       continue;
@@ -50,7 +75,7 @@ export function indexCatalogCopies(
       rootKind: operation.rootKind,
       rootId: operation.rootId,
     });
-    const objects = new Map(operation.envelope.objects.map((object) => [object.objectId, object]));
+    const objects = new Map(descriptors.map((object) => [object.objectId, object]));
     const digests = new Map(operation.objects.map((object) => [object.objectId, object.sha256]));
     for (const attempt of entry.attempts) {
       for (const binding of attempt.objects) {
@@ -98,23 +123,16 @@ export async function verifyCatalogCopy(
     signal
   );
   signal.throwIfAborted();
-  const candidates = (index.copies.get(digestKey(sha256, source.size)) ?? []).map((copy) => ({
-    ...copy,
-  }));
+  const candidates = catalogCopiesForDigest(index, sha256, source.size);
   for (const candidate of candidates) {
     signal.throwIfAborted();
-    if (candidate.spaceId !== index.spaceId) continue;
     try {
       await verifyRemoteObject(remote, candidate.remoteKey, source.size, sha256, signal);
       signal.throwIfAborted();
       return candidate;
     } catch (error) {
       signal.throwIfAborted();
-      if (
-        error instanceof RemoteContentMismatch ||
-        (error instanceof SyncRemoteError && error.code === 'missing')
-      )
-        continue;
+      if (isUnavailablePhysicalCopy(error)) continue;
       throw error;
     }
   }

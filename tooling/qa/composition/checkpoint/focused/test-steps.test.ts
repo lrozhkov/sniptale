@@ -44,6 +44,17 @@ function createImportOnlyCodeWithChangedTestFixture() {
   return root;
 }
 
+function mockUnavailableFullRun() {
+  const full = vi.fn(async () => ({
+    step: { status: 'failed', summary: 'coverage unavailable', stderr: 'inputs invalid' },
+    attempted: false,
+  }));
+  vi.doMock('../../../proof/coverage/audit-coverage-step.mjs', () => ({
+    collectDiagnosticProductCoverage: full,
+  }));
+  return full;
+}
+
 function mockMissingFullCoverageProof() {
   vi.doMock('../../../proof/coverage/coverage-proof.mjs', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../../../proof/coverage/coverage-proof.mjs')>()),
@@ -53,6 +64,7 @@ function mockMissingFullCoverageProof() {
 
 afterEach(() => {
   vi.doUnmock('../../../proof/coverage/coverage-proof.mjs');
+  vi.doUnmock('../../../proof/coverage/audit-coverage-step.mjs');
   vi.doUnmock('../../../proof/coverage/test-coverage/check.mjs');
   vi.doUnmock('../../../proof/unit/verify-unit-tests.mjs');
   vi.doUnmock('./focused-coverage-owner-resolver.mjs');
@@ -61,8 +73,8 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it('does not invoke Vitest coverage when focused owner scope is deferred', async () => {
-  mockMissingFullCoverageProof();
+it('fails instead of deferring when the required full run is unavailable', async () => {
+  const full = mockUnavailableFullRun();
   const runUnitTests = vi.fn(() => ({ status: 0, stderr: '', stdout: '' }));
   vi.doMock('../../../proof/unit/verify-unit-tests.mjs', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../../../proof/unit/verify-unit-tests.mjs')>()),
@@ -79,9 +91,10 @@ it('does not invoke Vitest coverage when focused owner scope is deferred', async
 
   expect(runUnitTests).not.toHaveBeenCalled();
   expect(steps.map((step) => [step.label, step.status, step.summary ?? step.detail])).toEqual([
-    ['Unit tests', 'skipped', 'skipped: no local test owner in diff'],
-    ['Test coverage', 'skipped', expect.stringContaining('deferred to ci:proof')],
+    ['Unit tests', 'failed', 'coverage unavailable'],
+    ['Test coverage', 'skipped', expect.stringContaining('blocked')],
   ]);
+  expect(full).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ allowRun: true }));
 });
 
 it('blocks ambiguous focused proof for high-risk runtime and persistence owners', async () => {
@@ -302,6 +315,41 @@ it('checks changed-file thresholds from sealed full coverage when focused target
   const codeFile = 'apps/extension/src/composition/persistence/projects/new-owner.ts';
   writeFile(root, codeFile, 'export const changed = true;\n');
   const reportText = '{}';
+  const product = 'apps/extension/src/example.test.ts';
+  const inputs = { inputDigest: 'fixture', testFiles: [product] };
+  const attempts = JSON.stringify({
+    schemaVersion: 1,
+    outcome: 'passed',
+    passedOnAttempt2: false,
+    attempts: [
+      {
+        number: 1,
+        file: null,
+        process: { status: 0, stdout: '', stderr: '' },
+        report: {
+          schemaVersion: 1,
+          reason: 'passed',
+          processTimeout: false,
+          expectedFiles: [product],
+          unhandledErrors: [],
+          hookTimeout: 15000,
+          files: [
+            {
+              file: product,
+              state: 'passed',
+              errors: [],
+              suiteErrors: [],
+              tests: [
+                { id: 'one', name: 'test', state: 'passed', errors: [], timeout: 1000, retries: 0 },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const evidenceFile = 'html/unit-attempts.json';
+  writeFile(root, '.tmp/coverage/canonical/' + evidenceFile, attempts);
   const reportPath = '.tmp/coverage/canonical/coverage-final.json';
   writeFile(root, reportPath, reportText);
   const runUnitTests = vi.fn();
@@ -311,13 +359,19 @@ it('checks changed-file thresholds from sealed full coverage when focused target
   }));
   vi.doMock('../../../proof/coverage/coverage-proof.mjs', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../../../proof/coverage/coverage-proof.mjs')>()),
+    createCoverageProofInputs: () => inputs,
     resolveReusableCoverageProof: () => ({
       matched: true,
+      inputs,
       source: 'local proof',
       reportsRoot: `${root}/.tmp/coverage/canonical`,
       proof: {
         proofDigest: 'a'.repeat(64),
         reports: [
+          {
+            file: evidenceFile,
+            sha256: crypto.createHash('sha256').update(attempts).digest('hex'),
+          },
           {
             file: 'coverage-final.json',
             sha256: crypto.createHash('sha256').update(reportText).digest('hex'),
@@ -446,6 +500,136 @@ it.each(['en', 'ru'])(
   }
 );
 
+it('selects only the three audio readers for a generated Faust catalog change', async () => {
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    '../composition/checkpoint/focused/test-steps.mjs'
+  );
+  const { createScopedQaContext } = await import('../../scope/qa-scope.mjs');
+  const runUnitTestsImpl = vi.fn(() => ({ status: 0, stdout: '', stderr: '' }));
+  const root = 'apps/extension/src/features/video/audio/effects';
+  const targetFiles = [`${root}/catalog.generated.json`];
+  const context = createScopedQaContext({ targetFiles, existingTargetFiles: targetFiles });
+  const steps = await module.runFocusedUnitTests(context, { runUnitTestsImpl });
+  expect(steps[0].status).toBe('ok');
+  expect(runUnitTestsImpl).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      directFiles: [`${root}/assets.test.ts`, `${root}/catalog.test.ts`, `${root}/presets.test.ts`],
+      coverage: false,
+      suite: 'product',
+    })
+  );
+});
+
+it('runs the readers of the design tokens for a CSS-only change', async () => {
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    '../composition/checkpoint/focused/test-steps.mjs'
+  );
+  const runUnitTestsImpl = vi.fn(() => ({ status: 1, stdout: '', stderr: 'reader failed' }));
+  const { createScopedQaContext } = await import('../../scope/qa-scope.mjs');
+  const targetFiles = ['packages/ui/src/styles/design-tokens.css'];
+  const context = createScopedQaContext({ targetFiles, existingTargetFiles: targetFiles });
+  expect(context.qualityCodeFiles).toEqual(targetFiles);
+  const steps = await module.runFocusedUnitTests(context, { runUnitTestsImpl });
+  expect(steps[0].status).toBe('failed');
+  expect(runUnitTestsImpl).toHaveBeenCalledWith(
+    expect.objectContaining({
+      directFiles: expect.arrayContaining([
+        'apps/extension/src/content/overlay/annotation-markers/view.test.tsx',
+        'apps/extension/src/content/overlay/design-review/popover/comment.test.tsx',
+        'apps/extension/src/design-system/catalog/registry/token-groups.test.ts',
+        'packages/ui/src/styles/overlays/ai-modal-overrides/root.contract.test.ts',
+        'packages/ui/src/styles/toolbar/menu-surface.contract.test.ts',
+      ]),
+      coverage: false,
+      suite: 'product',
+    })
+  );
+});
+
+it('keeps script and CSS readers in a mixed palette change with coverage', async () => {
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    '../composition/checkpoint/focused/test-steps.mjs'
+  );
+  const model = 'apps/extension/src/contracts/settings/palette-colors.ts';
+  const targetFiles = [
+    model,
+    'apps/extension/public/popup-theme-paint.js',
+    'apps/extension/src/ui/color-selector/picker.css',
+  ];
+  const runUnitTestsImpl = vi.fn(() => ({ status: 1, stdout: '', stderr: 'read failure' }));
+  const steps = await module.runFocusedUnitTests(
+    { codeFiles: targetFiles, targetFiles },
+    { runUnitTestsImpl }
+  );
+  expect(steps[0].status).toBe('failed');
+  expect(runUnitTestsImpl).toHaveBeenCalledWith(
+    expect.objectContaining({
+      directFiles: expect.arrayContaining([
+        'apps/extension/src/contracts/settings/palette-colors.test.ts',
+        'apps/extension/src/ui/theme/paint-hint.test.ts',
+        'apps/extension/src/design-system/catalog/registry/token-groups.test.ts',
+        'apps/extension/src/content/public/preparation-surface/styles.test.ts',
+      ]),
+      coverageTargets: [model],
+      coverage: true,
+    })
+  );
+});
+
+it('reports known reader failures when a required full run cannot start', async () => {
+  mockUnavailableFullRun();
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    '../composition/checkpoint/focused/test-steps.mjs'
+  );
+  const other = 'apps/extension/src/ui/unmapped.ts';
+  const resource = 'apps/extension/public/popup-theme-paint.js';
+  const runUnitTestsImpl = vi.fn(() => ({ status: 1, stdout: '', stderr: 'reader failed' }));
+  const steps = await module.runFocusedUnitTests(
+    { codeFiles: [other, resource], targetFiles: [other, resource] },
+    {
+      focusedScopeOverride: {
+        verdict: 'defer-ambiguous-existing',
+        coverageTargetFiles: [],
+        testFiles: [],
+        detail: 'no owner',
+        counts: { tests: 0, ownerTests: 0, coverageTargets: 0 },
+        reasons: ['no owner'],
+      },
+      runUnitTestsImpl,
+    }
+  );
+  expect(steps[0].status).toBe('failed');
+  expect(steps[1].detail).toContain('blocked');
+  expect(steps[0].stderr).toContain('reader failed');
+  expect(steps[0].stderr).toContain('inputs invalid');
+  expect(runUnitTestsImpl).toHaveBeenCalledWith(
+    expect.objectContaining({
+      directFiles: ['apps/extension/src/ui/theme/paint-hint.test.ts'],
+      coverage: false,
+    })
+  );
+});
+
+it('refuses a missing catalog mapping even with a known CSS reader', async () => {
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    '../composition/checkpoint/focused/test-steps.mjs'
+  );
+  const missing = 'apps/extension/src/platform/i18n/catalogs/de.json';
+  const runUnitTestsImpl = vi.fn();
+  const steps = await module.runFocusedUnitTests(
+    { codeFiles: [], targetFiles: [missing, 'packages/ui/src/styles/design-tokens.css'] },
+    { runUnitTestsImpl }
+  );
+  expect(steps[0].status).toBe('failed');
+  expect(steps[0].stderr).toContain(missing);
+  expect(runUnitTestsImpl).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      coverage: false,
+      directFiles: expect.arrayContaining([expect.stringMatching(/\.test\./u)]),
+    })
+  );
+});
+
 it('keeps mapped catalog tests in a mixed diff and propagates their failure', async () => {
   const module = await importFresh<typeof import('./test-steps.mjs')>(
     '../composition/checkpoint/focused/test-steps.mjs'
@@ -473,4 +657,109 @@ it('keeps mapped catalog tests in a mixed diff and propagates their failure', as
   );
   expect(execute.mock.calls[0][0]).not.toHaveProperty('relatedFiles');
   expect(steps[0].status).toBe('failed');
+});
+
+it('runs the independent failing editor CLI once alongside verified product coverage', async () => {
+  const product = 'apps/extension/src/editor/feature.test.ts';
+  const cli = 'apps/editor/cli.test.mjs';
+  const owner = 'apps/extension/src/editor/old.ts';
+  const full = vi.fn(async () => ({
+    step: { status: 'ok', detail: 'verified product' },
+    testFiles: [product],
+    coverageReportText: '{}',
+  }));
+  vi.doMock('../../../proof/coverage/audit-coverage-step.mjs', () => ({
+    collectDiagnosticProductCoverage: full,
+  }));
+  const threshold = vi.fn(() => ({ error: null, violations: [] }));
+  vi.doMock('../../../proof/coverage/test-coverage/check.mjs', () => ({
+    runTestCoverageCheck: threshold,
+  }));
+  const run = vi.fn(() => ({ status: 1, stdout: '', stderr: 'CLI failed' }));
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    './test-steps.mjs',
+    import.meta.url
+  );
+  const steps = await module.runFocusedUnitTests(
+    { codeFiles: [owner], targetFiles: [owner] },
+    {
+      focusedScopeOverride: {
+        verdict: 'defer-ambiguous-existing',
+        detail: 'old path',
+        testFiles: [product, cli],
+      },
+      runUnitTestsImpl: run,
+    }
+  );
+  expect(full).toHaveBeenCalledOnce();
+  expect(threshold).toHaveBeenCalledWith({ files: [owner], coverageReportText: '{}' });
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ directFiles: [cli], coverage: false })
+  );
+  expect(steps[0]).toMatchObject({
+    status: 'failed',
+    stderr: expect.stringContaining('CLI failed'),
+  });
+  expect(steps[1].status).toBe('ok');
+});
+
+it('collects known test failures without accepting an ambiguous high-risk change', async () => {
+  mockMissingFullCoverageProof();
+  const file = 'apps/extension/src/background/runtime/old.ts';
+  const direct = 'apps/extension/src/editor/checked.test.ts';
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    './test-steps.mjs',
+    import.meta.url
+  );
+  const run = vi.fn(() => ({ status: 1, stdout: '', stderr: 'known failure' }));
+  const steps = await module.runFocusedUnitTests(
+    { codeFiles: [file], targetFiles: [file] },
+    {
+      focusedScopeOverride: {
+        verdict: 'defer-ambiguous-existing',
+        detail: 'old',
+        testFiles: [direct],
+        counts: { coverageTargets: 23, ownerTests: 63, tests: 63 },
+        reasons: ['unknown file'],
+      },
+      runUnitTestsImpl: run,
+    }
+  );
+  expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ directFiles: [direct] }));
+  expect(steps[0].stderr).toContain('known failure');
+  expect(steps[0].stderr).toContain('High-risk focused proof cannot be deferred');
+  expect(steps[0].status).toBe('failed');
+});
+
+it('bounds independent tests beside an invalid new file and reports both groups', async () => {
+  const module = await importFresh<typeof import('./test-steps.mjs')>(
+    './test-steps.mjs',
+    import.meta.url
+  );
+  const known = Array.from(
+    { length: 261 },
+    (_, index) => 'apps/extension/src/example-' + index + '.test.ts'
+  );
+  const source = 'apps/extension/src/content/new.ts';
+  const run = vi.fn(({ directFiles }: { directFiles: string[] }) => ({
+    status: 1,
+    stdout: '',
+    stderr: 'group ' + directFiles.length + ' failed',
+  }));
+  const result = await module.runFocusedUnitTests(
+    { codeFiles: [source], targetFiles: [source] },
+    {
+      focusedScopeOverride: {
+        verdict: 'block-new-file-no-owner',
+        testFiles: known,
+        detail: 'new file',
+      },
+      runUnitTestsImpl: run,
+    }
+  );
+  expect(run.mock.calls.map(([args]) => args.directFiles.length)).toEqual([260, 1]);
+  expect(result[0].status).toBe('failed');
+  expect(result[0].stderr).toContain('group 260 failed');
+  expect(result[0].stderr).toContain('group 1 failed');
+  expect(result[0].stderr).toContain('new file');
 });

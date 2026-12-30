@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 
 import { VideoQuality } from '@sniptale/runtime-contracts/video/types/types';
+import { serverOffer } from '@sniptale/runtime-contracts/video/render-server';
 import { parseNativeAppInboundMessage } from './index';
 
 it('accepts native control and transfer messages routed by type', () => {
@@ -9,6 +10,26 @@ it('accepts native control and transfer messages routed by type', () => {
   }
   for (const message of createTransferMessages()) {
     expect(parseNativeAppInboundMessage(message)).toMatchObject({ ok: true });
+  }
+});
+
+it('does not downgrade set fields to individual recordings or chunks', () => {
+  for (const message of [createRecordingStopped(), createRecordingChunk()]) {
+    expect(parseNativeAppInboundMessage(message)).toEqual({ ok: true, value: message });
+    for (const field of [
+      'deliveryId',
+      'manifestJson',
+      'manifestSha256',
+      'acceptId',
+      'primaryKey',
+      'key',
+      'members',
+    ]) {
+      expect(parseNativeAppInboundMessage({ ...message, [field]: null })).toMatchObject({
+        ok: false,
+        reason: 'malformed-message',
+      });
+    }
   }
 });
 
@@ -221,4 +242,67 @@ it('rejects nonintegral or out-of-range desktop region origins and invalid exten
       })
     ).toMatchObject({ ok: false });
   }
+});
+
+it('accepts only canonical render replies inside the existing native message budget', () => {
+  const requestId = '12345678-1234-4234-8333-123456789abc';
+  const reply = {
+    type: 'app.render.reply',
+    protocolVersion: 2,
+    protocol: 'render-jobs-v1',
+    requestId,
+    connectionId: 'conn-1',
+    reply: { op: 'error', code: 'denied', retryable: false },
+  };
+  expect(parseNativeAppInboundMessage(reply)).toEqual({ ok: true, value: reply });
+  for (const invalid of [
+    { ...reply, requestId: requestId.toUpperCase() },
+    { ...reply, connectionId: '' },
+    { ...reply, protocol: 'render-jobs-v2' },
+    { ...reply, reply: { ...reply.reply, ticket: 'secret' } },
+    { ...reply, reply: { ...reply.reply, code: 'arbitrary text' } },
+    { ...reply, extra: true },
+  ]) {
+    expect(parseNativeAppInboundMessage(invalid)).toMatchObject({
+      ok: false,
+      reason: 'malformed-message',
+      error: 'Invalid app.render.reply',
+    });
+  }
+  expect(parseNativeAppInboundMessage(reply, 900 * 1024 + 1)).toMatchObject({
+    ok: false,
+    reason: 'oversized-payload',
+  });
+});
+
+it('isolates an incompatible render offer without accepting a foreign envelope or a grant', () => {
+  const envelope = {
+    type: 'app.render.reply',
+    protocolVersion: 2,
+    protocol: 'render-jobs-v1',
+    requestId: crypto.randomUUID(),
+    connectionId: 'render-1',
+  };
+  const unavailable = { ...envelope, reply: { op: 'capabilities', offer: null } };
+  const incoming = (offer: unknown) => ({ ...envelope, reply: { op: 'capabilities', offer } });
+  const current = incoming(serverOffer);
+  expect(parseNativeAppInboundMessage(current)).toEqual({ ok: true, value: current });
+  for (const change of [{ protocol: 'render-jobs-v2' }, { recipeVersion: 2 }]) {
+    const offer = { ...serverOffer, ...change };
+    const message = incoming(offer);
+    expect(parseNativeAppInboundMessage(message)).toEqual({ ok: true, value: unavailable });
+    for (const malformed of [
+      { ...message, protocolVersion: 3 },
+      { ...message, protocol: 'render-jobs-v2' },
+      { ...message, requestId: 'invalid' },
+      { ...message, connectionId: '' },
+      { ...message, reply: { ...message.reply, ticket: 'extra' } },
+      incoming({ ...offer, maxBytes: 0 }),
+      incoming({ ...offer, profiles: [] }),
+      incoming({ ...offer, token: 'extra' }),
+    ]) {
+      expect(parseNativeAppInboundMessage(malformed).ok).toBe(false);
+    }
+  }
+  expect(parseNativeAppInboundMessage(unavailable).ok).toBe(false);
 });

@@ -3,8 +3,6 @@ export const LOCAL_STORAGE_OWNER_FILES = new Set([
   'tooling/test/e2e/support/cursor-camera-policy-proof.ts',
   // Production dist dev-surface bootstrap seeds locale/theme preferences before importing the dist entry.
   'tooling/dev-surface/prod-adapter.ts',
-  // The standalone design reference owns only its two local picker mode flags.
-  'tooling/design-reference/pickers/reference-picker-storage.ts',
   'apps/extension/src/popup/diagnostics/performance/index.ts',
   'apps/extension/src/popup/diagnostics/tracing/index.ts',
   'apps/extension/src/platform/i18n/locale/state.ts',

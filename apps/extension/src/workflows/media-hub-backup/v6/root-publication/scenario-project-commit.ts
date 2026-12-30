@@ -36,6 +36,14 @@ import { assertBorrowedScenarioAssetSource } from '../../../../composition/persi
 import { scenarioAssetRestoreKey } from '../reference-keys';
 import type { ArchiveRootPublicationResult } from '../restore';
 import type { PreparedScenarioPublication } from './scenario-project-publication';
+import { publishMediaHubLibraryChanged } from '../../../../features/media-hub/events';
+import { FOLDER_STORES } from '../../../../composition/persistence/library-folders/store';
+import {
+  prepareArchivePlacements,
+  publishArchivePlacements,
+  type ArchiveFolderRestore,
+  type RestoredFolderItem,
+} from '../../../../composition/persistence/library-folders/restore';
 
 type ScenarioProjectPublicationTransaction = ReturnType<
   Awaited<ReturnType<typeof initDB>>['transaction']
@@ -69,12 +77,28 @@ async function checkpointScenarioChildren(
 export async function commitScenarioProjectPublication(
   prepared: PreparedScenarioPublication,
   session: ArchiveRestoreSession,
-  lifecyclePermit?: DurableAssetLifecyclePermit
+  lifecyclePermit?: DurableAssetLifecyclePermit,
+  folders?: ArchiveFolderRestore
 ): Promise<ArchiveRootPublicationResult> {
+  const projectId = prepared.metadata.entry.id;
+  const targetId = prepared.targetProjectId;
+  const items: RestoredFolderItem[] = [
+    {
+      source: { kind: 'scenario-project', id: projectId },
+      target: { kind: 'scenario-project', id: targetId },
+    },
+  ];
+  for (const [source, target] of prepared.exportIds) {
+    items.push({
+      source: { kind: 'scenario-export', id: source, projectId },
+      target: { kind: 'scenario-export', id: target, projectId: targetId },
+    });
+  }
   const result = await runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(
       [
         ...SCENARIO_CAPTURE_STORES,
+        ...FOLDER_STORES,
         SCENARIO_PROJECTS_STORE,
         SCENARIO_PROJECT_HISTORY_STORE,
         SCENARIO_PROJECT_UNITS_STORE,
@@ -111,6 +135,7 @@ export async function commitScenarioProjectPublication(
       const fence = await readScenarioRevisionFence(tx, prepared.root.entry.id);
       if (fence !== null && prepared.root.entry.workspaceRevision <= fence)
         prepared.root.entry = { ...prepared.root.entry, workspaceRevision: fence + 1 };
+      const placements = await prepareArchivePlacements(tx, session.strategy, folders, items);
       const restored = await putScenarioProjectBackupRestore({
         tx,
         operation: prepared.operation,
@@ -133,6 +158,13 @@ export async function commitScenarioProjectPublication(
           origin: 'local-restore',
         });
       const childIds = await checkpointScenarioChildren(tx, prepared, restored.imported);
+      if (restored.imported) {
+        if (folders) {
+          for (const [source, target] of prepared.exportIds)
+            childIds[`scenario-export:${JSON.stringify([projectId, source])}`] = target;
+        }
+        await publishArchivePlacements(tx, placements);
+      }
       if (prepared.operation.assetIds.length > 0) {
         await tx.objectStore(ASSET_OPERATIONS_STORE).put(prepared.operation);
       }
@@ -148,6 +180,7 @@ export async function commitScenarioProjectPublication(
         }
       );
       await tx.done;
+      if (restored.imported && placements.length) publishMediaHubLibraryChanged('update', []);
       return restored;
     } catch (error) {
       try {

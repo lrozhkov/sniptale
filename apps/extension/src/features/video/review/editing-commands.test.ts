@@ -59,6 +59,46 @@ it('places a source cue and result camera at the same edited time without changi
   expect(document.advancedContent.zoom.regions).toHaveLength(0);
 });
 
+it('maps privacy intervals through source edits and refuses incompatible rectangle options', () => {
+  const shape = {
+    type: 'shape.create',
+    start: 4,
+    end: 8,
+    timeDomain: 'source',
+    privacy: { mode: 'cover' },
+  } as const;
+  const { after } = planReviewBatch(document, 12, [shape]);
+  expect(after.annotationEffects?.shapeClips).toMatchObject([
+    {
+      kind: 'rectangle',
+      start: 2,
+      end: 4,
+      x: 0.25,
+      y: 0.45,
+      width: 0.5,
+      height: 0.1,
+      privacy: { mode: 'cover', blurRadius: 12 },
+      fill: '#17191fff',
+      opacity: 1,
+      radius: 0,
+    },
+  ]);
+  for (const patch of [
+    { graphicTrack: 'missing' },
+    { kind: 'ellipse' as const },
+    { source: { x: 0, y: 0, width: 0.3, height: 0.4 } },
+    { fullFrame: true },
+    { values: { fill: '#123456fe' } },
+    { values: { opacity: 0.5 } },
+    { values: { radius: 1 } },
+    { keys: [{ at: 0, property: 'fill' as const, value: '#123456ff' }] },
+    { keys: [{ at: 0, property: 'opacity' as const, value: 1 }] },
+  ]) {
+    expect(() => planReviewBatch(document, 12, [{ ...shape, ...patch }])).toThrow();
+  }
+  expect(document.advancedContent.annotationEffects).toBeUndefined();
+});
+
 it('refuses removed or out-of-range cues and colliding zooms', () => {
   expect(() => planReviewInsertion(document, 12, { ...text, start: 2, end: 4 }, 'a')).toThrow(
     'removed-range'

@@ -15,8 +15,11 @@ import {
 } from '../../../features/video/review/document';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import {
+  hasReviewCaptionMargins,
+  hasReviewLibraryFonts,
   loadQuickEditAdvancedState,
   supportsAdvancedSchema,
+  usesGraphicGroupsSchema,
 } from '../../../features/video/review/advanced/validation';
 import {
   deriveReviewAnnotationEffectSchemaDescriptor,
@@ -31,14 +34,21 @@ import type { ReviewDocument, ReviewOperation } from '../../../features/video/re
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { rowReferenceKey } from '../infrastructure/indexed-db/row-index-contract';
 import { collectReviewAssetReferences } from './asset-refs';
-import type {
-  VideoWorkspace,
-  VideoWorkspaceLastDeltaReceipt,
-  VideoWorkspaceStorageFormatVersion,
-  VideoWorkspaceTyping,
+import {
+  isRampStorageVersion,
+  type RampWorkspace,
+  type VideoWorkspace,
+  type VideoWorkspaceLastDeltaReceipt,
+  type VideoWorkspaceStorageFormatVersion,
+  type VideoWorkspaceTyping,
 } from './contracts';
-import { sameReviewWorkspaceValue } from './history-retention';
-import { getAdmittedVideoWorkspaceDocument, inspectVideoWorkspace } from './parser';
+import { compactVideoWorkspaceHistory, sameReviewWorkspaceValue } from './history-retention';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
+import {
+  getAdmittedVideoWorkspaceDocument,
+  inspectVideoWorkspace,
+  type RampWorkspaceInspection,
+} from './parser';
 
 const EMPTY_ADVANCED_FOR_REFS = createQuickEditAdvancedState();
 
@@ -167,7 +177,11 @@ export function computeReviewDocumentDigest(document: unknown): string {
 }
 
 /** Bind the replay to the stored schema before comparing immutable row evidence. */
-export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocument): unknown {
+export function reviewDocumentAtStoredSchema(
+  raw: unknown,
+  parsed: ReviewDocument,
+  reader?: RampFormat
+): unknown {
   const content = parsed.advancedContent;
   if (!isRecord(raw) || !isRecord(raw['advancedContent'])) return parsed;
   const schemaVersion = raw['advancedContent']['schemaVersion'];
@@ -188,8 +202,22 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
                   (schemaVersion === 51 ||
                     (schemaVersion === 49 && !shapes?.length) ||
                     (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined))))))))));
+  if (content.schemaVersion !== 69 || schemaVersion === 69 || hasReviewCaptionMargins(content))
+    return parsed;
+  if (schemaVersion === 68) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  // Ramp snapshots first shipped with schema 68. Earlier shapes belong to legacy storage only.
+  if (reader === readSpeedRamps || shapes?.some((c) => c.privacy)) return parsed;
+  if (schemaVersion === 67) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  if (content.audio.peakReduction !== undefined) return parsed;
+  if (schemaVersion === 66) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  if (usesGraphicGroupsSchema(content.annotationEffects)) return parsed;
+  if (schemaVersion === 65) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  if (content.audio.normalization !== undefined || content.audio.speechEnhancement !== undefined)
+    return parsed;
+  if (schemaVersion === 64) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  if (hasReviewLibraryFonts(content)) return parsed;
+  if (schemaVersion === 63) return { ...parsed, advancedContent: { ...content, schemaVersion } };
   if (
-    content.schemaVersion !== 63 ||
     content.annotationEffects?.shapeClips?.some((c) => c.binding !== undefined) ||
     content.annotationEffects?.textClips?.some((c) => c.binding !== undefined)
   )
@@ -242,8 +270,14 @@ export function matchesStoredBaselineSchema(
         expected === 59 ||
         expected === 60 ||
         expected === 61 ||
-        expected === 62) &&
-        parsed === 63))
+        expected === 62 ||
+        expected === 63 ||
+        expected === 64 ||
+        expected === 65 ||
+        expected === 66 ||
+        expected === 67 ||
+        expected === 68) &&
+        parsed === 69))
   );
 }
 
@@ -615,47 +649,60 @@ function documentDifferences(stored: unknown, replayed: unknown) {
   return paths;
 }
 
-/** Materializes storage and reuses the single Format 6/7/8 inspection without double admission. */
-export function materializeAndInspectWorkspaceStorage(
-  head: unknown,
-  rows: readonly unknown[],
-  operationLifetime: ReviewOperationLifetime = 'retained',
-  alignWith?: unknown
-): {
-  logical: unknown;
-  inspected: ReturnType<typeof inspectVideoWorkspace> | null;
-} {
-  if (
-    !isRecord(head) ||
-    (head['formatVersion'] !== 2 &&
-      head['formatVersion'] !== 3 &&
-      head['formatVersion'] !== 4 &&
-      head['formatVersion'] !== 5 &&
-      head['formatVersion'] !== 6 &&
-      head['formatVersion'] !== 7 &&
-      head['formatVersion'] !== 8)
-  ) {
-    const logical = rows.length
-      ? { aggregateId: isRecord(head) ? head['aggregateId'] : undefined }
-      : head;
-    return { logical, inspected: null };
-  }
+function isNonRampStorageVersion(
+  version: unknown
+): version is Exclude<VideoWorkspaceStorageFormatVersion, 9 | 10> {
+  return (
+    version === 2 ||
+    version === 3 ||
+    version === 4 ||
+    version === 5 ||
+    version === 6 ||
+    version === 7 ||
+    version === 8
+  );
+}
+
+function observedStorageVersion(version: unknown): VideoWorkspaceStorageFormatVersion | undefined {
+  return isNonRampStorageVersion(version) || isRampStorageVersion(version) ? version : undefined;
+}
+
+/** A logical inline workspace has no physical row version to report. */
+export function readPhysicalStorageFormatVersion(head: unknown) {
+  if (!isRecord(head) || !('historyLength' in head)) return undefined;
+  return observedStorageVersion(head['formatVersion']);
+}
+
+/** Reads the writer's transient acknowledgement without admitting any rows. */
+export function readTransientStorageFormat(value: unknown) {
+  return isRecord(value) ? observedStorageVersion(value['storageFormatVersion']) : undefined;
+}
+
+/** Shared row placement checks for materialization and a streaming retention scan. */
+export function parseWorkspaceStorageLayout(head: Record<string, unknown>) {
   const version = head['formatVersion'];
+  if (!isNonRampStorageVersion(version)) return null;
+  const logicalVersion: VideoWorkspace['formatVersion'] =
+    version === 8 ? 5 : version >= 5 ? 4 : version === 4 ? 3 : version === 3 ? 2 : 1;
+  return rowLayout(head, version, logicalVersion);
+}
+
+function rowLayout<
+  V extends VideoWorkspaceStorageFormatVersion | 9 | 10,
+  L extends VideoWorkspace['formatVersion'] | 6 | 7,
+>(head: Record<string, unknown>, version: V, logicalVersion: L) {
   const count = head['historyLength'];
-  // Logical 5 must never be accepted as an inline fallback for a malformed legacy head.
-  if (version === 5 && 'history' in head)
-    return { logical: { aggregateId: head['aggregateId'] }, inspected: null };
-  const separateEffects = version === 7 || version === 8;
-  const hasCurrentDocument = version === 6 || separateEffects;
+  const separateEffects = version >= 7;
+  const hasCurrentDocument = version >= 6;
   const complete = version === 3 || version === 5 || hasCurrentDocument;
-  const hasProject = version === 4 || version === 5 || hasCurrentDocument;
+  const hasProject = version >= 4;
   const start = complete ? head['historyStart'] : 0;
   if (
     separateEffects
       ? typeof head['hasEffectSnapshotsRow'] !== 'boolean'
       : 'hasEffectSnapshotsRow' in head
   )
-    return { logical: head, inspected: null };
+    return null;
   const hasEffectSnapshotsRow = separateEffects && head['hasEffectSnapshotsRow'] === true;
   if (
     typeof head['aggregateId'] !== 'string' ||
@@ -666,7 +713,6 @@ export function materializeAndInspectWorkspaceStorage(
     !Number.isSafeInteger(start) ||
     start < 0 ||
     !Number.isSafeInteger(start + count) ||
-    rows.length !== count + (hasCurrentDocument ? 2 : 1) + (hasEffectSnapshotsRow ? 1 : 0) ||
     'history' in head ||
     'advanced' in head ||
     'effectSnapshots' in head ||
@@ -674,17 +720,15 @@ export function materializeAndInspectWorkspaceStorage(
     (hasCurrentDocument ? !('ui' in head) : 'ui' in head) ||
     'document' in head
   )
-    return { logical: head, inspected: null };
-  const ordered = new Map<number, Record<string, unknown>>();
-  for (const row of rows) {
+    return null;
+  const acceptsRow = (row: unknown): row is Record<string, unknown> & { ordinal: number } => {
     if (
       !isRecord(row) ||
       row['aggregateId'] !== head['aggregateId'] ||
       typeof row['ordinal'] !== 'number' ||
-      !Number.isSafeInteger(row['ordinal']) ||
-      ordered.has(row['ordinal'])
+      !Number.isSafeInteger(row['ordinal'])
     )
-      return { logical: head, inspected: null };
+      return false;
     const ordinal = row['ordinal'];
     if (ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) {
       if (
@@ -694,7 +738,7 @@ export function materializeAndInspectWorkspaceStorage(
           (key) => key === 'aggregateId' || key === 'ordinal' || key === 'effectSnapshots'
         )
       )
-        return { logical: head, inspected: null };
+        return false;
     } else if (ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL) {
       if (
         !hasCurrentDocument ||
@@ -703,9 +747,9 @@ export function materializeAndInspectWorkspaceStorage(
           (key) => key === 'aggregateId' || key === 'ordinal' || key === 'document'
         )
       )
-        return { logical: head, inspected: null };
+        return false;
     } else if (ordinal < 0 || (ordinal !== 0 && (ordinal <= start || ordinal > start + count))) {
-      return { logical: head, inspected: null };
+      return false;
     } else if (
       ordinal === 0
         ? (complete
@@ -723,9 +767,78 @@ export function materializeAndInspectWorkspaceStorage(
           'ui' in row ||
           'document' in row
     ) {
-      return { logical: head, inspected: null };
+      return false;
     }
-    ordered.set(ordinal, row);
+    return true;
+  };
+  return {
+    version,
+    logicalVersion,
+    aggregateId: head['aggregateId'],
+    count,
+    start,
+    complete,
+    hasCurrentDocument,
+    hasEffectSnapshotsRow,
+    hasProject,
+    separateEffects,
+    rowCount: count + (hasCurrentDocument ? 2 : 1) + (hasEffectSnapshotsRow ? 1 : 0),
+    acceptsRow,
+  };
+}
+
+type StorageInspection<T> = { logical: unknown; inspected: T | null };
+type Inspection = ReturnType<typeof inspectVideoWorkspace>;
+
+/** Only full inspection may opt into 9/10. Streaming and point reads keep their existing versions. */
+export function materializeAndInspectWorkspaceStorage(
+  head: unknown,
+  rows: readonly unknown[],
+  reader: RampFormat
+): StorageInspection<RampWorkspaceInspection>;
+export function materializeAndInspectWorkspaceStorage(
+  head: unknown,
+  rows: readonly unknown[],
+  operationLifetime?: ReviewOperationLifetime,
+  alignWith?: unknown
+): StorageInspection<Inspection>;
+export function materializeAndInspectWorkspaceStorage(
+  head: unknown,
+  rows: readonly unknown[],
+  operationLifetime: ReviewOperationLifetime | RampFormat = 'retained',
+  alignWith?: unknown
+): StorageInspection<Inspection | RampWorkspaceInspection> {
+  const physical = isRecord(head) ? head['formatVersion'] : undefined;
+  const isolated = operationLifetime === readSpeedRamps;
+  if (isolated && physical !== 9 && physical !== 10) return { logical: null, inspected: null };
+  if (!isRecord(head) || (!isolated && !isNonRampStorageVersion(physical))) {
+    const logical = rows.length
+      ? { aggregateId: isRecord(head) ? head['aggregateId'] : undefined }
+      : head;
+    return { logical, inspected: null };
+  }
+  // Logical 5 must never be accepted as an inline fallback for a malformed legacy head.
+  if (head['formatVersion'] === 5 && 'history' in head)
+    return { logical: { aggregateId: head['aggregateId'] }, inspected: null };
+  const layout =
+    physical === 9 || physical === 10
+      ? rowLayout(head, physical, physical === 9 ? 6 : 7)
+      : parseWorkspaceStorageLayout(head);
+  if (!layout || rows.length !== layout.rowCount) return { logical: head, inspected: null };
+  const {
+    version,
+    count,
+    start,
+    complete,
+    hasCurrentDocument,
+    hasEffectSnapshotsRow,
+    separateEffects,
+  } = layout;
+  const ordered = new Map<number, Record<string, unknown>>();
+  for (const row of rows) {
+    if (!layout.acceptsRow(row) || ordered.has(row.ordinal))
+      return { logical: head, inspected: null };
+    ordered.set(row.ordinal, row);
   }
   const history: unknown[] = [];
   for (let ordinal = start + 1; ordinal <= start + count; ordinal++) {
@@ -767,7 +880,7 @@ export function materializeAndInspectWorkspaceStorage(
     : baseline['effectSnapshots'];
   const assembled = {
     ...envelope,
-    formatVersion: version === 8 ? 5 : hasProject ? (complete ? 4 : 3) : complete ? 2 : 1,
+    formatVersion: layout.logicalVersion,
     advanced:
       complete && isRecord(document) && isRecord(document['advancedContent'])
         ? {
@@ -799,6 +912,7 @@ export function materializeAndInspectWorkspaceStorage(
       !parsedEffectSchemas ||
       (separateEffects && parsedEffectSchemas.length > 0 && !hasEffectSnapshotsRow) ||
       !isValidBaselineSchemaVersion(headBaselineSchema) ||
+      (isolated && !supportsAdvancedSchema(headBaselineSchema, 68)) ||
       !isValidCurrentDocumentDigest(headCurrentDigest) ||
       !parseWorkspaceUiState(headUi) ||
       !isValidReferenceCounts(head['referenceCounts']) ||
@@ -813,7 +927,7 @@ export function materializeAndInspectWorkspaceStorage(
       (head['typing'] !== undefined &&
         !parseFormat6HeadTyping(head['typing'], headCursor, count, headOpIds)) ||
       (head['lastDelta'] !== undefined &&
-        !isValidLastDeltaReceipt(head['lastDelta'], head['aggregateId'], {
+        !isValidLastDeltaReceipt(head['lastDelta'], layout.aggregateId, {
           revision: headRev,
           cursor: headCursor,
           historyLength: count,
@@ -823,14 +937,22 @@ export function materializeAndInspectWorkspaceStorage(
     ) {
       return { logical: head, inspected: null };
     }
-    const inspected = inspectVideoWorkspace(assembled, operationLifetime, alignWith);
+    const inspected = isolated
+      ? inspectVideoWorkspace(assembled, readSpeedRamps)
+      : inspectVideoWorkspace(assembled, operationLifetime, alignWith);
     // Inspecting the storage header alone would obscure the failing history entry.
     if (!inspected.workspace || !inspected.document) return { logical: head, inspected };
     const raw = currentRow['document'];
-    const replayed = reviewDocumentAtStoredSchema(raw, inspected.document);
+    const replayed = reviewDocumentAtStoredSchema(
+      raw,
+      inspected.document,
+      isolated ? readSpeedRamps : undefined
+    );
     const storedDocument = sameReviewWorkspaceValue(raw, replayed)
       ? replayed
-      : version === 8 && headCurrentDigest === computeReviewDocumentDigest(raw)
+      : version === 8 &&
+          inspected.workspace.formatVersion === 5 &&
+          headCurrentDigest === computeReviewDocumentDigest(raw)
         ? legacyBindingEvidence(inspected.workspace, inspected.document, raw)
         : null;
     if (!storedDocument) {
@@ -850,7 +972,7 @@ export function materializeAndInspectWorkspaceStorage(
       };
     }
     if (
-      (version === 8
+      (version === 8 || version === 10
         ? !inspected.document.sequence ||
           !sameReviewWorkspaceValue(
             head['sequenceSummary'],
@@ -887,7 +1009,7 @@ export function materializeAndInspectWorkspaceStorage(
     ) {
       return { logical: head, inspected: null };
     }
-    return { logical: assembled, inspected };
+    return { logical: isolated ? inspected.workspace : assembled, inspected };
   }
   return { logical: assembled, inspected: null };
 }
@@ -897,6 +1019,46 @@ export function materializeWorkspaceStorage(head: unknown, rows: readonly unknow
   return materializeAndInspectWorkspaceStorage(head, rows, 'transient').logical;
 }
 
+type SnapshotWorkspace = VideoWorkspace | RampWorkspace;
+
+function writableStorageVersion(version: VideoWorkspace['formatVersion']): 2 | 3 | 4 | 7 | 8 {
+  switch (version) {
+    case 1:
+      return 2;
+    case 2:
+      return 3;
+    case 3:
+      return 4;
+    case 4:
+      return 7;
+    case 5:
+      return 8;
+    case 6:
+    case 7:
+    default:
+      throw new Error('Unsupported writable workspace version.');
+  }
+}
+
+type SnapshotVersion = ReturnType<typeof writableStorageVersion> | 9 | 10;
+
+/** Build only a complete in-memory snapshot. Inspect every operation before dropping any prefix. */
+export function prepareRampWorkspaceStorage(
+  input: RampWorkspace,
+  usageKeysFor: (workspace: RampWorkspace, current: ReviewDocument) => readonly string[]
+) {
+  const inspected = inspectVideoWorkspace(input, readSpeedRamps);
+  if (!inspected.workspace) return null;
+  const { workspace } = compactVideoWorkspaceHistory(inspected.workspace);
+  const version = workspace.formatVersion === 6 ? 9 : 10;
+  // Compute usage from the retained baseline and operations after compaction.
+  const keys = usageKeysFor(workspace, inspected.document);
+  return {
+    head: encodeHead(workspace, version, [...keys], 0, inspected.document),
+    rows: encodeRows(workspace, version, 0, inspected.document),
+  };
+}
+
 /** Encodes already admitted state; reference keys are derived by the existing logical owner. */
 export function workspaceStorageHead(
   workspace: VideoWorkspace,
@@ -904,6 +1066,22 @@ export function workspaceStorageHead(
   historyStart = 0,
   currentDocument?: ReviewDocument
 ): VideoWorkspaceHead {
+  return encodeHead(
+    workspace,
+    writableStorageVersion(workspace.formatVersion),
+    usageReferenceKeys,
+    historyStart,
+    currentDocument
+  );
+}
+
+function encodeHead<V extends SnapshotVersion>(
+  workspace: SnapshotWorkspace,
+  formatVersion: V,
+  usageReferenceKeys: string[],
+  historyStart: number,
+  currentDocument?: ReviewDocument
+): Omit<VideoWorkspaceHead, 'formatVersion'> & { formatVersion: V } {
   const {
     history,
     advanced: _baseline,
@@ -912,7 +1090,7 @@ export function workspaceStorageHead(
     baseline: _document,
     ...envelope
   } = workspace;
-  const separateEffects = workspace.formatVersion === 4 || workspace.formatVersion === 5;
+  const separateEffects = formatVersion >= 7;
   const resolvedCurrent = separateEffects
     ? (currentDocument ??
       getAdmittedVideoWorkspaceDocument(workspace) ??
@@ -927,15 +1105,7 @@ export function workspaceStorageHead(
     : undefined;
   return {
     ...envelope,
-    formatVersion: separateEffects
-      ? workspace.formatVersion === 5
-        ? 8
-        : 7
-      : workspace.formatVersion === 3
-        ? 4
-        : workspace.formatVersion === 2
-          ? 3
-          : 2,
+    formatVersion,
     ...(workspace.formatVersion === 2 || separateEffects ? { historyStart } : {}),
     historyLength: history.length,
     ...(resolvedCurrent?.sequence
@@ -970,11 +1140,13 @@ export function workspaceStorageHead(
 export function workspaceStorageEffectSnapshotsRow(
   workspace: VideoWorkspace
 ): VideoWorkspaceEffectSnapshotsRow | null {
-  if (
-    (workspace.formatVersion !== 4 && workspace.formatVersion !== 5) ||
-    workspace.effectSnapshots === undefined
-  )
-    return null;
+  return workspace.formatVersion === 4 || workspace.formatVersion === 5
+    ? effectRow(workspace)
+    : null;
+}
+
+function effectRow(workspace: SnapshotWorkspace): VideoWorkspaceEffectSnapshotsRow | null {
+  if (workspace.effectSnapshots === undefined) return null;
   return {
     aggregateId: workspace.aggregateId,
     ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
@@ -987,9 +1159,17 @@ export function workspaceStorageCurrentDocumentRow(
   workspace: VideoWorkspace,
   document?: ReviewDocument
 ): VideoWorkspaceCurrentDocumentRow {
-  if ((workspace.formatVersion !== 4 && workspace.formatVersion !== 5) || !workspace.baseline) {
+  if (workspace.formatVersion !== 4 && workspace.formatVersion !== 5)
     throw new Error('Current document requires a complete project baseline.');
-  }
+  return currentRow(workspace, document);
+}
+
+function currentRow(
+  workspace: SnapshotWorkspace,
+  document?: ReviewDocument
+): VideoWorkspaceCurrentDocumentRow {
+  if (!workspace.baseline)
+    throw new Error('Current document requires a complete project baseline.');
   return {
     aggregateId: workspace.aggregateId,
     ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
@@ -1010,28 +1190,44 @@ export function workspaceStorageRows(
   historyStart = 0,
   currentDocument?: ReviewDocument
 ): VideoWorkspaceHistoryRow[] {
-  const effectSnapshotsRow = workspaceStorageEffectSnapshotsRow(workspace);
+  return encodeRows(
+    workspace,
+    writableStorageVersion(workspace.formatVersion),
+    historyStart,
+    currentDocument
+  );
+}
+
+function encodeRows(
+  workspace: SnapshotWorkspace,
+  formatVersion: SnapshotVersion,
+  historyStart: number,
+  currentDocument?: ReviewDocument
+): VideoWorkspaceHistoryRow[] {
+  const effects = formatVersion >= 7 ? effectRow(workspace) : null;
   return [
-    ...(effectSnapshotsRow ? [effectSnapshotsRow] : []),
-    ...(workspace.formatVersion === 4 || workspace.formatVersion === 5
-      ? [workspaceStorageCurrentDocumentRow(workspace, currentDocument)]
-      : []),
-    workspaceStorageBaselineRow(workspace),
-    ...workspace.history.map((_operation, index) =>
-      workspaceStorageOperationRow(workspace, index, historyStart)
+    ...(effects ? [effects] : []),
+    ...(formatVersion >= 7 ? [currentRow(workspace, currentDocument)] : []),
+    baselineRow(workspace, formatVersion),
+    ...workspace.history.map((operation, index) =>
+      operationRow(workspace.aggregateId, historyStart + index + 1, operation, formatVersion < 9)
     ),
   ];
 }
 
 /** Encodes the complete baseline independently of unchanged immutable history rows. */
 export function workspaceStorageBaselineRow(workspace: VideoWorkspace): VideoWorkspaceHistoryRow {
+  return baselineRow(workspace, writableStorageVersion(workspace.formatVersion));
+}
+
+function baselineRow(
+  workspace: SnapshotWorkspace,
+  formatVersion: SnapshotVersion
+): VideoWorkspaceHistoryRow {
   return {
     aggregateId: workspace.aggregateId,
     ordinal: 0,
-    ...((workspace.formatVersion === 2 ||
-      workspace.formatVersion === 4 ||
-      workspace.formatVersion === 5) &&
-    workspace.baseline
+    ...((formatVersion === 3 || formatVersion >= 7) && workspace.baseline
       ? {
           baseline: workspace.baseline,
           ...(workspace.formatVersion === 2 ? { ui: workspace.advanced.ui } : {}),
@@ -1040,9 +1236,7 @@ export function workspaceStorageBaselineRow(workspace: VideoWorkspace): VideoWor
             : { recoveryV1: workspace.advanced.recoveryV1 }),
         }
       : { advanced: workspace.advanced }),
-    ...(workspace.formatVersion !== 4 &&
-    workspace.formatVersion !== 5 &&
-    workspace.effectSnapshots !== undefined
+    ...(formatVersion < 7 && workspace.effectSnapshots !== undefined
       ? { effectSnapshots: workspace.effectSnapshots }
       : {}),
   };
@@ -1054,13 +1248,24 @@ export function workspaceStorageOperationRow(
   index: number,
   historyStart = 0
 ): VideoWorkspaceHistoryRow {
+  writableStorageVersion(workspace.formatVersion);
   const operation = workspace.history[index];
   if (!operation) throw new Error('Missing retained operation row.');
+  return operationRow(workspace.aggregateId, historyStart + index + 1, operation, true);
+}
+
+function operationRow(
+  aggregateId: string,
+  ordinal: number,
+  operation: ReviewOperation,
+  compactGain: boolean
+): VideoWorkspaceHistoryRow {
   return {
-    aggregateId: workspace.aggregateId,
-    ordinal: historyStart + index + 1,
+    aggregateId,
+    ordinal,
+    // Preserve the exact operation whose bytes and references were counted for a ramp snapshot.
     operation:
-      operation.target === 'advancedContent'
+      compactGain && operation.target === 'advancedContent'
         ? (createReviewAdvancedContentOperation(operation) ?? operation)
         : operation,
   };

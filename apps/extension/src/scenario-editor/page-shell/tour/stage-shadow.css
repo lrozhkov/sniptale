@@ -50,7 +50,7 @@
   display: none;
 }
 .tour-camera-frame {
-  box-shadow: 0 0 0 100vmax #11182766;
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--sniptale-color-guide-ink) 40%, transparent);
   z-index: 5;
 }
 .tour-mask {

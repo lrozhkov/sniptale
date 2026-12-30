@@ -6,7 +6,7 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { initDB } from '../infrastructure/indexed-db/core';
 import { SYNC_CAPTURE_STORE, SYNC_OUTBOX_STORE } from '../infrastructure/indexed-db/core.stores';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
-import { captureProfileBounds } from './contracts';
+import { captureAttemptProfile, captureProfileBounds } from './contracts';
 import { parseSyncCaptureRecord } from './guards';
 import {
   matchesCapture,
@@ -22,7 +22,7 @@ export interface OutgoingDispatchAttempt {
   version: 1;
   kind: 'dispatch-attempt';
   /** Omitted legacy attempts retain the small source profile. */
-  rootKind?: 'scenario-project';
+  rootKind?: 'scenario-project' | 'video-project';
   key: string;
   createdAt: number;
   spaceId: string;
@@ -118,14 +118,15 @@ export function parseOutgoingDispatchAttempt(value: unknown): OutgoingDispatchAt
     !digest(captureSha256)
   )
     return null;
-  if (Object.hasOwn(value, 'rootKind') && value['rootKind'] !== 'scenario-project') return null;
-  const rootKind = value['rootKind'] === 'scenario-project' ? 'scenario-project' : undefined;
+  const rootKind = Object.hasOwn(value, 'rootKind') ? value['rootKind'] : undefined;
   const objects = parseObjects(value['objects'], rootKind);
   if (!objects || objects.some((item) => item.remoteKey === recordKey)) return null;
+  const profile = captureAttemptProfile(rootKind, objects.length);
+  if (Object.hasOwn(value, 'rootKind') && !profile.rootKind) return null;
   return {
     version: 1,
     kind: 'dispatch-attempt',
-    ...(rootKind ? { rootKind } : {}),
+    ...profile,
     key: value['key'],
     createdAt,
     spaceId,
@@ -152,9 +153,12 @@ export function matchesOutgoingDispatchPrepared(
   } catch {
     return false;
   }
-  const scenario = Array.isArray(root) && root[1] === 'scenario-project';
+  const profile = captureAttemptProfile(
+    Array.isArray(root) ? root[1] : null,
+    attempt.objects.length
+  );
   return (
-    (attempt.rootKind === 'scenario-project') === scenario &&
+    attempt.rootKind === profile.rootKind &&
     attempt.spaceId === prepared.spaceId &&
     attempt.operationId === prepared.operationId &&
     attempt.connectionGeneration === prepared.connectionGeneration &&
@@ -233,7 +237,10 @@ export async function commitOutgoingDispatchAttempt(
   const expected = parsePrepared(structuredClone(expectedPrepared));
   const detached: unknown = structuredClone(draft);
   const root: unknown = expected ? JSON.parse(expected.rootKey) : null;
-  const scenario = Array.isArray(root) && root[1] === 'scenario-project';
+  const attemptProfile = captureAttemptProfile(
+    Array.isArray(root) ? root[1] : null,
+    (expected?.objects.length ?? 0) + (expected?.retainedObjects?.length ?? 0)
+  );
   const proposed =
     isRecord(detached) &&
     bounded(detached['spaceId'], 256) &&
@@ -241,7 +248,7 @@ export async function commitOutgoingDispatchAttempt(
     uuid(detached['attemptId'])
       ? parseOutgoingDispatchAttempt({
           ...detached,
-          ...(scenario ? { rootKind: 'scenario-project' } : {}),
+          ...attemptProfile,
           profileCreatedAt: expected?.profileCreatedAt,
           captureSha256: expected?.captureSha256,
           kind: 'dispatch-attempt',

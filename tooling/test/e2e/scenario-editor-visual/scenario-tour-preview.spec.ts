@@ -2,7 +2,100 @@ import { switchScenarioMode } from './scenario-mode';
 import { expect } from '@playwright/test';
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import {
+  inspectOfflineScenario,
+  openScenarioOutput,
+  openVisualHarness,
+  scenarioFontWidth,
+  SCENARIO_VISUAL_VIEWPORTS,
+  stateOption,
+} from './scenario-editor-visual.helpers';
+
+// Compare the extension and the clean profile using the same Chromium text rasterizer.
+test.use({ channel: 'chromium' });
+
+for (const { name, size } of SCENARIO_VISUAL_VIEWPORTS) {
+  test(`tour library font matches authoring, preview and offline HTML at ${name}`, async ({
+    page,
+    hostOrigin,
+    browser,
+  }, info) => {
+    const t = createTranslator('en');
+    await openVisualHarness(page, hostOrigin, 'dark', 'en', size, 'compare', { tourFixture: '1' });
+    await switchScenarioMode(page, 'tour');
+    const panel = page.locator('#guide-inspector-panel');
+    const tab = (name: string) =>
+      panel.getByRole('navigation').getByRole('tab', { name, exact: true });
+    await tab(t('scenario.editor.tourObjects')).click();
+    await panel
+      .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })
+      .click();
+    await tab(t('scenario.editor.textLabel')).click();
+    const text = panel.getByRole('textbox', { name: t('scenario.editor.textLabel'), exact: true });
+    await text.fill('Пример Example');
+    await text.press('Tab');
+    await tab(t('scenario.editor.tourTextAppearance')).click();
+    await stateOption(
+      panel,
+      t('scenario.editor.tourUseCentralStyle'),
+      t('scenario.editor.customStyle')
+    ).click();
+    await panel
+      .getByRole('group', { name: 'Font', exact: true })
+      .getByRole('button', { name: 'Serif', exact: true })
+      .click();
+    const edit = page.locator('.tour-stage-host[data-view="edit"] [data-tour-hint-text]');
+    await expect(edit).toHaveText('Пример Example');
+    const width = await scenarioFontWidth(edit, 'face-literata');
+    const fontPanel = panel.locator('.sniptale-font-field').filter({
+      has: page.getByRole('group', { name: 'Font', exact: true }),
+    });
+    await fontPanel.hover();
+    await fontPanel.locator('[data-ui="font-toggle"]').click();
+    const menu = page.locator('[data-ui="font-menu"]');
+    await expect(menu).toHaveCSS('width', '272px');
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole('combobox')).toBeFocused();
+    await page.screenshot({ path: info.outputPath('tour-font-library.png'), fullPage: false });
+    await menu.getByRole('combobox').press('Escape');
+    await expect(panel.locator('[data-ui="font-trigger"]')).toBeFocused();
+    await page.screenshot({ path: info.outputPath('tour-font-inspector.png'), fullPage: false });
+    await page
+      .getByRole('button', { name: t('scenario.editor.tourPreviewSlide'), exact: true })
+      .click();
+    const preview = page.locator('.tour-stage-host[data-view="preview"] [data-tour-hint-text]');
+    expect(await scenarioFontWidth(preview, 'face-literata')).toBeCloseTo(width);
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
+    await openScenarioOutput(page, t('scenario.editor.exportTourHtml'));
+    await page
+      .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
+      .click();
+    const prepared = page.frameLocator('.tour-export-frame iframe').frameLocator('iframe');
+    expect(
+      await scenarioFontWidth(prepared.locator('[data-tour-hint-text]'), 'face-literata')
+    ).toBeCloseTo(width);
+    await inspectOfflineScenario(
+      page,
+      browser,
+      page.getByRole('button', { name: t('scenario.editor.htmlSave'), exact: true }),
+      info.outputPath('tour-fonts.html'),
+      async (offline) => {
+        const caption = offline.locator('[data-tour-hint-text]');
+        await expect(offline.locator('[data-tour-scene]')).toHaveCSS('opacity', '1');
+        await expect(caption).toBeVisible();
+        await expect(caption).toHaveText('Пример Example');
+        expect(await scenarioFontWidth(caption, 'face-literata')).toBeCloseTo(width);
+        await expect(offline.locator('[data-tour-font-licenses]')).toContainText(/Literata/iu);
+        await expect(offline.locator('.tour-toolbar')).toHaveCSS(
+          'font-family',
+          /Sniptale Interface/u
+        );
+        await offline.screenshot({ path: info.outputPath('tour-offline.png'), fullPage: false });
+      }
+    );
+  });
+}
 
 test('preview pointer interaction does not focus the surrounding editor canvas', async ({
   page,

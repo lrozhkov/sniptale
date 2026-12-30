@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { CompoundMenuItems } from '../../floating/compound-actions';
 import {
   ProductToolbarMenu,
   ProductToolbarMenuDivider,
@@ -151,6 +152,7 @@ function CanvasContextMenuSubmenuTrigger(props: {
           placement="side"
           style={resolveSubmenuStyle(props.side)}
         >
+          {props.item.compound ? <CompoundMenuItems {...props.item.compound} /> : null}
           {props.item.items.map((submenuItem) => (
             <ProductToolbarMenuItem
               key={submenuItem.id}

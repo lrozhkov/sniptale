@@ -255,7 +255,7 @@ it('can suppress row marks and pose summary while still revealing collapsed fiel
   expect(document.activeElement).toBe(fovInput);
 });
 
-it('groups Gallery camera controls and places the preview near lens focus', () => {
+it('keeps the Gallery pose preview mounted alongside independent focus controls', () => {
   const onChange = vi.fn();
   const pose: CameraPerspective = {
     ...DEFAULT_CAMERA_PERSPECTIVE,
@@ -264,10 +264,7 @@ it('groups Gallery camera controls and places the preview near lens focus', () =
     rotateY: -8,
     camera: { ...defaultVirtualCamera(), fov: 35 },
   };
-  const render = (
-    revealRequest: { field: 'fov' | 'x'; seq: number } | null,
-    previewGroup: 'pose' | 'lens' = 'pose'
-  ) =>
+  const render = (revealRequest: { field: 'fov' | 'x'; seq: number } | null) =>
     act(() =>
       root.render(
         <CameraFields
@@ -276,7 +273,6 @@ it('groups Gallery camera controls and places the preview near lens focus', () =
           preview={undefined}
           keyed={false}
           previewSurface={<div data-test-preview>Preview</div>}
-          previewGroup={previewGroup}
           orientationControls={<div data-test-orientation>Orientation</div>}
           opticsControls={<div data-test-optics>Optics</div>}
           depthControls={<div data-test-depth>Depth</div>}
@@ -291,7 +287,7 @@ it('groups Gallery camera controls and places the preview near lens focus', () =
         />
       )
     );
-  render(null, 'pose');
+  render(null);
   expect(host.querySelector('[data-camera-group="pose"] details')?.hasAttribute('open')).toBe(true);
   expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(true);
   expect(host.querySelector('[data-camera-group="focus"] details')?.hasAttribute('open')).toBe(
@@ -316,7 +312,8 @@ it('groups Gallery camera controls and places the preview near lens focus', () =
     host.querySelector(`input[aria-label="${translate('gallery.videoReview.camera_x')}"]`)
   ).toBeNull();
 
-  render({ field: 'x', seq: 1 }, 'lens');
+  const preview = host.querySelector('[data-test-preview]')!;
+  render({ field: 'x', seq: 1 });
   const xInput = host.querySelector<HTMLInputElement>(
     `input[aria-label="${translate('gallery.videoReview.camera_x')}"]`
   )!;
@@ -324,8 +321,13 @@ it('groups Gallery camera controls and places the preview near lens focus', () =
   expect(xInput).not.toBeNull();
   expect(document.activeElement).toBe(xInput);
   expect(host.querySelector('[data-camera-group="lens"] [data-test-optics]')).not.toBeNull();
-  expect(host.querySelector('[data-camera-group="focus"] [data-test-preview]')).not.toBeNull();
-  expect(host.querySelector('[data-camera-group="pose"] [data-test-preview]')).toBeNull();
+  expect(host.querySelector('[data-camera-group="pose"] [data-test-preview]')).toBe(preview);
+  act(() => host.querySelector<HTMLElement>('[data-camera-group="pose"] summary')!.click());
+  expect(host.querySelector('[data-camera-group="pose"] details')?.hasAttribute('open')).toBe(
+    false
+  );
+  expect(host.querySelector('[data-camera-group="pose"] [data-test-preview]')).toBe(preview);
+  expect(host.querySelector('[data-camera-group="focus"] [data-test-depth]')).not.toBeNull();
   expect(onChange).not.toHaveBeenCalled();
 });
 

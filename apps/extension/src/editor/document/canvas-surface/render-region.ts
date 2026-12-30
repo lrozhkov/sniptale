@@ -289,11 +289,19 @@ export class EditorCanvas extends EditorSelectionCanvas {
   renderDocumentCanvas(multiplier = 1): HTMLCanvasElement {
     if (!this.documentSize) return this.toCanvasElement(multiplier);
     const scale = this.presentationScale;
-    return this.toCanvasElement(multiplier / scale, {
+    const renderScale = multiplier / scale;
+    const viewportExtent = (length: number) => {
+      const extent = length * scale;
+      const pixels = Math.trunc(length * multiplier);
+      // Fabric multiplies again before the canvas truncates to whole pixels.
+      // Only compensate a lost pixel, including a downward-rounded division.
+      return extent * renderScale < pixels ? (pixels / renderScale) * (1 + Number.EPSILON) : extent;
+    };
+    return this.toCanvasElement(renderScale, {
       left: this.viewportTransform[4],
       top: this.viewportTransform[5],
-      width: this.documentSize.width * scale,
-      height: this.documentSize.height * scale,
+      width: viewportExtent(this.documentSize.width),
+      height: viewportExtent(this.documentSize.height),
     });
   }
 

@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest';
+import { sequenceBackupWorkspace } from '../review-workspaces/backup-restore.test-support';
 import { createVideoProjectEntry } from '../projects/index.test-support';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
 import {
+  reviewWorkspaceUsageKeys,
   withReviewWorkspaceUsage,
   withVideoProjectUsage,
   usageReferenceKey,
@@ -94,4 +96,26 @@ it('never trusts imported derived keys on an unsupported document', () => {
     withReviewWorkspaceUsage({ aggregateId: 'invalid', usageReferenceKeys: ['forged'] })
       .usageReferenceKeys
   ).toEqual([USAGE_INDEX_MARKER]);
+});
+
+it('indexes only active ramp media alongside retained project assets', () => {
+  const model = { ...sequenceBackupWorkspace(2), formatVersion: 7 as const };
+  model.advanced.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 640, height: 480 },
+    { width: 1920, height: 1080 }
+  );
+  for (const [cursor, active] of [
+    [0, ['recording:one']],
+    [1, ['recording:one', 'project-asset:two']],
+    [2, ['project-asset:two']],
+  ] as const) {
+    expect(new Set(reviewWorkspaceUsageKeys({ ...model, cursor }))).toEqual(
+      new Set([
+        USAGE_INDEX_MARKER,
+        ...active.map((id) => usageReferenceKey('library-asset', id)),
+        usageReferenceKey('project-asset', 'camera'),
+      ])
+    );
+  }
 });

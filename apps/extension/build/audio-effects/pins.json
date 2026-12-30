@@ -1,18 +1,18 @@
 {
   "version": 1,
-  "compiler": "2.90.19",
+  "compiler": "2.95.5",
   "compileArgs": "-I libraries/ -ftz 2",
   "packages": {
     "@grame/faustwasm": {
-      "version": "0.20.2",
-      "integrity": "sha512-Xtr5w73+3SVfXDA7HMATxQJy5wjfDRH10b6nHv1iximJQz4vnOh9D1f5z+l2kFKmuo5ZzkIOx9y5WI2/vtEI7w==",
+      "version": "0.25.1",
+      "integrity": "sha512-ACeThqZMw2cKRXZfiU583G+jTghpodD2KRMiE5bs9V/VzJqTWgzRwyJsla4IMNc1HAAOe8dUM1z0Hqu4QbXbKQ==",
       "files": {
-        "package.json": "c5a610bc31181e753bd9fccb9a88f4c493250ee1a55a9db56066830a418770dc",
-        "dist/esm/index.js": "aab25a0e405586b6ce614788f2edc473d7241d523f2a61fbf020ada14655ff1a",
-        "dist/esm/index.js.map": "89378855b7ec759a894a947844618f530670f60b451f1337b559f04f68986bd4",
-        "libfaust-wasm/libfaust-wasm.js": "82b9fe95a126afab27ccd8bdc0ac9f6c7191db569fef3d1b59cb873508797acc",
-        "libfaust-wasm/libfaust-wasm.wasm": "b047d7c2dd1e77392ee352a95db9df4bd81458c5ca58ccc67631476fe4b59573",
-        "libfaust-wasm/libfaust-wasm.data": "7f338f4d5006608241c875c38363348d42f9aeed5cbfa5cbb63828e5d4f912ed",
+        "package.json": "0f8f8dbae98f4411aad3af382e7914adc878823785403402b8ea58e993cf31ba",
+        "dist/esm/index.js": "b03dba3788b9544b787d1f90aeb227ce43a7593d417e5eb2cf46b9b9561f5927",
+        "dist/esm/index.js.map": "aa0e62daece1dbaf40eee2f57ca7432f68d2c315419bb08470df5d27c7ea732c",
+        "libfaust-wasm/libfaust-wasm.js": "ccb616a1a6183411418acde3354490f496fea1469be1134d72edf8c086a980a4",
+        "libfaust-wasm/libfaust-wasm.wasm": "72624822fcdeacccd83dabeb20af1439143ebf2d415f1c857f518dbb71823486",
+        "libfaust-wasm/libfaust-wasm.data": "3e6bb8001dc43d7f620212bf3229e3670222dfc29127096c738d78286905e8f2",
         "COPYING.txt": "5af8efd745a8c91bf99443662e85708866807dc2e01b08045f338d63e2839916"
       }
     },

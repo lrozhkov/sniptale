@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sniptale</title>
+    <link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-16.png" />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      media="(resolution > 1dppx)"
+      href="/icons/icon-32.png"
+    />
     <style>
       html,
       body {
@@ -50,7 +58,7 @@
         background: transparent;
         color: var(--sniptale-color-text-secondary);
         font: inherit;
-        cursor: pointer;
+        cursor: var(--sniptale-action-cursor, pointer);
       }
       button:hover {
         color: var(--sniptale-color-text-primary);

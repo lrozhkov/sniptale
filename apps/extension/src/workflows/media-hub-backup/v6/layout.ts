@@ -11,6 +11,7 @@ const MEDIA_HUB_BACKUP_PROJECT_LAYOUT = 'library-folders-v4';
 export const MEDIA_HUB_BACKUP_CURSOR_LAYOUT = 'library-folders-v5';
 export const MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT = 'library-folders-v6';
 export const MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT = 'library-folders-v7';
+export const MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT = 'library-folders-v8';
 export type MediaHubBackupLayout =
   | typeof MEDIA_HUB_BACKUP_LAYOUT
   | typeof MEDIA_HUB_BACKUP_PAYLOAD_LAYOUT
@@ -18,7 +19,20 @@ export type MediaHubBackupLayout =
   | typeof MEDIA_HUB_BACKUP_PROJECT_LAYOUT
   | typeof MEDIA_HUB_BACKUP_CURSOR_LAYOUT
   | typeof MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT
-  | typeof MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT;
+  | typeof MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT
+  | typeof MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT;
+
+/** Both layouts require a checked relationship between each project and its original. */
+export function isLinkedLibraryLayout(
+  value: unknown
+): value is
+  | typeof MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT
+  | typeof MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT {
+  return (
+    value === MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT ||
+    value === MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT
+  );
+}
 
 /** Admitted shared layouts use the same byte and alias resource profile. */
 export function isSharedBackupLayout(
@@ -28,13 +42,14 @@ export function isSharedBackupLayout(
   | typeof MEDIA_HUB_BACKUP_PROJECT_LAYOUT
   | typeof MEDIA_HUB_BACKUP_CURSOR_LAYOUT
   | typeof MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT
-  | typeof MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT {
+  | typeof MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT
+  | typeof MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT {
   return (
     value === MEDIA_HUB_BACKUP_SHARED_LAYOUT ||
     value === MEDIA_HUB_BACKUP_PROJECT_LAYOUT ||
     value === MEDIA_HUB_BACKUP_CURSOR_LAYOUT ||
     value === MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT ||
-    value === MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT
+    isLinkedLibraryLayout(value)
   );
 }
 
@@ -54,7 +69,7 @@ export function assertReviewProjectLayout(value: unknown, layout: MediaHubBackup
     layout !== MEDIA_HUB_BACKUP_PROJECT_LAYOUT &&
     layout !== MEDIA_HUB_BACKUP_CURSOR_LAYOUT &&
     layout !== MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT &&
-    layout !== MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT &&
+    !isLinkedLibraryLayout(layout) &&
     hasReviewProjectMetadata(value)
   )
     throw new Error('Review project metadata requires library-folders-v4.');
@@ -76,7 +91,7 @@ export function assertCursorAttachmentLayout(value: unknown, layout: MediaHubBac
   if (
     layout !== MEDIA_HUB_BACKUP_CURSOR_LAYOUT &&
     layout !== MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT &&
-    layout !== MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT &&
+    !isLinkedLibraryLayout(layout) &&
     hasCursorAttachmentMetadata(value)
   )
     throw new Error('Recording history attachments require library-folders-v5.');
@@ -93,7 +108,7 @@ export function hasImageHistoryMetadata(value: unknown): boolean {
 export function assertImageHistoryLayout(value: unknown, layout: MediaHubBackupLayout): void {
   if (
     layout !== MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT &&
-    layout !== MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT &&
+    !isLinkedLibraryLayout(layout) &&
     hasImageHistoryMetadata(value)
   )
     throw new Error('Image history requires library-folders-v6.');
@@ -111,7 +126,7 @@ function hasLinkedLibraryMetadata(value: unknown): boolean {
 
 /** Older archive layouts cannot publish a linked project or an explicit original claim. */
 export function assertLinkedLibraryLayout(value: unknown, layout: MediaHubBackupLayout): void {
-  if (layout !== MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT && hasLinkedLibraryMetadata(value))
+  if (!isLinkedLibraryLayout(layout) && hasLinkedLibraryMetadata(value))
     throw new Error('Linked Library roots require library-folders-v7.');
 }
 
@@ -120,6 +135,7 @@ export function resolveMediaHubBackupMetadataLayout(
   layout: MediaHubBackupLayout,
   value: unknown
 ): MediaHubBackupLayout {
+  if (layout === MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT) return layout;
   if (layout === MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT || hasLinkedLibraryMetadata(value))
     return MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT;
   if (layout === MEDIA_HUB_BACKUP_IMAGE_HISTORY_LAYOUT || hasImageHistoryMetadata(value))

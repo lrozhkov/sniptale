@@ -164,6 +164,7 @@ function AppearanceStep({ setup }: { setup: Setup }) {
                 <span
                   className="welcome-theme-sample"
                   data-theme-preview={value}
+                  data-theme={value === 'system' ? undefined : value}
                   aria-hidden="true"
                 >
                   <Icon size={24} />

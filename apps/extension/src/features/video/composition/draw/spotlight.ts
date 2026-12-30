@@ -103,17 +103,18 @@ export function sceneSpotlightOpeningClip(
 function maskCanvas(
   output: { width: number; height: number },
   role: string,
-  resources?: RenderResources
+  resources?: RenderResources,
+  willReadFrequently = true
 ): RenderCanvasLease {
   const size = {
     width: Math.max(1, Math.round(output.width)),
     height: Math.max(1, Math.round(output.height)),
   };
-  if (resources) return resources.canvas(role, size, { willReadFrequently: true });
+  if (resources) return resources.canvas(role, size, { willReadFrequently });
   const canvas = document.createElement('canvas');
   canvas.width = size.width;
   canvas.height = size.height;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const context = canvas.getContext('2d', { willReadFrequently });
   if (!context) {
     canvas.width = canvas.height = 0;
     throw new Error('Spotlight compositor is unavailable.');
@@ -390,11 +391,12 @@ export function createSceneSpotlightGpuDimMaterial(
   }
 }
 
-/** Rasterizes union coverage in bounded tiles; callers dispose both returned masks. */
+/** Canvas playback can punch a single opening directly. Union coverage uses bounded tiles. */
 export function createSceneSpotlightMasks(
   output: { width: number; height: number },
   frames: readonly SceneSpotlightLayer[],
-  resources?: RenderResources
+  resources?: RenderResources,
+  mode: 'stock' | 'playback' = 'stock'
 ): SceneSpotlightMasks {
   const leases: RenderCanvasLease[] = [];
   let disposed = false;
@@ -404,10 +406,29 @@ export function createSceneSpotlightMasks(
     for (const lease of leases) lease.release();
   };
   try {
-    const dim = maskCanvas(output, 'spotlight.dim', resources);
+    const single = frames.length === 1 ? frames[0] : undefined;
+    const composite = mode === 'playback' && !single?.blend ? single : undefined;
+    const dim = maskCanvas(output, 'spotlight.dim', resources, !composite);
     leases.push(dim);
-    const blur = maskCanvas(output, 'spotlight.blur', resources);
+    const blur = maskCanvas(output, 'spotlight.blur', resources, !composite);
     leases.push(blur);
+    if (composite) {
+      // One opening has no other protection region. Destination-out leaves its complement
+      // on each channel, including the fractional coverage of the projected window clip.
+      const paint = (mask: RenderCanvasLease, alpha: number) =>
+        rasterizeMaskOpening(
+          mask,
+          composite.opening,
+          composite.radius,
+          sceneSpotlightOpeningClip(composite, composite.clip),
+          sceneSpotlightNeedsClip(composite, composite.clip),
+          composite.projection,
+          alpha
+        );
+      paint(dim, Math.round(255 * composite.dim));
+      paint(blur, composite.blur > 0 ? 255 : 0);
+      return { dim: dim.canvas, blur: blur.canvas, radius: composite.blur, dispose };
+    }
     const groups: number[][] = [];
     const blends = new Map<string, number[]>();
     if (frames.length > 1)
@@ -439,7 +460,6 @@ export function createSceneSpotlightMasks(
           : (2 * frames.length + 2) * tileWidth * tileHeight * 4 +
               (2 * frames.length + groups.length + 1) * 8
       );
-      const single = frames.length === 1 ? frames[0] : undefined;
       const prefix = single ? null : new Float64Array(frames.length + 1);
       if (prefix) prefix[0] = 1;
       if (single)
@@ -598,11 +618,21 @@ function rasterizeMaskOpening(
   corner: number,
   bounds: SceneSpotlightClip | undefined,
   clipped: boolean,
-  projection: QuickEditHomography | undefined
+  projection: QuickEditHomography | undefined,
+  outsideAlpha?: number
 ) {
-  hole.context.clearRect(0, 0, hole.canvas.width, hole.canvas.height);
+  if (outsideAlpha === undefined) {
+    hole.context.clearRect(0, 0, hole.canvas.width, hole.canvas.height);
+  } else {
+    fillMaskAlpha(hole.context, hole.canvas.width, hole.canvas.height, outsideAlpha);
+    if (!outsideAlpha) return;
+  }
   hole.context.save();
   try {
+    if (outsideAlpha !== undefined) {
+      hole.context.globalCompositeOperation = 'destination-out';
+      hole.context.fillStyle = '#000';
+    }
     if (bounds && clipped) {
       if (bounds.outline) hole.context.clip(spotlightOutlinePath(bounds, projection));
       else if (projection)
@@ -619,7 +649,6 @@ function rasterizeMaskOpening(
         hole.context.clip();
       }
     }
-    // Positive coverage preserves the original fractional clip-edge semantics.
     hole.context.fill(
       projection
         ? projectedOpening(rect, corner, projection)
@@ -716,7 +745,9 @@ export function drawSceneSpotlights(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   scratch: HTMLCanvasElement | OffscreenCanvas | null,
   frames: readonly SceneSpotlightLayer[],
-  resources?: RenderResources
+  resources?: RenderResources,
+  acquirePlaybackMasks?: typeof createSceneSpotlightMasks,
+  acquireStockMasks?: typeof createSceneSpotlightMasks
 ) {
   if (
     frames.length <= 1 &&
@@ -737,10 +768,11 @@ export function drawSceneSpotlights(
   drawSpotlightLenses(context, canvas, frames, resources);
   const maskFrames = frames.filter((frame) => frame.dim > 0 || frame.blur > 0);
   if (!maskFrames.length) return;
-  const masks = createSceneSpotlightMasks(canvas, maskFrames, resources);
+  const acquire = acquirePlaybackMasks ?? acquireStockMasks ?? createSceneSpotlightMasks;
+  const masks = acquire(canvas, maskFrames, resources);
   try {
     if (masks.radius > 0) {
-      const layer = maskCanvas(canvas, 'spotlight.layer', resources);
+      const layer = maskCanvas(canvas, 'spotlight.layer', resources, !acquirePlaybackMasks);
       try {
         drawEdgePaddedBlur(layer.context, canvas, scratch, masks.radius, resources);
         layer.context.globalCompositeOperation = 'destination-in';

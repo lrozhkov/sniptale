@@ -35,6 +35,7 @@ const commands = {
   selectTool: vi.fn(),
   enterEditing: vi.fn(),
   finishEditing: vi.fn(),
+  exitEditing: vi.fn(),
   updateSettings: vi.fn(),
   setSelectionMethod: vi.fn(),
   setSelectionMode: vi.fn(),
@@ -117,6 +118,19 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+it('only offers the mask brushes and replaces color with stroke opacity while masking', () => {
+  update({ tool: 'brush', maskEditing: true, maskOpacity: 50 });
+  for (const name of ['brush', 'erase', 'maskOpacity']) expect(button(name)).not.toBeNull();
+  for (const name of ['fill', 'removeColor', 'restore', 'crop', 'flipHorizontal', 'adjustments'])
+    expect(button(name)).toBeNull();
+  expect(container.querySelector('.editor-raster-color')).toBeNull();
+  update({ tool: 'erase' });
+  expect(button('maskOpacity')).not.toBeNull();
+  update({ tool: 'brush', maskEditing: false });
+  expect(button('maskOpacity')).toBeNull();
+  expect(container.querySelector('.editor-raster-color')).not.toBeNull();
 });
 
 it('keeps seven tools visible and routes separate flips and exact-target adjustments', () => {
@@ -289,6 +303,16 @@ it('places accepted-selection commands in a separate strip and clears after copy
     'editor.raster.clearSelection',
   ]);
   expect(button('invertSelection')?.querySelector('svg')).not.toBeNull();
+});
+
+it('offers only selection for a filter mask and exits without editing pixels', () => {
+  update({ tool: 'select', filterMaskSelection: true, selection: 'active' });
+  for (const name of ['fill', 'brush', 'copySelected', 'flipHorizontal', 'createMask'])
+    expect(button(name)).toBeNull();
+  expect(button('confirmFilterMask')?.disabled).toBe(true);
+  click('exit');
+  expect(commands.exitEditing).toHaveBeenCalledOnce();
+  expect(commands.finishEditing).not.toHaveBeenCalled();
 });
 
 it('hides the action strip without a mask and keeps clear available for a static empty mask', () => {

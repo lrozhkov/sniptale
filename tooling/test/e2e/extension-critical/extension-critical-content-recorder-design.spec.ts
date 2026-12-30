@@ -1,4 +1,8 @@
-import { restoreScenarioRecorderFixture } from './extension-critical-page-toolbar.helpers';
+import {
+  clickRecorderControl,
+  inspectRecorderControl,
+  restoreScenarioRecorderFixture,
+} from './extension-critical-page-toolbar.helpers';
 import { DEFAULT_VIDEO_SETTINGS } from '@sniptale/runtime-contracts/video/types/defaults';
 import {
   CaptureMode,
@@ -242,27 +246,51 @@ async function movePointer(page: Page, target: Locator) {
 }
 
 async function createProject(page: Page, c: Composition, info: TestInfo) {
-  await ui(page, 'content.scenario.sidebar.project-button').click();
-  const picker = ui(page, 'content.scenario.sidebar.project-picker');
-  const input = picker.getByRole('textbox');
-  await input.fill('Query to clear without creating a project');
-  await picker.getByRole('button', { name: /Clear|Очистить/u }).click();
-  await expect(input).toHaveValue('');
-  await expect(input).toBeFocused();
-  await expect(ui(page, 'content.scenario.sidebar.project-picker.create-button')).toHaveCount(0);
-  await input.fill(projectName(c));
-  await canonicalCommand(ui(page, 'content.scenario.sidebar.project-picker.create-button'));
-  await capture(page, info, 'project-choice');
-  await ui(page, 'content.scenario.sidebar.project-picker.create-button').click();
-  await expect(picker).toHaveCount(0);
   const trigger = ui(page, 'content.scenario.sidebar.project-button');
+  const picker = ui(page, 'content.scenario.sidebar.project-picker');
+  await trigger.dispatchEvent('click');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(picker).toHaveCount(0);
+  await trigger.click();
+  await clickRecorderControl(page, 'search-input');
+  await page.keyboard.insertText('Query to clear without creating a project');
+  await clickRecorderControl(page, 'clear', /Clear|Очистить/u);
+  await expect
+    .poll(() => inspectRecorderControl(page, 'search-input'))
+    .toMatchObject({ value: '', focused: true });
+  await expect.poll(() => inspectRecorderControl(page, 'create-button')).toBeNull();
+  await page.keyboard.insertText(projectName(c));
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(() => inspectRecorderControl(page, 'create-button'))
+    .toMatchObject({
+      style: {
+        height: '32px',
+        'border-top-left-radius': '4px',
+        'border-top-right-radius': '4px',
+        'border-bottom-left-radius': '4px',
+        'border-bottom-right-radius': '4px',
+        'font-size': '13px',
+        'line-height': '18px',
+        'font-weight': '400',
+      },
+    });
+  await capture(page, info, 'project-choice');
+  await clickRecorderControl(page, 'create-button', tr(c, 'scenario.content.createProject'));
+  await expect(picker).toHaveCount(0);
   await expect(trigger).toHaveAttribute('title', projectName(c));
   await expect(trigger).toHaveAccessibleName(tr(c, 'scenario.content.projectButton'));
-  await trigger.click();
-  const row = ui(page, 'content.scenario.sidebar.project-picker.project');
-  await expect(row).toHaveAccessibleName(projectName(c));
-  await expect(row).toHaveAttribute('title', projectName(c));
-  await row.click();
+  await trigger.press('Enter');
+  await expect
+    .poll(() => inspectRecorderControl(page, 'project'))
+    .toMatchObject({
+      name: projectName(c),
+      title: projectName(c),
+    });
+  expect(await picker.evaluate((host) => host.shadowRoot === null && !host.hasChildNodes())).toBe(
+    true
+  );
+  await clickRecorderControl(page, 'project', projectName(c));
   await expect(picker).toHaveCount(0);
 }
 

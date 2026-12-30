@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   createFrameAnnotationSnapshot,
+  parseEditorFrameAnnotationSnapshot,
   parseFrameAnnotationSnapshot,
   parseSerializedFrameAnnotationSnapshot,
   serializeFrameAnnotationSnapshot,
@@ -46,6 +47,34 @@ it.each(['callout', 'step-badge'] as const)(
       });
   }
 );
+
+it('keeps body and title font references inside editor and raster snapshots only', () => {
+  const primary = createDefaultFrameCallout();
+  const additional = createDefaultFrameCallout();
+  primary.style.typography.fontFamily = 'face-marck';
+  additional.style.title.fontFamily = 'face-literata';
+  const snapshot = createFrameAnnotationSnapshot(
+    {
+      id: 'editor',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 80,
+      callout: primary,
+      additionalCallouts: [additional],
+    },
+    0
+  );
+  expect(parseFrameAnnotationSnapshot(snapshot)).toBeNull();
+  expect(
+    parseSerializedFrameAnnotationSnapshot(serializeFrameAnnotationSnapshot(snapshot))
+  ).toEqual(snapshot);
+  expect(parseEditorFrameAnnotationSnapshot(snapshot)).toEqual(snapshot);
+  additional.style.title.fontFamily = 'face-malformed';
+  expect(
+    parseEditorFrameAnnotationSnapshot({ ...snapshot, additionalCallouts: [additional] })
+  ).toBeNull();
+});
 
 it('rejects an unknown standalone kind without changing legacy frame snapshots', () => {
   const legacy = createFrameAnnotationSnapshot(

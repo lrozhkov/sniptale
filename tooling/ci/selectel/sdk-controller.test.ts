@@ -1,9 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { expect, it } from 'vitest';
+import YAML from 'yaml';
 
+import policy from '../../configs/ci/selectel-runner.json';
 import { validateSelectelProfilesForLane, validateSelectelQaProfiles } from './policy.mjs';
 
 const source = fs.readFileSync('tooling/ci/selectel/sdk-controller.py', 'utf8');
@@ -24,7 +28,6 @@ it('keeps cloud protocols in the pinned official OpenStack SDK', () => {
 });
 
 it('binds preemptibility, private networking, JIT, cleanup, and TTL proof', () => {
-  const policy = JSON.parse(fs.readFileSync('tooling/configs/ci/selectel-runner.json', 'utf8'));
   expect(policy.compute).not.toHaveProperty('allowedZones');
   expect(policy.compute).not.toHaveProperty('allowedFlavors');
   expect(policy.compute).not.toHaveProperty('allowedBootVolumeGiB');
@@ -72,7 +75,7 @@ it('binds preemptibility, private networking, JIT, cleanup, and TTL proof', () =
   expect(source).toContain('argument_pattern.fullmatch(argument)');
 });
 
-it('keeps reusable GitHub credentials out of user-data and denies candidate metadata access', () => {
+function renderCloudInit() {
   const script = [
     'import base64,runpy,sys,types',
     'module=types.ModuleType("openstack")',
@@ -90,12 +93,27 @@ it('keeps reusable GitHub credentials out of user-data and denies candidate meta
     encoding: 'utf8',
   });
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain('docker, pull, ghcr.io/lrozhkov/sniptale-qa@sha256:');
+  return result.stdout;
+}
+
+it('pins the Linux x64 runner archive and its checksum in cloud-init', () => {
+  const { version, archive, url, sha256 } = policy.runner;
+  expect(version).toMatch(/^\d+\.\d+\.\d+$/u);
+  expect(archive).toBe(`actions-runner-linux-x64-${version}.tar.gz`);
+  expect(url).toBe(`https://github.com/actions/runner/releases/download/v${version}/${archive}`);
+  const userData = renderCloudInit();
+  expect(userData).toContain(url);
+  expect(userData).toContain(sha256);
+});
+
+it('keeps reusable GitHub credentials out of user-data and denies candidate metadata access', () => {
+  const userData = renderCloudInit();
+  expect(userData).toContain('docker pull ghcr.io/lrozhkov/sniptale-qa@sha256:');
   const hostTools = JSON.parse(
     fs.readFileSync('tooling/configs/ci/selectel-host-tools.json', 'utf8')
   );
   for (const packageName of hostTools.packages) {
-    expect(result.stdout).toContain(packageName);
+    expect(userData).toContain(packageName);
   }
   expect(hostTools.checks.map((check: { command: string }) => check.command)).toEqual([
     'docker',
@@ -109,14 +127,119 @@ it('keeps reusable GitHub credentials out of user-data and denies candidate meta
     'zstd',
     'find',
   ]);
-  expect(result.stdout).toContain('DOCKER-USER');
-  expect(result.stdout).toContain('169.254.169.254/32');
-  expect(result.stdout).toContain('iptables --wait --check');
-  expect(result.stdout.indexOf('169.254.169.254/32')).toBeLessThan(
-    result.stdout.indexOf('./run.sh --jitconfig')
+  expect(userData).toContain('DOCKER-USER');
+  expect(userData).toContain('169.254.169.254/32');
+  expect(userData).toContain('iptables --wait --check');
+  expect(userData.indexOf('169.254.169.254/32')).toBeLessThan(
+    userData.indexOf('./run.sh --jitconfig')
   );
-  expect(result.stdout).not.toContain('docker login');
-  expect(result.stdout).not.toContain('RUNNER_IMAGE_TOKEN');
+  expect(userData).not.toContain('docker login');
+  expect(userData).not.toContain('RUNNER_IMAGE_TOKEN');
+});
+
+function runBootstrap(download: 'ok' | 'interrupted' | 'corrupt', runnerStatus = 0) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sniptale-runner-'));
+  try {
+    const digest = crypto.createHash('sha256').update('fixture').digest('hex');
+    const { runcmd } = YAML.parse(renderCloudInit().replace(policy.runner.sha256, digest));
+    // cloud-init writes strings verbatim and quotes each argument of an argv entry.
+    const script = runcmd
+      .map((entry: string | string[]) =>
+        typeof entry === 'string'
+          ? entry
+          : entry.map((arg) => "'" + arg.replaceAll("'", "'\\''") + "'").join(' ')
+      )
+      .join('\n')
+      .replaceAll('/tmp/', './')
+      .replaceAll('/opt/actions-runner', '.')
+      .replaceAll('/run/sniptale-jit', './jit')
+      .replaceAll('/var/lib/cloud/instance/', './');
+    fs.mkdirSync(path.join(root, 'scripts'));
+    for (const file of ['user-data.txt', 'scripts/runcmd']) {
+      fs.writeFileSync(path.join(root, file), 'one-shot-jit');
+    }
+    for (const tool of ['bash', 'cat', 'sha256sum']) {
+      fs.symlinkSync('/usr/bin/' + tool, path.join(root, tool));
+    }
+    const commands = [
+      'systemctl',
+      'useradd',
+      'usermod',
+      'mkdir',
+      'curl',
+      'tar',
+      'chown',
+      'docker',
+      'iptables',
+      'install',
+      'runuser',
+      'shred',
+      'rm',
+    ];
+    for (const command of commands) {
+      fs.writeFileSync(
+        path.join(root, command),
+        `#!/bin/sh
+echo ${command}
+case ${command} in
+  curl)
+    while [ "$1" != --output ]; do shift; done
+    [ "$2" = "./$ARCHIVE" ] && [ "$3" = "$RUNNER_URL" ] || exit 80
+    printf %s "$PAYLOAD" > "$2"
+    exit "$DOWNLOAD_STATUS" ;;
+  runuser)
+    [ "$6" = 'one-shot-jit' ] && [ ! -e user-data.txt ] && [ ! -e scripts/runcmd ] || exit 81
+    exit "$RUNNER_STATUS" ;;
+  shred) exit 1 ;;
+  rm)
+    for file do
+      case "$file" in
+        ./user-data.txt|./scripts/runcmd|./jit|"./$ARCHIVE") /bin/rm -f -- "$file" ;;
+      esac
+    done ;;
+esac
+`,
+        { mode: 0o700 }
+      );
+    }
+    const result = spawnSync('/bin/sh', [], {
+      cwd: root,
+      input: script,
+      encoding: 'utf8',
+      env: {
+        PATH: root,
+        RUNNER_STATUS: String(runnerStatus),
+        ARCHIVE: policy.runner.archive,
+        RUNNER_URL: policy.runner.url,
+        PAYLOAD: download === 'ok' ? 'fixture' : 'invalid',
+        DOWNLOAD_STATUS: download === 'interrupted' ? '22' : '0',
+      },
+    });
+    const retained = [policy.runner.archive, 'jit', 'user-data.txt', 'scripts/runcmd'].filter(
+      (file) => fs.existsSync(path.join(root, file))
+    );
+    return { ...result, retained };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+it.each([
+  ['interrupted', 22],
+  ['corrupt', 1],
+] as const)('rejects %s runner downloads before extraction or JIT setup', (download, status) => {
+  const result = runBootstrap(download);
+  expect(result.stdout).toContain('curl');
+  expect(result.stdout).not.toMatch(/^(tar|install|runuser)$/mu);
+  expect(result.status, result.stderr).toBe(status);
+  expect(result.retained).toEqual([]);
+});
+
+it.each([0, 37])('cleans up after verified runner startup and preserves exit %i', (status) => {
+  const result = runBootstrap('ok', status);
+  expect(result.status, result.stderr).toBe(status);
+  expect(result.stdout).toMatch(/: OK.*tar.*install.*runuser/su);
+  expect(result.retained).toEqual([]);
 });
 
 it('locks the controller image and complete SDK dependency closure', () => {

@@ -21,6 +21,23 @@ type Connection = {
     options: MediaHubBackupExportOptions;
     revision?: number;
   }): Promise<{ id: string; omitted: number }>;
+  read(
+    query:
+      | {
+          kind: 'library-download';
+          ticket: string;
+          target: { id: string; revision: string };
+          original: boolean;
+        }
+      | {
+          kind: 'library-zip';
+          ticket: string;
+          targets: { id: string; revision: string }[];
+          preserve: boolean;
+          relativeTo: string | null;
+          revision: string | null;
+        }
+  ): Promise<{ id: string }>;
   read(query: {
     kind: 'archive-summary';
     options: MediaHubBackupExportOptions;

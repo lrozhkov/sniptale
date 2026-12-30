@@ -25,6 +25,8 @@ beforeEach(() => {
   Object.assign(globalThis, {
     chrome: {
       action: {
+        setIcon: vi.fn().mockResolvedValue(undefined),
+        setBadgeTextColor: vi.fn().mockResolvedValue(undefined),
         setBadgeBackgroundColor: vi.fn(),
         setBadgeText: vi.fn(),
         setTitle: vi.fn(),

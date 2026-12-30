@@ -191,3 +191,37 @@ it('drops malformed legacy session records instead of bypassing the parser', asy
     ])
   );
 });
+
+it('refuses incomplete ownership for cleanup without losing readable sessions', async () => {
+  const valid = createStoredSession('project-1', 'Project', 'manual');
+  const pendingCapture = createStoredPendingScenarioCapture();
+  const strict = { requireCompleteOwnership: true };
+  await expect(readStoredScenarioSessions(strict)).resolves.toEqual(new Map());
+  browserStorageSessionGetMock.mockResolvedValueOnce({ 'scenario-tab-sessions': 'invalid' });
+  await expect(readStoredScenarioSessions(strict)).rejects.toThrow(
+    'Invalid Scenario session inventory'
+  );
+  for (const bad of [
+    { other: valid },
+    { '9': null },
+    { '9': { ...valid, pendingCapture: 'malformed' } },
+    { '9': { ...valid, session: { ...valid.session, pendingProjectSelection: true } } },
+    { '9': { ...valid, pendingCapture: { ...pendingCapture, pendingAssetId: '' } } },
+  ]) {
+    browserStorageSessionGetMock.mockResolvedValue({
+      'scenario-tab-sessions': { '7': valid, ...bad },
+    });
+    await expect(readStoredScenarioSessions(strict)).rejects.toThrow(
+      'Incomplete Scenario pending asset ownership'
+    );
+    expect((await readStoredScenarioSessions()).get(7)).toEqual(valid);
+  }
+  browserStorageSessionGetMock.mockResolvedValue({
+    'scenario-tab-sessions': { '7': { ...valid, pendingCapture }, '8': valid.session },
+  });
+  const result = await readStoredScenarioSessions(strict);
+  expect(result.get(7)?.pendingCapture).toEqual(pendingCapture);
+  expect(result.get(8)?.session).toEqual(valid.session);
+  expect(browserStorageSessionSetMock).not.toHaveBeenCalled();
+  expect(browserStorageSessionRemoveMock).not.toHaveBeenCalled();
+});

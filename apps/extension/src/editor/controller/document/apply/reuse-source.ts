@@ -1,7 +1,9 @@
 import { FabricImage, FabricObject, Group, type Canvas } from 'fabric';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { sameHistoryArray } from '@sniptale/foundation/history/equal';
+import { restorePixelMasks } from '../../../raster-editing/mask-pixels';
 import { restoreRasterPixelProjection } from '../../../raster-editing/pixel-projection';
+import { restoreImagePresentation } from '../../../objects/image-style';
 import { getSourceObject } from '../layers';
 import { serializeEditorCanvasObject } from '../serialization';
 import {
@@ -27,8 +29,10 @@ async function prepareRestoredObject<T extends FabricObject>(
   previousObjects: ReadonlyMap<string, FabricObject>
 ): Promise<T> {
   try {
+    await restorePixelMasks(object);
     await restoreRasterPixelProjection(object, previousObjects);
     await prepareStoredRasterEffects(object, reserve);
+    restoreImagePresentation(object);
     return object;
   } catch (error) {
     object.dispose();

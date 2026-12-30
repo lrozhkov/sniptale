@@ -27,10 +27,6 @@ export function registerContentRuntimeCleanup(cleanup: ContentRuntimeCleanup): v
   };
 }
 
-export function hasRegisteredContentRuntimeCleanup(): boolean {
-  return typeof getContentRuntimeGlobal()[CONTENT_RUNTIME_CLEANUP_KEY] === 'function';
-}
-
 /** Replace only pending preparation. Keep the last valid runtime until its replacement is ready. */
 export function registerContentRuntimePreparation(cancel: () => void): () => boolean {
   const runtime = getContentRuntimeGlobal();

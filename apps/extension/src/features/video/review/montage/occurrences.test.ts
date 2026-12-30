@@ -21,6 +21,18 @@ function fixture() {
   const label = {
     ...createReviewAnnotationTextClip('linked', 'Scene', 4, 8, 3),
     parent: shapeParent(shape.id, shape),
+    layerStyle: { mask: { sourceId: shape.id, inverted: false, feather: 1 } },
+  };
+  const group = {
+    id: 'group',
+    name: 'Scene',
+    members: [shape.id, label.id],
+    x: 0.5,
+    y: 0.5,
+    width: 0.4,
+    height: 0.3,
+    rotation: 60,
+    scale: 0.75,
   };
   const title = {
     ...createReviewAnnotationTextClip('free', 'Title', 2, 5, 0),
@@ -84,6 +96,7 @@ function fixture() {
       instances: [],
       shapeClips: [shape],
       textClips: [title, label],
+      graphicGroups: [group],
     },
     text: { version: 1 as const, fragments: [phrase] },
     zoom: { ...before.zoom, regions: [focus] },
@@ -150,6 +163,13 @@ it('keeps the phase and the parent of a copied title while retaining one free ti
   expect(lane.textClips![2]!.id).not.toBe(label.id);
   expect(lane.textClips![2]!.parent?.id).toBe(lane.shapeClips![1]!.id);
   expect(lane.textClips![1]!.parent?.id).toBe(shape.id);
+  expect(lane.textClips![2]!.layerStyle?.mask?.sourceId).toBe(lane.shapeClips![1]!.id);
+  expect(lane.graphicGroups).toHaveLength(2);
+  expect(lane.graphicGroups![1]).toEqual({
+    ...after.annotationEffects.graphicGroups[0],
+    id: expect.not.stringMatching(/^group$/),
+    members: [lane.shapeClips![1]!.id, lane.textClips![2]!.id],
+  });
   expect(lane.textClips![2]!.visualAnchor).toMatchObject([{ start: 12, end: 14, offset: 2 }]);
   expect(content.zoom.regions[1]!.visualAnchor).toMatchObject([{ start: 12, end: 14, offset: 2 }]);
   expect(content.text?.fragments[1]?.origin?.occurrenceId).toBe(

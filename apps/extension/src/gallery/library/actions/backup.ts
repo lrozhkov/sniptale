@@ -10,6 +10,8 @@ import {
   RetainedLibraryNotReadyError,
   prepareLibraryBackup,
 } from '../../../workflows/sync-transfer/retained-library';
+import { loadMaterializedCatalogSelections } from '../../../composition/persistence/sync-capture/catalog-admission';
+import type { PendingExportState } from '../types';
 import { runWithAssetResourceRead } from '../../../composition/persistence/assets/resource-sessions';
 import {
   createMediaHubBackupExportOptions,
@@ -26,47 +28,36 @@ import {
 } from '../../../workflows/media-hub-backup/index';
 import type { GalleryBackupExportController, GalleryImportController } from './controller-types';
 import type { GalleryItem } from '../items';
-import {
-  isGalleryRemoteItem,
-  isGalleryMediaItem,
-  isGalleryScenarioItem,
-  isGalleryVideoProjectItem,
-} from '../items';
+import { isGalleryRemoteItem } from '../items';
+import { folderItemKey, type FolderItem } from '../../../features/media-hub/folders/model';
+import { canMoveGalleryCard, galleryFolderItem } from '../folders/items';
 import { type GalleryBusyAction } from './shared';
 
 const activeImportAbortControllers = new Map<string, AbortController>();
 let importRunSequence = 0;
 
+export interface SelectedFolderBackup {
+  items: GalleryItem[];
+  id: string;
+  revision: string;
+}
+
 function buildSelectedBackupScope(
-  items: GalleryItem[]
+  items: FolderItem[]
 ): NonNullable<MediaHubBackupExportOptions['selected']> {
+  const media = new Set<string>();
+  const scenarios = new Set<string>();
+  const videos = new Set<string>();
+  for (const item of items) {
+    if (item.kind === 'scenario-project') scenarios.add(item.id);
+    else if (item.kind === 'scenario-export') scenarios.add(item.projectId!);
+    else if (item.kind === 'video-project') videos.add(item.id);
+    else media.add(item.id);
+  }
   return {
-    mediaAssetIds: [
-      ...new Set(
-        items
-          .filter(
-            (item) =>
-              isGalleryMediaItem(item) ||
-              item.type === 'quick-edit-project' ||
-              item.type === 'image-project'
-          )
-          .map((item) => item.entityId ?? item.id)
-      ),
-    ],
-    scenarioProjectIds: [
-      ...new Set(
-        items.flatMap((item) =>
-          item.type === 'scenario-export'
-            ? [item.project.id]
-            : isGalleryScenarioItem(item)
-              ? [item.entityId]
-              : []
-        )
-      ),
-    ],
-    videoProjectIds: [
-      ...new Set(items.filter(isGalleryVideoProjectItem).map((item) => item.entityId)),
-    ],
+    mediaAssetIds: [...media],
+    scenarioProjectIds: [...scenarios],
+    videoProjectIds: [...videos],
   };
 }
 
@@ -82,13 +73,22 @@ function hasSelectedBackupScope(
 }
 
 export function createSelectedBackupExportOptions(
-  items: GalleryItem[]
+  items: GalleryItem[],
+  folder?: SelectedFolderBackup
 ): MediaHubBackupExportOptions | null {
-  if (items.some(isGalleryRemoteItem)) return null;
-  const selected = buildSelectedBackupScope(items);
-  if (!hasSelectedBackupScope(selected)) return null;
+  const exact = new Map<string, FolderItem>();
+  for (const item of items) {
+    if (!canMoveGalleryCard(item)) continue;
+    const target = galleryFolderItem(item);
+    exact.set(folderItemKey(target), target);
+  }
+  const selected = buildSelectedBackupScope(items.map(galleryFolderItem));
+  if (!folder && !hasSelectedBackupScope(selected)) return null;
 
   return createMediaHubBackupExportOptions({
+    includeFolders: true,
+    folderItems: [...exact.values()],
+    ...(folder ? { folderIds: [folder.id], folderRevision: folder.revision } : {}),
     includeDrafts: items.some(
       (item) =>
         item.lifecycle?.storageClass === 'temporary' ||
@@ -99,37 +99,97 @@ export function createSelectedBackupExportOptions(
   });
 }
 
-function createInitialBackupExportOptions(
-  controller: GalleryBackupExportController
-): MediaHubBackupExportOptions {
+function onlyFolders(options: MediaHubBackupExportOptions) {
   return (
-    createSelectedBackupExportOptions(controller.state.selection.selectedItems) ??
-    createMediaHubBackupExportOptions()
+    options.scope === 'selected' &&
+    options.selected &&
+    !hasSelectedBackupScope(options.selected) &&
+    !!options.folderIds?.length
   );
+}
+
+type SelectedVersions = NonNullable<PendingExportState['selectedVersions']>;
+type BackupPlan = NonNullable<PendingExportState['preparation']>;
+
+function selectedVersions(items: GalleryItem[]): SelectedVersions {
+  const versions = new Map<string, SelectedVersions[number]>();
+  for (const item of items) {
+    if (!isGalleryRemoteItem(item)) continue;
+    const { selection } = item.remote;
+    const key = JSON.stringify([selection.rootKind, selection.rootId]);
+    const previous = versions.get(key)?.selection;
+    if (
+      item.remote.conflict ||
+      item.folderVersionConflict ||
+      (previous &&
+        (previous.operationId !== selection.operationId ||
+          previous.sourceDigest !== selection.sourceDigest))
+    )
+      throw new RetainedLibraryNotReadyError('conflict');
+    versions.set(key, {
+      selection,
+      draft: item.lifecycle?.storageClass === 'temporary',
+      web: item.kind === 'web-archive',
+    });
+  }
+  return [...versions.values()];
+}
+
+/** The prepared root must still represent the version shown in the selection dialog. */
+async function checkSelectedVersions(
+  plan: BackupPlan,
+  versions: SelectedVersions,
+  prepared: boolean
+) {
+  const missing = new Map(
+    plan.missing.map((entry) => [JSON.stringify([entry.rootKind, entry.rootId]), entry] as const)
+  );
+  const selections = versions.flatMap(({ selection }) => {
+    const next = missing.get(JSON.stringify([selection.rootKind, selection.rootId]));
+    if (!next || prepared) return [selection];
+    if (next.operationId !== selection.operationId || next.sourceDigest !== selection.sourceDigest)
+      throw new RetainedLibraryNotReadyError('revision-changed');
+    return [];
+  });
+  if (!selections.length) return;
+  const matches = await loadMaterializedCatalogSelections({ scope: plan.binding, selections });
+  if (matches.length !== selections.length)
+    throw new RetainedLibraryNotReadyError('revision-changed');
 }
 
 export function createExportBackupAction(
   controller: GalleryBackupExportController,
   withBusy: GalleryBusyAction
 ) {
-  return async () => {
-    if (controller.state.selection.selectedItems.some(isGalleryRemoteItem)) return;
+  return async (folder?: SelectedFolderBackup) => {
+    const items = folder?.items ?? controller.state.selection.selectedItems;
     const activeImport = controller.state.storage.activeImport;
     if (activeImport?.status === 'running' || activeImport?.status === 'cancelling') return;
     await withBusy(
       async () => {
         try {
-          const options = createInitialBackupExportOptions(controller);
+          const options =
+            createSelectedBackupExportOptions(items, folder) ??
+            createMediaHubBackupExportOptions({ includeFolders: true });
           const connection = backupConnection();
           if (connection) {
             const summary = await connection.read({ kind: 'archive-summary', options });
             controller.actions.surface.setPendingExport({ options, summary });
             return;
           }
-          const preparation = await planRetainedLibrary(options);
+          const preparation = onlyFolders(options) ? null : await planRetainedLibrary(options);
           if (preparation) {
-            controller.actions.surface.setPendingExport({ options, summary: null, preparation });
+            const versions = selectedVersions(items);
+            if (versions.length) await checkSelectedVersions(preparation, versions, false);
+            controller.actions.surface.setPendingExport({
+              options,
+              summary: null,
+              preparation,
+              ...(versions.length > 0 && { selectedVersions: versions }),
+            });
           } else {
+            if (items.some(isGalleryRemoteItem))
+              throw new RetainedLibraryNotReadyError('revision-changed');
             const summary = await inspectLocalMediaHubBackup(options);
             controller.actions.surface.setPendingExport({ options, summary });
           }
@@ -164,11 +224,27 @@ export function createConfirmExportBackupAction(controller: GalleryBackupExportC
             );
           } else
             await runWithAssetResourceRead(async () => {
-              const prepared = await prepareLibraryBackup(
-                options,
-                abortController.signal,
-                preparation?.authorization
-              );
+              const prepared = onlyFolders(options)
+                ? false
+                : await prepareLibraryBackup(
+                    options,
+                    abortController.signal,
+                    preparation?.authorization
+                  );
+              const versions = controller.state.storage.pendingExport?.selectedVersions;
+              if (versions?.length) {
+                if (!preparation || !prepared)
+                  throw new RetainedLibraryNotReadyError('revision-changed');
+                await checkSelectedVersions(
+                  preparation,
+                  versions.filter(
+                    (item) =>
+                      (options.includeDrafts || !item.draft) &&
+                      (options.includeWebSnapshots || !item.web)
+                  ),
+                  true
+                );
+              }
               if (!prepared) {
                 const summary = await inspectLocalMediaHubBackup(options);
                 abortController.signal.throwIfAborted();

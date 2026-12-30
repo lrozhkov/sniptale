@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { ReviewFeedbackProvider, ReviewFeedbackHost } from './feedback';
+import { translate } from '../../platform/i18n';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { boundAudioNames } from '../persistence/projects/library-audio-source';
@@ -12,6 +14,11 @@ import {
 } from '../../features/video/review/voiceover-edits';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 
+vi.mock('../../platform/i18n', async (original) => ({
+  ...(await original<typeof import('../../platform/i18n')>()),
+  translate: (await import('../../platform/i18n/catalog-fixture.test-support'))
+    .translateCatalogFixture,
+}));
 vi.mock('../persistence/media-library', () => ({
   listMediaLibrary: vi.fn(async () => []),
 }));
@@ -401,7 +408,8 @@ it('creates, selects, edits and removes original source automation with bounded 
   };
   let selected: string | null = null;
   let hook!: ReturnType<typeof useReviewAudio>;
-  const root = createRoot(document.createElement('div'));
+  const host = document.createElement('div');
+  const root = createRoot(host);
   function Harness() {
     hook = useReviewAudio({
       audio,
@@ -421,10 +429,22 @@ it('creates, selects, edits and removes original source automation with bounded 
   const run = (action: () => void) =>
     act(() => {
       action();
-      root.render(<Harness />);
+      root.render(
+        <ReviewFeedbackProvider>
+          <Harness />
+          <ReviewFeedbackHost />
+        </ReviewFeedbackProvider>
+      );
     });
   try {
-    act(() => root.render(<Harness />));
+    act(() =>
+      root.render(
+        <ReviewFeedbackProvider>
+          <Harness />
+          <ReviewFeedbackHost />
+        </ReviewFeedbackProvider>
+      )
+    );
     run(() => hook.setDefaultOriginalVolume(0.7));
     run(() => hook.setOriginalTool(true));
     run(() => {
@@ -448,15 +468,21 @@ it('creates, selects, edits and removes original source automation with bounded 
     run(() => {
       expect(hook.addOriginal({ kind: 'point', time: 1 })).toBe(false);
     });
-    expect(hook.originalFeedback).toBe('too-short');
+    expect(host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioTooShort')
+    );
     run(() => {
       expect(hook.addOriginal({ kind: 'range', start: 4, end: 6 })).toBe(false);
     });
-    expect(hook.originalFeedback).toBe('overlap');
+    expect(host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioOverlap')
+    );
     run(() => {
       expect(hook.addOriginal({ kind: 'range', start: 8, end: 9 })).toBe(false);
     });
-    expect(hook.originalFeedback).toBe('cut');
+    expect(host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioCut')
+    );
     run(() => hook.removeOriginal(id));
     expect(audio.original.ranges).toEqual([]);
     expect(selected).toBeNull();
@@ -482,7 +508,8 @@ it('keeps lane gains and mute independent of clip samples and enforces the sourc
     music: [],
   };
   let hook!: ReturnType<typeof useReviewAudio>;
-  const root = createRoot(document.createElement('div'));
+  const host = document.createElement('div');
+  const root = createRoot(host);
   function Harness() {
     hook = useReviewAudio({
       audio,
@@ -496,10 +523,22 @@ it('keeps lane gains and mute independent of clip samples and enforces the sourc
   const run = (action: () => void) =>
     act(() => {
       action();
-      root.render(<Harness />);
+      root.render(
+        <ReviewFeedbackProvider>
+          <Harness />
+          <ReviewFeedbackHost />
+        </ReviewFeedbackProvider>
+      );
     });
   try {
-    act(() => root.render(<Harness />));
+    act(() =>
+      root.render(
+        <ReviewFeedbackProvider>
+          <Harness />
+          <ReviewFeedbackHost />
+        </ReviewFeedbackProvider>
+      )
+    );
     run(() => hook.setLaneVolume('sfx', 0.6));
     run(() => hook.setLaneVolume('ambience', 0.25));
     run(() => hook.setLaneVolume('voiceover', 3));
@@ -533,7 +572,9 @@ it('keeps lane gains and mute independent of clip samples and enforces the sourc
     run(() => {
       expect(hook.addOriginal({ kind: 'range', start: 9, end: 10 })).toBe(false);
     });
-    expect(hook.originalFeedback).toBe('limit');
+    expect(host.querySelector('.sniptale-toast-warning')?.textContent).toBe(
+      translate('gallery.videoReview.originalAudioLimit')
+    );
     expect(audio.original.ranges).toHaveLength(512);
   } finally {
     act(() => root.unmount());
@@ -924,6 +965,57 @@ it('never looks up retained bindings without a project connection', async () => 
     await act(async () => root.render(<Harness />));
     await vi.dynamicImportSettled();
     expect(boundAudioNames).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('publishes the accepted speech operation once and leaves the music and manual fades intact', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clip = createQuickEditAudioClip({
+    id: 'voice',
+    assetId: 'asset',
+    timelineStart: 1,
+    duration: 2,
+    endMax: 10,
+  });
+  const initial: QuickEditAudioState = {
+    original: { muted: false, volume: 0.7 },
+    voiceover: [{ ...clip, fadeIn: 0.25, fadeOut: 0.4, volume: 0.9 }],
+    music: [{ ...clip, id: 'music' }],
+  };
+  let audio = initial;
+  const setAudio = vi.fn(
+    (update: (audio: QuickEditAudioState) => QuickEditAudioState, _discrete?: boolean) => {
+      audio = update(audio);
+    }
+  );
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewAudio>;
+  function Harness() {
+    hook = useReviewAudio({ audio, timelineDuration: 10, setAudio });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const edits = [
+      {
+        kind: 'voiceover' as const,
+        id: 'voice',
+        denoise: false,
+        phrases: [{ start: 0, end: 2, gain: 1.4, clarity: true }],
+      },
+    ];
+    act(() => hook.setSpeechEnhancement(edits));
+    expect(setAudio).toHaveBeenCalledExactlyOnceWith(expect.any(Function), true);
+    expect(audio).toEqual({ ...initial, speechEnhancement: edits });
+    act(() => hook.setSpeechEnhancement(undefined));
+    expect(audio).toEqual(initial);
+    act(() => hook.setSpeechEnhancement(edits));
+    act(() => hook.removeClip('voiceover', 'voice'));
+    expect(audio.speechEnhancement).toBeUndefined();
+    expect(audio.music).toEqual(initial.music);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

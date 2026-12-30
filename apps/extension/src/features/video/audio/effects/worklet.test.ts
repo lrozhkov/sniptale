@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { CanonicalAudioSource } from './source';
 import { parseAudioWorkletProcessorMessage } from '@sniptale/runtime-contracts/audio-effects';
 import type { AudioWorkletHostMessage } from '@sniptale/runtime-contracts/audio-effects';
+import { AUDIO_METER_PROCESSOR, parseAudioMeterWindow } from './meter';
 
 const sourceMode = vi.hoisted(() => ({
   enabled: false,
@@ -54,7 +55,7 @@ class Port {
   wait(kind: string) {
     return new Promise<void>((resolve) => this.listeners.set(kind, resolve));
   }
-  send(message: AudioWorkletHostMessage) {
+  send(message: AudioWorkletHostMessage | number) {
     this.onmessage?.(new MessageEvent('message', { data: message }));
   }
 }
@@ -63,6 +64,7 @@ interface Processor {
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
 }
 let Constructor: (new () => Processor) | undefined;
+let Meter: (new () => Processor) | undefined;
 beforeAll(async () => {
   vi.stubGlobal('sampleRate', 48000);
   vi.stubGlobal('currentFrame', 0);
@@ -72,12 +74,111 @@ beforeAll(async () => {
       port = new Port();
     }
   );
-  vi.stubGlobal('registerProcessor', (_name: string, factory: new () => Processor) => {
-    Constructor = factory;
+  vi.stubGlobal('registerProcessor', (name: string, factory: new () => Processor) => {
+    if (name === AUDIO_METER_PROCESSOR) Meter = factory;
+    if (name === 'sniptale-audio-processing-v1') Constructor = factory;
   });
   await import('./worklet');
 });
 afterAll(() => vi.unstubAllGlobals());
+
+it('measures every channel and retains the earliest overload separately from the loudest sample', () => {
+  if (!Meter) throw new Error('Missing output meter');
+  const meter = new Meter();
+  const left = new Float32Array(128);
+  const right = new Float32Array(128);
+  left[31] = -1;
+  right[14] = 0.5;
+  vi.stubGlobal('currentFrame', 128);
+  meter.port.send(-1);
+  meter.process([[left, right]], []);
+  meter.port.send(1);
+  meter.process([[left, right]], []);
+  expect(meter.port.messages).toEqual([]);
+  vi.stubGlobal('currentFrame', 256);
+  left[108] = 1.75;
+  right[3] = -1.125;
+  right[8] = 1.25;
+  meter.process([[left, right]], []);
+  expect(meter.port.messages.map(parseAudioMeterWindow)).toEqual([
+    {
+      generation: 1,
+      start: 128,
+      end: 384,
+      channels: [
+        { frame: 364, value: 1.75 },
+        { frame: 264, value: 1.25 },
+      ],
+      overload: { frame: 259, channel: 1, value: 1.125 },
+    },
+  ]);
+  vi.stubGlobal('currentFrame', 384);
+  meter.process([[left, right]], []);
+  expect(meter.port.messages).toHaveLength(1);
+  meter.port.send(0);
+  expect(meter.port.messages).toHaveLength(2);
+  meter.process([[left, right]], []);
+  meter.port.send(2);
+  expect(meter.port.messages).toHaveLength(2);
+});
+
+it('holds a single full-scale mono sample across a display interval without calling it clipping', () => {
+  if (!Meter) throw new Error('Missing output meter');
+  const meter = new Meter();
+  const mono = new Float32Array(128);
+  meter.port.send(5);
+  for (let i = 0; i < 15; i++) {
+    vi.stubGlobal('currentFrame', i * 128);
+    mono[77] = i === 1 ? -1 : 0;
+    meter.process([[mono]], []);
+  }
+  expect(meter.port.messages.map(parseAudioMeterWindow)).toEqual([
+    {
+      generation: 5,
+      start: 0,
+      end: 1920,
+      channels: [{ frame: 205, value: 1 }],
+      overload: null,
+    },
+  ]);
+  vi.stubGlobal('currentFrame', 1920);
+  meter.process([[mono]], []);
+  vi.stubGlobal('currentFrame', 2048);
+  meter.process([[mono, mono]], []);
+  meter.port.send(0);
+  expect(meter.port.messages.map(parseAudioMeterWindow).map((w) => w?.channels.length)).toEqual([
+    1, 1, 2,
+  ]);
+});
+
+it('rejects invalid sizes, missing overloads and impossible samples at the meter boundary', () => {
+  const peak = { frame: 100, value: 1.25 };
+  const block = {
+    generation: 1,
+    start: 0,
+    end: 128,
+    channels: [peak],
+    overload: { ...peak, channel: 0 },
+  };
+  expect(parseAudioMeterWindow(block)).toEqual(block);
+  for (const patch of [
+    { generation: -1 },
+    { start: 128 },
+    { end: 8193 },
+    { end: 100 },
+    { channels: [peak, peak, peak] },
+    { channels: [{ ...peak, value: NaN }] },
+    { channels: [peak, { ...peak, frame: 99 }] },
+    { overload: null },
+    { overload: { ...block.overload, channel: 1 } },
+    { overload: { ...block.overload, value: 1 } },
+    { overload: { ...block.overload, value: 2 } },
+    { overload: { ...block.overload, frame: 101 } },
+    { start: 95, overload: { ...block.overload, frame: 90 } },
+    { untrusted: true },
+  ])
+    expect(parseAudioMeterWindow({ ...block, ...patch })).toBeNull();
+});
 
 async function prime(startFrame = 0) {
   if (!Constructor) throw new Error('Actual processor did not register.');

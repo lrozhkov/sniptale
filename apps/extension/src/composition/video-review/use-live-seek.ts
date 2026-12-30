@@ -43,6 +43,7 @@ type Frame = Pick<
   'canvas' | 'release'
 >;
 type Renderer = {
+  readonly readingSource?: boolean;
   renderAtTime(
     time: number,
     signal: AbortSignal,
@@ -155,7 +156,7 @@ function canFailHandoff(
 
 /** Advisory samples use the presentation scheduler without driving the transport clock. */
 export function createReviewLiveSeekQueue(
-  open: (signal: AbortSignal) => Promise<Renderer>,
+  open: (signal: AbortSignal, idle: boolean) => Promise<Renderer>,
   present: (frame: Frame, time: number) => boolean | void,
   clear: () => void,
   onDispose: () => void = clear
@@ -171,7 +172,26 @@ export function createReviewLiveSeekQueue(
   let direction = 0;
   let disposed = false;
   let nextTick = 0;
+  let retargetUntil = 0;
   const ticks = new Set<number>();
+  const ensureOpen = async (idle = false) => {
+    if (disposed || renderer) return;
+    if (!opening) {
+      opening = open(controller.signal, idle)
+        .then((opened) => {
+          if (disposed) {
+            opened.dispose();
+            throw new ReviewObsoletePresentation();
+          }
+          renderer = opened;
+          return opened;
+        })
+        .finally(() => {
+          opening = null;
+        });
+    }
+    await opening;
+  };
   const scheduler = createReviewPreviewPresentation<
     number,
     Renderer,
@@ -196,29 +216,27 @@ export function createReviewLiveSeekQueue(
     sampleTime: (request) => request?.time ?? 0,
     async prepare(request) {
       admittedTime = request.time;
-      if (!renderer) {
-        if (!opening) {
-          const pending: Promise<Renderer> = open(controller.signal).then(
-            (opened) => {
-              if (opening === pending) opening = null;
-              if (disposed) {
-                opened.dispose();
-                throw new ReviewObsoletePresentation();
-              }
-              renderer = opened;
-              return opened;
-            },
-            (error) => {
-              if (opening === pending) opening = null;
-              throw error;
-            }
-          );
-          opening = pending;
-        }
-        await opening;
-      }
+      if (!renderer) await ensureOpen();
       if (disposed || !renderer) throw new ReviewObsoletePresentation();
       return { value: renderer, release() {} };
+    },
+    requestObsolete(request) {
+      // Only skip a distant, unfinished decode at the start of a sweep.
+      // Never interrupt a composed picture or a draft on the same pass.
+      return (
+        previous !== null &&
+        !previousOverride &&
+        Math.abs(request.time - previous) >= 0.25 &&
+        performance.now() < retargetUntil &&
+        renderer?.readingSource === true
+      );
+    },
+    canCapture(request) {
+      // Opening can span several pointer moves. Leave the latest request and its
+      // override in the scheduler.
+      if (request.time === previous) return true;
+      overrides.delete(request.time);
+      return false;
     },
     capture(_renderer, time) {
       const override = overrides.get(time);
@@ -238,6 +256,7 @@ export function createReviewLiveSeekQueue(
       };
     },
     publish(value, request) {
+      retargetUntil = 0;
       value.retained = present(value.frame, request.time) === true;
     },
     onError() {
@@ -265,6 +284,10 @@ export function createReviewLiveSeekQueue(
     });
   };
   return {
+    prime() {
+      // A speculative failure does not dismiss a valid picture. Demand can retry.
+      void ensureOpen(true).catch(() => undefined);
+    },
     request(time: number | null, override?: ReviewAdvisorySceneOverride) {
       if (disposed) return;
       if (time === null || !Number.isFinite(time) || time < 0) {
@@ -280,6 +303,9 @@ export function createReviewLiveSeekQueue(
         return;
       }
       let invalidated = false;
+      // Spend at most one third of the 200 ms interaction budget retargeting.
+      // Do not extend this window on each move, even during a long sweep.
+      if (previous === null) retargetUntil = performance.now() + 200 / 3;
       if (previous !== null) {
         const next = Math.sign(time - previous);
         if (next !== 0) {
@@ -677,7 +703,7 @@ export function useReviewLiveSeek(
     }
     if (!handoff.current && !resizeContinuity.current) dismiss();
     const owner = createReviewLiveSeekQueue(
-      async (signal) => {
+      async (signal, idlePreparation) => {
         const history =
           !input.montage?.layerContext && resource.historyProject && resource.telemetry
             ? createReviewRecordingRenderSource({
@@ -692,6 +718,7 @@ export function useReviewLiveSeek(
         try {
           const main = await createReviewPresentationMain({
             ...input,
+            idlePreparation,
             signal,
             readAsset: async (id) => {
               signal.throwIfAborted();
@@ -702,6 +729,9 @@ export function useReviewLiveSeek(
             ...(history ? { recordingHistory: history } : {}),
           });
           return {
+            get readingSource() {
+              return main.readingAdvisorySource;
+            },
             renderAtTime: (time, interest, override) =>
               main.renderAdvisoryAtTime(
                 time,
@@ -811,6 +841,42 @@ export function useReviewLiveSeek(
     cancelHandoff,
     syncVisibility,
   ]);
+  useEffect(() => {
+    // Let the player publish first. Never start a camera, archive or caption
+    // reader speculatively, or reopen devices throughout an edit gesture.
+    const owner = queue.current;
+    if (
+      !owner ||
+      !input?.advisorySourceUrl ||
+      input.renderer !== 'gpu' ||
+      !navigator.gpu ||
+      typeof window.requestIdleCallback !== 'function' ||
+      resizeBusy ||
+      input.effective.webcam ||
+      input.effective.captions ||
+      (!input.montage?.layerContext && resource.historyProject && resource.telemetry)
+    )
+      return;
+    let idle: number | undefined;
+    const timer = window.setTimeout(() => {
+      idle = window.requestIdleCallback(() => {
+        const frame = mainFrame.current;
+        if (
+          queue.current === owner &&
+          frame?.resource === resource &&
+          frame.currentScene === true &&
+          !document.hidden &&
+          !latest.current.blocked &&
+          !latest.current.resizeBusy
+        )
+          owner.prime();
+      });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [input, resource, resizeBusy]);
   useEffect(() => {
     const nextAnchor = enabled && !blocked ? latest.current.anchor : null;
     if (sameExactAnchorOrNull(previousAnchor.current, nextAnchor)) return;

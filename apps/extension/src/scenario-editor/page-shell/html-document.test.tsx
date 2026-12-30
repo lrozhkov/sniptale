@@ -13,7 +13,135 @@ import {
   createGuideParagraphs,
 } from '../../features/scenario/project/public';
 import { createTranslator } from '../../platform/i18n';
+import { FontBudgetExceeded, LibraryGlyphUnavailable } from '../../workflows/fonts/embed';
+import { SCENARIO_PREVIEW_MAX_BYTES } from '../../features/scenario/tour-player/preview-contract';
 import { buildGuideHtml } from './html-document';
+import { GuideFontUnavailableError, GuideHtmlBudgetError } from './document-appearance';
+
+const embed = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ css: '', licenses: '', approvals: new Map() })
+);
+const check = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('../../workflows/fonts/embed', async (original) => ({
+  ...(await original<typeof import('../../workflows/fonts/embed')>()),
+  embedLibraryFonts: embed,
+  assertPortableText: check,
+}));
+
+it('embeds selected guide and step fonts once with inert licenses and preserves the UI family', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  try {
+    const project = createGuideProject('Font guide');
+    project.style.font = 'face-literata';
+    const step = createGuideStep('Special', 'special');
+    step.styleOverrides.font = 'face-jetbrains';
+    step.blocks.push({ kind: 'text', id: 'help', paragraphs: createGuideParagraphs('Текст') });
+    project.items = [createGuideStep('Default', 'default'), step, { ...step, id: 'again' }];
+    const licenses = '</pre><script>alert(1)</script>';
+    embed.mockResolvedValueOnce({
+      css: '@font-face{font-family:"Sniptale-face-literata"}',
+      licenses,
+      approvals: new Map(),
+    });
+    const result = await buildGuideHtml(project, createTranslator('en'), 'light', {
+      rasters: [],
+      blocks: new Map(),
+    });
+    expect(embed).toHaveBeenLastCalledWith(
+      ['face-literata', 'face-jetbrains'],
+      SCENARIO_PREVIEW_MAX_BYTES
+    );
+    const usage = check.mock.lastCall?.[0] as Map<string, string>;
+    expect(usage.get('face-literata')).toContain('Font guide');
+    expect(usage.get('face-literata')).toContain('Default');
+    expect(usage.get('face-literata')).not.toContain('Текст');
+    expect(usage.get('face-jetbrains')).toContain('SpecialТекст');
+    const doc = new DOMParser().parseFromString(result.html, 'text/html');
+    expect(doc.querySelectorAll('script')).toHaveLength(1);
+    expect(doc.querySelector('[data-guide-font-licenses]')?.textContent).toBe(licenses);
+    expect(doc.querySelector('style')?.textContent).toContain(
+      '@font-face{font-family:"Sniptale-face-literata"}'
+    );
+    expect(doc.querySelector('h1')?.style.fontFamily).toContain('Sniptale-face-literata');
+    expect(doc.querySelector('article')?.style.getPropertyValue('--guide-font')).toContain(
+      'Sniptale-face-literata'
+    );
+    expect(
+      doc.querySelector<HTMLElement>('#guide-item-special')?.style.getPropertyValue('--guide-font')
+    ).toContain('Sniptale-face-jetbrains');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('validates visible default and explicit Golos text for export but leaves local reading available', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  try {
+    check.mockClear();
+    embed.mockClear();
+    const project = createGuideProject('Golos guide');
+    project.style.font = 'sans';
+    const step = createGuideStep('Explicit', 'explicit');
+    step.styleOverrides.font = 'face-golos';
+    step.blocks.push({ kind: 'text', id: 'help', paragraphs: createGuideParagraphs('漢') });
+    project.items = [
+      { kind: 'section', id: 'intro', title: 'Opening', paragraphs: [] },
+      createGuideStep('Inherited', 'inherited'),
+      step,
+    ];
+    const media = { rasters: [], blocks: new Map<string, number>() };
+    const t = createTranslator('en');
+    check.mockRejectedValueOnce(new LibraryGlyphUnavailable('漢'));
+    await expect(buildGuideHtml(project, t, 'light', media)).rejects.toMatchObject({
+      character: '漢',
+    });
+    const usage = check.mock.lastCall?.[0] as Map<string, string>;
+    expect([...usage.keys()]).toEqual(['face-golos']);
+    expect(usage.get('face-golos')).toMatch(/Golos guideOpening.*Inherited.*Explicit漢/u);
+    const view = await buildGuideHtml(project, t, 'light', media, undefined, 'local-view');
+    expect(view.html).toContain('漢');
+    expect(check).toHaveBeenCalledOnce();
+    const saved = await buildGuideHtml(project, t, 'light', media);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(embed).not.toHaveBeenCalled();
+    expect(saved.html.match(/@font-face/gu)).toHaveLength(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('allows legacy serif locally but refuses it or unavailable library faces in standalone HTML', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  try {
+    const project = createGuideProject('Guide');
+    const step = createGuideStep('Old', 'old');
+    project.items = [step];
+    step.styleOverrides.font = 'serif';
+    const media = { rasters: [], blocks: new Map<string, number>() };
+    const t = createTranslator('en');
+    await expect(buildGuideHtml(project, t, 'light', media)).rejects.toMatchObject({
+      legacy: true,
+    });
+    const view = await buildGuideHtml(project, t, 'light', media, undefined, 'local-view');
+    expect(view.html).toContain('Georgia');
+    step.styleOverrides.font = 'face-literata';
+    check.mockRejectedValueOnce(new Error('Unsupported glyph'));
+    await expect(buildGuideHtml(project, t, 'light', media)).rejects.toBeInstanceOf(
+      GuideFontUnavailableError
+    );
+    embed.mockRejectedValueOnce(new Error('Missing local file'));
+    await expect(buildGuideHtml(project, t, 'light', media)).rejects.toBeInstanceOf(
+      GuideFontUnavailableError
+    );
+    embed.mockRejectedValueOnce(new FontBudgetExceeded());
+    await expect(buildGuideHtml(project, t, 'light', media)).rejects.toBeInstanceOf(
+      GuideHtmlBudgetError
+    );
+    expect(step.styleOverrides.font).toBe('face-literata');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it('serializes canonical content safely with local styles, fonts and private image markers', async () => {
   vi.stubGlobal('crypto', webcrypto);
@@ -325,17 +453,19 @@ it.each(['en', 'ru'] as const)(
   }
 );
 
-it('preserves authored serif selection without changing the project on export', async () => {
+it('preserves the original serif document for local viewing and refuses new standalone exports', async () => {
   vi.stubGlobal('crypto', webcrypto);
   try {
     const project = createGuideProject('Serif guide');
     project.style.font = 'serif';
     project.items = [createGuideStep('Serif step')];
     const saved = JSON.stringify(project);
-    const result = await buildGuideHtml(project, createTranslator('en'), 'light', {
-      rasters: [],
-      blocks: new Map(),
+    const media = { rasters: [], blocks: new Map<string, number>() };
+    const t = createTranslator('en');
+    await expect(buildGuideHtml(project, t, 'light', media)).rejects.toMatchObject({
+      legacy: true,
     });
+    const result = await buildGuideHtml(project, t, 'light', media, undefined, 'local-view');
     const doc = new DOMParser().parseFromString(result.html, 'text/html');
     expect(doc.querySelector('article')?.style.getPropertyValue('--guide-font')).toBe(
       'Georgia, "Times New Roman", serif'

@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  reviewContainerCodecs,
+  reviewEncoderCodecs,
+} from '../../features/video/review/output-codecs';
 import { parseRecordingTelemetryEntry } from '../../composition/persistence/recordings/telemetry.guards';
 import type { LoadedReview } from '../../composition/video-review/use-session';
 import { sameReviewValue } from '../../features/video/review/history-value';
@@ -124,7 +128,7 @@ export function projectSequenceResources(
   };
 }
 
-const output = z.enum(['avc', 'hevc', 'vp8', 'vp9']);
+const output = z.enum(reviewEncoderCodecs);
 const audio = z.enum(['aac', 'opus']).nullable();
 const packetIndex = z.strictObject({
   duration: z.number().positive(),
@@ -139,7 +143,10 @@ const packetIndex = z.strictObject({
   supportedVideoCodecs: z.array(output),
   processedAudioCodec: audio,
   processedVideoCodec: output.nullable(),
-  outputCodecs: z.strictObject({ mp4: z.array(output), webm: z.array(output) }),
+  outputCodecs: z.strictObject({
+    mp4: z.array(z.enum(reviewContainerCodecs.mp4)),
+    webm: z.array(z.enum(reviewContainerCodecs.webm)),
+  }),
   outputAudioCodecs: z.strictObject({ mp4: audio, webm: z.literal('opus').nullable() }),
 });
 const reply = z.strictObject({

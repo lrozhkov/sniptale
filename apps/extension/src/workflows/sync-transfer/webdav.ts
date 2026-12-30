@@ -2,6 +2,11 @@ import { createObject, getBasicAuthHeaders, makeCollection, propfind } from 'tsd
 
 import { SyncRemoteError } from './remote-store';
 import {
+  readWebdavListing,
+  WEBDAV_METADATA_LIMIT,
+  type WebdavListingTarget,
+} from './webdav-listing';
+import {
   parseSyncWorkspaceMarker,
   SYNC_WORKSPACE_MARKER_KEY,
 } from '../../contracts/sync-workspace';
@@ -21,7 +26,7 @@ type WebdavAuthentication =
   | { kind: 'basic'; username: string; password: string }
   | { kind: 'bearer'; accessToken: string };
 
-const METADATA_LIMIT = 8 * 1024 * 1024;
+const HISTORY_COLLECTION = /^\.sniptale\/[a-f0-9]{64}\/(?:records|folders-v1)$/u;
 
 function statusOf(error: unknown): number | null {
   return typeof error === 'object' &&
@@ -199,28 +204,32 @@ function directory(item: Record<string, unknown>): boolean {
   return Object.hasOwn(resourceType, 'collection');
 }
 
-function fileSize(item: Record<string, unknown>): number {
-  const size = property(item, 'getcontentlength');
+function fileSize(size: unknown): number {
   if (typeof size !== 'string' || !/^\d+$/.test(size) || !Number.isSafeInteger(Number(size))) {
     throw new SyncRemoteError('invalid-response');
   }
   return Number(size);
 }
 
-function entries(value: unknown): Record<string, unknown>[] {
+function entries(value: unknown, listing = false): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new SyncRemoteError('invalid-response');
   return value.map((item) => {
     if (!record(item) || item['ok'] !== true || typeof item['status'] !== 'number') {
+      if (listing && statusOf(item) === 404) throw new SyncRemoteError('invalid-response');
       throw failure(item);
     }
     return item;
   });
 }
 
-function clientFetch(root: URL, options: WebdavRemoteStoreOptions): typeof fetch {
+function clientFetch(root: URL, options: WebdavRemoteStoreOptions) {
   const authentication = options.authentication;
   const request = options.request;
-  return async (input, options) => {
+  return async (
+    input: RequestInfo | URL,
+    options?: RequestInit,
+    history?: WebdavListingTarget
+  ): Promise<Response> => {
     if (typeof input !== 'string' || !(options?.signal instanceof AbortSignal)) {
       throw new SyncRemoteError('invalid-response');
     }
@@ -278,8 +287,19 @@ function clientFetch(root: URL, options: WebdavRemoteStoreOptions): typeof fetch
       return new Response(null, { status: response.status, headers: response.headers });
     }
     if (options.method !== 'PROPFIND') return response;
+    if (requestHeaders.get('Depth') === '1') {
+      if (response.status !== 207) {
+        await discard(response);
+        throw new SyncRemoteError('invalid-response');
+      }
+      if (history) {
+        await readWebdavListing(response, options.signal, history);
+        // tsdav calls text() for every request. Its transport has already consumed this body.
+        return new Response(null, { status: 207 });
+      }
+    }
     const length = response.headers.get('content-length');
-    if (length !== null && /^\d+$/.test(length) && Number(length) > METADATA_LIMIT) {
+    if (length !== null && /^\d+$/.test(length) && Number(length) > WEBDAV_METADATA_LIMIT) {
       await discard(response);
       throw new SyncRemoteError('metadata-limit');
     }
@@ -288,7 +308,7 @@ function clientFetch(root: URL, options: WebdavRemoteStoreOptions): typeof fetch
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           bytes += chunk.byteLength;
-          if (bytes > METADATA_LIMIT) throw new SyncRemoteError('metadata-limit');
+          if (bytes > WEBDAV_METADATA_LIMIT) throw new SyncRemoteError('metadata-limit');
           controller.enqueue(chunk);
         },
       })
@@ -338,6 +358,36 @@ function checkedDepthZeroEntry(result: unknown, root: URL, key: string) {
   return item;
 }
 
+function listing(root: URL, prefix: string) {
+  const page: SyncRemotePage = { objects: [], prefixes: [], nextCursor: null };
+  const seen = new Set<string>();
+  const base = prefix ? `${prefix}/` : '';
+  return {
+    accept(href: unknown, isDirectory: boolean, contentLength: unknown) {
+      const key = listedKey(href, root);
+      if (seen.has(key)) throw new SyncRemoteError('invalid-response');
+      seen.add(key);
+      if (key === prefix) {
+        if (!isDirectory) throw new SyncRemoteError('invalid-response');
+        return;
+      }
+      if (!key.startsWith(base) || key.slice(base.length).includes('/') || key === '')
+        throw new SyncRemoteError('invalid-response');
+      if (isDirectory) page.prefixes.push(`${key}/`);
+      else page.objects.push({ key, size: fileSize(contentLength) });
+    },
+    deny(status: number): never {
+      // Only a missing collection itself may be treated as an empty catalog.
+      if (status === 404) throw new SyncRemoteError('invalid-response');
+      throw failure({ status });
+    },
+    finish() {
+      if (!seen.has(prefix)) throw new SyncRemoteError('invalid-response');
+      return page;
+    },
+  };
+}
+
 /** Probe an existing HTTPS directory. The caller owns host authorization and request cancellation. */
 export async function createWebdavRemoteStore(
   options: WebdavRemoteStoreOptions,
@@ -373,34 +423,27 @@ export async function createWebdavRemoteStore(
           if (prefix === '/') throw new SyncRemoteError('invalid-key');
           const normalized = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
           const url = objectUrl(normalized, true);
+          const target = listing(root, normalized);
+          const history = HISTORY_COLLECTION.test(normalized);
           const result: unknown = await propfind({
             url,
             depth: '1',
             props: { 'd:resourcetype': {}, 'd:getcontentlength': {} },
-
             fetchOptions: { signal: requestSignal },
-            fetch: guardedFetch,
+            fetch: history ? (input, init) => guardedFetch(input, init, target) : guardedFetch,
           });
           requestSignal.throwIfAborted();
-          const page: SyncRemotePage = { objects: [], prefixes: [], nextCursor: null };
-          const seen = new Set<string>();
-          for (const item of entries(result)) {
-            const key = listedKey(item['href'], root);
-            if (seen.has(key)) throw new SyncRemoteError('invalid-response');
-            seen.add(key);
-            const isDirectory = directory(item);
-            if (key === normalized) {
-              if (!isDirectory) throw new SyncRemoteError('invalid-response');
-              continue;
+          if (!history) {
+            for (const item of entries(result, true)) {
+              const isDirectory = directory(item);
+              target.accept(
+                item['href'],
+                isDirectory,
+                isDirectory ? undefined : property(item, 'getcontentlength')
+              );
             }
-            const base = normalized ? `${normalized}/` : '';
-            if (!key.startsWith(base) || key.slice(base.length).includes('/') || key === '') {
-              throw new SyncRemoteError('invalid-response');
-            }
-            if (isDirectory) page.prefixes.push(`${key}/`);
-            else page.objects.push({ key, size: fileSize(item) });
           }
-          return page;
+          return target.finish();
         } catch (error) {
           throw failure(error, requestSignal);
         }
@@ -421,7 +464,7 @@ export async function createWebdavRemoteStore(
           if (!record(resourceType) || Object.keys(resourceType).length !== 0) {
             throw new SyncRemoteError('invalid-response');
           }
-          return { size: fileSize(item) };
+          return { size: fileSize(property(item, 'getcontentlength')) };
         } catch (error) {
           throw failure(error, requestSignal);
         }

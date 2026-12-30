@@ -71,6 +71,16 @@ export function syncSelectionToolSettingsFromObject(
   type: EditorObjectType
 ): void {
   switch (type) {
+    case 'compound-shape': {
+      const style = object.sniptaleCompoundShape?.style;
+      if (style)
+        useEditorStore.getState().updateSelectionDrawingToolSettings('shape', {
+          color: style.stroke,
+          fillColor: style.fill,
+          width: style.strokeWidth,
+        });
+      break;
+    }
     case 'transparent-base':
     case 'browser-frame':
     case 'frame-annotation':

@@ -46,11 +46,7 @@ export function PaintSelectorTrigger(props: {
       ? `linear-gradient(${preview ?? props.draft.color}, ${preview ?? props.draft.color})`
       : serializePaintToCss(props.draft);
   const previewStyle = {
-    backgroundColor: '#fff',
-    backgroundImage: [
-      previewImage,
-      'conic-gradient(#d1d5db 25%, #fff 0 50%, #d1d5db 0 75%, #fff 0)',
-    ].join(', '),
+    backgroundImage: `${previewImage}, var(--sniptale-swatch-checkerboard)`,
     backgroundSize: '100% 100%, 8px 8px',
   };
   if (props.draft.kind === 'gradient' && (inspector || props.variant === 'swatch')) {
@@ -172,7 +168,7 @@ export function PaintSelectorTrigger(props: {
     >
       <span
         className={[
-          'rounded-[8px] border bg-white p-[2px] shadow-sm',
+          'rounded-[8px] border bg-[var(--sniptale-color-surface-panel)] p-[2px] shadow-sm',
           'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_85%,transparent)]',
         ].join(' ')}
       >

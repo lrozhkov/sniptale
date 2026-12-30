@@ -13,10 +13,12 @@ const {
   log,
   cleanupProbe,
   cleanupVideoCache,
+  cleanupFonts,
   readWake,
   writeWake,
 } = vi.hoisted(() => ({
   cleanupProbe: vi.fn(),
+  cleanupFonts: vi.fn(),
   cleanupVideoCache: vi.fn(async () => ({ removedCount: 1 })),
   log: vi.fn(),
   usageIndex: vi.fn(),
@@ -31,6 +33,9 @@ const {
   settings: vi.fn(async () => ({ localStoragePolicy: {} })),
   readWake: vi.fn<() => Promise<{ nextAt: number; blockedClaim?: string } | undefined>>(),
   writeWake: vi.fn<(value: { nextAt: number; blockedClaim?: string }) => Promise<void>>(),
+}));
+vi.mock('../../composition/persistence/font-library/cleanup', () => ({
+  cleanupRetiredFonts: cleanupFonts,
 }));
 vi.mock('../../composition/persistence/video-preview-cache', () => ({
   cleanupVideoPreviewCache: cleanupVideoCache,
@@ -102,6 +107,7 @@ it('defers optional housekeeping for an open reader but still recovers publicati
   expect(drafts).not.toHaveBeenCalled();
   expect(trash).not.toHaveBeenCalled();
   expect(collectOriginals).not.toHaveBeenCalled();
+  expect(cleanupFonts).not.toHaveBeenCalled();
   expect(collect).not.toHaveBeenCalled();
   expect(recover).toHaveBeenCalledOnce();
 });
@@ -164,6 +170,10 @@ it('retries unreleased project originals after publication recovery regardless o
   await maintainLibraryAssets(signal);
   expect(trash).toHaveBeenCalledWith(policy, expect.any(Number), signal);
   expect(collectOriginals).toHaveBeenCalledExactlyOnceWith(signal);
+  expect(cleanupFonts).toHaveBeenCalledExactlyOnceWith(signal);
+  expect(recover.mock.invocationCallOrder[0]).toBeLessThan(
+    cleanupFonts.mock.invocationCallOrder[0]!
+  );
   expect(recover.mock.invocationCallOrder[0]).toBeLessThan(
     collectOriginals.mock.invocationCallOrder[0]!
   );

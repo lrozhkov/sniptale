@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../../features/video/review/speed-ramp-storage';
 import { decodePortableImageHistory, projectImageHistoryMetadata } from './image-history';
 import { MAX_EXPANDED_ROOT_METADATA_BYTES } from '../contracts';
 import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
@@ -13,7 +14,7 @@ import { decodePortableEditorDocument, type PortableEditorDocument } from './edi
 import {
   parsePortableMediaMetadata,
   type PortableAggregatePresentation,
-  type PortableMediaMetadata,
+  type ArchiveMediaMetadata,
 } from './media';
 import {
   parsePortableScenarioProjectMetadata,
@@ -81,7 +82,7 @@ function createRoleInventory(
 type RoleInventory = ReturnType<typeof createRoleInventory>;
 
 async function collectMediaRoles(
-  metadata: PortableMediaMetadata,
+  metadata: ArchiveMediaMetadata,
   { body, pointer, document, presentation, nativeMimeTypes }: RoleInventory,
   reader: ArchiveReader | null
 ) {
@@ -238,7 +239,8 @@ function collectVideoRoles(
 async function collectTypedInventory(
   envelope: MediaHubBackupRootEnvelope,
   reader: ArchiveReader | null,
-  sharedObjects: readonly MediaHubBackupSharedObject[]
+  sharedObjects: readonly MediaHubBackupSharedObject[],
+  reviewReader?: RampFormat
 ) {
   const inventory = createRoleInventory(envelope, sharedObjects);
   const descriptor = envelope.descriptor;
@@ -257,7 +259,10 @@ async function collectTypedInventory(
     }
   } else if (descriptor.rootKind === 'media') {
     await collectMediaRoles(
-      parsePortableMediaMetadata(envelope.metadata, { allowLibraryRelationships: true }),
+      parsePortableMediaMetadata(envelope.metadata, {
+        allowLibraryRelationships: true,
+        reader: reviewReader,
+      }),
       inventory,
       reader
     );
@@ -279,15 +284,17 @@ async function collectTypedInventory(
 export async function assertArchiveRootObjectInventory(
   envelope: MediaHubBackupRootEnvelope,
   reader: ArchiveReader | null,
-  sharedObjects: readonly MediaHubBackupSharedObject[]
+  sharedObjects: readonly MediaHubBackupSharedObject[],
+  reviewReader?: RampFormat
 ): Promise<void> {
-  await collectTypedInventory(envelope, reader, sharedObjects);
+  await collectTypedInventory(envelope, reader, sharedObjects, reviewReader);
 }
 
 /** Restores full native MIME declarations for newly staged refs from admitted typed roles. */
 export async function collectArchiveNativeMimeTypes(
-  envelope: MediaHubBackupRootEnvelope
+  envelope: MediaHubBackupRootEnvelope,
+  reviewReader?: RampFormat
 ): Promise<ReadonlyMap<string, string>> {
-  const inventory = await collectTypedInventory(structuredClone(envelope), null, []);
+  const inventory = await collectTypedInventory(structuredClone(envelope), null, [], reviewReader);
   return inventory.nativeMimeTypes;
 }

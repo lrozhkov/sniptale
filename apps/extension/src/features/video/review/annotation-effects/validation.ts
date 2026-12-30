@@ -1,8 +1,12 @@
+import { z } from 'zod';
+import { graphicLayerStyleSchema } from './layer-style';
+import { parseGraphicGroups } from './graphic-groups';
 import { parseShapeParent } from '../../project/motion/shape-parent';
 import { MAX_RECTANGLE_KEYS, rectangleKeyCount } from '../../project/motion/rectangle';
+import type { RampFormat } from '../speed-ramp-storage';
 import { parseReviewShape } from './shape';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
-import type { ReviewTimeSegment } from '../time-segment';
+import { reviewSegmentResultTime, type ReviewTimeSegment } from '../time-segment';
 import {
   readVerifiedRuntimeAnimationSource,
   readVerifiedRuntimeAnimationSourceProof,
@@ -22,9 +26,8 @@ import {
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
   textLoopFields,
   textTransitionFields,
-  REVIEW_TEXT_DIRECTIONS,
-  REVIEW_TEXT_LOOPS,
-  REVIEW_TEXT_TRANSITIONS,
+  type TextMotionFields,
+  type TextMotionValues,
 } from './types';
 import {
   isLegacyBundledPhaseTemplateId,
@@ -67,24 +70,19 @@ const finite = (value: unknown, min: number, max: number): value is number =>
 const digest = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
 
+const axis = z.number().min(annotationLimits.position[0]).max(annotationLimits.position[1]);
+const extent = z.number().min(annotationLimits.extent[0]).max(annotationLimits.extent[1]);
+export const annotationTransformSchema = z.object({
+  x: axis,
+  y: axis,
+  width: extent,
+  height: extent,
+  rotation: z.number().min(annotationLimits.rotation[0]).max(annotationLimits.rotation[1]),
+} satisfies Record<keyof ReviewAnnotationEffect['transform'], z.ZodNumber>);
+
 function parseTransform(raw: unknown): ReviewAnnotationEffect['transform'] | null {
-  const box = raw;
-  if (
-    !isRecord(box) ||
-    !finite(box['x'], ...annotationLimits.position) ||
-    !finite(box['y'], ...annotationLimits.position) ||
-    !finite(box['width'], ...annotationLimits.extent) ||
-    !finite(box['height'], ...annotationLimits.extent) ||
-    !finite(box['rotation'], ...annotationLimits.rotation)
-  )
-    return null;
-  return {
-    x: box['x'],
-    y: box['y'],
-    width: box['width'],
-    height: box['height'],
-    rotation: box['rotation'],
-  };
+  const parsed = annotationTransformSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
 function parseControls(raw: unknown): ReviewAnnotationEffect['controls'] | null {
@@ -143,13 +141,30 @@ export function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | unde
   return Object.keys(tempo).length > 0 ? tempo : undefined;
 }
 
-function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
+function parseAnnotationLayer(raw: Record<string, unknown>) {
+  const id = raw['id'];
+  const graphicTrack = raw['graphicTrack'];
+  if (!identity(id)) return null;
+  if (graphicTrack !== undefined && graphicTrack !== null && !identity(graphicTrack)) return null;
+  // Text and effects can use another layer as a mask. Only shapes support geometry combinations.
+  const style = graphicLayerStyleSchema.safeParse(raw['layerStyle']);
+  if (!style.success || style.data?.mask?.sourceId === id || style.data?.combine) return null;
+  return {
+    ...(style.data ? { layerStyle: style.data } : {}),
+    id,
+    ...(graphicTrack !== undefined ? { graphicTrack } : {}),
+  };
+}
+
+/** Validate one authored instance, including its aggregate control limits and layer links. */
+export function parseReviewAnnotationEffect(
+  raw: unknown,
+  format?: RampFormat
+): ReviewAnnotationEffect | null {
+  if (!isRecord(raw)) return null;
+  const layer = parseAnnotationLayer(raw);
   if (
-    !isRecord(raw) ||
-    !identity(raw['id']) ||
-    (raw['graphicTrack'] !== undefined &&
-      raw['graphicTrack'] !== null &&
-      !identity(raw['graphicTrack'])) ||
+    !layer ||
     !identity(raw['snapshotId']) ||
     typeof raw['enabled'] !== 'boolean' ||
     (raw['timeDomain'] !== undefined && raw['timeDomain'] !== 'result') ||
@@ -168,7 +183,9 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
     (raw['visualAnchor'] !== undefined || raw['timeDomain'] !== 'result')
   )
     return null;
-  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start']);
+  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start'], {
+    format,
+  });
   if (visualAnchor === null) return null;
   const transform = parseTransform(raw['transform']);
   const controls = parseControls(raw['controls']);
@@ -176,8 +193,7 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   const phaseTempo = parsePhaseTempo(raw['phaseTempo']);
   if (!transform || !controls || anchors === null || phaseTempo === null) return null;
   return {
-    id: raw['id'],
-    ...(raw['graphicTrack'] !== undefined ? { graphicTrack: raw['graphicTrack'] } : {}),
+    ...layer,
     snapshotId: raw['snapshotId'],
     ...(binding ? { binding } : {}),
     enabled: raw['enabled'],
@@ -194,61 +210,44 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   };
 }
 
-/** Reads one authored entrance or exit phase from a project or template. */
-export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
-  if (!isRecord(raw)) return null;
-  const preset = REVIEW_TEXT_TRANSITIONS.find((item) => item === raw['preset']);
-  const direction = REVIEW_TEXT_DIRECTIONS.find((item) => item === raw['direction']);
-  if (
-    !preset ||
-    !direction ||
-    !finite(
-      raw['duration'],
-      textTransitionFields.duration.min,
-      textTransitionFields.duration.max
-    ) ||
-    !finite(
-      raw['distance'],
-      textTransitionFields.distance.min,
-      textTransitionFields.distance.max
-    ) ||
-    !finite(raw['stagger'], textTransitionFields.stagger.min, textTransitionFields.stagger.max)
-  )
-    return null;
-  return {
-    preset,
-    direction,
-    duration: raw['duration'],
-    distance: raw['distance'],
-    stagger: raw['stagger'],
+function motionSchema<Fields extends TextMotionFields>(fields: Fields) {
+  const validators = Object.entries(fields).map(([name, field]): [string, z.ZodType] => [
+    name,
+    'values' in field ? z.enum(field.values) : z.number().min(field.min).max(field.max),
+  ]);
+  // Only the trusted declarations are mapped here. All incoming values pass through the schema.
+  const shape = Object.fromEntries(validators) as {
+    [Key in keyof Fields]: z.ZodType<TextMotionValues<Fields>[Key]>;
   };
+  return z.object(shape);
 }
 
-/** Reads one authored holding motion from a project or template. */
+export const textLoopSchema = motionSchema(textLoopFields);
+export const textTransitionSchema = motionSchema(textTransitionFields);
+
+/** Reads one complete authored entrance or exit. Project parsing retains its legacy key policy. */
+export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
+  const parsed = textTransitionSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
 export function parseTextLoop(raw: unknown): ReviewTextLoop | null {
-  if (!isRecord(raw)) return null;
-  const preset = REVIEW_TEXT_LOOPS.find((item) => item === raw['preset']);
-  if (
-    !preset ||
-    !finite(raw['period'], textLoopFields.period.min, textLoopFields.period.max) ||
-    !finite(raw['amount'], textLoopFields.amount.min, textLoopFields.amount.max)
-  )
-    return null;
-  return { preset, period: raw['period'], amount: raw['amount'] };
+  const parsed = textLoopSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
-export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
+export function parseTextClip(raw: unknown, format?: RampFormat): ReviewAnnotationTextClip | null {
+  if (!isRecord(raw)) return null;
+  const layer = parseAnnotationLayer(raw);
   if (
-    !isRecord(raw) ||
-    !identity(raw['id']) ||
-    (raw['graphicTrack'] !== undefined &&
-      raw['graphicTrack'] !== null &&
-      !identity(raw['graphicTrack'])) ||
+    !layer ||
     typeof raw['enabled'] !== 'boolean' ||
     typeof raw['text'] !== 'string' ||
     raw['text'].length > 4096 ||
     (raw['phaseIn'] !== undefined && !finite(raw['phaseIn'], 0, MAX_TIME)) ||
     (raw['phaseOut'] !== undefined && !finite(raw['phaseOut'], 0, MAX_TIME)) ||
+    (raw['motionRotation'] !== undefined &&
+      !finite(raw['motionRotation'], ...annotationLimits.rotation)) ||
     !finite(raw['start'], 0, MAX_TIME) ||
     !finite(raw['end'], 0, MAX_TIME) ||
     raw['end'] <= raw['start'] ||
@@ -273,7 +272,9 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   const binding = raw['binding'];
   if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
   if (binding === 'timeline' && raw['visualAnchor'] !== undefined) return null;
-  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start']);
+  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start'], {
+    format,
+  });
   if (visualAnchor === null) return null;
   if (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)) return null;
   const transform = parseTransform(raw['transform']);
@@ -284,12 +285,12 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     raw['appearance'] === undefined ? undefined : parseReviewTextAppearance(raw['appearance']);
   if (!transform || !entrance || !exit || !loop || appearance === null) return null;
   return {
-    id: raw['id'],
-    ...(raw['graphicTrack'] !== undefined ? { graphicTrack: raw['graphicTrack'] } : {}),
+    ...layer,
     enabled: raw['enabled'],
     text: raw['text'],
     ...(raw['phaseIn'] !== undefined ? { phaseIn: raw['phaseIn'] } : {}),
     ...(raw['phaseOut'] !== undefined ? { phaseOut: raw['phaseOut'] } : {}),
+    ...(raw['motionRotation'] !== undefined ? { motionRotation: raw['motionRotation'] } : {}),
     start: raw['start'],
     end: raw['end'],
     ...(binding ? { binding } : {}),
@@ -404,15 +405,13 @@ function sweepSegmentTrack(args: {
   unanchored: UnanchoredSweepCursor;
   origin: number;
   limit: number;
-  resultStart: number;
-  resultEnd: number;
-  rate: number;
+  segment: ReviewTimeSegment;
 }): { ok: boolean; trackWork: number } {
-  const { tracks, positions, pending, active, unanchored, origin, limit, resultStart, resultEnd } =
-    args;
-  const { rate } = args;
+  const { tracks, positions, pending, active, unanchored, origin, limit, segment } = args;
+  const { resultStart, resultEnd } = segment;
   let { trackWork } = args;
-  const toResult = (pos: number) => resultStart + (pos - origin) / rate;
+  const toResult = (pos: number) =>
+    segment.kind === 'freeze' ? resultStart + pos : reviewSegmentResultTime(segment, pos);
   const advanceClip = (clipIndex: number) => {
     const nextPos = positions[clipIndex]! + 1;
     positions[clipIndex] = nextPos;
@@ -645,9 +644,7 @@ export function reviewAnnotationTextWorkFitsSegments(
         unanchored,
         origin: 0,
         limit: segment.resultEnd - segment.resultStart,
-        resultStart: segment.resultStart,
-        resultEnd: segment.resultEnd,
-        rate: 1,
+        segment,
       });
       if (!result.ok) return false;
       continue;
@@ -670,9 +667,7 @@ export function reviewAnnotationTextWorkFitsSegments(
       unanchored,
       origin: segment.sourceStart,
       limit: segment.sourceEnd,
-      resultStart: segment.resultStart,
-      resultEnd: segment.resultEnd,
-      rate: segment.rate,
+      segment,
     });
     if (!result.ok) return false;
     sourceWork = result.trackWork;
@@ -702,7 +697,8 @@ export function textWorkFitsUnanchored(
 /** Canonical JSON instances; disabled and wholly cut annotations remain authored content. */
 export function parseReviewAnnotationEffects(
   raw: unknown,
-  segments?: readonly ReviewTimeSegment[]
+  segments?: readonly ReviewTimeSegment[],
+  format?: RampFormat
 ): ReviewAnnotationEffects | null {
   if (
     !isRecord(raw) ||
@@ -728,7 +724,7 @@ export function parseReviewAnnotationEffects(
   const ids = new Set<string>();
   const orders = new Set<number>();
   for (const value of raw['instances']) {
-    const instance = parseInstance(value);
+    const instance = parseReviewAnnotationEffect(value, format);
     if (!instance || ids.has(instance.id) || orders.has(instance.order)) return null;
     ids.add(instance.id);
     orders.add(instance.order);
@@ -738,7 +734,7 @@ export function parseReviewAnnotationEffects(
   let totalTextAnchorSpans = 0;
   if (Array.isArray(raw['textClips'])) {
     for (const value of raw['textClips']) {
-      const clip = parseTextClip(value);
+      const clip = parseTextClip(value, format);
       if (!clip || ids.has(clip.id) || orders.has(clip.order)) return null;
       if (clip.visualAnchor) {
         totalTextAnchorSpans += clip.visualAnchor.length;
@@ -752,7 +748,7 @@ export function parseReviewAnnotationEffects(
   const shapeClips: ReviewShapeClip[] = [];
   let remainingKeys = MAX_RECTANGLE_KEYS;
   for (const rawShape of shapes) {
-    const shape = parseReviewShape(rawShape);
+    const shape = parseReviewShape(rawShape, format);
     if (!shape || ids.has(shape.id) || orders.has(shape.order)) return null;
     remainingKeys -= rectangleKeyCount(shape);
     totalTextAnchorSpans += shape.visualAnchor?.length ?? 0;
@@ -760,6 +756,14 @@ export function parseReviewAnnotationEffects(
     ids.add(shape.id);
     orders.add(shape.order);
     shapeClips.push(shape);
+  }
+  const regions = new Set(shapeClips.filter((shape) => shape.privacy).map((shape) => shape.id));
+  if (regions.size) {
+    for (const clip of [...instances, ...textClips, ...shapeClips]) {
+      const link = clip.layerStyle?.combine ?? clip.layerStyle?.mask;
+      if (link && regions.has(link.sourceId)) return null;
+      if ('parent' in clip && clip.parent && regions.has(clip.parent.id)) return null;
+    }
   }
   if (textClips.some((c) => c.parent)) {
     const parents = new Set(shapeClips.map((shape) => shape.id));
@@ -780,13 +784,17 @@ export function parseReviewAnnotationEffects(
       return null;
     canvasGraphics = { enabled, visible, locked };
   }
-  return {
+  const lane: ReviewAnnotationEffects = {
     ...(canvasGraphics ? { canvasGraphics } : {}),
     enabled: raw['enabled'],
     instances: instances.sort((a, b) => a.order - b.order),
     ...(shapeClips.length ? { shapeClips: shapeClips.sort((a, b) => a.order - b.order) } : {}),
     ...(textClips.length ? { textClips: textClips.sort((a, b) => a.order - b.order) } : {}),
   };
+  const groups = parseGraphicGroups(raw['graphicGroups'], lane);
+  if (groups === null) return null;
+  if (groups) lane.graphicGroups = groups;
+  return lane;
 }
 
 /** Each animation snapshot owns its complete checked local package. */

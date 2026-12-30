@@ -245,6 +245,12 @@ it.each([
   },
   { kind: 'operation', job, completion: null },
   { kind: 'operation', job: null, completion: { kind: 'catalog', count: 10000 } },
+  { kind: 'local-only-refused', code: 'catalog-changed' },
+  {
+    kind: 'operation',
+    job: { requestId: id, kind: 'catalog-refresh', state: 'ready', failureCode: null },
+    completion: { kind: 'catalog', count: 0, snapshotDigest: 'a'.repeat(64) },
+  },
   { kind: 'operation', job: null, completion: { kind: 'replica', selection } },
   {
     kind: 'operation',
@@ -255,6 +261,35 @@ it.each([
   const response = { success: true, result };
   expect(parseSyncProductResponse(response)).toEqual(response);
   expect(parseSyncProductResponse({ ...response, providerResponse: 'private' })).toBeNull();
+});
+
+it('binds a catalog digest to a successful refresh response with no extra data', () => {
+  const ready = { requestId: id, kind: 'catalog-refresh', state: 'ready', failureCode: null };
+  const completion = { kind: 'catalog', count: 0, snapshotDigest: 'a'.repeat(64) };
+  const result = { kind: 'operation', job: ready, completion };
+  for (const other of [
+    null,
+    { ...ready, state: 'running' },
+    { ...ready, kind: 'native-prepare' },
+    { ...ready, failureCode: 'temporary' },
+  ]) {
+    expect(
+      parseSyncProductResponse({ success: true, result: { ...result, job: other } })
+    ).toBeNull();
+  }
+  for (const fields of [
+    { snapshotDigest: 'f'.repeat(63) },
+    { snapshotDigest: 'F'.repeat(64) },
+    { snapshotDigest: null },
+    { private: true },
+  ]) {
+    expect(
+      parseSyncProductResponse({
+        success: true,
+        result: { ...result, completion: { ...completion, ...fields } },
+      })
+    ).toBeNull();
+  }
 });
 
 it('accepts finite workspace observations with and without an operation request id', () => {
@@ -572,6 +607,110 @@ it('accepts count-only cache completion and rejects retained file bodies or unkn
   ).toBeNull();
 });
 
+describe('explicit native repair', () => {
+  const root = { rootKind: 'media', rootId: 'native' };
+  const expected = { incarnation: id, revision: 1 };
+  const repair = { expected, operationId: 'current-head' };
+  const work = { kind: 'native-repair', root, ...repair };
+  it('accepts one native head and refuses physical authority or a mismatched executor binding', () => {
+    const request = { ...envelope, command: work };
+    expect(parseSyncProductRequest(request)).toEqual(request);
+    for (const patch of [
+      { expected: undefined },
+      { expected: { ...expected, revision: 0 } },
+      { expected: { ...expected, credentialId: id } },
+      { operationId: '' },
+      { operationId: 'x'.repeat(257) },
+      { root: { ...root, remoteKey: 'file' } },
+      { root: { ...root, rootKind: 'unsupported' } },
+      { remoteKey: 'file' },
+      { authorization: expected },
+      { verified: true },
+      { targetIds: ['other'] },
+    ]) {
+      expect(parseSyncProductRequest({ ...envelope, command: { ...work, ...patch } })).toBeNull();
+    }
+    const executor = {
+      type: MessageType.OFFSCREEN_SYNC_PRODUCT_COMMAND,
+      requestId: id,
+      capabilityToken: 'capability',
+      offscreenStartupId: id,
+      executorId: id,
+      executorRevision: 1,
+      command: {
+        kind: 'start',
+        operationRequestId: id,
+        binding: {
+          scope: { spaceId: 'space', profileCreatedAt: 1, connectionGeneration: 1 },
+          authorization: { ...expected },
+        },
+        work,
+      },
+    };
+    expect(parseSyncProductExecutorRequest(executor)).toEqual(executor);
+    executor.command.binding.authorization.revision++;
+    expect(parseSyncProductExecutorRequest(executor)).toBeNull();
+  });
+
+  it('keeps the previous status shape and accepts only exact configured repair targets', () => {
+    const status = { root, configured: true, pinned: false, ready: false, releaseAllowed: false };
+    const response = (extra: object) => ({
+      success: true,
+      result: { kind: 'cache-root', status: { ...status, ...extra } },
+    });
+    expect(parseSyncProductResponse(response({}))).toEqual(response({}));
+    expect(parseSyncProductResponse(response({ repair }))).toEqual(response({ repair }));
+    for (const extra of [
+      { repair: undefined },
+      { repair: null },
+      { repair: { ...repair, remoteKey: 'other' } },
+      { repair: { ...repair, operationId: '' } },
+      { repair: { ...repair, expected: { ...expected, revision: 0 } } },
+      { repair, configured: false },
+    ])
+      expect(parseSyncProductResponse(response(extra))).toBeNull();
+  });
+
+  it('only accepts consistent count-only receipts for completed repair jobs', () => {
+    const job = { requestId: id, kind: 'native-repair', state: 'ready', failureCode: null };
+    const counts = { checked: 3, restored: 1, unavailable: 1, firstUnavailable: 2 };
+    const response = (result: object, owner: object | null = job) => ({
+      success: true,
+      result: {
+        kind: 'operation',
+        job: owner,
+        completion: { kind: 'native-repair', root, result },
+      },
+    });
+    for (const result of [
+      counts,
+      { checked: 0, restored: 0, unavailable: 0, firstUnavailable: null },
+      { checked: 1, restored: 1, unavailable: 0, firstUnavailable: null },
+    ])
+      expect(parseSyncProductResponse(response(result))).toEqual(response(result));
+    for (const patch of [
+      { checked: -1 },
+      { restored: 0.1 },
+      { checked: Number.MAX_SAFE_INTEGER + 1 },
+      { restored: 3 },
+      { firstUnavailable: null },
+      { firstUnavailable: 0 },
+      { firstUnavailable: 4 },
+      { unavailable: 0 },
+      { rootUrl: 'https://private.test/' },
+      { bytes: new Uint8Array(2) },
+    ])
+      expect(parseSyncProductResponse(response({ ...counts, ...patch }))).toBeNull();
+    for (const owner of [
+      null,
+      { ...job, kind: 'native-release' },
+      { ...job, state: 'running' },
+      { ...job, failureCode: 'temporary' },
+    ])
+      expect(parseSyncProductResponse(response(counts, owner))).toBeNull();
+  });
+});
+
 it('keeps backup preparation root-only without accepting selected native file references', () => {
   const command = {
     kind: 'backup-prepare',
@@ -587,6 +726,25 @@ it('keeps backup preparation root-only without accepting selected native file re
   ).toBeNull();
 });
 
+it('admits only an exact media identity for an original-only file preparation', () => {
+  const root = { rootKind: 'media', rootId: 'selected' };
+  const command = { kind: 'backup-prepare', root, originalUsage: { bytes: 0, objects: 0 } };
+  expect(parseSyncProductRequest({ ...envelope, command })).toEqual({ ...envelope, command });
+  for (const invalid of [
+    { ...command, originalOnly: false },
+    { kind: 'backup-prepare', root, originalOnly: true },
+    { ...command, originalUsage: undefined },
+    { ...command, includeMontageHistory: true },
+    { ...command, root: { ...root, rootKind: 'video-project' } },
+    { ...command, root: { ...root, rootKind: 'image-project' } },
+    { ...command, root: { ...root, remoteKey: 'Files/foreign' } },
+    { ...command, kind: 'native-prepare' },
+    { ...command, kind: 'native-release' },
+    { ...command, refs: [] },
+  ])
+    expect(parseSyncProductRequest({ ...envelope, command: invalid })).toBeNull();
+});
+
 it('admits history only for an explicit Montage backup command', () => {
   const root = { rootKind: 'video-project', rootId: 'selected' };
   const command = { kind: 'backup-prepare', root, includeMontageHistory: true };
@@ -600,10 +758,17 @@ it('admits history only for an explicit Montage backup command', () => {
     expect(parseSyncProductRequest({ ...envelope, command: invalid })).toBeNull();
 });
 
-it('accepts only an exact expected identity restriction for Settings local-only retirement', () => {
+it('requires an exact identity and snapshot digest for Settings local-only retirement', () => {
   const expected = { incarnation: id, revision: 2 };
-  const command = { kind: 'connection-local-only', expected };
+  const command = { kind: 'connection-local-only', expected, snapshotDigest: 'a'.repeat(64) };
   expect(parseSyncProductRequest({ ...envelope, command })).toEqual({ ...envelope, command });
+  expect(
+    parseSyncProductRequest({ ...envelope, command: { kind: 'connection-local-only', expected } })
+  ).toBeNull();
+  for (const snapshotDigest of [null, 1, 'a'.repeat(63), 'g'.repeat(64), 'a'.repeat(65)])
+    expect(
+      parseSyncProductRequest({ ...envelope, command: { ...command, snapshotDigest } })
+    ).toBeNull();
   for (const extra of [{ rootUrl: 'https://foreign.test/' }, { binding: {} }, { prepared: true }])
     expect(parseSyncProductRequest({ ...envelope, command: { ...command, ...extra } })).toBeNull();
   expect(
@@ -1038,9 +1203,32 @@ it('enforces decoded prefix, marker, and discovery payload bounds at the IPC bou
   ).toBeNull();
 });
 
+it('limits picker preparation to media and saved Review workspaces', () => {
+  const request = (rootKind: string) => ({
+    kind: 'native-prepare',
+    root: { rootKind, rootId: 'id' },
+    fromPicker: true,
+  });
+  for (const kind of ['media', 'video-review'])
+    expect(parseSyncProductWork(request(kind))).toEqual(request(kind));
+  for (const kind of ['video-project', 'image-project', 'scenario-project'])
+    expect(parseSyncProductWork(request(kind))).toBeNull();
+  expect(parseSyncProductWork({ ...request('video-review'), fromPicker: false })).toBeNull();
+});
+
 const scenarioExportTarget = { projectId: 'scenario-project', exportId: 'saved-html' };
 it('admits only the exact logical Scenario saved HTML work in UI and executor contracts', () => {
   const work = { kind: 'scenario-export-prepare', ...scenarioExportTarget };
+  const counted = { ...work, originalUsage: { bytes: 5, objects: 1 } };
+  expect(parseSyncProductWork(counted)).toEqual(counted);
+  for (const originalUsage of [
+    null,
+    undefined,
+    { bytes: 5, objects: 0 },
+    { bytes: 0, objects: -1 },
+    { ...counted.originalUsage, path: 'untrusted' },
+  ])
+    expect(parseSyncProductWork({ ...work, originalUsage })).toBeNull();
   expect(parseSyncProductWork(work)).toEqual(work);
   expect(parseSyncProductRequest({ ...envelope, command: work })).toEqual({
     ...envelope,
@@ -1102,6 +1290,18 @@ it('admits only the exact logical Scenario saved HTML work in UI and executor co
 it('keeps saved HTML completion distinct and exact in operation and status projections', () => {
   const completion = { kind: 'scenario-export', ...scenarioExportTarget };
   const job = { requestId: id, kind: 'scenario-export-prepare', state: 'ready', failureCode: null };
+  const counted = { ...completion, originalUsage: { bytes: 19, objects: 3 } };
+  const receipt = (patch: object) => ({
+    success: true,
+    result: { kind: 'operation', job: { ...job, ...patch }, completion: counted },
+  });
+  expect(parseSyncProductResponse(receipt({}))).toEqual(receipt({}));
+  for (const patch of [
+    { kind: 'backup-prepare' },
+    { state: 'running' },
+    { state: 'failed', failureCode: 'unavailable' },
+  ])
+    expect(parseSyncProductResponse(receipt(patch))).toBeNull();
   const reply = (done: unknown) => ({
     success: true,
     result: { kind: 'operation', job, completion: done },
@@ -1118,6 +1318,7 @@ it('keeps saved HTML completion distinct and exact in operation and status proje
   for (const done of [
     { ...completion, exportId: '' },
     { ...completion, projectId: 'a'.repeat(257) },
+    { ...completion, originalUsage: { bytes: 10, objects: 0 } },
     { ...completion, exportId: null },
     { ...completion, root: { rootKind: 'scenario-project', rootId: 'scenario-project' } },
     { ...completion, credentialId: id },
@@ -1210,6 +1411,18 @@ it('bounds the combined Library selection at the existing archive safety ceiling
     })
   ).not.toBeNull();
 });
+it('accepts a folder coverage requirement without transporting paths or revisions', () => {
+  const options = { ...libraryAll, requireFolders: true };
+  expect(parseSyncLibraryBackupOptions(options)).toEqual(options);
+  for (const patch of [
+    { requireFolders: false },
+    { requireFolders: null },
+    { folderIds: ['private'] },
+    { folderRevision: 'old' },
+  ])
+    expect(parseSyncLibraryBackupOptions({ ...options, ...patch })).toBeNull();
+});
+
 it('admits exact logical Library work and completion without endpoint or authentication authority', () => {
   const work = {
     kind: 'library-backup-prepare',
@@ -1339,5 +1552,120 @@ it('admits only exact native resume selection', () => {
   expect(parseSyncProductCommand({ ...command, paused: false })).toBeNull();
   expect(
     parseSyncProductCommand({ ...command, expected: { incarnation: id, revision: -1 } })
+  ).toBeNull();
+});
+
+it('bounds cumulative original download usage on both IPC paths and binds the receipt to the job', () => {
+  const root = { rootKind: 'media', rootId: 'original' };
+  const job = { kind: 'backup-prepare', state: 'ready', requestId: id, failureCode: null };
+  const work = (originalUsage: unknown) => ({ kind: 'backup-prepare', root, originalUsage });
+  const result = (originalUsage: unknown, owner: unknown = job, selected = root) => ({
+    success: true,
+    result: {
+      kind: 'operation',
+      job: owner,
+      completion: { kind: 'native', root: selected, originalUsage },
+    },
+  });
+  const last = { bytes: 64 * 1024 ** 3, objects: 25_000 };
+  for (const usage of [{ bytes: 0, objects: 0 }, last]) {
+    expect(parseSyncProductWork(work(usage))).toEqual(work(usage));
+    expect(parseSyncProductResponse(result(usage))).toEqual(result(usage));
+  }
+  for (const usage of [
+    null,
+    {},
+    { ...last, bytes: -1 },
+    { ...last, objects: 1.5 },
+    { ...last, objects: 0 },
+    { ...last, objects: last.objects + 1 },
+    { ...last, bytes: last.bytes + 1 },
+    { ...last, path: 'unexpected' },
+  ]) {
+    expect(parseSyncProductWork(work(usage))).toBeNull();
+    expect(parseSyncProductResponse(result(usage))).toBeNull();
+  }
+  for (const owner of [
+    null,
+    { ...job, state: 'running' },
+    { ...job, kind: 'native-prepare' },
+    { ...job, failureCode: 'temporary' },
+  ])
+    expect(parseSyncProductResponse(result(last, owner))).toBeNull();
+  expect(
+    parseSyncProductResponse(result(last, job, { ...root, rootKind: 'video-project' }))
+  ).toBeNull();
+});
+
+it('admits only a scoped file read with bounded cumulative usage', () => {
+  const request = {
+    kind: 'file-read',
+    selection: { ...selection, rootKind: 'scenario-project' },
+    exportId: 'old',
+    channelId: id,
+    usage: { objects: 1, bytes: 42 },
+  };
+  expect(parseSyncProductCommand(request)).toEqual(request);
+  for (const patch of [
+    { exportId: null },
+    { selection },
+    { channelId: 'not-an-id' },
+    { native: true },
+    { key: 'arbitrary' },
+    { usage: { objects: 0, bytes: 42 } },
+  ])
+    expect(parseSyncProductCommand({ ...request, ...patch })).toBeNull();
+  const media = { ...request, selection: { ...selection, rootKind: 'media' }, exportId: null };
+  expect(parseSyncProductCommand(media)).toEqual(media);
+  expect(parseSyncProductCommand({ ...media, exportId: 'foreign' })).toBeNull();
+});
+
+it('binds S3 workspace commands and public status to the exact selected bucket', () => {
+  const s3 = {
+    endpoint: 'https://store.example',
+    region: 'auto',
+    bucket: 'capture',
+    addressing: 'path',
+  };
+  const rootUrl = 'https://store.example/capture/test/';
+  const secret = {
+    kind: 's3',
+    accessKeyId: 'sample-id',
+    secretAccessKey: 'test-only',
+    sessionToken: 'sample-token',
+  };
+  const command = {
+    kind: 'workspace-discover',
+    s3,
+    rootUrl,
+    accountId: 's3',
+    authentication: secret,
+    previous: null,
+  };
+  expect(parseSyncProductCommand(command)).toEqual(command);
+  expect(parseSyncProductCommand({ ...command, authentication })).toBeNull();
+  expect(parseSyncProductCommand({ ...command, s3: undefined })).toBeNull();
+  expect(
+    parseSyncProductCommand({ ...command, rootUrl: 'https://store.example/other/test/' })
+  ).toBeNull();
+  expect(parseSyncProductCommand({ ...command, s3: { ...s3, sessionToken: 'extra' } })).toBeNull();
+  const status = {
+    ...productStatus,
+    connection: { ...productStatus.connection, s3, rootUrl, accountId: 's3' },
+    workspace: { ...productStatus.workspace, s3, rootUrl, accountId: 's3' },
+  };
+  const result = { kind: 'status', status };
+  expect(parseSyncProductResponse({ success: true, result })).toEqual({ success: true, result });
+  expect(
+    parseSyncProductResponse({
+      success: true,
+      result: {
+        ...result,
+        status: {
+          ...status,
+          connection: { ...status.connection, accessKeyId: secret.accessKeyId },
+        },
+      },
+    })
   ).toBeNull();
 });

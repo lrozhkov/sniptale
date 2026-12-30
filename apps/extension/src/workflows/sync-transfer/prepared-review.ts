@@ -6,11 +6,14 @@ import {
   parseMediaThumbnailEntry,
 } from '../../composition/persistence/media-library/read-guards';
 import {
-  remapVideoReviewRecordingSource,
+  prepareRampReviewRestore,
+  isPortableRampReview,
   prepareVideoReviewRestore,
   type RestoredSequenceSource,
 } from '../../composition/persistence/review-workspaces/backup-restore';
+import { encodePortableReviewAssetRefs } from '../../composition/persistence/review-workspaces/asset-refs';
 import {
+  type SequenceOriginal,
   matchesSequenceMedia,
   retainedSequenceSources,
   sequenceCarrier,
@@ -21,20 +24,35 @@ import {
   type PreparedVideoReviewReplicaRoot,
 } from '../../composition/persistence/sync-capture/prepared-review';
 import { MAX_CAPTURE_ROWS } from '../../composition/persistence/sync-capture/contracts';
-import type { PortableMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
+import { readSpeedRamps, type RampFormat } from '../../features/video/review/speed-ramp-storage';
+import type { ArchiveMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
 import { preparePortableVideoProjectAsset } from '../media-hub-backup/v6/root-codecs/projects';
 import { verifyPreparedMediaReviewAnnotations } from '../media-hub-backup/v6/root-publication/media-review-assets';
 
 /** Admit the existing backup carrier as saved review state, separate from its real Library source. */
 export function validatePortableVideoReviewMetadata(
-  metadata: PortableMediaMetadata,
-  sourceMediaId: string
+  metadata: ArchiveMediaMetadata,
+  sourceMediaId: string,
+  reader?: RampFormat
 ): void {
   const review = metadata.videoReview;
-  const multitrack = review?.workspace.formatVersion === 5;
+  const multitrack = review?.workspace.formatVersion === 5 || review?.workspace.formatVersion === 7;
+  const linked = review?.workspace.formatVersion === 6 || review?.workspace.formatVersion === 7;
   const media = parseMediaLibraryEntry(
-    multitrack ? { ...metadata.entry, id: sourceMediaId } : metadata.entry
+    multitrack || linked ? { ...metadata.entry, id: sourceMediaId } : metadata.entry
   );
+  if (linked) {
+    const group = metadata.recording?.entry.recordingGroup;
+    if (
+      reader !== readSpeedRamps ||
+      metadata.thumbnail !== undefined ||
+      metadata.linkedSourceMediaId !== sourceMediaId ||
+      media?.recordingGroup?.groupId !== group?.groupId ||
+      media?.recordingGroup?.startedAt !== group?.startedAt ||
+      media?.recordingGroup?.role !== group?.role
+    )
+      throw new Error('Portable review recording differs from its linked source.');
+  }
   const carrier = multitrack ? sequenceCarrier(review.workspace) : undefined;
   const facts = multitrack ? carrier : review?.workspace.source;
   const microphone =
@@ -114,22 +132,22 @@ export function validatePortableVideoReviewMetadata(
 }
 
 function bindSequenceSources(
-  metadata: PortableMediaMetadata,
+  metadata: ArchiveMediaMetadata,
   dependencies: ApplyPreparedVideoProjectRevisionInput['dependencies'],
   refFor: (id: string) => AssetRef
 ) {
   const review = metadata.videoReview!;
-  const originals = new Map(
-    (metadata.reviewSources ?? []).map((item) => [item.entry.id, item.originalObjectId])
-  );
-  if (review.primaryMediaId) originals.set(review.primaryMediaId, metadata.originalObjectId);
+  const materials = new Map((metadata.reviewSources ?? []).map((item) => [item.entry.id, item]));
+  if (review.primaryMediaId) materials.set(review.primaryMediaId, metadata);
+  const originals = new Map<string, SequenceOriginal>();
   const sources = new Map<string, RestoredSequenceSource>();
   for (const item of retainedSequenceSources(review.workspace)) {
     const dependency = dependencies.find((value) => value.entry.id === item.mediaId);
-    const objectId = item.mediaId && originals.get(item.mediaId);
-    const ref = objectId && parseAssetRef(refFor(objectId));
+    const material = item.mediaId && materials.get(item.mediaId);
+    const ref = material && parseAssetRef(refFor(material.originalObjectId));
     if (
       !item.mediaId ||
+      !material ||
       !dependency ||
       !ref ||
       JSON.stringify(parseAssetRef(dependency.ref)) !== JSON.stringify(ref) ||
@@ -137,6 +155,11 @@ function bindSequenceSources(
     )
       throw new Error('Review material differs from its admitted source dependency.');
     const { entry } = dependency;
+    originals.set(item.mediaId, {
+      media: entry,
+      ref,
+      recordingGroup: material.recording?.entry.recordingGroup,
+    });
     sources.set(item.mediaId, {
       mediaId: entry.id,
       assetId: ref.assetId,
@@ -144,19 +167,26 @@ function bindSequenceSources(
       ...(entry.recordingGroup ? { groupId: entry.recordingGroup.groupId } : {}),
     });
   }
-  return sources;
+  return { sequenceSources: sources, originals };
 }
 
 /** Rebind verified objects to admitted dependencies and persist private identities in one journal root. */
 export async function preparePortableVideoReviewRoot(args: {
-  metadata: PortableMediaMetadata;
+  metadata: ArchiveMediaMetadata;
   sourceMediaId: string;
   dependencies: ApplyPreparedVideoProjectRevisionInput['dependencies'];
   expectedLocalGeneration: number;
   omitPresentation?: boolean;
   refFor: (objectId: string) => AssetRef;
 }): Promise<PreparedVideoReviewReplicaRoot> {
-  validatePortableVideoReviewMetadata(args.metadata, args.sourceMediaId);
+  const portable = args.metadata.videoReview;
+  if (!portable) throw new Error('Review project is missing.');
+  const linked = isPortableRampReview(portable);
+  validatePortableVideoReviewMetadata(
+    args.metadata,
+    args.sourceMediaId,
+    linked ? readSpeedRamps : undefined
+  );
   const source = args.dependencies.find((dependency) => dependency.entry.id === args.sourceMediaId);
   const sourceRef = parseAssetRef(source?.ref);
   const originalRef = parseAssetRef(args.refFor(args.metadata.originalObjectId));
@@ -165,6 +195,11 @@ export async function preparePortableVideoReviewRoot(args: {
     !sourceRef ||
     !originalRef ||
     source.entry.source.kind !== args.metadata.entry.source.kind ||
+    (linked &&
+      (source.entry.recordingGroup?.groupId !== args.metadata.entry.recordingGroup?.groupId ||
+        source.entry.recordingGroup?.role !== args.metadata.entry.recordingGroup?.role ||
+        source.entry.recordingGroup?.startedAt !==
+          args.metadata.entry.recordingGroup?.startedAt)) ||
     !(
       (source.entry.source.kind === 'project-asset' &&
         source.entry.id === `project-asset:${source.entry.source.projectAssetId}`) ||
@@ -244,22 +279,31 @@ export async function preparePortableVideoReviewRoot(args: {
     };
   });
   const aggregateId = args.metadata.entry.id;
-  const sequenceSources = bindSequenceSources(args.metadata, args.dependencies, args.refFor);
-  const review = prepareVideoReviewRestore({
-    review:
-      args.metadata.entry.source.kind === 'recording' && source.entry.source.kind === 'recording'
-        ? remapVideoReviewRecordingSource(
-            args.metadata.videoReview!,
-            args.metadata.entry.source.recordingId,
-            source.entry.source.recordingId
-          )
-        : args.metadata.videoReview!,
+  const { sequenceSources, originals } = bindSequenceSources(
+    args.metadata,
+    args.dependencies,
+    args.refFor
+  );
+  const target = {
     sourceAggregateId: aggregateId,
     targetAggregateId: aggregateId,
     sourceAssetId: sourceRef.assetId,
-    sequenceSources,
     assetIdMap: assetIds,
-  });
+    ...(args.metadata.entry.source.kind === 'recording' && source.entry.source.kind === 'recording'
+      ? {
+          recordingIdMap: new Map([
+            [args.metadata.entry.source.recordingId, source.entry.source.recordingId],
+          ]),
+        }
+      : {}),
+  };
+  const review = linked
+    ? prepareRampReviewRestore({
+        ...target,
+        review: encodePortableReviewAssetRefs(portable),
+        originals,
+      })
+    : prepareVideoReviewRestore({ ...target, review: portable, sequenceSources });
   if (aggregateId !== args.sourceMediaId) review.workspace.sourceMediaId = args.sourceMediaId;
   const thumbnail = args.omitPresentation ? undefined : args.metadata.thumbnail;
   const root = parsePreparedVideoReviewReplicaRoot({

@@ -34,11 +34,17 @@ export function CameraFollowTargetControls(props: {
             value: 'cursor',
             label: translate('editor.scene.cameraFollowCursor'),
             disabled: !props.cursorAvailable,
+            ...(!props.cursorAvailable && !props.cursorPending && !props.following
+              ? { description: translate('videoEditor.sidebar.cursorFocusUnavailable') }
+              : {}),
           },
         ]}
         onChange={(value) => props.onChange(value === 'cursor')}
       />
-      {props.showUnavailableStatus !== false && !props.cursorAvailable && !props.cursorPending ? (
+      {props.following &&
+      props.showUnavailableStatus !== false &&
+      !props.cursorAvailable &&
+      !props.cursorPending ? (
         <p
           role="status"
           data-ui="camera.cursorStatus"

@@ -4,7 +4,11 @@ import type { QuickEditAdvancedContent } from '../../features/video/review/advan
 import type { ReviewDocument, ReviewOperation } from '../../features/video/review/types';
 import type { ReviewSpeechTranscript } from '../../features/video/review/speech-transcript';
 import { applyLocalReviewChange, prepareReviewSpeechTranscriptChange } from './local-session';
-import { replayReviewHistory, reviewDocumentBaseline } from '../../features/video/review/document';
+import {
+  equalAdvancedContentValue,
+  replayReviewHistory,
+  reviewDocumentBaseline,
+} from '../../features/video/review/document';
 
 export interface ReviewSpeechPublicationChange {
   target: ReviewSpeechTarget;
@@ -91,7 +95,7 @@ export function prepareReviewSpeechPublication(
 
 export type ReviewPublicationFields =
   | { kind: 'text' }
-  | { kind: 'voiceover-takes' }
+  | { kind: 'voiceover-takes'; subtitles?: boolean }
   | { kind: 'speech'; targets: readonly ReviewSpeechTarget[] };
 
 function adoptPublicationFields(
@@ -104,7 +108,23 @@ function adoptPublicationFields(
   if (fields.kind === 'voiceover-takes') {
     if (!same(content.audio, before.audio))
       throw new Error('Review publication conflicts with local audio.');
-    return { ...content, audio: current.audio };
+    const adopted = { ...content, audio: current.audio };
+    if (!fields.subtitles) return adopted;
+    if (same(content.text, before.text))
+      return adoptPublicationFields(adopted, before, current, { kind: 'text' });
+    // Direct speech appends phrases. Keep edits to older phrases on both sides of local Undo.
+    const original = before.text?.fragments ?? [];
+    const published = current.text?.fragments ?? [];
+    const local = content.text?.fragments ?? [];
+    const additions = published.slice(original.length);
+    const ids = new Set(local.map((fragment) => fragment.id));
+    if (
+      !equalAdvancedContentValue(original, published.slice(0, original.length)) ||
+      additions.some((fragment) => ids.has(fragment.id))
+    )
+      throw new Error('Review publication conflicts with local text.');
+    if (!additions.length) return adopted;
+    return { ...adopted, text: { version: 1, fragments: [...local, ...additions] } };
   }
   if (fields.kind === 'text') {
     if (!same(content.text, before.text))

@@ -9,8 +9,11 @@ import {
   hasReviewBindingConflict,
   placeReviewFocus,
   projectReviewFocus,
+  reviewFocusSourceRange,
   reconcileReviewFocus,
 } from './focus-edits';
+import { SpeedRamp } from './speed-ramp';
+import { evaluateQuickEditFocusPhase } from './advanced/focus-keyframes';
 import { buildReviewTimeMap } from './timeline';
 import type { ReviewEdit } from './types';
 
@@ -438,4 +441,26 @@ it('checks timeline-bound camera conflicts per video', () => {
       ],
     })
   ).toBe(false);
+});
+
+it('projects legacy source focus onto a ramp without moving its recording endpoints', () => {
+  const ramp = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 8, curve: 'linear', inSeconds: 1, outSeconds: 1 },
+    { mode: 'duration', duration: 3.5 }
+  );
+  const map = buildReviewTimeMap(10, [
+    {
+      ...cut(2, 8),
+      kind: 'speed',
+      rate: 2,
+      audio: 'speed',
+      ramp: ramp.store(),
+    },
+  ]);
+  const sourceAnchor = { start: 2.625, end: 7.375 };
+  const shot = { ...focus('recorded', sourceAnchor.start, sourceAnchor.end), sourceAnchor };
+  const [presented] = projectReviewFocus([shot], map);
+  expect(presented).toMatchObject({ start: 2.5, end: 5 });
+  expect(reviewFocusSourceRange(presented!, map)).toEqual(sourceAnchor);
+  expect(evaluateQuickEditFocusPhase(presented!, 3)).toBeCloseTo((3.5 - 2.625) / 4.75, 12);
 });

@@ -116,6 +116,28 @@ it('applies reviewed disjunct choices and keeps deterministic ordering', async (
   expect(second).toEqual(first);
 });
 
+it('uses the installed text matching the reviewed choice when alternatives ship separately', async () => {
+  const repoRoot = await createLegalFixture({
+    packages: [
+      {
+        files: { 'LICENSE-MIT.txt': MIT_TEXT, 'LICENSE-Apache.txt': 'Apache License Version 2.0' },
+        license: 'MIT OR Apache-2.0',
+        name: 'example',
+        version: '1.0.0',
+      },
+    ],
+    rootDependencies: { example: '^1' },
+  });
+  const { entries } = await generateDependencyLegalClosure({
+    repoRoot,
+    reviewedSelections: [{ packageName: 'example', selectedLicense: 'MIT', version: '1.0.0' }],
+  });
+  expect(entries[0]).toMatchObject({
+    selectedLicense: 'MIT',
+    licenseSource: 'node_modules/example/LICENSE-MIT.txt',
+  });
+});
+
 it('rejects a package without installed license text or a README license section', async () => {
   const repoRoot = await createLegalFixture({
     packages: [{ files: { 'README.md': '# Alpha\n\nNo terms here.\n' }, name: 'alpha' }],

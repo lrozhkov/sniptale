@@ -111,8 +111,8 @@ it('validates selected clips and subtitle sidecars alongside fitted output dimen
   }
 });
 
-it('admits adaptive sampling only at 60 fps and preserves legacy constant settings', () => {
-  for (const patch of [{}, { frameRateMode: 'constant' }, { frameRateMode: 'adaptive', fps: 60 }]) {
+it('rejects retired sampling at every rate and preserves legacy constant settings', () => {
+  for (const patch of [{}, { frameRateMode: 'constant' }]) {
     expect(() =>
       assertVideoProjectExportSettingsCompatibleWithProject(project, {
         ...createSettings(),
@@ -122,6 +122,7 @@ it('admits adaptive sampling only at 60 fps and preserves legacy constant settin
   }
   for (const patch of [
     { frameRateMode: 'adaptive' },
+    { frameRateMode: 'adaptive', fps: 60 },
     { frameRateMode: 'adaptive', fps: 120 },
     { frameRateMode: 'unknown' },
     { frameRateMode: null },

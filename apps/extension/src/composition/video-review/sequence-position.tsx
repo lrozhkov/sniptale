@@ -1,5 +1,5 @@
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
 import { webcamTrack, screenSequence } from '../../features/video/review/montage/webcam';
-import { DiamondPlus } from 'lucide-react';
 import { useRef, useLayoutEffect, useMemo, useState } from 'react';
 import type {
   CompositionPoint,
@@ -23,7 +23,7 @@ import { planeTimeFromBounds } from './timeline-drag';
 import { reviewTrackMetrics } from './track-metrics';
 import { ReviewWebcamPositionMarker } from './webcam-position-marker';
 
-export function trackName(controls: Controls, id: string) {
+export function trackName(controls: Pick<Controls, 'sequence'>, id: string) {
   const slot = controls.sequence.composition?.slots?.indexOf(id) ?? -1;
   if (slot >= 0)
     return translate('gallery.videoReview.fragmentSlot').replace('{number}', String(slot + 1));
@@ -436,7 +436,7 @@ function AddPosition({ controls, track, blocked }: Target & { blocked: boolean }
       }
       onClick={commands.add}
     >
-      <DiamondPlus size={16} aria-hidden />
+      <InspectorAddIcon keyframe />
     </ReviewButton>
   );
 }

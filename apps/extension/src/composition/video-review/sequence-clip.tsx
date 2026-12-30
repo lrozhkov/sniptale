@@ -1,3 +1,5 @@
+import { SpeedRampSlot } from './speed-ramp';
+import { trimSourceAtDelta } from '../../features/video/review/montage/clips';
 import { timelineMediaName } from './timeline-label';
 import {
   useClipFrame,
@@ -92,9 +94,13 @@ import {
   rollTrim,
   type ClipPlacement,
 } from '../../features/video/review/montage/clips';
+import type { SpeedSpacing } from '../../features/video/review/montage/speed-layout';
 import { positionPartners } from '../../features/video/review/montage/placement';
 import { trackName } from './sequence-position';
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
+import { ClipboardContext } from './project-clipboard';
+import { reviewPrimaryModifierAriaKey } from './keyboard-context';
+import { ClipboardCopy, ClipboardPaste } from 'lucide-react';
 import { formatPreciseTime } from '../library-preview/time-format';
 import type { Controls } from './use-sequence-controls';
 import {
@@ -304,7 +310,7 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
     preview: preview('duplicate').onFocus,
     run: duplicate,
   };
-  const items: (TrackMenuCommand & { destructive?: boolean })[] = group
+  const editing: TrackMenuCommand[] = group
     ? [duplicateAction]
     : [
         {
@@ -324,10 +330,8 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
               },
             ]
           : []),
-        ...reorder,
-        audioAction,
       ];
-  items.push(
+  const deletion = [
     {
       label: translate('gallery.videoReview.sequenceGap'),
       icon: Trash2,
@@ -343,8 +347,14 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
       disabled: blocked,
       preview: preview('ripple').onFocus,
       run: () => remove(true),
-    }
-  );
+    },
+  ];
+  const itemGroups: (TrackMenuCommand & { destructive?: boolean })[][] = [
+    editing,
+    reorder,
+    group ? [] : [audioAction],
+    deletion,
+  ].filter((commands) => commands.length > 0);
   return {
     target,
     pick,
@@ -355,7 +365,8 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
     copyTo,
     remove,
     trim,
-    items,
+    items: itemGroups.flat(),
+    itemGroups,
     reorder,
     blocked,
     group,
@@ -725,6 +736,16 @@ function trimPoint(clip: SequenceClip, edge: Edge) {
   return edge === 'start' ? clip.sourceStart : clip.sourceEnd;
 }
 
+// Past the parent curve the outer piece is only one part of the occupied interval.
+// Include material restored between a previously trimmed edge and the end of the parent.
+function stripSpan(clip: SequenceClip, draft: SequenceClip) {
+  const before = clip.ramp && !draft.ramp && draft.sourceEnd === clip.ramp.sourceStart;
+  const after = clip.ramp && !draft.ramp && draft.sourceStart === clip.ramp.sourceEnd;
+  const start = after ? clip.start : draft.start;
+  const last = before ? clip : draft;
+  return { before, after, start, end: clipEnd(last), last };
+}
+
 function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = false): Draft {
   const { track, clip, controls } = target;
   let changed: SequenceClip;
@@ -738,11 +759,10 @@ function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = f
       const point = trimPoint(clip, edge) + delta;
       changed = trimClip(clip, edge, Math.max(0, snapped ? point : Math.round(point * 1e6) / 1e6));
     } else {
-      const current = edge === 'start' ? clip.sourceStart : clip.sourceEnd;
       const duration = controls.sequence.sources.find(
         (item) => item.id === clip.sourceId
       )!.duration;
-      const desired = current + delta * clip.rate;
+      const desired = trimSourceAtDelta(clip, edge, delta);
       const point = Math.max(
         0,
         Math.min(duration, snapped ? desired : Math.round(desired * 1e6) / 1e6)
@@ -752,15 +772,16 @@ function proposed(target: Target, edge: Drag['edge'], delta: number, snapped = f
   } catch {
     return { clip, conflict: true };
   }
+  const { start, end, last } = stripSpan(clip, changed);
   const blocker = track.clips.find(
     (item) =>
       item.id !== clip.id &&
-      item.start < clipEnd(changed) &&
-      clipEnd(item) > changed.start &&
-      !endsAt(changed, item.start) &&
-      !endsAt(item, changed.start)
+      item.start < end &&
+      clipEnd(item) > start &&
+      !endsAt(last, item.start) &&
+      !endsAt(item, start)
   );
-  return { clip: changed, conflict: changed.start < 0 || !!blocker, ...(blocker && { blocker }) };
+  return { clip: changed, conflict: start < 0 || !!blocker, ...(blocker && { blocker }) };
 }
 
 function DragShortcuts({
@@ -768,7 +789,7 @@ function DragShortcuts({
   copy,
   speed = false,
 }: {
-  mode: ClipPlacement;
+  mode: SpeedSpacing;
   copy: boolean;
   speed?: boolean;
 }) {
@@ -800,6 +821,7 @@ function DragShortcuts({
   ];
   return (
     <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+      {speed && mode === 'ripple' && <span>{translate('gallery.videoReview.rampRipple')}</span>}
       {(speed ? keys.slice(0, 3) : keys).map(({ key, active, label }) => (
         <span
           key={key}
@@ -904,12 +926,14 @@ function ClipDragHint({
 }
 
 const ClipWave = memo(function ClipWave({
-  clip,
+  start,
+  duration,
   wave,
   level,
   muted,
 }: {
-  clip: SequenceClip;
+  start: number;
+  duration: number;
   wave: SequenceWaveform;
   level: number;
   muted: boolean;
@@ -922,9 +946,9 @@ const ClipWave = memo(function ClipWave({
     >
       <ReviewAudioWaveform
         waveform={wave}
-        timelineStart={clip.start}
-        duration={clipEnd(clip) - clip.start}
-        offset={clip.start}
+        timelineStart={start}
+        duration={duration}
+        offset={start}
         volume={wave.levelAt ? 1 : level}
         gainAt={wave.levelAt}
         muted={muted}
@@ -950,6 +974,8 @@ export function ReviewSequenceClip(
   }
 ) {
   const { controls, clip } = target;
+  const clipboard = useContext(ClipboardContext);
+  const menuTime = useRef<number | undefined>(undefined);
   const pointer = useContext(ReviewTimelinePointerCaptureContext);
   const drag = useRef<Drag | null>(null);
   const scheduledFrame = useRef<number | undefined>(undefined);
@@ -990,7 +1016,7 @@ export function ReviewSequenceClip(
   const copying = preview?.copy ?? pending?.copy;
   const offsetY = preview?.row?.offsetY ?? pending?.offsetY;
   const display = preview?.clip ?? pending?.clip ?? clip;
-  const end = clipEnd(display);
+  const { before, after, start, end, last } = stripSpan(clip, display);
   const resize = useMemo(() => {
     if (!preview || preview.conflict || preview.edge === 'move') return;
     return {
@@ -1016,7 +1042,7 @@ export function ReviewSequenceClip(
       ? (preview.groupPlan?.blockedStep ??
         preview.plan ??
         (preview.blocker && !preview.groupPlan
-          ? planClipPlacement(target.track, display.start, spanDuration(display), 'free', clip.id)
+          ? planClipPlacement(target.track, start, end - start, 'free', clip.id)
           : undefined))
       : undefined;
   const hintAtEnd = preview?.edge === 'end';
@@ -1032,10 +1058,41 @@ export function ReviewSequenceClip(
           contextTrigger={{ anchor, open: menu }}
           menuDataUi="gallery.videoReview.sequenceClipMenu"
           icon={Film}
-          items={actions.items}
+          items={
+            clipboard
+              ? [
+                  {
+                    label: translate('gallery.videoReview.clipboardCopy'),
+                    icon: ClipboardCopy,
+                    shortcut: reviewPrimaryModifierAriaKey('C'),
+                    run: () =>
+                      clipboard.copy({
+                        ...actions.target,
+                        ...(actions.group && { group: actions.group.ids }),
+                      }),
+                  },
+                  ...(clipboard.canPaste
+                    ? [
+                        {
+                          label: translate('gallery.videoReview.clipboardHere'),
+                          icon: ClipboardPaste,
+                          shortcut: reviewPrimaryModifierAriaKey('V'),
+                          run: () =>
+                            clipboard.paste(
+                              menuTime.current === undefined
+                                ? undefined
+                                : { time: menuTime.current, trackId: target.track.id }
+                            ),
+                        },
+                      ]
+                    : []),
+                  ...actions.items,
+                ]
+              : actions.items
+          }
         />
       ),
-    [advanced, controls.editing, controls.blocked, actions, selected]
+    [advanced, controls.editing, controls.blocked, actions, selected, clipboard, target.track.id]
   );
   const sourceName = target.name;
   const { source, filename, partners, previous, next } = useMemo(() => {
@@ -1082,10 +1139,7 @@ export function ReviewSequenceClip(
     };
     const left = neighbour(previous);
     const right = neighbour(next);
-    return (
-      (left && endsAt(left, display.start) ? 1 : 0) |
-      (right && endsAt(display, right.start) ? 2 : 0)
-    );
+    return (left && endsAt(left, start) ? 1 : 0) | (right && endsAt(last, right.start) ? 2 : 0);
   }
   const joins = useSyncExternalStore(subscribeEdges, readEdges, readEdges);
   const wave = source?.hasAudio && !clip.audio?.detached ? target.waveform : undefined;
@@ -1095,15 +1149,17 @@ export function ReviewSequenceClip(
     clip.audio?.muted ||
     clip.audio?.volume === 0
   );
-  const duration = spanDuration(display);
+  const duration = end - start;
   const formatEdge = duration < 0.1 ? formatPreciseTime : reviewTimeLabel;
-  const range = formatEdge(display.start) + '–' + formatEdge(end);
+  const range = formatEdge(start) + '–' + formatEdge(end);
   const durationLabel =
     duration >= 60
       ? reviewTimeLabel(duration)
       : translate('gallery.videoReview.intervalSeconds').replace('{value}', duration.toFixed(2));
-  const rate = Number(display.rate.toFixed(4)) + '×';
-  const label = filename + (display.rate !== 1 ? ' · ' + rate : '') + ' · ' + range;
+  const primaryRate = Number((before || after ? clip : display).rate.toFixed(4)) + '×';
+  const rate = before ? '1× · ' + primaryRate : after ? primaryRate + ' · 1×' : primaryRate;
+  const showRate = before || after || display.rate !== 1;
+  const label = filename + (showRate ? ' · ' + rate : '') + ' · ' + range;
   useReviewDragEscape(drag, () => {
     skipClick.current = true;
     magnet.highlight(null);
@@ -1116,7 +1172,7 @@ export function ReviewSequenceClip(
     const partner = partners[edge];
     const blocked = { clip, conflict: true, roll: true };
     if (!partner || !offset) return blocked;
-    const at = trimPoint(clip, edge) + offset * (clip.still ? 1 : clip.rate);
+    const at = clip.still ? trimPoint(clip, edge) + offset : trimSourceAtDelta(clip, edge, offset);
     try {
       const { changed, other } = rollTrim(target.track, clip, edge, at, partner.id);
       for (const c of [changed, other]) {
@@ -1198,8 +1254,7 @@ export function ReviewSequenceClip(
     const start = edge === 'move' && actions.group ? actions.group.start : clip.start;
     const end = edge === 'move' && actions.group ? actions.group.end : clipEnd(clip);
     const destination = current.row?.track ?? target.track;
-    const preferred =
-      current.mode ?? (edge === 'move' ? controls.focus.placement : controls.focus.speedSpacing);
+    const preferred = current.mode ?? controls.focus.placement;
     const mode = current.shift
       ? 'shift'
       : current.copy && preferred === 'overwrite'
@@ -1286,7 +1341,13 @@ export function ReviewSequenceClip(
       }
       if (current.roll && edge !== 'move') return rolling(edge, offset);
       if (!clip.still && current.shift && edge !== 'move') {
-        const stretched = planStretch(target.track, clip, edge, offset, preferred);
+        const stretched = planStretch(
+          target.track,
+          clip,
+          edge,
+          offset,
+          current.mode ?? controls.focus.speedSpacing
+        );
         if (!stretched) return { clip, conflict: true, stretch: true };
         if (!current.speedLinks) {
           const snapshot = controls.resource.session.getSnapshot();
@@ -1708,10 +1769,10 @@ export function ReviewSequenceClip(
   function applyStretch(
     edge: Drag['edge'],
     stretched: SequenceClip | null,
-    spacing: ClipPlacement = controls.focus.speedSpacing,
+    spacing: SpeedSpacing = controls.focus.speedSpacing,
     landing?: ClipLanding
   ) {
-    if (!stretched || stretched.rate === clip.rate) return;
+    if (!stretched || (stretched.rate === clip.rate && !stretched.ramp)) return;
     const trackId = target.track.id;
     controls.apply(
       {
@@ -1719,6 +1780,7 @@ export function ReviewSequenceClip(
         trackIds: [trackId],
         range: { start: clip.start, end: clipEnd(clip) },
         rate: stretched.rate,
+        ...(stretched.ramp && { ramp: stretched.ramp }),
         spacing,
         ...(edge === 'start' && { anchorEnd: true }),
       },
@@ -1901,7 +1963,13 @@ export function ReviewSequenceClip(
             {timelineMediaName(filename)}
           </span>
           {wave && (
-            <ClipWave clip={clip} wave={wave} muted={silent} level={target.track.audio.volume} />
+            <ClipWave
+              start={clip.start}
+              duration={spanDuration(clip)}
+              wave={wave}
+              muted={silent}
+              level={target.track.audio.volume}
+            />
           )}
         </div>
       )}
@@ -1925,8 +1993,8 @@ export function ReviewSequenceClip(
         style={{
           transform: offsetY ? 'translateY(' + offsetY + 'px)' : undefined,
           zIndex: offsetY ? 30 : undefined,
-          left: (100 * display.start) / controls.duration + '%',
-          width: (100 * (end - display.start)) / controls.duration + '%',
+          left: (100 * start) / controls.duration + '%',
+          width: (100 * duration) / controls.duration + '%',
         }}
         onPointerMove={(event) => change(event, false)}
         onPointerUp={(event) => change(event, true)}
@@ -1936,6 +2004,12 @@ export function ReviewSequenceClip(
           if (!advanced) return;
           event.preventDefault();
           event.stopPropagation();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          menuTime.current = bounds.width
+            ? display.start +
+              Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) *
+                spanDuration(display)
+            : undefined;
           openMenu();
         }}
       >
@@ -1994,6 +2068,7 @@ export function ReviewSequenceClip(
             ) {
               event.preventDefault();
               event.stopPropagation();
+              menuTime.current = undefined;
               openMenu();
             }
             if (event.key === 'Escape' && selected) controls.clear();
@@ -2028,7 +2103,7 @@ export function ReviewSequenceClip(
               aria-hidden
             />
           )}
-          {display.rate !== 1 && (
+          {showRate && (
             <span className="shrink-0 font-medium tabular-nums @max-[64px]/clip:hidden">
               {rate}
             </span>
@@ -2048,13 +2123,25 @@ export function ReviewSequenceClip(
         </button>
         {wave && (
           <ClipWave
-            clip={preview?.edge === 'move' || groupDrag ? clip : display}
+            start={preview?.edge === 'move' || groupDrag ? clip.start : start}
+            duration={duration}
             wave={wave}
             muted={silent}
             level={target.track.audio.volume}
           />
         )}
-        {advanced && (
+        {before || after ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 border-l border-dashed border-current"
+            style={{
+              left: (100 * ((before ? clipEnd(display) : display.start) - start)) / duration + '%',
+            }}
+          />
+        ) : (
+          selected && !actions.group && !display.still && <SpeedRampSlot id={clip.id} />
+        )}
+        {advanced && !before && !after && (
           <ClipFades
             controls={controls}
             trackId={target.track.id}
@@ -2131,10 +2218,11 @@ export function ReviewSequenceClip(
                 if (!draft.conflict)
                   actions.trim(edge, trimPoint(draft.clip, edge), singleLanding(draft.clip));
                 else if (draft.blocker) {
+                  const proposedSpan = stripSpan(clip, draft.clip);
                   const plan = planClipPlacement(
                     target.track,
-                    draft.clip.start,
-                    spanDuration(draft.clip),
+                    proposedSpan.start,
+                    proposedSpan.end - proposedSpan.start,
                     'free',
                     clip.id
                   );
@@ -2239,10 +2327,10 @@ export function ReviewSequenceClip(
                 translate('gallery.videoReview.rollTitle') +
                 ' · ' +
                 formatPreciseTime(
-                  spanDuration(preview.edge === 'end' ? display : preview.partner)
+                  preview.edge === 'end' ? duration : spanDuration(preview.partner)
                 ) +
                 ' / ' +
-                formatPreciseTime(spanDuration(preview.edge === 'end' ? preview.partner : display))
+                formatPreciseTime(preview.edge === 'end' ? spanDuration(preview.partner) : duration)
               ) : (
                 translate('gallery.videoReview.rollLimit')
               )
@@ -2365,7 +2453,7 @@ export function ReviewSequenceClip(
                 )}
               </>
             ) : (
-              label + ' · ' + reviewTimeLabel(spanDuration(display))
+              label + ' · ' + reviewTimeLabel(duration)
             )}
             {preview.edge === 'move' && !preview.copy && !preview.conflict && (
               <span className="block text-[var(--sniptale-color-text-secondary)]">

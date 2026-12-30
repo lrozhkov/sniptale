@@ -284,9 +284,11 @@ it('matches semantically, drafts a preset, and applies only on Apply', async () 
       .click()
   );
   expect(actions.onDuplicate).toHaveBeenCalledWith('plain', 'Plain (копия)');
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>('[data-ui="surface-style.apply"]')!.click()
-  );
+  const apply = document.querySelector<HTMLButtonElement>('[data-ui="surface-style.apply"]')!;
+  expect(apply.className).toContain('var(--sniptale-color-accent-fill)');
+  expect(apply.className).toContain('var(--sniptale-color-text-on-accent)');
+  expect(apply.className).not.toContain('var(--sniptale-color-text-secondary)');
+  await act(async () => apply.click());
   expect(onChange).toHaveBeenCalledWith(style('#ffffff80', 'backdrop-filter: blur(16px);'));
 });
 

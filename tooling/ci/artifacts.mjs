@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { parseRunRecord } from '../qa/runtime/observability/schema.mjs';
 import { createFastGateInputDigest, FAST_GATE_INPUT_POLICY_PATH } from './fast-gate-inputs.mjs';
 
 const root = process.cwd();
+const trustedRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUTPUT_ROOT = 'build/ci-artifacts';
 const PROOF_SEMANTICS_POLICY = 'tooling/configs/ci/proof-semantics.json';
 
@@ -521,7 +523,11 @@ export function collectLaneArtifacts({
     throw new Error('Canonical proof requires a trusted-base control digest.');
   }
   const resolvedGateInputDigest =
-    gateInputDigest ?? createFastGateInputDigest({ cwd: resolvedRoot });
+    gateInputDigest ??
+    createFastGateInputDigest({
+      cwd: resolvedRoot,
+      policyRoot: executionEnvironment.kind === 'locked-container' ? trustedRoot : resolvedRoot,
+    });
   if (!/^sha256:[a-f0-9]{64}$/u.test(resolvedGateInputDigest)) {
     throw new Error('Canonical proof requires a fast gate input digest.');
   }

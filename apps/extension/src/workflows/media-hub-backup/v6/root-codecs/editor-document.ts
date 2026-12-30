@@ -1,6 +1,6 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
-  EDITOR_RASTER_BINARY_FIELDS,
+  EDITOR_CANVAS_RASTER_RESOURCES,
   inspectEditorRasterCanvas,
 } from '../../../../features/editor/document/raster-state';
 import type { PersistedEditorDocument } from '../../../../composition/persistence/document-assets';
@@ -13,7 +13,7 @@ const CANVAS_BINARY_FIELDS: readonly string[] = [
   'sniptaleBackgroundImageData',
   'sniptaleSimplifySourceData',
   'sniptaleBlurSourceData',
-  ...EDITOR_RASTER_BINARY_FIELDS,
+  ...EDITOR_CANVAS_RASTER_RESOURCES,
 ];
 
 interface PortableEditorAssetPointer {
@@ -89,7 +89,8 @@ export function encodePortableEditorDocument(args: {
     ...documentMetadata
   } = {
     ...args.document,
-    vectorDefinitions: args.document.version === 5 ? args.document.vectorDefinitions : undefined,
+    vectorDefinitions:
+      'vectorDefinitions' in args.document ? args.document.vectorDefinitions : undefined,
   };
   const { backgroundImage, ...frame } = storedFrame;
   const browserFrame = storedBrowserFrame

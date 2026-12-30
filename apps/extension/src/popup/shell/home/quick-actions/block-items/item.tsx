@@ -1,8 +1,6 @@
-import type { ReactNode } from 'react';
-
 import type { QuickAction, ViewportPreset } from '../../../../../contracts/settings';
-import { getQuickActionDisplayName } from '../../../../../features/quick-actions-presets/catalog';
-import { DynamicIcon, formatHotkeyShort } from '../meta';
+import { shortcutKeyLabels } from '../../../../../features/keyboard-shortcuts/hotkey-format';
+import { DynamicIcon } from '../meta';
 import {
   cx,
   disabledQuickActionListItemClassName,
@@ -20,38 +18,6 @@ interface QuickActionItemProps {
   presets: ViewportPreset[];
   disabledTitle?: string | null;
   onTriggerAction: (actionId: string) => void;
-}
-
-function QuickActionButton({
-  action,
-  disabled,
-  title,
-  className,
-  onTriggerAction,
-  children,
-}: {
-  action: QuickAction;
-  disabled: boolean;
-  title: string;
-  className: string;
-  onTriggerAction: (actionId: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      data-popup-hint={title}
-      onClick={() => {
-        if (!disabled) {
-          onTriggerAction(action.id);
-        }
-      }}
-      className={className}
-    >
-      {children}
-    </button>
-  );
 }
 
 function QuickActionListItemIcon({
@@ -82,12 +48,12 @@ function QuickActionListItemIcon({
 }
 
 function QuickActionListItemBody({
-  action,
+  label,
   meta,
   disabled,
   density,
 }: {
-  action: QuickAction;
+  label: string;
   meta: string;
   disabled: boolean;
   density: QuickActionListDensity;
@@ -102,10 +68,11 @@ function QuickActionListItemBody({
             : 'text-[var(--sniptale-color-text-primary)]'
         )}
       >
-        {getQuickActionDisplayName(action)}
+        {label}
       </span>
       {shouldShowQuickActionMeta(density) ? (
         <span
+          data-hint-label={disabled ? undefined : meta}
           className={cx(
             'block truncate text-xs',
             disabled
@@ -120,24 +87,6 @@ function QuickActionListItemBody({
   );
 }
 
-function QuickActionListItemTrailing({ action }: { action: QuickAction }) {
-  if (action.hotkey) {
-    return (
-      <span
-        className={
-          'rounded-full border border-[var(--sniptale-color-border-soft)] ' +
-          'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_42%,transparent)] ' +
-          'px-2 py-0.5 text-xs font-medium uppercase tracking-[0.06em] ' +
-          'text-[var(--sniptale-color-text-dim)]'
-        }
-      >
-        {formatHotkeyShort(action.hotkey)}
-      </span>
-    );
-  }
-  return null;
-}
-
 export function QuickActionListItem({
   action,
   presets,
@@ -147,25 +96,23 @@ export function QuickActionListItem({
 }: QuickActionItemProps & {
   density: QuickActionListDensity;
 }) {
-  const { meta, disabled, title } = getQuickActionItemState(
-    disabledTitle === undefined
-      ? {
-          action,
-          presets,
-        }
-      : {
-          action,
-          presets,
-          disabledTitle,
-        }
-  );
+  const { label, meta, disabled, description, shortcut } = getQuickActionItemState({
+    action,
+    presets,
+    disabledTitle,
+  });
 
   return (
-    <QuickActionButton
-      action={action}
+    <button
+      type="button"
       disabled={disabled}
-      title={title}
-      onTriggerAction={onTriggerAction}
+      data-popup-hint={disabled ? description : label}
+      data-hint-label={label}
+      data-hint-description={description}
+      aria-keyshortcuts={shortcut}
+      onClick={() => {
+        if (!disabled) onTriggerAction(action.id);
+      }}
       className={cx(
         getQuickActionListButtonClassName(density),
         'group shadow-none transition-colors',
@@ -173,8 +120,16 @@ export function QuickActionListItem({
       )}
     >
       <QuickActionListItemIcon action={action} disabled={disabled} density={density} />
-      <QuickActionListItemBody action={action} meta={meta} disabled={disabled} density={density} />
-      <QuickActionListItemTrailing action={action} />
-    </QuickActionButton>
+      <QuickActionListItemBody label={label} meta={meta} disabled={disabled} density={density} />
+      {shortcut && (
+        <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-[3px]">
+          {shortcutKeyLabels(shortcut).map((key) => (
+            <kbd key={key} className="sniptale-shortcut-key">
+              {key}
+            </kbd>
+          ))}
+        </span>
+      )}
+    </button>
   );
 }

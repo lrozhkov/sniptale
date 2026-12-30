@@ -7,6 +7,7 @@ import type { EditorControllerInstance } from '../../types';
 import { ensureEditorCanvasReadyHandoff } from '../../../../document/canvas-ready/handoff';
 import { detachEditorCanvasPointerCapture } from './pointer-capture';
 import { disposeEditorSelectionChrome } from './selection-chrome';
+import { stopEditorFontRecovery } from '../../../document/fonts';
 
 export function disposeEditorController(controller: EditorControllerInstance): void {
   flushEditorFreehandCompletion(controller.canvas);
@@ -23,6 +24,7 @@ export function disposeEditorController(controller: EditorControllerInstance): v
     handlers: controller.eventHandlers,
     viewportResizeObserver: controller.viewportResizeObserver,
   });
+  stopEditorFontRecovery(controller.canvas);
   unmountEditorRasterRuntime(controller.canvas);
   unmountEditorSimplifyRuntime(controller.canvas);
   disposeEditorSelectionChrome(controller.canvas);

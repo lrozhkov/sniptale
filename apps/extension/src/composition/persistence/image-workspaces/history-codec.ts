@@ -1,10 +1,18 @@
 import { isImageDataUrl } from '@sniptale/runtime-contracts/validation/data-url';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isEditorDocument, type EditorDocument } from '../../../features/editor/document/public';
 import {
+  EDITOR_IMAGE_HISTORY_DECODE_BOUNDS,
+  EDITOR_IMAGE_HISTORY_PNG_METADATA_WITNESS,
   parseEditorImageHistoryCheckpoint,
   type EditorImageHistoryCheckpoint,
   type EditorImageHistoryValue,
 } from '../../../features/editor-history/image-checkpoint';
+import {
+  decodeEditorImageHistorySnapshot,
+  IMAGE_HISTORY_VALUE_INLINE_LIMIT,
+  IMAGE_HISTORY_VALUE_TOKEN_PREFIX,
+} from '../../../features/editor-history/image-snapshot';
 import {
   IMAGE_EDITOR_HISTORY_LIMITS,
   IMAGE_HISTORY_MAX_JSON_BYTES,
@@ -22,6 +30,7 @@ import {
 import { throwAssetPreparationError } from '../assets/opfs-store';
 import {
   parsePersistedImageHistory,
+  imageHistoryDocumentVersion,
   encodeImageHistoryMetadata,
   parseImageHistoryMetadata,
   imageHistoryAssetBindings,
@@ -33,6 +42,23 @@ interface PreparedImageHistory {
   objects: PreparedAssetObject[];
   refs: AssetRef[];
   assetsByValue: ReadonlyMap<string, AssetRef>;
+}
+
+/** Keep version hints with this graph's disposable index, never with a cursor or an asset ID. */
+class HistoryAssetIndex extends Map<string, AssetRef> {
+  readonly #maskVersions = new Map<string, 6 | 7 | 8 | false>();
+
+  indexSnapshots(snapshots: readonly string[], previous?: ReadonlyMap<string, AssetRef>) {
+    // Only this codec can supply hints. A copied index or a changed string needs admission.
+    const known = previous && #maskVersions in previous ? previous.#maskVersions : undefined;
+    let required: 6 | 7 | 8 | undefined;
+    for (const text of snapshots) {
+      const version = known?.get(text) ?? imageHistoryDocumentVersion([text]) ?? false;
+      this.#maskVersions.set(text, version);
+      if (version && (!required || version > required)) required = version;
+    }
+    return required;
+  }
 }
 
 function imageRepresentation(value: string) {
@@ -73,14 +99,14 @@ export async function preparePersistedImageHistory(
   const formatVersion = options.formatVersion ?? 2;
   const objects: PreparedAssetObject[] = [];
   const refs = new Map<string, AssetRef>();
-  const assetsByValue = new Map<string, AssetRef>();
-  const stage = async (value: string, kind: 'image' | 'json'): Promise<AssetRef> => {
+  const assetsByValue = new HistoryAssetIndex();
+  const stage = async (value: string, kind: 'image' | 'json' | 'snapshot'): Promise<AssetRef> => {
     const previous =
       assetsByValue.get(value) ??
       options.reusableAssetsByValue?.get(value) ??
       (kind === 'image' ? options.reusableImagesByRuntimeUrl?.get(value) : undefined);
     const mime =
-      kind === 'json' ? 'application/json' : imageMime(imageRepresentation(value).header);
+      kind === 'image' ? imageMime(imageRepresentation(value).header) : 'application/json';
     let ref: AssetRef;
     if (previous) {
       const parsed = parseAssetRef(previous);
@@ -103,13 +129,17 @@ export async function preparePersistedImageHistory(
     return ref;
   };
   try {
+    const required = assetsByValue.indexSnapshots(
+      checkpoint.snapshots,
+      options.reusableAssetsByValue
+    );
     const jsonValues = checkpoint.values.filter(
       (unit): unit is EditorImageHistoryValue & { kind: 'json' } => unit.kind === 'json'
     );
     const packed =
       formatVersion === 2 ? encodeImageHistoryMetadata(checkpoint.snapshots, jsonValues) : null;
     if (packed && !options.reusableAssetsByValue?.has(packed))
-      for (const text of [...checkpoint.snapshots, ...jsonValues.map((unit) => unit.value)])
+      for (const { value: text } of jsonValues)
         if (!isPlainRecord(JSON.parse(text) as unknown))
           throw new Error('Image history metadata must be an object.');
     const bundle = packed ? await stage(packed, 'json') : null;
@@ -129,9 +159,10 @@ export async function preparePersistedImageHistory(
     }
     const snapshots: { assetId: string }[] = [];
     for (const snapshot of checkpoint.snapshots)
-      snapshots.push({ assetId: (bundle ?? (await stage(snapshot, 'json'))).assetId });
+      snapshots.push({ assetId: (bundle ?? (await stage(snapshot, 'snapshot'))).assetId });
     const history = parsePersistedImageHistory({
       version: formatVersion,
+      ...(required ? { requiresDocumentVersion: required } : {}),
       epoch: checkpoint.epoch,
       cursor: checkpoint.cursor,
       snapshots,
@@ -148,20 +179,13 @@ export async function preparePersistedImageHistory(
   }
 }
 
-/** Reads immutable bytes once per asset and admits the complete retained graph before adoption. */
-export async function hydratePersistedImageHistory(args: {
-  history: unknown;
-  refs: readonly unknown[];
-  limits?: ImageEditorHistoryLimits;
-}): Promise<{
-  checkpoint: EditorImageHistoryCheckpoint;
-  assetsByValue: ReadonlyMap<string, AssetRef>;
-}> {
-  const limits = args.limits ?? IMAGE_EDITOR_HISTORY_LIMITS;
-  const history = parsePersistedImageHistory(args.history, limits);
-  if (!history) throw new Error('Stored image history reference envelope is invalid.');
+async function readHistoryMetadata(
+  history: PersistedImageHistory,
+  rawRefs: readonly unknown[],
+  signal?: AbortSignal
+) {
   const refs = new Map<string, AssetRef>();
-  for (const raw of args.refs) {
+  for (const raw of rawRefs) {
     const ref = parseAssetRef(raw);
     if (!ref || refs.has(ref.assetId))
       throw new Error('Stored image history asset refs are invalid.');
@@ -177,9 +201,9 @@ export async function hydratePersistedImageHistory(args: {
   }
   const files = new Map<string, File>();
   const texts = new Map<string, string>();
-  const images = new Map<string, string>();
-  const assetsByValue = new Map<string, AssetRef>();
+  const assetsByValue = new HistoryAssetIndex();
   const read = async (id: string, mime: string) => {
+    signal?.throwIfAborted();
     const ref = refs.get(id);
     if (!ref || ref.mimeType.split(';', 1)[0]!.toLowerCase() !== mime)
       throw new Error('Stored image history resource is missing or has the wrong MIME type.');
@@ -207,22 +231,88 @@ export async function hydratePersistedImageHistory(args: {
     assetsByValue.set(value, ref);
     return value;
   };
-  const packed =
-    history.version === 2
-      ? parseImageHistoryMetadata(
-          JSON.parse(await readJson(history.snapshots[0]!.assetId)) as unknown,
-          history
-        )
-      : null;
-  const packedValues = new Map(packed?.values.map((entry) => [entry.id, entry.value]));
+  const jsonValues = new Map<string, string>();
+  const snapshots: string[] = [];
+  if (history.version === 2) {
+    const packed = parseImageHistoryMetadata(
+      JSON.parse(await readJson(history.snapshots[0]!.assetId)) as unknown,
+      history
+    );
+    for (const entry of packed.values) jsonValues.set(entry.id, entry.value);
+    snapshots.push(...packed.snapshots);
+  } else {
+    for (const unit of history.values)
+      if (unit.kind === 'json') jsonValues.set(unit.id, await readJson(unit.assetId));
+    for (const { assetId } of history.snapshots) snapshots.push(await readJson(assetId));
+  }
+  if (assetsByValue.indexSnapshots(snapshots) !== history.requiresDocumentVersion)
+    throw new Error('Stored image history document version mismatch.');
+  return { read, assetsByValue, snapshots, jsonValues };
+}
+
+/** Visit all retained drawing metadata without opening, decoding or publishing bitmap bytes. */
+export async function visitImageHistoryDocuments(
+  history: PersistedImageHistory,
+  refs: readonly AssetRef[],
+  visit: (document: Pick<EditorDocument, 'canvasJson' | 'richShapes'>) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const { snapshots, jsonValues } = await readHistoryMetadata(history, refs, signal);
+  const units = new Map(history.values.map((unit) => [unit.id, unit]));
+  const used = new Set<string>();
+  for (const snapshot of snapshots) {
+    signal?.throwIfAborted();
+    const document = decodeEditorImageHistorySnapshot(
+      snapshot,
+      (token, kind) => {
+        if (!token.startsWith(IMAGE_HISTORY_VALUE_TOKEN_PREFIX)) {
+          if (
+            token.length >= IMAGE_HISTORY_VALUE_INLINE_LIMIT ||
+            (kind === 'image' && !isImageDataUrl(token))
+          )
+            throw new Error('Invalid inline image history resource.');
+          return undefined;
+        }
+        const unit = units.get(token);
+        if (!unit || unit.kind !== kind) throw new Error('Invalid image history reference.');
+        used.add(token);
+        if (unit.kind === 'json') return jsonValues.get(token);
+        return unit.dataUrl.header === 'data:image/png;base64,'
+          ? EDITOR_IMAGE_HISTORY_PNG_METADATA_WITNESS
+          : `${unit.dataUrl.header}QUJDRA==`;
+      },
+      { bounds: EDITOR_IMAGE_HISTORY_DECODE_BOUNDS, requirePooledObjects: true }
+    );
+    if (!isEditorDocument(document)) throw new Error('Invalid image history document.');
+    visit({
+      canvasJson: document.canvasJson,
+      ...(document.richShapes === undefined ? {} : { richShapes: document.richShapes }),
+    });
+  }
+  if (used.size !== units.size) throw new Error('Unreachable image history resource.');
+}
+
+/** Reads immutable bytes once per asset and admits the complete retained graph before adoption. */
+export async function hydratePersistedImageHistory(args: {
+  history: unknown;
+  refs: readonly unknown[];
+  limits?: ImageEditorHistoryLimits;
+}): Promise<{
+  checkpoint: EditorImageHistoryCheckpoint;
+  assetsByValue: ReadonlyMap<string, AssetRef>;
+}> {
+  const limits = args.limits ?? IMAGE_EDITOR_HISTORY_LIMITS;
+  const history = parsePersistedImageHistory(args.history, limits);
+  if (!history) throw new Error('Stored image history reference envelope is invalid.');
+  const { read, assetsByValue, snapshots, jsonValues } = await readHistoryMetadata(
+    history,
+    args.refs
+  );
+  const images = new Map<string, string>();
   const values: EditorImageHistoryValue[] = [];
   for (const unit of history.values) {
     if (unit.kind === 'json') {
-      values.push({
-        id: unit.id,
-        kind: 'json',
-        value: packed ? packedValues.get(unit.id)! : await readJson(unit.assetId),
-      });
+      values.push({ id: unit.id, kind: 'json', value: jsonValues.get(unit.id)! });
       continue;
     }
     const { file, ref } = await read(unit.assetId, imageMime(unit.dataUrl.header));
@@ -253,11 +343,15 @@ export async function hydratePersistedImageHistory(args: {
     assetsByValue.set(value, ref);
     values.push({ id: unit.id, kind: 'image', value });
   }
-  const snapshots: string[] = [];
-  if (packed) snapshots.push(...packed.snapshots);
-  else for (const { assetId } of history.snapshots) snapshots.push(await readJson(assetId));
   const admitted = parseEditorImageHistoryCheckpoint(
-    { ...history, version: 1, snapshots, values },
+    {
+      version: 1,
+      epoch: history.epoch,
+      cursor: history.cursor,
+      actions: history.actions,
+      snapshots,
+      values,
+    },
     limits
   );
   if (!admitted) throw new Error('Stored image history graph is invalid.');

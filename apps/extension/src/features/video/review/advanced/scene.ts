@@ -1,3 +1,5 @@
+import { visualPhaseAt } from '../visual-anchor';
+import type { ClipFraming } from '../montage/model';
 import {
   hasWindowKeys,
   windowValues,
@@ -517,40 +519,81 @@ export function sampleQuickEditWindow(
 /** Resolve a video and its header inside a fixed cell, including source-space overlays. */
 export function computeCompositionLayout(
   input: SceneInput,
-  framing: { fit: 'contain' | 'cover'; zoom: number; panX: number; panY: number }
+  framing: {
+    fit: 'contain' | 'cover';
+    zoom: number;
+    panX: number;
+    panY: number;
+    clip?: ClipFraming | undefined;
+  }
 ): ReturnType<typeof computeQuickEditSceneLayout> {
   const { source, output, camera, windowHeader } = input;
-  const frame = { x: 0, y: 0, width: output.width, height: output.height };
+  const local = framing.clip;
+  const whole = { x: 0, y: 0, width: 1, height: 1 };
+  // Only an explicit fit takes a new snapshot. Trimming later cannot move a source pixel.
+  const basis = local?.basis ?? whole;
+  const fitMode = local?.fit ?? framing.fit;
+  const contentWidth = source.width * basis.width;
+  const contentHeight = source.height * basis.height;
   const fit = resolveDecoratedMediaFrame({
-    frame,
+    frame: { x: 0, y: 0, width: output.width, height: output.height },
     sourceWidth: source.width,
     sourceHeight: source.height,
-    contentWidth: source.width,
-    contentHeight: source.height,
+    contentWidth,
+    contentHeight,
     ...(windowHeader ? { windowHeader } : {}),
-    fit: framing.fit === 'contain' ? 'contain' : 'stretch',
+    fit: fitMode === 'contain' ? 'contain' : 'stretch',
   });
-  const windowRect = { x: fit.x, y: fit.y, width: fit.width, height: fit.height };
-  const header = Math.min(fit.headerHeight, Math.max(0, fit.height - 1));
-  const visibleVideoRect = {
-    x: fit.x,
-    y: fit.y + header,
-    width: fit.width,
-    height: fit.height - header,
-  };
+  // Fit once. A smaller clip shrinks its header too. Zooming into the cell keeps the toolbar visible.
+  const fittedHeader = Math.min(fit.headerHeight, Math.max(0, fit.height - 1));
+  const clipScale = local?.scale ?? 1;
+  const header = fittedHeader * Math.min(1, clipScale);
+  const areaHeight = fit.height - header;
+  const zoom = local?.fit ? 1 : framing.zoom;
   const scale =
-    Math.max(fit.width / source.width, visibleVideoRect.height / source.height) * framing.zoom;
-  const width = scale * source.width;
-  const height = scale * source.height;
+    Math.max(fit.width / contentWidth, (fit.height - fittedHeader) / contentHeight) * zoom;
+  const width = scale * source.width * clipScale;
+  const height = scale * source.height * clipScale;
+  const anchor = local?.anchor;
+  const originX = anchor
+    ? anchor.atX * output.width - anchor.x * width
+    : fit.x +
+      ((fit.width - basis.width * width) * (1 + (local?.fit ? 0 : framing.panX))) / 2 -
+      basis.x * width;
+  const originY = anchor
+    ? header + anchor.atY * (output.height - header) - anchor.y * height
+    : fit.y +
+      header +
+      ((areaHeight - basis.height * height) * (1 + (local?.fit ? 0 : framing.panY))) / 2 -
+      basis.y * height;
   const videoRect = {
-    x: fit.x + ((fit.width - width) * (1 + framing.panX)) / 2,
-    y: visibleVideoRect.y + ((visibleVideoRect.height - height) * (1 + framing.panY)) / 2,
+    x: originX + (local?.offsetX ?? 0) * output.width,
+    y: originY + (local?.offsetY ?? 0) * output.height,
     width,
     height,
   };
-  const cropped = framing.zoom !== 1 || framing.fit === 'cover';
-  // A toolbar and its video share one exterior outline. Only the image is cropped.
-
+  const visibleVideoRect = { x: fit.x, y: fit.y + header, width: fit.width, height: areaHeight };
+  if (local) {
+    const mask = local.crop ?? whole;
+    const left = Math.max(0, videoRect.x + mask.x * width);
+    const top = Math.max(header, videoRect.y + mask.y * height);
+    const right = Math.min(output.width, videoRect.x + (mask.x + mask.width) * width);
+    const bottom = Math.min(output.height, videoRect.y + (mask.y + mask.height) * height);
+    visibleVideoRect.x = left;
+    visibleVideoRect.y = top;
+    visibleVideoRect.width = Math.max(0, right - left);
+    visibleVideoRect.height = Math.max(0, bottom - top);
+  }
+  const visible = visibleVideoRect;
+  const windowRect = local
+    ? {
+        x: visible.x,
+        y: visible.y - header,
+        width: visible.width,
+        height: visible.height > 0 ? visible.height + header : 0,
+      }
+    : { x: fit.x, y: fit.y, width: fit.width, height: fit.height };
+  const cropped = !!local || zoom !== 1 || fitMode === 'cover';
   return {
     ...(camera.spatial
       ? { spatial: { ...camera.spatial, fitWindow: true as const, windowMotion: 0 } }
@@ -558,15 +601,14 @@ export function computeCompositionLayout(
     windowRect,
     videoRect,
     contentRect: windowRect,
-    ...(windowHeader ? { visibleVideoRect } : {}),
+    ...(windowHeader || cropped ? { visibleVideoRect } : {}),
     ...(cropped
       ? {
-          visibleVideoRect,
           sourceCrop: {
-            x: (fit.x - videoRect.x) / width,
-            y: (visibleVideoRect.y - videoRect.y) / height,
-            width: fit.width / width,
-            height: visibleVideoRect.height / height,
+            x: (visible.x - videoRect.x) / width,
+            y: (visible.y - videoRect.y) / height,
+            width: visible.width / width,
+            height: visible.height / height,
           },
           sourceHeaderRatio: windowHeader
             ? windowHeaderGeometry(windowHeader, source).height / source.width
@@ -819,7 +861,7 @@ export function sampleQuickEditFocusAtTime(
       ? { ...region, start: 0, end: clock.duration, enter: clock.enter, exit: clock.exit }
       : fitQuickEditZoomTransitions(region, region.end - region.start);
     const phaseTime = clock
-      ? clock.offset + (timelineTime - region.start) * clock.rate
+      ? visualPhaseAt({ start: region.start, end: region.end, ...clock }, timelineTime)
       : timelineTime;
     const entering = linkedPrevious ? 1 : cameraProgress(scaled, phaseTime, 'enter');
     const exiting = next ? 1 : cameraProgress(scaled, phaseTime, 'exit');

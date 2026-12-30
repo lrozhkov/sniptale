@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sniptale.app/schemas/settings-transfer/v1.schema.json",
   "title": "Sniptale Settings Transfer v1",
+  "description": "This schema checks the package structure. The importer also checks size, depth, node count, forbidden keys and domain data.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "formatVersion", "exportKind", "exportedAt", "source", "domains"],
@@ -19,7 +20,11 @@
     "domains": {
       "type": "object",
       "maxProperties": 128,
-      "propertyNames": { "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$" },
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$"
+      },
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,

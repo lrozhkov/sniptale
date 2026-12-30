@@ -36,10 +36,10 @@ const packagePin = z.strictObject({
 });
 const pinSchema = z.strictObject({
   version: z.literal(1),
-  compiler: z.literal('2.90.19'),
+  compiler: z.literal('2.95.5'),
   compileArgs: z.literal('-I libraries/ -ftz 2'),
   packages: z.strictObject({
-    '@grame/faustwasm': packagePin.extend({ version: z.literal('0.20.2') }),
+    '@grame/faustwasm': packagePin.extend({ version: z.literal('0.25.1') }),
     'signalsmith-stretch': packagePin.extend({ version: z.literal('1.3.2') }),
     '@jitsi/rnnoise-wasm': packagePin.extend({ version: z.literal('0.2.1') }),
   }),

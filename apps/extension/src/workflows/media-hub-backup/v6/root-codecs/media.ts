@@ -16,6 +16,10 @@ import type { StoredWebSnapshotRecord } from '../../../../composition/persistenc
 import type { StoredImageWorkspaceEntry } from '../../../../composition/persistence/image-workspaces/contracts';
 import type { AggregatePresentationEntry } from '../../../../composition/persistence/aggregate-presentations/contracts';
 import { assertPortableEditorDocument, type PortableEditorDocument } from './editor-document';
+import {
+  readSpeedRamps,
+  type RampFormat,
+} from '../../../../features/video/review/speed-ramp-storage';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   parseProjectAssetEntry,
@@ -27,6 +31,8 @@ import type {
 } from '../../../../composition/persistence/projects/contracts';
 import {
   parsePortableVideoReview,
+  parsePortableRampReview,
+  type PortableRampReview,
   type PortableVideoReview,
 } from '../../../../composition/persistence/review-workspaces/backup-restore';
 import { collectReviewAssetReferences } from '../../../../composition/persistence/review-workspaces/asset-refs';
@@ -72,7 +78,10 @@ export interface PortableAggregatePresentation {
   thumbnailObjectId: string;
 }
 
-export interface PortableMediaMetadata {
+type ArchiveReview = PortableVideoReview | PortableRampReview;
+export type ArchiveMediaMetadata = PortableMediaMetadata<ArchiveReview>;
+
+export interface PortableMediaMetadata<Review extends ArchiveReview = PortableVideoReview> {
   entry: Omit<MediaLibraryEntry, 'blob' | 'source' | 'savedIndependently' | 'originalSaveId'> & {
     source:
       | Exclude<MediaLibraryEntry['source'], { kind: 'stored-asset' }>
@@ -83,7 +92,7 @@ export interface PortableMediaMetadata {
   originalObjectId: string;
   projectAsset?: Omit<StoredProjectAssetEntry, 'assetId'>;
   projectExport?: Omit<StoredProjectExportEntry, 'assetId'>;
-  videoReview?: PortableVideoReview;
+  videoReview?: Review;
   reviewAssets?: PortableMediaReviewAsset[];
   reviewSources?: PortableReviewSource[];
   thumbnail?: PortableMediaThumbnail;
@@ -166,10 +175,33 @@ export function encodePortablePresentation(args: {
   };
 }
 
+/** Feature detection only. The media codec still validates the document and its history. */
+export function layerMaskMediaVersion(value: unknown) {
+  const workspace = isRecord(value) ? value['workspace'] : undefined;
+  if (!isRecord(workspace)) return undefined;
+  const document = workspace['document'];
+  const history = workspace['history'];
+  const stored = isRecord(document) ? document['version'] : undefined;
+  const retained = isRecord(history) ? history['requiresDocumentVersion'] : undefined;
+  const version = Math.max(
+    typeof stored === 'number' && Number.isSafeInteger(stored) ? stored - 1 : 0,
+    typeof retained === 'number' && Number.isSafeInteger(retained) ? retained : 0
+  );
+  return version >= 6 ? version : undefined;
+}
+
 export function parsePortableMediaMetadata(
   value: unknown,
-  admission: { allowLibraryRelationships?: boolean } = {}
-): PortableMediaMetadata {
+  admission: { allowLibraryRelationships: true; reader: RampFormat | undefined }
+): ArchiveMediaMetadata;
+export function parsePortableMediaMetadata(
+  value: unknown,
+  admission?: { allowLibraryRelationships?: boolean }
+): PortableMediaMetadata;
+export function parsePortableMediaMetadata(
+  value: unknown,
+  admission: { allowLibraryRelationships?: boolean; reader?: RampFormat | undefined } = {}
+): ArchiveMediaMetadata {
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -194,7 +226,7 @@ export function parsePortableMediaMetadata(
     ('savedIndependently' in value || 'linkedSourceMediaId' in value)
   )
     throw new Error('Portable Library relationships require explicit format admission.');
-  const metadata = { ...value } as Partial<PortableMediaMetadata>;
+  const metadata = { ...value } as Partial<ArchiveMediaMetadata>;
   if (
     [
       metadata.recording,
@@ -236,7 +268,16 @@ export function parsePortableMediaMetadata(
   }
   if (metadata.videoReview !== undefined) {
     if (!metadata.entry) throw new Error('Video review requires video media.');
-    metadata.videoReview = parsePortableVideoReview(metadata.videoReview, metadata.entry.id);
+    const raw: unknown = metadata.videoReview;
+    const version =
+      isRecord(raw) && isRecord(raw['workspace']) ? raw['workspace']['formatVersion'] : null;
+    metadata.videoReview =
+      admission.reader === readSpeedRamps &&
+      admission.allowLibraryRelationships &&
+      typeof metadata.linkedSourceMediaId === 'string' &&
+      (version === 6 || version === 7)
+        ? parsePortableRampReview(raw, metadata.entry.id, admission.reader)
+        : parsePortableVideoReview(raw, metadata.entry.id);
     const carrier = sequenceCarrier(metadata.videoReview.workspace);
     if (!metadata.entry.mimeType.startsWith('video/') && carrier?.recording?.role !== 'microphone')
       throw new Error('Video review requires video media.');
@@ -297,12 +338,12 @@ export function parsePortableMediaMetadata(
       throw new Error('Portable Library project link is invalid.');
     }
   }
-  return metadata as PortableMediaMetadata;
+  return metadata as ArchiveMediaMetadata;
 }
 
 function parseReviewAssets(
   value: unknown,
-  review: PortableVideoReview | undefined
+  review: ArchiveReview | undefined
 ): PortableMediaReviewAsset[] | undefined {
   if (value === undefined && !review) return undefined;
   if (value !== undefined && !Array.isArray(value)) {
@@ -357,7 +398,7 @@ function parseReviewAssets(
     throw new Error('Portable media review assets contain duplicate identities.');
   }
   const referenced = new Set<string>();
-  const retain = (owner: PortableVideoReview) => {
+  const retain = (owner: ArchiveReview) => {
     for (const reference of collectReviewAssetReferences(owner.workspace)) {
       if (!reference.startsWith('project-asset:'))
         throw new Error('Portable media review asset reference is unsupported.');
@@ -378,7 +419,7 @@ function parseReviewAssets(
 }
 
 /** A multitrack root inventories each retained media owner once, irrespective of placement count. */
-function validateSequenceSources(metadata: Partial<PortableMediaMetadata>): void {
+function validateSequenceSources(metadata: Partial<ArchiveMediaMetadata>): void {
   const review = metadata.videoReview;
   const primary = review?.primaryMediaId;
   if (!review || !primary) {
@@ -395,7 +436,7 @@ function validateSequenceSources(metadata: Partial<PortableMediaMetadata>): void
     (metadata.reviewSources !== undefined && !Array.isArray(metadata.reviewSources))
   )
     throw new Error(invalid);
-  const entries = new Map<string, Partial<PortableMediaMetadata>>([[primary, metadata]]);
+  const entries = new Map<string, Partial<ArchiveMediaMetadata>>([[primary, metadata]]);
   const extras: PortableReviewSource[] = [];
   for (const raw of metadata.reviewSources ?? []) {
     if (
@@ -452,7 +493,7 @@ function validateSequenceSources(metadata: Partial<PortableMediaMetadata>): void
   else delete metadata.reviewSources;
 }
 
-function validateRecordingMedia(metadata: Partial<PortableMediaMetadata>, primary?: string): void {
+function validateRecordingMedia(metadata: Partial<ArchiveMediaMetadata>, primary?: string): void {
   const entry = metadata.entry;
   const source = entry?.source;
   if (metadata.recording === undefined && source?.kind !== 'recording') return;
@@ -540,7 +581,7 @@ function hasMatchingRecordingIdentity(
   );
 }
 
-function validateProjectMedia(metadata: Partial<PortableMediaMetadata>, primary?: string): void {
+function validateProjectMedia(metadata: Partial<ArchiveMediaMetadata>, primary?: string): void {
   const source = metadata.entry?.source;
   const sourceMediaId = primary ?? metadata.linkedSourceMediaId ?? metadata.entry?.id;
   if (metadata.projectAsset !== undefined || source?.kind === 'project-asset') {

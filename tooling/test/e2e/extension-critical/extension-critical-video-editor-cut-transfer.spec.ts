@@ -333,7 +333,9 @@ for (const variant of [
           label('videoEditor.exportDialog.formatLabel'),
           variant.format === 'MP4' ? 'MP4' : 'WebM'
         );
+        await dialog.locator('[data-ui="gallery.videoReview.profileDetails"] summary').click();
         await chooseInspectorValue(page, dialog, label('gallery.videoReview.exportCodec'), 'VP9');
+        await dialog.locator('[data-ui="gallery.videoReview.profileDetails"] summary').click();
         await chooseInspectorValue(
           page,
           dialog,

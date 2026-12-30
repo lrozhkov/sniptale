@@ -20,10 +20,10 @@
       "rule": "js/file-access-to-http"
     },
     {
-      "contentHash": "9624271d711433c6455db4719891091af077b92938b1cc266c73fa0c8725cfee",
+      "contentHash": "b8fde2ee1ccb8a3651aae581cbbf708990b130567b2f5191027dd053785ab8e1",
       "debtId": "noise.codeql.local-toolchain-download-write",
       "file": "tooling/ci/local-toolchain.mjs",
-      "line": 73,
+      "line": 74,
       "messageHash": "b44f8805d91bcfc4a7b7f870aa060988613270e8fd7c7611be584164ee8b4668",
       "rule": "js/http-to-file-access"
     },
@@ -58,14 +58,6 @@
       "line": 3,
       "messageHash": "69516df2e0eea00d6d2a9703efd669880aab7bf5852bf7c23728240773eb63c1",
       "rule": "js/missing-origin-check"
-    },
-    {
-      "contentHash": "8362c40ca2f0d2e9ea83bb089957a11704e27a31eeed1e8852bbe603fd0e6fbb",
-      "debtId": "noise.codeql.editor-client-loopback-input-fetch",
-      "file": "apps/editor/client.mjs",
-      "line": 68,
-      "messageHash": "239b81f153ffe6d1b47bd0cabb87ba80adbb4b7715b3c5e573308f0849285a13",
-      "rule": "js/request-forgery"
     }
   ]
 }

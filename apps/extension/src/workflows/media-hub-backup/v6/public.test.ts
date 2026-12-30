@@ -80,6 +80,30 @@ it('protects physical scenario objects from inventory through completion of arch
   expect(io.abort).not.toHaveBeenCalled();
 });
 
+it('counts empty folders and excludes Library paths from both project packages', async () => {
+  io.inventory.mockResolvedValueOnce({
+    roots: [],
+    manifest: {
+      totals: {
+        bytes: 0,
+        rootsByProfile: { libraryItems: 0, scenarioProjects: 0, videoProjects: 0 },
+      },
+      libraryFolders: { folders: [{ id: 'files' }, { id: 'projects' }] },
+    },
+  });
+  await expect(inspectLocalMediaHubBackup()).resolves.toMatchObject({
+    folderCount: 2,
+    assetCount: 0,
+  });
+  await exportScenarioProjectPackage('scenario');
+  await exportVideoProjectPackage('montage');
+  expect(io.inventory.mock.calls.map(([options]) => options.includeFolders)).toEqual([
+    true,
+    false,
+    false,
+  ]);
+});
+
 it('reports screenshot omissions in the Library summary and only after a successful write', async () => {
   const plan = {
     omittedRootCount: 2,

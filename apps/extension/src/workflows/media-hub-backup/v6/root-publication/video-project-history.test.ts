@@ -175,6 +175,8 @@ beforeEach(async () => {
     video_project_revisions: 'projectId',
     sync_capture: 'key',
     sync_connection: 'key',
+    library_placements: 'key',
+    library_folder_state: 'key',
     thumbnails: 'assetId',
     aggregate_presentations: ['aggregateKind', 'aggregateId'],
     video_workspaces: 'aggregateId',

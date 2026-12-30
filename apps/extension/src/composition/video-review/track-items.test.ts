@@ -1,4 +1,7 @@
-import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+} from '../../features/video/review/annotation-effects/shape';
 import { translate } from '../../platform/i18n';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
@@ -8,6 +11,42 @@ import { removeReviewTrackItems, reviewTrackItems } from './track-items';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
+
+it('names each privacy mode in its recording stack and keeps normal rectangles in the viewport', () => {
+  const advancedContent = createQuickEditAdvancedContent();
+  const blur = createReviewPrivacy(1, 4, 0, 'blur');
+  const cover = createReviewPrivacy(2, 5, 1, 'cover');
+  const shape = createReviewRectangle(3, 5, 2);
+  advancedContent.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [blur, cover, shape],
+  };
+  const rows = reviewTrackItems({
+    track: 'annotationEffects',
+    source: { duration: 6, width: 640, height: 360, mimeType: 'video/webm', size: 1 },
+    filename: 'capture.webm',
+    assets: new Map(),
+    snapshots: [],
+    locale: 'ru',
+    document: { advancedContent, annotations: [], canvasComments: [], edits: [] },
+  });
+  expect(rows).toMatchObject([
+    {
+      id: blur.id,
+      label: translate('gallery.videoReview.privacyBlur'),
+      layerPlane: 'content',
+      privacyMode: 'blur',
+    },
+    {
+      id: cover.id,
+      label: translate('gallery.videoReview.privacyCover'),
+      layerPlane: 'content',
+      privacyMode: 'cover',
+    },
+    { id: shape.id, label: translate('gallery.videoReview.shapeName'), layerPlane: 'viewport' },
+  ]);
+});
 
 it('lists held Music on its authored source range after Cut', () => {
   const advancedContent = createQuickEditAdvancedContent();
@@ -105,12 +144,20 @@ it('keeps retained source focus intervals visible under cuts and separates the r
     snapshots: [],
     locale: 'ru' as const,
   };
+  const focus = advancedContent.zoom.regions[0]!;
+  focus.transform = { ...focus.transform, scale: 1.5 };
   expect(reviewTrackItems(args)[0]).toMatchObject({
     id: 'focus',
+    detail: '1,5×',
     start: 5,
     end: 8,
     removable: true,
   });
+  focus.keys = [
+    { id: 'start', at: 0, family: 'zoom', transform: focus.transform },
+    { id: 'end', at: 1, family: 'zoom', transform: { ...focus.transform, scale: 2 } },
+  ];
+  expect(reviewTrackItems(args)[0]?.detail).toBe('');
   expect(reviewTrackItems({ ...args, track: 'source' })[0]).toMatchObject({
     id: 'source',
     removable: false,
@@ -581,4 +628,46 @@ it('lists independent sequence sounds on their matching lane alongside regular a
       sequenceSound: musicSound,
     }),
   ]);
+});
+
+it('retains individual layer identities and names both rows of a saved group', () => {
+  const advancedContent = createQuickEditAdvancedContent();
+  const shapeClips = [createReviewRectangle(0, 1, 0), createReviewRectangle(1, 2, 1)];
+  const members = shapeClips.map((clip) => clip.id);
+  const group = {
+    id: 'group',
+    name: 'Lower third',
+    members,
+    scale: 1,
+    rotation: 0,
+    x: 0.5,
+    y: 0.5,
+    width: 0.3,
+    height: 0.2,
+  };
+  advancedContent.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips,
+    graphicGroups: [group],
+  };
+  const rows = reviewTrackItems({
+    track: 'annotationEffects',
+    document: { advancedContent, annotations: [], canvasComments: [], edits: [] },
+    source: { duration: 3, width: 640, height: 360, mimeType: 'video/mp4', size: 1 },
+    filename: 'demo.mp4',
+    assets: new Map(),
+    snapshots: [],
+    locale: 'en',
+  });
+  expect(rows.map((row) => row.id)).toEqual(members);
+  expect(rows.map((row) => row.layerGroup?.name)).toEqual(['Lower third', 'Lower third']);
+  const remaining = removeReviewTrackItems(
+    advancedContent,
+    'annotationEffects',
+    new Set([members[0]!]),
+    3
+  );
+  expect(remaining.annotationEffects?.graphicGroups).toBeUndefined();
+  expect(remaining.annotationEffects?.shapeClips).toEqual([shapeClips[1]]);
 });

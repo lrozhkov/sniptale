@@ -32,21 +32,29 @@ import {
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
 import type { DurableAssetLifecyclePermit } from '../infrastructure/mutation-barrier';
-import { buildPhysicalDeleteOperation, completePhysicalDeleteOperation } from '../assets';
+import {
+  buildPhysicalDeleteOperation,
+  completePhysicalDeleteOperation,
+  SupersededAssetPublicationError,
+} from '../assets';
 import { parseAssetRef, parseAssetOwner } from '../assets/guards';
 import { enqueuePrivateSourceRetirement } from '../assets/private-source-retention';
 import { parseProjectAssetEntry } from '../projects/read-guards';
 import { parseMediaLibraryEntry, withoutLocalOriginalClaim } from '../media-library/read-guards';
 import { assertPreparedLibrarySource } from '../projects/source-admission';
-import { putVideoReviewRestore } from '../review-workspaces/backup-restore';
+import { putVideoReviewRestore, readArchiveSnapshot } from '../review-workspaces/backup-restore';
 import { createVideoWorkspaceStore, readWorkspaceStorage } from '../review-workspaces/storage';
-import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import {
   matchesSequenceMedia,
   retainedSequenceSources,
 } from '../review-workspaces/sequence-sources';
-import type { VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
+import {
+  isRampWorkspace,
+  isSequenceWorkspace,
+  type VideoWorkspaceSnapshot,
+} from '../review-workspaces/contracts';
 import {
   parsePreparedVideoReviewReplicaRoot,
   hydratePreparedVideoReviewReplicaRoot,
@@ -171,7 +179,7 @@ function dependenciesMatchReviewSource(
   const actual = new Set(dependencies.map((dependency) => dependency.entry.id));
   const source = dependencies.find((dependency) => dependency.entry.id === root.sourceMediaId);
   const microphone =
-    workspace.formatVersion === 5 &&
+    isSequenceWorkspace(workspace) &&
     source?.entry.source.kind === 'recording' &&
     source.entry.recordingGroup?.role === 'microphone';
   if (
@@ -181,7 +189,8 @@ function dependenciesMatchReviewSource(
       !(microphone && source.entry.kind === 'audio') &&
       !(source.entry.kind === 'export' && source.entry.source.kind === 'project-export')) ||
     (!microphone && !source.ref.mimeType.startsWith('video/')) ||
-    (workspace.formatVersion !== 5 &&
+    (isRampWorkspace(workspace) && source.ref.assetId !== workspace.sourceAssetId) ||
+    (!isSequenceWorkspace(workspace) &&
       (source.ref.assetId !== workspace.sourceAssetId ||
         source.ref.size !== workspace.source.size ||
         !sameReviewVideoContainer(workspace.source.mimeType, source.ref.mimeType))) ||
@@ -257,21 +266,25 @@ async function profile(tx: ReadTx, input: ApplyPreparedVideoReviewReplicaInput, 
     refused();
 }
 async function ownPredecessor(tx: WriteTx, input: ApplyPreparedVideoReviewReplicaInput) {
-  const id = input.root.review.workspace.aggregateId;
-  if (await readCheckpointInTransaction(tx, input, { rootKind: 'video-review', rootId: id }))
-    refused();
-  const stored = await readWorkspaceStorage(tx, id);
-  const rawDraft: unknown = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(id);
-  const workspace = stored.logical === undefined ? null : parseVideoWorkspace(stored.logical);
+  const incoming = input.root.review.workspace;
+  const id = incoming.aggregateId;
+  const current = await readArchiveSnapshot(tx, id, readSpeedRamps);
+  const workspace = current?.workspace ?? null;
+  const draft = current?.draft ?? null;
+  // A stale speed edit cannot become publishable by replaying the same ready journal.
+  const stale = (): never => {
+    if (isRampWorkspace(incoming) || (workspace && isRampWorkspace(workspace)))
+      throw new SupersededAssetPublicationError();
+    return refused();
+  };
   if (
-    (stored.logical !== undefined && !workspace) ||
-    (!workspace && rawDraft !== undefined) ||
-    (workspace?.revision ?? null) !== input.expectedWorkspaceRevision
+    (workspace?.revision ?? null) !== input.expectedWorkspaceRevision ||
+    (await readCheckpointInTransaction(tx, input, { rootKind: 'video-review', rootId: id })) ||
+    (!workspace &&
+      isRampWorkspace(incoming) &&
+      (await tx.objectStore(THUMBNAILS_STORE).get(id)) !== undefined)
   )
-    refused();
-  const draft =
-    rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
-  if (rawDraft !== undefined && (!draft || draft.aggregateId !== id)) refused();
+    stale();
   const stateKey = JSON.stringify(['root-state', rootKey(input)]);
   const rawState: unknown = await tx.objectStore(SYNC_CAPTURE_STORE).get(stateKey);
   const state = rawState === undefined ? null : parseSyncCaptureRecord(rawState);
@@ -290,7 +303,7 @@ async function ownPredecessor(tx: WriteTx, input: ApplyPreparedVideoReviewReplic
         input.expectedLocalGeneration !== 0 ||
         input.expectedBasis.length !== 0
   )
-    refused();
+    stale();
   if (
     id !== input.root.sourceMediaId &&
     (await tx.objectStore(MEDIA_LIBRARY_STORE).get(id)) !== undefined
@@ -298,24 +311,24 @@ async function ownPredecessor(tx: WriteTx, input: ApplyPreparedVideoReviewReplic
     refused();
   if (state?.deleted && !ordinal(state.nativeRevision)) refused();
   if (workspace) {
-    const incoming = input.root.review.workspace;
     if (
-      (workspace.formatVersion === 5) !== (incoming.formatVersion === 5) ||
-      (workspace.formatVersion !== 5 &&
+      isSequenceWorkspace(workspace) !== isSequenceWorkspace(incoming) ||
+      (isRampWorkspace(workspace) && !isRampWorkspace(incoming)) ||
+      (!isSequenceWorkspace(workspace) &&
         (workspace.sourceAssetId !== incoming.sourceAssetId ||
           (workspace.sourceMediaId ?? workspace.aggregateId) !== input.root.sourceMediaId)) ||
       !same(workspace.source, incoming.source)
     )
-      refused();
+      stale();
     const frozen = await freezeVideoReviewInTransaction(tx, id);
-    if (state?.nativeDigest !== digestCapturedVideoReviewRows(frozen)) refused();
+    if (state?.nativeDigest !== digestCapturedVideoReviewRows(frozen)) stale();
   }
   for (const raw of await tx
     .objectStore(SYNC_CAPTURE_STORE)
     .index('rootKey')
     .getAll(rootKey(input))) {
     const capture = parseSyncCaptureRecord(raw);
-    if (!capture || (capture.kind === 'sync-operation' && capture.phase !== 'published')) refused();
+    if (!capture || (capture.kind === 'sync-operation' && capture.phase !== 'published')) stale();
   }
   return { workspace, draft, state };
 }
@@ -492,8 +505,11 @@ async function publishNativeReview(
     hydrated.review,
     predecessor.workspace ? { workspace: predecessor.workspace, draft: predecessor.draft } : null
   );
-  await tx.objectStore(THUMBNAILS_STORE).delete(hydrated.review.workspace.aggregateId);
-  if (hydrated.thumbnail) await tx.objectStore(THUMBNAILS_STORE).put(hydrated.thumbnail);
+  // Linked speed edits transfer no cover. A local cover may have been authored by hand.
+  if (!isRampWorkspace(hydrated.review.workspace)) {
+    await tx.objectStore(THUMBNAILS_STORE).delete(hydrated.review.workspace.aggregateId);
+    if (hydrated.thumbnail) await tx.objectStore(THUMBNAILS_STORE).put(hydrated.thumbnail);
+  }
   const retained = collectReviewAssetReferences(hydrated.review.workspace);
   await enqueuePrivateSourceRetirement(
     tx,

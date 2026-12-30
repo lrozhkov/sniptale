@@ -34,7 +34,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-settings-popover-header {
@@ -226,7 +226,7 @@
   background: transparent;
   box-shadow: none;
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer !important;
+  cursor: var(--sniptale-action-cursor, pointer) !important;
 }
 
 .sniptale-settings-popover-header .sniptale-settings-popover-icon-action:hover {

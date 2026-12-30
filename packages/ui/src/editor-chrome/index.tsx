@@ -134,6 +134,10 @@ export const EditorIconButton = React.forwardRef<
     variant?: 'tool' | 'utility' | 'property' | 'back';
     density?: 'compact';
     'aria-label'?: string;
+    'aria-keyshortcuts'?: string | undefined;
+    'data-hint-description'?: string | undefined;
+    'data-hint-gesture'?: string | undefined;
+    'data-hint-gesture-label'?: string | undefined;
     'aria-busy'?: React.AriaAttributes['aria-busy'];
     danger?: boolean;
     disabled?: boolean;
@@ -151,6 +155,10 @@ export const EditorIconButton = React.forwardRef<
     variant = 'tool',
     density,
     'aria-label': ariaLabel,
+    'aria-keyshortcuts': ariaKeyShortcuts,
+    'data-hint-description': hintDescription,
+    'data-hint-gesture': hintGesture,
+    'data-hint-gesture-label': hintGestureLabel,
     'aria-busy': ariaBusy,
     danger,
     disabled,
@@ -178,6 +186,10 @@ export const EditorIconButton = React.forwardRef<
       type="button"
       title={title}
       aria-label={ariaLabel ?? title}
+      aria-keyshortcuts={ariaKeyShortcuts}
+      data-hint-description={hintDescription}
+      data-hint-gesture={hintGesture}
+      data-hint-gesture-label={hintGestureLabel}
       aria-busy={ariaBusy}
       aria-pressed={ariaPressed}
       onMouseDown={onMouseDown}

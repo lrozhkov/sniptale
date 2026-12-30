@@ -19,7 +19,13 @@ import {
 } from '../../composition/persistence/sync-capture/prepared-scenario';
 import { parseScenarioExportEntry } from '../../composition/persistence/scenario/read-guards';
 import { prepareScenarioProjectPublication } from '../media-hub-backup/v6/root-publication/scenario-project-publication';
-import type { PortableScenarioProjectMetadata } from '../media-hub-backup/v6/root-codecs/projects';
+import type { ScenarioProjectEntry } from '../../composition/persistence/scenario/contracts';
+import {
+  encodePortableScenarioProjectEntry,
+  type PortableScenarioProjectMetadata,
+} from '../media-hub-backup/v6/root-codecs/projects';
+import { projectScenarioPrivacy } from '../media-hub-backup/v6/privacy';
+import { createMediaHubBackupExportOptions } from '../media-hub-backup/v6/options';
 import type { PortableVideoProjectHistory } from '../media-hub-backup/v6/root-codecs/video-project-history';
 
 type ScenarioDependencyRoot =
@@ -29,6 +35,45 @@ type ScenarioDependencyRoot =
       metadata?: { history?: PortableVideoProjectHistory };
     }
   | { kind: 'media' | 'image' | 'video-review' | 'scenario-project' };
+
+/** Recreate the portable history bytes for resident admission and explicit server repair. */
+export function portableScenarioHistoryBlob(
+  entry: ScenarioProjectEntry,
+  published?: Pick<
+    ScenarioProjectEntry,
+    'id' | 'workspaceRevision' | 'lifecycle' | 'lastAcceptedActionId'
+  >
+): Blob | undefined {
+  if (published && published.id !== entry.id) return undefined;
+  // Restore advances the revision, promotes temporary entries and closes the last editing action.
+  // Rebuild the graph with its published header and local branches. The caller verifies the SHA.
+  let source = entry;
+  if (entry.editingHistory && published) {
+    const { lifecycle: _local, lastAcceptedActionId: _action, ...current } = entry;
+    source = {
+      ...current,
+      workspaceRevision: published.workspaceRevision,
+      ...(published.lifecycle ? { lifecycle: published.lifecycle } : {}),
+      ...(published.lastAcceptedActionId
+        ? { lastAcceptedActionId: published.lastAcceptedActionId }
+        : {}),
+    };
+  }
+  const { history, editingHistory } = encodePortableScenarioProjectEntry(
+    projectScenarioPrivacy(
+      source,
+      createMediaHubBackupExportOptions({
+        includeDrafts: source.lifecycle?.storageClass === 'temporary',
+        includeSourceMetadata: true,
+        includeTelemetry: true,
+        includeWebSnapshots: false,
+      })
+    )
+  );
+  return editingHistory || history?.length
+    ? new Blob([JSON.stringify(editingHistory ?? history)], { type: 'application/json' })
+    : undefined;
+}
 
 /** Native saved HTML identity and its exact immutable remote body. */
 export interface DeferredScenarioExport {

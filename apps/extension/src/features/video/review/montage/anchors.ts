@@ -3,14 +3,18 @@ import { sameReviewValue } from '../history-value';
 import { projectReviewTextFragment } from '../text-projection';
 import { projectAnchoredReviewText } from '../text-timing';
 import type { ReviewTextFragment } from '../text-types';
-import type { ReviewTimeSegment } from '../time-segment';
+import { sameSpeedMotion } from '../speed-ramp';
+import { readSpeedRamps } from '../speed-ramp-storage';
+import { reviewSegmentSourceTime, type ReviewTimeSegment } from '../time-segment';
 import {
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   anchorReviewVisualBounded,
   anchorReviewVisualSource,
   findReviewTimeSegmentAtResultTime,
   isCanonicalReviewVisualAnchor,
+  parseReviewVisualAnchor,
   projectReviewVisualAnchor,
+  resolveReviewVisualAnchorTime,
   reviewVisualAnchorDuration,
   type ReviewVisualPlacement,
 } from '../visual-anchor';
@@ -41,6 +45,14 @@ export function validateBindingOwners(sequence: ReviewSequence) {
   function check(links: readonly SequenceBinding[], occurrenceId?: string) {
     const targets = new Set<string>();
     for (const binding of links) {
+      if (
+        binding.anchor?.some((span) => 'ramp' in span) &&
+        (binding.time !== 'material' ||
+          binding.kind === 'caption' ||
+          !isCanonicalReviewVisualAnchor(binding.anchor) ||
+          !parseReviewVisualAnchor(binding.anchor, 172800, { format: readSpeedRamps }))
+      )
+        throw new RangeError('invalid-binding');
       const current = versions.get(binding.id);
       const target = bindingKey(binding.kind, binding.itemId);
       if (
@@ -208,8 +220,38 @@ function hasMaterialClock(item: Owner) {
 /** Check cross-references only with both the complete sequence and authoring snapshot present. */
 export function sequenceBindingsFit(sequence: ReviewSequence, content: QuickEditAdvancedContent) {
   const find = indexSequenceOwners(content);
-  function valid(binding: SequenceBinding) {
+  const privacy = new Set(
+    content.annotationEffects?.shapeClips?.filter((item) => item.privacy).map((item) => item.id)
+  );
+  const pending = new Set(privacy);
+  for (const entry of sequence.unplaced ?? [])
+    if (entry.kind === 'shape') pending.delete(entry.itemId);
+  const groups = content.annotationEffects?.graphicGroups;
+  const membership =
+    groups &&
+    new Map(groups.flatMap((group) => group.members.map((id) => [id, group.id] as const)));
+  const planes = new Map<string, string | null>();
+  let durations: Map<string, number> | undefined;
+  function valid(binding: SequenceBinding, trackId: string, clip?: SequenceClip) {
     const item = find(binding);
+    if (binding.kind === 'shape' && privacy.has(binding.itemId)) {
+      if (
+        binding.position !== 'layer' ||
+        (binding.positionTrackId &&
+          !sequence.tracks.some((track) => track.id === binding.positionTrackId))
+      )
+        return false;
+      pending.delete(binding.itemId);
+    }
+    // Legacy clips can omit graphicTrack. The sequence still owns their actual projection.
+    const group =
+      (binding.kind === 'shape' || binding.kind === 'label' || binding.kind === 'effect') &&
+      membership?.get(binding.itemId);
+    if (group) {
+      const plane = binding.position === 'layer' ? (binding.positionTrackId ?? trackId) : null;
+      if (planes.has(group) && planes.get(group) !== plane) return false;
+      planes.set(group, plane);
+    }
     if (binding.anchor)
       return (
         !!item &&
@@ -217,15 +259,26 @@ export function sequenceBindingsFit(sequence: ReviewSequence, content: QuickEdit
           (binding.position === 'layer' && item.binding !== 'timeline')) &&
         reviewVisualAnchorDuration(binding.anchor) <= item.end - item.start + 1e-7
       );
-    return !!item && (binding.time === 'project' || hasMaterialClock(item));
+    if (!item || binding.time === 'project') return !!item;
+    if (!hasMaterialClock(item)) return false;
+    // Without a local anchor the owner's motion is projected on this clip's source.
+    return !item.visualAnchor?.some(({ ramp }) => {
+      if (!ramp) return false;
+      durations ??= new Map(sequence.sources.map(({ id, duration }) => [id, duration]));
+      return !clip || ramp.sourceEnd > (durations.get(clip.sourceId) ?? 0);
+    });
   }
   return (
     (!sequence.unplaced || sequence.unplaced.every((entry) => !!find(entry))) &&
     sequence.tracks.every(
       (track) =>
-        (track.bindings?.every(valid) ?? true) &&
-        track.clips.every((clip) => clip.bindings?.every(valid) ?? true)
-    )
+        (!track.layerStyle?.mask || !privacy.has(track.layerStyle.mask.sourceId)) &&
+        (track.bindings?.every((link) => valid(link, track.id)) ?? true) &&
+        track.clips.every(
+          (clip) => clip.bindings?.every((link) => valid(link, track.id, clip)) ?? true
+        )
+    ) &&
+    !pending.size
   );
 }
 
@@ -264,7 +317,7 @@ function captionSlices(
   return ranges.flatMap(({ start, end }) => {
     const part = findReviewTimeSegmentAtResultTime(segments, start);
     if (!part || end <= start) return [];
-    const source = part.sourceStart + (start - part.resultStart) * part.rate;
+    const source = part.kind === 'freeze' ? part.sourceStart : reviewSegmentSourceTime(part, start);
     while (anchor[index + 1] && anchor[index]!.end <= source) index++;
     const span = anchor[index]!;
     const offset =
@@ -296,10 +349,21 @@ export function projectBinding(
     ? captionSlices(owner, segments, anchor)
     : projectReviewVisualAnchor(anchor, segments);
   const offset = binding.timingOffset ?? 0;
+  const curved = anchor.some(
+    (span) =>
+      !span.freezeId &&
+      span.start < clip.sourceEnd &&
+      span.end > clip.sourceStart &&
+      (clip.ramp || span.ramp) &&
+      !sameSpeedMotion(clip, span)
+  );
   return {
     binding,
     owner,
     duration,
+    ...(curved && !(isCaption(owner) && owner.origin?.kind === 'voiceover' && owner.sourceAnchor)
+      ? { phase: (time: number) => resolveReviewVisualAnchorTime(anchor, segments, time - offset) }
+      : {}),
     slices: offset
       ? slices.map((slice) => ({ ...slice, start: slice.start + offset, end: slice.end + offset }))
       : slices,
@@ -312,7 +376,7 @@ function at(
   time: number,
   projectTime: number
 ) {
-  return items.flatMap(({ binding, owner, duration, slices }) => {
+  return items.flatMap(({ binding, owner, duration, slices, phase }) => {
     if (
       binding.position !== position ||
       owner.dormant ||
@@ -330,7 +394,8 @@ function at(
     }
     const slice = slices[lo];
     if (!slice || instant < slice.start) return [];
-    const elapsed = slice.offset + (instant - slice.start) * slice.rate;
+    const elapsed = phase ? phase(instant) : slice.offset + (instant - slice.start) * slice.rate;
+    if (elapsed === null) return [];
     return [{ binding, owner, slice, duration, elapsed }];
   });
 }

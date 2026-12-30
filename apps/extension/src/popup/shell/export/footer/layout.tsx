@@ -1,6 +1,6 @@
 import { footerActionGridClassName, footerSurfaceClassName } from './tokens';
 import { ExportFooterPrimaryActionButton } from './primary-action';
-import { Library } from 'lucide-react';
+import { IrisLibrary } from '../../../../ui/application-icons';
 import { PopupActionButton } from '../../../../ui/popup-shell/action-button';
 import type { PopupPackageDestination } from '../data-type/package-controls';
 
@@ -39,7 +39,7 @@ export function ExportFooterLayout(props: ExportFooterLayoutProps) {
         />
         {props.isResultReady && props.onOpenLibraryResult && props.openLibraryResultTitle ? (
           <PopupActionButton
-            icon={Library}
+            icon={IrisLibrary}
             iconClassName="text-[var(--sniptale-color-text-primary)]"
             label={props.openLibraryResultTitle}
             centered

@@ -1,7 +1,18 @@
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import {
+  prepareRampWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../review-workspaces/storage-format';
+import { sequenceBackupWorkspace } from '../review-workspaces/backup-restore.test-support';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createVideoProjectEntryWithMediaClip } from '../projects/index.test-support';
 import { maintainProjectUsageIndex } from './usage-index-maintenance';
-import { USAGE_INDEX_MARKER, usageReferenceKey } from './usage-index-keys';
+import {
+  reviewWorkspaceUsageKeys,
+  USAGE_INDEX_MARKER,
+  usageReferenceKey,
+} from './usage-index-keys';
 const mocks = vi.hoisted(() => ({ initDB: vi.fn(), mutate: vi.fn(), ready: vi.fn() }));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
@@ -75,8 +86,6 @@ it('aborts a failed transaction and propagates the failure to the advisory maint
 it('indexes an admitted physical head without rewriting its baseline or retained redo', async () => {
   const { createQuickEditAdvancedState } =
     await import('../../../features/video/review/advanced/defaults');
-  const { workspaceStorageHead, workspaceStorageRows } =
-    await import('../review-workspaces/storage-format');
   const { parseVideoWorkspace } = await import('../review-workspaces/parser');
   const workspace = parseVideoWorkspace({
     aggregateId: 'physical-review',
@@ -102,13 +111,22 @@ it('indexes an admitted physical head without rewriting its baseline or retained
   const head = workspaceStorageHead(workspace, ['indexed:v1']);
   const history = workspaceStorageRows(workspace);
   const before = structuredClone(history);
+  const writes = trackReviewWrites(workspace.aggregateId, head, history);
+  expect(await maintainProjectUsageIndex(new AbortController().signal)).toBe(true);
+  expect(writes).toHaveBeenCalledExactlyOnceWith({
+    ...head,
+    usageReferenceKeys: [
+      USAGE_INDEX_MARKER,
+      usageReferenceKey('library-asset', workspace.aggregateId),
+    ],
+  });
+  expect(history).toEqual(before);
+});
+
+function trackReviewWrites(id: string, head: unknown, history: readonly unknown[]) {
   const writes = vi.fn();
   mocks.initDB.mockResolvedValue({
-    getAllKeys: vi
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([workspace.aggregateId])
-      .mockResolvedValue([]),
+    getAllKeys: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([id]).mockResolvedValue([]),
   });
   mocks.mutate.mockImplementation(async (write) =>
     write({
@@ -130,13 +148,23 @@ it('indexes an admitted physical head without rewriting its baseline or retained
       },
     })
   );
-  expect(await maintainProjectUsageIndex(new AbortController().signal)).toBe(true);
-  expect(writes).toHaveBeenCalledExactlyOnceWith({
-    ...head,
-    usageReferenceKeys: [
-      USAGE_INDEX_MARKER,
-      usageReferenceKey('library-asset', workspace.aggregateId),
-    ],
-  });
-  expect(history).toEqual(before);
+  return writes;
+}
+
+it('rebuilds ramp usage keys only from a complete snapshot', async () => {
+  const prepared = prepareRampWorkspaceStorage(
+    { ...sequenceBackupWorkspace(2), formatVersion: 7 },
+    reviewWorkspaceUsageKeys
+  );
+  if (!prepared) throw new Error('Invalid ramp fixture');
+  const head = { ...prepared.head, usageReferenceKeys: ['indexed:v1'] };
+  const before = structuredClone(prepared.rows);
+  const signal = new AbortController().signal;
+  const writes = trackReviewWrites(head.aggregateId, head, prepared.rows);
+  expect(await maintainProjectUsageIndex(signal)).toBe(true);
+  expect(writes).toHaveBeenCalledExactlyOnceWith(prepared.head);
+  expect(prepared.rows).toEqual(before);
+  const partial = trackReviewWrites(head.aggregateId, head, prepared.rows.slice(1));
+  expect(await maintainProjectUsageIndex(signal, readSpeedRamps)).toBe(false);
+  expect(partial).not.toHaveBeenCalled();
 });

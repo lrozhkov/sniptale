@@ -44,23 +44,23 @@ export function currentRepositoryPaths(root = process.cwd()) {
   }
 }
 
-export function currentLegacyReferenceRecords(root = process.cwd()) {
-  const policy = readTargetOnlyPathPolicy(root);
-  return currentRepositoryPaths(root).flatMap((path) => {
-    if (!TARGET_ONLY_TEXT_FILE.test(path)) {
-      return [];
-    }
+export function currentLegacyReferenceRecords(
+  root = process.cwd(),
+  { paths = currentRepositoryPaths(root), policy = readTargetOnlyPathPolicy(root), onModule } = {}
+) {
+  return paths.flatMap((path) => {
+    if (!TARGET_ONLY_TEXT_FILE.test(path)) return [];
+    const checkModule = onModule && /\.[cm]?[jt]sx?$/u.test(path);
+    const absolute = resolve(root, path);
+    let source;
     try {
-      return targetOnlyReferenceRecords(path, readFileSync(resolve(root, path), 'utf8'), policy);
+      source = readFileSync(absolute, 'utf8');
     } catch (error) {
-      if (
-        error &&
-        typeof error === 'object' &&
-        (error.code === 'ENOENT' || error.code === 'EISDIR')
-      ) {
-        return [];
-      }
+      if (error?.code === 'ENOENT' && (!checkModule || !existsSync(absolute))) return [];
+      if (error?.code === 'EISDIR' && !checkModule) return [];
       throw error;
     }
+    if (checkModule) onModule(path, source);
+    return targetOnlyReferenceRecords(path, source, policy);
   });
 }

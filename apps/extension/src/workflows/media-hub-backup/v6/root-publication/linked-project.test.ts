@@ -18,7 +18,11 @@ import {
   buildProjectAssetMediaEntry,
   buildRecordingMediaEntry,
 } from '../../../../composition/persistence/media-library/entry-mapping';
-import { replayReviewHistory } from '../../../../features/video/review/document';
+import { readSpeedRamps } from '../../../../features/video/review/speed-ramp-storage';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+} from '../../../../features/video/review/document';
 import { hasLinkedEditorClaims } from './linked-project';
 import {
   rowReferenceKey,
@@ -813,3 +817,44 @@ it.each(['video_workspaces', 'video_workspace_history'])(
     expect(await hasLinkedEditorClaims(tx, entry)).toBe(true);
   }
 );
+
+it('rechecks retained ramp originals before publication and preserves committed dependencies', async () => {
+  const { quickPublication, originalId, reviewId, entry, tables, writes } = quickFixture();
+  const metadata = quickPublication.envelope.metadata;
+  if (
+    !isRecord(metadata) ||
+    !isRecord(metadata['videoReview']) ||
+    !isRecord(metadata['videoReview']['workspace'])
+  )
+    throw new Error('Review fixture is incomplete.');
+  const project = metadata['videoReview']['workspace'];
+  project['formatVersion'] = 6;
+  project['baseline'] = portableJson({
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(quickEdit.advanced),
+  });
+  const before = structuredClone(entry);
+  const key = JSON.stringify(['original', originalId]);
+  let changed = false;
+  mocks.readFile.mockImplementation(async () => {
+    // Recreate the original with identical visible data after the byte read started.
+    changed = true;
+    tables.set(
+      'video_review_identities',
+      new Map([[key, { key, generation: 'another-original' }]])
+    );
+    return new File(['video!'], 'video.webm', { type: 'video/webm' });
+  });
+  await expect(mediaLibraryRootPublisher.publish(quickPublication)).rejects.toThrow();
+  expect(changed).toBe(false);
+  await expect(
+    mediaLibraryRootPublisher.publish({ ...quickPublication, reviewReader: readSpeedRamps })
+  ).rejects.toThrow('differs from the archive');
+  expect(changed).toBe(true);
+  expect(tables.get('media_library')?.get(originalId)).toEqual(before);
+  expect(tables.get('video_workspaces')?.has(reviewId)).toBeFalsy();
+  expect(mocks.checkpoint).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
+});

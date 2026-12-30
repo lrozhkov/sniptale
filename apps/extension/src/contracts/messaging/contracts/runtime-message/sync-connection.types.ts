@@ -1,3 +1,7 @@
+import type { S3Location } from '../../../sync-s3';
+import type { MediaAssetKind } from '../../../../features/media-hub/media-types';
+import type { RecordingGroupMember } from '../../../../features/media-hub/recording-groups';
+import type { LibraryLifecycle } from '../../../settings/library-lifecycle';
 import type { SyncWorkspaceIdentity } from '../../../sync-workspace';
 import type {
   SyncCheckpointInterval,
@@ -7,6 +11,8 @@ import type {
   SyncCacheStatus,
   SyncCacheRootStatus,
   SyncCacheReleaseResult,
+  SyncCacheRepairResult,
+  SyncCacheRepairTarget,
   SyncCacheTrimResult,
 } from '../../../sync-cache';
 import type { RuntimeMessageResponse } from '@sniptale/runtime-contracts/messaging/contracts/response';
@@ -231,16 +237,28 @@ export interface SyncRemoteSelection {
 /** Display-only remote metadata. This is never a native Library entry. */
 export interface SyncRemoteCatalogCard {
   source: 'remote';
+  lifecycle?: LibraryLifecycle;
   /** Exact native causal receipt exists; this conveys no physical availability authority. */
   materialized?: true;
   /** A separate camera or microphone recording remains available as a Library source. */
   auxiliaryRecording?: true;
+  mediaKind?: MediaAssetKind;
+  width?: number | null;
+  height?: number | null;
+  duration?: number | null;
+  sourceUrl?: string | null;
+  sourceTitle?: string | null;
+  originalFilename?: string;
+  recordingGroup?: RecordingGroupMember;
+  scenarioKind?: 'guide' | 'tour';
+  scenarioExport?: { id: string; projectId: string; format: string };
   selection: SyncRemoteSelection;
   label: string;
   tags: string[];
   kind:
     | 'image'
     | 'image-project'
+    | 'web-archive'
     | 'video'
     | 'audio'
     | 'video-project'
@@ -261,6 +279,8 @@ export type SyncNativeEditingRoot = Pick<SyncRemoteSelection, 'rootKind' | 'root
 
 /** Canonical structural projection of the existing Library export choices, without download authority. */
 export interface SyncLibraryBackupOptions {
+  /** Require a checked folder inventory before the archive writer reads paths locally. */
+  requireFolders?: true;
   includeDrafts: boolean;
   includeSourceMetadata: boolean;
   includeTelemetry: boolean;
@@ -273,17 +293,42 @@ export interface SyncLibraryBackupOptions {
   };
 }
 
+/** Cumulative physical reads in a single original file or ZIP selection. */
+export interface SyncOriginalDownloadUsage {
+  bytes: number;
+  objects: number;
+}
+
 export type SyncProductWork =
   | {
       kind: 'library-backup-prepare';
       expected: SyncConnectionIdentity;
       options: SyncLibraryBackupOptions;
     }
-  | { kind: 'backup-prepare'; root: SyncNativeEditingRoot; includeMontageHistory?: true }
+  | {
+      kind: 'backup-prepare';
+      root: SyncNativeEditingRoot;
+      includeMontageHistory?: true;
+      /** Requests only the selected original. The executor accounts for every attempted read. */
+      originalUsage?: SyncOriginalDownloadUsage;
+    }
   | { kind: 'native-release'; root: SyncNativeEditingRoot }
+  | ({ kind: 'native-repair'; root: SyncNativeEditingRoot } & SyncCacheRepairTarget)
   | { kind: 'cache-trim' }
-  | { kind: 'native-prepare'; root: SyncNativeEditingRoot }
-  | { kind: 'scenario-export-prepare'; projectId: string; exportId: string }
+  | { kind: 'native-prepare'; root: SyncNativeEditingRoot; fromPicker?: true }
+  | {
+      kind: 'scenario-export-prepare';
+      projectId: string;
+      exportId: string;
+      originalUsage?: SyncOriginalDownloadUsage;
+    }
+  | {
+      kind: 'file-read';
+      selection: SyncRemoteSelection;
+      exportId: string | null;
+      channelId: string;
+      usage: SyncOriginalDownloadUsage;
+    }
   | { kind: 'automatic-sync' }
   | { kind: 'catalog-refresh'; bypassCache: boolean }
   | { kind: 'replica-prepare'; selection: SyncRemoteSelection; preserveNative?: true }
@@ -308,12 +353,14 @@ export type SyncProductCommand =
       kind: 'workspace-create';
       parentUrl: string;
       accountId: string;
+      s3?: S3Location;
       authentication: SyncConnectionAuthentication;
     }
   | {
       kind: 'workspace-discover';
       rootUrl: string;
       accountId: string;
+      s3?: S3Location;
       authentication: SyncConnectionAuthentication;
       previous: SyncWorkspaceSource | null;
     }
@@ -345,24 +392,33 @@ export type SyncProductCommand =
       authentication: SyncConnectionAuthentication;
     }
   | { kind: 'connection-resume'; expected: SyncConnectionIdentity }
-  | { kind: 'connection-local-only'; expected: SyncConnectionIdentity }
+  | { kind: 'connection-local-only'; expected: SyncConnectionIdentity; snapshotDigest: string }
   | Exclude<SyncProductWork, { kind: 'automatic-sync' }>
   | { kind: 'inspect'; requestId: string; advisory?: true }
   | { kind: 'cancel'; requestId: string; advisory?: true };
 export type SyncProductFailureCode =
   | SyncWorkspaceFailureCode
+  | 'metadata-limit'
+  | 'catalog-storage'
   | 'selection-changed'
   | 'unavailable'
   | 'invalid-data';
 export type SyncProductCompletion =
   | { kind: 'library-backup'; expected: SyncConnectionIdentity; options: SyncLibraryBackupOptions }
   | { kind: 'native-release'; root: SyncNativeEditingRoot; result: SyncCacheReleaseResult }
+  | { kind: 'native-repair'; root: SyncNativeEditingRoot; result: SyncCacheRepairResult }
   | { kind: 'cache-trim'; result: SyncCacheTrimResult }
-  | { kind: 'native'; root: SyncNativeEditingRoot }
-  | { kind: 'scenario-export'; projectId: string; exportId: string }
+  | { kind: 'native'; root: SyncNativeEditingRoot; originalUsage?: SyncOriginalDownloadUsage }
+  | {
+      kind: 'scenario-export';
+      projectId: string;
+      exportId: string;
+      originalUsage?: SyncOriginalDownloadUsage;
+    }
+  | { kind: 'file'; size: number; digest: string; usage: SyncOriginalDownloadUsage }
   | { kind: 'automatic'; applied: number; deferred: number; remaining: boolean }
   | { kind: 'resolution'; operationId: string }
-  | { kind: 'catalog'; count: number }
+  | { kind: 'catalog'; count: number; snapshotDigest?: string }
   | { kind: 'replica'; selection: SyncRemoteSelection }
   | { kind: 'thumbnail'; dataUrl: string | null; width: number; height: number };
 export interface SyncProductJobSnapshot {
@@ -377,12 +433,14 @@ export interface SyncProductStatus {
     phase: 'active' | 'paused' | 'updating-auth';
     rootUrl: string;
     accountId: string;
+    s3?: S3Location;
   } | null;
   workspace: {
     source: SyncWorkspaceSource;
     phase: 'planned' | 'allocating' | 'allocated' | 'checking' | 'ready';
     rootUrl: string;
     accountId: string;
+    s3?: S3Location;
   } | null;
   workspaceJob: SyncWorkspaceJobSnapshot | null;
   products: SyncProductJobSnapshot[];
@@ -424,7 +482,12 @@ export type SyncProductResult =
   | { kind: 'local-only'; history: 'delivered' | 'incomplete' }
   | {
       kind: 'local-only-refused';
-      code: 'missing-bytes' | 'local-changed' | 'pending-outgoing' | 'invalid-data';
+      code:
+        | 'missing-bytes'
+        | 'local-changed'
+        | 'pending-outgoing'
+        | 'invalid-data'
+        | 'catalog-changed';
     }
   | { kind: 'cache-status'; status: SyncCacheStatus }
   | { kind: 'cache-budget'; budgetBytes: number; revision: number }

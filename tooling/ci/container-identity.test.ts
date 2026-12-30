@@ -21,9 +21,16 @@ it('uses and validates the local image id only for a mutable local reference', (
 });
 
 it('forwards the exact GitHub rerun identity and rejects missing or invalid attempts', () => {
-  expect(
-    resolveGithubRunIdentityEnvironment({ GITHUB_RUN_ID: '24', GITHUB_RUN_ATTEMPT: '2' })
-  ).toEqual(['GITHUB_RUN_ID=24', 'GITHUB_RUN_ATTEMPT=2']);
+  const run = { GITHUB_RUN_ID: '24', GITHUB_RUN_ATTEMPT: '2' };
+  expect(resolveGithubRunIdentityEnvironment({ ...run, GITHUB_RUN_NUMBER: '8' })).toEqual([
+    'GITHUB_RUN_ID=24',
+    'GITHUB_RUN_ATTEMPT=2',
+    'GITHUB_RUN_NUMBER=8',
+  ]);
+  expect(() => resolveGithubRunIdentityEnvironment(run)).toThrow(/GITHUB_RUN_NUMBER/u);
+  expect(() => resolveGithubRunIdentityEnvironment({ GITHUB_RUN_NUMBER: '8' })).toThrow(
+    /GITHUB_RUN_ID/u
+  );
   expect(() => resolveGithubRunIdentityEnvironment({ GITHUB_RUN_ID: '24' })).toThrow(
     /GITHUB_RUN_ATTEMPT/u
   );

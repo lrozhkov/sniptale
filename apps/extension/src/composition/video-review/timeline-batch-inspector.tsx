@@ -72,6 +72,10 @@ export function ReviewTimelineBatchInspector({
         item.kind !== 'none' &&
         item.kind !== 'telemetry' &&
         item.kind !== 'webcam' &&
+        (item.kind !== 'original-audio' ||
+          !document.sequence?.tracks.some((track) =>
+            track.gains.some((gain) => gain.id === item.id)
+          )) &&
         (item.kind !== 'cursor-focus' ||
           cursorFocusPath?.segments.some((part) =>
             part.keys.some((key) => key.id === item.id && key.anchor === 'manual')
@@ -82,15 +86,17 @@ export function ReviewTimelineBatchInspector({
     complete &&
     selections.every((item) => canCloneReviewSelection(item, advanced, selections, effectiveEdits));
   const mutableAudio = complete && selections.every((item) => item.kind === 'audio');
-  const allMuted =
-    mutableAudio &&
-    selections.every(
-      (item) =>
-        item.kind === 'audio' &&
-        advanced.audio[item.lane].some(
-          (clip) => clip.id === item.id && (clip.muted || clip.volume === 0)
-        )
-    );
+  const mutedCount = mutableAudio
+    ? selections.filter(
+        (item) =>
+          item.kind === 'audio' &&
+          advanced.audio[item.lane].some(
+            (clip) => clip.id === item.id && (clip.muted || clip.volume === 0)
+          )
+      ).length
+    : 0;
+  const allMuted = mutableAudio && mutedCount === selections.length;
+  const mixedMute = mutedCount > 0 && !allMuted;
   const disabled = pending || busy;
   const requestRemoval = useReviewRemoval();
   const apply = (operation: 'remove' | 'mute' | 'clone') => {
@@ -285,7 +291,7 @@ export function ReviewTimelineBatchInspector({
                         ? 'gallery.videoReview.timelineSelectionUnmute'
                         : 'gallery.videoReview.timelineSelectionMute'
                     )}
-                    aria-pressed={allMuted}
+                    aria-pressed={mixedMute ? 'mixed' : allMuted}
                     disabled={disabled}
                     className={`${reviewTextButtonClassName} !w-full justify-start`}
                     onClick={() => void apply('mute')}
@@ -302,6 +308,11 @@ export function ReviewTimelineBatchInspector({
                           : 'gallery.videoReview.timelineSelectionMute'
                       )}
                     </span>
+                    {mixedMute ? (
+                      <span className="shrink-0 text-xs text-[var(--sniptale-color-text-muted)]">
+                        {translate('gallery.videoReview.clickMixed')}
+                      </span>
+                    ) : null}
                   </ReviewButton>
                 ) : null}
                 {removable ? (

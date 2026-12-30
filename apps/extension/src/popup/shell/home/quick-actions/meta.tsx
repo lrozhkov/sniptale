@@ -1,7 +1,7 @@
 import { Icon } from 'lucide-react';
 import { getQuickActionReactIconNode } from '../../../../features/quick-actions-presets/icons';
 import { translate } from '../../../../platform/i18n/popup';
-import { hotkeyToKeyString } from '../../../../features/keyboard-shortcuts/hotkeys';
+import { normalizeHotkeyConfig } from '../../../../features/keyboard-shortcuts/hotkeys';
 import {
   SCREENSHOT_MODE_COLORS,
   type QuickAction,
@@ -41,12 +41,18 @@ function getAfterCaptureLabels(): Record<string, string> {
   };
 }
 
-export function formatHotkeyShort(hotkey: QuickAction['hotkey']): string {
-  if (!hotkey) {
-    return '';
-  }
-
-  return hotkeyToKeyString(hotkey).replace('Cmd+', 'Meta+');
+export function getQuickActionAriaShortcut(hotkey: QuickAction['hotkey']): string | undefined {
+  if (!hotkey?.key) return undefined;
+  const { key, ctrlKey, metaKey, altKey, shiftKey } = normalizeHotkeyConfig(hotkey);
+  return [
+    ctrlKey && 'Control',
+    metaKey && 'Meta',
+    altKey && 'Alt',
+    shiftKey && 'Shift',
+    key === '+' ? 'Plus' : key,
+  ]
+    .filter(Boolean)
+    .join('+');
 }
 
 export function getQuickActionMeta(action: QuickAction, presets: ViewportPreset[]): string {

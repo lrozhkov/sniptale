@@ -12,7 +12,17 @@ export function getNextColorSelectorFormatMode(
   return COLOR_SELECTOR_FORMAT_MODES[nextIndex] as ColorSelectorFormatMode;
 }
 
+/** Opaque palette inputs never admit shorthand, alpha, CSS names or whitespace. */
+export function isOpaqueHexInput(text: string): boolean {
+  return /^#?[0-9a-f]{6}$/iu.test(text);
+}
+
 export interface CompactColorSelectorProps {
+  /** Keep picker preferences local to this control and accept only opaque six-digit HEX values. */
+  localOnly?: boolean;
+  /** Restore unfinished text to the input only. Never use it to render a swatch. */
+  initialLocalInput?: string | undefined;
+  onLocalInputChange?: ((text: string | null) => void) | undefined;
   /** Override the remembered picker density for a controlled presentation. */
   density?: 'full' | 'compact';
   allowAlpha?: boolean;

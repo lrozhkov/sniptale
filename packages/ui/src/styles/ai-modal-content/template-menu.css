@@ -12,7 +12,7 @@
   border: 1px solid color-mix(in srgb, var(--sniptale-modal-border) 82%, transparent);
   border-radius: 10px;
   transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   user-select: none;
 }
 
@@ -79,7 +79,7 @@
   background: transparent;
   border: none;
   border-radius: 0 5px 5px 0;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   color: var(--sniptale-text-dim);
   transition:
     color 0.15s,
@@ -117,7 +117,7 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--sniptale-text-dim);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-add-btn {

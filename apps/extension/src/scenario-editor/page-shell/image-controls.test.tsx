@@ -113,6 +113,7 @@ it('changes fit and resets the frame from the decoded image dimensions', async (
 
 it('edits bounded zoom/frame fields and keeps caption and alternative text as plain text', async () => {
   await render();
+  await act(async () => decoded[0]!.dispatchEvent(new Event('load')));
   const update = async (label: string, value: string) => {
     const field =
       host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) ??
@@ -120,6 +121,8 @@ it('edits bounded zoom/frame fields and keeps caption and alternative text as pl
         .find((node) => node.textContent === label)
         ?.querySelector('input');
     if (!field) throw new Error(`Missing ${label}`);
+    expect(field.matches(':disabled')).toBe(false);
+    await act(async () => field.focus());
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
       field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -241,7 +244,11 @@ it('holds inspector geometry when bounds are on until the current image decodes'
 it('lets numeric Escape cancel the draft before inspector dismissal', async () => {
   await render('blob:image', false, block, true);
   const field = host.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')!;
+  expect(field.matches(':disabled')).toBe(true);
+  await act(async () => decoded[0]!.dispatchEvent(new Event('load')));
+  expect(field.matches(':disabled')).toBe(false);
   await act(async () => field.focus());
+  expect(document.activeElement).toBe(field);
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '250');
     field.dispatchEvent(new Event('input', { bubbles: true }));

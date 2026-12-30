@@ -10,7 +10,7 @@ import {
 import { ensureEditorObjectReachable } from '../document/visibility/reachability';
 import { EditorCanvas } from '../../document/canvas-surface/render-region';
 import { ActiveSelection, Canvas, Point } from 'fabric';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { DEFAULT_EDITOR_TOOL_SETTINGS } from '../../../features/editor/document/constants';
 import { DEFAULT_BORDER_PRESET } from '../../../features/highlighter/style/public';
 import { createEditorDrawingFabricObject } from '../../drawing/object/vector';
@@ -24,6 +24,7 @@ import { serializeCanvasObjects } from '../document/serialization';
 import { prepareEditorObject } from '../document/objects/prepare';
 import { createSelectionChangeHandler } from '../events/runtime.selection';
 import { applySelectionToolSettingsToObjects } from './apply/dispatch';
+import { applyEditorSelectionSettingsViaController } from '../public-api/document/selection';
 import {
   createFrameAnnotationProxy,
   collectFrameAnnotationProxies,
@@ -31,6 +32,46 @@ import {
 
 const prepareObject = (object: Parameters<typeof prepareEditorObject>[0]) =>
   prepareEditorObject(object, { onTextboxExitCommit() {}, onTextboxExitEmpty() {} });
+
+it('changes only the requested text setting in a mixed selection and commits once per change', async () => {
+  const canvas = new Canvas(document.createElement('canvas'), { renderOnAddRemove: false });
+  const styles = [
+    { fontFamily: 'face-jetbrains', color: '#660000', backgroundColor: '#dddddd', fontSize: 16 },
+    { fontFamily: 'serif', color: '#000066', backgroundColor: null, fontSize: 36 },
+  ] as const;
+  const objects = styles.map((style, index) => {
+    const object = createEditorDrawingFabricObject(
+      {
+        ...style,
+        id: 'text-' + index,
+        kind: 'text',
+        text: 'Текст ' + index,
+        bounds: { x: 30, y: 30 + index * 110, width: 180, height: 45 },
+      },
+      index + 1
+    );
+    prepareObject(object);
+    return object;
+  });
+  canvas.add(...objects);
+  canvas.setActiveObject(new ActiveSelection(objects, { canvas }));
+  const owner = {
+    canvas,
+    prepareObject,
+    withHistoryMuted: <T>(run: () => T) => run(),
+    commitHistory: vi.fn(),
+    syncRuntimeState: vi.fn(),
+  };
+  const selected = () => canvas.getActiveObjects().map(readEditorDrawingObject);
+  applyEditorSelectionSettingsViaController(owner, { fontFamily: 'face-literata' });
+  const expected = styles.map((style) => ({ ...style, fontFamily: 'face-literata' }));
+  expect(selected()).toMatchObject(expected);
+  expect(owner.commitHistory).toHaveBeenCalledOnce();
+  applyEditorSelectionSettingsViaController(owner, { fontSize: 24 });
+  expect(selected()).toMatchObject(expected.map((style) => ({ ...style, fontSize: 24 })));
+  expect(owner.commitHistory).toHaveBeenCalledTimes(2);
+  await canvas.dispose();
+});
 
 it('keeps arrow multi-selection blue and restorable after common styles and movement', async () => {
   const canvas = new Canvas(document.createElement('canvas'), { renderOnAddRemove: false });

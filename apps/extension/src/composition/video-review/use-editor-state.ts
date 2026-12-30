@@ -1,3 +1,4 @@
+import { sameReviewValue } from '../../features/video/review/history-equality';
 import { markerWrites, taskExits, taskKeys } from './use-review-shortcuts';
 import {
   pendingVisualSequence,
@@ -22,7 +23,7 @@ import {
   reviewTrackEnabled,
   reviewTrackOutputVisible,
 } from '../../features/video/review/advanced/track-controls';
-import { reviewPlaybackFailureMessage } from './feedback';
+import { useReviewToast } from './feedback';
 import type { ReviewTransportFailure } from './transport';
 import { reviewInsertionTarget, reviewResultInsertionContext } from './range-placement';
 import {
@@ -75,6 +76,7 @@ import {
   resolveQuickEditEffectiveState,
 } from '../../features/video/review/advanced/effective';
 import { useReviewTransport } from './use-review-transport';
+import { createReviewMaster } from '../../workflows/video-review/audio-master';
 import {
   reviewHeldAudioSelectionPlacement,
   reviewIndependentAudioSelectionRange,
@@ -177,6 +179,9 @@ export function useReviewEditorState(
     video,
     pause,
     seek,
+    seekResult: core.seekResult,
+    frameStepUnavailable: () =>
+      core.setMessage(translate('gallery.videoReview.frameStepUnavailable')),
     setTimelineSelection: setSelection,
     setCutting: cuts.setCutting,
     telemetry: core.historyTelemetry,
@@ -684,7 +689,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       .then(() => base.admitAction(wrapped, refused))
       .catch(() => {
         refused?.();
-        base.setMessage(translate('gallery.videoReview.saveFailed'));
+        base.setMessage(translate('gallery.videoReview.saveFailed'), 'error');
       });
   };
   const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
@@ -693,7 +698,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     void annotationEffects
       .flush()
       .then(() => base.admitNoteSwitch(wrapped, options))
-      .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
+      .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed'), 'error'));
   };
   base.commandAdmission.current = beforeAction;
   const cursorHistoryCapability = useMemo(
@@ -709,6 +714,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     ...base,
     ...timeline,
     canvasAdvanced,
+    cameraTelemetry: previewHistory.cameraTelemetry,
     commands,
     history,
     eventSequence,
@@ -734,7 +740,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
         await annotationEffects.flush();
         return await base.run(action, success, options);
       } catch {
-        base.setMessage(translate('gallery.videoReview.saveFailed'));
+        base.setMessage(translate('gallery.videoReview.saveFailed'), 'error');
       }
     },
     beforeAction,
@@ -934,12 +940,12 @@ function useReviewEditorBase(resource: LoadedReview) {
     resizeActionBusy,
     isBusy,
     setBusy,
-    message,
-    messageInfo,
+    actionFailure,
+    dismissActionFailure,
     setMessage,
     run: raw,
     canStart,
-  } = useReviewActionStatus(composer);
+  } = useReviewActionStatus(composer, session);
   const reportLocked = useCallback(
     () => setMessage(translate('gallery.videoReview.trackEditBlocked')),
     [setMessage]
@@ -1049,11 +1055,11 @@ function useReviewEditorBase(resource: LoadedReview) {
     blocked: isBusy,
     leaveAllowed: () => !snapshot.error,
     onEmptyExisting: () => composer.markSwitchRefused(),
-    onFailure: () => setMessage(translate('gallery.videoReview.saveFailed')),
+    onFailure: () => setMessage(translate('gallery.videoReview.saveFailed'), 'error'),
   });
   const speechGuardRef = useRef<ReturnType<typeof createReviewSpeechEditGuard> | null>(null);
   speechGuardRef.current ??= createReviewSpeechEditGuard(() =>
-    setMessage(translate('gallery.videoReview.saveFailed'))
+    setMessage(translate('gallery.videoReview.saveFailed'), 'error')
   );
   const speechGuard = speechGuardRef.current;
   const performAction = async (action: () => Promise<boolean>): Promise<boolean | undefined> =>
@@ -1273,8 +1279,8 @@ function useReviewEditorBase(resource: LoadedReview) {
     nonResizeBusy,
     busy,
     setBusy,
-    message,
-    messageInfo,
+    actionFailure,
+    dismissActionFailure,
     setMessage,
     run,
     runComposer: raw,
@@ -1312,9 +1318,7 @@ function useReviewEditorTimeline(
     busy,
     canStart,
   } = base;
-  const onTransportFailure = (failure: ReviewTransportFailure) => {
-    setMessage(reviewPlaybackFailureMessage(failure));
-  };
+  const [playbackFailure, setPlaybackFailure] = useState<ReviewTransportFailure | null>(null);
   const effectiveEdits = useMemo(
     () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
     [snapshot.document.edits, advanced.ui.mode]
@@ -1327,6 +1331,7 @@ function useReviewEditorTimeline(
     () => ({ keyboard: keyboardAudioEnabled, mouse: mouseAudioEnabled }),
     [keyboardAudioEnabled, mouseAudioEnabled]
   );
+  const [master] = useState(createReviewMaster);
   const {
     video,
     pause,
@@ -1354,6 +1359,7 @@ function useReviewEditorTimeline(
     actionSoundPreview,
     sequenceAudition,
   } = useReviewTransport({
+    master,
     resource,
     mode: advanced.ui.mode,
     edits: effectiveEdits,
@@ -1374,20 +1380,14 @@ function useReviewEditorTimeline(
     },
     boundaries: () =>
       cuts.cutting && advanced.ui.mode !== 'advanced' ? exporter.index?.boundaries : undefined,
-    onTransportFailure,
+    onTransportFailure: setPlaybackFailure,
     onTransportRecovered: () =>
-      setMessage((message) =>
-        message === translate('gallery.videoReview.playbackFailed') ||
-        message === translate('gallery.videoReview.audioPlaybackFailed')
-          ? null
-          : message
+      setPlaybackFailure((failure) =>
+        failure?.kind === 'audio' && failure.reason ? failure : null
       ),
     onActionAudioRecovered: () =>
-      setMessage((message) =>
-        message === translate('gallery.videoReview.actionAudioResource') ||
-        message === translate('gallery.videoReview.actionAudioLimit')
-          ? null
-          : message
+      setPlaybackFailure((failure) =>
+        failure?.kind === 'audio' && failure.reason ? null : failure
       ),
     onInvalidRange: () => setMessage(translate('gallery.videoReview.emptyPlaybackRange')),
     silent: voiceoverSilent,
@@ -1424,16 +1424,6 @@ function useReviewEditorTimeline(
   const selectedRange =
     playbackRange ??
     (activeSelection.kind === 'none' && selection.kind === 'range' ? selection : null);
-  const [selectionHint, setSelectionHint] = useState(false);
-  useEffect(() => {
-    if (!selectionHint) return;
-    if (selectedRange) {
-      setSelectionHint(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setSelectionHint(false), 3000);
-    return () => window.clearTimeout(timer);
-  }, [selectionHint, selectedRange]);
   const { zoom, cuts } = useReviewEditingTools({
     sequence: snapshot.document.sequence,
     sequenceSelection,
@@ -1466,7 +1456,8 @@ function useReviewEditorTimeline(
       setSelection(next);
     },
     onInvalid: (reason) => {
-      if (reason === 'selection-required') setSelectionHint(true);
+      if (reason === 'selection-required')
+        setMessage(translate('gallery.videoReview.sequenceSelectInterval'), 'info');
       else setMessage(translate('gallery.videoReview.invalidEditRange'));
     },
     onConflict: (conflict) => setMessage(translate(simpleEditConflictMessageKey(conflict))),
@@ -1476,6 +1467,7 @@ function useReviewEditorTimeline(
     canStart,
   });
   return {
+    master,
     actionSoundPreview,
     sequenceAudition,
     video,
@@ -1504,7 +1496,8 @@ function useReviewEditorTimeline(
     zoom,
     cuts,
     sequenceSelection,
-    selectionHint: selectionHint && !selectedRange,
+    playbackFailure,
+    dismissPlaybackFailure: () => setPlaybackFailure(null),
   };
 }
 
@@ -1542,7 +1535,7 @@ function assembleReviewEditorState(
               ? !!core.sequenceAudio
               : wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
           ),
-    editing: { ...cuts, exporter: wiring.exporter },
+    editing: { ...cuts, exporter: wiring.exporter, frameStep: wiring.frameStep },
     moveHistory: wiring.moveHistory,
     manualSave: wiring.manualSave,
     annotationToolCancellation: wiring.annotationToolCancellation,
@@ -1751,10 +1744,13 @@ function reviewActionFailure(error: unknown) {
         return translate('gallery.videoReview.audioOutsideTimeline');
     }
   }
-  return translate('gallery.videoReview.saveFailed');
+  return null;
 }
 
-function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
+function useReviewActionStatus(
+  composer: ReturnType<typeof useReviewComposer>,
+  session: LoadedReview['session']
+) {
   const [busy, updateBusy] = useState(false);
   const [resizeActionBusy, setResizeActionBusy] = useState(false);
   const busyRef = useRef(false);
@@ -1763,20 +1759,15 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     updateBusy(value);
     setResizeActionBusy(false);
   };
-  const [{ message, messageInfo }, setStatus] = useState<{
-    message: string | null;
-    messageInfo: boolean;
-  }>({ message: null, messageInfo: false });
+  const toast = useReviewToast();
+  const [actionFailure, setActionFailure] = useState<string | null>(null);
+  const dismissActionFailure = useCallback(() => setActionFailure(null), []);
   const setMessage = useCallback(
-    (value: string | null | ((previous: string | null) => string | null)) => {
-      setStatus((previous) => {
-        const message = typeof value === 'function' ? value(previous.message) : value;
-        if (message === previous.message && (typeof value === 'function' || !previous.messageInfo))
-          return previous;
-        return { message, messageInfo: false };
-      });
+    (message: string | null, tone: 'info' | 'success' | 'warning' | 'error' = 'warning') => {
+      if (tone === 'error') setActionFailure(session.getSnapshot().error ? null : message);
+      else if (message) toast(tone, message);
     },
-    []
+    [toast, session]
   );
   const raw = async (
     action: () => Promise<unknown>,
@@ -1798,13 +1789,16 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
       updateBusy(true);
       if (resizeGesture) setResizeActionBusy(true);
     }
-    setMessage(null);
+    dismissActionFailure();
     try {
       await action();
-      if (success) setStatus({ message: success, messageInfo: true });
+      if (success) toast('success', success);
       return true;
     } catch (error) {
-      setMessage(reviewActionFailure(error));
+      const refusal = reviewActionFailure(error);
+      if (refusal) toast('warning', refusal);
+      else if (!session.getSnapshot().error)
+        setActionFailure(translate('gallery.videoReview.saveFailed'));
       return false;
     } finally {
       clearTimeout(busyTimer);
@@ -1823,8 +1817,8 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     resizeActionBusy,
     isBusy: () => busyRef.current,
     setBusy,
-    message,
-    messageInfo,
+    actionFailure,
+    dismissActionFailure,
     setMessage,
     run: raw,
     canStart,
@@ -1853,6 +1847,7 @@ function sameReviewTimeSegments(
       left.resultEnd !== right.resultEnd ||
       left.kind !== right.kind ||
       left.rate !== right.rate ||
+      !sameReviewValue(left.ramp, right.ramp) ||
       left.freezeId !== right.freezeId ||
       left.frameTime !== right.frameTime ||
       left.frameDuration !== right.frameDuration

@@ -300,13 +300,18 @@ export function mountRasterInteraction(options: {
     if (event.key === 'Delete' || event.key === 'Backspace') {
       const state = session.getSnapshot();
       if (session.handlesDelete()) {
-        if (ownsRasterKeys(state) && state.tool !== 'crop') void session.hideSelected();
+        if (state.filterMaskSelection) session.clearSelection();
+        else if (ownsRasterKeys(state) && state.tool !== 'crop') void session.hideSelected();
         stop(event);
       }
       return;
     }
     if (!active()) return;
-    if (event.key === 'Enter' && session.getSnapshot().tool === 'crop') {
+    if (event.key === 'Escape' && session.getSnapshot().filterMaskSelection) {
+      cancel();
+      session.exitEditing();
+      stop(event);
+    } else if (event.key === 'Enter' && session.getSnapshot().tool === 'crop') {
       cropEnterHeld = true;
       if (session.getSnapshot().cropPending && !session.getSnapshot().busy && pointer === null)
         void session.applyCrop();

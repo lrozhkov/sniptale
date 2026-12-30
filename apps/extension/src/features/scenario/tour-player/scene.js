@@ -4,6 +4,7 @@ import { createTourMotion } from './motion.js';
 import { renderTourImage } from './image-scene.js';
 import { createTourNavigation } from './navigation.js';
 import { createTourHints } from './hints.js';
+import { applyTourTextFont } from './hint-style.js';
 
 /** Explanation hints follow the authored mixed-object order; masks stay purely visual. */
 function slideExplanations(slide) {
@@ -328,6 +329,7 @@ function sceneElements(document, onAction, policy) {
 }
 
 function applySceneStyle(root, stage, tour, media) {
+  applyTourTextFont(stage, tour.style.textAppearance.font);
   root.style.setProperty('--tour-accent', tour.style.accent);
   root.style.setProperty('--tour-text', tour.style.text);
   root.style.setProperty('--tour-surface', tour.style.surface);

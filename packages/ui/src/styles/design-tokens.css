@@ -1,3 +1,45 @@
+/* Inherit both scales across nested theme surfaces, including portaled controls. */
+:root,
+:host {
+  --sniptale-palette-dark-canvas: #151720;
+  --sniptale-palette-dark-panel: #20222c;
+  --sniptale-palette-dark-hover: #313546;
+  --sniptale-palette-dark-field: #2b2e3c;
+  --sniptale-palette-dark-field-hover: #363a4c;
+  --sniptale-palette-dark-border: #424557;
+  --sniptale-palette-dark-focus: #989fb8;
+  --sniptale-palette-dark-selected: #414559;
+  --sniptale-palette-dark-text: #ebeef7;
+  --sniptale-palette-dark-strong: #fff;
+  --sniptale-palette-dark-secondary: #b5bed1;
+  --sniptale-palette-dark-muted: #a4adc4;
+  --sniptale-palette-dark-dim: #a0a6b8;
+  --sniptale-palette-dark-danger: #ff9d9a;
+  --sniptale-palette-dark-warning: #f4c56f;
+  --sniptale-palette-dark-on-accent: #20222c;
+  --sniptale-palette-dark-accent: #b4b2ff;
+  --sniptale-palette-dark-emphasis: #cfcdff;
+
+  --sniptale-palette-light-canvas: #edf0f5;
+  --sniptale-palette-light-panel: #fff;
+  --sniptale-palette-light-hover: #f3f5fa;
+  --sniptale-palette-light-field: #f2f4f8;
+  --sniptale-palette-light-field-hover: #e9edf6;
+  --sniptale-palette-light-border: #dce1eb;
+  --sniptale-palette-light-focus: #737d98;
+  --sniptale-palette-light-selected: #e1e5f4;
+  --sniptale-palette-light-text: #1d2336;
+  --sniptale-palette-light-strong: #111625;
+  --sniptale-palette-light-secondary: #525d75;
+  --sniptale-palette-light-muted: #616c84;
+  --sniptale-palette-light-dim: #666a76;
+  --sniptale-palette-light-danger: #b11537;
+  --sniptale-palette-light-warning: #874200;
+  --sniptale-palette-light-on-accent: #fff;
+  --sniptale-palette-light-accent: #4d49c5;
+  --sniptale-palette-light-emphasis: #3935ab;
+}
+
 :root,
 .sniptale-theme-dark,
 .sniptale-theme-light,
@@ -60,6 +102,39 @@
   --sniptale-size-toolbar-glass: 46px;
   --sniptale-toolbar-menu-edge-inset: 10px;
 
+  /* These samples and markers sit on the chosen paint, including transparent paint. */
+  --sniptale-swatch-checkerboard: conic-gradient(#c4c4c4 25%, #eee 0 50%, #c4c4c4 0 75%, #eee 0);
+  --sniptale-color-swatch-edge: #7776;
+  --sniptale-color-marker-ink: #fff;
+  --sniptale-color-guide-ink: #111827;
+  --sniptale-color-pick-target: #c084fc;
+  --sniptale-color-refine: #8b5cf6;
+
+  /* These controls sit directly over the user's media, in either scheme. */
+  --sniptale-color-media-ink: #fff;
+  --sniptale-color-media-base: #000;
+  --sniptale-color-media-label: rgb(0 0 0 / 72%);
+  --sniptale-color-media-button: rgb(0 0 0 / 62%);
+  --sniptale-color-media-button-hover: rgb(0 0 0 / 80%);
+  --sniptale-color-media-menu: rgb(0 0 0 / 90%);
+  --sniptale-color-media-menu-hover: rgb(255 255 255 / 20%);
+  --sniptale-color-media-poster: #17171b;
+  --sniptale-color-media-placeholder: #92929a;
+  --sniptale-color-modal-backdrop: rgb(0 0 0 / 60%);
+  --sniptale-color-marker-shadow: #000a;
+  --sniptale-shadow-swatch: inset 0 0 0 1px var(--sniptale-color-swatch-edge);
+  --sniptale-shadow-marker: 0 0 1px 1px var(--sniptale-color-marker-shadow);
+  --sniptale-hue-range-gradient: linear-gradient(
+    90deg,
+    #ff0000 0%,
+    #ffff00 16.666%,
+    #00ff00 33.333%,
+    #00ffff 50%,
+    #0000ff 66.666%,
+    #ff00ff 83.333%,
+    #ff0000 100%
+  );
+
   /* Theme-invariant control surface for UI floating above arbitrary page content. */
   --sniptale-color-surface-contrast: #27272a;
   --sniptale-color-surface-contrast-hover: #3f3f46;
@@ -83,8 +158,31 @@
   --sniptale-control-font-family: Arial, sans-serif;
   --sniptale-control-value-font: 400 13px / 18px var(--sniptale-control-font-family);
   --sniptale-control-unit-size: 11px;
-  --sniptale-control-selection: var(--sniptale-color-accent);
-  --sniptale-control-selection-text: var(--sniptale-color-surface-panel);
+  --sniptale-color-accent-fill: var(--sniptale-color-accent);
+  --sniptale-control-selection: var(--sniptale-color-accent-fill);
+  --sniptale-control-selection-text: var(--sniptale-color-text-on-accent);
+  --sniptale-control-menu-gradient: linear-gradient(
+    180deg,
+    var(--sniptale-color-surface-panel),
+    color-mix(
+      in srgb,
+      var(--sniptale-color-surface-panel) 97%,
+      var(--sniptale-color-surface-canvas)
+    )
+  );
+  --sniptale-control-popup-menu-gradient: linear-gradient(
+    180deg,
+    color-mix(
+      in srgb,
+      var(--sniptale-color-surface-panel) 99%,
+      var(--sniptale-color-surface-canvas)
+    ),
+    color-mix(
+      in srgb,
+      var(--sniptale-color-surface-panel) 96%,
+      var(--sniptale-color-surface-canvas)
+    )
+  );
   --sniptale-control-edge: color-mix(
     in srgb,
     var(--sniptale-color-field-border) 80%,
@@ -186,14 +284,19 @@
 :host([data-theme='dark']) {
   --sniptale-color-surface-overlay: rgba(9, 9, 11, 0.8);
   --sniptale-color-text-inverse: #ffffff;
-  --sniptale-color-text-dim: #6c6c75;
+  --sniptale-color-text-dim: var(--sniptale-palette-dark-dim);
+  --sniptale-color-text-danger: var(--sniptale-palette-dark-danger);
+  --sniptale-color-text-warning: var(--sniptale-palette-dark-warning);
+  --sniptale-color-text-on-accent: var(--sniptale-palette-dark-on-accent);
   --sniptale-color-surface-base: var(--sniptale-color-text-inverse);
 
-  --sniptale-color-success: #10b981;
+  --sniptale-color-success: #69e9b3;
   --sniptale-color-success-soft: rgba(16, 185, 129, 0.15);
-  --sniptale-color-danger: #ef4444;
+  --sniptale-color-danger: var(--sniptale-color-text-danger);
+  --sniptale-color-signal-danger: #ef4444;
   --sniptale-color-danger-soft: rgba(239, 68, 68, 0.15);
-  --sniptale-color-warning: #f59e0b;
+  --sniptale-color-warning: var(--sniptale-color-text-warning);
+  --sniptale-color-signal-warning: #f59e0b;
   --sniptale-color-warning-soft: rgba(245, 158, 11, 0.15);
   --sniptale-color-info: #3b82f6;
   --sniptale-color-canvas-selection: #5b9aff;
@@ -214,25 +317,25 @@
 
   --sniptale-color-toggle-thumb: #fafafa;
   --sniptale-color-overlay: var(--sniptale-color-surface-overlay);
-  --sniptale-color-surface-panel: #20222c;
-  --sniptale-color-surface-canvas: #151720;
-  --sniptale-color-surface-hover: #313546;
-  --sniptale-color-field: #2b2e3c;
-  --sniptale-color-field-hover: #363a4c;
-  --sniptale-color-field-border: #424557;
-  --sniptale-color-field-focus: #989fb8;
-  --sniptale-color-field-selected: #414559;
-  --sniptale-color-text-interface: #ebeef7;
-  --sniptale-color-text-primary-strong: #fff;
-  --sniptale-color-text-secondary: #b5bed1;
-  --sniptale-color-text-muted: #a4adc4;
-  --sniptale-color-accent: #b4b2ff;
+  --sniptale-color-surface-panel: var(--sniptale-palette-dark-panel);
+  --sniptale-color-surface-canvas: var(--sniptale-palette-dark-canvas);
+  --sniptale-color-surface-hover: var(--sniptale-palette-dark-hover);
+  --sniptale-color-field: var(--sniptale-palette-dark-field);
+  --sniptale-color-field-hover: var(--sniptale-palette-dark-field-hover);
+  --sniptale-color-field-border: var(--sniptale-palette-dark-border);
+  --sniptale-color-field-focus: var(--sniptale-palette-dark-focus);
+  --sniptale-color-field-selected: var(--sniptale-palette-dark-selected);
+  --sniptale-color-text-interface: var(--sniptale-palette-dark-text);
+  --sniptale-color-text-primary-strong: var(--sniptale-palette-dark-strong);
+  --sniptale-color-text-secondary: var(--sniptale-palette-dark-secondary);
+  --sniptale-color-text-muted: var(--sniptale-palette-dark-muted);
+  --sniptale-color-accent: var(--sniptale-palette-dark-accent);
   --sniptale-control-tint: color-mix(
     in srgb,
     var(--sniptale-color-accent) 17%,
     var(--sniptale-color-surface-panel)
   );
-  --sniptale-color-accent-emphasis: #cfcdff;
+  --sniptale-color-accent-emphasis: var(--sniptale-palette-dark-emphasis);
   --sniptale-timeline-edge: color-mix(
     in srgb,
     var(--sniptale-color-text-primary) 18%,
@@ -259,14 +362,19 @@
 :host([data-theme='light']) {
   --sniptale-color-surface-overlay: rgba(240, 233, 226, 0.7);
   --sniptale-color-text-inverse: #ffffff;
-  --sniptale-color-text-dim: #8f8f99;
+  --sniptale-color-text-dim: var(--sniptale-palette-light-dim);
+  --sniptale-color-text-danger: var(--sniptale-palette-light-danger);
+  --sniptale-color-text-warning: var(--sniptale-palette-light-warning);
+  --sniptale-color-text-on-accent: var(--sniptale-palette-light-on-accent);
   --sniptale-color-surface-base: var(--sniptale-color-text-inverse);
 
-  --sniptale-color-success: #059669;
+  --sniptale-color-success: #00563e;
   --sniptale-color-success-soft: rgba(5, 150, 105, 0.1);
-  --sniptale-color-danger: #e11d48;
+  --sniptale-color-danger: var(--sniptale-color-text-danger);
+  --sniptale-color-signal-danger: #e11d48;
   --sniptale-color-danger-soft: rgba(225, 29, 72, 0.1);
-  --sniptale-color-warning: #d97706;
+  --sniptale-color-warning: var(--sniptale-color-text-warning);
+  --sniptale-color-signal-warning: #d97706;
   --sniptale-color-warning-soft: rgba(217, 119, 6, 0.12);
   --sniptale-color-info: #2563eb;
   --sniptale-color-canvas-selection: #2563eb;
@@ -288,25 +396,25 @@
 
   --sniptale-color-toggle-thumb: #ffffff;
   --sniptale-color-overlay: var(--sniptale-color-surface-overlay);
-  --sniptale-color-surface-panel: #fff;
-  --sniptale-color-surface-canvas: #edf0f5;
-  --sniptale-color-surface-hover: #f3f5fa;
-  --sniptale-color-field: #f2f4f8;
-  --sniptale-color-field-hover: #e9edf6;
-  --sniptale-color-field-border: #dce1eb;
-  --sniptale-color-field-focus: #737d98;
-  --sniptale-color-field-selected: #e1e5f4;
-  --sniptale-color-text-interface: #1d2336;
-  --sniptale-color-text-primary-strong: #111625;
-  --sniptale-color-text-secondary: #525d75;
-  --sniptale-color-text-muted: #616c84;
-  --sniptale-color-accent: #4d49c5;
+  --sniptale-color-surface-panel: var(--sniptale-palette-light-panel);
+  --sniptale-color-surface-canvas: var(--sniptale-palette-light-canvas);
+  --sniptale-color-surface-hover: var(--sniptale-palette-light-hover);
+  --sniptale-color-field: var(--sniptale-palette-light-field);
+  --sniptale-color-field-hover: var(--sniptale-palette-light-field-hover);
+  --sniptale-color-field-border: var(--sniptale-palette-light-border);
+  --sniptale-color-field-focus: var(--sniptale-palette-light-focus);
+  --sniptale-color-field-selected: var(--sniptale-palette-light-selected);
+  --sniptale-color-text-interface: var(--sniptale-palette-light-text);
+  --sniptale-color-text-primary-strong: var(--sniptale-palette-light-strong);
+  --sniptale-color-text-secondary: var(--sniptale-palette-light-secondary);
+  --sniptale-color-text-muted: var(--sniptale-palette-light-muted);
+  --sniptale-color-accent: var(--sniptale-palette-light-accent);
   --sniptale-control-tint: color-mix(
     in srgb,
     var(--sniptale-color-accent) 10%,
     var(--sniptale-color-surface-panel)
   );
-  --sniptale-color-accent-emphasis: #3935ab;
+  --sniptale-color-accent-emphasis: var(--sniptale-palette-light-emphasis);
   --sniptale-timeline-edge: color-mix(
     in srgb,
     var(--sniptale-color-text-secondary) 24%,

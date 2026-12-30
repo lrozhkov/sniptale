@@ -27,89 +27,89 @@
       "source": "LICENSES/OFL-1.1.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__alibaba-2.0.69.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__alibaba-2.0.110.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__alibaba-2.0.69.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__alibaba-2.0.110.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__anthropic-4.0.82.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__anthropic-4.0.127.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__anthropic-4.0.82.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__anthropic-4.0.127.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__cohere-4.0.63.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__cohere-4.0.103.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__cohere-4.0.63.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__cohere-4.0.103.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__deepgram-3.1.33.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__deepgram-3.1.72.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__deepgram-3.1.33.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__deepgram-3.1.72.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__deepseek-3.0.67.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__deepseek-3.0.104.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__deepseek-3.0.67.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__deepseek-3.0.104.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.63.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.103.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.63.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__elevenlabs-3.0.103.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__gateway-4.0.116.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__gateway-4.0.179.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__gateway-4.0.116.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__gateway-4.0.179.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__google-4.0.99.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__google-4.0.148.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__google-4.0.99.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__google-4.0.148.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__minimax-3.0.59.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__minimax-3.0.104.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__minimax-3.0.59.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__minimax-3.0.104.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__mistral-4.0.66.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__mistral-4.0.106.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__mistral-4.0.66.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__mistral-4.0.106.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__moonshotai-3.0.71.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__moonshotai-3.0.110.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__moonshotai-3.0.71.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__moonshotai-3.0.110.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-4.0.96.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-4.0.143.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__openai-4.0.96.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__openai-4.0.143.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.71.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.111.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.71.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__openai-compatible-3.0.111.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-4.0.29.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-4.0.43.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__provider-4.0.29.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__provider-4.0.43.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-utils-5.0.62.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__provider-utils-5.0.98.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__provider-utils-5.0.62.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__provider-utils-5.0.98.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__xai-5.0.24.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__xai-5.0.69.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__xai-5.0.24.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__xai-5.0.69.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@ai-sdk__zai-3.0.33.txt",
+      "archivePath": "LICENSES/dependencies/@ai-sdk__zai-3.0.75.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/@ai-sdk__zai-3.0.33.txt"
+      "source": "LICENSES/dependencies/@ai-sdk__zai-3.0.75.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/@antfu__install-pkg-2.1.0.txt",
@@ -117,19 +117,19 @@
       "source": "LICENSES/dependencies/@antfu__install-pkg-2.1.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@fontsource__marck-script-5.3.0.txt",
+      "archivePath": "LICENSES/dependencies/@fontsource__marck-script-5.3.1.txt",
       "sha256": "bc79b2867a4357a57c3aaf112545723516083d022d2675d5af22b3e06090b07c",
-      "source": "LICENSES/dependencies/@fontsource__marck-script-5.3.0.txt"
+      "source": "LICENSES/dependencies/@fontsource__marck-script-5.3.1.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@iconify-icons__tabler-2.0.4.txt",
+      "archivePath": "LICENSES/dependencies/@iconify-icons__tabler-2.0.17.txt",
       "sha256": "b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db",
-      "source": "LICENSES/dependencies/@iconify-icons__tabler-2.0.4.txt"
+      "source": "LICENSES/dependencies/@iconify-icons__tabler-2.0.17.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@iconify__react-6.0.2.txt",
+      "archivePath": "LICENSES/dependencies/@iconify__react-6.0.5.txt",
       "sha256": "e1bae97794b9ccc31efbe671ca4dd03a0d3b6ea5cb496ce1b2c6e3531e36fdfd",
-      "source": "LICENSES/dependencies/@iconify__react-6.0.2.txt"
+      "source": "LICENSES/dependencies/@iconify__react-6.0.5.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/@iconify__types-2.0.0.txt",
@@ -137,19 +137,19 @@
       "source": "LICENSES/dependencies/@iconify__types-2.0.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@iconify__utils-3.1.7.txt",
+      "archivePath": "LICENSES/dependencies/@iconify__utils-3.1.8.txt",
       "sha256": "a86793ac023162ce98b91899601c15f6712f44943163c4f92a0a4bf89152b3bf",
-      "source": "LICENSES/dependencies/@iconify__utils-3.1.7.txt"
+      "source": "LICENSES/dependencies/@iconify__utils-3.1.8.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@lottiefiles__dotlottie-web-0.82.1.txt",
+      "archivePath": "LICENSES/dependencies/@lottiefiles__dotlottie-web-0.85.0.txt",
       "sha256": "779cec663b3c6590082566f2a000170d7a4d1a4bfc6f954e61efa4adddc652a8",
-      "source": "LICENSES/dependencies/@lottiefiles__dotlottie-web-0.82.1.txt"
+      "source": "LICENSES/dependencies/@lottiefiles__dotlottie-web-0.85.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@noble__hashes-2.4.0.txt",
+      "archivePath": "LICENSES/dependencies/@noble__hashes-2.5.1.txt",
       "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec",
-      "source": "LICENSES/dependencies/@noble__hashes-2.4.0.txt"
+      "source": "LICENSES/dependencies/@noble__hashes-2.5.1.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/@openrouter__ai-sdk-provider-3.1.0.txt",
@@ -162,14 +162,19 @@
       "source": "LICENSES/dependencies/@standard-schema__spec-1.1.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@vercel__oidc-3.2.0.txt",
+      "archivePath": "LICENSES/dependencies/@vercel__cli-config-0.6.1.txt",
       "sha256": "b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2",
-      "source": "LICENSES/dependencies/@vercel__oidc-3.2.0.txt"
+      "source": "LICENSES/dependencies/@vercel__cli-config-0.6.1.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@webav__mp4box.js-0.5.7.txt",
-      "sha256": "ebad0332150a08f37389158289d93ab2f70b0ee8717d1db9b3d002febc6c5047",
-      "source": "LICENSES/dependencies/@webav__mp4box.js-0.5.7.txt"
+      "archivePath": "LICENSES/dependencies/@vercel__cli-exec-2.0.2.txt",
+      "sha256": "b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2",
+      "source": "LICENSES/dependencies/@vercel__cli-exec-2.0.2.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/@vercel__oidc-6.0.4.txt",
+      "sha256": "b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2",
+      "source": "LICENSES/dependencies/@vercel__oidc-6.0.4.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/@workflow__serde-4.1.0.txt",
@@ -182,14 +187,47 @@
       "source": "LICENSES/dependencies/@zip.js__zip.js-2.24.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/@zumer__snapdom-3.3.5.txt",
+      "archivePath": "LICENSES/dependencies/@zumer__snapdom-3.11.0.txt",
       "sha256": "c5fbd8d2221c17ff18fc7f3fee7ecf3346fb5a3f5bb2dbd3eb08f1c0397ed1a2",
-      "source": "LICENSES/dependencies/@zumer__snapdom-3.3.5.txt"
+      "source": "LICENSES/dependencies/@zumer__snapdom-3.11.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/ai-7.0.143.txt",
+      "archivePath": "LICENSES/dependencies/ai-7.1.18.txt",
       "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529",
-      "source": "LICENSES/dependencies/ai-7.0.143.txt"
+      "source": "LICENSES/dependencies/ai-7.1.18.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/aws4fetch-1.0.20.txt",
+      "sha256": "a9455541e8a4e4766d146a7552ac547c04bfb7a8718f5af516f1b9e346e82a77",
+      "source": "LICENSES/dependencies/aws4fetch-1.0.20.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/LICENSE",
+      "sha256": "60dbeebcfd7b2d0d008caf10826c7d49fd3799dc0368f2b82529d360c415cc2a",
+      "source": "LICENSES/dependencies/axe-core-4.14.1-modified/LICENSE"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/README.md",
+      "sha256": "740f4a0c84f3c4afab4c0d1279168e24fc66b92ce0b9bf25084d4bcd83b3e41d",
+      "source": "LICENSES/dependencies/axe-core-4.14.1-modified/README.md"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/patch-manifest.json",
+      "sha256": "1be5bad61f0657983e56fb3468d42e39136ce66c856e6c206cf3ca1e6a901b9c",
+      "source": "LICENSES/dependencies/axe-core-4.14.1-modified/patch-manifest.json",
+      "distribution": "source"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/patch-payload.json.gz",
+      "sha256": "957ec66001dfc4617019c1a36948442b6155724df745f9d8504a1bea17d2c23f",
+      "source": "LICENSES/dependencies/axe-core-4.14.1-modified/patch-payload.json.gz",
+      "distribution": "source"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1-modified/source.patch",
+      "sha256": "f58fe28e5d4cb01aba01fa48aadacfa52d1e66ea52a2a394f15978b6f1f609a4",
+      "source": "LICENSES/dependencies/axe-core-4.14.1-modified/source.patch",
+      "distribution": "source"
     },
     {
       "archivePath": "LICENSES/dependencies/axe-core-4.14.1.txt",
@@ -197,14 +235,19 @@
       "source": "LICENSES/dependencies/axe-core-4.14.1.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/color-name-1.1.4.txt",
-      "sha256": "c064f7a3e353bc1bc977f3c897941c75ef763f44f41677e0a15370ca0853d6e2",
-      "source": "LICENSES/dependencies/color-name-1.1.4.txt"
+      "archivePath": "LICENSES/dependencies/brotli-dec-wasm-2.3.2.txt",
+      "sha256": "e896322d037d6154296c5b3d1876a90977770704dd74799751f52f27e0483905",
+      "source": "LICENSES/dependencies/brotli-dec-wasm-2.3.2.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/color-name-list-14.72.0.txt",
+      "archivePath": "LICENSES/dependencies/color-name-2.1.1.txt",
+      "sha256": "7357445bac398c76c0aef75a587009fe406d40de6a79789eb5b7ecbbad317ef2",
+      "source": "LICENSES/dependencies/color-name-2.1.1.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/color-name-list-14.89.0.txt",
       "sha256": "c5bc9b96e07b83b190604b21d0e03f2f95c551986ffd05ab3c613a23d5b0c5a5",
-      "source": "LICENSES/dependencies/color-name-list-14.72.0.txt"
+      "source": "LICENSES/dependencies/color-name-list-14.89.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/core-util-is-1.0.3.txt",
@@ -212,14 +255,19 @@
       "source": "LICENSES/dependencies/core-util-is-1.0.3.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/cross-spawn-7.1.2.txt",
+      "sha256": "aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1",
+      "source": "LICENSES/dependencies/cross-spawn-7.1.2.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/debug-4.4.3.txt",
       "sha256": "3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95",
       "source": "LICENSES/dependencies/debug-4.4.3.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/dompurify-3.5.1.txt",
+      "archivePath": "LICENSES/dependencies/dompurify-3.5.2.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "source": "LICENSES/dependencies/dompurify-3.5.1.txt"
+      "source": "LICENSES/dependencies/dompurify-3.5.2.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/eventsource-parser-3.1.1.txt",
@@ -227,14 +275,34 @@
       "source": "LICENSES/dependencies/eventsource-parser-3.1.1.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/execa-5.1.1.txt",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "source": "LICENSES/dependencies/execa-5.1.1.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/fabric-7.4.0.txt",
       "sha256": "eda412692b7398293a049ecf913319da26eb8f7fe27f10709821dd187b517e0b",
       "source": "LICENSES/dependencies/fabric-7.4.0.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/get-stream-6.0.1.txt",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "source": "LICENSES/dependencies/get-stream-6.0.1.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/gl-transitions-3.9.0.txt",
+      "sha256": "0db684e0150546743ae96d8ecf083be716786d834af7dbf8170ee8b6c247978d",
+      "source": "LICENSES/dependencies/gl-transitions-3.9.0.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/hachure-fill-0.5.2.txt",
       "sha256": "5e807b516a9be9229ed459880bf353a336e2d947867247290680d437017be391",
       "source": "LICENSES/dependencies/hachure-fill-0.5.2.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/human-signals-2.1.0.txt",
+      "sha256": "0f2c1c521a08ca2e202316a29c57cba39077ebe2618cf10f23df410f4047f60a",
+      "source": "LICENSES/dependencies/human-signals-2.1.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/idb-8.0.4.txt",
@@ -257,9 +325,19 @@
       "source": "LICENSES/dependencies/inherits-2.0.4.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/is-stream-2.0.1.txt",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "source": "LICENSES/dependencies/is-stream-2.0.1.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/isarray-1.0.0.txt",
       "sha256": "a1bd5deadb6a06dd74efa852c1b8b23f63b67f2214fbe9c8bd591da51da69268",
       "source": "LICENSES/dependencies/isarray-1.0.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/isexe-2.0.0.txt",
+      "sha256": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
+      "source": "LICENSES/dependencies/isexe-2.0.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/json-schema-0.4.0.txt",
@@ -277,47 +355,57 @@
       "source": "LICENSES/dependencies/lie-3.3.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/lucide-1.59.0.txt",
+      "archivePath": "LICENSES/dependencies/lucide-1.95.0.txt",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
-      "source": "LICENSES/dependencies/lucide-1.59.0.txt"
+      "source": "LICENSES/dependencies/lucide-1.95.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/lucide-react-1.59.0.txt",
+      "archivePath": "LICENSES/dependencies/lucide-react-1.95.0.txt",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
-      "source": "LICENSES/dependencies/lucide-react-1.59.0.txt"
+      "source": "LICENSES/dependencies/lucide-react-1.95.0.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/LICENSE",
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/LICENSE",
       "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
-      "source": "LICENSES/dependencies/mediabunny-1.61.6-modified/LICENSE"
+      "source": "LICENSES/dependencies/mediabunny-1.66.8-modified/LICENSE"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/README.md",
-      "sha256": "4029c62b72cbc09167fec9c15bb7cc8a207e737c81627a787eb021209d8900d0",
-      "source": "LICENSES/dependencies/mediabunny-1.61.6-modified/README.md"
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/README.md",
+      "sha256": "efa466d120473bdc4b2bdd02ae7c44074a84feb65bbf6928404de585c416ad32",
+      "source": "LICENSES/dependencies/mediabunny-1.66.8-modified/README.md"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/patch-manifest.json",
-      "sha256": "ac5a954e5ea148e5a9efd33914e55e3c4cbd7a22f6177aeaac241e46f9733a02",
-      "source": "LICENSES/dependencies/mediabunny-1.61.6-modified/patch-manifest.json",
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/patch-manifest.json",
+      "sha256": "10e80fab6fdd0405edbdf32b773b9064b5939d60bea0fc6f4340bd782feb1d0e",
+      "source": "LICENSES/dependencies/mediabunny-1.66.8-modified/patch-manifest.json",
       "distribution": "source"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/patch-payload.json.gz",
-      "sha256": "48b03a105e7e78cc1554f77e13edcdd53af7fbf558c014982c59a4442146aed4",
-      "source": "LICENSES/dependencies/mediabunny-1.61.6-modified/patch-payload.json.gz",
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/patch-payload.json.gz",
+      "sha256": "28c6386df7add16b1313a2fa004ee25b694736e7dc29a59537e7d9d24d44d98f",
+      "source": "LICENSES/dependencies/mediabunny-1.66.8-modified/patch-payload.json.gz",
       "distribution": "source"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/source.patch",
-      "sha256": "e58d26e5b06cb842932a7fe64b2d74fb79d1eaa7b0f2c609539a4694c3201dbd",
-      "source": "LICENSES/dependencies/mediabunny-1.61.6-modified/source.patch",
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8-modified/source.patch",
+      "sha256": "54e30452e1a06057d3a85fba0d6d7abeaf5be0bc093c21f4b1028a2127ffad93",
+      "source": "LICENSES/dependencies/mediabunny-1.66.8-modified/source.patch",
       "distribution": "source"
     },
     {
-      "archivePath": "LICENSES/dependencies/mediabunny-1.61.6.txt",
+      "archivePath": "LICENSES/dependencies/mediabunny-1.66.8.txt",
       "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
-      "source": "LICENSES/dependencies/mediabunny-1.61.6.txt"
+      "source": "LICENSES/dependencies/mediabunny-1.66.8.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/merge-stream-2.0.0.txt",
+      "sha256": "2cee71bf4612fc2efe1c6261e3f2b21f3c7259ef8a4f3593b095ae7a7bd65ad9",
+      "source": "LICENSES/dependencies/merge-stream-2.0.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/mimic-fn-2.1.0.txt",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "source": "LICENSES/dependencies/mimic-fn-2.1.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/ms-2.1.3.txt",
@@ -325,9 +413,24 @@
       "source": "LICENSES/dependencies/ms-2.1.3.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/ollama-ai-provider-v2-4.0.1.txt",
+      "archivePath": "LICENSES/dependencies/npm-run-path-4.0.1.txt",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "source": "LICENSES/dependencies/npm-run-path-4.0.1.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/ollama-ai-provider-v2-4.1.0.txt",
       "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-      "source": "LICENSES/dependencies/ollama-ai-provider-v2-4.0.1.txt"
+      "source": "LICENSES/dependencies/ollama-ai-provider-v2-4.1.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/onetime-5.1.2.txt",
+      "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+      "source": "LICENSES/dependencies/onetime-5.1.2.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/os-paths-4.4.0.txt",
+      "sha256": "284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455",
+      "source": "LICENSES/dependencies/os-paths-4.4.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/package-manager-detector-1.9.0.txt",
@@ -343,6 +446,11 @@
       "archivePath": "LICENSES/dependencies/path-data-parser-0.1.0.txt",
       "sha256": "e9754a00aebde654e80f40bcf41dab667d6a41dfbbd2912bcf14fb07d468bf71",
       "source": "LICENSES/dependencies/path-data-parser-0.1.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/path-key-3.1.1.txt",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "source": "LICENSES/dependencies/path-key-3.1.1.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/points-on-curve-0.2.0.txt",
@@ -385,9 +493,9 @@
       "source": "LICENSES/dependencies/safe-buffer-5.1.2.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/sax-1.6.1.txt",
+      "archivePath": "LICENSES/dependencies/sax-2.0.0.txt",
       "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
-      "source": "LICENSES/dependencies/sax-1.6.1.txt"
+      "source": "LICENSES/dependencies/sax-2.0.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/scheduler-0.28.0.txt",
@@ -400,9 +508,29 @@
       "source": "LICENSES/dependencies/setimmediate-1.0.5.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/shebang-command-2.0.0.txt",
+      "sha256": "69dee148a2cc470554dfa7142e830662062394d0fe67cddd379aba90dc60d6b3",
+      "source": "LICENSES/dependencies/shebang-command-2.0.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/shebang-regex-3.0.0.txt",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "source": "LICENSES/dependencies/shebang-regex-3.0.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/signal-exit-3.0.7.txt",
+      "sha256": "e05b1eaf5b5f99b7ad75cd1f38858ff9a311780b97715ead67936d60bf96aa7e",
+      "source": "LICENSES/dependencies/signal-exit-3.0.7.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/string_decoder-1.1.1.txt",
       "sha256": "11f2aafb37d06b3ee5bdaf06e9811141d0da05263c316f3d627f45c20d43261b",
       "source": "LICENSES/dependencies/string_decoder-1.1.1.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/strip-final-newline-2.0.0.txt",
+      "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0",
+      "source": "LICENSES/dependencies/strip-final-newline-2.0.0.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/tinyexec-1.3.1.txt",
@@ -410,14 +538,9 @@
       "source": "LICENSES/dependencies/tinyexec-1.3.1.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/tsdav-2.5.0.txt",
+      "archivePath": "LICENSES/dependencies/tsdav-2.5.3.txt",
       "sha256": "2595fc934bdb521ec42681a25f9c75977da1640cebbbf8e69b3a046c431874c0",
-      "source": "LICENSES/dependencies/tsdav-2.5.0.txt"
-    },
-    {
-      "archivePath": "LICENSES/dependencies/undici-7.30.1.txt",
-      "sha256": "a6db8096b2707bc0102d256917d4d33f298ba36d8c3f25de067a2b5bb379db27",
-      "source": "LICENSES/dependencies/undici-7.30.1.txt"
+      "source": "LICENSES/dependencies/tsdav-2.5.3.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/util-deprecate-1.0.2.txt",
@@ -425,9 +548,29 @@
       "source": "LICENSES/dependencies/util-deprecate-1.0.2.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/which-2.0.2.txt",
+      "sha256": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
+      "source": "LICENSES/dependencies/which-2.0.2.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/xdg-app-paths-5.1.0.txt",
+      "sha256": "284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455",
+      "source": "LICENSES/dependencies/xdg-app-paths-5.1.0.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/xdg-portable-7.3.0.txt",
+      "sha256": "284ff307d5455fccaa8c79bdf28768934af711ef28bd7774180e906817c71455",
+      "source": "LICENSES/dependencies/xdg-portable-7.3.0.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/xml-js-1.6.11.txt",
       "sha256": "8ada61091ef0ef154a69321483e5ffadf5c50693ca945047ffb90a6b4b12b088",
       "source": "LICENSES/dependencies/xml-js-1.6.11.txt"
+    },
+    {
+      "archivePath": "LICENSES/dependencies/xml-js__nested__sax-1.6.1.txt",
+      "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
+      "source": "LICENSES/dependencies/xml-js__nested__sax-1.6.1.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/zod-4.6.7.txt",
@@ -435,9 +578,9 @@
       "source": "LICENSES/dependencies/zod-4.6.7.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/zustand-5.0.15.txt",
+      "archivePath": "LICENSES/dependencies/zustand-5.1.1.txt",
       "sha256": "c1e6e266563517467b1bf874817d23e426f3149252bd7d42758cd697514b8417",
-      "source": "LICENSES/dependencies/zustand-5.0.15.txt"
+      "source": "LICENSES/dependencies/zustand-5.1.1.txt"
     },
     {
       "archivePath": "LICENSES/fonts/golos-text.txt",
@@ -471,12 +614,12 @@
     },
     {
       "archivePath": "THIRD_PARTY_DEPENDENCIES.json",
-      "sha256": "f9307a517451aca6794f4036875f23ec43d91408cb2c8e10038c47616e6b1b85",
+      "sha256": "a2e0306799f604aa2b76bee359815e6638ccd2e98a674100232423393efebe83",
       "source": "THIRD_PARTY_DEPENDENCIES.json"
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "a5c8bfa9d9a4e53878286d9f2f69abc6c6e158bf3dcbb6e1a3db682dfb45cb49",
+      "sha256": "df306df3ef0784f9ba75a760bdd22e7b8f4f1106fa259677124608c841865f13",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {
@@ -599,7 +742,7 @@
     {
       "id": "marck-script",
       "sourcePackage": "@fontsource/marck-script",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
       "copyright": "Copyright (c) 2011, Denis Masharov <denis.masharov@gmail.com>, Marck Fogel, with Reserved Font Names \"Marck Script\".",
       "artifacts": [
@@ -736,37 +879,42 @@
     "pinnedSources": [
       {
         "packageName": "@iconify-icons/tabler",
-        "packageVersion": "2.0.4",
-        "packageResolved": "https://registry.npmjs.org/@iconify-icons/tabler/-/tabler-2.0.4.tgz",
-        "packageIntegrity": "sha512-Jn0nYnrWYiLGHkzKvMEZ+gIaywHTwmPQsdehzcTSZTwahNKepYjNtfcyyz8ySMLfGWVhBvx/G8YAJbO2Luz0NA==",
-        "upstreamVersion": "3.49.0",
+        "packageVersion": "2.0.17",
+        "packageResolved": "https://registry.npmjs.org/@iconify-icons/tabler/-/tabler-2.0.17.tgz",
+        "packageIntegrity": "sha512-pghlDP3dow+/JeAa2nEUjNcWpxyDBJMVIL8bCAOrXU0V5NTM/tKpA+NMVqswK1RzAq9BQiZ9QF+KatMcHQVcKg==",
+        "upstreamVersion": "3.61.0",
         "upstreamAuthorName": "Paweł Kuna",
         "upstreamAuthorUrl": "https://github.com/tabler/tabler-icons",
         "upstreamLicenseMetadataUrl": "https://github.com/tabler/tabler-icons/blob/master/LICENSE",
         "upstreamMetadataPath": "index.js",
         "license": "MIT",
-        "originUrl": "https://raw.githubusercontent.com/tabler/tabler-icons/v3.49.0/LICENSE",
-        "sourcePath": "tooling/release/dependency-legal/sources/tabler-icons-3.49.0.LICENSE",
+        "originUrl": "https://raw.githubusercontent.com/tabler/tabler-icons/v3.61.0/LICENSE",
+        "sourcePath": "tooling/release/dependency-legal/sources/tabler-icons-3.61.0.LICENSE",
         "sha256": "b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db"
       },
       {
         "kind": "package-license",
         "license": "Apache-2.0",
         "packageName": "@ai-sdk/provider-utils",
-        "packageVersion": "5.0.62",
-        "packageResolved": "https://registry.npmjs.org/@ai-sdk/provider-utils/-/provider-utils-5.0.62.tgz",
-        "packageIntegrity": "sha512-//6sHa6QNQdM2KHOg5pxp1UMFQB4U8cqdw/kSm9BMr0DLeaFgG3TXZfxhpwRZmxgBpOrzMVZ/gwLXH309+Ortw==",
+        "packageVersion": "5.0.98",
+        "packageResolved": "https://registry.npmjs.org/@ai-sdk/provider-utils/-/provider-utils-5.0.98.tgz",
+        "packageIntegrity": "sha512-p2vDkPKt9n/8OuP7LNnZWuNHKADkmEvkCZC0mZStFFduf4wdiAzKjBEogJfzYRzHQeLnmJVM5sV8Gn7ln/O1dw==",
         "upstreamRepository": "vercel/ai",
-        "upstreamVersion": "@ai-sdk/provider-utils@5.0.62",
-        "originUrl": "https://raw.githubusercontent.com/vercel/ai/%40ai-sdk%2Fprovider-utils%405.0.62/LICENSE",
-        "sourcePath": "tooling/release/dependency-legal/sources/ai-provider-utils-5.0.62.LICENSE",
+        "upstreamVersion": "@ai-sdk/provider-utils@5.0.98",
+        "originUrl": "https://raw.githubusercontent.com/vercel/ai/%40ai-sdk%2Fprovider-utils%405.0.98/LICENSE",
+        "sourcePath": "tooling/release/dependency-legal/sources/ai-provider-utils-5.0.98.LICENSE",
         "sha256": "b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529"
       }
     ],
     "reviewedSelections": [
       {
+        "packageName": "brotli-dec-wasm",
+        "version": "2.3.2",
+        "selectedLicense": "MIT"
+      },
+      {
         "packageName": "dompurify",
-        "version": "3.5.1",
+        "version": "3.5.2",
         "selectedLicense": "Apache-2.0"
       },
       {
@@ -782,8 +930,13 @@
     ],
     "modifiedSources": [
       {
+        "packageName": "axe-core",
+        "version": "4.14.1",
+        "owner": "tooling/release/package/axe-static.mjs"
+      },
+      {
         "packageName": "mediabunny",
-        "version": "1.61.6",
+        "version": "1.66.8",
         "owner": "tooling/ci/mediabunny"
       }
     ],
@@ -850,7 +1003,7 @@
           },
           {
             "path": "apps/extension/src/editor/raster-editing/brush.ts",
-            "sha256": "006cff216f6b04b4653345ccb066c06975fb08b7c14876953ac5400b5f55fa75",
+            "sha256": "f402dc7762f062da7e1be170ca047aa9342b599c8c319c622b39d3e100afed28",
             "sourceUrl": "https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts",
             "sourceSha256": "9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007"
           }
@@ -961,7 +1114,7 @@
           },
           {
             "path": "apps/extension/src/features/image-filters/reference.ts",
-            "sha256": "1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643",
+            "sha256": "db54d9f32cf0ab9746f22c27b775a360cf9f669520f9319b7de417d01335d178",
             "sourceUrl": "https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de",
             "sourceSha256": "35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9"
           }

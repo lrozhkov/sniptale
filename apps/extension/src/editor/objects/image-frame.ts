@@ -1,9 +1,11 @@
 import type { FabricImage, FabricObject } from 'fabric';
+import { isEditorImageBlendMode } from '../../features/editor/document/image-composition';
 import {
   resolveEditorSourceImageGlowBlur,
   type EditorImageSettings,
 } from '../../features/editor/document/image-types';
 import { hexToRgba } from '../document/model';
+import { clearLayerMaskPreview, paintLayerMask } from './layer-mask';
 import { traceCanvasRoundedRect } from './canvas-rounded-rect';
 import { createObjectFactoryStrokeDashArray } from './stroke-dash';
 
@@ -24,6 +26,18 @@ function getBrowserHeaderLocalHeight(object: ImageStyleRuntimeObject): number {
   return header ? header.displayHeight / Math.max(0.001, Math.abs(object.scaleY ?? 1)) : 0;
 }
 
+function releaseJoinedPlane(runtime: ImageStyleRuntimeObject) {
+  if (!runtime.sniptaleJoinedPlane) return;
+  runtime.sniptaleJoinedPlane.canvas.width = 0;
+  runtime.sniptaleJoinedPlane = undefined;
+}
+
+export function invalidateImagePlane(object: FabricObject): void {
+  releaseJoinedPlane(object as ImageStyleRuntimeObject);
+  clearLayerMaskPreview(object);
+  object.set('dirty', true);
+}
+
 export function attachBrowserHeaderToImage(
   object: FabricObject,
   image: CanvasImageSource | null,
@@ -31,8 +45,12 @@ export function attachBrowserHeaderToImage(
 ): void {
   const runtimeObject = object as ImageStyleRuntimeObject;
   runtimeObject.sniptaleBrowserHeader = image ? { image, displayHeight } : undefined;
-  runtimeObject.sniptaleJoinedPlane = undefined;
-  object.dirty = true;
+  invalidateImagePlane(object);
+}
+
+export function copyBrowserHeader(source: FabricObject, target: FabricObject) {
+  const header = (source as ImageStyleRuntimeObject).sniptaleBrowserHeader;
+  if (header) attachBrowserHeaderToImage(target, header.image, header.displayHeight);
 }
 
 function renderImageFrame(
@@ -171,9 +189,14 @@ function getJoinedImagePlane(
   headerHeight: number
 ) {
   const header = object.sniptaleBrowserHeader;
-  if (!header || headerHeight <= 0) return null;
+  const mask = object.sniptaleLayerMask?.enabled ? object.sniptaleLayerMask : undefined;
+  if (!mask && (!header || headerHeight <= 0)) {
+    releaseJoinedPlane(object);
+    return null;
+  }
   const key = [
-    header.image,
+    header?.image,
+    mask,
     object.getElement?.(),
     object.filters,
     width,
@@ -184,21 +207,97 @@ function getJoinedImagePlane(
   ];
   const cached = object.sniptaleJoinedPlane;
   if (cached && key.every((value, index) => value === cached.key[index])) return cached.canvas;
+  releaseJoinedPlane(object);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = Math.ceil(height + headerHeight);
   const context = canvas.getContext('2d');
-  if (!context) return null;
+  if (!context) {
+    canvas.width = 0;
+    if (mask) throw new Error('Masked image plane is unavailable');
+    return null;
+  }
   // SVG edges antialias, while the source bitmap edge snaps to a pixel row.
   // Align their shared boundary to an integer row, retaining the fractional top inset.
   const join = Math.ceil(headerHeight);
-  context.drawImage(header.image, 0, join - headerHeight, width, headerHeight);
-  context.save();
-  context.translate(width / 2, join + height / 2);
-  object.sniptaleImageBaseRender?.(context);
-  context.restore();
+  try {
+    context.save();
+    context.translate(width / 2, join + height / 2);
+    object.sniptaleImageBaseRender?.(context);
+    context.restore();
+    if (mask)
+      paintLayerMask(
+        context,
+        mask,
+        { x: object.cropX ?? 0, y: object.cropY ?? 0, width, height },
+        join
+      );
+    if (header && headerHeight > 0)
+      context.drawImage(header.image, 0, join - headerHeight, width, headerHeight);
+  } catch (error) {
+    canvas.width = 0;
+    throw error;
+  }
   object.sniptaleJoinedPlane = { key, canvas };
   return canvas;
+}
+
+function paintImage(
+  target: ImageStyleRuntimeObject,
+  ctx: CanvasRenderingContext2D,
+  settings: EditorImageSettings
+) {
+  if (target.sniptaleType === 'source-image' && target.shadow) {
+    renderOuterSourceImageShadow(target, ctx, settings);
+    ctx.save();
+    clearCanvasShadow(ctx);
+    renderClippedImageContent(target, ctx, settings);
+    renderImageFrame(target, ctx, settings);
+    ctx.restore();
+    return;
+  }
+  renderClippedImageContent(target, ctx, settings);
+  renderImageFrame(target, ctx, settings);
+}
+
+/** Compose the styled layer in device pixels. Fabric already set the final blend and alpha. */
+function paintIsolatedImage(
+  target: ImageStyleRuntimeObject,
+  ctx: CanvasRenderingContext2D,
+  settings: EditorImageSettings
+) {
+  const { a, b, c, d, e, f } = ctx.getTransform();
+  const w = target.width / 2 + settings.strokeWidth;
+  const h = target.height / 2 + settings.strokeWidth + getBrowserHeaderLocalHeight(target);
+  const pad = 2 + 3 * ctx.shadowBlur;
+  const dx = Math.abs(a) * w + Math.abs(c) * h + pad + Math.abs(ctx.shadowOffsetX);
+  const dy = Math.abs(b) * w + Math.abs(d) * h + pad + Math.abs(ctx.shadowOffsetY);
+  const left = Math.max(0, Math.floor(e - dx));
+  const top = Math.max(0, Math.floor(f - dy));
+  const width = Math.min(ctx.canvas.width, Math.ceil(e + dx)) - left;
+  const height = Math.min(ctx.canvas.height, Math.ceil(f + dy)) - top;
+  if (width <= 0 || height <= 0) return;
+  const surface = document.createElement('canvas');
+  surface.width = width;
+  surface.height = height;
+  const layer = surface.getContext('2d');
+  if (!layer) throw new Error('Image layer context is unavailable');
+  ctx.save();
+  try {
+    layer.setTransform(a, b, c, d, e - left, f - top);
+    layer.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
+    layer.shadowBlur = ctx.shadowBlur;
+    layer.shadowColor = ctx.shadowColor;
+    layer.shadowOffsetX = ctx.shadowOffsetX;
+    layer.shadowOffsetY = ctx.shadowOffsetY;
+    paintImage(target, layer, settings);
+    ctx.resetTransform();
+    clearCanvasShadow(ctx);
+    ctx.drawImage(surface, left, top);
+  } finally {
+    ctx.restore();
+    surface.width = 0;
+  }
 }
 
 export function attachImageStyleRenderer(
@@ -214,17 +313,15 @@ export function attachImageStyleRenderer(
   runtimeObject._render = function renderImageStyleObject(ctx: CanvasRenderingContext2D) {
     const target = this as ImageStyleRuntimeObject;
     const settings = readSettings(target);
-    if (target.sniptaleType === 'source-image' && target.shadow) {
-      renderOuterSourceImageShadow(target, ctx, settings);
-      ctx.save();
-      clearCanvasShadow(ctx);
-      renderClippedImageContent(target, ctx, settings);
-      renderImageFrame(target, ctx, settings);
-      ctx.restore();
-      return;
-    }
-    renderClippedImageContent(target, ctx, settings);
-    renderImageFrame(target, ctx, settings);
+    if (
+      (target.sniptaleType === 'image' || target.sniptaleType === 'source-image') &&
+      target.sniptaleRole !== 'background' &&
+      (target.shadow || settings.strokeWidth > 0 || target.sniptaleBrowserHeader) &&
+      isEditorImageBlendMode(ctx.globalCompositeOperation) &&
+      (ctx.globalCompositeOperation !== 'source-over' || ctx.globalAlpha !== 1)
+    )
+      paintIsolatedImage(target, ctx, settings);
+    else paintImage(target, ctx, settings);
   };
   runtimeObject.sniptaleImageRenderAttached = true;
 }

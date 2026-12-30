@@ -7,6 +7,7 @@ import {
   preparePersistedEditorDocument,
 } from './codec';
 import { parsePersistedEditorDocument } from './parser';
+import { createCompoundObjectFixture } from './test-support';
 
 const mocks = getDocumentAssetCodecMocks();
 
@@ -59,6 +60,30 @@ async function vectorDocumentFixture() {
     }),
   };
 }
+
+it('retains vector definitions and editable contour parts across storage and transfer', async () => {
+  const vector = await vectorDocumentFixture();
+  const canvas = JSON.parse(vector.canvasJson);
+  const document = {
+    ...vector,
+    version: 5 as const,
+    canvasJson: JSON.stringify({ objects: [...canvas.objects, createCompoundObjectFixture()] }),
+  };
+  const blobs = new Map<string, Blob>();
+  const write = mocks.writeBlobToAsset.getMockImplementation()!;
+  mocks.writeBlobToAsset.mockImplementation(async (blob: Blob) => {
+    const prepared = await write(blob);
+    blobs.set(prepared.ref.assetId, blob);
+    return prepared;
+  });
+  mocks.readAssetFile.mockImplementation(async (ref) => blobs.get(ref.assetId));
+  const prepared = await preparePersistedEditorDocument(document);
+  expect(prepared.document.version).toBe(6);
+  expect(prepared.objects).toHaveLength(2);
+  expect(parsePersistedEditorDocument(prepared.document)).toEqual(prepared.document);
+  expect(parsePersistedEditorDocument({ ...prepared.document, version: 5 })).toBeNull();
+  expect(await materializePersistedEditorDocumentForLegacyTransfer(prepared)).toEqual(document);
+});
 
 it('stores vector definitions once without image URLs and restores exact offline artwork', async () => {
   const document = await vectorDocumentFixture();

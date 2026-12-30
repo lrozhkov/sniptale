@@ -8,7 +8,7 @@ import {
   type EditorRasterMetadata,
 } from '../../features/editor/document/raster-state';
 import type { EditorFrameSettings } from '../../features/editor/document/types';
-import { readImageSettingsFromObject } from '../objects/image-style';
+import { copyImagePresentation, readImageSettingsFromObject } from '../objects/image-style';
 import { getEditorObjectTypeLabel } from '../document/model';
 import { isManagedBackgroundObject } from '../controller/background/identity';
 import { findRasterContentObject } from '../controller/document/layers';
@@ -25,6 +25,7 @@ import type { FrameSceneMutationOptions } from '../controller/public-actions/sce
 import { createBackgroundRasterGeometry, createNativeRasterGeometry } from './coordinates';
 import type { PixelBounds, RasterSourceGeometry, SelectionMask } from './contracts';
 import {
+  applyFragmentCoverage,
   decodeEditorRasterPixels,
   createEditorRasterMetadata,
   RasterImageResourceLimitError,
@@ -97,10 +98,13 @@ const targetRevisions = new WeakMap<FabricObject, { inputs: readonly unknown[]; 
 let nextTargetRevision = 0;
 function revision(object: FabricObject): string {
   const inputs = [
+    object.sniptaleLayerMask,
+    object.sniptaleFilterMask,
     object.sniptaleContentLocked,
     object.sniptaleLocked,
     object.visible,
     object.opacity,
+    object.globalCompositeOperation,
     JSON.stringify(readImageSettingsFromObject(object)),
     JSON.stringify(object.sniptaleRasterState),
     object.sniptaleRasterOriginalData,
@@ -129,13 +133,15 @@ function revision(object: FabricObject): string {
 export async function prepareRasterSource(
   candidate: RasterPublication,
   effects: readonly EditorRasterEffect[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  filterMask?: FabricImage['sniptaleFilterMask']
 ): Promise<FabricImage> {
   signal?.throwIfAborted();
   if (!isImageDataUrl(candidate.visibleFullDataUrl)) throw new RasterImageResourceLimitError();
   const image = await FabricImage.fromURL(candidate.visibleFullDataUrl, signal ? { signal } : {});
   try {
     signal?.throwIfAborted();
+    if (filterMask) image.sniptaleFilterMask = filterMask;
     await prepareEditorRasterEffects(image, effects, signal);
     return image;
   } catch (error) {
@@ -158,16 +164,23 @@ async function prepareCorrectedFragmentSource(
   dataUrl: string,
   bounds: PixelBounds,
   selection: SelectionMask,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  coverage?: Uint8Array
 ): Promise<string> {
   let source = dataUrl;
   if (target.identity.sniptaleEffects?.length) {
-    const pixels = await decodeEditorRasterPixels(target.metadata, signal);
-    const prepared = await prepareRasterPixelSource(
-      pixels,
-      target.identity.sniptaleEffects,
-      signal
-    );
+    // Read the accepted full-size element for masked filters, including the exact noise realization.
+    const accepted =
+      target.identity.sniptaleFilterMask && isEditorRasterObject(target.identity)
+        ? target.identity
+        : null;
+    const prepared =
+      accepted ??
+      (await prepareRasterPixelSource(
+        await decodeEditorRasterPixels(target.metadata, signal),
+        target.identity.sniptaleEffects,
+        signal
+      ));
     try {
       const canvas = util.createCanvasElement();
       canvas.width = bounds.width;
@@ -185,17 +198,21 @@ async function prepareCorrectedFragmentSource(
         bounds.width,
         bounds.height
       );
-      if (selection) {
+      if (selection || coverage) {
         const rgba = context.getImageData(0, 0, bounds.width, bounds.height);
-        for (let y = 0; y < bounds.height; y++)
-          for (let x = 0; x < bounds.width; x++)
-            if (!selection[(bounds.y + y) * pixels.width + bounds.x + x])
-              rgba.data.fill(0, (y * bounds.width + x) * 4, (y * bounds.width + x + 1) * 4);
+        applyFragmentCoverage(
+          rgba.data,
+          target.geometry.width,
+          bounds,
+          selection,
+          coverage,
+          signal
+        );
         context.putImageData(rgba, 0, 0);
       }
       source = canvas.toDataURL('image/png');
     } finally {
-      prepared.dispose();
+      if (!accepted) prepared.dispose();
     }
   }
   if (!isImageDataUrl(source)) throw new RasterImageResourceLimitError();
@@ -448,10 +465,12 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
           }
         }
         object.setElement(element, { width: source.width, height: source.height });
+        if (source.sniptaleFilterMask) object.sniptaleFilterMask = source.sniptaleFilterMask;
         await prepareEditorRasterEffects(object, effects, signal);
         if (!isCurrent(target) || signal?.aborted || source._originalElement !== original)
           return null;
         util.applyTransformToObject(object, source.calcOwnMatrix());
+        copyImagePresentation(source, object);
         retained = true;
         return { object, dispose: () => object.dispose() };
       } finally {
@@ -556,9 +575,10 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
         );
       }
       const effects = target.identity.sniptaleEffects ?? [];
+      const filterMask = target.identity.sniptaleFilterMask;
       const prepared = pixels
-        ? await prepareRasterPixelSource(pixels, effects, signal)
-        : await prepareRasterSource(candidate, effects, signal);
+        ? await prepareRasterPixelSource(pixels, effects, signal, filterMask)
+        : await prepareRasterSource(candidate, effects, signal, filterMask);
       try {
         if (!isCurrent(target) || signal?.aborted || !isEditorRasterObject(target.identity))
           return false;
@@ -631,15 +651,22 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
       dataUrl: string,
       bounds: PixelBounds,
       signal?: AbortSignal,
-      selection: SelectionMask = null
+      selection: SelectionMask = null,
+      coverage?: Uint8Array
     ) {
-      if (!isCurrent(target)) return false;
+      if (
+        !isCurrent(target) ||
+        (target.identity.sniptaleLayerMask?.enabled &&
+          coverage?.length !== bounds.width * bounds.height)
+      )
+        return false;
       const source = await prepareCorrectedFragmentSource(
         target,
         dataUrl,
         bounds,
         selection,
-        signal
+        signal,
+        coverage
       );
       const copy = await FabricImage.fromURL(source, signal ? { signal } : {});
       options.beforeCommit?.();

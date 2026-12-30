@@ -88,6 +88,10 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
     [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
+    ['font_library', { keyPath: 'key' }],
+    ['library_folders', { keyPath: 'id' }],
+    ['library_placements', { keyPath: 'key' }],
+    ['library_folder_state', { keyPath: 'key' }],
   ]);
   expect(indexes.mock.calls).toEqual([
     ['aggregateId', 'aggregateId'],
@@ -146,6 +150,11 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
     ['trashedAt', 'lifecycle.trashedAt'],
     ['trashedAt', 'lifecycle.trashedAt'],
     ['trashedAt', 'project.lifecycle.trashedAt'],
+    [ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true }],
+    ['nameKey', 'nameKey', { unique: true }],
+    ['parentKey', 'parentKey'],
+    ['folderId', 'folderId'],
+    ['kind', 'kind'],
   ]);
   await readPendingImageCatalogueMigration(tx);
   await vi.waitFor(() => expect(getAllKeys).toHaveBeenCalledExactlyOnceWith(undefined, 128));

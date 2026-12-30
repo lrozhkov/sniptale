@@ -65,7 +65,7 @@
   background: transparent;
   color: inherit;
   text-align: start;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .editor-history-row:hover {

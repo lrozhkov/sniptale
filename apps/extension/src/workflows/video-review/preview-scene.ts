@@ -13,6 +13,10 @@ import type { CanvasCommentExport } from '../../features/video/review/comments';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
 import type { ReviewKeyCue } from '../../features/video/review/key-animation';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import type {
+  ReviewAnnotationTextClip,
+  ReviewShapeClip,
+} from '../../features/video/review/annotation-effects/types';
 import type { ReviewAnnotationScene } from './annotation-scene';
 
 type Size = { width: number; height: number };
@@ -33,7 +37,7 @@ export type PreviewScene = {
     | undefined;
   outerFadePlan?: PresentationSequencePlan | undefined;
   source: Size;
-  canvas?: Size;
+  canvas?: QuickEditAdvancedState['canvas'];
   background: QuickEditAdvancedState['background'];
   sourceFilters?: QuickEditAdvancedState['sourceFilters'];
   sourceStyles?: readonly QuickEditSourceStyleSlice[] | undefined;
@@ -683,6 +687,120 @@ function sameReviewPreviewSourceFilters(
     JSON.stringify(left ?? null, orderedSceneValue) ===
       JSON.stringify(right ?? null, orderedSceneValue)
   );
+}
+
+type NativeGraphic = ReviewAnnotationTextClip | ReviewShapeClip;
+
+function sameGraphicLayer(original: NativeGraphic, next: NativeGraphic) {
+  if (
+    original.id !== next.id ||
+    original.order !== next.order ||
+    original.graphicTrack !== next.graphicTrack ||
+    original.binding !== next.binding ||
+    original.start !== next.start ||
+    original.end !== next.end ||
+    original.layerStyle ||
+    next.layerStyle
+  )
+    return false;
+  if ('kind' in next)
+    return (
+      'kind' in original &&
+      original.kind === next.kind &&
+      original.fill === next.fill &&
+      original.opacity === next.opacity &&
+      original.sourceX === undefined &&
+      next.sourceX === undefined
+    );
+  return (
+    !('kind' in original) &&
+    !original.parent &&
+    !next.parent &&
+    original.attachment === next.attachment &&
+    original.text === next.text &&
+    original.color === next.color &&
+    sameStructuredValue(original.appearance, next.appearance)
+  );
+}
+
+/** A position change need not clone a long unchanged motion curve or its time anchors. */
+function captureGraphicLayers<T extends NativeGraphic>(
+  originals: T[] = [],
+  prepared: T[] = [],
+  drafts: T[] = []
+) {
+  if (drafts.length !== originals.length || drafts.length !== prepared.length) return null;
+  const result: T[] = [];
+  for (const [index, next] of drafts.entries()) {
+    const original = originals[index]!;
+    const snapshot = prepared[index]!;
+    if (next.id !== snapshot.id || !sameGraphicLayer(original, next)) return null;
+    if (next === original) {
+      result.push(snapshot);
+      continue;
+    }
+    const pose: T = { ...next };
+    for (const key of Object.keys(next) as (keyof T)[]) {
+      const value = next[key];
+      if (value && typeof value === 'object')
+        pose[key] = value === original[key] ? snapshot[key] : structuredClone(value);
+    }
+    result.push(pose);
+  }
+  return result;
+}
+
+/** Keep the captured camera and media isolated while rebinding native graphics. */
+export function captureReviewGraphicsMove(
+  baseline: PreviewScene,
+  captured: PreviewScene,
+  next: PreviewScene
+): PreviewScene | null {
+  const { annotationEffects: before, ...context } = baseline;
+  const { annotationEffects: after, ...nextContext } = next;
+  const annotations = captured.annotationEffects;
+  if (
+    !before?.lane.enabled ||
+    !after?.lane.enabled ||
+    !annotations?.lane.enabled ||
+    before.lane.trackMattes?.size ||
+    after.lane.trackMattes?.size ||
+    before.segments !== after.segments ||
+    before.snapshots !== after.snapshots ||
+    !sameStructuredValue(context, nextContext) ||
+    !sameStructuredValue(before.lane.instances, after.lane.instances)
+  )
+    return null;
+
+  const originals = activeReviewPreviewScene(baseline).annotationEffects!.lane;
+  const draft = activeReviewPreviewScene(next).annotationEffects!.lane;
+  if (
+    !sameStructuredValue(originals.instances, annotations.lane.instances) ||
+    originals.instances.some((instance) => instance.layerStyle)
+  )
+    return null;
+  const shapeClips = captureGraphicLayers(
+    originals.shapeClips,
+    annotations.lane.shapeClips,
+    draft.shapeClips
+  );
+  const textClips = captureGraphicLayers(
+    originals.textClips,
+    annotations.lane.textClips,
+    draft.textClips
+  );
+  if (!shapeClips || !textClips || (!shapeClips.length && !textClips.length)) return null;
+  return {
+    ...captured,
+    annotationEffects: {
+      ...annotations,
+      lane: {
+        ...annotations.lane,
+        ...(shapeClips.length ? { shapeClips } : {}),
+        ...(textClips.length ? { textClips } : {}),
+      },
+    },
+  };
 }
 
 /** Compare base and interval source-filter stacks without re-preparing unchanged bitmaps. */

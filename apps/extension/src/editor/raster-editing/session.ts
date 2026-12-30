@@ -1,5 +1,9 @@
+import type { PixelLayerMask } from '../../features/editor/document/layer-mask';
+import { beginMaskStroke, preparePixelMask } from './mask-pixels';
+import { readLayerMaskAlpha } from '../objects/layer-mask';
 import type { RasterPreferences } from '../../features/editor/raster-parameters';
-import { Color, type FabricObject } from 'fabric';
+import { Color, type FabricImage, type FabricObject } from 'fabric';
+import { isMaskImage } from '../document/canvas-surface/layer-mask-transform';
 import type { RasterTarget, RasterTargetAdapter, RasterPublication } from './adapters';
 import type { BackgroundRasterCandidate } from '../controller/background/sync';
 import { EDITOR_RASTER_BINARY_FIELDS } from '../../features/editor/document/raster-state';
@@ -56,6 +60,9 @@ export interface RasterSessionSnapshot {
   quickParameters?: RasterPreferences['quick'];
   available: boolean;
   editing: boolean;
+  maskEditing?: boolean;
+  filterMaskSelection?: boolean;
+  maskOpacity?: number;
   targetId: string | null;
   targetName: string;
   targetKind: RasterTarget['kind'] | null;
@@ -85,7 +92,9 @@ export interface RasterPresentation {
   cursor?(target: RasterTarget, point: SourcePoint, diameter: number): void;
   prepared(target: RasterTarget, preview: { object: FabricObject; dispose(): void }): void;
 }
+type MaskWriter = (image: FabricImage, mask: PixelLayerMask) => boolean;
 type Gesture = {
+  maskStroke?: ReturnType<typeof beginMaskStroke>;
   target: RasterTarget;
   generation: number;
   tool: RasterTool;
@@ -134,6 +143,8 @@ export function createRasterSession(options: {
     abort: AbortController | null = null,
     gesture: Gesture | null = null,
     crop: PixelBounds | null = null;
+  let writeMask: MaskWriter | null = null;
+  let maskPreview: ReturnType<typeof beginMaskStroke> | undefined;
   let historyRestore: object | null = null;
   let ownReplacement: { previous: FabricObject; next: FabricObject; revision: number } | null =
     null;
@@ -165,6 +176,11 @@ export function createRasterSession(options: {
     snapshot = {
       ...snapshot,
       ...change,
+      maskEditing: !!writeMask,
+      filterMaskSelection:
+        (change.filterMaskSelection ?? snapshot.filterMaskSelection ?? false) &&
+        (change.tool === undefined ? snapshot.tool : change.tool) === 'select' &&
+        (change.editing ?? snapshot.editing),
       selection: selected === null ? 'none' : selected.some(Boolean) ? 'active' : 'empty',
       cropPending: crop !== null,
     };
@@ -183,6 +199,8 @@ export function createRasterSession(options: {
     abort?.abort();
     abort = null;
     compute.cancel();
+    maskPreview?.cancel();
+    maskPreview = undefined;
     gesture?.stroke?.cancel();
     gesture = null;
     crop = null;
@@ -195,6 +213,10 @@ export function createRasterSession(options: {
     if (target && adapter.isCurrent(target)) presentation.selection(target, selected);
     emit({ busy: false });
   }
+  function canPaintMask(next: RasterTarget | null) {
+    const mask = next?.identity.sniptaleLayerMask;
+    return mask?.kind === 'pixel' && mask.enabled;
+  }
   function refresh() {
     if (disposed || historyRestore) return;
     const next = adapter.resolve();
@@ -204,7 +226,9 @@ export function createRasterSession(options: {
       next !== null &&
       target.identity === next.identity &&
       target.id === next.id &&
-      next.permission === 'allowed';
+      next.permission === 'allowed' &&
+      (!writeMask || canPaintMask(next));
+    if (!retainMode) writeMask = null;
     if (!retainMode && snapshot.editing && target?.metadata.sniptaleRasterTiles)
       options.onPixelDraftExit?.(target, pixels);
     cancelWork();
@@ -226,7 +250,10 @@ export function createRasterSession(options: {
   }
   function fail(error: unknown, expected: RasterTarget, revision: number) {
     if (!retainCurrentTarget(expected, revision)) return;
+    maskPreview?.cancel();
+    maskPreview = undefined;
     presentation.clear();
+    if (selected) presentation.selection(expected, selected);
     crop = null;
     gesture = null;
     emit({
@@ -469,6 +496,7 @@ export function createRasterSession(options: {
     if (retainCurrentTarget(expected, revision)) emit({ busy: false });
   }
   async function editSelected(action: 'fill' | 'hide') {
+    if (writeMask || snapshot.filterMaskSelection) return;
     refresh();
     if (!target || target.permission !== 'allowed' || snapshot.busy) return;
     const expected = target,
@@ -653,6 +681,44 @@ export function createRasterSession(options: {
       fail(error, expected, revision);
     }
   }
+  async function publishMask(
+    expected: RasterTarget,
+    revision: number,
+    signal: AbortSignal,
+    coverage: Uint8Array,
+    write: MaskWriter,
+    previous?: PixelLayerMask
+  ) {
+    try {
+      const { width, height } = previous?.shape.bitmap ?? expected.geometry;
+      const result = await compute.run({ kind: 'encode-mask', width, height, coverage }, signal);
+      if (!retainCurrentTarget(expected, revision)) return;
+      const image = expected.identity;
+      const filter = snapshot.filterMaskSelection;
+      if (
+        !isMaskImage(image) ||
+        (!filter && image.sniptaleLayerMask !== previous) ||
+        result.kind !== 'mask-png'
+      )
+        throw new RasterComputeError('compute-failed');
+      const value = preparePixelMask(width, height, coverage, result.dataUrl, previous);
+      maskPreview?.cancel();
+      maskPreview = undefined;
+      if (!write(image, value)) throw new RasterComputeError('resource-limit');
+      if (filter) {
+        session.exitEditing();
+        return;
+      }
+      refresh();
+      if (target?.identity !== image || image.sniptaleLayerMask !== value || disposed) return;
+      writeMask = write;
+      selected = null;
+      presentation.clear();
+      emit({ busy: false, editing: true, tool: previous ? snapshot.tool : 'brush', error: null });
+    } catch (error) {
+      fail(error, expected, revision);
+    }
+  }
   function beginGesture(
     point: SourcePoint,
     selectionMode = snapshot.selectionMode,
@@ -702,7 +768,29 @@ export function createRasterSession(options: {
       ready: Promise.resolve(),
     };
     gesture = draft;
-    if (draft.tool === 'brush' || draft.tool === 'erase' || draft.tool === 'restore') {
+    if (writeMask) {
+      try {
+        const image = expected.identity;
+        const mask = image.sniptaleLayerMask;
+        if (
+          !isMaskImage(image) ||
+          mask?.kind !== 'pixel' ||
+          !mask.enabled ||
+          (tool !== 'brush' && tool !== 'erase')
+        )
+          throw new RasterComputeError('cancelled');
+        maskPreview = draft.maskStroke = beginMaskStroke(image, mask, expected.geometry, {
+          diameter: settings.brushSize,
+          hardness: settings.hardness / 100,
+          opacity: (snapshot.maskOpacity ?? 100) / 100,
+          show: tool === 'brush',
+        });
+        draft.maskStroke.add(point);
+      } catch (error) {
+        fail(error, expected, revision);
+        return false;
+      }
+    } else if (draft.tool === 'brush' || draft.tool === 'erase' || draft.tool === 'restore') {
       draft.ready = (async () => {
         try {
           const source = await decoded(expected, revision, signal);
@@ -744,7 +832,8 @@ export function createRasterSession(options: {
     if (!draft || draft.released || !retainCurrentTarget(draft.target, draft.generation)) return;
     draft.points.push(point);
     try {
-      if (draft.stroke && draft.pixels)
+      if (draft.maskStroke) draft.maskStroke.add(point);
+      else if (draft.stroke && draft.pixels)
         presentation.pixels(draft.target, draft.pixels, draft.stroke.add(point));
       else if (draft.tool === 'crop')
         presentation.crop(draft.target, draftCropBounds(draft) ?? draft.cropStart?.bounds ?? null);
@@ -781,7 +870,15 @@ export function createRasterSession(options: {
     if (!retainCurrentTarget(draft.target, draft.generation) || gesture !== draft) return;
     gesture = null;
     try {
-      if (draft.stroke && draft.pixels && abort) {
+      if (draft.maskStroke) {
+        const before = draft.target.identity.sniptaleLayerMask;
+        const next = draft.maskStroke.finish();
+        if (!next || !writeMask || before?.kind !== 'pixel' || !abort) {
+          cancel();
+          return;
+        }
+        await publishMask(draft.target, draft.generation, abort.signal, next, writeMask, before);
+      } else if (draft.stroke && draft.pixels && abort) {
         const preview = draft.stroke.finish();
         if (
           !preview.strokeBounds ||
@@ -893,12 +990,22 @@ export function createRasterSession(options: {
     try {
       const source = await decoded(expected, revision, signal);
       if (!source || !retainCurrentTarget(expected, revision)) return;
+      const layerMask = expected.identity.sniptaleLayerMask;
+      const coverage = layerMask?.enabled ? readLayerMaskAlpha(layerMask, bounds) : undefined;
       const result = await compute.run(
-        { kind: 'fragment', pixels: source, selection: mask, bounds },
+        {
+          kind: 'fragment',
+          pixels: source,
+          selection: mask,
+          bounds,
+          ...(coverage ? { coverage } : {}),
+        },
         signal
       );
       if (!retainCurrentTarget(expected, revision) || result.kind !== 'fragment') return;
-      const copied = await adapter.copy(expected, result.dataUrl, bounds, signal, mask);
+      const copied = coverage
+        ? await adapter.copy(expected, result.dataUrl, bounds, signal, mask, coverage)
+        : await adapter.copy(expected, result.dataUrl, bounds, signal, mask);
       if (retainCurrentTarget(expected, revision))
         emit({ busy: false, error: copied ? null : 'compute-failed' });
       else refresh();
@@ -931,6 +1038,46 @@ export function createRasterSession(options: {
     },
     refresh,
     getTarget: () => target,
+    async createMask(write: MaskWriter) {
+      refresh();
+      if (
+        !target ||
+        target.permission !== 'allowed' ||
+        !snapshot.editing ||
+        snapshot.busy ||
+        writeMask ||
+        target.kind === 'background' ||
+        (!snapshot.filterMaskSelection && target.identity.sniptaleLayerMask) ||
+        !selected
+      )
+        return;
+      const coverage = workingSelectionMask(target.geometry, selected);
+      if (!coverage.some(Boolean)) return;
+      const { expected, revision, signal } = start(target);
+      await publishMask(expected, revision, signal, coverage, write);
+    },
+    editMask(image: FabricImage, write: MaskWriter) {
+      refresh();
+      if (
+        historyRestore ||
+        disposed ||
+        target?.identity !== image ||
+        target.permission !== 'allowed' ||
+        snapshot.busy ||
+        !canPaintMask(target)
+      )
+        return false;
+      cancel();
+      selected = null;
+      presentation.clear();
+      writeMask = write;
+      emit({ editing: true, tool: 'brush', error: null });
+      options.onModeChange?.(true);
+      return true;
+    },
+    setMaskOpacity(value: number) {
+      if (writeMask && !snapshot.busy && value >= 0 && value <= 100) emit({ maskOpacity: value });
+    },
     getCropBounds: () => crop ?? target?.geometry.crop ?? null,
     /** Suspend pixel input while Undo/Redo replaces the document behind the same layer. */
     suspendForHistory() {
@@ -950,7 +1097,11 @@ export function createRasterSession(options: {
           if (!isCurrent()) return;
           historyRestore = null;
           const next = adapter.resolve();
-          const retained = next?.id === previous.id && next.permission === 'allowed';
+          const retained =
+            next?.id === previous.id &&
+            next.permission === 'allowed' &&
+            (!writeMask || canPaintMask(next));
+          if (!retained) writeMask = null;
           target = next;
           pixels = null;
           selected =
@@ -986,6 +1137,7 @@ export function createRasterSession(options: {
       refresh();
       if (!target || target.permission !== 'allowed') return;
       cancel();
+      writeMask = null;
       emit({ editing: true, tool: null, error: null });
       options.onModeChange?.(true);
     },
@@ -997,10 +1149,16 @@ export function createRasterSession(options: {
       selected = null;
       pixels = null;
       presentation.clear();
+      writeMask = null;
       emit({ editing: false, tool: null });
       options.onModeChange?.(false);
     },
     selectTool(tool: RasterTool) {
+      if (snapshot.filterMaskSelection && tool !== 'select') {
+        session.exitEditing();
+        return;
+      }
+      if (writeMask && tool !== null && tool !== 'brush' && tool !== 'erase') return;
       if (historyRestore) return;
       if (!snapshot.editing) return;
       refresh();
@@ -1009,7 +1167,8 @@ export function createRasterSession(options: {
       emit({ tool, error: null });
       if (tool === 'crop') void previewCrop();
     },
-    setTool(tool: RasterTool) {
+    setTool(tool: RasterTool, filterMaskSelection = false) {
+      if (writeMask && tool !== null && tool !== 'brush' && tool !== 'erase') return;
       if (historyRestore) return;
       if (tool === null) {
         session.exitEditing();
@@ -1018,7 +1177,7 @@ export function createRasterSession(options: {
       refresh();
       if (!target || target.permission !== 'allowed') return;
       cancel();
-      emit({ editing: true, tool, error: null });
+      emit({ editing: true, tool, filterMaskSelection, error: null });
       options.onModeChange?.(true);
       if (tool === 'crop') void previewCrop();
     },
@@ -1084,7 +1243,7 @@ export function createRasterSession(options: {
       emit();
     },
     selectAll() {
-      if (historyRestore) return;
+      if (writeMask || historyRestore) return;
       cancel();
       if (target) {
         selected = workingSelectionMask(target.geometry, null);
@@ -1093,7 +1252,7 @@ export function createRasterSession(options: {
       }
     },
     invertSelection() {
-      if (historyRestore) return;
+      if (writeMask || historyRestore) return;
       cancel();
       if (target) {
         selected = invertSelection(target.geometry, selected);

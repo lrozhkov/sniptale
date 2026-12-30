@@ -4,8 +4,9 @@ import type {
   InspectorDisclosureProps,
 } from '../compact-inspector-controls/shared';
 import { AlignLeft, AlignCenter, AlignRight, Bold, Italic, Strikethrough } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
 import {
   ColorField,
   TextareaField,
@@ -14,21 +15,41 @@ import {
 } from '../compact-inspector-controls';
 import {
   parseQuickEditWatermark,
+  watermarkFontFamily,
   type QuickEditWatermarkSettings,
 } from '../../features/video/project/scene/watermark';
 import { translate } from '../../platform/i18n';
+import { ToggleGrid } from '../compact-inspector-controls/toggle-grid';
+import { FontField } from '../font-field';
+import { selectedFontEmphasis } from '../font-field/emphasis';
+import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
+import { InspectorParameterRow } from '../compact-inspector-controls/layout';
 import { PreviewNumericRow as ReviewPreviewNumberRow } from '../compact-inspector-controls/numeric-preview';
+
+type TextDraft = {
+  projectId: string | undefined;
+  accepted: string | undefined;
+  invalid?: { value: string } | undefined;
+  onReset?: ((value: string) => void) | undefined;
+};
+
+/** The settings owner stays mounted even while the text control is absent. */
+export function useWatermarkTextDraft(projectId: string | undefined, accepted: string | undefined) {
+  return useMemo<TextDraft>(() => ({ projectId, accepted }), [projectId, accepted]);
+}
 
 export type WatermarkBinding = {
   Disclosure: ComponentType<InspectorDisclosureProps>;
   settings: QuickEditWatermarkSettings;
+  textDraft?: TextDraft | undefined;
   onChange(settings: QuickEditWatermarkSettings): Promise<boolean>;
   onPreview(settings: QuickEditWatermarkSettings | null): void;
 };
 type Binding = WatermarkBinding;
 
-function WatermarkTextDraft({ settings, onChange, onPreview }: Binding) {
-  const [draft, setDraft] = useState(settings.text.value);
+function WatermarkTextDraft({ settings, textDraft, onChange, onPreview }: Binding) {
+  const memory = textDraft?.accepted === settings.text.value ? textDraft : undefined;
+  const [draft, setDraft] = useState(() => memory?.invalid?.value ?? settings.text.value);
   const accepted = useRef(settings.text.value);
   const composing = useRef(false);
   const saving = useRef<symbol | null>(null);
@@ -36,10 +57,19 @@ function WatermarkTextDraft({ settings, onChange, onPreview }: Binding) {
   preview.current = onPreview;
   const errorId = useId();
   useEffect(() => {
-    setDraft(settings.text.value);
+    setDraft(memory?.invalid?.value ?? settings.text.value);
     accepted.current = settings.text.value;
     saving.current = null;
-  }, [settings.text.value]);
+    if (!memory) return;
+    memory.onReset = (value) => {
+      saving.current = null;
+      accepted.current = value;
+      setDraft(value);
+    };
+    return () => {
+      memory.onReset = undefined;
+    };
+  }, [memory, settings.text.value]);
   useEffect(
     () => () => {
       saving.current = null;
@@ -68,6 +98,14 @@ function WatermarkTextDraft({ settings, onChange, onPreview }: Binding) {
     <div className="space-y-1">
       <TextareaField
         value={draft}
+        rows={Math.min(3, Math.max(2, draft.split('\n').length))}
+        style={{
+          textAlign: settings.text.align,
+          textDecoration: settings.text.strike ? 'line-through' : 'none',
+          fontFamily: watermarkFontFamily(settings.text.font),
+          fontStyle: settings.text.italic ? 'italic' : 'normal',
+          fontWeight: settings.text.weight === 'bold' ? 700 : 400,
+        }}
         label={translate('gallery.videoReview.watermarkText')}
         aria-label={translate('gallery.videoReview.watermarkText')}
         aria-invalid={!valid}
@@ -81,7 +119,9 @@ function WatermarkTextDraft({ settings, onChange, onPreview }: Binding) {
         onChange={(value) => {
           setDraft(value);
           const next = { ...settings, text: { ...settings.text, value } };
-          onPreview(parseQuickEditWatermark(next) ? next : null);
+          const parsed = parseQuickEditWatermark(next);
+          if (memory) memory.invalid = parsed ? undefined : { value };
+          onPreview(parsed ? next : null);
         }}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -90,6 +130,7 @@ function WatermarkTextDraft({ settings, onChange, onPreview }: Binding) {
           if (event.key === 'Escape') {
             event.preventDefault();
             saving.current = null;
+            if (memory) memory.invalid = undefined;
             accepted.current = settings.text.value;
             setDraft(settings.text.value);
             onPreview(null);
@@ -109,7 +150,7 @@ function WatermarkTextDraft({ settings, onChange, onPreview }: Binding) {
 }
 
 export function WatermarkTextFields(
-  props: Binding & { output: { width: number; height: number } }
+  props: Binding & { output: { width: number; height: number }; disabled: boolean }
 ) {
   const { settings, onChange, onPreview } = props;
   const text = settings.text;
@@ -118,20 +159,86 @@ export function WatermarkTextFields(
     text: { ...text, ...value },
   });
   const shortSide = Math.min(props.output.width, props.output.height);
+  const fontLabel = translate('gallery.videoReview.watermarkFont');
+  const styleLabel = translate('gallery.videoReview.watermarkStyle');
+  const alignLabel = translate('gallery.videoReview.watermarkAlign');
+  const styles = [
+    {
+      label: translate('gallery.videoReview.watermarkBold'),
+      Icon: Bold,
+      active: text.weight === 'bold',
+      change: { weight: text.weight === 'bold' ? 'normal' : 'bold' },
+    },
+    {
+      label: translate('gallery.videoReview.watermarkItalic'),
+      Icon: Italic,
+      active: text.italic === true,
+      change: { italic: !text.italic },
+    },
+    {
+      label: translate('gallery.videoReview.watermarkStrike'),
+      Icon: Strikethrough,
+      active: text.strike === true,
+      change: { strike: !text.strike },
+    },
+  ] as const;
+  const selected = text.font === 'face-golos' ? 'sans' : text.font;
+  const custom = isLibraryFont(selected);
+  const [nameSlot, setNameSlot] = useState<HTMLSpanElement | null>(null);
   return (
     <>
-      <WatermarkTextDraft {...props} />
-      <SegmentedRow
-        columns={3}
-        ariaLabel={translate('gallery.videoReview.watermarkFont')}
-        value={text.font}
-        options={[
-          { value: 'sans', label: translate('gallery.videoReview.watermarkFontSans') },
-          { value: 'serif', label: translate('gallery.videoReview.watermarkFontSerif') },
-          { value: 'mono', label: translate('gallery.videoReview.watermarkFontMono') },
-        ]}
-        onChange={(font: typeof text.font) => onChange(patch({ font }))}
-      />
+      <WatermarkTextDraft key={props.textDraft?.projectId} {...props} />
+      <InspectorParameterRow
+        label={fontLabel}
+        labelAccessory={custom ? <span ref={setNameSlot} className="inline-flex" /> : null}
+      >
+        <FontField
+          editor="video"
+          label={fontLabel}
+          value={text.font}
+          text={text.value}
+          weight={text.weight}
+          italic={!!text.italic}
+          disabled={props.disabled}
+          onChange={(font, info) => {
+            const emphasis = selectedFontEmphasis(
+              { fontWeight: text.weight, fontStyle: text.italic ? 'italic' : 'normal' },
+              info
+            );
+            void onChange(
+              patch({
+                font,
+                ...(emphasis.fontWeight ? { weight: emphasis.fontWeight } : {}),
+                ...(emphasis.fontStyle ? { italic: emphasis.fontStyle === 'italic' } : {}),
+              })
+            );
+          }}
+        >
+          {(name) => (
+            <>
+              {custom &&
+                nameSlot &&
+                createPortal(
+                  <span className="max-w-14 truncate" title={name}>
+                    {name}
+                  </span>,
+                  nameSlot
+                )}
+              <CompactSegmentedSelector
+                columns={3}
+                ariaLabel={custom ? `${fontLabel} · ${name}` : fontLabel}
+                value={selected}
+                options={[
+                  { value: 'sans', label: translate('gallery.videoReview.watermarkFontSans') },
+                  { value: 'serif', label: translate('gallery.videoReview.watermarkFontSerif') },
+                  { value: 'mono', label: translate('gallery.videoReview.watermarkFontMono') },
+                ]}
+                onChange={(font: typeof text.font) => onChange(patch({ font }))}
+              />
+            </>
+          )}
+        </FontField>
+      </InspectorParameterRow>
       <WatermarkNumber
         {...props}
         label={translate('gallery.videoReview.watermarkSize')}
@@ -154,81 +261,43 @@ export function WatermarkTextFields(
         onPreviewChange={(color) => onPreview(patch({ color }))}
         onPreviewReset={() => onPreview(null)}
       />
-      <div className="flex items-center gap-2">
-        <div
-          role="group"
-          aria-label={translate('gallery.videoReview.watermarkWeight')}
-          className="flex gap-1"
-        >
-          <ContentToolbarButton
-            tone="utility"
-            aria-label={translate('gallery.videoReview.watermarkBold')}
-            title={translate('gallery.videoReview.watermarkBold')}
-            aria-pressed={text.weight === 'bold'}
-            className="!border-0 !bg-transparent"
-            onClick={() => onChange(patch({ weight: text.weight === 'bold' ? 'normal' : 'bold' }))}
-          >
-            <Bold
-              size={15}
-              aria-hidden="true"
-              style={{ color: text.weight === 'bold' ? 'var(--sniptale-color-accent)' : undefined }}
-            />
-          </ContentToolbarButton>
-          <ContentToolbarButton
-            tone="utility"
-            aria-label={translate('gallery.videoReview.watermarkItalic')}
-            title={translate('gallery.videoReview.watermarkItalic')}
-            aria-pressed={text.italic === true}
-            className="!border-0 !bg-transparent"
-            onClick={() => onChange(patch({ italic: !text.italic }))}
-          >
-            <Italic
-              size={15}
-              aria-hidden="true"
-              style={{ color: text.italic ? 'var(--sniptale-color-accent)' : undefined }}
-            />
-          </ContentToolbarButton>
-          <ContentToolbarButton
-            tone="utility"
-            aria-label={translate('gallery.videoReview.watermarkStrike')}
-            title={translate('gallery.videoReview.watermarkStrike')}
-            aria-pressed={text.strike === true}
-            className="!border-0 !bg-transparent"
-            onClick={() => onChange(patch({ strike: !text.strike }))}
-          >
-            <Strikethrough
-              size={15}
-              aria-hidden="true"
-              style={{ color: text.strike ? 'var(--sniptale-color-accent)' : undefined }}
-            />
-          </ContentToolbarButton>
-        </div>
-        <div className="min-w-0 flex-1">
-          <SegmentedRow
-            columns={3}
-            ariaLabel={translate('gallery.videoReview.watermarkAlign')}
-            value={text.align}
-            options={[
-              {
-                value: 'left',
-                label: translate('gallery.videoReview.watermarkAlignLeft'),
-                icon: <AlignLeft size={15} />,
-              },
-              {
-                value: 'center',
-                label: translate('gallery.videoReview.watermarkAlignCenter'),
-                icon: <AlignCenter size={15} />,
-              },
-              {
-                value: 'right',
-                label: translate('gallery.videoReview.watermarkAlignRight'),
-                icon: <AlignRight size={15} />,
-              },
-            ]}
-            onChange={(align: typeof text.align) => onChange(patch({ align }))}
-          />
-        </div>
-      </div>
+      <InspectorParameterRow label={styleLabel}>
+        <ToggleGrid
+          ariaLabel={styleLabel}
+          columns={3}
+          appearance="segments"
+          options={styles.map(({ label, Icon, active, change }) => ({
+            label,
+            active,
+            icon: <Icon size={15} aria-hidden="true" />,
+            onToggle: () => void onChange(patch(change)),
+          }))}
+        />
+      </InspectorParameterRow>
+      <SegmentedRow
+        columns={3}
+        label={alignLabel}
+        ariaLabel={alignLabel}
+        value={text.align}
+        options={[
+          {
+            value: 'left',
+            label: translate('gallery.videoReview.watermarkAlignLeft'),
+            icon: <AlignLeft size={15} aria-hidden="true" />,
+          },
+          {
+            value: 'center',
+            label: translate('gallery.videoReview.watermarkAlignCenter'),
+            icon: <AlignCenter size={15} aria-hidden="true" />,
+          },
+          {
+            value: 'right',
+            label: translate('gallery.videoReview.watermarkAlignRight'),
+            icon: <AlignRight size={15} aria-hidden="true" />,
+          },
+        ]}
+        onChange={(align: typeof text.align) => onChange(patch({ align }))}
+      />
       <props.Disclosure
         label={translate('gallery.videoReview.watermarkAdvanced')}
         preferenceId="watermark.text.advanced"

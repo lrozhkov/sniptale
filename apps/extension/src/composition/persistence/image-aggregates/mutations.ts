@@ -75,6 +75,7 @@ import {
   completePhysicalDeleteOperation,
   createAssetPublicationJournal,
   cancelAssetPublication,
+  SupersededAssetPublicationError,
   collectPreparedAssetCleanupFailures,
   publishReadyJournalWithRetry,
   parseAssetRef,
@@ -333,6 +334,21 @@ async function publishNewImageOriginal(
   return entry;
 }
 
+/** A delayed save under a media ID cannot occupy the slot of an already migrated edit. */
+async function hasMigratedImageProject(
+  tx: Pick<IDBPTransaction<unknown, string[], 'readonly' | 'readwrite'>, 'objectStore'>,
+  input: PreparedImageWorkspaceInput,
+  rawWorkspace: unknown
+): Promise<boolean> {
+  return (
+    rawWorkspace === undefined &&
+    !input.original &&
+    !input.newOriginal &&
+    (await tx.objectStore(IMAGE_WORKSPACES_STORE).get(legacyImageProjectId(input.aggregateId))) !==
+      undefined
+  );
+}
+
 async function commitImageWorkspaceMutation(
   db: ImageMutationDatabase,
   input: PreparedImageWorkspaceInput,
@@ -386,6 +402,8 @@ async function commitImageWorkspaceMutation(
       )) !== null
     )
       throw new ImageAggregateCollisionError(input.aggregateId);
+    if (await hasMigratedImageProject(tx, input, rawWorkspace))
+      throw new SupersededAssetPublicationError();
     let media: MediaLibraryEntry;
     if (input.newOriginal) {
       if (
@@ -693,7 +711,17 @@ export function createImageWorkspaceCommit(
     const attempt = async () => {
       const prepared = publish ?? (await prepareImageWorkspaceCommit(input));
       publish = prepared;
-      return prepared();
+      try {
+        return await prepared();
+      } catch (error) {
+        const cause = error instanceof AggregateError ? error.cause : error;
+        if (!(cause instanceof SupersededAssetPublicationError)) throw error;
+        // The journal and staged bytes were cancelled. Stop retries in the editor as well.
+        const conflict = new StaleImageWorkspaceError(input.aggregateId);
+        conflict.cause = error;
+        publish = () => Promise.reject(conflict);
+        throw conflict;
+      }
     };
     const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
     execution =
@@ -1264,6 +1292,8 @@ async function readImageWorkspacePublicationStatus(
   ]);
   const existing = parseImageWorkspaceEntry(rawWorkspace);
   const linked = existing?.sourceMediaId !== undefined;
+  const migrated =
+    allowSuperseded && (await hasMigratedImageProject(snapshot, input, rawWorkspace));
   await snapshot.done;
   const hasRoot = rawMedia !== undefined || linked;
   const sameGeneration =
@@ -1327,6 +1357,7 @@ async function readImageWorkspacePublicationStatus(
       newSourceWorkspace !== undefined ||
       newSourcePresentation !== undefined);
   const permanentlySuperseded =
+    migrated ||
     originalIsUnavailable ||
     newOriginalIsOccupied ||
     (input.requireMissingRoot

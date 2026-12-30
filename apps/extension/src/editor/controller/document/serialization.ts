@@ -1,4 +1,14 @@
-import { FabricObject, Group, Path, type Canvas, type SerializedObjectProps } from 'fabric';
+import {
+  ActiveSelection,
+  config,
+  FabricObject,
+  Group,
+  Path,
+  util,
+  type Canvas,
+  type SerializedObjectProps,
+} from 'fabric';
+import { COMPOUND_OBJECT_FIELDS } from '../../../features/editor/document/compound-shape';
 import { emptyCanvasJson } from '../core/helpers';
 import { CUSTOM_JSON_PROPS, isSourceObject, isUserObject } from '../../document/model';
 import { readEditorDrawingObject } from '../../drawing/object/metadata';
@@ -62,18 +72,50 @@ export function serializeEditorCanvasObject(
   return serializeCanonicalObject(object, properties, true);
 }
 
+/** Resolve the transient selection into its permanent parent without changing the live object. */
+export function projectSelectionMember(object: FabricObject) {
+  const scene = object.calcTransformMatrix();
+  const local = object.parent
+    ? util.multiplyTransformMatrices(
+        util.invertTransform(object.parent.calcTransformMatrix()),
+        scene
+      )
+    : scene;
+  const { originX, originY, width, height, strokeWidth, strokeUniform } = object;
+  const placement = new FabricObject({
+    originX,
+    originY,
+    width,
+    height,
+    strokeWidth,
+    strokeUniform,
+  });
+  util.applyTransformToObject(placement, local);
+  return placement;
+}
+
+function selectionPlacement(object: FabricObject) {
+  const transform = util.saveObjectTransform(projectSelectionMember(object));
+  // Match Fabric's JSON precision without serializing an entire temporary object.
+  for (const key of ['left', 'top', 'scaleX', 'scaleY', 'skewX', 'skewY', 'angle'] as const) {
+    transform[key] = util.toFixed(transform[key], config.NUM_FRACTION_DIGITS);
+  }
+  return transform;
+}
+
 function serializeCanonicalObject(
   object: FabricObject,
   properties: readonly string[],
   compactDrawing: boolean
 ): SerializedObjectProps & { clipPath?: unknown; path?: unknown } {
+  const compound = object.sniptaleType === 'compound-shape';
   const vector = object.sniptaleType === 'vector-element';
   const drawing = readEditorDrawingObject(object);
   const compactPath =
     compactDrawing &&
     (drawing?.kind === 'pencil' || drawing?.kind === 'marker') &&
     object instanceof Path;
-  const base = vector || object instanceof Group || compactPath;
+  const base = compound || vector || object instanceof Group || compactPath;
   const serialized = (base ? FabricObject.prototype.toObject : object.toObject).call(object, [
     ...properties,
     ...(object instanceof Group ? ['subTargetCheck', 'interactive'] : []),
@@ -83,7 +125,12 @@ function serializeCanonicalObject(
     objects?: unknown[];
     layoutManager?: unknown;
   };
-  if (vector) {
+  if (object.group instanceof ActiveSelection)
+    Object.assign(serialized, selectionPlacement(object));
+  if (compound) {
+    for (const key of Object.keys(serialized))
+      if (!COMPOUND_OBJECT_FIELDS.includes(key)) Reflect.deleteProperty(serialized, key);
+  } else if (vector) {
     if (object instanceof Group) serialized.opacity = getEditorVectorAcceptedOpacity(object);
     delete serialized.clipPath;
     serialized.objects = [];

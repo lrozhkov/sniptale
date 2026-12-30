@@ -65,8 +65,15 @@ describe('ThemeChips', () => {
     expect(container?.textContent).toContain(state.themeOptions[0].label);
     expect(container?.textContent).toContain(state.themeOptions[1].label);
     expect(container?.textContent).toContain(state.themeOptions[2].label);
-    expect(container?.textContent).not.toContain(state.themeOptions[0].description);
-    const buttons = [...(container?.querySelectorAll('button') ?? [])];
+    const buttons = [...(group?.querySelectorAll('button') ?? [])];
+    expect(buttons.map((button) => button.textContent)).toEqual(
+      state.themeOptions.map((option) => option.label)
+    );
+    for (const [index, button] of buttons.entries()) {
+      const hint = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+      expect(hint?.hidden).toBe(true);
+      expect(hint?.textContent).toBe(state.themeOptions[index]!.description);
+    }
     expect(buttons.map((button) => button.getAttribute('title'))).toEqual(
       state.themeOptions.map((option) => option.description)
     );

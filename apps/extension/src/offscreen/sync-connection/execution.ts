@@ -29,8 +29,8 @@ import {
   verifySyncWorkspaceIdentity,
   type SyncWorkspaceDiscovery as WorkspaceDiscovery,
 } from '../../workflows/sync-transfer/workspace';
-import { createWebdavWorkspaceCreation } from '../../workflows/sync-transfer/webdav-workspace';
-import { createWebdavWorkspaceJoin } from '../../workflows/sync-transfer/webdav-workspace-join';
+import { createWorkspaceCreation } from '../../workflows/sync-transfer/workspace-create';
+import { createWorkspaceJoinExecution } from '../../workflows/sync-transfer/workspace-join';
 
 function terminalSnapshot(
   result: Awaited<ReturnType<typeof runSyncQueueOperation>>,
@@ -114,11 +114,11 @@ export function createSyncQueueExecution(
               selection.scope.connectionGeneration,
               signal
             ),
-          authorize: async () => {
+          authorize: async (admitted) => {
             const selected = await current();
             if (selected.workspace) {
               workspaceVerification ??= verifySyncWorkspaceIdentity(
-                remote,
+                admitted,
                 selected.workspace,
                 signal
               );
@@ -257,8 +257,8 @@ export function createSyncWorkspaceExecution(
   };
   const creation =
     input.source.kind === 'allocation'
-      ? createWebdavWorkspaceCreation(options)
-      : createWebdavWorkspaceJoin({
+      ? createWorkspaceCreation(options)
+      : createWorkspaceJoinExecution({
           ...options,
           ...(operation ? { operation: operation } : {}),
         });

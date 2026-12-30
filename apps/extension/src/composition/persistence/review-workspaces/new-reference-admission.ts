@@ -28,6 +28,10 @@ import { verifyReviewAnnotationEffectSnapshot } from '../../../features/video/re
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 
 type ReadStore = { get(id: string): Promise<unknown> };
+type ReviewSources = Pick<
+  VideoWorkspace,
+  'sourceAssetId' | 'baseline' | 'advanced' | 'history' | 'effectSnapshots' | 'updatedAt'
+>;
 
 interface LibraryAudioClaim {
   assetId: string;
@@ -210,7 +214,7 @@ async function libraryAudioClaimAvailable(
 }
 
 function hasResourceClaim(
-  workspace: VideoWorkspace,
+  workspace: ReviewSources,
   payload: ProjectAssetPublicationPayload
 ): boolean {
   const resource = payload.requiredReviewResource;
@@ -267,8 +271,8 @@ async function resourceClaimAvailable(
 
 /** Existing links stay editable; a new acquisition is admitted even if its bytes were retained. */
 export async function areNewReviewSourcesAvailable(
-  next: VideoWorkspace,
-  previous: VideoWorkspace,
+  next: ReviewSources,
+  previous: ReviewSources,
   stores: { assets: ReadStore; media: ReadStore },
   prepared: ReviewReadySources
 ): Promise<boolean> {
@@ -389,7 +393,7 @@ export async function promoteReviewPrimarySourceLifecycles(
 
 /** Promote retained external sources only inside the accepted workspace transaction. */
 export async function promoteReviewSourceLifecycles(
-  workspace: VideoWorkspace,
+  workspace: ReviewSources,
   stores: {
     assets: ReadStore;
     media: Parameters<typeof promoteReferencedMediaLifecycles>[0]['mediaStore'];
@@ -424,8 +428,8 @@ export async function promoteReviewSourceLifecycles(
 
 /** Verify new source availability and promote retained external sources inside the write tx. */
 export async function admitAndPromoteReviewSources(
-  next: VideoWorkspace,
-  previous: VideoWorkspace,
+  next: ReviewSources,
+  previous: ReviewSources,
   stores: {
     assets: ReadStore;
     media: Parameters<typeof promoteReferencedMediaLifecycles>[0]['mediaStore'];

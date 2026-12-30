@@ -228,6 +228,17 @@ describe('ownership registry coverage', () => {
     expect(factoryFiles).toContain('packages/ui/src/product-feedback/toast-service/index.ts');
   }, 60_000);
 
+  it('guards both toolbar indicator factories as background facades', () => {
+    const owners = [
+      'apps/extension/src/background/application/action-indicator.ts',
+      'apps/extension/src/background/media/video/runtime/session-state/badge-state/apply-badge-state.ts',
+    ];
+    for (const owner of owners) {
+      expect(OWNERSHIP_FACADE_FILES.has(owner)).toBe(true);
+      expect(OWNERSHIP_STATE_FILES.has(owner)).toBe(false);
+    }
+  });
+
   it('tracks newly registered shared, background, and scenario owner seams', () => {
     expect(OWNERSHIP_FACADE_FILES.has('apps/extension/src/ui/theme/index.ts')).toBe(true);
     expect(OWNERSHIP_FACADE_FILES.has('apps/extension/src/platform/i18n/locale/state.ts')).toBe(

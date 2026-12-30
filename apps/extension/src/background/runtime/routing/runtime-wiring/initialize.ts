@@ -39,7 +39,11 @@ import { registerNavigationListeners } from './navigation';
 import { runStartupMaintenance } from './startup';
 import type { BackgroundModeState } from './shared';
 import { registerTabLifecycleListeners } from './tab-lifecycle';
-import { disableScreenshotMode } from '../../tab-mode-router-screenshot';
+import {
+  cleanupScreenshotModeAfterNavigation,
+  disableScreenshotMode,
+} from '../../tab-mode-router-screenshot';
+import { clearBackgroundRuntimeTabEditingState } from '../../../application/runtime-state';
 import { registerWindowBoundsListener } from './window-bounds';
 import {
   createVoiceInputCoordinator,
@@ -118,7 +122,18 @@ export function initializeBackgroundRuntime(state: BackgroundModeState): void {
   });
   configureNativeIngestionPrivacyErasureCleanupPort(nativeIngestionPrivacyErasureCleanupAdapter);
   initializeNativeAppPermissionLifecycle(getNativeAppRuntimeService());
-  registerWebSnapshotViewerPorts(state.webSnapshotViewerPorts ?? createWebSnapshotViewerPorts());
+  const viewerPorts = state.webSnapshotViewerPorts ?? createWebSnapshotViewerPorts();
+  registerWebSnapshotViewerPorts(viewerPorts, (tabId) => {
+    clearBackgroundRuntimeTabEditingState(state, tabId);
+    void cleanupScreenshotModeAfterNavigation(
+      tabId,
+      state.screenshotModeState,
+      state.viewportState,
+      state.viewportOwnerState,
+      viewerPorts,
+      'viewer-disconnect'
+    ).catch(() => logger.warn('Failed to release Library viewer preparation'));
+  });
   initializeBackgroundContextMenus({
     captureGuardState: state.captureGuardState,
     screenshotModeState: state.screenshotModeState,

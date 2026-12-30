@@ -285,6 +285,7 @@ function capturePlayback(
 export function captureDecodedReviewPreviewFrame(args: {
   binding: Pick<PreviewSourceBinding, 'source' | 'target' | 'timestamp' | 'playback'>;
   freezeSampleIdentity?: object | undefined;
+  pausedSampleIdentity?: object | undefined;
   releaseSource(): void;
   description: Description;
   sequence: number;
@@ -331,6 +332,7 @@ export function captureDecodedReviewPreviewFrame(args: {
       args.binding.target,
       {
         timestamp: args.binding.timestamp,
+        ...(args.pausedSampleIdentity ? { pausedSampleIdentity: args.pausedSampleIdentity } : {}),
         ...(args.freezeSampleIdentity ? { freezeSampleIdentity: args.freezeSampleIdentity } : {}),
         ...(args.binding.source.orientation
           ? { orientation: args.binding.source.orientation }

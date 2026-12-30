@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import { inspectReviewObjects, planObjectEdit } from './agent-objects';
+import { SpeedRamp } from './speed-ramp';
 import { planExistingEdit } from './track-editing';
 import { createGlTransitionSelection } from '../project/transition/gl-catalog';
 import type { ReviewDocument, ReviewEdit } from './types';
@@ -123,4 +124,40 @@ it('shows default ripple switches and speed audio options', () => {
     { ...range, kind: 'speed', audio: 'mute', rate: 2 },
     { path: ['audio'], values: ['speed', 'mute'] }
   );
+});
+
+it('advertises the authored duration and rejects attempts to write the computed rate', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 4, curve: 'smooth', inSeconds: 0.25, outSeconds: 0.25 },
+    { mode: 'duration', duration: 1 }
+  );
+  const speed = {
+    ...range,
+    kind: 'speed' as const,
+    audio: 'speed' as const,
+    rate: motion.profile.rate,
+    ramp: motion.store(),
+  };
+  check(
+    speed,
+    { path: ['ramp', 'duration'], current: 1, unit: 'seconds' },
+    { path: ['rate'], write: 'protected', reason: 'computed' }
+  );
+  const document = documentWith(speed);
+  const patch = (path: string[], value: string | number) =>
+    planObjectEdit(document, 10, {
+      kind: 'object',
+      id,
+      action: 'update',
+      changes: [{ action: 'set', path, value }],
+    });
+  expect(() => patch(['rate'], 2)).toThrow('invalid-speed-goal');
+  expect(() => patch(['ramp', 'curve'], 'arbitrary')).toThrow('invalid-speed-ramp');
+  const { operation } = patch(['ramp', 'mode'], 'speed');
+  expect(operation).toMatchObject({
+    target: 'edit',
+    before: speed,
+    after: { ...speed, ramp: { ...speed.ramp, mode: 'speed' } },
+  });
+  expect(document.edits[0]).toEqual(speed);
 });

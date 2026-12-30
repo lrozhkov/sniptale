@@ -2,6 +2,8 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { Grip, FileStack, ChevronDown, ChevronsDown, X } from 'lucide-react';
 import type { MouseEvent, MouseEventHandler } from 'react';
 import { translate } from '../../../../platform/i18n';
+import { isTrustedDomEvent } from '../../../platform/trusted-events';
+import { isBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 
 export function ScenarioRecorderSidebarHeader(props: {
   dragging: boolean;
@@ -28,7 +30,10 @@ export function ScenarioRecorderSidebarHeader(props: {
       <ProductActionButton
         tone="secondary"
         type="button"
-        onClick={props.onProjectMenuToggle}
+        onClick={({ nativeEvent }) => {
+          if (isTrustedDomEvent(nativeEvent) || isBridgedMouseEvent(nativeEvent))
+            props.onProjectMenuToggle();
+        }}
         aria-expanded={props.projectMenuOpen}
         data-ui="content.scenario.sidebar.project-button"
         title={props.projectName || translate('scenario.content.noProject')}

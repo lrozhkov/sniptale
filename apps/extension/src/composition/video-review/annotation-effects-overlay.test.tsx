@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
+import { ReviewFeedbackHost, ReviewFeedbackProvider } from './feedback';
+import { translate } from '../../platform/i18n';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { PreviewGraphics } from './preview-graphics';
+import { createGraphicSelection } from './annotation-effects-editor';
 import { createLiveTool } from './live-region-edit';
-import { readFileSync } from 'node:fs';
+import { createBundledAnimationReader } from '../../features/video/review/annotation-effects/bundled-animation.test-support';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -15,10 +20,10 @@ vi.mock('../../workflows/video-review/annotation-body-bounds', () => ({
   measureReviewAnnotationBody: bodyMeasurementMocks.measureBody,
 }));
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
-import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { initializeReviewAnnotationEffectAnchors } from '../../features/video/review/annotation-effects/layout';
 import { graphicKinds, type GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
 import {
+  createReviewPrivacy,
   createReviewRectangle,
   editRectangleKeys,
   switchReviewShape,
@@ -51,14 +56,9 @@ const geometry = createReviewAnnotationGeometry({
   background: { enabled: false },
   camera: { scale: 2, centerX: 0.5, centerY: 0.5 },
 })!;
+const readAnimation = createBundledAnimationReader();
 function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachment'] = 'content') {
-  const text = readFileSync(
-    name === 'callout'
-      ? 'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json'
-      : `apps/extension/public/video-effects/animations/${name}.sniptale-animation.json`,
-    'utf8'
-  );
-  const document = readReviewAnnotationEffectDocument(text)!;
+  const { document, snapshot } = readAnimation(name);
   const transform = { x: 0.3, y: 0.3, width: 0.4, height: 0.2, rotation: 0 };
   const controls = Object.fromEntries(
     document.controls.map((control) => [control.id, resolveEffectControlDefault(control, 'en')])
@@ -74,7 +74,7 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
   );
   const instance: ReviewAnnotationEffect = {
     id: 'selected',
-    snapshotId: 'immutable',
+    snapshotId: snapshot.id,
     start: 0,
     end: 4,
     enabled: false,
@@ -108,6 +108,10 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
       orderShape: vi.fn(),
       liveTool: createLiveTool(),
       solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+      layout: createGraphicSelection(),
+      selectGraphic: vi.fn(),
+      previewBatch: vi.fn(),
+      applyBatch: vi.fn(),
       curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
       changeText: vi.fn(),
       change: vi.fn(),
@@ -127,18 +131,7 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
       retry: vi.fn(),
     },
     selectedId: instance.id,
-    snapshots: [
-      {
-        id: 'immutable',
-        schemaVersion: 'sniptale.animation.v1',
-        kind: 'standalone',
-        documentId: document.id,
-        sha256: '0'.repeat(64),
-        retainedByteLength: new TextEncoder().encode(text).length,
-        source: text,
-        assets: [],
-      },
-    ],
+    snapshots: [snapshot],
     segments: [
       { kind: 'keep', sourceStart: 0, sourceEnd: 4, resultStart: 0, resultEnd: 4, rate: 1 },
     ],
@@ -148,12 +141,16 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
   };
   return { binding, instance, document };
 }
-function render(binding: ReviewAnnotationEditing, splitScreen?: CameraScreenPanel | null) {
+function render(
+  binding: ReviewAnnotationEditing,
+  splitScreen?: CameraScreenPanel | null,
+  surface = geometry
+) {
   act(() =>
     root.render(
       <ReviewAnnotationOverlay
         binding={binding}
-        geometry={geometry}
+        geometry={surface}
         size={{ width: 320, height: 100 }}
         splitScreen={splitScreen}
       />
@@ -173,8 +170,8 @@ function render(binding: ReviewAnnotationEditing, splitScreen?: CameraScreenPane
   });
   return svg;
 }
-function pointer(node: Element, type: string, x: number, y: number, altKey = false) {
-  const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, altKey });
+function pointer(node: Element, type: string, x: number, y: number, ctrlKey = false) {
+  const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, ctrlKey });
   Object.defineProperty(event, 'pointerId', { value: 7 });
   act(() => node.dispatchEvent(event));
 }
@@ -208,6 +205,7 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, 'setPointerCapture');
   Reflect.deleteProperty(Element.prototype, 'hasPointerCapture');
   Reflect.deleteProperty(Element.prototype, 'releasePointerCapture');
+  Reflect.deleteProperty(document, 'elementsFromPoint');
   vi.restoreAllMocks();
   bodyMeasurementMocks.createExecutor.mockReset();
   bodyMeasurementMocks.measureBody.mockReset();
@@ -346,7 +344,7 @@ it.each(['resize', 'rotate', 'tip'])(
   }
 );
 
-it('snaps a pointer move, bypasses with Alt without moving the pointer and cancels without commit', () => {
+it('snaps a pointer move, bypasses with Control without moving the pointer and cancels without commit', () => {
   const { binding, instance } = fixture('title', 'viewport');
   instance.transform = { x: 0.295, y: 0.3, width: 0.4, height: 0.2, rotation: 0 };
   binding.magnetEnabled = true;
@@ -358,12 +356,12 @@ it('snaps a pointer move, bypasses with Alt without moving the pointer and cance
   expect(
     host.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line').length
   ).toBeGreaterThan(0);
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })));
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
   expect(
     host.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line')
   ).toHaveLength(0);
-  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control' })));
   expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(binding.editor.cancelGesture).toHaveBeenCalled();
@@ -405,8 +403,8 @@ it('selects near a magnet without changing placement when the pointer has not mo
   binding.magnetEnabled = true;
   const svg = render(binding);
   pointer(host.querySelector('[data-annotation-id]')!, 'pointerdown', 100, 30);
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })));
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control' })));
   pointer(svg, 'pointerup', 100, 30);
   expect(binding.onSelect).toHaveBeenCalledWith(instance.id);
   expect(binding.editor.previewGesture).not.toHaveBeenCalled();
@@ -415,7 +413,7 @@ it('selects near a magnet without changing placement when the pointer has not mo
   ).toHaveLength(0);
 });
 
-it('activates Alt snapping when magnet is off, handles toggle flips, and keeps keyboard unsnapped', () => {
+it('keeps snapping disabled when magnet is off, handles toggle flips, and keeps keyboard unsnapped', () => {
   const { binding, instance } = fixture('title', 'viewport');
   instance.transform = { x: 0.295, y: 0.3, width: 0.4, height: 0.2, rotation: 0 };
   binding.magnetEnabled = false;
@@ -425,46 +423,34 @@ it('activates Alt snapping when magnet is off, handles toggle flips, and keeps k
   const guideCount = () =>
     host.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line').length;
 
-  // Keyboard nudge stays unsnapped even when magnetEnabled is OFF and Alt is held.
+  // Keyboard nudge stays unsnapped even when magnetEnabled is OFF and Control is held.
   act(() =>
     body.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })
+      new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true })
     )
   );
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 1280, 10);
   expect(guideCount()).toBe(0);
   vi.mocked(binding.editor.previewGesture).mockClear();
 
-  // Drag with magnetEnabled=false and no Alt -> unsnapped, no guides.
+  // Drag with magnetEnabled=false and no Control -> unsnapped, no guides.
   pointer(body, 'pointerdown', 100, 30, false);
   pointer(svg, 'pointermove', 101, 30, false);
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
   expect(guideCount()).toBe(0);
 
-  // Press Alt mid-drag -> temporarily inverts OFF -> ON (normal snap + guide), toggle stays false.
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
-  expect(guideCount()).toBeGreaterThan(0);
-  expect(binding.magnetEnabled).toBe(false);
-
-  // Release Alt -> immediately returns to OFF and clears guide without mutating toggle.
-  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  // The bypass never enables a disabled magnet.
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })));
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
   expect(guideCount()).toBe(0);
   expect(binding.magnetEnabled).toBe(false);
-
-  // Press Alt again (ON with guide), then flip global toggle ON while Alt is still held:
-  // effective state becomes OFF and immediately clears guide and unsnaps.
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
-  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
-  expect(guideCount()).toBeGreaterThan(0);
 
   render({ ...binding, magnetEnabled: true });
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
   expect(guideCount()).toBe(0);
 
-  // Release Alt while global toggle is ON -> snaps again; flipping global toggle OFF clears guide.
-  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  // Release Control while global toggle is ON -> snaps again; flipping global toggle OFF clears guide.
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control' })));
   expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
   expect(guideCount()).toBeGreaterThan(0);
 
@@ -472,10 +458,9 @@ it('activates Alt snapping when magnet is off, handles toggle flips, and keeps k
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
   expect(guideCount()).toBe(0);
 
-  // Subsequent pointermove with altKey=true activates snap, altKey=false clears guide.
   pointer(svg, 'pointermove', 101, 30, true);
-  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
-  expect(guideCount()).toBeGreaterThan(0);
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
+  expect(guideCount()).toBe(0);
 
   pointer(svg, 'pointermove', 101, 30, false);
   expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
@@ -737,13 +722,81 @@ it.each(graphicKinds)(
 
     pointer(svg, 'pointerup', 132, 40);
     expect(binding.onSelect).toHaveBeenCalledWith(clip.id);
-    expect(binding.editor.beginGesture).toHaveBeenCalledWith(clip.id);
+    expect(binding.editor.beginGesture).toHaveBeenCalledWith(
+      clip.id,
+      'placement',
+      expect.any(Function)
+    );
     expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
     expect(host.querySelector<SVGElement>(`[data-shape-id="${clip.id}"]`)!.style.cursor).toBe(
       'grab'
     );
   }
 );
+
+it('projects privacy handles and applies one inverse camera transform per gesture', () => {
+  const { binding, clip } = shapeFixture('rectangle', {
+    ...createReviewPrivacy(0, 4, 0, 'cover'),
+    x: 0.375,
+    y: 0.375,
+    width: 0.25,
+    height: 0.25,
+  });
+  binding.selectedId = clip.id;
+  const svg = render(binding);
+  const target = host.querySelector<SVGPolygonElement>('[data-shape-id]')!;
+  expect(target.getAttribute('aria-label')).toBe(translate('gallery.videoReview.privacyCover'));
+  expect(target.getAttribute('points')).toBe('320,180 960,180 960,540 320,540');
+  expect(target.parentElement?.hasAttribute('clip-path')).toBe(true);
+  const preview = vi.mocked(binding.editor.previewGesture);
+  const patch = () => preview.mock.lastCall![0];
+  pointer(target, 'pointerdown', 160, 50);
+  pointer(svg, 'pointerup', 192, 60);
+  expect(patch().x).toBeCloseTo(0.425, 10);
+  expect(patch().y).toBeCloseTo(0.425, 10);
+  expect(patch().privacy).toEqual(clip.privacy);
+  expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
+
+  pointer(host.querySelector('[data-handle="resize-2"]')!, 'pointerdown', 240, 75);
+  pointer(svg, 'pointermove', 272, 85);
+  expect(patch().x).toBe(clip.x);
+  expect(patch().y).toBe(clip.y);
+  expect(patch().width).toBeCloseTo(0.3, 10);
+  expect(patch().height).toBeCloseTo(0.3, 10);
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(binding.editor.cancelGesture).toHaveBeenCalledOnce();
+  expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
+
+  pointer(host.querySelector('[data-handle="rotate"]')!, 'pointerdown', 220, 50);
+  pointer(svg, 'pointerup', 160, 80);
+  expect(patch().rotation).toBeCloseTo(90, 8);
+  act(() =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  );
+  expect(patch().x).toBeCloseTo(clip.x + 1 / 2560, 10);
+  expect(binding.editor.commitGesture).toHaveBeenCalledTimes(3);
+});
+
+it('clips privacy hits to the visible crop and keeps foreground graphics selectable', () => {
+  const { binding, clip } = shapeFixture('rectangle', createReviewPrivacy(0, 4, 3, 'blur'));
+  const cover = createReviewPrivacy(0, 4, 2, 'cover');
+  const normal = createReviewRectangle(0, 4, 1);
+  const lane = { enabled: true, instances: [], shapeClips: [normal, cover, clip] };
+  binding.editor = { ...binding.editor, lane, previewLane: lane };
+  const svg = render(binding, undefined, {
+    ...geometry,
+    clip: { ...geometry.clip, crop: { x: 100, y: 50, width: 650, height: 370 } },
+  });
+  const targets = [...svg.querySelectorAll('[data-shape-id]')];
+  expect(targets.map((target) => target.getAttribute('data-shape-id'))).toEqual([
+    clip.id,
+    cover.id,
+    normal.id,
+  ]);
+  expect(targets[0]!.getAttribute('aria-label')).toBe(translate('gallery.videoReview.privacyBlur'));
+  for (const target of targets.slice(0, 2))
+    expect(target.parentElement?.getAttribute('clip-path')).toContain('-crop)');
+});
 
 it('uses comfortable non-scaling hit targets for thin lines and arrows without a full-box rect', () => {
   const lineCase = shapeFixture('line', { strokeWidth: 1 });
@@ -779,7 +832,7 @@ it('selects a shape on click or sub-threshold jitter without changing geometry o
   expect(binding.editor.cancelGesture).toHaveBeenCalledOnce();
 });
 
-it('snaps shape drags with magnetEnabled, supports temporary Alt inversion, and cancels on Escape', () => {
+it('snaps shape drags with magnetEnabled, supports temporary Control bypass, and cancels on Escape', () => {
   const { binding, clip } = shapeFixture('rectangle', {
     x: 0.2,
     y: 0.2,
@@ -799,13 +852,13 @@ it('snaps shape drags with magnetEnabled, supports temporary Alt inversion, and 
   expect(lastPatch()?.x).toBeCloseTo(0.25, 8);
   expect(guideCount()).toBeGreaterThan(0);
 
-  // Hold Alt -> temporarily bypass snapping and clear guides.
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  // Hold Control -> temporarily bypass snapping and clear guides.
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })));
   expect(lastPatch()?.x).toBeCloseTo(0.2 + 15 / 320, 8);
   expect(guideCount()).toBe(0);
 
-  // Release Alt -> re-snap.
-  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  // Release Control -> re-snap.
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control' })));
   expect(lastPatch()?.x).toBeCloseTo(0.25, 8);
   expect(guideCount()).toBeGreaterThan(0);
 
@@ -964,7 +1017,7 @@ it('keeps overlay split untransformed and preserves thin connector hit targets u
   expect(thinArrow.binding.editor.commitGesture).toHaveBeenCalledOnce();
 });
 
-it('keeps magnet snapping, Alt bypass, and Escape cancel working in screen CSS pixels during shrink split', () => {
+it('keeps magnet snapping, Control bypass, and Escape cancel working in screen CSS pixels during shrink split', () => {
   const shrink = cameraSplitPanels('right', 'shrink').screen;
   const { binding, clip } = shapeFixture('rectangle', {
     x: 0.2,
@@ -993,11 +1046,516 @@ it('keeps magnet snapping, Alt bypass, and Escape cancel working in screen CSS p
   expect(lastPatch()?.x).toBeCloseTo(0.25, 8);
   expect(splitGuides()).toBeGreaterThan(0);
 
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })));
   expect(lastPatch()?.x).toBeCloseTo(0.2 + screenMoveX / (320 * shrink.width), 8);
   expect(splitGuides()).toBe(0);
 
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(binding.editor.cancelGesture).toHaveBeenCalled();
   expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+});
+
+function renderMixedSelection() {
+  const { binding, instance } = fixture('callout', 'viewport');
+  instance.enabled = true;
+  const shape = createReviewRectangle(0, 4, 1);
+  const lane = { enabled: true, instances: [instance], shapeClips: [shape] };
+  binding.editor.lane = lane;
+  binding.editor.previewLane = lane;
+  host.dataset['ui'] = 'gallery.videoReview.stage';
+  const size = { width: 320, height: 180 };
+  const frame = new DOMRect(0, 0, size.width, size.height);
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(frame);
+  const redraw = () =>
+    root.render(
+      <ReviewFeedbackProvider>
+        {' '}
+        <div className="contents">
+          <PreviewGraphics
+            binding={binding}
+            geometry={geometry}
+            activeHand={false}
+            size={size}
+            time={1}
+          />
+        </div>
+        <ReviewFeedbackHost />
+      </ReviewFeedbackProvider>
+    );
+  act(redraw);
+  const svg = host.querySelector('svg')!;
+  vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(frame);
+  const hit = host.querySelector('[data-shape-id]')!;
+  vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 40, 40));
+  vi.spyOn(host.querySelector('[data-annotation-id]')!, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(90, 40, 50, 45)
+  );
+  const node = host.querySelector('[data-ui="gallery.videoReview.graphicSelection"]')!;
+  act(() =>
+    node.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, bubbles: true })
+    )
+  );
+  expect(binding.editor.layout.read()?.ids).toEqual([instance.id, shape.id]);
+  return { binding, node, hit, lane, instance, shape, redraw };
+}
+
+it('moves a mixed selection once in output pixels and discards a lost drag', () => {
+  const { binding, node, hit, lane, instance, shape } = renderMixedSelection();
+  act(() =>
+    node.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })
+    )
+  );
+  expect(binding.editor.applyBatch).toHaveBeenCalledOnce();
+  const next = vi.mocked(binding.editor.applyBatch).mock.calls[0]![1];
+  expect(next.instances[0]!.transform.x).toBeCloseTo(instance.transform.x + 10 / 1280, 10);
+  const [id, tip] = Object.entries(instance.anchors!)[0]!;
+  expect(next.instances[0]!.anchors![id]!.x).toBeCloseTo(tip.x + 10 / 1280, 10);
+  expect(next.shapeClips![0]!.x).toBeCloseTo(shape.x + 10 / 1280, 10);
+  pointer(hit, 'pointerdown', 30, 30);
+  pointer(node, 'pointermove', 80, 70);
+  expect(binding.editor.previewBatch).toHaveBeenLastCalledWith(
+    lane,
+    expect.objectContaining({ enabled: true })
+  );
+  pointer(node, 'lostpointercapture', 80, 70);
+  pointer(node, 'pointerup', 80, 70);
+  expect(binding.editor.previewBatch).toHaveBeenLastCalledWith();
+  expect(binding.editor.applyBatch).toHaveBeenCalledOnce();
+});
+
+it('checks the release coordinate even when no pointermove was delivered and commits once', () => {
+  const { binding, node, hit, shape } = renderMixedSelection();
+  pointer(hit, 'pointerdown', 55, 60);
+  pointer(node, 'pointerup', 75, 64);
+  expect(binding.editor.previewBatch).toHaveBeenCalledOnce();
+  expect(binding.editor.applyBatch).toHaveBeenCalledOnce();
+  const next = vi.mocked(binding.editor.applyBatch).mock.calls[0]![1];
+  expect(next.shapeClips![0]!.x).toBeCloseTo(shape.x + 20 / 320, 8);
+  expect(next).toBe(vi.mocked(binding.editor.previewBatch).mock.calls[0]![1]);
+});
+
+it('cancels the shared handles and applies a numeric rotation only on commit', () => {
+  const { binding, node } = renderMixedSelection();
+  const control = host.querySelector('[data-graphic-grip="rotate"]')!;
+  expect(host.querySelectorAll('[data-graphic-grip]')).toHaveLength(5);
+  const original = host.querySelector('[data-graphic-frame]')!.getAttribute('points');
+  pointer(control, 'pointerdown', 210, 54);
+  pointer(node, 'pointermove', 220, 66);
+  expect(host.querySelector('[data-graphic-frame]')!.getAttribute('points')).not.toBe(original);
+  pointer(node, 'lostpointercapture', 220, 66);
+  expect(host.querySelector('[data-graphic-frame]')!.getAttribute('points')).toBe(original);
+  const layout = binding.editor.layout.read()!;
+  act(() => layout.change({ rotation: 15 }, 'preview'));
+  act(() => layout.change({}, 'cancel'));
+  expect(binding.editor.applyBatch).not.toHaveBeenCalled();
+  act(() => layout.change({ rotation: 15 }, 'commit'));
+  expect(binding.editor.applyBatch).toHaveBeenCalledOnce();
+  const next = vi.mocked(binding.editor.applyBatch).mock.calls[0]![1];
+  expect(next.shapeClips![0]!.rotation).toBeCloseTo(15, 7);
+  expect(next.instances[0]!.transform.rotation).toBeCloseTo(Math.PI / 12, 7);
+});
+
+it('enters and leaves a persisted group without changing the document and ungroups in one command', () => {
+  const { binding, node, shape, instance, redraw } = renderMixedSelection();
+  const key = (key: string, command = false, shiftKey = false) =>
+    act(() =>
+      node.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key,
+          code: command ? 'KeyG' : key,
+          bubbles: true,
+          ctrlKey: command,
+          shiftKey,
+        })
+      )
+    );
+  key('g', true);
+  expect(binding.editor.applyBatch).toHaveBeenCalledOnce();
+  const grouped = vi.mocked(binding.editor.applyBatch).mock.calls[0]![1];
+  expect(grouped.graphicGroups?.[0]?.members).toEqual([instance.id, shape.id]);
+  binding.editor.lane = grouped;
+  binding.editor.previewLane = grouped;
+  act(redraw);
+  const read = binding.editor.layout.read;
+  expect(read()?.units).toBe(1);
+  expect(read()?.visible).toBe(2);
+  key('Enter');
+  expect(read()?.ids).toEqual([instance.id]);
+  expect(read()?.inside?.id).toBe(grouped.graphicGroups![0]!.id);
+  key('Escape');
+  expect(read()?.ids).toEqual([instance.id, shape.id]);
+  expect(binding.editor.applyBatch).toHaveBeenCalledOnce();
+  key('G', true, true);
+  expect(binding.editor.applyBatch).toHaveBeenCalledTimes(2);
+  const ungrouped = vi.mocked(binding.editor.applyBatch).mock.calls[1]![1];
+  expect(ungrouped.graphicGroups).toBeUndefined();
+  expect(ungrouped.shapeClips).toBe(grouped.shapeClips);
+  expect(ungrouped.instances).toBe(grouped.instances);
+});
+
+function sendGraphicPointer(
+  target: Element,
+  type: string,
+  x: number,
+  y: number,
+  keys: MouseEventInit = {}
+) {
+  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, ...keys });
+  Object.defineProperty(event, 'pointerId', { value: 7 });
+  act(() => target.dispatchEvent(event));
+}
+
+function editMixedSelection() {
+  const scene = renderMixedSelection();
+  const { binding, node, redraw } = scene;
+  const { editor } = binding;
+  const writes = vi.mocked(editor.applyBatch);
+  vi.mocked(editor.selectGraphic).mockImplementation((id) => {
+    binding.selectedId = id ?? null;
+    redraw();
+  });
+  writes.mockImplementation((before, after, accepted) => {
+    expect(before).toBe(editor.lane);
+    editor.lane = after;
+    editor.previewLane = after;
+    accepted();
+    redraw();
+  });
+  const press = (key: string, keys: KeyboardEventInit = {}, target = node, type = 'keydown') => {
+    act(() => target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, ...keys })));
+  };
+  return { ...scene, editor, writes, press, read: editor.layout.read };
+}
+
+it('marquees across graphics in either direction and cancels axis-constrained movement with Escape', () => {
+  const { press, node, read, editor, writes, hit, instance, shape } = editMixedSelection();
+  press('Escape');
+  expect(read()).toBeNull();
+  pointer(hit, 'pointermove', 150, 90);
+  expect(node.children.length).toBeGreaterThan(0);
+  pointer(host, 'pointerleave', 1, 1);
+  expect(node.children).toHaveLength(0);
+  for (const [from, to] of [
+    [0, 320],
+    [320, 0],
+  ] as const) {
+    pointer(host, 'pointerdown', from, 0);
+    pointer(node, 'pointermove', to, 180);
+    expect(host.querySelector('[data-graphic-frame]')).toBeNull();
+    pointer(node, 'pointerup', to, 180);
+    expect(read()?.ids).toEqual([instance.id, shape.id]);
+    expect(host.querySelector('[data-graphic-frame]')).not.toBeNull();
+  }
+  const position = () => vi.mocked(editor.previewBatch).mock.lastCall?.[1]?.shapeClips?.[0];
+  pointer(hit, 'pointerdown', 120, 70);
+  pointer(node, 'pointermove', 121, 71);
+  expect(editor.previewBatch).not.toHaveBeenCalled();
+  sendGraphicPointer(node, 'pointermove', 126, 96, { shiftKey: true });
+  expect(position()?.x).toBeCloseTo(shape.x);
+  expect(position()?.y).toBeCloseTo(shape.y + 26 / 180);
+  press('Shift', {}, node, 'keyup');
+  expect(position()?.x).toBeCloseTo(shape.x + 6 / 320);
+  sendGraphicPointer(node, 'pointermove', 148, 79, { shiftKey: true });
+  expect(position()?.y).toBeCloseTo(shape.y);
+  press('Escape');
+  pointer(node, 'pointerup', 148, 79);
+  expect(editor.previewBatch).toHaveBeenLastCalledWith();
+  expect(writes).not.toHaveBeenCalled();
+  expect(read()?.units).toBe(2);
+});
+
+it('selects only the copies after an Alt drag and repeats the last offset with the duplicate shortcut', () => {
+  const { press, hit, node, editor, lane, shape, instance, read, writes } = editMixedSelection();
+  sendGraphicPointer(hit, 'pointerdown', 105, 70, { altKey: true });
+  pointer(node, 'pointermove', 114, 75);
+  const draft = vi.mocked(editor.previewBatch).mock.lastCall?.[1];
+  expect(draft?.instances).toHaveLength(2);
+  const copy = draft!.shapeClips![1]!;
+  expect(copy.id).not.toBe(shape.id);
+  pointer(node, 'pointermove', 121, 78);
+  pointer(node, 'pointerup', 121, 78);
+  expect(writes).toHaveBeenCalledOnce();
+  const moved = editor.lane!.shapeClips![1]!;
+  expect(moved.id).toBe(copy.id);
+  expect(moved.x).toBeCloseTo(shape.x + 16 / 320);
+  expect(read()?.ids).toEqual([draft!.instances[1]!.id, copy.id]);
+  expect(lane.instances).toEqual([instance]);
+  press('d', { ctrlKey: true, code: 'KeyD' });
+  expect(editor.lane!.shapeClips).toHaveLength(3);
+  const repeated = editor.lane!.shapeClips![2]!;
+  expect(repeated.x).toBeCloseTo(shape.x + 32 / 320);
+  expect(repeated.y).toBeCloseTo(shape.y + 16 / 180);
+  expect(read()?.ids).toContain(repeated.id);
+  press('Delete');
+  expect(writes).toHaveBeenCalledTimes(3);
+  expect(writes.mock.lastCall?.[3]).toContain(repeated.id);
+  expect(editor.lane!.shapeClips?.map((item) => item.id)).toEqual([shape.id, copy.id]);
+  expect(read()).toBeNull();
+});
+
+it('commits common grip key steps, restores the original pose on refusal and cancels on seek', () => {
+  const { press, read, writes, editor, binding, redraw } = editMixedSelection();
+  const grip = (name: string) => host.querySelector('[data-graphic-grip="' + name + '"]')!;
+  const points = () => host.querySelector('[data-graphic-frame]')?.getAttribute('points');
+  const start = points();
+  press('ArrowUp', { shiftKey: true }, grip('rotate'));
+  expect(read()?.pose?.rotation).toBeCloseTo(10);
+  expect(points()).not.toBe(start);
+  press('ArrowLeft', {}, grip('1'));
+  expect(read()?.pose?.scale).toBeCloseTo(0.99);
+  const changed = points();
+  act(() => read()!.change({ scale: 0.99 }, 'commit'));
+  expect(writes).toHaveBeenCalledTimes(2);
+  act(() => read()!.change({ scale: 0 }, 'commit'));
+  expect(host.querySelector('.sniptale-toast-warning[role="status"]')?.textContent).toBe(
+    translate('gallery.videoReview.graphicTransformLimit')
+  );
+  expect(writes).toHaveBeenCalledTimes(2);
+  writes.mockImplementationOnce((_before, _after, _accepted, _ids, refused) => refused?.());
+  press('ArrowDown', {}, grip('rotate'));
+  expect(read()?.pose?.rotation).toBeCloseTo(10);
+  expect(points()).toBe(changed);
+  act(() => read()!.change({ rotation: 40 }, 'preview'));
+  expect(points()).not.toBe(changed);
+  binding.time = 2;
+  act(redraw);
+  expect(editor.previewBatch).toHaveBeenLastCalledWith();
+  expect(points()).toBe(changed);
+  expect(writes).toHaveBeenCalledTimes(3);
+});
+
+it('cancels a held pose when the playhead changes and ignores its late release', () => {
+  const { binding, node, editor, writes, hit, redraw } = editMixedSelection();
+  pointer(hit, 'pointerdown', 100, 70);
+  pointer(node, 'pointermove', 112, 78);
+  binding.time = 2;
+  act(redraw);
+  expect(editor.previewBatch).toHaveBeenLastCalledWith();
+  pointer(node, 'pointerup', 116, 88);
+  expect(writes).not.toHaveBeenCalled();
+  pointer(hit, 'pointerdown', 100, 70);
+  pointer(node, 'pointermove', 121, 90);
+  pointer(node, 'pointerup', 100, 70);
+  expect(writes).not.toHaveBeenCalled();
+  pointer(hit, 'pointerdown', 100, 70);
+  pointer(node, 'pointermove', 100000, 90000);
+  expect(host.querySelector('.sniptale-toast-warning[role="status"]')?.textContent).toBe(
+    translate('gallery.videoReview.graphicTransformLimit')
+  );
+  pointer(node, 'pointercancel', 100000, 90000);
+  expect(writes).not.toHaveBeenCalled();
+});
+
+function visibleStack(elements: Element[]) {
+  // jsdom has no layout or hit testing. Keep the actual SVG elements and the browser paint order.
+  Object.defineProperty(document, 'elementsFromPoint', {
+    configurable: true,
+    value: () => elements,
+  });
+}
+
+it('opens the overlap menu, picks a lower layer and enters a group at the double-clicked member', () => {
+  const { hit, node, read, press, editor, writes, instance, shape } = editMixedSelection();
+  const effect = host.querySelector('[data-annotation-id]')!;
+  visibleStack([host, hit, hit, effect]);
+  const open = () => sendGraphicPointer(hit, 'contextmenu', 300, 160);
+  const items = () => [...node.querySelectorAll('button')];
+  open();
+  expect(items()).toHaveLength(3);
+  press('Escape');
+  expect(items()).toHaveLength(0);
+  expect(document.activeElement).toBe(node);
+  open();
+  act(() => items()[2]!.click());
+  expect(read()?.ids).toEqual([instance.id]);
+  expect(writes).not.toHaveBeenCalled();
+  open();
+  expect(read()?.ids).toEqual([shape.id]);
+  press('Escape');
+  press('a', { code: 'KeyA', metaKey: true });
+  open();
+  act(() => items()[0]!.click());
+  const group = editor.lane!.graphicGroups![0]!;
+  expect(read()?.group).toEqual(group);
+  sendGraphicPointer(hit, 'dblclick', 110, 82);
+  expect(read()?.inside).toEqual(group);
+  expect(read()?.ids).toEqual([shape.id]);
+  act(() => items()[0]!.click());
+  expect(read()?.group).toEqual(group);
+  expect(writes).toHaveBeenCalledOnce();
+  open();
+  act(() => items()[0]!.click());
+  expect(editor.lane!.graphicGroups).toBeUndefined();
+  expect(read()?.units).toBe(2);
+});
+
+it('cancels inline typing and commits a changed title once without invoking a graphic shortcut', () => {
+  const { editor, lane, redraw, read, press, writes } = editMixedSelection();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const scheduled: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    scheduled.push(callback)
+  );
+  const title = createReviewAnnotationTextClip('title', 'Original', 0, 4, 2);
+  editor.lane = { ...lane, textClips: [title] };
+  editor.previewLane = editor.lane;
+  act(redraw);
+  const text = host.querySelector('[data-graphic-text]')!;
+  visibleStack([text]);
+  sendGraphicPointer(text, 'dblclick', 130, 85);
+  const field = () => host.querySelector('textarea')!;
+  expect(field().value).toBe('Original');
+  field().value = 'Discard';
+  press('Escape', { isComposing: true }, field());
+  expect(field().value).toBe('Discard');
+  press('Escape', {}, field());
+  expect(field()).toBeNull();
+  act(() => scheduled.splice(0).forEach((callback) => callback(0)));
+  expect(document.activeElement).toBe(
+    host.querySelector('[data-ui="gallery.videoReview.graphicSelection"]')
+  );
+  expect(read()?.ids).toEqual([title.id]);
+  expect(writes).not.toHaveBeenCalled();
+  press('Enter');
+  field().value = 'Edited';
+  press('Enter', { metaKey: true }, field());
+  expect(field()).toBeNull();
+  expect(writes).toHaveBeenCalledOnce();
+  expect(editor.lane?.textClips?.[0]?.text).toBe('Edited');
+  expect(editor.lane?.shapeClips).toBe(lane.shapeClips);
+});
+
+it('selects a focused body before destructive shortcuts and supports layout, stacking and keyboard motion', () => {
+  const { hit, shape, instance, press, writes, read, editor } = editMixedSelection();
+  press('Escape');
+  press('Delete', {}, hit);
+  expect(read()?.ids).toEqual([shape.id]);
+  expect(writes).not.toHaveBeenCalled();
+  act(() => read()!.run('back'));
+  expect(editor.lane!.shapeClips![0]!.order).toBeLessThan(editor.lane!.instances[0]!.order);
+  act(() => read()!.run('front'));
+  expect(editor.lane!.shapeClips![0]!.order).toBeGreaterThan(editor.lane!.instances[0]!.order);
+  const effect = host.querySelector('[data-annotation-id]')!;
+  press(' ', {}, effect);
+  expect(read()?.ids).toEqual([instance.id]);
+  press('ArrowUp');
+  expect(editor.lane!.instances[0]!.transform.y).toBeCloseTo(instance.transform.y - 1 / 720, 8);
+  sendGraphicPointer(hit, 'pointerdown', 130, 90, { shiftKey: true });
+  pointer(hit, 'pointerup', 130, 90);
+  expect(read()?.units).toBe(2);
+  act(() => read()!.run('left', true));
+  expect(writes).toHaveBeenCalledTimes(4);
+  expect(editor.lane!.shapeClips![0]!.x).toBeCloseTo(0, 8);
+  press('g', { ctrlKey: true, code: 'KeyG' });
+  expect(read()?.group).toBeDefined();
+  press('g', { ctrlKey: true, code: 'KeyG', repeat: true });
+  expect(writes).toHaveBeenCalledTimes(5);
+  press('d', { metaKey: true, code: 'KeyD' });
+  expect(editor.lane?.graphicGroups).toHaveLength(2);
+  expect(read()?.group?.id).not.toBe(editor.lane!.graphicGroups![0]!.id);
+});
+
+it.each(graphicKinds)('previews %s rotation and resize at the handle before release', (kind) => {
+  const { binding, clip } = shapeFixture(kind, { x: 0.25, y: 0.2, width: 0.5, height: 0.6 });
+  binding.selectedId = clip.id;
+  const svg = render(binding);
+  const preview = vi.mocked(binding.editor.previewGesture);
+  const grips = kind === 'line' || kind === 'arrow' ? [5, 7] : [2, 5];
+  for (const grip of grips) {
+    const handle = host.querySelector('[data-handle="resize-' + grip + '"]')!;
+    pointer(handle, 'pointerdown', 210, 50);
+    pointer(svg, 'pointermove', 226, 58);
+    expect(preview.mock.lastCall?.[0].width).not.toBe(clip.width);
+    expect(preview.mock.lastCall?.[0].kind).toBe(clip.kind);
+    expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+    pointer(svg, 'pointercancel', 226, 58);
+    preview.mockClear();
+  }
+  expect(binding.editor.cancelGesture).toHaveBeenCalledTimes(grips.length);
+  pointer(host.querySelector('[data-handle="rotate"]')!, 'pointerdown', 220, 50);
+  pointer(svg, 'pointermove', 160, 80);
+  expect(preview.mock.lastCall?.[0].rotation).toBeCloseTo(90);
+  pointer(svg, 'pointermove', 160, 20);
+  expect(preview.mock.lastCall?.[0].rotation).toBeCloseTo(-90);
+  expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+  pointer(svg, 'pointerup', 160, 20);
+  expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
+});
+
+it('previews effect scale, angle and the fixed tip separately before capture loss', () => {
+  const { binding, document } = fixture('callout', 'viewport');
+  const svg = render(binding);
+  const tip = document.objectLayout!.handles![0]!.id;
+  for (const handle of ['resize', 'rotate', tip]) {
+    const preview = vi.mocked(binding.editor.previewGesture);
+    preview.mockClear();
+    pointer(host.querySelector('[data-handle="' + handle + '"]')!, 'pointerdown', 180, 51);
+    pointer(svg, 'pointermove', 212, 74);
+    const patch = preview.mock.lastCall?.[0];
+    if (handle === tip) expect(patch?.anchors?.[tip]).toBeDefined();
+    else expect(patch?.transform).toBeDefined();
+    pointer(svg, 'lostpointercapture', 212, 74);
+    expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+  }
+  expect(binding.editor.cancelGesture).toHaveBeenCalledTimes(3);
+});
+
+it('uses the release point for individual grips even when the last move was not delivered', () => {
+  const shape = shapeFixture('rectangle', { x: 0.25, y: 0.2, width: 0.5, height: 0.6 });
+  shape.binding.selectedId = shape.clip.id;
+  const svg = render(shape.binding);
+  pointer(host.querySelector('[data-handle="rotate"]')!, 'pointerdown', 210, 50);
+  pointer(svg, 'pointerup', 160, 80);
+  expect(vi.mocked(shape.binding.editor.previewGesture).mock.lastCall?.[0].rotation).toBeCloseTo(
+    90
+  );
+  expect(shape.binding.editor.commitGesture).toHaveBeenCalledOnce();
+  const { binding, instance } = fixture('title', 'viewport');
+  const overlay = render(binding);
+  pointer(host.querySelector('[data-annotation-id]')!, 'pointerdown', 100, 30);
+  pointer(overlay, 'pointermove', 120, 30);
+  pointer(overlay, 'pointerup', 140, 30);
+  expect(vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0].transform?.x).toBeCloseTo(
+    instance.transform.x + 40 / 320
+  );
+  expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
+});
+
+it('restores a callout tip at its exact starting point without a history command', () => {
+  const { binding, document, instance } = fixture('callout', 'viewport');
+  const svg = render(binding);
+  const tip = document.objectLayout!.handles![0]!.id;
+  const patch = () => vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+  pointer(host.querySelector('[data-handle="' + tip + '"]')!, 'pointerdown', 180, 51);
+  pointer(svg, 'pointermove', 212, 74);
+  expect(patch()?.anchors?.[tip]).not.toEqual(instance.anchors?.[tip]);
+  pointer(svg, 'pointermove', 180, 51);
+  expect(patch()?.anchors).toEqual(instance.anchors);
+  pointer(svg, 'pointermove', 205, 62);
+  expect(patch()?.anchors?.[tip]).not.toEqual(instance.anchors?.[tip]);
+  pointer(svg, 'pointerup', 180, 51);
+  expect(binding.editor.cancelGesture).toHaveBeenCalledOnce();
+  expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+});
+
+it('updates rotation snapping when the modifier changes at a stationary handle', () => {
+  const { binding, clip } = shapeFixture('rectangle', { x: 0.25, y: 0.2, width: 0.5, height: 0.6 });
+  binding.selectedId = clip.id;
+  const svg = render(binding);
+  const angle = () => vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0].rotation;
+  pointer(host.querySelector('[data-handle="rotate"]')!, 'pointerdown', 210, 50);
+  pointer(svg, 'pointermove', 200, 70);
+  const free = (Math.atan2(144, 160) * 180) / Math.PI;
+  expect(angle()).toBeCloseTo(45);
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true })));
+  expect(angle()).toBeCloseTo(free);
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Meta' })));
+  expect(angle()).toBeCloseTo(45);
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true })));
+  expect(angle()).toBeCloseTo(free);
+  pointer(svg, 'pointerup', 200, 70, true);
+  expect(angle()).toBeCloseTo(free);
+  expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
 });

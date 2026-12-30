@@ -49,6 +49,7 @@ const ALL_NPM_SUBPACKAGES = [
     ...MINIMATCH_NPM_CONSUMERS,
     ...SEMVER_NPM_CONSUMERS,
     'make-fetch-happen',
+    'pacote',
     'socks',
     '@npmcli/query',
     'unrelated',
@@ -64,14 +65,36 @@ function writePackage(directory: string, name: string, version: string) {
   );
   fs.writeFileSync(path.join(directory, 'index.js'), 'module.exports = {};');
 }
+const canonicalRoot = ['/opt/sniptale-npm', path.resolve('tooling/configs/ci/npm')].find(
+  (candidate) => fs.existsSync(path.join(candidate, 'node_modules/npm/package.json'))
+);
+
+function copyReviewedConsumers(npmRoot: string, packages: Record<string, unknown>) {
+  const inputs = JSON.parse(fs.readFileSync('tooling/ci/npm-adapter/inputs.json', 'utf8'));
+  const root = path.join(canonicalRoot!, 'node_modules/npm');
+  for (const relative of Object.keys(inputs.files)) {
+    const file = path.join(npmRoot, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.copyFileSync(path.join(root, relative), file);
+    if (path.basename(file) !== 'package.json') continue;
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    packages[path.join('node_modules/npm', path.dirname(relative))] = manifest;
+    if (relative !== 'package.json') {
+      const entry = path.join(path.dirname(file), manifest.main);
+      if (!fs.existsSync(entry)) fs.writeFileSync(entry, 'module.exports = {};');
+    }
+  }
+}
+
 function runtimeFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sniptale-npm-runtime-'));
   roots.push(root);
   const dependencies = {
     npm: '12.2.1',
+    tar: '8.1.12',
     'brace-expansion': '5.0.12',
     glob: '14.0.9',
-    undici: '6.29.1',
+    undici: '6.29.2',
     'http-cache-semantics': '4.3.0',
     'ip-address': '10.7.4',
     minimatch: '11.0.13',
@@ -111,8 +134,24 @@ function runtimeFixture() {
     'tooling/ci/fixtures/http-cache-semantics-4.3.0.fixture.txt',
     path.join(root, 'node_modules/http-cache-semantics/index.js')
   );
+  for (const name of ALL_NPM_SUBPACKAGES)
+    packages['node_modules/npm/node_modules/' + name] = { version: '1.0.0' };
+  packages['node_modules/npm/node_modules/npm-packlist/node_modules/ignore-walk'] = {
+    version: '8.0.0',
+  };
+  copyReviewedConsumers(npmRoot, packages);
+  writePackage(path.join(npmRoot, 'node_modules/tar'), 'tar', '7.5.22');
+  writePackage(path.join(npmRoot, 'node_modules/promzard'), 'promzard', '4.0.0');
   const bytes = JSON.stringify({ lockfileVersion: 3, packages });
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies }));
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({
+      name: 'sniptale-ci-npm',
+      private: true,
+      dependencies,
+      overrides: { glob: '$glob', minimatch: '$minimatch', tar: '$tar' },
+    })
+  );
   fs.writeFileSync(path.join(root, 'package-lock.json'), bytes);
   const lock = {
     node: {
@@ -136,6 +175,9 @@ it('normalizes only reviewed bundles and validates actual consumer resolution id
     ['socks', 'ip-address'],
     ['@npmcli/query', 'postcss-selector-parser'],
     ['node-gyp', 'undici'],
+    ['libnpmdiff', 'tar'],
+    ['node-gyp', 'tar'],
+    ['pacote', 'tar'],
     ['make-fetch-happen', 'http-cache-semantics'],
     ...GLOB_NPM_CONSUMERS.map((c) => [c, 'glob'] as const),
     ...MINIMATCH_NPM_CONSUMERS.map((c) => [c, 'minimatch'] as const),
@@ -147,7 +189,8 @@ it('normalizes only reviewed bundles and validates actual consumer resolution id
     );
   }
   const npmResolver = createRequire(path.join(npmRoot, 'package.json'));
-  for (const name of ['glob', 'minimatch', 'semver'] as const) {
+  expect(fs.existsSync(path.join(npmRoot, 'node_modules/promzard'))).toBe(false);
+  for (const name of ['glob', 'minimatch', 'semver', 'tar'] as const) {
     expect(npmResolver.resolve(`${name}/package.json`)).toBe(
       path.join(root, 'node_modules', name, 'package.json')
     );
@@ -222,10 +265,7 @@ it('rejects a locked dependency graph that still bundles a nested patched depend
   );
 });
 
-it('validates the real npm tree and runs glob, minimatch, and semver consumers', () => {
-  const canonicalRoot = [path.resolve('tooling/configs/ci/npm'), '/opt/sniptale-npm'].find(
-    (candidate) => fs.existsSync(path.join(candidate, 'node_modules/npm/package.json'))
-  );
+it('validates the real npm tree and the node-gyp downloader before running npm commands', () => {
   expect(canonicalRoot).toBeDefined();
   const toolchainLock = JSON.parse(
     fs.readFileSync('tooling/configs/ci/toolchain.lock.json', 'utf8')
@@ -243,6 +283,23 @@ it('validates the real npm tree and runs glob, minimatch, and semver consumers',
     );
     expect(JSON.parse(fs.readFileSync(resolvedPackageJson, 'utf8')).version).toBe(expectedVersion);
   };
+
+  expectResolvedVersion(npmRequire, 'tar', '8.1.12');
+  for (const name of ['node-gyp', 'pacote', 'libnpmdiff']) {
+    expectResolvedVersion(createRequire(npmRequire.resolve(name)), 'tar', '8.1.12');
+  }
+  const init = createRequire(npmRequire.resolve('init-package-json'));
+  expect(() => init.resolve('promzard')).toThrow();
+  const downloadRequire = createRequire(npmRequire.resolve('node-gyp/lib/download.js'));
+  expectResolvedVersion(npmRequire, 'undici', '6.29.2');
+  expectResolvedVersion(downloadRequire, 'undici', '6.29.2');
+  expect(downloadRequire.resolve('undici')).toBe(npmRequire.resolve('undici'));
+  expect(downloadRequire('undici')).toMatchObject({
+    Agent: expect.any(Function),
+    EnvHttpProxyAgent: expect.any(Function),
+    RetryAgent: expect.any(Function),
+    fetch: expect.any(Function),
+  });
 
   // All 5 glob consumers -> glob@14.0.9
   expectResolvedVersion(npmRequire, 'glob', '14.0.9');
@@ -337,9 +394,9 @@ it('rejects lock drift before touching any bundled copy', () => {
   expect(fs.existsSync(path.join(npmRoot, 'node_modules/brace-expansion'))).toBe(true);
 });
 
-it('validates both replacements before the first removal', () => {
+it('rejects the previous undici version before the first removal', () => {
   const { root, npmRoot, lock } = runtimeFixture();
-  writePackage(path.join(root, 'node_modules/undici'), 'undici', '6.28.0');
+  writePackage(path.join(root, 'node_modules/undici'), 'undici', '6.29.1');
   expect(() => normalizeNpmRuntime(root, lock)).toThrow('replacement version drift: undici');
   expect(fs.existsSync(path.join(npmRoot, 'node_modules/brace-expansion'))).toBe(true);
 });
@@ -355,7 +412,7 @@ it('rejects a symlink replacement and never removes an external package', () => 
   const { root, npmRoot, lock } = runtimeFixture();
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sniptale-npm-outside-'));
   roots.push(outside);
-  writePackage(outside, 'undici', '6.29.1');
+  writePackage(outside, 'undici', '6.29.2');
   const replacement = path.join(root, 'node_modules/undici');
   fs.rmSync(replacement, { recursive: true });
   fs.symlinkSync(outside, replacement);
@@ -510,3 +567,35 @@ it.each(['symlink', 'directory', 'invalid bytes'])(
     }
   }
 );
+
+it('requires a clean installation after a partial or concurrent normalization', () => {
+  const { root, npmRoot, lock } = runtimeFixture();
+  const file = path.join(npmRoot, 'lib/utils/tar.js');
+  const bytes = fs.readFileSync(file);
+  fs.appendFileSync(file, '\n// drift');
+  expect(() => normalizeNpmRuntime(root, lock)).toThrow('Unrecognized canonical npm source');
+  expect(fs.existsSync(path.join(npmRoot, 'node_modules/tar'))).toBe(true);
+  fs.writeFileSync(file, bytes);
+  expect(() => normalizeNpmRuntime(root, lock)).toThrow(/EEXIST/u);
+  expect(() => validateNpmRuntime(root, lock)).toThrow('Unfinished npm normalization');
+});
+
+it('rejects an unexpected package, manifest edge or override in a warm installation', () => {
+  const { root, npmRoot, lock } = runtimeFixture();
+  normalizeNpmRuntime(root, lock);
+  const extra = path.join(npmRoot, 'node_modules/stale');
+  writePackage(extra, 'stale', '1.0.0');
+  expect(() => validateNpmRuntime(root, lock)).toThrow('node_modules/stale');
+  fs.rmSync(extra, { recursive: true });
+  const file = path.join(npmRoot, 'node_modules/unrelated/package.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ name: 'unrelated', version: '1.0.0', dependencies: { tar: '*' } })
+  );
+  expect(() => validateNpmRuntime(root, lock)).toThrow('node_modules/unrelated');
+  const manifest = path.join(root, 'package.json');
+  const input = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  delete input.overrides.tar;
+  fs.writeFileSync(manifest, JSON.stringify(input));
+  expect(() => validateNpmInputs(root, lock)).toThrow('manifest drift');
+});

@@ -1,3 +1,11 @@
+import type { BackgroundOwnedRouteContext } from '../../routing-contracts/owned-route-context';
+import { renderServer } from './render-server';
+import type { NativeRenderResponse, ServerResponse } from '../../../contracts/native-app/render';
+import {
+  isNativeRenderMessage,
+  isServerMessage,
+  runtimeNativeAppMessageContracts,
+} from '../../../contracts/messaging/contracts/runtime/native-app';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import type {
   NativeAppMutationMessage,
@@ -73,8 +81,44 @@ async function runNativeMutation(
 export function routeNativeAppRuntimeMessage(
   message: unknown,
   _sender: chrome.runtime.MessageSender,
-  sendResponse: ResponseSender<NativeAppRuntimeResponse>
+  sendResponse: ResponseSender<NativeAppRuntimeResponse | NativeRenderResponse | ServerResponse>,
+  routeContext?: BackgroundOwnedRouteContext | null
 ): boolean {
+  if (isServerMessage(message)) {
+    if (
+      !routeContext ||
+      (routeContext.senderClassification !== 'gallery-page' &&
+        (routeContext.senderClassification !== 'settings-page' ||
+          message.action.op === 'render')) ||
+      routeContext.ownerRoute.handlerId !== 'native-app-runtime' ||
+      routeContext.messageBinding.type !== message.type ||
+      routeContext.messageBinding.requestId !== message.requestId ||
+      !_sender.documentId
+    )
+      return false;
+    const { parseResponse } = runtimeNativeAppMessageContracts[MessageType.RENDER_SERVER];
+    void renderServer
+      .handle(message.action, _sender.documentId)
+      .then(parseResponse)
+      .then(sendResponse, () => sendResponse({ success: false, error: 'failed' }));
+    return true;
+  }
+  if (isNativeRenderMessage(message)) {
+    if (
+      routeContext?.senderClassification !== 'gallery-page' ||
+      routeContext.ownerRoute.handlerId !== 'native-app-runtime' ||
+      routeContext.messageBinding.type !== message.type ||
+      routeContext.messageBinding.requestId !== message.requestId
+    )
+      return false;
+    const { parseResponse } = runtimeNativeAppMessageContracts[MessageType.NATIVE_APP_RENDER];
+    void getNativeAppRuntimeService()
+      .render(message.action)
+      .then(parseResponse)
+      .then(sendResponse, () => sendResponse({ success: false, error: 'failed' }));
+    return true;
+  }
+
   if (isNativeQueryMessage(message)) {
     sendAsyncResponse(buildResponse, sendResponse);
     return true;

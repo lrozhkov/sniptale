@@ -1,6 +1,6 @@
 # Sniptale Code of Conduct
 
-Sniptale contributors are expected to keep technical collaboration safe, direct, and respectful.
+Keep technical discussions safe, direct and respectful.
 
 ## Expected behavior
 
@@ -12,11 +12,11 @@ Sniptale contributors are expected to keep technical collaboration safe, direct,
 
 ## Unacceptable behavior
 
-Harassment, threats, discriminatory language, sexualized attention, deliberate intimidation, doxxing, sustained disruption, and retaliation for a good-faith conduct report are not allowed in project spaces or when representing the project.
+Do not harass, threaten or intimidate others. Do not use discriminatory language or direct sexualized attention at another person. Do not disclose private information, disrupt discussions repeatedly or retaliate against someone for a good-faith report.
 
 ## Enforcement
 
-Lev Rozhkov is the accountable enforcement owner. Send conduct concerns to `levrozhkov@gmail.com`. Reports will be handled as privately as practical; conflicts of interest must be disclosed, and an affected participant must not make the enforcement decision.
+Lev Rozhkov is the accountable enforcement owner. Send conduct concerns to `levrozhkov@gmail.com`. Keep reports as private as practical. Disclose conflicts of interest. An affected participant must not make the enforcement decision.
 
 Responses may include a private correction, content removal, a temporary participation limit, or a permanent ban. Decisions consider severity, repetition, impact, willingness to repair harm, and protection against retaliation.
 

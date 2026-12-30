@@ -722,17 +722,26 @@ it('switches notes, preserves failed drafts, and seeks by timestamp', async () =
     // Empty existing Note A -> attempt switch refuses with localized hint and keeps focus
     await editNote('Note A edited');
     await fixture.fill('   ');
+    const composer = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.commentComposer"]'
+    )!;
+    const reveal = vi.fn();
+    composer.scrollIntoView = reveal;
     await editNote('Note B');
-    expect(
-      fixture.host.querySelector('[data-ui="gallery.videoReview.commentRefusal"]')?.textContent
-    ).toBe('gallery.videoReview.emptyCommentSwitch');
-    const refusedField = fixture.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    const refusal = composer.querySelector('[data-ui="gallery.videoReview.commentRefusal"]')!;
+    expect(refusal.textContent).toBe('gallery.videoReview.emptyCommentSwitch');
+    const refusedField = composer.querySelector('textarea')!;
     expect(refusedField.value).toBe('   ');
     expect(document.activeElement).toBe(refusedField);
+    expect(refusedField.getAttribute('aria-invalid')).toBe('true');
+    expect(refusedField.getAttribute('aria-describedby')).toBe(refusal.id);
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest' });
 
     // Non-empty change with failing commit keeps draft and allows retry
     await fixture.fill('Retry note A');
     expect(fixture.host.querySelector('[data-ui="gallery.videoReview.commentRefusal"]')).toBeNull();
+    expect(refusedField.hasAttribute('aria-invalid')).toBe(false);
+    expect(refusedField.hasAttribute('aria-describedby')).toBe(false);
     vi.spyOn(fixture.liveSession, 'commit').mockRejectedValueOnce(new Error('Quota'));
     await editNote('Note B');
     expect(fixture.host.querySelector('textarea')?.value).toBe('Retry note A');

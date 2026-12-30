@@ -1,8 +1,11 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { captureTrackRange } from '../../features/video/review/montage/composition-media';
 import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { expect, it, vi } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { editSequence } from '../../features/video/review/montage/commands';
+import { trimClip, rollTrim } from '../../features/video/review/montage/clips';
 import {
   acquireSequenceFrame,
   planSequenceFrame,
@@ -143,6 +146,48 @@ it('keeps the fixed left endpoint out of the following interval, even across fil
   ]);
 });
 
+it('shares a paused decoder identity only for the unchanged source plane', async () => {
+  const input = prepareSequenceExecution(sequence, a, media);
+  const source = { sourceWidth: 1, sourceHeight: 1, draw: vi.fn() };
+  const sampleIdentity = {};
+  const release = vi.fn();
+  for (const output of [source, { ...source }]) {
+    const lease = await acquireSequenceFrame(
+      input,
+      { draw: async () => ({ source: output, release: vi.fn() }), dispose: vi.fn() },
+      {
+        acquire: async ([demand], _, options) => {
+          expect(options?.sampleIdentity).toBe(true);
+          return {
+            bindings: new Map([
+              [
+                demand!.id,
+                {
+                  source,
+                  sampleIdentity,
+                  url: 'blob:A',
+                  timestamp: 1,
+                  nextTimestamp: 2,
+                  target: 1,
+                },
+              ],
+            ]),
+            release,
+          };
+        },
+      },
+      1,
+      signal,
+      { sampleIdentity: true }
+    );
+    expect(lease.bindings.get('source')!.sampleIdentity).toBe(
+      output === source ? sampleIdentity : undefined
+    );
+    lease.release();
+  }
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
 it('lets current A publish while B loads and releases the late B lease without drawing it', async () => {
   const input = prepareSequenceExecution(sequence, a, media);
   const release = vi.fn();
@@ -170,6 +215,7 @@ it('lets current A publish while B loads and releases the late B lease without d
     controller.signal
   );
   await start.promise;
+  const phases: string[] = [];
   const current = await acquireSequenceFrame(
     input,
     drawing,
@@ -191,8 +237,19 @@ it('lets current A publish while B loads and releases the late B lease without d
       }),
     },
     1,
-    signal
+    signal,
+    undefined,
+    30,
+    undefined,
+    {
+      filter: vi.fn(),
+      measure(phase, read) {
+        phases.push(phase);
+        return read();
+      },
+    }
   );
+  expect(phases).toEqual(['sequenceDecode', 'sequenceDraw']);
   expect(current.bindings.get('source')?.target).toBe(1);
   current.release();
   current.release();
@@ -208,7 +265,10 @@ it('lets current A publish while B loads and releases the late B lease without d
     expect.any(Map),
     signal,
     input.layerContext,
-    30
+    30,
+    undefined,
+    expect.objectContaining({ measure: expect.any(Function) }),
+    false
   );
 });
 
@@ -460,10 +520,21 @@ it('limits only the playing composite and restores full pixels on pause and expo
   };
   const live = { ...input, live: true };
   (
-    await acquireSequenceFrame(live, drawing, provider, 1, signal, undefined, 60, {
-      width: 800,
-      height: 450,
-    })
+    await acquireSequenceFrame(
+      live,
+      drawing,
+      provider,
+      1,
+      signal,
+      undefined,
+      60,
+      {
+        width: 800,
+        height: 450,
+      },
+      undefined,
+      true
+    )
   ).release();
   (await acquireSequenceFrame(live, drawing, provider, 1, signal)).release();
   (await acquireSequenceFrame(input, drawing, provider, 1, signal)).release();
@@ -476,8 +547,131 @@ it('limits only the playing composite and restores full pixels on pause and expo
       signal,
       input.layerContext,
       index === 0 ? 60 : 30,
-      ...(index === 0 ? [full] : [])
+      index === 0 ? full : undefined,
+      undefined,
+      index === 0
     );
   }
   expect(input.canvas).toEqual(full);
+});
+
+it('composes the portrait source in the new canvas and preserves the legacy outer frame', () => {
+  const canvas = { width: 1080, height: 1920 };
+  const doc = { ...createQuickEditAdvancedContent(), canvas };
+  const project = { ...sequence, sources: [a, { ...b, ...canvas }] };
+  const current = prepareSequenceExecution(project, a, media, doc);
+  expect(current.canvas).toEqual(canvas);
+  expect(current.projection.frameAt(7).layers[0]?.source).toMatchObject(canvas);
+  const legacy = { ...project };
+  delete legacy.canvasLayout;
+  const original = { width: a.width, height: a.height };
+  expect(prepareSequenceExecution(legacy, a, media, doc).canvas).toEqual(original);
+  const cropped = { ...doc, canvas: { ...canvas, crop: { x: 0, y: 0, width: 0.3, height: 1 } } };
+  expect(prepareSequenceExecution(project, a, media, cropped).canvas).toEqual(original);
+});
+
+it('retains the lower decode demand below a trimmed opaque display', async () => {
+  const track = initial.tracks[0]!;
+  const top = {
+    ...track.clips[0]!,
+    sourceId: b.id,
+    id: 'header',
+    occurrenceId: 'top',
+    framing: { fit: 'cover' as const, crop: { x: 0, y: 0, width: 1, height: 0.2 } },
+  };
+  const execution = prepareSequenceExecution(
+    {
+      ...initial,
+      sources: [a, { ...b, mimeType: 'video/mp4; codecs="avc1.42001E"' }],
+      tracks: [track, { ...track, id: 'above', clips: [top] }],
+    },
+    a,
+    media
+  );
+  const { frame, demands } = await planSequenceFrame(execution, 1, signal);
+  expect(frame.layers.map((item) => item.source.id)).toEqual([a.id, b.id]);
+  expect(demands).toHaveLength(2);
+});
+
+it('requests the same ramp sample in a stretch preview and the accepted sequence', async () => {
+  const base = sequenceFixture(3);
+  const track = base.tracks[0]!;
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, inSeconds: 1, outSeconds: 0, curve: 'smooth' },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  const clip = { ...track.clips[0]!, rate: 2, ramp };
+  const execution = prepareSequenceExecution(base, a, media);
+  const draft = previewClipResize(execution, { trackId: track.id, clip, edge: 'end' });
+  const accepted = prepareSequenceExecution(
+    { ...base, tracks: [{ ...track, clips: [clip] }] },
+    a,
+    media
+  );
+  for (const owner of [draft.execution, accepted]) {
+    const { frame, demands } = await planSequenceFrame(owner, 0.5, signal);
+    expect(frame.layers[0]!.address.sourceTime).toBe(0.59375);
+    expect(demands[0]!.time).toBe(0.59375);
+    expect(owner.projection.duration).toBe(1.75);
+  }
+  expect(execution.projection.frameAt(0.5).layers[0]!.address.sourceTime).toBe(0.5);
+});
+
+it('previews each trim beyond the parent as a new normal-speed piece and keeps the ramp sample', async () => {
+  const track = initial.tracks[0]!;
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, inSeconds: 0.4, outSeconds: 0.8, curve: 'smooth' },
+    { mode: 'speed', rate: 4 }
+  );
+  const original = {
+    ...track.clips[0]!,
+    start: 2,
+    sourceStart: 2,
+    sourceEnd: 10,
+    rate: 4,
+    ramp: motion.store(),
+  };
+  const base = { ...initial, tracks: [{ ...track, clips: [original] }] };
+  const execution = prepareSequenceExecution(base, a, media);
+  for (const [edge, sourceTime] of [
+    ['end', 11],
+    ['start', 1],
+  ] as const) {
+    const clip = trimClip(original, edge, sourceTime);
+    const draft = previewClipResize(execution, { trackId: track.id, clip, edge });
+    const accepted = editSequence(
+      base,
+      { kind: 'trim', trackId: track.id, clipId: original.id, edge, sourceTime },
+      id
+    );
+    const saved = prepareSequenceExecution(accepted, a, media);
+    for (const result of [draft.execution, saved]) {
+      const { frame } = await planSequenceFrame(result, draft.time, signal);
+      expect(frame.layers[0]!.address.sourceTime).toBeCloseTo(sourceTime, 4);
+      expect(result.projection.frameAt(2.2).layers[0]!.address.sourceTime).toBeCloseTo(2.3125, 10);
+      expect(result.sequence.tracks[0]!.clips.map((c) => c.rate)).toEqual(
+        edge === 'end' ? [4, 1] : [1, 4]
+      );
+    }
+  }
+  // With the incoming clip active the outgoing ramp is the secondary trim.
+  const incoming = {
+    ...track.clips[0]!,
+    id: 'incoming',
+    occurrenceId: 'next',
+    start: 4.45,
+    sourceStart: 0,
+    sourceEnd: 3,
+  };
+  const row = { ...track, clips: [original, incoming] };
+  const roll = rollTrim(row, incoming, 'start', 1, original.id);
+  const draft = previewClipResize(prepareSequenceExecution({ ...base, tracks: [row] }, a, media), {
+    trackId: row.id,
+    clip: roll.changed,
+    partner: roll.other,
+    edge: 'start',
+  });
+  expect(draft.execution.sequence.tracks[0]!.clips.map((c) => c.rate)).toEqual([4, 1, 1]);
+  expect(draft.execution.projection.frameAt(5).layers[0]!.address.sourceTime).toBeCloseTo(10.55, 8);
+  expect(execution.sequence.tracks[0]!.clips).toEqual([original]);
 });

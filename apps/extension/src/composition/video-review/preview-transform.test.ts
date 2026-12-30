@@ -41,6 +41,22 @@ it('scales text and its font around the opposite corner', () => {
   });
 });
 
+it('keeps animated ink centred when rotating a single moving title', () => {
+  const shifted = corners.map((corner) => ({ x: corner.x + 30, y: corner.y }));
+  const result = textPose(
+    frame,
+    0.04,
+    plane,
+    shifted,
+    'rotate',
+    { x: 330, y: 100 },
+    { x: 230, y: 200 },
+    undefined,
+    { x: 30, y: 0 }
+  );
+  expect(result.transform).toEqual({ ...frame, rotation: Math.PI / 2 });
+});
+
 it('allows fine rotation and explicit 15 degree increments', () => {
   const angle = (43 * Math.PI) / 180;
   const rotate = (shiftKey: boolean, ctrlKey: boolean) =>
@@ -62,6 +78,17 @@ it('allows fine rotation and explicit 15 degree increments', () => {
       { shiftKey: true, ctrlKey: false }
     )
   ).toBeCloseTo(Math.PI / 12);
+});
+
+it('includes the five degree boundary and gives Control priority over Shift', () => {
+  for (const angle of [-140, -40, 50, 130]) {
+    const radians = (angle * Math.PI) / 180;
+    const point = { x: Math.cos(radians), y: Math.sin(radians) };
+    const rotate = (ctrlKey: boolean, shiftKey: boolean) =>
+      rotationAt(0, { x: 0, y: 0 }, { x: 1, y: 0 }, point, { ctrlKey, shiftKey });
+    expect(rotate(false, false)).toBeCloseTo((Math.round(angle / 45) * Math.PI) / 4, 12);
+    expect(rotate(true, true)).toBeCloseTo(radians, 12);
+  }
 });
 
 it('hides side handles at small display sizes and drops controls outside the viewport', () => {

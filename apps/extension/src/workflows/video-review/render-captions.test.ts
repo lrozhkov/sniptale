@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { libraryFontFamily } from '@sniptale/runtime-contracts/validation/text';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import type { ReviewTextFragment } from '../../features/video/review/text-types';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -6,6 +7,11 @@ import { prepareReviewCaptions } from './render-captions';
 import { QuickEditExportUnavailable } from './export-unavailable';
 
 const settings = { ...createReviewCaptionSettings(), enabled: true };
+const register = vi.hoisted(() => vi.fn());
+vi.mock('../fonts/prepare', () => ({
+  prepareLibraryFonts: register,
+  getPreparedFont: () => ({ minWeight: 100, maxWeight: 800, italic: false }),
+}));
 const phrase = (id: string, start: number, end: number, text: string): ReviewTextFragment => ({
   id,
   start,
@@ -70,13 +76,53 @@ it('loads the bundled font once, releases measurement pixels and never measures 
   );
   prepared.assertExportable();
 });
+it('waits for all visible faces before wrapping and paints each cue in its measured family', async () => {
+  const fixture = setup([
+    phrase('scene', 0, 1, 'one two'),
+    { ...phrase('local', 1, 2, 'one two'), style: { ...settings.style, font: 'face-jetbrains' } },
+    {
+      ...phrase('hidden', 2, 3, 'three'),
+      showInVideo: false,
+      style: { ...settings.style, font: 'face-marck' },
+    },
+  ]);
+  const waits = Promise.withResolvers<void>();
+  register.mockReturnValueOnce(waits.promise);
+  const pending = prepareReviewCaptions({
+    ...fixture.args,
+    settings: { ...settings, style: { ...settings.style, font: 'face-literata' } },
+  });
+  expect(register).toHaveBeenCalledWith(['face-literata', 'face-jetbrains'], {
+    signal: fixture.args.signal,
+  });
+  expect(fixture.createElement).not.toHaveBeenCalled();
+  fixture.measurement.measureText.mockImplementation((text) => ({
+    width: text.length * (fixture.measurement.font.includes('face-jetbrains') ? 90 : 10),
+  }));
+  waits.resolve();
+  const prepared = await pending;
+  expect(prepared.plan.cues.map((cue) => cue.lines)).toEqual([['one two'], ['one', 'two']]);
+  const target = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    roundRect: vi.fn(),
+    fill: vi.fn(),
+    fillText: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  prepared.draw(target, 0);
+  expect(target.font).toContain(libraryFontFamily('face-literata'));
+  prepared.draw(target, 1);
+  expect(target.font).toContain(libraryFontFamily('face-jetbrains'));
+  expect(register).toHaveBeenCalledTimes(1);
+});
 it.each(['top', 'bottom'] as const)(
   'fits the %s background to authored lines while preserving anchors',
   async (position) => {
     const fixture = setup();
     const prepared = await prepareReviewCaptions({
       ...fixture.args,
-      settings: { ...settings, style: { ...settings.style, position } },
+      settings: { ...settings, style: { ...settings.style, position, margin: 0.2 } },
     });
     const target = {
       save: vi.fn(),
@@ -91,6 +137,8 @@ it.each(['top', 'bottom'] as const)(
     const one = prepared.plan.cues[0]!;
     const two = prepared.plan.cues[1]!;
     const boxes = vi.mocked(target.roundRect).mock.calls;
+    const edge = position === 'top' ? boxes[0]![1] : boxes[0]![1] + boxes[0]![3];
+    expect(edge).toBeCloseTo(position === 'top' ? 72 : 288, 10);
     expect(boxes[0]![3]).toBe(one.lineHeight + 2 * one.padding);
     expect(boxes[1]![3]).toBe(two.lineHeight * 2 + 2 * two.padding);
     if (position === 'bottom')

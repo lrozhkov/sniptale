@@ -117,10 +117,11 @@ module.exports = [
     from: {},
     to: {
       couldNotResolve: true,
-      // Vite embeds the exact declared resource and provides these fixed audio module IDs.
+      // Vite embeds these exact declared resources and provides the fixed audio module IDs.
       pathNot:
         '[?](?:inline|raw|url)$' +
         '|^@lottiefiles/dotlottie-web/dotlottie-player[.]wasm[?]url&inline$' +
+        '|^brotli-dec-wasm/web/bg[.]wasm[?]url&inline$' +
         '|^sniptale:audio-runtime/(?:faust|rnnoise|pitch)$' +
         '|^sniptale:audio-test-assets$',
     },

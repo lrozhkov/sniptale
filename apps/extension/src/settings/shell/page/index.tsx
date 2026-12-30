@@ -1,5 +1,4 @@
 import { WelcomePage } from './welcome';
-import { NativeHints } from '../../../ui/native-hints';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { InspectorLayout, InspectorSurface } from '../../../ui/compact-inspector-controls/layout';
 import '../../../ui/compact-inspector-controls/inspector-surface.css';
@@ -29,6 +28,7 @@ import {
   shouldDeferSettingsTab,
 } from './sections';
 import { useSettingsRoute } from '../route/history';
+import { PaletteRecovery } from './palette-recovery';
 import { useSettingsStickyNavScrollPadding } from './sticky-nav-scroll';
 import { SettingsSecretProtectionProvider } from '../../secret-protection/context';
 import { RecordingMediaAccessProvider } from '../../runtime/recording-media-access/provider';
@@ -147,11 +147,16 @@ function SettingsPageMain() {
     <InspectorSurface
       data-ui="settings.page.root"
       className={
-        'sniptale-extension-surface sniptale-settings-workspace flex w-full ' +
+        'sniptale-extension-surface sniptale-settings-workspace flex w-full flex-col ' +
         'bg-[var(--sniptale-color-surface-canvas)] ' +
         'text-[var(--sniptale-color-text-primary)]'
       }
     >
+      <PaletteRecovery
+        atAppearance={route.section === 'interface-browser' && route.view !== 'context-menu'}
+        locked={navigationLocked || commandPaletteOpen}
+        onOpenAppearance={() => navigate({ section: 'interface-browser', view: 'interface' })}
+      />
       <SettingsSecretProtectionProvider
         route={route}
         onOpenConfiguration={() => navigate({ section: 'access-data', view: 'secret-protection' })}
@@ -180,7 +185,6 @@ export function SettingsPage() {
   return (
     <CommandPressScope value={true}>
       <InspectorLayout>
-        <NativeHints />
         <div className="sniptale-settings-viewport">
           {isAIUnlockPage ? (
             <AISecretUnlockPage />

@@ -1,0 +1,394 @@
+{
+  "schemaVersion": 1,
+  "extensionHello": {
+    "type": "extension.hello",
+    "connectionIntent": "automatic",
+    "protocolVersion": 2,
+    "settingsSchemaVersion": 1,
+    "extensionVersion": "0.5.3",
+    "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "minAppVersion": "0.1.0",
+    "supportedProtocolVersions": [2],
+    "supportedSettingsSchemaVersions": [1],
+    "capabilities": ["desktop-settings-v1", "durable-media-ack-v1"]
+  },
+  "appHello": {
+    "type": "app.hello",
+    "protocolVersion": 2,
+    "settingsSchemaVersion": 1,
+    "minExtensionVersion": "0.1.0",
+    "supportedProtocolVersions": [2],
+    "supportedSettingsSchemaVersions": [1],
+    "capabilities": {
+      "capture": {
+        "screenshotModes": ["screen", "active-window", "all-screens", "region"],
+        "videoModes": ["screen", "active-window", "region"],
+        "supportsFreezeRegionSelection": true
+      },
+      "codecs": {
+        "containers": ["mp4"],
+        "video": ["h264"],
+        "audio": ["aac"],
+        "hardwareEncoderAvailable": true,
+        "unavailableReasons": []
+      },
+      "audio": {
+        "microphoneDevices": [
+          {
+            "id": "mic-default",
+            "label": "Default microphone",
+            "isDefault": true,
+            "available": true
+          }
+        ],
+        "supportsMicrophone": true,
+        "supportsSystemAudio": true,
+        "supportsMixedAudio": true,
+        "unavailableReasons": []
+      },
+      "limits": {
+        "maxChunkBytes": 524288,
+        "maxRecordingBytes": 8589934592,
+        "maxScreenshotBytes": 268435456,
+        "maxFps": 60,
+        "maxWidth": 7680,
+        "maxHeight": 4320
+      }
+    },
+    "appInstanceId": "app-instance-1",
+    "platform": {
+      "kind": "windows",
+      "version": "11.0.22631",
+      "arch": "x64",
+      "displayServer": "win32",
+      "packageKind": "wix-msi"
+    },
+    "install": {
+      "platform": {
+        "kind": "windows",
+        "version": "11.0.22631",
+        "arch": "x64",
+        "displayServer": "win32",
+        "packageKind": "wix-msi"
+      },
+      "appVersion": "0.1.1",
+      "appCacheSchemaVersion": 1,
+      "installerVersion": "0.1.1",
+      "nativeHostManifestVersion": "0.1.0",
+      "updateChannel": "stable",
+      "signedBinary": true,
+      "rollbackProtected": true,
+      "autostart": {
+        "supported": true,
+        "enabled": false,
+        "method": "windows-hkcu-run"
+      },
+      "packageIntegrity": "valid"
+    },
+    "appIdentity": {
+      "clientId": "0000000000000000000000000000000000000000000000000000000000000000",
+      "trustVersion": 1
+    },
+    "settingsAuthority": "desktop"
+  },
+  "helloCases": [
+    {
+      "id": "legacy-v2",
+      "expect": "accept"
+    },
+    {
+      "id": "extension-also-offers-newer",
+      "extension": {
+        "supportedProtocolVersions": [2, 3]
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "desktop-also-offers-newer",
+      "app": {
+        "supportedProtocolVersions": [3, 2]
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "selected-protocol-not-offered",
+      "extension": {
+        "supportedProtocolVersions": [3]
+      },
+      "expect": "incompatible-protocol"
+    },
+    {
+      "id": "selected-schema-not-offered",
+      "app": {
+        "supportedSettingsSchemaVersions": [2]
+      },
+      "expect": "incompatible-settings"
+    },
+    {
+      "id": "selected-schema-not-implemented",
+      "extension": {
+        "settingsSchemaVersion": 2,
+        "supportedSettingsSchemaVersions": [1, 2]
+      },
+      "expect": "incompatible-settings"
+    },
+    {
+      "id": "missing-settings-capability",
+      "extension": {
+        "capabilities": ["durable-media-ack-v1"]
+      },
+      "expect": "incompatible-protocol"
+    },
+    {
+      "id": "missing-durable-ack",
+      "extension": {
+        "capabilities": ["desktop-settings-v1"]
+      },
+      "expect": "incompatible-protocol"
+    },
+    {
+      "id": "desktop-below-minimum",
+      "extension": {
+        "minAppVersion": "0.1.2"
+      },
+      "expect": "app-upgrade-required"
+    },
+    {
+      "id": "extension-below-minimum",
+      "app": {
+        "minExtensionVersion": "0.5.4"
+      },
+      "expect": "extension-upgrade-required"
+    },
+    {
+      "id": "prerelease-not-triplet",
+      "extension": {
+        "extensionVersion": "0.5.3-alpha.1"
+      },
+      "expect": "reject-malformed"
+    },
+    {
+      "id": "invalid-minimum",
+      "app": {
+        "minExtensionVersion": "0.5.3invalid"
+      },
+      "expect": "reject-malformed"
+    },
+    {
+      "id": "capture-without-render",
+      "extension": {
+        "capabilities": [
+          "desktop-settings-v1",
+          "durable-media-ack-v1",
+          "cursor-trajectory-v1",
+          "recording-events-v1",
+          "render-jobs-v1",
+          "recording-set-v1"
+        ]
+      },
+      "expect": "accept",
+      "render": false
+    },
+    {
+      "id": "wrong-channel",
+      "app": {
+        "install": {
+          "platform": {
+            "kind": "windows",
+            "version": "11.0.22631",
+            "arch": "x64",
+            "displayServer": "win32",
+            "packageKind": "wix-msi"
+          },
+          "appVersion": "0.1.1",
+          "appCacheSchemaVersion": 1,
+          "installerVersion": "0.1.1",
+          "nativeHostManifestVersion": "0.1.0",
+          "updateChannel": "beta",
+          "signedBinary": true,
+          "rollbackProtected": true,
+          "autostart": {
+            "supported": true,
+            "enabled": false,
+            "method": "windows-hkcu-run"
+          },
+          "packageIntegrity": "valid"
+        }
+      },
+      "expect": "repair-required"
+    }
+  ],
+  "pairCases": [
+    {
+      "id": "legacy-desktop",
+      "extension": [
+        [2, 1],
+        [3, 1]
+      ],
+      "desktop": [[2, 1]],
+      "explicit": false,
+      "expect": [2, 1]
+    },
+    {
+      "id": "legacy-extension",
+      "extension": [[2, 1]],
+      "desktop": [
+        [3, 1],
+        [2, 1]
+      ],
+      "explicit": false,
+      "expect": [2, 1]
+    },
+    {
+      "id": "highest-confirmed",
+      "extension": [
+        [3, 1],
+        [2, 1]
+      ],
+      "desktop": [
+        [2, 1],
+        [3, 1]
+      ],
+      "explicit": true,
+      "expect": [3, 1]
+    },
+    {
+      "id": "no-explicit-negotiation",
+      "extension": [
+        [2, 1],
+        [3, 1]
+      ],
+      "desktop": [
+        [2, 1],
+        [3, 1]
+      ],
+      "explicit": false,
+      "expect": [2, 1]
+    },
+    {
+      "id": "no-common-tuple",
+      "extension": [
+        [2, 1],
+        [3, 2]
+      ],
+      "desktop": [
+        [2, 2],
+        [3, 1]
+      ],
+      "explicit": true,
+      "expect": "incompatible-settings"
+    },
+    {
+      "id": "older-extension",
+      "extension": [[2, 1]],
+      "desktop": [[3, 1]],
+      "explicit": true,
+      "expect": "incompatible-protocol"
+    },
+    {
+      "id": "older-desktop",
+      "extension": [[3, 1]],
+      "desktop": [[2, 1]],
+      "explicit": true,
+      "expect": "incompatible-protocol"
+    }
+  ],
+  "failures": {
+    "incompatible-protocol": {
+      "type": "app.operation.failed",
+      "protocolVersion": 2,
+      "operation": "handshake",
+      "phase": "version-negotiation",
+      "error": {
+        "code": "incompatible-protocol",
+        "message": "no mutually supported protocol version",
+        "recoverable": false
+      },
+      "occurredAtEpochMs": 1
+    },
+    "incompatible-settings": {
+      "type": "app.operation.failed",
+      "protocolVersion": 2,
+      "operation": "handshake",
+      "phase": "version-negotiation",
+      "error": {
+        "code": "incompatible-settings",
+        "message": "no mutually supported settings schema version",
+        "recoverable": false
+      },
+      "occurredAtEpochMs": 1
+    },
+    "app-upgrade-required": {
+      "type": "app.operation.failed",
+      "protocolVersion": 2,
+      "operation": "handshake",
+      "phase": "version-negotiation",
+      "error": {
+        "code": "app-upgrade-required",
+        "message": "native app version is below extension minimum",
+        "recoverable": true
+      },
+      "occurredAtEpochMs": 1
+    },
+    "extension-upgrade-required": {
+      "type": "app.operation.failed",
+      "protocolVersion": 2,
+      "operation": "handshake",
+      "phase": "version-negotiation",
+      "error": {
+        "code": "extension-upgrade-required",
+        "message": "extension version is below native app minimum",
+        "recoverable": true
+      },
+      "occurredAtEpochMs": 1
+    }
+  },
+  "repeatHello": {
+    "acquire": {
+      "type": "extension.controller.acquire",
+      "protocolVersion": 2,
+      "connectionId": "connection-1",
+      "browserFamily": "chrome",
+      "profileKey": "profile-1",
+      "documentId": "document-1",
+      "requestedAtEpochMs": 1782770000000,
+      "reason": "initial-connect",
+      "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "lease": {
+      "type": "app.controller.lease",
+      "protocolVersion": 2,
+      "controllerLeaseId": "lease:connection-1",
+      "controller": {
+        "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "browserFamily": "chrome",
+        "profileKey": "profile-1",
+        "documentId": "document-1",
+        "connectionId": "connection-1"
+      },
+      "expiresAtEpochMs": 1782770060000,
+      "status": "granted",
+      "selectionStatus": "selected"
+    },
+    "rejectCase": "desktop-below-minimum",
+    "ping": {
+      "type": "extension.ping",
+      "protocolVersion": 2,
+      "nonce": "nonce-1",
+      "sentAtEpochMs": 1782770000002
+    },
+    "oldAck": {
+      "type": "extension.screenshot.ack",
+      "protocolVersion": 2,
+      "controllerLeaseId": "lease:connection-1",
+      "captureId": "capture-1",
+      "assetId": "asset-1",
+      "receipt": {
+        "durable": true,
+        "sha256": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
+        "totalBytes": 11
+      }
+    },
+    "syntheticContent": "hello world"
+  }
+}

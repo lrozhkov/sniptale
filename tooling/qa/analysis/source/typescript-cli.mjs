@@ -18,6 +18,13 @@ export const TYPESCRIPT_TOOL_VERSION = JSON.parse(
   )
 ).version;
 
+export function resolveFullTypecheckResources({ cpuTokens, memoryMiB }) {
+  const reservedTokens = Math.min(TYPECHECK_CHECKERS.full, cpuTokens);
+  // Two checkers exhausted swap at 7 GiB. One left just 69 MiB below MemoryHigh.
+  const exclusive = memoryMiB <= 7 * 1024;
+  return { checkerCount: exclusive ? 1 : reservedTokens, cpuTokens: reservedTokens, exclusive };
+}
+
 function selectPathApi(platform) {
   return platform === 'win32' ? path.win32 : path.posix;
 }

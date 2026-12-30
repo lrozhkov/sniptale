@@ -32,15 +32,21 @@ export interface PersistedEditorDocumentV4 extends PersistedEditorDocumentBase {
 }
 
 /** Vector artwork is stored once as immutable canonical JSON, independent of canvas instances. */
-interface PersistedEditorDocumentV5 extends PersistedEditorDocumentBase {
-  version: 5;
+interface PersistedEditorArtworkDocument<
+  Version extends 5 | 6 | 7 | 8 | 9,
+> extends PersistedEditorDocumentBase {
+  version: Version;
   vectorDefinitions: Record<string, PersistedEditorAssetPointer>;
 }
 
 export type PersistedEditorDocument =
   | PersistedEditorDocumentV3
   | PersistedEditorDocumentV4
-  | PersistedEditorDocumentV5;
+  | PersistedEditorArtworkDocument<5>
+  | PersistedEditorArtworkDocument<6>
+  | PersistedEditorArtworkDocument<7>
+  | PersistedEditorArtworkDocument<8>
+  | PersistedEditorArtworkDocument<9>;
 
 export interface PersistedEditorDocumentAsset extends PersistedEditorAssetPointer {
   role: string;

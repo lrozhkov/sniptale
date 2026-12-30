@@ -156,6 +156,44 @@ it('keeps insertion beside navigation in the integrated header', () => {
   expect(markup.match(/<button/g)).toHaveLength(2);
 });
 
+it('selects only one editable contour part without offering layer reorder', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const part = { id: 'part', name: 'Part', type: 'shape', typeLabel: 'Shape', compoundPart: true };
+  act(() =>
+    root.render(
+      <EditorInspectorLayersList
+        layers={[
+          {
+            id: 'owner',
+            type: 'compound-shape',
+            selected: true,
+            groupChildren: [part, { ...part, id: 'locked', locked: true }],
+          } as never,
+        ]}
+        setDraggedLayerId={vi.fn()}
+        setDragOverLayerId={vi.fn()}
+        onOpenLayerEffects={vi.fn()}
+      />
+    )
+  );
+  const row = host.querySelector<HTMLButtonElement>('[data-editor-layer-id="part"]')!;
+  expect(row.draggable).toBe(false);
+  expect(host.querySelector<HTMLButtonElement>('[data-editor-layer-id="locked"]')!.disabled).toBe(
+    true
+  );
+  act(() => {
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true, shiftKey: true }));
+  });
+  expect(selectLayer).toHaveBeenCalledWith('part', {
+    additive: false,
+    toggle: false,
+    range: false,
+    focusViewport: false,
+  });
+  act(() => root.unmount());
+});
+
 it('selects a child through its keyboard-accessible button while retaining parent context', () => {
   const container = document.createElement('div');
   const root = createRoot(container);

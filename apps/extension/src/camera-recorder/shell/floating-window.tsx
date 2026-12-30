@@ -4,11 +4,22 @@ import { PictureInPicture2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { CameraWindowButton } from './button';
 
-declare global {
-  interface Window {
-    documentPictureInPicture?: {
-      requestWindow(options: { width: number; height: number }): Promise<Window>;
-    };
+type RequestPiPWindow = DocumentPictureInPicture['requestWindow'];
+
+function getDocumentPiPOpener(): RequestPiPWindow | undefined {
+  const api: Partial<DocumentPictureInPicture> | undefined = window.documentPictureInPicture;
+  const requestWindow = api?.requestWindow;
+  if (typeof requestWindow !== 'function') return undefined;
+  return (options) => requestWindow.call(api, options);
+}
+
+const rootAttributes = ['data-theme', 'data-ui-platform', 'lang', 'dir', 'class', 'style'];
+
+function copyRecordingAppearance(target: HTMLElement) {
+  for (const attribute of rootAttributes) {
+    const value = document.documentElement.getAttribute(attribute);
+    if (value === null) target.removeAttribute(attribute);
+    else target.setAttribute(attribute, value);
   }
 }
 
@@ -33,6 +44,19 @@ export function FloatingRecordingWindow({ children }: { children: ReactNode }) {
     return () => container.remove();
   }, [container]);
 
+  useLayoutEffect(() => {
+    const next = pip.current;
+    if (!floating || !next) return;
+    const sync = () => {
+      if (next === pip.current && !next.closed)
+        copyRecordingAppearance(next.document.documentElement);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributeFilter: rootAttributes });
+    return () => observer.disconnect();
+  }, [floating]);
+
   useEffect(() => {
     active.current = true;
     return () => {
@@ -44,14 +68,13 @@ export function FloatingRecordingWindow({ children }: { children: ReactNode }) {
 
   const open = () => {
     if (opening.current || pip.current) return;
-    const api = window.documentPictureInPicture;
-    if (!api) return;
+    const requestWindow = getDocumentPiPOpener();
+    if (!requestWindow) return;
     opening.current = true;
     setPending(true);
     setError(false);
     // requestWindow must run in this user gesture, before any asynchronous work.
-    void api
-      .requestWindow({ width: 480, height: 640 })
+    void requestWindow({ width: 480, height: 640 })
       .then((next) => {
         if (!active.current || next.closed) {
           next.close();
@@ -59,12 +82,7 @@ export function FloatingRecordingWindow({ children }: { children: ReactNode }) {
         }
         pip.current = next;
         next.document.title = document.title;
-        next.document.documentElement.className = document.documentElement.className;
-        for (const attribute of ['data-theme', 'lang', 'dir']) {
-          const value = document.documentElement.getAttribute(attribute);
-          if (value !== null) next.document.documentElement.setAttribute(attribute, value);
-        }
-        next.document.documentElement.style.cssText = document.documentElement.style.cssText;
+        copyRecordingAppearance(next.document.documentElement);
         document.querySelectorAll('link[rel="stylesheet"], style').forEach((sheet) => {
           next.document.head.append(sheet.cloneNode(true));
         });
@@ -118,10 +136,10 @@ export function FloatingRecordingWindow({ children }: { children: ReactNode }) {
               label={translate(
                 floating ? 'popup.video.teleprompterDock' : 'popup.video.teleprompterFloat'
               )}
-              disabled={pending || (!floating && !window.documentPictureInPicture)}
+              disabled={pending || (!floating && !getDocumentPiPOpener())}
               onClick={() => (floating ? pip.current?.close() : open())}
             />
-            {!window.documentPictureInPicture ? (
+            {!getDocumentPiPOpener() ? (
               <p role="status" className="my-2 text-sm">
                 {translate('popup.video.teleprompterUnsupported')}
               </p>

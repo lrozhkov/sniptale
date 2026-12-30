@@ -1,47 +1,46 @@
-import {
-  readVerifiedCoverageReport,
-  resolveReusableCoverageProof,
-} from '../../../proof/coverage/coverage-proof.mjs';
+import { collectDiagnosticProductCoverage } from '../../../proof/coverage/audit-coverage-step.mjs';
 import { runTestCoverageCheck } from '../../../proof/coverage/test-coverage/check.mjs';
 import { resolveProductUnitTestPool } from '../../../proof/unit/verify-unit-tests.mjs';
-import { createFailureStep, createOkStep, createViolationStep } from '../focused-qa-results.mjs';
+import {
+  createFailureStep,
+  createSkippedStep,
+  createViolationStep,
+} from '../focused-qa-results.mjs';
 import { timeSyncStep } from '../../../runtime/observability/step-timing.helpers.mjs';
 
-export function createReusableFullProofSteps({ codeFiles, pool }) {
-  let reusable;
-  try {
-    reusable = resolveReusableCoverageProof({
-      pool: pool ?? resolveProductUnitTestPool() ?? 'threads',
-    });
-  } catch {
-    return null;
-  }
-  if (!reusable.matched) return null;
-  const provenance = [
-    `reused verified ${reusable.source}`,
-    `full product coverage proof=${reusable.proof.proofDigest}`,
-  ].join('; ');
-  return [
-    timeSyncStep(() => createOkStep('Unit tests', provenance)),
-    timeSyncStep(() => {
-      try {
-        const coverageReportText = readVerifiedCoverageReport(reusable);
-        const result = runTestCoverageCheck({ files: codeFiles, coverageReportText });
-        if (result.error)
-          return createFailureStep('Test coverage', 'failed', { stderr: result.error });
-        return {
-          ...createViolationStep(
-            'Test coverage',
-            'Diff-based test coverage violations found:',
-            result
-          ),
-          detail: `${provenance}; current changed-file thresholds checked`,
-        };
-      } catch (error) {
-        return createFailureStep('Test coverage', 'verified coverage report failed', {
-          stderr: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }),
-  ];
+export async function collectFullProofSteps({ codeFiles, pool, maxWorkers, allowRun }) {
+  const full = await collectDiagnosticProductCoverage({
+    pool: pool ?? resolveProductUnitTestPool() ?? 'threads',
+    maxWorkers,
+    allowRun,
+  });
+  if (!full) return null;
+  const unit = { ...full.step, label: 'Unit tests' };
+  if (unit.status !== 'ok')
+    return {
+      ...full,
+      unit,
+      coverage: createSkippedStep('Test coverage', 'blocked: incomplete product proof'),
+    };
+  const coverage = timeSyncStep(() => {
+    try {
+      const result = runTestCoverageCheck({
+        files: codeFiles,
+        coverageReportText: full.coverageReportText,
+      });
+      if (result.error)
+        return createFailureStep('Test coverage', 'failed', { stderr: result.error });
+      const step = createViolationStep(
+        'Test coverage',
+        'Diff-based test coverage violations found:',
+        result
+      );
+      return { ...step, detail: unit.detail + '; current changed-file thresholds checked' };
+    } catch (error) {
+      return createFailureStep('Test coverage', 'full product coverage report failed', {
+        stderr: error.message,
+      });
+    }
+  });
+  return { unit, coverage, testFiles: new Set(full.testFiles) };
 }

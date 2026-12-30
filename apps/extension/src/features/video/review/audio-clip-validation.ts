@@ -8,7 +8,8 @@ import { parseVoiceoverAnchors } from './voiceover-validation';
 import { parseReviewSpeechTranscript } from './speech-validation';
 import { parseReviewVoiceTextSnapshot } from './text-validation';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from './visual-anchor';
-import { isReviewSpeedRate } from './speed';
+import { isReviewSpeedRate, isSequenceRate } from './speed';
+import type { RampFormat } from './speed-ramp-storage';
 import { audioClipFields, type QuickEditAudioClip } from './advanced/types';
 
 function inRange(value: unknown, range: { min: number; max: number }): value is number {
@@ -20,7 +21,11 @@ const identity = (value: unknown): value is string =>
 /** Admits a whole audio take; derived playback slices never become saved content. */
 export function parseReviewAudioClip(
   value: unknown,
-  options?: { allowRate?: boolean; maxFreezePlacementSpans?: number }
+  options?: {
+    allowRate?: boolean;
+    maxFreezePlacementSpans?: number;
+    format?: RampFormat | undefined;
+  }
 ): QuickEditAudioClip | null {
   if (
     !isRecord(value) ||
@@ -56,6 +61,7 @@ export function parseReviewAudioClip(
       ? undefined
       : parseAudioProcessing(value['audioProcessing']);
   if (audioProcessing === null) return null;
+  const tempo = typeof value['tempo'] === 'number' ? value['tempo'] : 1;
   const sourceAnchor =
     value['sourceAnchor'] === undefined
       ? undefined
@@ -63,7 +69,7 @@ export function parseReviewAudioClip(
           value['sourceAnchor'],
           value['timelineStart'],
           value['duration'],
-          options?.allowRate ? { allowRate: true } : undefined
+          options?.allowRate ? { allowRate: true, format: options.format } : undefined
         );
   const transcript =
     value['transcript'] === undefined
@@ -80,15 +86,20 @@ export function parseReviewAudioClip(
     (!Array.isArray(rawPlacement) || rawPlacement.length > (options?.maxFreezePlacementSpans ?? 0))
   )
     return null;
-  const tempo = typeof value['tempo'] === 'number' ? value['tempo'] : 1;
-  const freezePlacement = parseReviewVisualAnchor(rawPlacement, value['duration'] / tempo);
+  const freezePlacement = parseReviewVisualAnchor(rawPlacement, value['duration'] / tempo, {
+    format: options?.format,
+  });
   if (
     freezePlacement === null ||
     (freezePlacement &&
       (sourceAnchor ||
         value['timeDomain'] !== 'result' ||
         !isCanonicalReviewVisualAnchor(freezePlacement) ||
-        freezePlacement.some((span) => span.rate !== 1 && !isReviewSpeedRate(span.rate))))
+        freezePlacement.some(
+          (span) =>
+            span.rate !== 1 &&
+            !(span.ramp ? isSequenceRate(span.rate) : isReviewSpeedRate(span.rate))
+        )))
   )
     return null;
   return {

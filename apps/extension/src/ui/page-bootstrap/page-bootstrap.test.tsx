@@ -73,6 +73,24 @@ describe('page-bootstrap renderPageShell', () => {
     expect(root).not.toBeNull();
   });
 
+  it('disposes the page theme even if the root is closed before the first React commit', async () => {
+    const dispose = vi.fn();
+    const unmount = vi.fn();
+    appBootstrapMocks.initializeExtensionPageThemeMock.mockReturnValueOnce(dispose);
+    appBootstrapMocks.createRootMock.mockReturnValueOnce({
+      render: appBootstrapMocks.renderMock,
+      unmount,
+    });
+    const { renderPageShell } = await importPageBootstrapModule();
+    const root = renderPageShell({ element: <div />, namespace: 'DemoEntrypoint' });
+    root?.render(<span />);
+    expect(appBootstrapMocks.renderMock).toHaveBeenCalledTimes(2);
+    expect(dispose).not.toHaveBeenCalled();
+    root?.unmount();
+    expect(unmount).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
   it('can skip theme initialization and logs when the root container is missing', async () => {
     document.body.innerHTML = '';
     const { renderPageShell } = await importPageBootstrapModule();
@@ -126,7 +144,9 @@ describe('page translation readiness', () => {
     await act(async () => complete());
     expect(container.querySelector('[data-testid="ready"]')).not.toBeNull();
     expect(onRendered).toHaveBeenCalledOnce();
+    expect(document.documentElement.hasAttribute('data-sniptale-interactions')).toBe(true);
     act(() => root.unmount());
+    expect(document.documentElement.hasAttribute('data-sniptale-interactions')).toBe(false);
   });
 
   it('shows a catalog-independent English retry after preparation failure', async () => {

@@ -13,9 +13,11 @@ import {
   collectNativeEditingResources,
   NATIVE_EDITING_RESOURCE_STORES,
   type NativeEditingRoot,
+  type NativeRepairSelection,
 } from '../../composition/persistence/assets/editing-resources';
 import {
   readAssetFile,
+  AssetObjectSizeMismatchError,
   MissingAssetObjectError,
   type AssetRef,
 } from '../../composition/persistence/assets';
@@ -40,6 +42,7 @@ import {
 } from '../../composition/persistence/assets/residency-maintenance';
 import { captureRootKey } from '../../composition/persistence/sync-capture/contracts';
 import { readEnabledCaptureProfile } from '../../composition/persistence/sync-capture/capture';
+import { readOutgoingOperation } from '../../composition/persistence/sync-capture/outgoing';
 import { readCheckpointInTransaction } from '../../composition/persistence/sync-capture/checkpoints';
 import { parseSyncCaptureRecord } from '../../composition/persistence/sync-capture/guards';
 import {
@@ -52,6 +55,7 @@ import type {
 } from '../../composition/persistence/remote-connection/model';
 import { verifyCatalogCopy, type CatalogCopyIndex } from './residency-copy';
 import { digestBackupObject } from '../media-hub-backup/v6/shared-objects';
+import { portableScenarioHistoryBlob } from './prepared-scenario';
 import type { SyncRemoteStore } from './remote-store';
 
 const logger = createLogger({ namespace: 'SyncCache' });
@@ -70,7 +74,9 @@ const READ_STORES = [
   ]),
 ];
 type Database = Awaited<ReturnType<typeof initDB>>;
-type Candidate = { kind: 'opfs'; ref: AssetRef } | { kind: 'inline-image'; mediaId: string };
+type Candidate =
+  | { kind: 'opfs'; ref: AssetRef; objectId?: string }
+  | { kind: 'inline-image'; mediaId: string };
 export interface NativeCacheReleaseInput {
   root: NativeEditingRoot;
   /** Internal policy selection. Product IPC accepts only the native root. */
@@ -191,14 +197,22 @@ export async function setNativeCacheBudget(budgetBytes: number, revision: number
   });
 }
 
-async function candidates(db: Database, root: NativeEditingRoot): Promise<Candidate[]> {
+async function candidates(
+  db: Database,
+  root: NativeEditingRoot,
+  purpose: 'cache' | 'backup' = 'cache',
+  repair?: NativeRepairSelection
+) {
   const tx = db.transaction(READ_STORES, 'readonly');
-  const resources = await collectNativeEditingResources(tx, root, 'cache');
+  const resources = await collectNativeEditingResources(tx, root, purpose, repair);
   await tx.done;
-  return [
+  const assets = [
     ...resources.refs.map((ref): Candidate => ({ kind: 'opfs', ref })),
     ...resources.inlineMediaIds.map((mediaId): Candidate => ({ kind: 'inline-image', mediaId })),
   ];
+  for (const [objectId, ref] of resources.repairAttachments ?? [])
+    assets.push({ kind: 'opfs', ref, objectId });
+  return { assets, repairImages: resources.repairImages, repairScenario: resources.repairScenario };
 }
 
 async function localSource(db: Database, candidate: Candidate, binding: SyncConnectionBinding) {
@@ -269,6 +283,71 @@ async function localSource(db: Database, candidate: Candidate, binding: SyncConn
         ? { blob: rows.presentation.previewBlob, revision: rows.presentation.presentationRevision }
         : null,
   };
+}
+
+/** Offer only this root's current bytes and its exact published pins under the caller's reader. */
+export async function* readNativeRepairSources(args: {
+  root: NativeEditingRoot;
+  binding: SyncConnectionBinding;
+  operationId: string;
+  sourceDigest: string;
+  sizes: ReadonlySet<number>;
+  selection: NativeRepairSelection;
+  signal: AbortSignal;
+}): AsyncGenerator<{ blob: Blob; mimeType: string; objectId?: string }> {
+  const db = await initDB();
+  const {
+    assets: selected,
+    repairImages,
+    repairScenario,
+  } = await candidates(db, args.root, 'backup', args.selection);
+  for (const [objectId, blob] of repairImages ?? []) {
+    args.signal.throwIfAborted();
+    // The portable inventory assigns image/png to thumbnails without an explicit media type.
+    if (args.sizes.has(blob.size)) yield { objectId, blob, mimeType: blob.type || 'image/png' };
+  }
+  if (repairScenario && args.selection.scenarioHistory) {
+    args.signal.throwIfAborted();
+    const blob = portableScenarioHistoryBlob(repairScenario, args.selection.scenarioHistoryEntry);
+    if (blob && args.sizes.has(blob.size))
+      yield { objectId: args.selection.scenarioHistory, blob, mimeType: blob.type };
+  }
+  const tx = db.transaction([stores.SYNC_CAPTURE_STORE, stores.SYNC_OUTBOX_STORE], 'readonly');
+  const outgoing = await readOutgoingOperation(tx, args.binding.spaceId, args.operationId);
+  await tx.done;
+  if (
+    outgoing?.phase === 'published' &&
+    outgoing.rootKind === args.root.rootKind &&
+    outgoing.rootId === args.root.rootId &&
+    outgoing.profileCreatedAt === args.binding.profileCreatedAt &&
+    outgoing.connectionGeneration === args.binding.connectionGeneration &&
+    outgoing.publication.preparedSha256 === args.sourceDigest
+  ) {
+    for (const object of outgoing.objects)
+      if (object.pinned) selected.push({ kind: 'opfs', ref: object.ref });
+  }
+  const visited = new Set<string>();
+  for (const candidate of selected) {
+    args.signal.throwIfAborted();
+    if (candidate.kind === 'opfs') {
+      if (!args.sizes.has(candidate.ref.size) || visited.has(candidate.ref.assetId)) continue;
+      visited.add(candidate.ref.assetId);
+    }
+    let source;
+    try {
+      source = await localSource(db, candidate, args.binding);
+    } catch (error) {
+      if (error instanceof AssetObjectSizeMismatchError) continue;
+      throw error;
+    }
+    if (!source) continue;
+    const mimeType =
+      source.target.kind === 'opfs' ? source.target.ref.mimeType : source.target.mimeType;
+    // Derived images are offered only above, bound to the exact missing presentation object.
+    if (candidate.kind === 'opfs' && candidate.objectId)
+      yield { objectId: candidate.objectId, blob: source.blob, mimeType };
+    else yield { blob: source.blob, mimeType };
+  }
 }
 
 async function releaseCandidate(
@@ -426,7 +505,8 @@ export async function releaseNativeEditingRoot(
   };
   logger.info('sync-cache-release-started');
   try {
-    for (const candidate of await candidates(db, args.root)) {
+    const { assets } = await candidates(db, args.root);
+    for (const candidate of assets) {
       if (args.targetIds && !args.targetIds.has(assetResidencyCopyId(candidate))) continue;
       args.signal.throwIfAborted();
       const outcome = await releaseCandidate(
@@ -477,21 +557,25 @@ export async function readNativeCacheRootStatus(
     : null;
   await tx.done;
   const connection = profile ? await loadSyncConnection() : null;
+  const releaseAllowed = !!(
+    profile &&
+    !pending &&
+    connection?.phase === 'active' &&
+    connection.binding.spaceId === profile.spaceId &&
+    connection.binding.profileCreatedAt === profile.createdAt &&
+    connection.binding.connectionGeneration === profile.connectionGeneration &&
+    state?.kind === 'root-state' &&
+    !state.deleted &&
+    state.basis.length > 0
+  );
   return {
     root: { ...root },
     configured: profile !== null,
     pinned: intent?.pinned ?? false,
     ready: profile !== null && (await isNativeEditingRootReady(root)),
-    releaseAllowed: !!(
-      profile &&
-      !pending &&
-      connection?.phase === 'active' &&
-      connection.binding.spaceId === profile.spaceId &&
-      connection.binding.profileCreatedAt === profile.createdAt &&
-      connection.binding.connectionGeneration === profile.connectionGeneration &&
-      state?.kind === 'root-state' &&
-      !state.deleted &&
-      state.basis.length > 0
-    ),
+    releaseAllowed,
+    ...(releaseAllowed && connection && state?.kind === 'root-state' && state.basis.length === 1
+      ? { repair: { expected: connection.identity, operationId: state.basis[0]! } }
+      : {}),
   };
 }

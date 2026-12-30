@@ -1,8 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createRuntimePortFixture } from '../../../../../../tooling/test/support/chrome-runtime-port';
 import { createAudioJobService } from './service';
+import { registerAudioJobPorts } from './port';
 import { requestAudio } from './request';
 import {
+  AUDIO_JOB_PORT_NAME,
   AUDIO_JOB_TIMEOUT_MS,
+  draftSpeechHash,
   type AudioJobServerMessage,
   type AudioJobStart,
 } from '../../../contracts/ai/audio';
@@ -559,3 +563,75 @@ it('rejects Scenario speech after backup replacement changes its saved source', 
   expect(job.messages.some((message) => message.type === 'audio')).toBe(false);
   await connection.disconnect();
 });
+
+it.each(['delivered', 'closed'] as const)(
+  'transfers a staged draft only on a successful Port send (%s)',
+  async (state) => {
+    const job = setup();
+    const approvedSelection = {
+      modelId: 'm',
+      approvedProviderId: 'provider',
+      approvedDestination: 'sha256:' + 'b'.repeat(64),
+      approvedModelCode: 'm',
+    };
+    const draft = {
+      type: 'start',
+      requestId: 'draft',
+      operation: 'speech',
+      modelId: 'm',
+      approvedProviderId: 'provider',
+      approvedSelection,
+      text: 'Unsaved line',
+      profile: speech.profile,
+      scope: {
+        workspaceId: 'w',
+        workspaceRevision: 1,
+        workspaceGeneration: 'current',
+        target: { kind: 'voiceover-draft', draftId: 'line-1' },
+        basisHash: await draftSpeechHash('Unsaved line', speech.profile, approvedSelection),
+      },
+    } satisfies AudioJobStart;
+    const addListener = vi.fn<(handler: (port: chrome.runtime.Port) => void) => void>();
+    vi.stubGlobal('chrome', {
+      runtime: {
+        id: 'extension',
+        getURL: (path: string) => 'chrome-extension://extension/' + path,
+        onConnect: { addListener, removeListener: vi.fn() },
+      },
+    });
+    const stop = registerAudioJobPorts(job.service);
+    const fixture = createRuntimePortFixture({
+      name: AUDIO_JOB_PORT_NAME,
+      sender: {
+        id: 'extension',
+        documentId: 'document',
+        frameId: 0,
+        url: 'chrome-extension://extension/apps/extension/src/gallery/index.html',
+      },
+    });
+    try {
+      addListener.mock.calls[0]![0](fixture.port);
+      fixture.postMessage.mockImplementation((message: AudioJobServerMessage) => {
+        if (state === 'closed' && message.type === 'audio') throw new Error('Port closed');
+      });
+      fixture.onMessage.emit(draft);
+      const barrier = job.service.reserveErasureExclusion();
+      await barrier.waitForActiveMutations();
+      barrier.release();
+      expect(job.deps.request).toHaveBeenCalledOnce();
+      expect(job.deps.read).not.toHaveBeenCalled();
+      expect(fixture.postMessage).toHaveBeenLastCalledWith({
+        type: 'audio',
+        requestId: draft.requestId,
+        staged: output,
+      });
+      if (state === 'closed')
+        expect(job.deps.discard).toHaveBeenCalledExactlyOnceWith(output, draft.scope);
+      else expect(job.deps.discard).not.toHaveBeenCalled();
+    } finally {
+      fixture.onDisconnect.emit(fixture.port);
+      stop();
+      vi.unstubAllGlobals();
+    }
+  }
+);

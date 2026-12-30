@@ -54,6 +54,13 @@ import {
   parsePortableVideoProjectMetadata,
 } from '../root-codecs/projects';
 import type { ArchiveRootPublisher } from '../restore';
+import { publishMediaHubLibraryChanged } from '../../../../features/media-hub/events';
+import { FOLDER_STORES } from '../../../../composition/persistence/library-folders/store';
+import {
+  prepareArchivePlacements,
+  publishArchivePlacements,
+  type RestoredFolderItem,
+} from '../../../../composition/persistence/library-folders/restore';
 import type { StagedArchiveObject } from '../staging';
 import { rebaseTemporaryLifecycle } from '../restore-lifecycle';
 import { preparePortableAggregatePresentation } from './presentation';
@@ -67,6 +74,7 @@ import {
 
 const VIDEO_PROJECT_RESTORE_STORES = [
   ...SCENARIO_CAPTURE_STORES,
+  ...FOLDER_STORES,
   VIDEO_PROJECT_REVISIONS_STORE,
   SYNC_CAPTURE_STORE,
   SYNC_OUTBOX_STORE,
@@ -133,7 +141,7 @@ export const videoProjectRootPublisher: ArchiveRootPublisher = {
       return true;
     });
   },
-  async publish({ envelope, session, staged, lifecyclePermit }) {
+  async publish({ envelope, session, staged, lifecyclePermit, folders }) {
     const metadata = parsePortableVideoProjectMetadata(envelope.metadata);
     const objects = stagedMap(staged);
     const assetIdMap = metadata.history
@@ -258,11 +266,32 @@ export const videoProjectRootPublisher: ArchiveRootPublisher = {
       targetId: targetProjectId,
     });
     const operation = buildPhysicalDeleteOperation([]);
+    const items: RestoredFolderItem[] = [
+      {
+        source: { kind: 'video-project', id: metadata.entry.id },
+        target: { kind: 'video-project', id: targetProjectId },
+      },
+    ];
+    for (const asset of metadata.projectAssets) {
+      if (asset.libraryMediaId || asset.publishToLibrary === false) continue;
+      items.push({
+        source: { kind: 'media', id: `project-asset:${asset.entry.id}` },
+        target: { kind: 'media', id: `project-asset:${assetIdMap.get(asset.entry.id)!}` },
+      });
+    }
+    for (const child of metadata.projectExports) {
+      if (child.libraryMediaId) continue;
+      items.push({
+        source: { kind: 'media', id: `export:${child.entry.id}` },
+        target: { kind: 'media', id: `export:${exportIdMap.get(child.entry.id)!}` },
+      });
+    }
     let conflicted = false;
     let imported = false;
     await runWithIndexedDbMutation(async (db) => {
       const tx = db.transaction(VIDEO_PROJECT_RESTORE_STORES, 'readwrite');
       try {
+        const placements = await prepareArchivePlacements(tx, session.strategy, folders, items);
         const restored = await putVideoProjectBackupRestore({
           tx,
           operation,
@@ -301,11 +330,26 @@ export const videoProjectRootPublisher: ArchiveRootPublisher = {
             targetRootId: targetProjectId,
             imported: restored.imported,
             conflicted: restored.conflicted,
+            ...(folders && restored.imported
+              ? {
+                  childIds: Object.fromEntries(
+                    items
+                      .slice(1)
+                      .map(({ source, target }) => [
+                        'video-media:' + JSON.stringify([metadata.entry.id, source.id]),
+                        target.id,
+                      ])
+                  ),
+                }
+              : {}),
           }
         );
-        if (restored.imported)
+        if (restored.imported) {
           await captureVideoProjectInTransaction(tx, entry.id, { origin: 'local-restore' });
+          await publishArchivePlacements(tx, placements);
+        }
         await tx.done;
+        if (restored.imported && placements.length) publishMediaHubLibraryChanged('update', []);
         imported = restored.imported;
         conflicted = restored.conflicted;
       } catch (error) {

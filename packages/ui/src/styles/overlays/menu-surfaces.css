@@ -63,7 +63,7 @@
   min-height: var(--sniptale-control-height);
   font: var(--sniptale-control-value-font);
   text-align: start;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   border: none;
   border-radius: var(--sniptale-control-radius);
   background: transparent;

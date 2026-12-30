@@ -1,3 +1,5 @@
+import type { NativeRecordingSetInboundMessage } from '../../../contracts/native-app/recording-set-message-types';
+import type { RenderReply } from '@sniptale/runtime-contracts/video/render-jobs';
 import { openLegacySettingsPage } from '../../../platform/navigation/extension-pages';
 import type {
   NativeAppInboundMessage,
@@ -22,6 +24,8 @@ import { handleNativeTrayAction } from './tray-actions';
 
 interface DispatchContext {
   acceptLeaseGeneration(): void;
+  acceptRenderReply?(message: RenderReply): void;
+  receiveRecordingSet?(message: NativeRecordingSetInboundMessage): void;
   acquire(reason: NativeControllerAcquireReason): void;
   clearPendingReason(): void;
   consumeInvocation(message: {
@@ -60,6 +64,15 @@ function dispatchNativeControlMessage(
   message: NativeRuntimeControlMessage
 ): void {
   switch (message.type) {
+    case 'app.recording.set.offer':
+    case 'app.recording.set.withdraw':
+    case 'app.recording.set.chunk':
+    case 'app.recording.set.history':
+      if (ctx.ownsLease(message)) ctx.receiveRecordingSet?.(message);
+      return;
+    case 'app.render.reply':
+      ctx.acceptRenderReply?.(message);
+      return;
     case 'app.connection.closed':
       return;
     case 'app.hello':

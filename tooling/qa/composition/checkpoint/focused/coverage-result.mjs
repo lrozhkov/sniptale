@@ -9,7 +9,12 @@ import { runTestCoverageCheck } from '../../../proof/coverage/test-coverage/chec
 
 const COVERAGE_REPORT_PATH = '.tmp/coverage/unit/coverage-final.json';
 
-function runFocusedCoverageStep({ codeFiles, coverageTargetFiles, unitTestStep }) {
+function runFocusedCoverageStep({
+  codeFiles,
+  coverageTargetFiles,
+  unitTestStep,
+  coverageReportText,
+}) {
   if (coverageTargetFiles.length === 0) {
     return createSkippedStep(
       'Test coverage',
@@ -17,7 +22,10 @@ function runFocusedCoverageStep({ codeFiles, coverageTargetFiles, unitTestStep }
     );
   }
 
-  const coverageResult = runTestCoverageCheck({ files: codeFiles });
+  const coverageResult = runTestCoverageCheck({
+    files: codeFiles,
+    ...(coverageReportText === null ? {} : { coverageReportText }),
+  });
   if (!coverageResult.error) {
     return createViolationStep(
       'Test coverage',
@@ -44,6 +52,7 @@ export function createFocusedCoverageResult({
   directTestFiles,
   shouldRunCoverage,
   unitTestStep,
+  coverageReportText = null,
 }) {
   if (directTestFiles.length === 0) {
     return createSkippedStep('Test coverage', 'skipped: no changed test files in diff');
@@ -52,5 +61,10 @@ export function createFocusedCoverageResult({
     return createSkippedStep('Test coverage', 'skipped: no coverage target files in diff');
   }
 
-  return runFocusedCoverageStep({ coverageTargetFiles, codeFiles, unitTestStep });
+  return runFocusedCoverageStep({
+    coverageTargetFiles,
+    codeFiles,
+    unitTestStep,
+    coverageReportText,
+  });
 }

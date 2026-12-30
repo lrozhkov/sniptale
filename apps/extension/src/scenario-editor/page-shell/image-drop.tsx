@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { z } from 'zod';
+import {
+  needsPickerPreparation,
+  preparePickerMedia,
+  type PickerChoice,
+} from '../../composition/library-preview/catalog';
 import type { Translate } from '../../platform/i18n';
 import { GUIDE_LIMITS, type GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { GuideStructureOperation } from '../../features/scenario/project/public';
@@ -12,9 +17,46 @@ import type {
 export const GUIDE_IMAGE_DRAG_TYPE = 'application/x-sniptale-guide-image';
 /** Library drag payloads contain an identity, never a URL or trusted resource reference. */
 export const GUIDE_LIBRARY_IMAGE_DRAG_TYPE = 'application/x-sniptale-library-image';
-const librarySchema = z
-  .object({ mediaId: z.string().min(1).max(GUIDE_LIMITS.maxIdLength) })
-  .strict();
+const librarySchema = z.union([
+  z.object({ mediaId: z.string().min(1).max(GUIDE_LIMITS.maxIdLength) }).strict(),
+  z.object({ token: z.string().uuid() }).strict(),
+]);
+export type GuideImageDropInput = GuideImageImportSource[] | { choice: PickerChoice };
+let drag: { token: string; choice: PickerChoice } | null = null;
+
+/** Untrusted drag data cannot name a remote version or authorize a new download. */
+export function writeGuideLibraryImageDrag(
+  transfer: Pick<DataTransfer, 'setData'>,
+  item: PickerChoice
+) {
+  drag = null;
+  if (!needsPickerPreparation(item)) {
+    transfer.setData(GUIDE_LIBRARY_IMAGE_DRAG_TYPE, JSON.stringify({ mediaId: item.id }));
+    return;
+  }
+  const token = crypto.randomUUID();
+  transfer.setData(GUIDE_LIBRARY_IMAGE_DRAG_TYPE, JSON.stringify({ token }));
+  drag = { token, choice: item };
+  window.addEventListener(
+    'dragend',
+    () => {
+      if (drag?.token === token) drag = null;
+    },
+    { once: true }
+  );
+}
+
+/** Admit a single internal choice before invoking either editor's existing import transaction. */
+export async function importGuideImageDrop(
+  input: GuideImageDropInput,
+  signal: AbortSignal,
+  accept: (sources: GuideImageImportSource[]) => Promise<boolean>
+) {
+  if (Array.isArray(input)) return accept(input);
+  const mediaId = await preparePickerMedia(input.choice, signal);
+  signal.throwIfAborted();
+  return accept([{ kind: 'library', mediaId }]);
+}
 const resourceSchema = z
   .object({
     projectId: z.string().min(1).max(GUIDE_LIMITS.maxIdLength),
@@ -129,14 +171,13 @@ export function GuideImageDropZone({
     event.dataTransfer.types.includes(GUIDE_IMAGE_DRAG_TYPE) ||
     event.dataTransfer.types.includes(GUIDE_LIBRARY_IMAGE_DRAG_TYPE) ||
     event.dataTransfer.types.includes('Files');
-  const importImages = (
-    sources: GuideImageImportSource[],
-    placement: GuideImageImportPlacement
-  ) => {
-    if (!sources.length || disabled || pending.current) return;
+  const importImages = (sources: GuideImageDropInput, placement: GuideImageImportPlacement) => {
+    if ((Array.isArray(sources) && !sources.length) || disabled || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
-    void onImport(sources, placement, controller.signal)
+    void importGuideImageDrop(sources, controller.signal, (rows) =>
+      onImport(rows, placement, controller.signal)
+    )
       .catch(() => {
         if (!controller.signal.aborted) setFeedback(t('scenario.editor.guideImportFailed'));
       })
@@ -235,7 +276,7 @@ function readDrop(
   placement: GuideImageImportPlacement
 ):
   | { kind: 'operation'; operation: GuideStructureOperation }
-  | { kind: 'import'; sources: GuideImageImportSource[] }
+  | { kind: 'import'; sources: GuideImageDropInput }
   | null {
   if (transfer.types.includes(GUIDE_IMAGE_DRAG_TYPE)) {
     const source = readResource(transfer.getData(GUIDE_IMAGE_DRAG_TYPE));
@@ -267,7 +308,12 @@ function readDrop(
 }
 
 /** Shared library drop admission carries only a validated media identity to the importer. */
-export function readGuideLibraryImageDrag(transfer: DataTransfer): GuideImageImportSource[] | null {
+export function readGuideLibraryImageDrag(transfer: DataTransfer): GuideImageDropInput | null {
   const source = readResource(transfer.getData(GUIDE_LIBRARY_IMAGE_DRAG_TYPE), true);
+  if (source && 'token' in source && source.token === drag?.token) {
+    const choice = drag.choice;
+    drag = null;
+    return { choice };
+  }
   return source && 'mediaId' in source ? [{ kind: 'library', mediaId: source.mediaId }] : null;
 }

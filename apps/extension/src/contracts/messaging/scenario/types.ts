@@ -81,6 +81,15 @@ export type ScenarioSetActiveProjectMessage = {
 
 export type ScenarioListProjectsMessage = {
   type: MessageType.SCENARIO_LIST_PROJECTS;
+  folderMode?: boolean;
+};
+
+/** Only writable recorder targets and the ancestors needed to reach them. */
+export type ScenarioProjectPickerData = {
+  enabled: boolean;
+  incomplete: boolean;
+  folders: { id: string; name: string; parentId: string | null }[];
+  projects: { id: string; name: string; folderId: string | null }[];
 };
 
 export type ScenarioCreateProjectMessage = {
@@ -120,6 +129,7 @@ export type ScenarioOpenEditorMessage = {
 };
 
 export type ScenarioSessionPayload = {
+  projectPicker?: ScenarioProjectPickerData;
   session?: ScenarioSessionState;
   surface?: ScenarioRecorderSurfaceState;
   projects?: ScenarioProjectSummary[];

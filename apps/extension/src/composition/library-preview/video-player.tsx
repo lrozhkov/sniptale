@@ -26,6 +26,8 @@ interface PreviewVideoProps {
   src: string;
   surface?: 'stage' | 'modal';
   showScaleToggle?: boolean;
+  initialFit?: boolean | undefined;
+  onFitChange?: ((fit: boolean) => void) | undefined;
   videoSize?: { width: number; height: number } | null;
   videoDataUi?: string | undefined;
   videoRef?: RefObject<HTMLVideoElement | null> | undefined;
@@ -49,6 +51,8 @@ function PreviewVideoSource({
   src,
   surface = 'stage',
   showScaleToggle = true,
+  initialFit,
+  onFitChange,
   videoSize = null,
   videoDataUi,
   videoRef,
@@ -63,7 +67,7 @@ function PreviewVideoSource({
   spacePlayback,
 }: PreviewVideoProps) {
   useAppLocale();
-  const player = useVideoPlayer();
+  const player = useVideoPlayer(showScaleToggle ? initialFit : true);
   const ownsSpace = spacePlayback !== undefined && !prepare;
   usePlaybackSpaceShortcut(
     () => {
@@ -159,7 +163,10 @@ function PreviewVideoSource({
       ? {
           scale: {
             mode: player.fit ? 'fit' : 'original',
-            onChange: (mode) => player.setFit(mode === 'fit'),
+            onChange: (mode) => {
+              player.setFit(mode === 'fit');
+              onFitChange?.(mode === 'fit');
+            },
           },
         }
       : {}),
@@ -300,7 +307,9 @@ function VideoViewport({
       className={
         modalWindowedFit
           ? 'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden'
-          : 'relative grid min-h-0 flex-1 overflow-auto'
+          : modalWindowedOriginal
+            ? 'relative grid min-h-0 flex-none overflow-auto'
+            : 'relative grid min-h-0 flex-1 overflow-auto'
       }
       tabIndex={effectiveFit ? -1 : 0}
       onKeyDown={handleVideoScrollKey}
@@ -352,9 +361,11 @@ function VideoViewport({
             aria-label={translate('gallery.preview.player.playVideo')}
             disabled={pending || spacePlayback === 'blocked'}
             className="pointer-events-auto grid h-14 w-14 place-items-center rounded-full
-                border-0 bg-[#111114]/58 text-white/95 shadow-[0_8px_24px_rgba(0,0,0,0.34)]
+                border-0 bg-[var(--sniptale-color-media-button)] text-[var(--sniptale-color-media-ink)]
+                shadow-[var(--sniptale-shadow-floating-strong)]
                 transition-[background-color,transform] duration-150
-                hover:scale-[1.04] hover:bg-[#111114]/78 motion-reduce:hover:scale-100
+                hover:scale-[1.04] hover:bg-[var(--sniptale-color-media-button-hover)]
+                motion-reduce:hover:scale-100
                 focus-visible:outline-2 focus-visible:outline-offset-4
                 focus-visible:outline-[var(--sniptale-color-focus-ring)] disabled:opacity-50"
             onClick={(event) => {

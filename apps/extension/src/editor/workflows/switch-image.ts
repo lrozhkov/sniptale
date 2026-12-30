@@ -1,6 +1,7 @@
 import { restoreEditorHistoryCheckpoint } from '../controller/history';
 import { getMediaLibraryEntry } from '../../composition/persistence/media-library';
 import { recoverAndGetImageWorkspace } from '../../composition/persistence/image-workspaces';
+import { readStoredImageWorkspace } from '../../composition/persistence/image-workspaces/read';
 import type { ImageEditorController } from '../controller';
 import type { EditorSessionAutosaveService } from '../document/session-autosave';
 import {
@@ -41,22 +42,48 @@ type PreparedSource = Extract<
   { kind: 'draft' | 'asset' }
 >;
 
-async function assertEligibleImage(id: string): Promise<void> {
+async function assertEligibleImage(
+  id: string,
+  project = false,
+  prepared?: PreparedSource
+): Promise<void> {
+  if (project) {
+    const workspace = await readStoredImageWorkspace(id);
+    if (
+      !workspace?.sourceMediaId ||
+      workspace.lifecycle?.trashedAt !== undefined ||
+      (prepared &&
+        (prepared.kind !== 'draft' ||
+          prepared.entry.aggregateId !== id ||
+          workspace.sourceMediaId !== prepared.entry.sourceMediaId ||
+          workspace.revision !== prepared.entry.revision))
+    )
+      throw Error('Image project unavailable');
+    return;
+  }
   const entry = await getMediaLibraryEntry(id);
   if (
     !entry ||
+    entry.savedIndependently === false ||
     (entry.kind !== 'image' && entry.kind !== 'screenshot') ||
     entry.lifecycle?.trashedAt !== undefined
   )
     throw new Error('The library image is unavailable.');
 }
 
-async function prepareImage(id: string, isCurrent: () => boolean): Promise<PreparedSource> {
-  await assertEligibleImage(id);
+async function prepareImage(
+  id: string,
+  isCurrent: () => boolean,
+  project = false
+): Promise<PreparedSource> {
+  await assertEligibleImage(id, project);
   const source = await resolveEditorPageRestoreSource(
     { assetId: id, bootstrapId: null },
     id,
-    { restoreDraft: recoverAndGetImageWorkspace },
+    {
+      restoreDraft: (targetId) =>
+        recoverAndGetImageWorkspace(targetId, { throwOnUnreadable: true }),
+    },
     isCurrent
   );
   if (source.kind !== 'draft' && source.kind !== 'asset')
@@ -162,6 +189,7 @@ async function applyImageSwitch(args: {
 /** Saves the outgoing document and replaces its canvas without remounting the editor. */
 export async function openRecentEditorImage(args: {
   id: string;
+  project?: boolean;
   controller: SwitchController;
   /** Dismissal can cancel preparation; an admitted canvas transaction completes atomically. */
   isActive?: () => boolean;
@@ -179,7 +207,7 @@ export async function openRecentEditorImage(args: {
     ownsOperation() &&
     useEditorStore.getState().sessionId === sourceId &&
     args.isActive?.() !== false;
-  const source = await prepareImage(id, isCurrent);
+  const source = await prepareImage(id, isCurrent, args.project);
   let adopted = false;
   try {
     if (!isCurrent()) throw new Error('The active image changed before switching.');
@@ -187,7 +215,7 @@ export async function openRecentEditorImage(args: {
     if (!autosave.isEnabled() && autosave.hasUnsavedChanges())
       await autosave.saveNow(() => controller.exportDocument());
     await flushEditorDocumentForExit(autosave, () => controller.exportDocument());
-    await assertEligibleImage(id);
+    await assertEligibleImage(id, args.project, source);
     if (!isCurrent()) throw new Error('The active image changed before switching.');
     adopted = await applyImageSwitch({ id, controller, autosave, source, ownsOperation });
   } finally {

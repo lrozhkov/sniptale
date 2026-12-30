@@ -10,7 +10,7 @@ export const glassPopoverToolbarFormInputStyles = `
     var(--sniptale-color-surface-panel) 94%
   );
   padding: 2px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
 }
@@ -37,7 +37,7 @@ export const glassPopoverToolbarFormInputStyles = `
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 .sniptale-glass-range::-webkit-slider-runnable-track {
@@ -173,7 +173,7 @@ export const glassPopoverToolbarFormInputStyles = `
   height: 28px;
   padding: 0;
   border-radius: 9999px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -185,7 +185,7 @@ export const glassPopoverToolbarFormInputStyles = `
   height: 32px;
   padding: 0;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -200,7 +200,7 @@ export const glassPopoverToolbarFormInputStyles = `
   border: 1px solid color-mix(in srgb, var(--sniptale-color-danger) 38%, transparent);
   background: color-mix(in srgb, var(--sniptale-color-danger) 12%, transparent);
   color: color-mix(in srgb, var(--sniptale-color-danger) 32%, white 68%);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   font-family: inherit;
 }
 

@@ -49,6 +49,23 @@ it('runs the checked-in YAML through the pinned native engine', () => {
   }
 });
 
+it('keeps diagnostic syntax findings out of the next audit receipt', () => {
+  const files = ['apps/extension/src/example.ts'];
+  const runner = vi.fn(() => ({ files, skipped: false, violations: [] }));
+  const proof = runUnifiedAstGrepReceipt({ files, runner });
+  try {
+    const diagnostic = runUnifiedAstGrepReceipt({ files, runner, publish: false });
+    expect(diagnostic).not.toBe(proof);
+    expect(diagnostic.files).toEqual(files);
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(peekUnifiedAstGrepReceipt()).toBe(proof);
+  } finally {
+    takeUnifiedAstGrepAuditReceipt();
+  }
+  runUnifiedAstGrepReceipt({ files, runner, publish: false });
+  expect(takeUnifiedAstGrepAuditReceipt()).toBeNull();
+});
+
 it('executes every admitted syntax group in one process receipt', () => {
   const files = ['tooling/qa/audits/ast-grep/unified-ast-grep.mjs'];
   const runner = vi.fn(() => ({

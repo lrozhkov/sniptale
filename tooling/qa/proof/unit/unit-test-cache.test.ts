@@ -43,6 +43,34 @@ it('reuses the exact related unit-test plan when mode and expanded files match',
   });
 });
 
+it('invalidates legacy exit-only evidence and a changed execution reporter', async () => {
+  const root = createTempRoot('unit-cache-execution-');
+  writeUnitTestConfigFiles(root);
+  const test = 'example.test.ts';
+  const options = { cwd: root, targetFiles: [test], relatedFiles: [test] };
+  const { recordSuccessfulUnitTestPlan, resolveReusableUnitTestPlan } =
+    await import('./unit-test-cache.mjs');
+  const { record } = recordSuccessfulUnitTestPlan(options);
+  expect(resolveReusableUnitTestPlan(options).matched).toBe(true);
+  const legacy = JSON.parse(JSON.stringify(record));
+  delete legacy.keyInputs.executionVersion;
+  writeJson(root, '.tmp/qa/execution-cache/verify-unit-tests.mjs.json', legacy);
+  expect(resolveReusableUnitTestPlan(options)).toEqual({
+    matched: false,
+    reason: 'required execution inputs changed',
+  });
+  recordSuccessfulUnitTestPlan(options);
+  writeFile(
+    root,
+    'tooling/qa/proof/unit/unit-execution-reporter.mjs',
+    'export default class Reporter {}'
+  );
+  expect(resolveReusableUnitTestPlan(options)).toEqual({
+    matched: false,
+    reason: 'workspace state changed since the last successful execution',
+  });
+});
+
 it('does not reuse a related unit-test cache for a full-suite plan', async () => {
   const root = createTempRoot('unit-test-cache-mode-');
   writeUnitTestConfigFiles(root);

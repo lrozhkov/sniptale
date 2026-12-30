@@ -1,477 +1,378 @@
 # Security data handling
 
-This document owns retention, secret handling, network egress, transfer, and diagnostic policy. The machine inventories own exact sinks and owner paths:
+For each operation, identify the source, approving user or service, recipient, retention period and cleanup owner. Use the [storage inventory](../../tooling/configs/qa/security-storage-ownership.data.json) for permitted writers, retention and diagnostic exceptions. Use the [network inventory](../../tooling/configs/qa/security-network-ownership.data.json) for requests and credential headers. Apply the cleanup policy in `sensitiveRetentionOwners`. Update the inventory and this policy together when a decision changes.
 
-- `tooling/configs/qa/security-storage-ownership.data.json`
-- `tooling/configs/qa/security-network-ownership.data.json`
+The `verify-secret-storage`, `verify-sensitive-retention`, `verify-fetch-ownership` and `verify-diagnostic-sanitization` controls check these boundaries.
 
 ## Secrets
 
-- Keep provider metadata separate from credentials.
-- Never put plaintext API keys, passphrases, authorization headers, or derived keys in storage, logs, UI responses, exports, diagnostics, or traces.
-- Encrypt stored provider secrets with AES-GCM and a unique IV per secret.
-- Apply the accepted [transparent-mode tradeoff](../architecture/platform-patterns-and-tradeoffs.md#security-tradeoffs).
-- Limit secret writes to `secretStorageOwners` in the storage inventory.
-- Limit secret-bearing headers to `secretHeaderOwners` in the network inventory.
+Keep provider and connection metadata separate from credentials. Only `secretStorageOwners` can write encrypted secrets. Only `secretHeaderOwners` can construct credential headers. Never include plain credentials, passphrases, derived keys or authorization headers in storage, UI responses, logs, traces or exports.
 
-Passphrase protection is optional. Its persistent metadata may contain only the mode, version, KDF parameters, salt, and encrypted verifier. [Local secret crypto](../../packages/platform/src/security/local-secret-crypto.ts) owns the algorithm and parameter values. One constructed background service owns the unlocked key. Derived keys remain in its memory and disappear when the MV3 worker stops.
+[Local secret protection](../../packages/platform/src/security/local-secret-crypto.ts) uses AES-GCM with a unique IV for each secret. Bind each encrypted record to its domain. For WebDAV and S3, use version 2 envelopes. Bind the endpoint, account, profile, connection lifetime and checked workspace. For S3, include the bucket, region, addressing mode and prefix. Preserve the existing context for legacy records.
 
-Write a transition marker before changing protection mode or resetting secrets. Recovery must finish committed cleanup or fail closed. A shared reset removes enrolled credentials because a forgotten passphrase is unrecoverable. It preserves projects, unenrolled credentials and remote files.
+Without passphrase protection, the profile holds the local key and ciphertext. See the [limits of transparent protection](../architecture/platform-patterns-and-tradeoffs.md#security-tradeoffs). Transparent sync uses a non-exportable random key. Protected sync records contain no local decryption key. Keep only the mode, version, derivation parameters, salt and encrypted verifier in the passphrase profile.
 
-An unlock request may persist session metadata under `AI_SECRET_UNLOCK_REQUESTS_STORAGE_KEY`. Limit the record to request identity, extension-page owner, purpose, status, timestamps, and a fixed failure reason. A sync purpose also carries an exact native selection and a one-shot consumption flag. Route unlock through the background owner and the Settings page. Do not render an unlock prompt in a content page.
+### Shared secret session and recovery
 
-## Sync connection secrets
+The [background service](../../apps/extension/src/composition/persistence/secret-protection/service.ts) keeps the unlocked key in memory. Unlock through Settings. Never prompt in page content. Session requests retain only identity, owner, purpose, status, times and a predefined failure reason. A sync request also binds one selection and a single use.
 
-The native remote-connection owner stores metadata separately from WebDAV credentials. Credentials use the platform AES-GCM owner, unique IVs and version 2 context-bound encrypted envelopes. A non-exportable random CryptoKey remains in the dedicated native store. This transparent local encryption limits accidental disclosure. It does not protect a compromised browser profile. Remote originals and saved exports remain ordinary files. This mechanism adds no remote end-to-end encryption.
+Issue temporary credential access only to the current offscreen executor. Check worker, document startup, executor, protection epoch and connection before and after asynchronous permission and decryption checks. Lock closes admission and drains active requests and response bodies. A worker restart changes the epoch and drains surviving execution before replacement. Report failure if that work cannot stop.
 
-Raw credentials, exported key material and derived headers must not persist. Backup, Settings transfer, remote sync, diagnostics and logs exclude connection records. Verified local-data erasure removes the store even when preferences remain. Each actual HTTP request requires current durable connection identity and origin permission. The WebDAV owner resolves credentials in memory, omits cookies and refuses redirects. Lifecycle closure first revokes durable authorization, then aborts and drains issued requests and response bodies. Failed containment must not report successful closure. Production ingress remains disabled until runtime and privacy producer integration pass their acceptance checks.
+`secrets-locked` requires an explicit unlock. Preserve user pauses and checkpoint intervals. Only a matching unused sync request can bypass an interval once.
+
+AI and sync enroll independently. Changing the phrase updates every enrolled participant. Before changing protection or resetting secrets, [journal the exact targets](../../apps/extension/src/composition/persistence/secret-protection/transition.store.ts) under a non-exportable recovery key. Exclude source keys, derived keys and passphrases from the journal.
+
+Recover an undecided transition by aborting it. Finish a committed transition exactly. Block access on invalid evidence.
+
+An [AI reset](../architecture/storage-state-authority.md#ai-settings-graph-and-alpha-reset) affects only AI participation. A forgotten phrase requires removal of the shared profile and all enrolled credentials. Preserve unenrolled credentials, projects and remote files. Require new credentials for affected connections.
 
 ## Retention
 
-Temporary material expiry moves eligible roots to Trash without releasing bytes. Maintenance repairs retained project sources before expiry. Failure or an uncertain dependency graph retains unverified data. Automatic Trash deletion remains a separate opt-in operation with its own retention period.
+Retain page content and media only for a registered feature. IndexedDB records identities, owners, publication and lifecycle. The origin private file system (OPFS) holds immutable published files. Follow [publication and recovery](../architecture/storage-state-authority.md#publication-and-retry) to commit references and recover incomplete work.
 
-Accepted project mutations retain primary Library sources and recording mirrors permanently in the same transaction. Accepted current, historical and recovery resources retain their Library origins. Rejected attachments do not promote sources. Source Trash and project Trash remain separate metadata.
+Accepted project writes retain primary sources, recording mirrors and resources in active, historical and recovery records. A failed attachment cannot extend retention. Temporary expiry moves eligible materials to Trash after retention repair. Source and project Trash states remain independent. Keep Trash indefinitely unless the user enables age-based cleanup. Require confirmation for manual purge and preserve materials with uncertain dependencies.
 
-- Retain page content or user media only for an explicit product feature and an owner registered in the storage inventory.
-- Keep published media bytes in immutable OPFS objects. Recording recovery retains immutable encoded blocks in IndexedDB.
-- Keep identity, ownership, lifecycle, and publication state in IndexedDB.
-- Publish an OPFS object and its IndexedDB graph atomically through the persistence-transition owner.
-- Treat previews, thumbnails, caches, staging objects, and temporary jobs as non-authoritative. Timeline WebP thumbnails use the existing local preview-cache IndexedDB database, bounded to 32 MiB, 2048 frames, and 14 days. Reads do not renew retention. Project deletion and local-data erasure remove them and invalidate pending writes.
-- The video preview cache stores validated AVC preview segments and completed Gallery export checkpoints. Export checkpoints contain encoded video only. They can use MP4 or WebM and the admitted video codec. Keep a maximum of 512 MiB, 12 records, and 14 days. Gallery maintenance removes expired records. Store opaque media dependency identities with export records. Project deletion and permanent media deletion remove applicable records and invalidate pending writes. Local-data erasure removes the database. Exclude cache records from backup, sync, diagnostics, and traces.
-- Exclude local media, temporary payloads, and caches from sync, automatic export, diagnostics, and traces.
-- Include data in backup only when the backup contract explicitly names it.
-- Abort active writers before local-data erasure. Remove registered browser storage, IndexedDB, OPFS, caches, staging objects, and legacy stores covered by the erasure contract. Check absence before reporting success.
-- Apply retention limits and cleanup events from `sensitiveRetentionOwners` in the storage inventory.
+| Local data | Limit and removal |
+| --- | --- |
+| [Timeline thumbnails](../../apps/extension/src/composition/persistence/video-preview-cache/thumbnail-model.ts) | Keep up to 2,048 WebP frames, 32 MiB and 14 days. Reading does not renew retention. |
+| [Video preview cache](../../apps/extension/src/composition/persistence/video-preview-cache/constants.ts) | Keep up to 12 records, 512 MiB and 14 days. Include checked AVC segments and video-only MP4 or WebM export checkpoints. |
+| [Effect posters](../../apps/extension/src/composition/persistence/video-preview-cache/effect-posters.ts) | Keep up to 128 WebP entries for 30 days. Limit each to 512 KiB and all entries to 8 MiB. |
+| [Export timing](../../apps/extension/src/composition/persistence/export-time-history/index.ts) | Keep 100 successful observations, at most 10 per profile, for 30 days. Retain only error ratios, timestamps and codec or profile groups. |
+| [Quick preview preferences](../../apps/extension/src/composition/persistence/quick-preview-preferences/storage.ts) | Keep resolution, frame rate, paused quality and visibility of the FPS counter locally. On write failure, keep the session editable. Preserving preferences keeps these choices. |
 
-Web Snapshots may retain sanitized HTML and CSS, non-credential form state, and a raster after an explicit user action. Label a viewport-only raster as partial, store it as `page-viewport-preview.png`, and never publish it as `page-screenshot.png`. Remove recognized password, sign-in-code, and payment state from retained DOM. Mask those controls in the raster when they are reachable. Exclude scripts, handlers, unsafe URLs, storage, cookies, API bodies, and live JavaScript state.
+Exclude these records from sync, project history, backup, automatic export, diagnostics and traces. Gallery maintenance removes expired video previews. Bind export checkpoints to opaque media identities. Project deletion and permanent media removal block pending cache writes and remove dependent entries. Erasure removes the preview database and timing history even when preferences remain.
 
-Disclose that screenshots may still contain visible private pixels from images, canvas, video, or closed shadow roots.
+### Temporary page recovery
 
-Voice input has three global states: Off, Chrome, and a configured model. Off hides dictation controls and prevents recognition and retry. Model recognition sends completed microphone audio to the configured transcription provider. Optional correction sends recognized text and the dedicated local prompt to the configured text provider. Neither stage includes page content, project context, or recording identifiers.
+The [background recovery owner](../architecture/storage-state-authority.md#page-recovery) keeps private editing data outside host storage. A set contains at most 16 MiB of drawings, annotations, text, styles and notes. Access expires 45 minutes after the last user change. Reads, restores and retries cannot extend it. Reject expired data before disclosure. The alarm and startup remove expired bytes.
 
-Private voice history retains at most twenty completed model recordings, including failed recognition attempts. Chrome does not record audio or store transcripts in this history. History initialization removes legacy Chrome entries through the existing deletion queue. Audio resides under the separate `sniptale-voice-input` OPFS root. The canonical `voice_input_history` store retains bounded metadata and transcripts. Only Settings exposes this history. Library, ordinary media backups, project exports, sync, diagnostics, traces, and AI request history exclude it.
+Require native session proof and check the complete set before applying sanitized edits. A browser restart prevents restoration. New edits without Restore replace the old set. Reset, Clear and panel Close remove it. Keep recovery data out of sync, diagnostics and automatic exports.
 
-Settings transfer changes the Chrome language and mode. It preserves the local microphone, enabled state, recognition backend, model approvals, and correction switch. Model recognition uses the language from the selected model configuration. An unset model language permits automatic detection. Correction instructions use the AI prompt domain.
+### Local Design Review feedback
 
-An explicit retry uses the current configured models and does not renew the recording's retention order. Failed correction preserves the raw transcript. Failed recognition preserves admitted audio for retry. Stop ends capture and permits the pending result. Cancel, field invalidation, and disposal prevent late insertion. Privacy erasure aborts and drains capture and processing before deleting private voice data, including when preferences remain preserved.
+[Design Review](../../apps/extension/src/background/storage/design-review-session/index.ts) stores feedback, page evidence and bounded PNG previews locally. Session bindings, document leases and revisions prevent stale writes. Acknowledge saves only after storage accepts them. Preserve the last accepted data on failure or when an element disappears. Only trusted user actions through the controls or private mouse bridge can remove feedback.
 
-Voice correction prompt commands reserve erasure coordination before entering the AI settings queue. Erasure waits for these admitted commands before deleting their stored values.
+Keep previews in closed shadow roots that prevent cloning and serialization. Expose no raster URL in the host DOM. Allow explicit text or PDF export. Exclude these records from Library, sync and backup. Clear selected feedback on request. Erasure drains writes and removes records, leases and session bindings.
 
-Interim recognition events remain disposable. Final annotation text becomes ordinary content after the user explicitly commits it. Final text inserted into Scenario fields uses the existing editing, Undo, and local autosave path. The user does not need a separate Apply or Save action. Gallery review retains final dictated comments as a local recovery draft until Save, discard, or media deletion.
+### Recording timing observations
 
-Explicit media backup includes accepted review history and its comment recovery draft. It excludes private voice history. Annotation reports include committed comments only. Neither comments nor recognition events enter sync, diagnostics, or logs.
+Keep [cursor and event blocks](../architecture/storage-state-authority.md#cursor-trajectory-blocks), clock information and pointer phases with the project and its explicit backup. Never collect selected text, field values, clipboard data, file contents or printable key sequences for telemetry. Keep this data out of logs and traces.
 
-LLM request history may retain only timestamp, model ID, request kind, result count, status, and fixed error code. Normalize legacy prompt-bearing records before returning them. Before model egress, disclose the provider, model, prompt inclusion, page-data classes, and metadata-only history.
+[Keyboard observations](../../apps/extension/src/content/overlay/video-telemetry/keyboard.ts) can retain safe commands and anonymous onset and repeat times outside protected contexts. For passwords, payment, one-time codes, private markers and opaque targets, keep only coarse intervals and safe phase identity. Check visible ancestors and the composed event path. Never inspect fields inside closed roots. End held keys at the last public observation without retaining the private transition time.
 
-Export-time calibration retains only numeric prediction-error ratios, completion timestamps and constrained codec/render-profile buckets in local browser storage under `sniptale_export_time_history`. The advisory owner keeps at most 100 observations, ten per profile, for 30 days. It excludes media, filenames, project identities, content and device fingerprints. Exclude it from sync, backup, export, diagnostics and traces. Reads do not renew retention or fix storage.
+Optional calibration borrows one frame from the current tab track in the offscreen document. Release the reader and frame on success, failure or timeout. Keep the source running. Timing confidence grants no capture authority. Do not send the sample outside offscreen.
 
-Only successful rendering records an observation. Unavailable storage or coordination discards it. Abort checks and nonqueued persistence permits protect writes during local-data erasure. Its inventory removes and checks the key even if preferences remain preserved.
+Before final handoff, check the extension, tab, top frame, active or outgoing document, recording identity, observation domain and payload. Merge repeated observations by identity. Release observers on pause or stop, including failure.
+
+### Recording recovery retention
+
+[Recording recovery](../architecture/storage-state-authority.md#recording-recovery) stores ordered encoded blocks and session boundaries in IndexedDB. Acknowledge only after a strict transaction commits. Durability depends on the system honoring the flush. Pending frames and blocks in memory can be lost.
+
+Set the published flag only with the canonical commit. Keep the safety copy after publication or failure. Show recovery for interrupted sources and unavailable saved files. Preserve original bytes, including incomplete trailing blocks, for raw download or retry. Exclude pending recordings and safety copies from sync, media backup v6, automatic export, traces and diagnostics.
+
+Only explicit discard, authorized recording deletion or full local erasure can remove recovery bytes. Trash and orphan cleanup cannot remove them. Never migrate them destructively without complete backup coverage.
 
 ## Network egress
 
-- Resolve AI secrets and build authorization headers only in the registered background transport.
-- Allow `credentials: 'include'` only for registered owners after same-origin URL validation.
-- Fetch user-enabled cross-origin Web Snapshot assets anonymously with `credentials: 'omit'`.
-- Accept cross-origin Web Snapshot responses only from public HTTPS final URLs.
-- Install the Declarative Net Request session guard before a redirect-enabled Web Snapshot fetch. Reject the fetch if guard installation fails.
-- Block HTTP and syntactically private or local redirect hops. Treat DNS rebinding as a residual browser limitation because fetch and Declarative Net Request do not expose the resolved IP.
-- Keep links inert in the embedded Web Snapshot viewer. Open a checked HTTP(S) target there only after the user enables the default-off control and clicks the link. Downloaded standalone HTML may expose checked HTTP(S) links in a new tab with `noopener noreferrer` and same-file fragment links. It must not load external assets or run page scripts.
+Only a registered request owner can use `credentials: 'include'` after a same-origin URL check. Check the current host grant, destination and operation before sending private data. Enforce the redirect policy, cancellation, byte limits and deadline for each transport.
+
+### Page data
+
+An explicit Web Snapshot can retain sanitized HTML and CSS, non-credential form state and a raster. Remove scripts, handlers, unsafe URLs, storage, cookies, API bodies and live JavaScript state. Strip recognized passwords, payment data and sign-in codes. Mask reachable controls in the raster. Warn that images, canvas, video and closed roots can still expose private pixels.
+
+Mark partial captures as `page-viewport-preview.png`. Reserve `page-screenshot.png` for full captures.
+
+[Cross-origin assets](../../apps/extension/src/background/capture/routing/web-snapshot/fetch.ts) require user enablement and `credentials: 'omit'`. Before enabling redirects, install the Declarative Net Request session guard. Refuse on guard failure, HTTP, local or private address syntax, or an unverified public HTTPS destination. Neither browser API exposes the resolved IP address. DNS rebinding remains possible.
+
+Keep embedded links inert until the user enables links and clicks a checked HTTP(S) target. Standalone HTML permits same-file fragments and checked HTTP(S) links in a new tab with `noopener noreferrer`. Prohibit external asset loads and page scripts.
+
+Fetch a favicon only on explicit request or during configured capture. Opening Settings causes no request. Prefer an exact tab match. Accept other same-origin hints only when they agree.
+
+Send only the bounded hint to offscreen after guard installation. Use anonymous public HTTPS, an optional guarded `HEAD` and a `GET` without redirects. Sanitize remote SVG before rasterization.
 
 ### AI SDK and catalog boundaries
 
-The registered background factory supplies explicit provider objects and guarded fetch to admitted SDK adapters. Do not pass plain model strings that can select an implicit gateway. Keep credential-bearing origins and header owners in the existing machine network inventory. Origin permission, destination binding, redirects, byte limits, deadlines and cancellation remain product transport checks.
+Disclose the provider, model, prompts, data classes and history policy before dispatch. Only the registered background transport can resolve secrets and build headers. Supply explicit provider objects and guarded fetch to SDK adapters. Plain model names can select an implicit gateway. Prohibit implicit gateways, automatic provider replacement and hidden paid retries.
 
-Catalog access uses metadata endpoints, not a paid inference probe. Automatic maintenance uses only an existing host grant and available secret. Catalog success proves that metadata operation only. It does not prove access to every model or operation. Cached capability and lifecycle facts grant no source approval. A manual retirement override does not bypass provider or destination admission.
+Catalog requests read metadata only. Automatic updates require an existing grant and available secret. A successful lookup proves only that request. Cached facts and retirement overrides cannot authorize source access or dispatch. An access error cannot establish retirement.
 
-Parsed SDK error metadata remains inside the bounded background receiver. Only fixed quota code/type evidence changes HTTP 429 classification. Unknown or malformed evidence retains the status-only reason. Never retain raw SDK messages, causes, response bodies, headers, prompts or credential fields in product errors, observations or diagnostics. An access error does not establish model retirement. Failure adds no hidden paid retry or provider replacement.
+Only recognized quota codes or types can refine HTTP 429. Keep the status reason for other responses.
 
-Settings transfer excludes credentials, local observations, cached catalog facts and runtime approval state. Export retains a disabled flag for known lifecycle blocks when it omits catalog evidence. Imported configuration carries no request approval. See [AI persistence](../architecture/persistence-contracts.md#ai-settings-graph-and-alpha-reset) for alpha reset and transfer admission.
+Limit LLM history to time, model ID, operation, result count, status and predefined error code. Remove legacy prompts before returning records. Keep provider messages, bodies, causes, headers and credentials out of product errors, history and diagnostics.
 
 ### Image editor requests
 
-`background/ai/image/request.ts` owns image credentials and network requests. The existing session capability binds each operation to its editor document and approved payload. This payload includes the prompt, raster inputs, parameters and provider destination. Check current provider admission before each dispatch. The editor checks current document applicability before Apply.
+Bind each [image request](../../apps/extension/src/background/ai/image/request.ts) to the editor document, prompt, inline rasters, parameters and approved destination. Check admission for every variant. Request each variant once. Refuse remote result URLs and excessive encoded sizes or dimensions before bitmap allocation.
 
-Send inline raster data only. Reject remote result URLs. Bound encoded bytes and raster dimensions before bitmap allocation. Request each variant once without automatic paid retries. Preserve completed previews when a later variant fails. Cancellation excludes late previews. Local-data erasure excludes new jobs and drains active jobs through the existing job owner.
+Retain prompts and previews only in the session. Preserve completed variants after a failure. Discard late results after cancellation. Recheck the document before explicit Apply.
 
-Keep prompts and preview bytes in the temporary editor session. Do not add them to request history, diagnostics or settings transfer. Only explicit Apply adds a result to the document. Document retention then follows the existing document policy.
+### Voice input
 
-## Audio effect presets
+Off hides dictation and blocks recognition and retry. Chrome adds no audio or transcript to [private voice history](../../apps/extension/src/composition/persistence/voice-input-history/index.ts). Initialization queues old Chrome entries for deletion. Model recognition sends completed microphone audio to the configured provider. The model language can permit automatic detection. Optional correction sends recognized text and the dedicated prompt to the text provider.
 
-Audio presets retain names and fixed processor settings in local storage under `sniptale_audio_presets`. The catalogue permits at most 100 user presets and 2 MiB of stored data. Each source preset permits at most 16 KiB of JSON. Presets contain no recordings, decoded samples, project identities, file paths, executable code or WASM. Settings transfer includes selected preset sources and preferences. Project backups retain the accepted processing settings inside each project. Catalogue changes do not change processing settings in existing projects. Import validates source data before storage. Unknown implementations remain unavailable and never authorize code loading. Local data erasure removes this catalogue unless the user preserves preferences. Diagnostics and traces exclude preset names and settings.
+Exclude page content, project context and recording identifiers.
 
-## Import and export
+Only Settings exposes the last 20 completed model recordings, including failed attempts. Store audio under `sniptale-voice-input` and metadata and transcripts in `voice_input_history`. Exclude them from Library, backup, projects, sync, diagnostics, traces and AI history. Explicit retry uses current models without changing retention order. Preserve admitted audio after recognition failure and raw text after correction failure.
 
-Media backup payload layouts `library-folders-v2`, `library-folders-v3` and `library-folders-v4` treat authored strings as text rather than binary signatures. Canonical domain owners check resource roles and portable references. Image-document Canvas source/background/blur slots still require declared object references. Restrict PNG window-header transport to the existing normalized PNG/64-pixel decoration profile. Import revalidates the declared JSON/PNG inventory, MIME, UTF-8 and expanded metadata limits directly in the ZIP before runtime staging.
+Stop permits the pending result. Cancel, field invalidation and disposal prevent late insertion. Discard interim events.
 
-Quick-edit project metadata requires archive layout `library-folders-v4`. Older readers reject this layout before staging or root publication. Current readers reject project metadata in legacy layouts. V4 retains the V3 resource profile, direct anchors and bounded shared-object checks.
-
-Opaque legacy review recovery retains its existing owner policy. Backup diagnostics contain fixed failure reason/phase and bounded byte metrics, without user content, object identities or raw exceptions. Scenario HTML archive references use the MIME essence `text/html` while preserving the immutable UTF-8 body.
-
-Admit V3 and V4 shared entries through an explicit table and a matching direct physical anchor. Import checks exact logical roles and inventory, SHA256 over actual streamed bytes, size and MIME before staging. It rejects undeclared/unused table rows, alias chains and future layouts. Scope export deduplication to one explicit backup. Preserve selected readable files and independent logical identities.
-
-Do not create a global content index. JSON compression does not relax expanded or decoded favicon budgets. Staging and rollback remain scoped to individual roots.
-
-Treat every imported file and archive as hostile input. Parse it as `unknown`. Before mutation, enforce the format version, schema, exact inventory, path and MIME policy, and size and resource limits. Before that mutation, also enforce identity uniqueness and storage quota. Revalidate after user confirmation when the flow has a preview step. A failed import must not publish a partial durable aggregate.
-
-Settings transfer includes transferable persisted controls and explicitly selected video-editor effect catalogs (checked imported documents and bundled assets). The effect-bundles persistence owner stores source-qualified preset/default/enabled preferences in local browser storage under `videoEffectPreferences`, bounded to 1 MiB. Settings transfer includes these preferences and retains unavailable effect/style references. Built-in effect definitions remain immutable extension resources. Exclude those definitions from settings backup.
-
-Exclude credentials, credential-presence flags, cryptographic material, protection state, device identifiers, projects, media, caches, permission grants, and runtime state. Include prompts or private base URLs only after point-of-action disclosure. Enforce the limits from [Settings transfer limits](../../apps/extension/src/contracts/settings-transfer/limits.ts). Surface an unverified rollback as a blocking failure.
-
-Page Package transfer uses bounded sequential chunks and temporary OPFS staging. Do not assemble the archive in service-worker memory. Before download or Library publication, check the manifest, intent, exact inventory, paths, and MIME profile through an abortable stream. Before that download or publication, also check sizes and entry SHA-256 values through that abortable stream. Discard staging after success, failure, cancellation, erasure, or owner release.
-
-Extended page evidence is opt-in. Store its DOM projection as plain text, never render it as HTML, and pass every scalar through the diagnostic sanitizer. Exclude form state, cookies, storage, authorization data, bodies, scripts, stylesheets, `srcdoc`, file values, and live JavaScript state. Disclose that visible page text, ordinary attributes, and safe URL query values may remain.
-
-## Diagnostics
-
-- Sanitize persisted, exported, logged, or traced diagnostics with `packages/platform/src/observability/diagnostics/sanitizer.ts`.
-- Limit exceptions to `diagnosticSanitizerOwners` in the storage inventory.
-- Use fixed codes and bounded metrics instead of raw exceptions, content, identifiers, URLs, blobs, transcripts, audio, or media bytes.
-- Apply the sanitizer again at the final persistence or export sink.
-
-The registry-driven `verify-secret-storage`, `verify-sensitive-retention`, `verify-fetch-ownership`, and `verify-diagnostic-sanitization` controls enforce owner admission. Change the matching registry and this policy together when a security decision changes.
-
-Gallery trash retains the existing local media and project graphs after a reversible remove gesture. It introduces no additional storage backend, network transfer or diagnostic payload. Retention is indefinite by default. An independent opt-in age policy permits permanent cleanup during Gallery maintenance. Automatic cleanup must not detach project references.
-
-Manual permanent deletion requires confirmation. Privacy erasure includes retained trash through the existing stores and asset owners.
-
-
-Standalone scenario HTML exports retain the exact native guide or tour file as an immutable local OPFS body after an explicit export action. The `scenario-html-exports` persistence owner publishes its catalogue identity, reference and body ownership atomically through the existing ready-journal transition. Native file commit precedes advisory catalogue retention. A retention failure does not claim a saved Library file. Replay preserves a committed filename or Trash state.
-
-Catalogue deletion, source-root deletion and archive replacement release body ownership through the existing durable journal for physical deletion. Checked local-data erasure removes these bytes with the existing OPFS store and IndexedDB graph.
-
-An explicit scenario backup includes the saved HTML body, mode and filename through portable object identities. These immutable files contain the visible authored content and resources chosen at export time. Metadata privacy projections do not rewrite their content. Exclude these immutable files from sync, automatic export, diagnostics and traces. Legacy metadata-only catalogue entries have no recoverable file and must never regenerate a current project under a historical export identity.
-
-Treat restored HTML as hostile. Read-only preview admission runs inside the opaque sandbox. It checks an extension-trusted runtime digest plus the restrictive mode-specific CSP.
-
-The trusted runtime digests are the current extension-supplied bundled digest and the explicitly pinned digests below. The sandbox admission owner holds the pins. Guide pins are the pre-caption-alignment and pre-viewer-controls digests. Tour pins are the pre-marker-controls, pre-stage-background, pre-manual-playback, pre-full-view, pre-highlight-animation, pre-narration-controls and pre-background-music digests.
-
-Historical trust stays representation-specific: guide pins never apply to Tour, and tour pins never apply to Guide. Both the exact CSP and executable bytes must match the trusted digest, and archive-supplied hashes cannot add trust. Admission performs these checks before mounting the original file. The saved file receives no privileged extension APIs or same-origin access.
-
-Background preset metadata is local-only under `sniptale_background_presets`. It retains at most 20 immutable bundled entries and 200 custom entries. Entries have bounded names, Library identities, enabled state and order. It stores no image bytes or network URLs. Exclude it from sync, settings transfer, diagnostics and traces.
-
-Local-data erasure removes it even if preferences remain preserved. Custom images are explicitly retained in Library through the existing asset publication owner. Removing a catalog entry does not remove its Library material. Missing or trashed materials cannot be selected. Editor insertion keeps its existing frozen bytes and source provenance without publishing a second Library card.
+Annotation text needs explicit commit. Scenario uses normal editing, Undo and autosave. Gallery keeps a local comment draft until Save, discard or media deletion. Explicit media backup includes this draft and accepted review history. Reports include only committed comments. Exclude review comments and recognition events from sync and logs.
 
 ### Explicit speech editing
 
-Gallery speech editing retains project authority separately from private dictation history. Explicitly accepted transcripts and phrase edits become project content through review history. Accepted generated audio uses the existing private project-asset publication and reference-retention rules. Project backup includes those accepted references and text. It excludes jobs, secrets and temporary previews.
+The [audio transport](../../apps/extension/src/background/ai/audio/request.ts) sends only approved audio or text and disclosed parameters. Omit ambient credentials and referrers. Reject redirects. Bothub uses the explicitly selected proxy format. The model configuration selects the attachment protocol. Never probe a paid model to select it.
 
-Ready-made SDK adapters assemble speech, standard transcription, and audio-chat provider headers inside the admitted background transport. `background/ai/audio/request.ts` owns credential construction and guarded network effects. Bothub uses the SDK request transformation hook for its explicitly selected proxy format.
+| Input | Conditions for disclosure and use |
+| --- | --- |
+| Gallery | Match the current Library source, identity, MIME, size, bytes and native coverage. Check again before POST, after response and inside the write. Transcribe the full native source. Synthesis and voice clips require retained spans. |
+| Multimodal recognition | Disclose the selected native interval, including original-source Cuts, model instructions, local instructions and optional operation prompt. Limit `sniptale_ai_audio_transcription_prompt` to 10,000 UTF-16 code units. Check JSON, text and timing. Require explicit publication because timing and meaning can be wrong. |
+| Video clip | Match the top-level editor, saved revision, timestamp, clip and native interval. Read only through canonical source owners. Recheck before staging and POST. This approval covers transcription only. It excludes the montage mix. |
+| [Saved video text](../../apps/extension/src/composition/persistence/projects/text-audio-scope.ts) | Bind SHA-256 to project creation, document, fragment, binding, text, revisions, clock, intervals and every placement. Include dormant, repeated and partially excluded content. Require the exact approved text after asynchronous checks, before POST and after response. This scope needs no clip and grants no source byte access or publication target. |
+| Direct voiceover | Send approved lines and voice settings. Keep only the scope digest in temporary metadata. Apply saves text and voice profile with the clip. Add an editable cue per clip only on request. |
+| [Scenario speech](../../apps/extension/src/composition/persistence/scenario/speech-scope.ts) | Bind committed revision, action and exact hotspot or annotation text hash. Send that text and selected voice settings only. Approval ends at provider change or form closure. Preserve ready previews across batch failure or cancellation. Apply checks frozen text and current narration. Advance the revision after each import and release previews on close. |
 
-The background audio request owner sends saved speech text or explicitly configured private dictation audio to the selected provider. For transcription, it sends authorized source intervals. It rejects redirects. It omits ambient credentials and referrers. It bounds response bytes and elapsed time.
+Reject missing, changed or trashed projects. Read fresh metadata after integrity checks, including after restore with unchanged revision numbers. Check current provider approval before POST. Accepted text and audio follow project history, publication and backup rules. Exclude jobs, secrets and temporary previews.
 
-Provider error bodies never enter UI, logs or diagnostics. There is no hidden retry after an ambiguous paid POST.
+[Audio staging](../../apps/extension/src/composition/persistence/assets/audio-staging.ts) uses random handles under `sniptale-assets/audio-jobs`. Limit inputs to 24 MiB for transcription and each object to 32 MiB.
 
-Full video editor transcription uses the same audio job, ticket, staging and transport owners. It requires a separate project clip scope. The top-level editor document must match the scope owner. The saved project revision, snapshot timestamp, clip membership and native source interval must agree. A missing, changed or trashed project refuses admission. Source bytes resolve only through canonical project, Library, recording or scenario readers.
+Bind each handle to its exact source, clip, text or action. Check scope inside the write barrier and across asynchronous reads and writes. Discard input on success and previews on release. Exact ticket cleanup survives source deletion. Late work cannot recreate removed data.
 
-Recheck project authority before POST and temporary input publication. Staging checks project scope under its ticket lock and after upload. A stale project cannot read staged input. Exact scoped cleanup remains available after source deletion. This clip scope authorizes transcription only. It requires an explicitly approved provider. It does not authorize speech or the combined montage mix.
+Access expires after ten minutes. Later writes inspect at most 256 metadata entries for expired objects. Bytes can remain until cleanup or checked erasure. Exclude staging from backup, sync and diagnostics.
 
-Full video editor speech uses a separate project text scope. The scope names the saved project, text document and fragment. It includes the project revision, timestamp and a SHA256 hash of the selected speech basis.
+### Text editing
 
-The hash covers project creation identity, document identity, binding, text, text revisions, intervals, clock and every projected placement. The basis retains each native source slice and its project placement. Caption appearance and descriptive provenance do not change this basis. The exact approved text and revisions must match before POST.
+The single-use `review-text` session uses the `sniptale-gallery-review-text` Port. Bind the top-level Gallery document to a committed workspace or the editor document to one saved text document. Check context hash, current revision, timestamp, text and placements. Compare the opaque provider binding, destination and model before permission or secret access and again before POST.
 
-The caller explicitly approves the provider. Background repeats provider and canonical text checks before POST. Background repeats canonical text checks after the response.
+Send the disclosed prompt, text, language, numeric result intervals and predefined output instructions. Exclude identities of workspaces, projects, assets, lanes and clips. Read no media.
 
-The project text scope does not authorize source byte reads. Project text can produce speech without source audio or a current clip placement. Dormant, partially excluded and repeated text keeps its exact captured placement state. Generation does not choose an accepted audio destination.
+Preserve each fragment once with all ranges, including gaps, overlaps and repeats. Refuse partly or fully excluded fragments. Never silently omit or split content.
 
-After asynchronous project integrity checks and basis hashing, admission reads fresh canonical metadata. Restores that keep earlier revisions still invalidate the hash when text, binding or placement changes. Temporary audio checks this scope before and after writes and reads. Exact ticket cleanup remains available after text or project deletion.
+Apply the [text limits](../../apps/extension/src/contracts/ai/review-text.ts) of 16 KiB for context, 2,500 output tokens and 48 KiB for proposal JSON. Check selected IDs and explicit timing and structure permissions. Keep jobs in memory. Register cancellation before authorization.
 
-Scenario speech sends the exact saved hotspot or annotation text and explicitly selected voice parameters to the disclosed provider. Provider approval exists only for the mounted form and clears when its selected provider changes. The request binds the saved project revision, action identity and exact text hash. Source admission reads committed state without recovery writes. Neither action labels nor unrelated project content enter the speech payload.
+## Import and export
 
-Generated Scenario audio remains disposable until explicit Apply. Successful previews survive individual batch failures and cancellation within the mounted form. Apply uses ordinary Scenario audio publication with frozen source text and expected narration checks. A competing edit rejects the old take without replacing current narration. Each accepted import advances the current aggregate revision for the next explicit import. Closing the form releases its preview URLs and temporary staging. Accepted narration uses existing project assets, history and backup rules.
+Treat all imported files as unknown input. Check version, schema, identities, paths, exact inventory, MIME, size, resources and quota before mutation. Repeat validation after preview confirmation. Publish each complete aggregate or roll it back. Include data in backup only through its explicit contract.
 
-Gallery text editing uses the one-shot `review-text` LLM session purpose and typed `sniptale-gallery-review-text` Port. The exact top-level Gallery document, capability purpose, context hash and committed workspace scope must agree. The selector exposes only an opaque SHA256 provider-destination binding. Background compares provider identity, destination and model code before permission or secret activation and again before POST. Provider payload contains the disclosed prompt, texts, language and numeric result-video intervals plus fixed output-contract instructions.
+### Library backup and saved HTML
 
-Full video editor text editing uses the same purpose, Port and job owner. Its scope identifies one committed project text document. The top-level editor document must match that scope. Gallery accepts only workspace scope. The full editor accepts only project scope.
+Use the [layout rules](../../apps/extension/src/workflows/media-hub-backup/v6/layout.ts) before staging. Quick-edit project metadata requires `library-folders-v4` or a supported successor. Check UTF-8, expanded JSON, decoded artwork and PNG inventories inside the ZIP. Interpret authored strings as text. Require declared objects for Canvas sources, backgrounds and blur inputs. Admit only normalized PNG window icons up to 64 pixels per side.
 
-The saved project revision, timestamp, document, selected text and projected placements must agree with the disclosed context. A missing, changed or trashed project refuses admission. Background repeats this check after the final model admission and before POST. After asynchronous Effect integrity checks, it reads the committed project metadata again. That metadata must match the checked snapshot, including restored content that retains earlier revision values. The scope check reads no audio or video bytes. It does not change storage.
+For shared layouts from v3, require explicit table rows and a direct physical anchor. Reject unused entries, alias chains and unknown layouts. Check roles, MIME, size and SHA-256 over streamed bytes. Deduplicate inside one backup only. Preserve logical identities and scope staging and rollback to each root.
 
-Each authored fragment keeps one input identity across its placements. Optional numeric `ranges` retain every projected placement, including gaps, overlaps and repetitions. Fragment `start` and `end` enclose those placements. They do not imply continuous placement. The context retains no clip, lane, asset or project identity. Whole-document scope means the selected text document. Partially excluded or excluded fragments refuse disclosure. The caller must not silently remove them from whole-document scope.
+After native export commits, the [catalog](../../apps/extension/src/composition/persistence/scenario/export-artifacts.ts) can retain the exact immutable Guide or Tour file in OPFS. Report retention failure separately. Preserve names and Trash state on replay. Never reconstruct a missing historical file from the current project. Journal release on deletion or archive replacement.
 
-It excludes workspace/asset identities, sound, frames and video. The complete context has a 16KiB bound and a conservative2500-token application output budget. Refuse excessive scope instead of silent chunking. JSON proposal text is additionally bounded to48KiB and checked against the selected IDs and explicit timing/structure permissions. Jobs are memory-only, do not retry paid calls, own cancellation before authorization awaits and drain through the existing privacy-erasure exclusion holder alongside audio jobs.
+An explicit backup includes the filename, mode and UTF-8 `text/html` body. Library sync includes saved HTML. Metadata filtering leaves authored content and resources intact. Exclude these files from automatic exports, diagnostics and traces.
 
-History uses the existing metadata-only JSON request record. Raw prompts, text, responses, provider errors and credentials are never history fields.
+Use [isolated preview](../architecture/scenario-library-viewing.md#isolation). Before mounting, check the exact mode-specific CSP and executable digest against bundled or pinned values. Archive hashes grant no trust. Keep Guide and Tour pins separate. Deny same-origin access and privileged APIs.
 
-`composition/persistence/assets/audio-staging.ts` retains disposable input and previews under `sniptale-assets/audio-jobs`. Objects have random operation identities, a 32 MiB maximum (transcription inputs are additionally limited to 24 MiB), and a ten-minute access expiry. Successful jobs discard input. The page discards previews on release. Subsequent writes inspect at most 256 metadata entries for expired crash remnants.
+### Page Package
 
-Expired bytes may remain physically until that cleanup or checked local-data erasure. This does not imply scheduled cleanup. Exclude staging from backup, sync and diagnostics. Scopes distinguish original source, a specific voiceover clip, saved video text and saved Scenario action text. Staged handles cannot cross those targets.
+Use bounded sequential chunks and temporary OPFS files. Never assemble the archive in worker memory. Before download or Library publication, check intent, manifest, inventory, paths, MIME, sizes and entry SHA-256 through an abortable stream. Discard staging on success, failure, cancellation, erasure or release.
 
-Scenario staging checks the canonical saved source before write admission and again inside the existing mutation barrier. It checks the same source before and after asynchronous staged reads. Discard checks issued scope and handle metadata without requiring a surviving project or unchanged text. A failed or cancelled request cannot recreate a project after deletion or publish narration.
+Extended evidence requires explicit selection. Store the DOM projection as plain text. Sanitize each scalar. Exclude forms, cookies, storage, authorization, bodies, scripts, stylesheets, `srcdoc`, file values and live JavaScript state. Disclose that visible text, ordinary attributes and safe query values can remain.
 
-Original admission resolves the current Library source and compares immutable identity, MIME and size to the durable workspace. Provider admission additionally checks physical bytes and native coverage (complete original source for transcription, retained spans for synthesis and voice clips). It repeats this validation before egress and after response. Every write rechecks the current durable workspace and original source binding inside the existing persistence transition. A delayed page extraction cannot recreate bytes after erasure.
+### Settings transfer
 
-Full erasure cancels background operations and removes the existing asset root.
+Enforce [Settings transfer limits](../../apps/extension/src/contracts/settings-transfer/limits.ts). Exclude credentials, presence flags, keys, protection state, devices, grants, approvals, connection records, projects, media, caches, observations and runtime state. Require disclosure and selection for prompts and private base URLs. Preserve disabled status for known model lifecycle blocks. Imported configuration grants no request authority. Block completion if rollback cannot be verified.
 
-Quick-editor preview preferences retain only four bounded resolution, frame-rate, paused-quality and FPS-display choices locally under `sniptale_quick_preview_preferences`. They contain no content or device identifiers. Exclude these preferences from sync, project history, backup, export and diagnostics. Missing or failed storage leaves the current session editable without claiming a durable save. Reads do not fix storage.
+Transfer Chrome language and mode. Preserve the local microphone, enabled state, backend, model approvals and correction switch. Transfer voice correction instructions through AI prompts. Permit explicit selection and rollback of additional recognition instructions.
 
-Writes acquire a nonqueued persistence permit before joining their local ordered queue. They hold it through the write. Thus, a stale queued save cannot follow pending erasure. Checked local-data erasure removes this key unless the user selects the existing preserve-preferences option.
+Selected video effects can include checked catalog documents and their assets. Keep built-in definitions immutable and outside the backup. Retain unavailable references. The [preference owner](../../apps/extension/src/composition/persistence/effect-bundles/preferences.ts) bounds each list to 256 items and serialized JSON to 1,048,576 UTF-16 code units. Store source-qualified preferences in IndexedDB under `video_visual_preferences`.
 
-The Library maintenance journal is user-requested local advisory diagnostic history at `sniptale_library_maintenance_log`. It retains only fixed operation/reason codes and reconstructed messages, UTC timestamps and bounded numeric metrics. It contains no source IDs, names, URLs, media, user content or raw exception text. The owner bounds it to 512 entries and 256 KiB. It evicts oldest rows.
+### Audio effect presets
 
-It merges consecutive identical blocked/error/skipped outcomes within one minute, with explicit first/last timestamps and repetition count. A cross-context lock reloads current state before append. Admit an erasure permit before queueing. The permit drains before unconditional erasure removes the key. Read is write-free.
+Store at most 100 named processor presets in `sniptale_audio_presets`. Limit the catalog to 2 MiB and each source to 16 KiB of JSON. Exclude recordings, samples, identities, paths and executable code. Check selected sources and preferences before import. Unknown implementations stay unavailable. Existing projects and their backups retain accepted settings independently.
 
-Storage/coordination failure loses advisory events without failing cleanup or logging to Chrome errors. Offscreen submissions use the bounded internal runtime Port. Background accepts maintenance envelopes only from the exact offscreen document, reconstructs the fixed-code input and applies its own erasure admission before storage. Retain no caller-supplied message or content. The journal never authorizes deletion or fix.
+Preserve the catalog only when the user keeps preferences. Exclude preset data from diagnostics and traces.
 
-Exclude the journal from sync and backup. Explicit filtered JSONL export reconstructs and sanitizes each entry again at the final sink.
+### Artwork and appearance
 
-The user-requested Settings System → Events and logs surface also retains runtime logger summaries at `sniptale_runtime_diagnostic_log`, separately bounded to 512 rows/256 KiB. Each event contains UTC times, level, runtime label, logger namespace, sanitized short message and repetition/drop counts. Captured producers use fixed summaries or controlled codes/numeric metrics. DOM headings/selectors, project identities, native media constraints and raw exceptions must not be interpolated into the first message. Discard attached arguments, documents, media, provider bodies and raw error stacks.
+Background preset metadata is local-only under `sniptale_background_presets`. It retains at most 20 immutable bundled entries and 200 custom entries. Each entry stores a bounded name, Library identity, enabled state and position. It stores no image bytes or network URLs. Exclude it from sync, settings transfer, diagnostics and traces.
 
-The shared diagnostic sanitizer protects retention and explicit JSONL export. This is local-only, excluded from backup/sync and unconditionally removed with local data. Runtime capture batches at most64 events over one second. It drops overflow explicitly. It holds an admitted mutation permit through batching and writing.
-
-It reloads under an exclusive cross-context lock. Storage failure never retries, logs recursively or blocks product work. No event means no timer or storage activity.
-
-Events and logs additionally retains local compressed history in `sniptale-event-history`, through the diagnostics owner. History and recent views have a 14-day access cutoff. ZIP archives total at most 50 MiB, plus an active JSONL segment of at most 1 MiB. Rotation occurs on the next append after a UTC day change or size boundary. Remove oldest archives to meet the compressed size budget.
-
-On subsequent writes, remove expired segments. Expired bytes can remain while idle. Exclude them from reads and exports. Introduce no polling or scheduled media traversal. Each recent browser-storage view retains a 512 rows/256 KiB cap.
-
-Trim these views on write. Full ZIP export is explicit, includes ordinary numbered JSONL members, and checks, bounds inflation and resanitizes one segment at a time. Exclude the archive database from sync and backup. A required local-data-erasure participant clears active chunks, metadata, catalog and archives and checks emptiness. Runtime capture also buffers a bounded next batch during a slow write.
-
-Overflow remains counted, and each batch needs fresh nonqueued erasure admission.
-
-Multimodal recognition sends the selected full native audio interval, including original-source Cuts, to the explicitly approved provider. It also sends additional locally configured recognition instructions, model instructions and the optional operation prompt. Model settings declare the attachment wire protocol. It is never inferred from model names or selected by hidden paid probes. Credentials stay in the existing background audio request owner, URLs remain under provider URL/permission admission, and redirects/retries remain forbidden.
-
-Additional instructions have a 10000-unit bound under sniptale_ai_audio_transcription_prompt in local storage. Register them as sensitive data for erasure. Settings transfer permits their explicit selection with rollback coverage. Introduce no new source-media or prompt diagnostic sink. Bound and parse response JSON, text and native timing locally.
-
-Schema admission does not guarantee semantic or timing accuracy, so publication remains explicit.
-
-Recorded keyboard rhythm is local project content: anonymous observed onset/repeat timing may be retained only outside protected password, OTP and payment contexts. It contains no printable key/code sequence, InputEvent.data, field value, composition text or clipboard/file payload. Protected contexts have no precise cadence or sound count. Explicit private markers apply through visible ancestry and the composed event path. The content runtime uses Chrome DOM root existence and mode only to recognize closed shadow targets.
-
-It never reads inner fields or values. Closed roots retain coarse activity coverage without assuming their field contents. When root privacy cannot be established because the capability is absent or fails, opaque targets also receive coarse coverage. Known native controls and exposed open roots remain eligible after ordinary privacy checks. Transition into a protected context clears held state at its last established public observation, without saving the private edge time.
-
-Pointer gesture capture retains delivered geometry/button phases without reading selected text, DOM snapshots or dataTransfer. Exclude these facts from diagnostics/traces. They remain in explicit project/telemetry backup only through the existing bounded domain codecs.
-
-## Recording timing observations
-
-Original event/cursor observations and document/phase clock descriptors remain local project content in the existing telemetry store and explicit backup. Protected keyboard activity retains coarse intervals and a safe phase identity only, without private cadence or key data. Optional calibration samples one original frame from the same freshly acquired TAB track inside offscreen. On result, failure or timeout, release the frame and reader without stopping the borrowed source. There is no helper tab, frame transport, new capture source, network or diagnostic content sink.
-
-Timing confidence never authorizes recording and never destroys observations. Existing generation/source binding and primary command authorization remain mandatory.
-
-Final observation handoff uses the existing content-to-background runtime transport. Its receiving boundary checks the complete telemetry DTO, browser provenance, observation domain, current recording UUID, source tab, top frame, extension sender and active/outgoing document identity. Repeated final snapshots merge by stable identities into the same session owner, without a new persistence writer or diagnostics sink. Pause and stop always release input observers, including exceptional finalization paths.
-
-## Recording recovery retention
-
-Gallery displays interrupted sources and published sources whose canonical files are unavailable. Readable saved videos keep internal protection without a separate copy or cleanup action. Existing canonical deletion controls the lifetime of their protection. Discovery only reads existing data.
-
-Recording recovery retains encoded user media in the canonical IndexedDB database. The recordings owner controls both recovery stores. Session metadata and ordered immutable blocks are authoritative user data. They are not temporary jobs, staging objects, or caches. A strict-durability transaction commits each block and its session boundary before acknowledgement. This requests a disk flush under IndexedDB semantics.
-
-The operating system and hardware must honor durability requests. Volatile encoder frames and pending in-memory blocks cannot survive process termination or power loss.
-
-Errors and successful publication retain the recovery copy. The `published` flag records canonical commit in the same transaction. Encoded output completion alone does not set this flag. Automatic expiry, Trash cleanup, and orphan cleanup cannot delete an unreferenced recovery copy. Only explicit discard, admitted canonical deletion, or complete local-data erasure deletes these bytes.
-
-A refused canonical deletion retains its recovery copy. Complete local-data erasure deletes both recovery stores and their epoch header. Delayed operations must not recreate deleted records.
-
-Recovery preserves original blocks, including any suffix outside the playable prefix. Explicit raw download exports the original bytes in order. Failed recovery or download retains the source for another attempt. Recovery does not send media to a network service. Exclude recovery data from sync, diagnostics, traces, and automatic export.
-
-Explicit media backup v6 excludes pending recordings and retained safety copies. Recovery UI exports interrupted sources. Ordinary Library download exports successfully saved videos. A destructive migration requires complete backup coverage of recovery data first. This feature requires no new extension permissions.
-
-
-## Temporary page recovery
-
-Page recovery can retain drawings, frame annotations, text edits, styles, and design notes in private local storage. Each set expires 45 minutes after the last user change. Reading, restoring, or retrying a write does not extend that period. The receiver refuses expired sets before disclosure. A background alarm deletes expired bytes. Startup also deletes expired bytes after browser closure or delayed alarm delivery.
-
-A new edit without Restore replaces the previous set. Explicit Reset, Clear, and panel Close delete the set. Recovery never stores page data in host storage, sync, diagnostics, or automatic exports. Payloads contain bounded data only. The content history owner validates the complete set before applying its existing sanitized DOM operations.
-
-Loss of native session proof prevents Restore, including after a complete browser restart. The extension retains unclaimed bytes only until their original expiry. Complete local-data erasure excludes producers, drains admitted writes, revokes connections, and deletes both recovery keys. Old producers cannot recreate the deleted set.
-
-
-## Quick-action appearance preferences
-
-Quick-action presets can retain explicitly configured static text, website addresses, normalized icons, and raster backgrounds in the existing local preference list. A background is limited to 2 MiB. An icon is a bounded normalized PNG with sides at most 64 pixels. These values follow the existing preference lifetime. Preserving preferences during local-data erasure also preserves these configured values. Reset or action deletion removes its appearance. Automatic page metadata and captured pixels never enter the preset list.
-
-Settings transfer removes embedded background and icon bytes. The projected preset disables the removed image or icon and retains its other controls. Import refuses embedded artwork before storage admission. Preset artwork and text do not enter sync, diagnostics, or automatic exports.
-
-Favicon acquisition requires an explicit editor request or the configured option during capture. Requests omit credentials and use bounded public HTTPS resources. GET requests do not follow redirects. A guarded HEAD request can resolve a canonical public HTTPS address before the final GET request. The background installs the network guard before it dispatches favicon work to offscreen.
-
-An explicit icon request or configured capture can read the favicon URL of an open tab from the requested origin. An exact page match takes priority. Other pages supply a hint only when their icon URLs agree. Acquisition checks the hint with the same URL and request limits. Remote SVG icons pass through the existing icon sanitizer before raster conversion. Offscreen receives only the bounded hint and does not query tabs.
-
-Opening the Settings form does not fetch a favicon. Missing page data is omitted. Desktop decoration does not read a web page. Rendering checks encoded input, dimensions, and the combined raster budget before bitmap or canvas allocation.
-
-## Experimental sync capture retention
-
-The local `sync_capture` store retains one phased operation. Native screenshot operations can retain bounded metadata and immutable inline original, preview and thumbnail Blobs. Document files remain immutable asset references. Native preparation replaces that snapshot with one portable payload and checked file references. Prepared and published operations must not contain inline media Blobs. Publication replaces its portable payload with compact facts and explicit file pins. Native domain parsers admit filenames and source metadata before capture. Do not retain credentials or authorization headers in capture records. Do not copy capture payloads or media bytes into logs or diagnostics. The project-owned `video_project_revisions` store retains only local project identifiers and admission counters.
-
-Native and prepared operations protect source bytes after domain references disappear. Unpublished cancellation preserves their payload and claims. Published pins require current remote integrity and native retention admission before release. Historical publication alone never authorizes deletion. Malformed capture records make physical retention authority invalid and prevent cleanup. Whole-local-data erasure must remove both stores with the canonical database and OPFS objects. The test harness exists only in `test-e2e` builds. It does not add a remote apply route to the release.
-
-
-## Prepared sync replica recovery
-
-Prepared replicas use the existing asset ready journal and OPFS protection. A journal retains exact local asset references until native publication commits or an explicit retention-aware cancellation removes its claim. Project dependencies can share protected references without changing their native owners.
-
-The bounded payload contains parsed native media or project metadata and the remote operation identity. It contains no credentials, authorization headers, media Blobs or binary sidecars. The caller must verify original bytes and the source digest before creating the journal. Metadata hashes alone do not establish physical integrity.
-
-The logical operation identity stays inside the replica payload. The outer journal has no backup operation identity. Canonical startup recovery uses the registered replica adapter. A refused item retains its journal and files, then defers without blocking unrelated recovery. Diagnostics contain a static event code, never payloads, filenames, addresses or raw exception text. Diagnostics do not own publication state.
-
-Native publication commits source records, ownership, causal state and receipt atomically. Recovery after commit uses the receipt to avoid another publication. The existing journal owner removes the ready journal after success. Project cleanup reuses the caller's active lifecycle permit and remains outside the native transaction. Canonical local-data erasure removes these journals and objects through the existing lifecycle authority.
-
-
-## WebDAV transport
-
-The sync transfer adapter uses the pinned tsdav client for DAV operations and authentication helpers. A native GET preserves the response stream because the library buffers generic responses. The adapter adds no upload retry or independent publication authority.
-
-An authorized lifecycle owner supplies resolved credentials and cancellation for one selected HTTPS root. That owner must check the optional host grant before use. The adapter permits explicitly selected private corporate addresses. The adapter retains credentials only in its client closure. It does not store credentials or change permission grants.
-
-Every request stays inside the selected root, omits browser cookies and rejects redirects. The final network owner adds Authorization after root and cancellation checks. DAV request operations receive no resolved credential headers. A refused response produces a fixed code and numeric status. Diagnostics exclude credentials, addresses, filenames, response bodies and raw exceptions.
-
-DAV metadata responses have an eight MiB limit before XML parsing. Exceeding this limit refuses the listing rather than returning an incomplete successful catalog. Media transfers use native Blobs and response streams. The transfer caller must check actual size and digest before native publication or capture settlement.
-
-The provider test suite requires an explicit loopback Nextcloud endpoint and a separate command. Its TLS proxy preserves server XML and authentication behavior. Only the test browser can accept its temporary self-signed certificate. Production code requires HTTPS and does not bypass certificate validation.
-
-
-## Sync runtime containment
-
-Queue runtime messages contain selected native identities and bounded status codes. Queue execution reads encrypted local credentials through the native connection owner. Pre-enrollment creation accepts bounded authentication through the authenticated background-to-offscreen channel. Credentials, Authorization headers, provider addresses and response bodies must not enter diagnostics.
-
-Every HTTP request checks current durable authorization and the optional origin grant. The permission query performs independent reads. It does not wait for the caller-held admission lock. Expected authentication, DAV and cancellation failures remain inside the sync executor. They do not mark the shared offscreen document as failed.
-
-Local-data erasure reserves sync exclusion before entering its execution queue. It revokes durable authorization and drains the observed executor before destructive cleanup. Failed or uncertain containment prevents erasure success and preserves local files and credentials. Native queue recovery requires the operation lock. Elapsed time does not authorize source release.
-
-
-## Sync queue history delivery
-
-Queue history uses the existing runtime-log tail and event-history archive. Messages contain fixed codes, stages, source digests, sequence numbers and canonical attempt UUIDs. Gap rows contain bounded counters and the exact omitted sequence boundary. Messages exclude queue source keys, capture payloads, filenames, provider URLs, credentials, headers and raw exception text.
-
-A disjoint native delivery cursor records only the source digest and acknowledged sequence. It grants no transfer, settlement, retention-release or unload authority. Acknowledgement requires the current enrollment, retained source and active mutation permit. Failed delivery retains native evidence. A repeated row keeps its safe event identity.
-
-The caller holds one mutation permit through confirmed archive publication, recent-tail publication and native acknowledgement. Privacy erasure waits for that admitted work. Missing or replaced enrollment refuses delayed acknowledgement. Offscreen submits only scope and source hints through the existing bounded diagnostic Port. Background admits exact offscreen provenance and reloads native events before publication. Content cannot request queue delivery. The receiver admits at most four pending streams and coalesces duplicates. Ordinary offscreen cancellation defers submission. The existing archive retention and local-data erasure policies remain authoritative.
-
-Automatic background discovery uses the existing alarm permission. It performs local history delivery only and grants no network authority. Its persisted position contains the enrollment identity, native continuation key and revision. Exclude this sync_outbox metadata from portable exports. Discovery skips acknowledged sources without reading capture payloads or files. Fixed warnings exclude source identities and raw exceptions.
-
-Malformed evidence remains in place. Each publication rechecks native admission and retains the existing privacy mutation barrier. Disposal stops subsequent work. A delayed cursor save refuses erased or replaced enrollment.
-
-
-
-Settings queue display includes admitted source labels, source timestamps and fixed operation states. It excludes file bodies, resolved credentials and provider addresses. Labels remain plain text and do not enter diagnostic messages. Management commands retain existing native enrollment admission, revision CAS and privacy exclusion. A delayed command cannot mutate a replacement enrollment.
-
-## Workspace allocation evidence
-
-The native remote-connection owner retains one allocation plan under workspace-allocation in sync_connection. The plan contains the selected parent URL, account, generated child URL and random workspace identities. It contains no credentials, authorization headers or media. Existing exclusions remove this store from backups, Settings transfer, remote sync, diagnostics and logs. Verified local-data erasure removes this store.
-
-Each journal command checks its exact incarnation and revision. Opening commands capture the prepared database handle synchronously before waiting for connection admission. The canonical mutation permit orders their transactions. Erasure closes the retained handle, so a delayed opening cannot recreate selected account metadata. The handle capture never initializes storage. It also refuses an installed capture profile or connection. Explicit abandonment permits a new plan without remote cleanup. Uncertain allocation never authorizes adoption or deletion of an existing folder. Provider errors contain fixed codes and numeric statuses only.
-
-The exclusive root operation uses the existing WebDAV authentication and guarded request adapter. It omits cookies and refuses redirects. Its caller must preserve the plan before dispatch and control request cancellation and drain. The shared offscreen runtime supplies this caller. The security-only test Port proves its lifecycle. Production enrollment and start ingress remain disabled.
-
-
-## Workspace marker creation boundary
-
-The remote marker contains public protocol fields and random workspace identifiers. It contains no credentials, local account names or media. Original files and saved exports remain readable through an independent WebDAV client. Marker publication adds no mandatory remote encryption.
-
-The native journal freezes marker bytes before any metadata write. Conditional creation cannot fall back to an overwrite. Unknown metadata and mismatched markers refuse creation without deletion or cleanup. A missing marker in ready state cannot authorize reinitialization. Journal completion requires the exact current native revision and checked remote identity.
-
-The provider preserves the existing HTTPS, origin, path, cookie and redirect restrictions. The explicit test caller rechecks current permission and journal identity before each HTTP dispatch. A checked marker grants no credentials or execution authority. The shared runtime supplies request cancellation, credential lifetime and privacy containment. Enrollment remains a separate release gate.
-
-
-## Creation execution containment
-
-Workspace creation uses the existing request and response-body tracker with native allocation admission. Every phase client rechecks the exact native revision, immutable allocation binding and current origin permission before dispatch. A callback cannot select a server URL from remote metadata. Root allocation and marker publication retain their constrained provider operations.
-
-The execution accepts detached authentication input and checks it against the native account. It writes no credentials to the allocation journal. One in-memory credential reference serves all phase clients and becomes unavailable after drain. Error results contain fixed codes only. This lifetime rule does not erase strings that the JavaScript engine or the caller retains.
-
-Close aborts and drains issued headers and response bodies before it reports containment. A failed cancellation cannot report successful closure. Closing after a remote write preserves native uncertainty or completed native evidence. It promises no remote rollback. The shared privacy and permission owners contain surviving offscreen producers. Production enrollment remains disabled until its separate release gates pass.
-
-
-## Pre-enrollment runtime credentials
-
-Workspace start detaches bounded authentication before command admission. The authenticated background gateway sends it to the exact offscreen document. The executor constructs the creation handle synchronously before acknowledgement. Its job retains the execution handle and safe status only.
-
-The allocation journal contains no authentication. Runtime snapshots and idempotency records contain no credentials, selected URLs, account names or raw error text. The background clears its credential reference after command settlement. The execution clears its credential reference after request drain. These rules cannot erase strings that callers or the JavaScript engine retain.
-
-Origin removal and local-data erasure revoke the exact allocation lifetime before containment. Phase advancement does not escape revocation. A failed native revocation still requires a containment attempt and prevents successful privacy completion. Missing native authority cannot authorize adoption of a surviving producer.
-
-The security-only test Port accepts workspace start for lifecycle proof. Production pages receive no workspace start authority from this change. Profile activation, enrollment and credential persistence remain separate release gates.
-
-
-## Temporary allocation refusal
-
-Workspace creation distinguishes an explicit 423 refusal from an unknown remote outcome. Only exact native refusal evidence restores the same plan for another exclusive MKCOL. The transition grants no ownership and cannot select a different root. A later collision preserves the remote folder and its files. Unknown outcomes cannot adopt an existing folder.
-
-
-## Automatic sync retry authority
-
-Retry metadata contains native identities, deadlines, counters and cursor positions. It contains no credentials, remote URLs, source names or raw exceptions. The wake-up owner reads connection metadata only. Existing admitted execution resolves credentials and checks permission before each request.
-
-Every automatic claim requires current enrollment and exact active connection authority. A different connection incarnation cannot inherit old work. Recovery preserves unknown remote outcomes and requires the native operation lock. Local erasure prevents delayed maintenance from recreating native state.
-
-An alarm or a deadline grants no permission to send data. Temporary refusal receives a bounded delayed retry. Authentication, access, storage, source and internal failures require explicit action. All retained source evidence remains under existing queue ownership.
-
-
-## Checked enrollment credentials
-
-Checked enrollment derives its endpoint and account from one exact native ready source. It prepares credential protection outside IndexedDB transactions. Its final transaction rechecks source identity and readiness under connection admission and the persistence mutation permit. Crypto or transaction failure preserves source evidence without partial credential installation.
-
-New checked connections retain the exact workspace identity. Credential additional data binds that identity with the existing endpoint, account, profile and connection lifetime. Legacy experimental credentials retain their previous context. Same-binding authentication updates preserve checked workspace identity. Repeating enrollment cannot replace the installed credential.
-
-The enrollment receipt contains native identity and binding metadata only. It contains no authentication, raw provider error, catalog payload or media. It remains in sync_connection under existing backup, Settings transfer, diagnostics and remote-export exclusions. Verified local-data erasure removes the receipt with the connection.
-
-Activation requires the owner-controlled native ready source. The browser fixture supplies explicit test-only ingress after creation requests drain. No production Settings or Start authority enters through this fixture. Production Settings and public Start ingress remain separate gates.
-
-
-## JOIN selection and credential lifetime
-
-The native JOIN intent contains only selected endpoint, account, local lifetime and bounded workspace identity. Existing sync_connection export exclusions and erasure ownership apply. Credentials remain in the read-only workflow until issued IO drains. They never enter native readiness, catalog results or fixed errors.
-
-Each request checks exact native checking authority and current origin permission before dispatch. Permission waits cannot preserve stale native authority. The workflow checks permission again after drain and before readiness completion. Active close revokes its native lifetime even if its checking revision advanced. Failed revocation does not excuse request drain or permit a clean containment result.
-
-A drained failed check retains retryable native evidence. A cancelled check cannot authorize enrollment. The common atomic installer accepts only exact native ready sources and retains the workspace-bound credential context. Structural identity supplied by a caller does not establish remote verification.
-
-No production ingress enters through the JOIN test fixture. The unified runtime owns producer containment, permission events and activation handoff. Production ingress remains a closed release gate. Native readiness records a checked observation, not a guarantee against later hostile server changes.
-
-
-## Unified workspace handoff authority
-
-Workspace runtime commands carry a strict source kind and identity. Disposable snapshots contain source kind, incarnation, revision and fixed status only. They contain no credentials, selected URL, account, marker text or catalog payload. CREATE and JOIN share the existing executor slot and request containment owner.
-
-Permission queries read one native selection and check its immutable binding around the browser permission wait. Phase advancement cannot escape kind and lifetime checks. Permission removal and erasure revoke either native source before producer containment. Failure to revoke does not excuse a containment attempt or permit successful privacy completion.
-
-Explicit enrollment requires native ready evidence and current origin permission. The coordinator refuses running or unsafe execution. It requires challenge-bound executor absence or acknowledged stop before invoking the common atomic installer. Receipt replay cannot replace installed credentials. Production pages gain no enrollment authority through the security-only test Port.
-
-Each checked queue execution verifies its exact retained workspace identity through bounded marker reads. It uses the current tracked provider after native claim. A mismatch or missing marker cannot cause remote initialization, overwrite, cleanup or original-file writes. Temporary refusal follows the existing delayed queue policy. Invalid identity preserves local files and requires explicit action.
-
-The verifier establishes an observed identity, not future server stability. Production Settings and public Start ingress remain closed release gates.
-
-
-## Sync metadata and retained originals
-
-Soft Trash keeps the original files and dependency ownership. Restore does not grant file replacement authority. Incoming original reuse requires native predecessor admission and comparison of the actual bytes with the selected operation digest. A matching size, MIME type or stored digest is insufficient. An existing resource reader protects reused files until the publication journal retains them. Failed preparation removes only its new staging files.
-
-Screenshot byte comparison occurs before native publication. The result binds to the predecessor metadata digest and native revision checks. A changed original still requires source replacement admission. An exact retained dependency in Trash can support a checked project replica. New local project source selection still requires restoration. These rules grant no remote deletion or local unload authority.
-
-
-### Manual project binary recovery
-
-Experimental project sync uses the existing backup metadata policy. Frozen native snapshots can retain effect Blobs, project thumbnails and presentation files. Ready journals retain only JSON metadata and exact staged file references. Native publication reads and validates those files before its write transaction. Effect verification validates actual binary content before publication.
-
-Incoming project preparation downloads only resources required for editing. Export-only review resources and saved export bodies remain remote until another supported operation needs them. Originals and saved exports remain ordinary files for an independent DAV client.
-
-Completed receipt replay does not require temporary files. Cleanup follows existing claims and native ownership. A publication receipt alone grants no authority to remove local source data. No project metadata, review content, file bytes or staged references enter diagnostics through this change.
-
-
-## Shared secret session and recovery
-
-The concrete `composition/persistence/secret-protection` owner coordinates the shared profile, session and participant transitions. AI provider storage and WebDAV credential storage remain domain adapters. The shared owner preserves the existing AI profile storage key and verifier identity. Each domain retains its existing envelope AAD. A WebDAV protected credential contains a profile binding and ciphertext. It contains no local decrypt key. Transparent credentials retain local encryption when the user does not enroll them.
-
-Participation is independent of profile existence. A participant opt-out does not change another participant. A phrase change covers every enrolled participant. An AI schema reset removes only AI participation. The shared forgotten-phrase reset removes all enrolled credentials and the profile. A connection without its credential requires explicit credential replacement.
-
-The dedicated native `secret_protection` store contains control state and an encrypted transition journal. The journal stores target ciphertext and exact source selections. A non-exportable random recovery key protects the journal payload. The journal never contains a phrase, a derived key or source transparent key material. An AI transparent target retains its existing random-key storage tradeoff. Recovery aborts an undecided target or completes the exact committed target. Invalid recovery evidence closes admission.
-
-Background issues disposable credential leases to the current offscreen executor. Each lease binds the worker, offscreen startup, executor, protection epoch and exact connection identity. The credential bridge accepts only the canonical offscreen sender. The bridge checks native authority around permission and decrypt waits. Actual HTTP dispatch also checks the stable durable epoch under the existing admission lock. Credential bridge requests and responses exclude their payloads from traces and diagnostic capture.
-
-Lock closes admission before it stops and drains the executor and response bodies. Failed containment cannot produce successful lock or privacy completion. Worker startup changes the durable epoch and drains a surviving executor before it grants replacement leases. The fixed `secrets-locked` result does not mean an incorrect server password. An explicit unlock resumes eligible blocked work. It preserves user pause and checkpoint intervals. A consumed sync unlock intent can request an interval bypass once for its exact current selection.
-
-Erasure reserves credential admission synchronously. It drains sync before it acquires the exclusive writer lock for cleanup. It removes native credentials, the journal and recovery keys even when preferences remain. If the user preserves enrolled AI secrets, erasure retains their shared profile. The service clears its unlocked key and disposable leases. Backup, Settings transfer and remote serializers exclude shared protection records and the native journal.
-
-## Local Design Review feedback
-
-Design Review retains authored feedback, page evidence and bounded PNG previews in local storage. Session-only bindings identify the native tab. A document lease and a revision reject stale writes after navigation or deletion. The session owner acknowledges a save only after storage accepts the write. Failed writes retain the last accepted data. Unavailable page elements never cause automatic feedback deletion. Explicit feedback deletion or Clear removes the selected authored records.
-
-Feedback actions accept native trusted clicks and the existing private mouse bridge. Synthetic page clicks cannot remove retained feedback. Preview images remain inside closed, non-clonable, non-serializable shadow roots. Public host attributes and children contain no raster URL. The user can explicitly export the complete session as text or PDF. Automatic sync, Library and backup omit these local records. Verified local-data erasure excludes new commands, drains accepted writes, revokes leases and removes local records and session bindings.
-
-## Vector SVG admission
+Remove this metadata even when preferences remain. Removing an entry leaves its Library image intact. Reject missing or trashed materials. Insertion retains frozen bytes and provenance without another Library card.
 
 Vector catalog settings, collections, presets, and cached artwork remain local in `editor_vector_library`. Settings transfer does not serialize these records.
 
-The editor applies one preparation policy to local SVG, Iconify artwork, catalog results, and restored vector definitions. Strict admission checks the source size before parsing and enforces the existing SVG profile and geometry limits. Scripts, event handlers, HTML, CSS, resource references, and unsupported SVG features cause explicit refusal.
+Check all SVG sources, including Iconify, catalog content and restored definitions, before Fabric projection. Bound size before parsing and check geometry. Refuse scripts, handlers, HTML, CSS, resource references and unsupported features. Apply isolated DOMPurify with explicit tags, attributes and namespaces. Preserve admitted whitespace without restoring stripped content. Normalize again and refuse changes to canonical artwork, geometry, palette slots or capabilities.
 
-The platform SVG sanitizer applies DOMPurify to admitted canonical SVG with explicit tag, attribute, and namespace limits. The editor normalizes the sanitized result again. It rejects any change to canonical artwork, geometry, palette slots, or capabilities. Security decisions do not use `DOMPurify.removed`.
+Neither `DOMPurify.removed` nor a matching stored digest proves safety.
 
-An isolated sanitizer preserves admitted attribute whitespace before DOMPurify checks each attribute. It does not override attribute admission or restore removed content.
+[Quick actions](../../apps/extension/src/contracts/quick-action-appearance.ts) can retain configured text, URLs, raster backgrounds and icons. Limit backgrounds to 2 MiB and normalized PNG icons to 64 pixels per side. Exclude automatic page metadata and captured pixels. Reset or deletion removes appearance. Keeping preferences preserves it.
 
-Definition identities use the existing canonical serialization, independently of DOMPurify serialization. The editor checks restored definitions before Fabric projection, even when their stored digest matches. Palette previews, movement, and resizing do not invoke the sanitizer. Existing DOM-free storage codecs retain their structural and digest checks.
+Transfer removes and disables embedded artwork. Reject embedded artwork on import. Exclude presets from sync, automatic exports and diagnostics. Check dimensions and combined raster size before allocation. Desktop decoration reads no page data.
+
+## Diagnostics
+
+Use the [diagnostic sanitizer](../../packages/platform/src/observability/diagnostics/sanitizer.ts) for logs, traces, retention and export. Repeat sanitization at each final sink. Limit exceptions to `diagnosticSanitizerOwners`. Keep predefined codes, safe summaries and bounded metrics. Exclude raw errors, user content, identifiers, URLs, attachments, transcripts and media. Backup failures expose only phase, reason and byte metrics.
+
+| Local record | Retention and use |
+| --- | --- |
+| [Maintenance](../../apps/extension/src/composition/persistence/library-lifecycle/maintenance-log.ts) | Keep predefined operations, reasons, UTC times and metrics. Reconstruct messages locally. Merge consecutive identical blocked, failed or skipped outcomes within one minute. Retain first and last times and counts. History cannot authorize repair or deletion. |
+| [Runtime log](../../apps/extension/src/composition/persistence/diagnostics/runtime-log.ts) | Keep UTC times, level, context, namespace, sanitized summaries and repeat or drop counts. Admit up to 64 events per one-second batch. Bound the next batch during slow writes. Count overflow. |
+| [Event history](../../apps/extension/src/composition/persistence/diagnostics/event-history.ts) | Limit ZIP archives to 50 MiB plus 1 MiB of active JSONL. Rotate on append after a UTC day or size boundary. Remove the oldest archives first. |
+
+Limit each recent view to 512 rows and 256 KiB. Exclude entries older than 14 days from views and exports. Trim on writes. Idle storage can retain expired data. Read without repairs. Never poll for cleanup.
+
+Accept offscreen submissions only from the exact document. Reconstruct inputs in background. Acquire erasure admission before each batch and reload under a cross-context lock. Drop failed writes without retries, recursive logging or interruption of product work.
+
+Explicit filtered JSONL and full ZIP exports must sanitize again. Bound inflation and process one numbered segment at a time. Exclude logs from sync and backup. Remove them even when preferences remain.
+
+## Library synchronization
+
+Before connection, disclose that WebDAV and S3 receive the entire Library. This includes existing and new originals, projects, saved history, exports, both folder trees, empty folders and placements. Server readers can see files, folder names and former locations. Local credential protection adds no remote encryption.
+
+The device can retain a catalog and fetch files on demand. Check [local availability](../../apps/extension/src/workflows/sync-transfer/local-only.ts) before the switch to local-only mode. Disconnecting leaves server copies intact.
+
+### Connection and workspace
+
+Show the HTTPS destination before requesting permission. Bind it to one provider. An address change requires another connection. Keep credentials, connection records and journals out of backup, settings transfer, remote data and diagnostics.
+
+Keep authentication only in memory until checked enrollment. Send bounded input through the authenticated background channel to the exact offscreen document. Clear references after command settlement and request drainage. JavaScript can retain copies.
+
+| Operation | Required evidence |
+| --- | --- |
+| [CREATE](../../apps/extension/src/workflows/sync-transfer/workspace-create.ts) | Save the parent, account, generated child, workspace identity and applicable S3 address before dispatch. Bind each step to the same lifetime and revision. Before conditional creation, freeze a marker with only protocol fields and random identifiers. Never overwrite or adopt an existing folder on uncertainty. Only an explicit HTTP 423 response permits another exclusive MKCOL on the same plan. Preserve collisions and unknown outcomes. |
+| [JOIN](../../apps/extension/src/workflows/sync-transfer/workspace-join.ts) | Check the selected endpoint, account and workspace through read-only requests. After drainage, recheck permission before recording readiness. Preserve evidence after failure. Cancellation cannot authorize enrollment. |
+| [Enrollment](../../apps/extension/src/composition/persistence/remote-connection/store.ts) | Require explicit Settings approval, the exact ready selection, current permission and verified executor absence or stop. Install protected credentials and a metadata receipt atomically. Preserve evidence on failure. Replay cannot replace installed credentials. |
+| [Queue execution](../../apps/extension/src/workflows/sync-transfer/queue.ts) | Recheck the retained marker at every run. A mismatch or missing marker prevents initialization, overwrite, cleanup and original writes. Remote contents can change after verification. |
+
+CREATE and JOIN share one executor. Keep only source kind, identity, revision and predefined status in progress messages. Reject late commands after revocation or erasure. Test routes confer no production authority.
+
+[Check each request](../../apps/extension/src/workflows/sync-transfer/connection-requests.ts) against the current lifetime, root, account, protection epoch and origin permission. Repeat checks across permission waits. Remote metadata cannot choose a destination. Omit cookies and reject redirects. Add authorization only after admission.
+
+On closure, revoke authority and drain requests and response bodies even if revocation fails. Report any failure. A local stop cannot undo remote writes.
+
+### Provider limits
+
+| Transport | Request and response policy |
+| --- | --- |
+| [WebDAV](../../apps/extension/src/workflows/sync-transfer/webdav.ts) | Allow explicitly selected private HTTPS roots. Require valid TLS certificates in production. Use tsdav and native `GET` streams. Limit metadata to 8 MiB per response before XML parsing. Allow 64 MiB per catalog listing and 8 MiB between response boundaries. |
+| [S3](../../apps/extension/src/workflows/sync-transfer/s3-transport.ts) | Use the selected existing bucket, region, canonical prefix and slash delimiter. Sign headers with `AwsV4Signer`. Keep the secret in memory and keys out of URLs. Limit each XML page to 4 MiB, 32,000 elements and 12 levels. Treat continuation tokens as opaque. |
+
+Check the complete listing or S3 page before returning entries. A refusal or incomplete result cannot prove an empty workspace. Disable independent transport retries. Abort only multipart uploads from the current attempt. Loss of access blocks cleanup. Incomplete uploads can remain until a bucket policy removes them.
+
+### Folders and file selection
+
+Use `.sniptale/<spaceHash>/folders-v1/<digest>.json` for folder records. Moving a card changes metadata only. Older clients can miss folder changes. Keep view and cache choices local. Exclude folder details from support copies, settings transfer, diagnostics and traces. Check identity, size, membership, parents, depth and duplicates before accepting incoming trees.
+
+The recorder keeps the tree and project list in a closed shadow root. Reject simulated clicks. The page can see the current project name in the sidebar header.
+
+Bind each request to the document, allowed operation, selection and random channel. Review can preview an active video. Reject auxiliary recordings and Trash in this flow. Completion cannot transfer authority to another document.
+
+Backup can include names and placements. Check the same selection and folder requirement at completion. ZIP paths require explicit selection and checked relative names.
+
+For each ZIP, share a [budget](../../apps/extension/src/composition/archive-transfer/contracts.ts) of 25,000 original reads and 64 GiB of declared sizes. Check both cumulative counters before each request, including missing or damaged files. Stop on missing receipts or decreasing counts. Preserve received originals on failure.
+
+### Publication and recovery
+
+Follow [synchronization rules](../architecture/storage-state-authority.md#synchronization). A native capture can retain immutable screenshot bytes and project resources. Prepared operations retain portable metadata and checked file references. Published operations retain compact facts and pins. Exclude credentials and headers throughout.
+
+Keep unpublished claims on cancellation. Require current remote integrity and native retention checks before releasing pins. Invalid evidence blocks cleanup.
+
+Check actual bytes and digests before preparation and settlement. Match the predecessor and revision before reusing a protected original. Size, MIME and stored hashes alone cannot prove identity.
+
+Trash preserves dependencies. A replica can use an exact retained dependency. New local selection needs restoration. Restore alone cannot replace a file.
+
+Download only project resources necessary for editing. Defer export-only files until needed. Journal exact references and bounded metadata without inline media. Check binary contents before publication.
+
+Commit native ownership, causal state and receipt together. Retry refused records without blocking unrelated recovery. Replay a committed receipt without temporary files or duplicate publication. A receipt cannot authorize source deletion.
+
+### Retry and queue history
+
+Require current enrollment, active connection and the operation lock for recovery. Preserve uncertain remote outcomes. Retry temporary refusal after a bounded delay. Require explicit action for authentication, access, storage, source or internal failures. An alarm, deadline or cursor grants no network access. Keep only identities, deadlines, counters and positions in retry metadata.
+
+Show plain source labels, timestamps and predefined states in Settings. Exclude labels from diagnostics. Deliver only predefined stages, codes, source digests, sequences, attempt UUIDs and bounded gap counts to local history. Accept only hints from offscreen. The [background receiver](../../apps/extension/src/background/application/diagnostics/ports.ts) merges duplicates, permits four pending streams and reads native events.
+
+Hold one mutation permit through archive and recent log writes and acknowledgement. Recheck enrollment and retained evidence before advancing the cursor. Preserve evidence on failure. Keep discovery state local. It cannot authorize settlement or deletion.
+
+## Local erasure
+
+Use the [erasure inventory](../../apps/extension/src/composition/persistence/privacy-erasure/inventory.ts) and [participants](../../apps/extension/src/composition/persistence/privacy-erasure/participants.ts). Reserve exclusion before queuing writes, including prompt changes and diagnostic batches. Block new producers. Cancel and drain capture, AI jobs, sync, active writers and temporary transfers before exclusive cleanup. If sync containment fails, preserve files and credentials and report failure.
+
+Clear unlocked keys and leases. Remove native credentials, transition journals and recovery keys even when preferences remain. Keep the shared profile only for explicitly preserved enrolled AI secrets.
+
+Remove registered browser data, IndexedDB stores, OPFS objects, Trash, caches, staging, recovery and legacy records. Apply the selected preservation options. Check absence before reporting success. Delayed writes cannot recreate removed data.
+
+## Local Desktop export
+
+Only top-level Gallery can submit `NATIVE_APP_RENDER`. Require a trusted Windows controller, optional `nativeMessaging`, a separate Gallery grant for `http://127.0.0.1/*` and explicit job consent. The result verification token expires after 60 seconds or loss of the live session.
+
+Send only the complete video, sound and supported background recipe. Limit total input and output separately to 16 MiB. Only the [background transport](../../apps/extension/src/background/runtime/native-app/render-transfer.ts) can send the bearer ticket to `/render-jobs-v1/block` on IPv4 loopback.
+
+Each ticket permits one block up to 1 MiB for 30 seconds. Omit ambient credentials and caching. Reject redirects, ranges, compression and incorrect lengths. Check block and complete SHA-256 digests.
+
+The private job record binds the approved snapshot, job and result to a random generation. Exclude media bytes and block tickets. Match the generation against local browser storage before resuming. Restart interrupted downloads from byte zero.
+
+Permission loss clears the local generation. Loss of permission or trust and explicit Quit stop automatic recovery. Erasure waits for transfer shutdown and temporary file removal. Never acknowledge a missing, replaced or unverified result. Exclude tickets, headers and network responses from diagnostics.
+
+## Paired local render server
+
+[Pairing](../../apps/editor/render-pairing.mjs) starts with public data only. Require permission for the local port host or the selected HTTPS host. Omit ambient credentials and reject redirects. Check Host and extension Origin on each POST. Require matching comparison codes and approval in the extension and terminal within 60 seconds. Address, port and extension ID alone grant no access.
+
+### HTTPS proxy
+
+Use a dedicated TLS listener with a valid certificate for the exact public origin. Keep the [Node listener](../../apps/editor/render-host.mjs) on 127.0.0.1. Pass `--port N --https-origin https://host[:port]` to `render-server`. Use lowercase ASCII host labels. Omit the default HTTPS port, path, credentials, query and fragment.
+
+Give the proxy and the server a separate random 32-byte credential. Set `SNIPTALE_RENDER_PROXY_TOKEN` to 64 lowercase hexadecimal characters only for this process. The command removes the variable before it starts a child. Exclude credentials from arguments, URLs, logs, project data and browser settings.
+
+Forward only POST requests to `/render-jobs-v1/pair` and `/render-jobs-v1/exchange`. Reject other hosts and cleartext requests. Replace any client value of `X-Sniptale-Render-Proxy` with the credential. Set one `Host` header to the public host and any nondefault port. Preserve the extension Origin, the exact content length and the JSON content type. Disable redirects, compression, caches and request logging. Ignore forwarded address headers.
+
+The host checks both values before reading the body. The credential identifies the trusted proxy. It cannot authorize a project transfer. Use a fresh credential if the proxy changes. Never expose the editor, CLI, MCP or browser control routes.
+
+### Access and retention
+
+Store the non-extractable P-256 private key and public pairing record in IndexedDB under `render-server-trust` for this installation. Check the revision to prevent late approval after revocation. Keep the server private key in memory. Access ends after 24 hours or server shutdown. After restart, use the same address, listener port and installation to pair again and recover a job. A local connection cannot recover an HTTPS job.
+
+[Web Crypto](https://www.w3.org/TR/WebCryptoAPI/) provides ECDH, HKDF and AES-GCM. Bind separate directional keys and the comparison code to the complete pairing record. Encrypt commands and media. Give each message a unique ID and at most 30 seconds.
+
+Check the ticket, direction, length and SHA-256 digest for every block. Permit one block up to 64 KiB per ticket. Limit all inputs together to 16 MiB and the result separately to 16 MiB.
+
+The [paired server](../../apps/editor/render-state.mjs) accepts one job at a time. SQLite holds unencrypted media during transfer and before delivery. The server operator and programs under the same OS account can read it. Exclude keys, codes, tickets, paths and media from diagnostics.
+
+Remove inputs when rendering starts. Remove the result after confirmation or cancellation. Incomplete transfers expire 24 hours after preparation. Completed files expire 24 hours after completion.
+
+Retain metadata without media for at most seven more days. Status reads cannot extend retention. On startup, remove expired data.
+
+Revocation removes local trust and stops recovery. Request cancellation only while access remains valid. Never send cleanup requests after [permission loss](manifest-permissions.md#local-render-server). Retention limits still apply if delivery fails. Preserve files in Library.
+
+### System MP4 check
+
+Only the [local engine](../../apps/editor/render-ffmpeg.mjs) runs the cancellable synthetic check. The extension, CLI and MCP cannot supply commands, program paths or media.
+
+On Linux, check `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`. Require root ownership of both files and parent directories. Reject links and group or public write access. Require matching releases and build configurations. The package includes neither program.
+
+Start processes directly with a constant set of arguments and a minimal environment. Use only local files and pipes. Bound sizes, captured output and run time. Remove the temporary directory after the last process closes. Keep paths and process errors local. WebCodecs remains available independently.
+
+### Managed MP4 export
+
+The [capability ticket](../../apps/editor/render-bridge.mjs) sends no project data and grants no export or file write. Require a new ticket for the command, current document, saved version, output profile and frame rate. A failed check or missing encoder prevents upload. Recheck system files before encoding. A changed installation invalidates approval.
+
+Both balanced server MP4 routes require one 12-second AVC video at 160 × 90 and 10 frames per second. Allow only a solid background and the complete original mono AAC-LC track at 48 kHz. Keep the source rate and balanced preset. Refuse an unsupported MP4 request without switching to WebM or browser output. Ordinary WebM export does not start FFmpeg.
+
+The isolated renderer sends 120 opaque RGBA frames to FFmpeg on standard input. Standard output contains video-only AVC in MP4. Provide no project file, audio, output path or network input to FFmpeg. The renderer copies the original AAC packets and checks the result. The host checks the encoded video.
+
+On page closure, stop the process and wait for exit before releasing the job. Preserve published output after a lost reply.
+
+### Managed MP4 size target
+
+Allow the size profile only in the managed editor or a Gallery with an approved local server. Check the saved projection and complete source before transfer. Reject unsupported edits, private events and insufficient budgets. Require an explicit size request. Limit input and recipe together to 16 MiB. Apply a separate 16 MiB limit to the output.
+
+Send only encoder settings to the private WebCodecs probe. Give it no file or publication rights. Bind the plan and bitrate to the active ticket or paired connection. Check them again against the received source. Never pass the project or frames to a system process for this profile.
+
+For a static window, bind the verified file to one internal key. Reject other keys. Never open a URL or grant network access to the isolated page. Release the decoder on completion, cancellation or failure.
+
+Allow progress only before output transfer and only for increasing frame counts. Keep the 30-second idle timeout and a 180-second job deadline. Check the receipt, decoded sample times, frame grid and complete AAC copy before publication. A lost reply must preserve the original file. Release the writer only after the session accepts the result.
+
+### Paired size approval
+
+Use the existing sealed connection for `size-v1`. Limit the request to the encoder plan and bitrate. Exclude project IDs, names, source hashes and media. The extension worker checks the initiating document, connection, revision and complete selection. The server requires the same parameters at preparation. A changed target, bitrate or session invalidates approval for that transfer.
+
+Only **Export MP4 on server** authorizes the upload. Bind approval to one job for up to 60 seconds. Keep the approved bitrate with the pending plan. Reject old block tickets after a change of approval. A user can resume a partial transfer after a new check of the same plan. Preserve the original fingerprint. Check the complete output and source audio before the library commit. Acknowledge only after this commit.
+
+### Paired MP4 export
+
+Only Gallery can request `mp4-v1` on an approved connection. **Check MP4 support** sends no project data. The [server approval](../../apps/editor/render-state.mjs) binds the encoder to one connection, specific profile and job in memory for up to 60 seconds. Restart, new pairing or a changed profile invalidates it. An older host can refuse this check and still accept WebM.
+
+Require separate user approval through **Export MP4 on server**. CLI and MCP cannot approve Gallery transfers. Check the current connection and profile before a new upload or continuation. Recheck each grant and block. Keep a pending job on its approved profile when dialog settings change.
+
+After a lost start reply, query the saved job. The same owner can cancel or fetch a completed file by job ID without another encoder check. Before Library publication, [Gallery](../../apps/extension/src/workflows/video-review/server-delivery.ts) checks all video frames, audio packets and timestamps against the approved request. Compare [AAC data](../../apps/extension/src/workflows/video-review/server-mp4.ts) with the original. Refuse publication and acknowledgement on failure.

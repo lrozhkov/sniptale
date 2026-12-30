@@ -16,6 +16,8 @@ import {
 } from './validation';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import { createCanvasComment } from './comments';
+import { readSpeedRamps } from './speed-ramp-storage';
+import { createReviewPrivacy } from './annotation-effects/shape';
 
 const source = { duration: 10, width: 100, height: 50, mimeType: 'video/webm', size: 1000 };
 const annotation = { id: 'a', text: 'Comment', anchor: { kind: 'point', time: 1 } };
@@ -1126,4 +1128,127 @@ it('rejects repeated or mismatched identities in a persisted recut', () => {
   expect(parse(step, cut)).toBeNull();
   expect(parse({ ...step, after: { ...cut, id: 'b' } })).toBeNull();
   expect(parse({ ...step, after: { ...cut, kind: 'speed', rate: 2 } })).toBeNull();
+});
+
+it('refuses a speed profile instead of flattening it in legacy Review and Redo', () => {
+  const edit = {
+    id: 'speed',
+    kind: 'speed',
+    rate: 4,
+    audio: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+  };
+  const advancedContent = createQuickEditAdvancedContent();
+  const baseline = { annotations: [], edits: [edit], canvasComments: [], advancedContent };
+  expect(parseReviewDocumentBaseline(baseline, 10)).toEqual(baseline);
+  const op = { id: 'o', at: 1, target: 'edit', before: null, after: edit };
+  expect(parseReviewOperation(op, 10)).toEqual(op);
+  for (const ramp of [{ version: 2 }, null, {}, undefined]) {
+    const after = { ...edit, ramp };
+    expect(parseReviewDocumentBaseline({ ...baseline, edits: [after] }, 10)).toBeNull();
+    expect(parseReviewOperation({ ...op, after }, 10)).toBeNull();
+    expect(parseReviewOperation({ ...op, before: after, after: null }, 10)).toBeNull();
+  }
+});
+
+it('refuses a damaged privacy phase even after the last speed edit is gone', () => {
+  const shape = createReviewPrivacy(2, 2.4, 0, 'cover');
+  const span = { start: 2, end: 3, offset: 0, rate: 4 };
+  const content = (anchor: typeof span) => ({
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [{ ...shape, visualAnchor: [anchor] }],
+    },
+  });
+  const doc = { annotations: [], edits: [], canvasComments: [], advancedContent: content(span) };
+  expect(parseReviewDocumentBaseline(doc, 10)).toEqual(doc);
+  const damaged = { ...span, ramp: { version: 2 } };
+  const after = content(damaged);
+  expect(parseReviewDocumentBaseline({ ...doc, advancedContent: after }, 10)).toBeNull();
+  const op = { id: 'o', at: 1, target: 'advancedContent', before: doc.advancedContent, after };
+  expect(parseReviewOperation(op, 10)).toBeNull();
+  expect(parseReviewDocumentBaseline(doc, 10)).toEqual(doc);
+});
+
+it('admits a calculated plateau only for versioned history and keeps immutable reads separate', () => {
+  const ramp = {
+    version: 1,
+    mode: 'duration',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+    windowStart: 0,
+    windowEnd: 2,
+  };
+  const after = {
+    id: 'speed',
+    kind: 'speed',
+    rate: 7.4 / 1.4,
+    audio: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    ramp,
+  };
+  const raw = { id: 'o', at: 1, target: 'edit', before: null, after };
+  const retained = parseReviewOperation(raw, 10, 'retained', readSpeedRamps)!;
+  expect(retained).toEqual(raw);
+  expect(getAdmittedReviewOperation(retained, 10, readSpeedRamps)).toBe(retained);
+  expect(getAdmittedReviewOperation(retained, 10)).toBeNull();
+  expect(parseReviewOperation(retained, 10)).toBeNull();
+  expect(parseReviewOperation(retained, 9, 'retained', readSpeedRamps)).toBeNull();
+  expect(parseReviewOperation(raw, 10, 'transient', readSpeedRamps)).toEqual(raw);
+  const advancedContent = createQuickEditAdvancedContent();
+  const baseline = { annotations: [], edits: [after], canvasComments: [], advancedContent };
+  expect(parseReviewDocumentBaseline(baseline, 10, readSpeedRamps)).toEqual(baseline);
+  const { ramp: _, ...plain } = after;
+  expect(parseReviewOperation({ ...raw, after: plain }, 10, 'retained', readSpeedRamps)).toBeNull();
+  for (const patch of [
+    { rate: 4 },
+    { rate: 0 },
+    { kind: 'cut' },
+    { ramp: { ...ramp, version: 2 } },
+    { ramp: { ...ramp, windowEnd: 1 } },
+    { ramp: { ...ramp, sourceEnd: 11 } },
+  ])
+    expect(
+      parseReviewOperation(
+        { ...raw, after: { ...after, ...patch } },
+        10,
+        'retained',
+        readSpeedRamps
+      )
+    ).toBeNull();
+  const timeline = { ...raw, before: advancedContent, after: advancedContent };
+  const remove = { before: after, after: null };
+  for (const batch of [
+    { ...timeline, target: 'timelineInsertBatch', edits: [after] },
+    { ...timeline, target: 'timelineDeleteBatch', edits: [remove] },
+    {
+      ...timeline,
+      target: 'timelineInsertBatch',
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      edits: [{ kind: 'replace', before: after, after: { ...after, audio: 'mute' } }],
+    },
+    {
+      id: raw.id,
+      at: raw.at,
+      target: 'editBatch',
+      operations: [remove, { before: { ...after, id: 'other' }, after: null }],
+    },
+  ]) {
+    expect(parseReviewOperation(batch, 10)).toBeNull();
+    expect(parseReviewOperation(batch, 10, 'retained', readSpeedRamps)).toEqual(batch);
+  }
+  ramp.curve = 'linear';
+  expect(retained).toMatchObject({ after: { ramp: { curve: 'smooth' } } });
 });

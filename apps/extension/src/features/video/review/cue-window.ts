@@ -1,5 +1,10 @@
-import type { ReviewTimeSegment } from './timeline';
-import { projectReviewVisualAnchor, type ReviewVisualPlacement } from './visual-anchor';
+import { reviewSegmentResultTime, type ReviewTimeSegment } from './time-segment';
+import {
+  projectReviewVisualAnchor,
+  resultAtVisualPhase,
+  visualPhaseAt,
+  type ReviewVisualPlacement,
+} from './visual-anchor';
 
 export function reviewCueWindow(
   segments: readonly ReviewTimeSegment[],
@@ -23,7 +28,7 @@ export function reviewCueWindow(
   let last = index;
   while (first > 0 && segments[first - 1]!.kind !== 'cut') first--;
   while (last + 1 < segments.length && segments[last + 1]!.kind !== 'cut') last++;
-  const anchor = part.resultStart + (sourceTime - part.sourceStart) / part.rate + offset;
+  const anchor = reviewSegmentResultTime(part, sourceTime) + offset;
   return {
     anchor,
     start: Math.max(segments[first]!.resultStart, anchor - before),
@@ -114,9 +119,7 @@ export function reviewAnchoredCueWindows(
     runCursor = runIndex;
     const prevGroup = groups.at(-1);
     const prevSlice = prevGroup?.slices.at(-1);
-    const prevPhaseEnd = prevSlice
-      ? prevSlice.offset + (prevSlice.end - prevSlice.start) * prevSlice.rate
-      : 0;
+    const prevPhaseEnd = prevSlice ? visualPhaseAt(prevSlice, prevSlice.end) : 0;
     if (
       prevGroup &&
       prevSlice &&
@@ -135,7 +138,7 @@ export function reviewAnchoredCueWindows(
     const run = runs[group.runIndex]!;
     const first = group.slices[0]!;
     const last = group.slices.at(-1)!;
-    const anchor = first.start - first.offset / first.rate + offset;
+    const anchor = resultAtVisualPhase(first, 0) + offset;
     const minStart = first.offset > 1e-7 ? Math.max(run.start, first.start) : run.start;
     const hasLaterGroupInRun = i + 1 < groups.length && groups[i + 1]!.runIndex === group.runIndex;
     const maxEnd = hasLaterGroupInRun ? Math.min(run.end, last.end) : run.end;

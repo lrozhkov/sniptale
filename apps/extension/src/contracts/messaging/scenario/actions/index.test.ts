@@ -7,6 +7,48 @@ import {
 } from '../../parsers/boundary';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 
+it('allows only the project picker to deliver validated ancestor paths', () => {
+  const type = MessageType.SCENARIO_LIST_PROJECTS;
+  expect(parseBackgroundRuntimeMessage({ type, folderMode: true })).toEqual({
+    type,
+    folderMode: true,
+  });
+  expect(() => parseBackgroundRuntimeMessage({ type, folderMode: 'true' })).toThrow(
+    MessageContractError
+  );
+  expect(() => parseBackgroundRuntimeMessage({ type, tree: 'files' })).toThrow(
+    MessageContractError
+  );
+  const parent = { id: 'course', name: 'Course', parentId: null };
+  const child = { id: 'week', name: 'Week', parentId: 'course' };
+  const row = { id: 'guide', name: 'Guide', folderId: 'week' };
+  const projectPicker = {
+    enabled: true,
+    incomplete: false,
+    folders: [parent, child],
+    projects: [row],
+  };
+  const response = { success: true, projectPicker };
+  expect(parseRuntimeResponseForMessage(type, response)).toEqual(response);
+  expect(() => parseRuntimeResponseForMessage(MessageType.SCENARIO_GET_SESSION, response)).toThrow(
+    MessageContractError
+  );
+  for (const invalid of [
+    { ...projectPicker, files: [] },
+    { ...projectPicker, folders: [parent, child, { ...parent, id: 'other', name: 'Other' }] },
+    { ...projectPicker, folders: [parent, { ...child, tree: 'files' }] },
+    { ...projectPicker, folders: [{ ...parent, parentId: 'week' }, child] },
+    { ...projectPicker, folders: [child] },
+    { ...projectPicker, projects: [row, row] },
+    { ...projectPicker, projects: [{ ...row, lifecycle: {} }] },
+    { ...projectPicker, projects: [{ ...row, folderId: 'missing' }] },
+  ]) {
+    expect(() =>
+      parseRuntimeResponseForMessage(type, { success: true, projectPicker: invalid })
+    ).toThrow(MessageContractError);
+  }
+});
+
 it('parses scenario capture-step requests on the background runtime boundary', () => {
   const message = parseBackgroundRuntimeMessage({
     type: MessageType.SCENARIO_SAVE_CAPTURE_STEP,

@@ -348,3 +348,19 @@ it('compares potential conflicts and imports the selected duplicate on the serve
   expect(mocks.saveProjectAsset).not.toHaveBeenCalled();
   expect(getState().storage.activeImport?.result?.imported).toBe(1);
 });
+
+it('offers placement after committing media and never republishes an imported file', async () => {
+  const { controller, getState } = createController();
+  const offerImport = vi.fn();
+  const importer = {
+    ...controller,
+    state: { ...controller.state, folders: { offerImport } },
+  };
+  await createImportMediaFilesAction(importer, async (run) => run())([createImage('saved.png')]);
+  const rawId = mocks.saveProjectAsset.mock.calls[0]![0];
+  const ids = ['project-asset:' + rawId];
+  expect(offerImport).toHaveBeenCalledExactlyOnceWith(ids);
+  expect(controller.actions.storage.refresh).toHaveBeenCalledBefore(offerImport);
+  expect(getState().storage.activeImport?.result?.imported).toBe(1);
+  expect(mocks.saveProjectAsset).toHaveBeenCalledOnce();
+});

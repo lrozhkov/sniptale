@@ -1,3 +1,4 @@
+import type { RampFormat } from '../../../features/video/review/speed-ramp-storage';
 import {
   MAX_MEDIA_ARCHIVE_TEXT_ENTRY_BYTES,
   openArchiveReader,
@@ -17,7 +18,7 @@ import {
 import { assertV6MetadataPath, MANIFEST_PATH } from './layout';
 import {
   MEDIA_HUB_BACKUP_PAYLOAD_LAYOUT,
-  MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT,
+  isLinkedLibraryLayout,
   isSharedBackupLayout,
   assertReviewProjectLayout,
   assertCursorAttachmentLayout,
@@ -31,15 +32,18 @@ import { assertArchiveRootMetadataIdentity } from './root-codecs/root-identity';
 import { assertArchiveRootObjectInventory } from './root-codecs/object-inventory';
 import { parsePortableMediaMetadata, type PortableMediaMetadata } from './root-codecs/media';
 import { parseLibraryLifecycle } from '../../../composition/persistence/library-lifecycle/parser';
+import { assertArchiveFolderItems, collectArchiveFolderItems } from './folders';
 
 export interface InspectedMediaHubBackupV6 {
   descriptors: ArchiveRootDescriptor[];
+  folderItems?: ReadonlySet<string>;
   fingerprint: string;
   manifest: MediaHubBackupManifestV6;
   rootKeys: string[];
   linkedProjectKinds?: ReadonlyMap<string, 'image' | 'video-review'>;
   /** An editor launch rejects these projects before restoring anything from the archive. */
   unsupportedReviews?: ReadonlySet<string>;
+  hasRampProjects?: true;
   thumbnailCount: number;
 }
 
@@ -104,7 +108,10 @@ interface ArchiveSourceLink {
 }
 
 interface InspectionAccumulator {
+  reviewReader: RampFormat | undefined;
+  folderItems: Set<string>;
   unsupportedReviews: Set<string>;
+  hasRampProjects?: true;
   directObjects: Map<string, { mimeType: string; size: number }>;
   sharedIds: Set<string>;
   expandedBytes: number;
@@ -117,6 +124,7 @@ interface InspectionAccumulator {
     string,
     ArchiveSourceLink & {
       restoresToLibrary: boolean;
+      recordingGroup: PortableMediaMetadata['entry']['recordingGroup'];
       projectKind?: 'image' | 'video-review';
       reviewSources: ArchiveSourceLink[];
     }
@@ -128,8 +136,10 @@ interface InspectionAccumulator {
   totalRoots: number;
 }
 
-function createInspectionAccumulator(): InspectionAccumulator {
+function createInspectionAccumulator(reviewReader?: RampFormat): InspectionAccumulator {
   return {
+    reviewReader,
+    folderItems: new Set(),
     unsupportedReviews: new Set(),
     directObjects: new Map(),
     sharedIds: new Set(),
@@ -198,25 +208,46 @@ async function inspectRoot(args: {
   const decoded =
     args.manifest.layout === MEDIA_HUB_BACKUP_PAYLOAD_LAYOUT ||
     isSharedBackupLayout(args.manifest.layout)
-      ? await decodeBackupMetadata(args.reader, envelope)
+      ? await decodeBackupMetadata(args.reader, envelope, undefined, args.state.reviewReader)
       : { envelope, expandedBytes: 0 };
   args.state.expandedBytes += decoded.expandedBytes;
   assertBackupByteBudget(args.state.expandedBytes, MAX_EXPANDED_ARCHIVE_METADATA_BYTES, 'read');
-  assertArchiveRootMetadataIdentity(args.descriptor, decoded.envelope.metadata);
+  assertArchiveRootMetadataIdentity(
+    args.descriptor,
+    decoded.envelope.metadata,
+    args.state.reviewReader
+  );
   assertReviewProjectLayout(decoded.envelope.metadata, args.manifest.layout);
   assertCursorAttachmentLayout(decoded.envelope.metadata, args.manifest.layout);
   assertImageHistoryLayout(decoded.envelope.metadata, args.manifest.layout);
   assertLinkedLibraryLayout(decoded.envelope.metadata, args.manifest.layout);
+  if (args.manifest.libraryFolders)
+    collectArchiveFolderItems(
+      args.state.folderItems,
+      args.descriptor,
+      decoded.envelope.metadata,
+      args.state.reviewReader
+    );
   if (
-    args.manifest.layout === MEDIA_HUB_BACKUP_LINKED_LIBRARY_LAYOUT &&
+    isLinkedLibraryLayout(args.manifest.layout) &&
     args.descriptor.rootKind === 'media' &&
     args.descriptor.mediaSubtype === 'library-item'
   ) {
     const metadata = parsePortableMediaMetadata(decoded.envelope.metadata, {
       allowLibraryRelationships: true,
+      reader: args.state.reviewReader,
     });
     const { kind, mimeType, size, source, recordingGroup } = metadata.entry;
-    if (metadata.videoReview && metadata.videoReview.workspace.formatVersion !== 5)
+    if (
+      metadata.videoReview?.workspace.formatVersion === 6 ||
+      metadata.videoReview?.workspace.formatVersion === 7
+    )
+      args.state.hasRampProjects = true;
+    if (
+      metadata.videoReview &&
+      metadata.videoReview.workspace.formatVersion !== 5 &&
+      metadata.videoReview.workspace.formatVersion !== 7
+    )
       args.state.unsupportedReviews.add(args.descriptor.rootId);
     const lifecycle = parseLibraryLifecycle(metadata.entry.lifecycle, {
       storageClass: 'library',
@@ -239,6 +270,7 @@ async function inspectRoot(args: {
       original: { kind, mimeType, size, source, ...(recordingGroup ? { recordingGroup } : {}) },
       reviewSources,
       path: original.path,
+      recordingGroup: metadata.recording?.entry.recordingGroup,
       restoresToLibrary:
         lifecycle != null &&
         (lifecycle.storageClass === 'library' || !!(metadata.workspace || metadata.videoReview)),
@@ -254,7 +286,8 @@ async function inspectRoot(args: {
     await assertArchiveRootObjectInventory(
       decoded.envelope,
       args.reader,
-      args.manifest.sharedObjects ?? []
+      args.manifest.sharedObjects ?? [],
+      args.state.reviewReader
     );
   for (const object of envelope.objects) {
     const objectEntry = args.reader.entry(object.path);
@@ -360,7 +393,11 @@ async function inspectLinkedProjects(
       source.original.mimeType !== link.original.mimeType ||
       source.original.size !== link.original.size ||
       source.original.source.kind !== link.original.source.kind ||
+      source.recordingGroup?.groupId !== link.original.recordingGroup?.groupId ||
+      source.recordingGroup?.role !== link.original.recordingGroup?.role ||
+      source.recordingGroup?.startedAt !== link.original.recordingGroup?.startedAt ||
       source.original.recordingGroup?.groupId !== link.original.recordingGroup?.groupId ||
+      source.original.recordingGroup?.startedAt !== link.original.recordingGroup?.startedAt ||
       source.original.recordingGroup?.role !== link.original.recordingGroup?.role
     )
       throw new Error('Linked project has no matching archive original.');
@@ -378,7 +415,10 @@ async function inspectLinkedProjects(
   return projects;
 }
 
-export async function inspectMediaHubBackupV6(file: Blob): Promise<InspectedMediaHubBackupV6> {
+export async function inspectMediaHubBackupV6(
+  file: Blob,
+  reviewReader?: RampFormat
+): Promise<InspectedMediaHubBackupV6> {
   const reader = await openArchiveReader(file);
   try {
     const manifestEntry = reader.entry(MANIFEST_PATH);
@@ -392,11 +432,14 @@ export async function inspectMediaHubBackupV6(file: Blob): Promise<InspectedMedi
     }
     const manifestText = await manifestEntry.text(MAX_MEDIA_ARCHIVE_TEXT_ENTRY_BYTES);
     const manifest = parseManifestV6(parseBoundedJson(manifestText));
-    const state = createInspectionAccumulator();
+    const state = createInspectionAccumulator(
+      isLinkedLibraryLayout(manifest.layout) ? reviewReader : undefined
+    );
     for (const catalog of manifest.catalogs) {
       await inspectCatalog({ catalog, reader, state, manifest });
     }
     assertManifestTotals(manifest, state);
+    assertArchiveFolderItems(manifest.libraryFolders, state.folderItems);
     assertExactDeclaredEntries(reader, state);
     for (const object of manifest.sharedObjects ?? []) {
       const anchor = state.directObjects.get(object.path);
@@ -416,6 +459,7 @@ export async function inspectMediaHubBackupV6(file: Blob): Promise<InspectedMedi
     );
     return {
       descriptors: state.rootDescriptors,
+      ...(manifest.libraryFolders ? { folderItems: state.folderItems } : {}),
       fingerprint: await createArchiveFingerprint({
         catalogTexts: state.catalogTexts,
         entries: centralDirectoryIdentity(reader.entries()),
@@ -424,6 +468,7 @@ export async function inspectMediaHubBackupV6(file: Blob): Promise<InspectedMedi
       manifest,
       rootKeys: state.rootKeys,
       ...(linkedProjectKinds.size ? { linkedProjectKinds } : {}),
+      ...(state.hasRampProjects ? { hasRampProjects: true as const } : {}),
       ...(state.unsupportedReviews.size ? { unsupportedReviews: state.unsupportedReviews } : {}),
       thumbnailCount: state.thumbnailCount,
     };

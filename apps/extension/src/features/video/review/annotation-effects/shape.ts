@@ -1,8 +1,18 @@
+import { readSpeedRamps, type RampFormat } from '../speed-ramp-storage';
+import { graphicLayerStyleSchema } from './layer-style';
+import {
+  copyGraphicGroups,
+  extendSplitGraphicGroups,
+  graphicCopyMembers,
+  remapCopiedGraphic,
+} from './graphic-groups';
 import { MAX_TOTAL_TEXT_ANCHOR_SPANS, prepareReviewAnnotationAppend } from './types';
 import {
   isGraphicKind,
   isConnector,
   connectorWidth,
+  privacyBlurRadius,
+  privacyBox,
 } from '@sniptale/runtime-contracts/video/rectangle';
 import { nearestBeat, canSnapKey } from '../../audio/rhythm';
 import { liveValues, acceptsLiveMotion } from '../../project/motion/live-region';
@@ -17,6 +27,7 @@ import {
   rectangleProperties,
   sampleRectangle,
   setRectanglePoint,
+  validRectangleOuterTransform,
 } from '../../project/motion/rectangle';
 import {
   anchorReviewVisualBounded,
@@ -25,6 +36,7 @@ import {
   type ReviewVisualPlacement,
   isCanonicalReviewVisualAnchor,
   parseReviewVisualAnchor,
+  resultAtVisualPhase,
   splitReviewVisualAnchor,
 } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
@@ -74,7 +86,22 @@ export function createReviewRectangle(
   };
 }
 
+export function createReviewPrivacy(
+  start: number,
+  end: number,
+  order: number,
+  mode: 'blur' | 'cover'
+): ReviewShapeClip {
+  return {
+    ...createReviewRectangle(start, end, order),
+    privacy: { mode, blurRadius: privacyBlurRadius.initial },
+    ...privacyBox,
+  };
+}
+
 const placement = new Set([
+  'privacy',
+  'layerStyle',
   'id',
   'enabled',
   'kind',
@@ -86,6 +113,8 @@ const placement = new Set([
   'graphicTrack',
   'fullFrame',
   'strokeWidth',
+  'headSize',
+  'outer',
   'keys',
 ]);
 
@@ -93,8 +122,9 @@ export function switchReviewShape(
   clip: ReviewShapeClip,
   kind: ReviewShapeClip['kind']
 ): ReviewShapeClip {
-  if (clip.kind === kind || clip.fullFrame || clip.sourceX !== undefined) return clip;
-  const { strokeWidth, ...base } = clip;
+  if (clip.privacy || clip.kind === kind || clip.fullFrame || clip.sourceX !== undefined)
+    return clip;
+  const { strokeWidth, headSize: _, ...base } = clip;
   return {
     ...base,
     kind,
@@ -102,7 +132,7 @@ export function switchReviewShape(
   };
 }
 
-export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
+export function parseReviewShape(raw: unknown, format?: RampFormat): ReviewShapeClip | null {
   if (
     !isRecord(raw) ||
     Object.keys(raw).some((key) => !placement.has(key) && !isRectangleProperty(key))
@@ -117,6 +147,8 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     fullFrame,
     kind,
     strokeWidth,
+    headSize,
+    outer,
     x,
     y,
     width,
@@ -142,6 +174,11 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
   const live = liveValues(raw);
   if (live === null || !acceptsLiveMotion(!!live, raw['keys'])) return null;
   if (kind !== 'rectangle' && (live || fullFrame)) return null;
+  if (
+    headSize !== undefined &&
+    (kind !== 'arrow' || !isBoundedNumber(headSize, Number.MIN_VALUE, 320))
+  )
+    return null;
   if (
     isConnector(kind)
       ? !isBoundedNumber(strokeWidth, connectorWidth.min, connectorWidth.max)
@@ -171,14 +208,49 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
   const binding = raw['binding'];
   if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
   if (binding === 'timeline' && raw['visualAnchor'] !== undefined) return null;
-  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], end - start);
+  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], end - start, { format });
   if (visualAnchor === null || (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)))
     return null;
   const keys = raw['keys'] === undefined ? undefined : parseRectangleKeys(raw['keys'], end - start);
   if (keys === null) return null;
-  return {
+  const style = graphicLayerStyleSchema.safeParse(raw['layerStyle']);
+  if (
+    !style.success ||
+    style.data?.mask?.sourceId === raw['id'] ||
+    style.data?.combine?.sourceId === raw['id'] ||
+    (style.data?.combine && (live || (kind !== 'rectangle' && kind !== 'ellipse')))
+  )
+    return null;
+  const privacy = raw['privacy'];
+  let region: ReviewShapeClip['privacy'];
+  if (privacy !== undefined) {
+    if (
+      !isRecord(privacy) ||
+      Object.keys(privacy).some((key) => key !== 'mode' && key !== 'blurRadius') ||
+      (privacy['mode'] !== 'blur' && privacy['mode'] !== 'cover') ||
+      !isBoundedNumber(privacy['blurRadius'], privacyBlurRadius.min, privacyBlurRadius.max) ||
+      !Number.isInteger(privacy['blurRadius']) ||
+      kind !== 'rectangle' ||
+      live ||
+      fullFrame ||
+      graphicTrack === null ||
+      raw['layerStyle'] !== undefined ||
+      opacity !== 1 ||
+      radius !== 0 ||
+      !/ff$/i.test(fill) ||
+      Object.keys(keys ?? {}).some(
+        (key) => !['x', 'y', 'width', 'height', 'rotation'].includes(key)
+      )
+    )
+      return null;
+    region = { mode: privacy['mode'], blurRadius: privacy['blurRadius'] };
+  }
+  const clip: ReviewShapeClip = {
+    ...(region ? { privacy: region } : {}),
+    ...(style.data ? { layerStyle: style.data } : {}),
     kind,
     ...(typeof strokeWidth === 'number' ? { strokeWidth } : {}),
+    ...(headSize !== undefined ? { headSize } : {}),
     id,
     start,
     end,
@@ -199,6 +271,11 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(keys ? { keys } : {}),
   };
+  if (outer !== undefined) {
+    if (!validRectangleOuterTransform(outer, clip)) return null;
+    clip.outer = { ...outer };
+  }
+  return clip;
 }
 
 export function reviewShapeAt(
@@ -357,11 +434,11 @@ export function editRectangleKeys(clip: ReviewShapeClip, edits: RectangleEdits, 
     setRectanglePoint(curve, at, value, transition, speed);
   }
   for (const curve of Object.values(keys)) curve.sort((a, b) => a.at - b.at);
-  return checkedShape({ ...clip, ...(Object.keys(keys).length ? { keys } : {}) });
+  return checkedShape({ ...clip, ...(Object.keys(keys).length ? { keys } : {}) }, readSpeedRamps);
 }
 
-export function checkedShape(input: unknown) {
-  const result = parseReviewShape(input);
+export function checkedShape(input: unknown, format?: RampFormat) {
+  const result = parseReviewShape(input, format);
   if (!result) throw new Error('invalid-shape');
   return result;
 }
@@ -379,8 +456,7 @@ export function rectangleBeat(
   const key = keys?.[index];
   if (!keys || !key) return null;
   for (const slice of projectReviewAnnotationTextClip(clip, segments).slices) {
-    const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
-    const time = slice.start + (key.at - slice.offset) / rate;
+    const time = resultAtVisualPhase(slice, key.at);
     if (time < slice.start || time >= slice.end) continue;
     const result = nearestBeat(guides, time);
     if (result === undefined || result >= (segments.at(-1)?.resultEnd ?? Infinity)) return null;
@@ -408,11 +484,14 @@ export function changeRectangleKey(
   if (change === null && !remaining.length) {
     delete keys[name];
     const { keys: _, ...base } = clip;
-    return checkedShape({
-      ...base,
-      [name]: key.value,
-      ...(Object.keys(keys).length ? { keys } : {}),
-    });
+    return checkedShape(
+      {
+        ...base,
+        [name]: key.value,
+        ...(Object.keys(keys).length ? { keys } : {}),
+      },
+      readSpeedRamps
+    );
   }
   const next: unknown[] = [...remaining];
   if (change !== null) {
@@ -425,7 +504,7 @@ export function changeRectangleKey(
     });
   }
   next.sort((a, b) => Number(isRecord(a) && a['at']) - Number(isRecord(b) && b['at']));
-  return checkedShape({ ...clip, keys: { ...keys, [name]: next } });
+  return checkedShape({ ...clip, keys: { ...keys, [name]: next } }, readSpeedRamps);
 }
 
 function rectanglePiece(clip: ReviewShapeClip, start: number, end: number) {
@@ -444,8 +523,8 @@ function splitLinkedTitle(
   const { slices } = projectReviewAnnotationTextClip(title, segments);
   const next = slices.find((slice) => slice.end > time);
   if (!next) return [title];
-  const parent = { ...title.parent, id: rightId };
-  if (slices[0]!.start >= time) return [{ ...title, parent }];
+  const right = remapCopiedGraphic(structuredClone(title), new Map([[title.parent.id, rightId]]));
+  if (slices[0]!.start >= time) return [right];
   // A cut in a gap belongs to the first visible frame on the right.
   const spans =
     title.visualAnchor &&
@@ -461,9 +540,8 @@ function splitLinkedTitle(
       ...(spans ? { visualAnchor: spans.left } : {}),
     },
     {
-      ...title,
+      ...right,
       id: crypto.randomUUID(),
-      parent,
       start: cut,
       phaseIn: (title.phaseIn ?? 0) + (cut - title.start),
       ...(spans ? { visualAnchor: spans.right } : {}),
@@ -510,9 +588,13 @@ export function splitReviewRectangle(
       for (const key of curve)
         if (owner.get(key.id) !== (part === left)) key.id = crypto.randomUUID();
   }
-  const textClips = lane.textClips?.flatMap((title) =>
-    title.parent?.id === id ? splitLinkedTitle(title, right.id, time, segments) : [title]
-  );
+  const pieces = new Map([[id, right.id]]);
+  const textClips = lane.textClips?.flatMap((title) => {
+    if (title.parent?.id !== id) return [title];
+    const parts = splitLinkedTitle(title, right.id, time, segments);
+    if (parts[1]) pieces.set(title.id, parts[1].id);
+    return parts;
+  });
   const shapeClips = lane.shapeClips!.flatMap((item) => (item.id === id ? [left, right] : [item]));
   // Each pair starts in the same slot. Stable order puts its right piece immediately after it.
   const layers = [...lane.instances, ...(textClips ?? []), ...shapeClips].sort(
@@ -526,7 +608,7 @@ export function splitReviewRectangle(
   return {
     rightId: right.id,
     lane: {
-      ...lane,
+      ...extendSplitGraphicGroups(lane, pieces),
       instances: lane.instances.map(reorder),
       ...(textClips ? { textClips: textClips.map(reorder) } : {}),
       shapeClips: shapeClips.map(reorder),
@@ -570,6 +652,9 @@ function groupPlacement(
     );
     if (!placed?.item.visualAnchor) throw new Error('invalid-group-placement');
     for (const span of placed.item.visualAnchor) {
+      // A single saved motion cannot approximate a composition of unlike curves.
+      if (slice.motion || (span.ramp && slice.rate !== 1))
+        throw new Error('invalid-group-placement');
       visualAnchor.push({
         ...span,
         offset: slice.offset + span.offset * slice.rate,
@@ -610,6 +695,48 @@ export function moveReviewGroup(
     return { ...title, ...placed };
   });
   return { ...lane, textClips };
+}
+
+/** Reserve child and key identities once before the first Alt-drag sample or duplicate command. */
+export function prepareGraphicCopies(
+  original: ReviewAnnotationEffects,
+  copies: ReadonlyMap<string, string>,
+  newId: () => string = () => crypto.randomUUID()
+): ReviewAnnotationEffects | null {
+  const links = new Map(copies);
+  for (const id of graphicCopyMembers(original, [...copies.keys()]))
+    if (!links.has(id)) links.set(id, newId());
+  const { lane, order } = prepareReviewAnnotationAppend(original, links.size);
+  const stack = [...lane.instances, ...(lane.shapeClips ?? []), ...(lane.textClips ?? [])]
+    .filter((clip) => links.has(clip.id))
+    .sort((a, b) => a.order - b.order);
+  if (stack.length !== links.size || !stack.length) return null;
+  const next = {
+    ...lane,
+    instances: [...lane.instances],
+    shapeClips: [...(lane.shapeClips ?? [])],
+    textClips: [...(lane.textClips ?? [])],
+  };
+  // A local duplicate can still follow an existing ungrouped parent or matte.
+  // Never borrow a private dependency from a group or assume a clipboard destination has it.
+  const grouped = new Set(lane.graphicGroups?.flatMap((group) => group.members));
+  const available = new Set(lane.shapeClips?.map((shape) => shape.id));
+  const resolved = (id: string, source: string | undefined) =>
+    !source ||
+    links.has(source) ||
+    (!grouped.has(id) && !grouped.has(source) && available.has(source));
+  for (const [index, clip] of stack.entries()) {
+    const source = clip.layerStyle?.combine?.sourceId ?? clip.layerStyle?.mask?.sourceId;
+    if (!resolved(clip.id, source)) return null;
+    if ('text' in clip && !resolved(clip.id, clip.parent?.id)) return null;
+    const copy = remapCopiedGraphic(structuredClone(clip), links);
+    copy.id = links.get(clip.id)!;
+    copy.order = order + index;
+    if ('kind' in copy) next.shapeClips.push(editRectangleKeys(copy, [], true));
+    else if ('text' in copy) next.textClips.push(copy);
+    else next.instances.push(copy);
+  }
+  return copyGraphicGroups(next, original.graphicGroups, copies, newId);
 }
 
 export function copyReviewGroup(
@@ -667,12 +794,17 @@ export function copyReviewGroup(
       text: replacements.get(title.id) ?? title.text,
     };
   });
+  const ids = new Map([[id, copyId]]);
+  titles.forEach((title, index) => ids.set(title.id, children[index]!.id));
   return {
     copyId,
     lane: {
-      ...base,
-      shapeClips: [...(base.shapeClips ?? []), copy],
-      textClips: [...(base.textClips ?? []), ...children],
+      ...copyGraphicGroups(base, lane.graphicGroups, ids, () => crypto.randomUUID()),
+      shapeClips: [...(base.shapeClips ?? []), remapCopiedGraphic(copy, ids)],
+      textClips: [
+        ...(base.textClips ?? []),
+        ...children.map((child) => remapCopiedGraphic(child, ids)),
+      ],
     },
   };
 }

@@ -22,13 +22,6 @@
   border-block-start: 1px solid var(--sniptale-color-field-border);
 }
 
-.review-project-info {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding-inline: 8px;
-}
-
 .review-action-info {
   display: grid;
   gap: 4px;
@@ -71,18 +64,10 @@
   min-inline-size: 0;
 }
 
-.review-caption-dependent .sniptale-parameter-row > .sniptale-parameter-name {
-  padding-inline-start: 8px;
-}
-
 .review-annotation-dependent {
   display: grid;
   gap: 4px;
   min-inline-size: 0;
-}
-
-.review-annotation-dependent .sniptale-parameter-row > .sniptale-parameter-name {
-  padding-inline-start: 8px;
 }
 
 .review-caption-disabled-hint {

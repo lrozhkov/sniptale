@@ -1,6 +1,7 @@
 import { DEFAULT_COLOR_CANVAS_SELECTION } from '@sniptale/ui/default-colors/constants';
 import { sourceImageFilterTick } from '../../features/image-filters/plan';
-import { useContext } from 'react';
+import { type ReactNode, useContext, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ReviewPreviewRendererContext } from './use-preview-preferences';
 import { createZoomPreviewPaintOwner } from './zoom-preview-paint-owner';
 import { zoomPreviewGpuPointerProjection, type ZoomPreviewGpuInput } from './zoom-preview-gpu';
@@ -37,9 +38,13 @@ type ZoomCanvasProps = ZoomPreviewGpuInput & {
 };
 
 /** Interactive source canvas and its editor frame share one camera model. */
-export function ZoomPreviewCanvas(props: ZoomCanvasProps) {
+export function ZoomPreviewCanvas({
+  mirror,
+  ...props
+}: ZoomCanvasProps & { mirror?: { target: HTMLElement; children: ReactNode } | undefined }) {
   const { view } = props;
   const {
+    accepted,
     canvasRef,
     areaRef,
     trackPointer,
@@ -54,20 +59,61 @@ export function ZoomPreviewCanvas(props: ZoomCanvasProps) {
     retrySpatial,
     gpuActive,
   } = useZoomCanvasModel(props);
+  const background = !gpuActive ? (
+    <ZoomPreviewBackground
+      background={props.background}
+      imageUrl={props.imageUrl}
+      view={view}
+      offsetX={offsetX}
+      offsetY={offsetY}
+      scale={motion.backgroundScale}
+      currentTime={props.currentTime}
+      output={props.output}
+    />
+  ) : null;
+  const copy = useRef<HTMLCanvasElement>(null);
+  const target = mirror?.target;
+  const [unavailable, setUnavailable] = useState<HTMLElement | null>(null);
+  // Reuse the accepted 2D surface. The focus view never opens a second video or GPU session.
+  useLayoutEffect(() => {
+    const source = canvasRef.current;
+    const canvas = copy.current;
+    if (!target || !source || !canvas || !accepted) return;
+    try {
+      const context = canvas.getContext('2d');
+      if (context) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(source, 0, 0);
+        return;
+      }
+    } catch {
+      // The regular focus map remains available if a second canvas cannot be painted.
+    }
+
+    setUnavailable(target);
+  }, [canvasRef, accepted, target]);
   return (
     <>
-      {!gpuActive ? (
-        <ZoomPreviewBackground
-          background={props.background}
-          imageUrl={props.imageUrl}
-          view={view}
-          offsetX={offsetX}
-          offsetY={offsetY}
-          scale={motion.backgroundScale}
-          currentTime={props.currentTime}
-          output={props.output}
-        />
-      ) : null}
+      {background}
+      {mirror &&
+        mirror.target !== unavailable &&
+        createPortal(
+          <>
+            {background}
+            <canvas
+              ref={copy}
+              aria-label={translate('gallery.videoReview.cameraFocus')}
+              width={props.output.width}
+              height={props.output.height}
+              className={[
+                'relative block w-full rounded-[var(--sniptale-radius-sm)]',
+                'border border-[var(--sniptale-color-border-soft)]',
+              ].join(' ')}
+            />
+            {mirror.children}
+          </>,
+          mirror.target
+        )}
       {spatialFailure && !props.onPaintReady ? (
         <div role="alert" className="relative z-20 p-2 text-xs">
           {translate('gallery.videoReview.spatialUnavailable')}
@@ -291,6 +337,7 @@ function useZoomCanvasModel(props: ZoomCanvasProps) {
   const offsetX = (motion.x / props.output.width) * 100;
   const offsetY = (motion.y / props.output.height) * 100;
   return {
+    accepted,
     spatialFailure,
     retrySpatial,
     gpuActive,

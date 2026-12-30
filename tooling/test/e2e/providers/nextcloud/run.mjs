@@ -231,6 +231,8 @@ async function start(profile) {
   await fs.writeFile(path.join(state, 'active.json'), JSON.stringify(active, null, 2) + '\n');
   return {
     ...environment,
+    PLAYWRIGHT_BROWSERS_PATH:
+      environment.PLAYWRIGHT_BROWSERS_PATH || path.join(root, '.playwright-browsers'),
     SNIPTALE_WEBDAV_TEST_URL: `${endpoint}/remote.php/dav/files/sync/`,
     SNIPTALE_WEBDAV_TEST_USERNAME: 'sync',
     SNIPTALE_WEBDAV_TEST_SECRET_FILE: secretFile,

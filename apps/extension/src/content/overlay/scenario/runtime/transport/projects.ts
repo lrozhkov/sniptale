@@ -1,5 +1,16 @@
 import { getContentRuntimeServices } from '../../../../application/runtime-services/services';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { scenarioPickerSnapshot } from '../../../../../contracts/messaging/scenario/validators/session';
+
+export async function listScenarioRecordingTargets(folderMode?: boolean) {
+  const response = await getContentRuntimeServices().messaging.sendRuntimeMessage({
+    type: MessageType.SCENARIO_LIST_PROJECTS,
+    ...(folderMode !== undefined && { folderMode }),
+  });
+  if (!response.success || !response.projectPicker) throw Error('Project picker unavailable');
+  const { projects, enabled } = response.projectPicker;
+  return { projects, enabled, snapshot: scenarioPickerSnapshot(response.projectPicker) };
+}
 
 export function setScenarioActiveProject(args: {
   projectId: string | null;

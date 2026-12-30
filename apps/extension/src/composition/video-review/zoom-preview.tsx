@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { perspectiveFields, perspectiveScale } from '@sniptale/runtime-contracts/video/spatial';
 import { defaultVirtualCamera } from '../../features/video/project/motion/virtual-camera';
 import { hasCursorComposition } from '../../features/video/project/motion/spatial';
@@ -222,7 +223,7 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
           activeProps.sourceTime,
           props.onInteract
         )}
-        className="relative mx-2 overflow-hidden rounded-[var(--sniptale-radius-sm)]"
+        className="relative min-w-0 overflow-hidden rounded-[var(--sniptale-radius-sm)]"
         style={{
           background: controls.overlay
             ? previewBackgroundPaint(
@@ -636,6 +637,43 @@ function PreparedZoomPreview(
     onPresented: setPresented,
     region,
   };
+  const focusBounds = useMemo(
+    () => ({ current: controls.focusTarget ?? null }),
+    [controls.focusTarget]
+  );
+  const resultLayers = (
+    <ZoomPreviewResultLayers
+      scene={props}
+      view={view}
+      overlay={overlay}
+      camera={camera}
+      geometry={{ output, layout, previewScale, cornerRadius }}
+      imageUrl={image.url}
+      headerImage={header.image}
+      frame={frame}
+      presented={presented}
+      result={resultOverlays}
+      gpuActive={gpuActive}
+    />
+  );
+  const editor = (activeTool: SpatialTool, target: RefObject<HTMLDivElement | null>) =>
+    !overlay && props.spatialEdit && activeTool !== 'position' ? (
+      <ZoomSpatialEditor
+        edit={props.spatialEdit}
+        region={presented?.view === view ? (presented.region ?? region) : region}
+        selectedKeyId={props.selectedKeyId}
+        camera={presented?.view === view ? presented.camera : camera}
+        layout={presented?.view === view ? presented.layout : layout}
+        background={presented?.view === view ? presented.background : background}
+        output={output}
+        sourceTime={sourceTime}
+        controls={{ ...controls, tool: activeTool }}
+        bounds={target}
+        enabled={spatialInteractive}
+        onPreview={props.onPreview}
+        onInteract={props.onInteract}
+      />
+    ) : null;
   return (
     <>
       {overlay ? (
@@ -655,40 +693,25 @@ function PreparedZoomPreview(
           key={`${region.id}:${props.selectedKeyId ?? ''}:${paintAttempt}`}
           previewScale={previewScale}
           view={view}
+          mirror={
+            controls.focusTarget && region.effect === '3d' && previewStatus === 'ready'
+              ? {
+                  target: controls.focusTarget,
+                  children: (
+                    <>
+                      {resultLayers}
+                      {region.depthOfField?.enabled ? editor('focus', focusBounds) : null}
+                    </>
+                  ),
+                }
+              : undefined
+          }
           onCenter={(patch) => props.onChange(authoredCenter(patch))}
           onPreview={(patch) => props.onPreview?.(patch ? authoredCenter(patch) : null)}
         />
       )}
-      <ZoomPreviewResultLayers
-        scene={props}
-        view={view}
-        overlay={overlay}
-        camera={camera}
-        geometry={{ output, layout, previewScale, cornerRadius }}
-        imageUrl={image.url}
-        headerImage={header.image}
-        frame={frame}
-        presented={presented}
-        result={resultOverlays}
-        gpuActive={gpuActive}
-      />
-      {!overlay && props.spatialEdit && tool !== 'position' ? (
-        <ZoomSpatialEditor
-          edit={props.spatialEdit}
-          region={presented?.view === view ? (presented.region ?? region) : region}
-          selectedKeyId={props.selectedKeyId}
-          camera={presented?.view === view ? presented.camera : camera}
-          layout={presented?.view === view ? presented.layout : layout}
-          background={presented?.view === view ? presented.background : background}
-          output={output}
-          sourceTime={sourceTime}
-          controls={controls}
-          bounds={bounds}
-          enabled={spatialInteractive}
-          onPreview={props.onPreview}
-          onInteract={props.onInteract}
-        />
-      ) : null}
+      {resultLayers}
+      {editor(tool, bounds)}
     </>
   );
 }
@@ -768,7 +791,7 @@ function ZoomPreviewNavigation(props: {
     <>
       <PreviewCameraFollowStatus {...props.admission} nominalScale={props.region.transform.scale} />
       {overlay || !props.edit || props.cursorFollowing ? (
-        <ZoomPreviewHeading region={props.region} controls={props.controls} />
+        <ZoomPreviewMode controls={props.controls} />
       ) : null}
       {!overlay && props.edit && !props.cursorFollowing ? (
         <ZoomPreviewTools
@@ -808,6 +831,7 @@ function ZoomPreviewTools({
       axis={controls.axis}
       disabled={!interactive}
       contextual={controls.contextualToolbar}
+      separateFocus={controls.focusTarget !== undefined}
       onTool={controls.setTool}
       onAxis={controls.setAxis}
       onReset={() => resetPreviewTool(edit, controls.tool, interactive)}
@@ -850,7 +874,8 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
   const tool: SpatialTool = unavailable
     ? 'position'
     : region.effect === '3d'
-      ? selectedTool === 'position'
+      ? selectedTool === 'position' ||
+        (selectedTool === 'focus' && shared?.focusTarget !== undefined)
         ? 'tilt'
         : selectedTool
       : 'position';
@@ -875,6 +900,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
     setView: props.cursorFollowing ? setFollowView : setZoomView,
     resetTarget: shared?.resetTarget,
     contextualToolbar: shared?.contextualToolbar,
+    focusTarget: shared?.focusTarget,
   };
 }
 
@@ -991,32 +1017,14 @@ function ZoomPreviewContext(props: {
   disabled: boolean;
 }) {
   const { controls, edit, disabled } = props;
-  if (controls.tool === 'position') {
-    if (controls.fixedKeyedZoomArea) return null;
-    return (
-      <div data-ui="gallery.videoReview.previewMode">
-        <SegmentedRow<'area' | 'result'>
-          ariaLabel={translate('gallery.videoReview.zoomPreview')}
-          columns={2}
-          value={controls.view}
-          options={[
-            { value: 'area', label: translate('gallery.videoReview.zoomPreviewArea'), disabled },
-            {
-              value: 'result',
-              label: translate('gallery.videoReview.zoomPreviewResult'),
-              disabled,
-            },
-          ]}
-          onChange={controls.setView}
-        />
-      </div>
-    );
-  }
+  if (controls.tool === 'position')
+    return <ZoomPreviewMode controls={controls} disabled={disabled} />;
   if (controls.tool !== 'focus') return null;
   if (controls.contextualToolbar && edit.region.effect === '3d') return null;
   const depth = edit.region.depthOfField ?? DEFAULT_QUICK_EDIT_DEPTH;
   return (
     <SegmentedRow<'off' | 'area' | 'depth'>
+      label={translate('gallery.videoReview.depthMode')}
       ariaLabel={translate('gallery.videoReview.depthMode')}
       value={depth.enabled ? depth.mode : 'off'}
       options={[
@@ -1037,27 +1045,29 @@ function ZoomPreviewContext(props: {
   );
 }
 
-/** Framing mode remains available only for ordinary Zoom positioning. */
-function ZoomPreviewHeading(props: {
-  region: QuickEditZoomRegion;
+/** Both manual and cursor previews use the same named field above the canvas. */
+function ZoomPreviewMode({
+  controls,
+  disabled = false,
+}: {
   controls: ReturnType<typeof usePreviewToolSelection>;
+  disabled?: boolean;
 }) {
-  const { controls } = props;
-  if (controls.fixedKeyedZoomArea) return null;
+  if (controls.fixedKeyedZoomArea || controls.overlay || controls.tool !== 'position') return null;
+  const label = translate('gallery.videoReview.previewSection');
   return (
-    <div className="min-w-0 sniptale-parameter-stack">
-      {!controls.overlay && controls.tool === 'position' && (
-        <SegmentedRow<'area' | 'result'>
-          columns={2}
-          ariaLabel={translate('gallery.videoReview.zoomPreview')}
-          value={controls.view}
-          options={[
-            { value: 'area', label: translate('gallery.videoReview.zoomPreviewArea') },
-            { value: 'result', label: translate('gallery.videoReview.zoomPreviewResult') },
-          ]}
-          onChange={controls.setView}
-        />
-      )}
+    <div data-ui="gallery.videoReview.previewMode" className="min-w-0 sniptale-parameter-stack">
+      <SegmentedRow<'area' | 'result'>
+        columns={2}
+        label={label}
+        ariaLabel={label}
+        value={controls.view}
+        options={[
+          { value: 'area', label: translate('gallery.videoReview.zoomPreviewArea'), disabled },
+          { value: 'result', label: translate('gallery.videoReview.zoomPreviewResult'), disabled },
+        ]}
+        onChange={controls.setView}
+      />
     </div>
   );
 }
@@ -1184,6 +1194,7 @@ function ZoomPreviewFeedback(props: {
         >
           <span>{translate('gallery.videoReview.zoomPreviewFailed')}</span>
           <ReviewButton
+            leadingIcon={RefreshCw}
             label={translate('gallery.videoReview.retry')}
             className="!h-6 !min-h-6 !px-1.5 text-xs"
             onClick={props.onRetry}

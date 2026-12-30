@@ -1,7 +1,12 @@
 import { useSequenceSpeech, originalAudition, previewRecognition } from './sequence-speech';
-import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { clipEnd, sequenceDuration } from '../../features/video/review/montage/clock';
+import { sequenceRecordingMicrophones } from '../../features/video/review/montage/audio';
 import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
-import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
+import {
+  ReviewAudioPresetControls,
+  renderReviewAudioEffectAdd,
+  useTemplateOriginal,
+} from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import type { QuickEditOriginalAudio } from '../../features/video/review/advanced/types';
@@ -10,8 +15,23 @@ import type { ReviewSpeechFlushRegistration } from './speech-edit-guard';
 import type { useReviewAudio } from './use-review-audio';
 import type { LoadedReview } from './use-session';
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
-import { useRef, useState, type ReactNode } from 'react';
-import { AudioLines, FileText, LoaderCircle, SlidersHorizontal } from 'lucide-react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
+import { EnhanceSpeech } from './speech-enhancement';
+import { SpeechAccessContext } from './use-speech-enhancement';
+import { SequenceSoundSelection } from './sequence-audio';
+import {
+  ArrowRight,
+  AudioLines,
+  Check,
+  ChevronDown,
+  FileText,
+  LoaderCircle,
+  Mic,
+  PanelsTopLeft,
+  RefreshCw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import {
   CheckboxField,
   NumericRow,
@@ -29,7 +49,7 @@ import {
   type ReviewTextFragment,
 } from '../../features/video/review/text-document';
 import { translate } from '../../platform/i18n';
-import { ReviewButton, reviewTextButtonClassName } from './controls';
+import { ReviewButton, reviewTextButtonClassName, reviewTimeLabel } from './controls';
 
 type Props = ReviewRecognitionAccess & {
   speechSource?: ReturnType<typeof useSequenceSpeech>;
@@ -47,6 +67,48 @@ type Props = ReviewRecognitionAccess & {
 };
 type Recognition = ReturnType<typeof useReviewRecognition>;
 const buttonClass = reviewTextButtonClassName + ' !h-auto min-h-8! whitespace-normal text-left';
+
+/** A separate microphone is linked by the recording group, never by file name or proximity. */
+function LinkedMicrophone({ disabled }: { disabled: boolean }) {
+  const access = useContext(SpeechAccessContext);
+  const selection = useContext(SequenceSoundSelection);
+  const sequence = access?.model.document.sequence;
+  if (!access || !sequence || !selection) return null;
+  const matching = sequenceRecordingMicrophones(sequence, access.track);
+  const mic = matching[0];
+  if (!mic) return null;
+  const label = translate('gallery.videoReview.enhanceSpeechMic');
+  return matching.length === 1 ? (
+    <ReviewButton
+      label={label}
+      leadingIcon={Mic}
+      className={buttonClass}
+      disabled={disabled}
+      onClick={() => selection.open(mic)}
+    />
+  ) : (
+    <SelectField
+      label={label}
+      disabled={disabled}
+      value=""
+      placeholder={label}
+      hideLabel
+      options={matching.map((sound) => ({
+        value: sound.id,
+        label:
+          translate('gallery.videoReview.sequenceSoundMic') +
+          ' · ' +
+          reviewTimeLabel(sound.start) +
+          '–' +
+          reviewTimeLabel(clipEnd(sound)),
+      }))}
+      onChange={(id) => {
+        const selected = matching.find((item) => item.id === id);
+        if (selected) selection.open(selected);
+      }}
+    />
+  );
+}
 
 /** Original gain stays under the ordinary audio owner while recognition only proposes text. */
 export function ReviewOriginalSpeechPanel(
@@ -76,6 +138,10 @@ export function ReviewOriginalSpeechPanel(
     () => readAuditionPosition?.() ?? props.mainVideo?.currentTime ?? 0
   );
   const audition = props.original && window ? { asset: props.original.file, ...window } : undefined;
+  useTemplateOriginal(
+    audition,
+    JSON.stringify([props.occurrenceId, props.selection?.start, props.selection?.end])
+  );
   const volume = (applying: boolean) => (
     <NumericRow
       appearance="plain"
@@ -89,7 +155,7 @@ export function ReviewOriginalSpeechPanel(
       precision={0}
       enterBehavior="blur"
       disabled={masterDisabled || applying}
-      value={masterAudio.muted ? 0 : masterAudio.volume * 100}
+      value={masterAudio.volume * 100}
       onPreviewValue={() => undefined}
       onCommitValue={(value) => {
         if (!masterDisabled && !applying) onMasterVolumeChange(value / 100);
@@ -111,6 +177,8 @@ export function ReviewOriginalSpeechPanel(
             icon: SlidersHorizontal,
             content: (
               <>
+                <EnhanceSpeech scope={{ kind: 'original' }} disabled={masterDisabled || applying} />
+                <LinkedMicrophone disabled={masterDisabled || applying} />
                 <ReviewAudioPresetControls
                   key={ownerKey}
                   {...presets}
@@ -149,6 +217,13 @@ export function ReviewOriginalSpeechPanel(
 /** Explicit source and selected voiceover commands share one canonical recognition workflow. */
 export function ReviewSpeechPanel(props: Props) {
   const recognition = useReviewRecognition(props);
+  const [resultView, setResultView] = useState<RecognitionResultView>();
+  const job = recognition.proposal?.job;
+  const view =
+    job &&
+    (resultView?.jobId === job.id
+      ? resultView
+      : { jobId: job.id, expanded: null, limit: 50, edited: false });
   const linkedTextId =
     props.target.kind === 'voiceover'
       ? recognition.snapshot.document.advancedContent.audio.voiceover.find(
@@ -174,13 +249,19 @@ export function ReviewSpeechPanel(props: Props) {
     icon: FileText,
     content: (
       <div className="min-w-0 sniptale-parameter-stack">
-        <RecognitionSettings recognition={recognition} access={props} />
+        <RecognitionSettings
+          recognition={recognition}
+          access={props}
+          pendingEdits={!!view?.edited && !recognition.accepted}
+        />
         <RecognitionFeedback recognition={recognition} />
-        {recognition.proposal && (
+        {view && (
           <RecognitionResult
-            key={recognition.proposal.job.id}
+            key={view.jobId}
             recognition={recognition}
             access={props}
+            view={view}
+            onViewChange={setResultView}
           />
         )}
         {related.length > 0 && props.onSelectText && (
@@ -253,6 +334,7 @@ function RecognitionRelatedText(props: {
       {props.fragments.length > limit && (
         <ReviewButton
           label={translate('gallery.videoReview.textFragmentMore')}
+          leadingIcon={ChevronDown}
           className={buttonClass}
           onClick={() => setLimit((value) => value + 50)}
         >
@@ -286,7 +368,15 @@ function recognitionSourceDisclosure(
 }
 
 /** Approval is bound to the displayed provider and captured model, never inferred from a changed selector. */
-function RecognitionSettings({ recognition, access }: { recognition: Recognition; access: Props }) {
+function RecognitionSettings({
+  recognition,
+  access,
+  pendingEdits,
+}: {
+  recognition: Recognition;
+  access: Props;
+  pendingEdits: boolean;
+}) {
   const [consenting, setConsenting] = useState<string | null>(null);
   const approved = useRef(new Set<string>());
   const model = recognition.catalogs?.transcription.models.find(
@@ -300,6 +390,9 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
     provider?.incarnation,
     provider?.connectionType,
     provider?.destinationBinding,
+    recognition.modelId,
+    access.target.kind === 'original' ? access.occurrenceId : access.target.clipId,
+    recognition.selectionOnly ? [access.selection?.start, access.selection?.end] : 'whole',
     recognition.multimodal ? 'audio-instructions' : 'audio',
   ]);
   const disabled = recognition.running || recognition.selectionPending || !!consenting;
@@ -324,6 +417,17 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
         ? 'aiModal.modelSelectionUnavailable'
         : null;
   const scope = recognitionSourceDisclosure(recognition, access);
+  const sourceUnavailable = access.sourceAudioAvailable === false;
+  const startBlocked =
+    pendingEdits ||
+    recognition.selectionPending ||
+    sourceUnavailable ||
+    recognition.selectionUnavailable;
+  const sourceNotice = sourceUnavailable
+    ? 'gallery.videoReview.originalAudioUnavailable'
+    : recognition.selectionUnavailable && !consenting && recognition.error !== 'selection'
+      ? scope.label
+      : null;
   const label = translate(
     recognition.snapshot.autosaveEnabled
       ? 'gallery.videoReview.recognitionStart'
@@ -333,7 +437,11 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
   return (
     <div className="space-y-2">
       <fieldset disabled={disabled} className="min-w-0 sniptale-parameter-stack">
-        {access.speechSource?.selector}
+        {access.speechSource?.selector && (
+          <fieldset className="min-w-0 m-0 p-0 border-0" disabled={pendingEdits}>
+            {access.speechSource.selector}
+          </fieldset>
+        )}
         {showModelSelector && (
           <SpeechTranscriptionModelField
             speech={recognition}
@@ -363,6 +471,7 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
           <div className="review-text-form-status">
             <ReviewButton
               label={reloadLabel}
+              leadingIcon={RefreshCw}
               className="review-text-footer-command"
               onClick={() => {
                 recognition.clearError();
@@ -401,22 +510,27 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
             label={translate('gallery.videoReview.recognitionSelection')}
           />
         )}
+        {sourceNotice && (
+          <p role="status" className="review-text-form-note">
+            {translate(sourceNotice)}
+          </p>
+        )}
+        {pendingEdits && !recognition.running && !recognition.proposal?.receipt && (
+          <p role="status" className="review-text-form-note">
+            {translate('gallery.videoReview.recognitionPendingEdits')}
+          </p>
+        )}
         <div className="review-text-form-actions">
           <ReviewButton
             primary
             label={label}
+            leadingIcon={FileText}
             className="review-text-footer-command"
-            disabled={
-              !model ||
-              !provider ||
-              recognition.selectionPending ||
-              access.sourceAudioAvailable === false ||
-              recognition.selectionUnavailable
-            }
+            disabled={!model || !provider || startBlocked}
             onClick={() => {
               if (!provider) return;
               if (approved.current.has(approvalKey)) recognition.recognize(provider.id);
-              else setConsenting(provider.id);
+              else setConsenting(approvalKey);
             }}
           >
             {label}
@@ -450,6 +564,7 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
           <div className="review-text-form-actions !mx-0">
             <ReviewButton
               label={translate('common.actions.cancel')}
+              leadingIcon={X}
               className="review-text-footer-command"
               onClick={() => setConsenting(null)}
             >
@@ -458,15 +573,11 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
             <ReviewButton
               primary
               label={translate('gallery.videoReview.speechConsentContinue')}
+              leadingIcon={ArrowRight}
               className="review-text-footer-command"
-              disabled={
-                consenting !== provider.id ||
-                recognition.running ||
-                recognition.selectionPending ||
-                recognition.selectionUnavailable
-              }
+              disabled={consenting !== approvalKey || recognition.running || startBlocked}
               onClick={() => {
-                if (consenting !== provider.id) return;
+                if (consenting !== approvalKey) return;
                 approved.current.add(approvalKey);
                 setConsenting(null);
                 recognition.recognize(provider.id);
@@ -504,6 +615,7 @@ function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
           {!recognition.applying && (
             <ReviewButton
               label={translate('common.actions.cancel')}
+              leadingIcon={X}
               className="review-text-footer-command"
               onClick={recognition.cancel}
             >
@@ -534,14 +646,34 @@ function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
   );
 }
 
-/** Existing phrase editing mutates only the disposable proposal; one accordion keeps large results compact. */
-function RecognitionResult({ recognition, access }: { recognition: Recognition; access: Props }) {
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [limit, setLimit] = useState(50);
+type RecognitionResultView = {
+  jobId: string;
+  expanded: string | null;
+  limit: number;
+  edited: boolean;
+};
+
+/** The panel keeps the open phrase and page for this proposal across presentation changes. */
+function RecognitionResult({
+  recognition,
+  access,
+  view,
+  onViewChange,
+}: {
+  recognition: Recognition;
+  access: Props;
+  view: RecognitionResultView;
+  onViewChange(view: RecognitionResultView): void;
+}) {
   const editor = useReviewText({
     local: true,
     document: previewRecognition(recognition.proposal?.document, access.speechSource),
-    setText: recognition.setText,
+    setText: (update) =>
+      recognition.setText((current) => {
+        const next = update(current);
+        if (!view.edited && next && next !== current) onViewChange({ ...view, edited: true });
+        return next;
+      }),
     sourceDuration: recognition.snapshot.document.sequence
       ? sequenceDuration(
           recognition.snapshot.document.sequence,
@@ -556,6 +688,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
   });
   const proposal = recognition.proposal;
   if (!proposal) return null;
+  const { expanded, limit } = view;
   const busy = recognition.running || recognition.accepted || !!proposal.receipt;
   const applyLabel = translate(
     recognition.snapshot.autosaveEnabled
@@ -566,6 +699,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
     <section
       className="min-w-0 sniptale-parameter-stack"
       data-ui="gallery.videoReview.recognitionResult"
+      aria-label={translate('gallery.videoReview.recognitionPreview')}
     >
       {editor.document.fragments.some((fragment) => fragment.alignment !== 'word') && (
         <p className="review-text-form-note">
@@ -582,37 +716,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
           {translate('gallery.videoReview.textFragmentInvalid')}
         </p>
       )}
-      {editor.document.fragments.slice(0, limit).map((fragment, index) => (
-        <ReviewTextPhrase
-          key={fragment.id}
-          fragment={fragment}
-          next={editor.document.fragments[index + 1]}
-          editor={editor}
-          expanded={expanded === fragment.id}
-          index={index}
-          busy={busy}
-          limit={
-            fragment.timeDomain === 'source'
-              ? recognition.snapshot.snapshot.workspace.source.duration
-              : editor.projection.resultDuration
-          }
-          onToggle={() => setExpanded((current) => (current === fragment.id ? null : fragment.id))}
-          onJump={() => {
-            access.mainVideo?.pause();
-            access.onJump?.(editor.sourceInterval(fragment).start);
-          }}
-        />
-      ))}
-      {editor.document.fragments.length > limit && (
-        <ReviewButton
-          label={translate('gallery.videoReview.textFragmentMore')}
-          className={buttonClass}
-          onClick={() => setLimit((current) => current + 50)}
-        >
-          {translate('gallery.videoReview.textFragmentMore')}
-        </ReviewButton>
-      )}
-      {proposal.job.relatedIds.length > 0 && (
+      {!recognition.accepted && proposal.job.relatedIds.length > 0 && (
         <SelectField
           label={translate('gallery.videoReview.recognitionMode')}
           value={recognition.mode}
@@ -626,7 +730,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
           }}
         />
       )}
-      {recognition.mode === 'replace' && (
+      {!recognition.accepted && recognition.mode === 'replace' && (
         <p className="review-text-form-note">
           {translate('gallery.videoReview.recognitionReplaceHint')}
         </p>
@@ -645,6 +749,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
             <div className="review-text-form-status">
               <ReviewButton
                 label={translate('gallery.videoReview.advancedEditing')}
+                leadingIcon={PanelsTopLeft}
                 className="review-text-footer-command"
                 disabled={recognition.running}
                 onClick={() => access.beforeAction(() => access.onEnableAdvanced?.())}
@@ -658,6 +763,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
         <div className="review-text-form-actions">
           <ReviewButton
             label={translate('gallery.videoReview.recognitionDiscard')}
+            leadingIcon={X}
             className="review-text-footer-command"
             disabled={busy}
             onClick={recognition.discard}
@@ -667,6 +773,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
           <ReviewButton
             primary
             label={applyLabel}
+            leadingIcon={Check}
             className="review-text-footer-command"
             disabled={recognition.running || !editor.document.fragments.length}
             onClick={recognition.apply}
@@ -674,6 +781,39 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
             {applyLabel}
           </ReviewButton>
         </div>
+      )}
+      {editor.document.fragments.slice(0, limit).map((fragment, index) => (
+        <ReviewTextPhrase
+          key={fragment.id}
+          fragment={fragment}
+          next={editor.document.fragments[index + 1]}
+          editor={editor}
+          expanded={expanded === fragment.id}
+          index={index}
+          busy={busy}
+          limit={
+            fragment.timeDomain === 'source'
+              ? recognition.snapshot.snapshot.workspace.source.duration
+              : editor.projection.resultDuration
+          }
+          onToggle={() =>
+            onViewChange({ ...view, expanded: expanded === fragment.id ? null : fragment.id })
+          }
+          onJump={() => {
+            access.mainVideo?.pause();
+            access.onJump?.(editor.sourceInterval(fragment).start);
+          }}
+        />
+      ))}
+      {editor.document.fragments.length > limit && (
+        <ReviewButton
+          label={translate('gallery.videoReview.textFragmentMore')}
+          leadingIcon={ChevronDown}
+          className={buttonClass}
+          onClick={() => onViewChange({ ...view, limit: limit + 50 })}
+        >
+          {translate('gallery.videoReview.textFragmentMore')}
+        </ReviewButton>
       )}
     </section>
   );

@@ -43,7 +43,7 @@
     height: 30px !important;
     min-height: 30px !important;
     padding: 0 14px !important;
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
   }
 
   .sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']

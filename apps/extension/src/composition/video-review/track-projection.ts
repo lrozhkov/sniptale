@@ -3,6 +3,8 @@ import {
   buildReviewTimeMap,
   createReviewDisplayMap,
   reviewSegmentAtResult,
+  reviewSegmentSourceTime,
+  reviewSegmentResultTime,
 } from '../../features/video/review/timeline';
 import type { ReviewEdit } from '../../features/video/review/types';
 
@@ -24,7 +26,9 @@ function createTimelineAxis(duration: number, edits: readonly ReviewEdit[]) {
         : time >= segment.resultStart && time < segment.resultEnd
     );
     return part
-      ? part.sourceStart + (time - part.resultStart) * part.rate
+      ? part.kind === 'freeze'
+        ? part.sourceStart
+        : reviewSegmentSourceTime(part, time)
       : time <= 0
         ? (visible[0]?.sourceStart ?? 0)
         : (visible.at(-1)?.sourceEnd ?? duration);
@@ -34,7 +38,9 @@ function createTimelineAxis(duration: number, edits: readonly ReviewEdit[]) {
       (segment) => time >= segment.sourceStart && time < segment.sourceEnd
     );
     return part
-      ? part.resultStart + (part.kind === 'cut' ? 0 : (time - part.sourceStart) / part.rate)
+      ? part.kind === 'cut'
+        ? part.resultStart
+        : reviewSegmentResultTime(part, time)
       : time <= 0
         ? 0
         : resultDuration;
@@ -57,11 +63,9 @@ function createTimelineAxis(duration: number, edits: readonly ReviewEdit[]) {
                   sourceStart:
                     from === part.resultStart
                       ? part.sourceStart
-                      : part.sourceStart + (from - part.resultStart) * part.rate,
+                      : reviewSegmentSourceTime(part, from),
                   sourceEnd:
-                    to === part.resultEnd
-                      ? part.sourceEnd
-                      : part.sourceStart + (to - part.resultStart) * part.rate,
+                    to === part.resultEnd ? part.sourceEnd : reviewSegmentSourceTime(part, to),
                 },
               ]
             : [];
@@ -143,8 +147,8 @@ export function reviewOriginalAudioResultRange(
   );
   if (!first || !last) return undefined;
   return {
-    start: first.resultStart + Math.max(0, range.start - first.sourceStart) / first.rate,
-    end: last.resultEnd - Math.max(0, last.sourceEnd - range.end) / last.rate,
+    start: reviewSegmentResultTime(first, Math.max(first.sourceStart, range.start)),
+    end: reviewSegmentResultTime(last, Math.min(last.sourceEnd, range.end)),
   };
 }
 
@@ -174,7 +178,7 @@ export function reviewOriginalAudioSourceTime(projection: ReviewTrackProjection,
   const time = display.displayToResult(at);
   const part = reviewSegmentAtResult(audioTimeline, time);
   if (!part) return audioTimeline.at(-1)?.sourceEnd ?? projection.originalDuration;
-  return part.sourceStart + (part.kind === 'freeze' ? 0 : (time - part.resultStart) * part.rate);
+  return part.kind === 'freeze' ? part.sourceStart : reviewSegmentSourceTime(part, time);
 }
 
 /** Disposable rows are stable for the authored snapshot, including during gesture previews. */

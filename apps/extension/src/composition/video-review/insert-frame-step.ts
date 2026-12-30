@@ -1,3 +1,5 @@
+import type { ReviewOriginal } from '../../workflows/video-review/original-source';
+
 type Direction = -1 | 1;
 type Packet = { timestamp: number; duration: number };
 
@@ -47,10 +49,11 @@ async function firstAfter(
 }
 
 /** Read packet metadata only on the first arrow press. Keep the source local to the preview. */
-export async function openInsertFrames(blob: Blob, signal: AbortSignal) {
-  const { Input, BlobSource, EncodedPacketSink, ALL_FORMATS } = await import('mediabunny');
+export async function openInsertFrames(blob: ReviewOriginal<Blob>, signal: AbortSignal) {
+  const { Input, EncodedPacketSink, ALL_FORMATS } = await import('mediabunny');
+  const { originalSource } = await import('../../workflows/video-review/original-source');
   signal.throwIfAborted();
-  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  const input = new Input({ source: originalSource(blob), formats: ALL_FORMATS });
   signal.addEventListener('abort', () => input.dispose(), { once: true });
   const track = await input.getPrimaryVideoTrack();
   if (!track) throw new Error('missing-video');
@@ -60,6 +63,13 @@ export async function openInsertFrames(blob: Blob, signal: AbortSignal) {
     signal.throwIfAborted();
     return sink.getPacket(at, { metadataOnly: true });
   };
-  return (time: number, direction: Direction, duration: number) =>
-    adjacentFrame(read, time, direction, duration, resolution > 0 ? 1 / resolution : 1e-6);
+  const tick = resolution > 0 ? 1 / resolution : 1e-6;
+  return async (time: number, direction: Direction, duration: number, start?: number) => {
+    // At an edit boundary the packet starting at the exclusive end belongs to the next clip.
+    if (start !== undefined && direction < 0 && time >= duration) {
+      const last = await read(Math.max(start, duration - Math.min(tick / 2, 0.5e-6)));
+      return last?.timestamp ?? start;
+    }
+    return adjacentFrame(read, time, direction, duration, tick);
+  };
 }

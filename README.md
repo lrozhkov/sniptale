@@ -1,134 +1,80 @@
-# Sniptale
+![Sniptale. Snip the web. Tell the story.](docs/assets/sniptale-github.webp)
 
-[![Release](https://img.shields.io/github/v/release/lrozhkov/sniptale?sort=semver&label=Release)](https://github.com/lrozhkov/sniptale/releases/latest) [![License](https://img.shields.io/github/license/lrozhkov/sniptale?label=License)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/lrozhkov/sniptale?sort=semver&label=Release)](https://github.com/lrozhkov/sniptale/releases/latest) [![License](https://img.shields.io/github/license/lrozhkov/sniptale?label=License)](LICENSE) [![Release workflow](https://img.shields.io/github/actions/workflow/status/lrozhkov/sniptale/release.yml?label=Release%20workflow)](https://github.com/lrozhkov/sniptale/actions/workflows/release.yml) [![Coverage](https://coveralls.io/repos/github/lrozhkov/sniptale/badge.svg?branch=main)](https://coveralls.io/github/lrozhkov/sniptale?branch=main)
 
-**Snip the web. Tell the story.**
+Capture a page, annotate an image or record a workflow in Chrome. Use the same Library to turn your captures into videos, illustrated guides and interactive tours. The core tools run in the browser without an account or a hosted service.
 
-Sniptale is a local-first browser workspace for capturing web pages and turning them into annotated screenshots, videos, step-by-step guides, and interactive tours. It combines page tools, image and video editors, and a local media library in a Chromium Manifest V3 extension.
+[Install the extension](#installation) · [Build from source](#build-from-source) · [Read the documentation](docs/README.md)
 
-The core workspace runs in your browser without a Sniptale account or hosted backend. Capture a page, refine the result, organize your work, and export it as files you control.
-
-[Features](#features) · [Installation](#installation) · [Build from source](#build-from-source) · [Documentation](docs/README.md)
-
-> **Alpha software.** Project and archive formats may change between versions. Keep separate backups of important work.
+> **Alpha software.** Project and archive formats can change. Keep a separate backup of important work.
 
 ## Features
 
-### Screenshots and page preparation
+| Task | What you can do |
+| --- | --- |
+| Capture a page | Capture a region, the visible area or the full page. Use a quick action to repeat a capture with the same destination. |
+| Review a design | Attach comments and marks to page elements. Inspect typography, borders and spacing. Copy an element path for a colleague. |
+| Edit an image | Crop a screenshot, adjust layers, apply blur and add callouts. Save the editable document or export the result. |
+| Record a workflow | Record a tab, region, window, display or webcam. Audio sources depend on your browser and operating system. |
+| Review a recording | Open **Annotate and quick edit** from the Library. Add timed comments, mark regions and save an edited copy. |
+| Edit video | Arrange clips, audio, overlays and subtitles on a timeline. Export a clip, range or project to MP4 or WebM if your device supports the codec. |
+| Write a guide | Combine captured steps, images or video frames. Export HTML or a Markdown archive with images. Use the print dialog for PDF. |
+| Build a tour | Link slides with hotspots. Add narration, timing and navigation. Export a self-contained HTML player. |
+| Keep a reference | Export content as Markdown or JSON. A web snapshot preserves a screenshot and a sanitized document for read-only inspection. |
+| Organize work | Search, tag and filter the Library. Restore selected work from a ZIP backup. Use Drafts for unfinished work. |
 
-Capture the visible area, a full page, or a selected region. You can also capture a window or screen through the browser's source picker. Start from the extension popup, page toolbar, context menu, keyboard shortcut, or a saved quick action.
-
-Prepare the page before capture: edit text, adjust element styles, apply viewport presets, and set a countdown. Choose whether to download the result, copy it to the clipboard, open it in the image editor, or retain it in the Library. Quick actions combine capture settings and destinations for repeatable workflows.
-
-### On-page annotation and design review
-
-Annotate the live page with element-aligned frames, highlights, numbered steps, callouts, drawing tools, and blur. Customize borders, fills, spacing, shadows, and annotation presets without manually aligning every mark to the page.
-
-Design review attaches feedback to specific page elements. Add comments, inspect and adjust typography, dimensions, spacing, backgrounds, and borders, then navigate feedback from a searchable list. Element paths and structured element data can be copied for handoff.
-
-### Image editing
-
-Open a capture or import an image from a file, the clipboard, or drag and drop. Crop and resize images, manage layers and groups, align objects with snapping, and add text, arrows, connectors, shapes, step labels, and blur.
-
-Style the composition with backgrounds, padding, browser-window frames, and image effects. Reuse tool presets, export the finished image, or keep an editable document for later changes.
-
-### Screen and camera recording
-
-Record a browser tab, a selected tab region, a window, a display, or the webcam. Configure microphone and camera inputs, recording quality, countdown, and camera presentation. Pause and resume a session before saving it to the Library, downloading it, or opening it in the video editor.
-
-Camera and microphone material can be retained separately for later composition where supported. System audio and available capture sources depend on the browser and operating system.
-
-### Video editing and review
-
-Build a video on a multitrack timeline with video, audio, images, text, shapes, and subtitles. Trim, split, arrange, and retime clips; add effects and transitions; adjust camera overlays and framing. Recordings with retained interaction data can also use cursor and action-aware editing tools.
-
-For lighter work, open **Annotate and quick edit** from the Library. Add comments to a timestamp or interval, mark a region of the frame, inspect recorded actions, cut sections, and change interval speed. Save or download an edited copy without replacing the source, download a selected fragment, or export a Markdown review report.
-
-The video editor exports an entire project, a selected range, or a selected clip as MP4 or WebM, with resolution, quality, and frame-rate controls. Codec availability depends on the browser and device.
-
-### Step-by-step guides
-
-Create illustrated instructions in the Scenario editor from captured steps, imported images, or video frames. Organize content into sections and numbered steps with headings, rich text, notes, captions, and images. Choose stacked, side-by-side, comparison, or text layouts, and reuse saved step templates.
-
-Edit images without leaving the guide workflow, customize document appearance, and configure page size and pagination. Export a self-contained HTML document or a Markdown archive with image assets, or use the browser's print dialog to print or save as PDF.
-
-### Interactive tours
-
-Create an interactive walkthrough alongside a guide. Combine screenshot slides and navigation screens with clickable hotspots, annotations, highlights, blur, redaction masks, zoom, and transitions. Configure next-step actions, jumps between slides, and navigation buttons for non-linear walkthroughs.
-
-Add narration to slides or individual interactive elements, adjust playback timing, and choose manual navigation or autoplay. Preview the result and export a self-contained HTML file with its images, audio, and player, ready to open without the extension.
-
-### Local media library
-
-The **Library** brings together captures, recordings, editable projects, guides, saved web snapshots, and exports. Search, sort, tag, and filter items by properties such as file type, source, size, resolution, duration, and date. Save frequently used views, preview media, and reopen it in the appropriate editor or viewer.
-
-Use multi-selection for batch actions and downloads. Export all or selected work to a ZIP backup and restore it later. Storage tools help manage retained data, while Library and Drafts views distinguish saved work from in-progress material.
-
-### Page export and web snapshots
-
-Extract page content as Markdown or structured JSON, or export selected open tabs in a batch. Combine text, tables, images, attachments, page metadata, and screenshots in a ZIP package for research, documentation, or handoff.
-
-Save a web snapshot to keep a full-page screenshot together with a sanitized reference document and source metadata. Open it in a dedicated read-only viewer, using the captured image for visual fidelity or the static document for inspecting page content. Snapshots do not preserve an active browser session.
-
-### Workspace customization
-
-Configure keyboard shortcuts, context-menu entries, quick actions, viewport and save presets, and editor presets. Command palettes provide access to common actions across the workspace. The interface supports English and Russian, with system, light, and dark themes.
+Choose English or Russian and a light, dark or system theme. Customize shortcuts, context menus and presets in Settings.
 
 ## Installation
 
-Use Chrome meeting the [minimum supported browser version](docs/engineering/project-facts.md). Capture, audio, and codec support may differ in other Chromium-based browsers.
+This page describes the source tree. A published version can have fewer features. Check the minimum Chrome version in the [generated project facts](docs/engineering/project-facts.md).
 
-1. Download the extension archive, named `sniptale_<version>_<date>.zip`, from the [latest GitHub Release](https://github.com/lrozhkov/sniptale/releases/latest) and extract it.
-2. Open `chrome://extensions` and enable **Developer mode**.
-3. Choose **Load unpacked** and select the extracted directory containing `manifest.json`.
+1. Download `sniptale_<version>_<date>.zip` from the [latest GitHub release](https://github.com/lrozhkov/sniptale/releases/latest).
+2. Extract the archive.
+3. Open `chrome://extensions`.
+4. Enable **Developer mode**.
+5. Select **Load unpacked**.
+6. Select the directory that contains `manifest.json`.
 
-Open Sniptale from the browser toolbar. Grant page, microphone, or camera access when needed for the workflow you choose. Keyboard shortcuts can be configured at `chrome://extensions/shortcuts`.
-
-This README describes the current `main` branch. Published releases may contain an earlier feature set; build from source to use the current implementation.
+Open Sniptale from the browser toolbar. Grant access to a page, microphone or camera when the selected action requires it. Configure browser shortcuts at `chrome://extensions/shortcuts`.
 
 ## Build from source
 
-Use the Node.js version pinned in [`.nvmrc`](.nvmrc) and the npm version specified by `packageManager` in [`package.json`](package.json).
+Use the Node.js version in [`.nvmrc`](.nvmrc) and the `packageManager` version in [`package.json`](package.json). The [build](apps/extension/vite.config.ts) requires the modified Mediabunny files. Repeat normalization after each clean dependency installation.
 
-```bash
+```sh
 git clone https://github.com/lrozhkov/sniptale.git
 cd sniptale
-npm ci
+npm ci --ignore-scripts
+npm run dependencies:normalize
 npm run build:release
 ```
 
-The unpacked extension is written to `dist/`. Load that directory through **Load unpacked** at `chrome://extensions`. After rebuilding, reload the extension from the same page.
+Load `dist/` through **Load unpacked**. After a rebuild, reload the extension on the same page. For local development, start Vite with `npm run dev`. See [WSL setup](docs/tooling/wsl-setup.md) for environment requirements.
 
-For local development, start the Vite development server with `npm run dev`. Environment-specific setup is documented in the [WSL setup guide](docs/tooling/wsl-setup.md).
+### Set up an agent
+
+For each new clone or worktree, install dependencies and run `npm run agents:install` from that checkout's root. Read the installed `AGENTS.md` before you start work. See [agent setup](docs/tooling/wsl-setup.md#repository-agent-setup) for the archive contents and conflict handling.
 
 ## Local data and privacy
 
-Captures, projects, drafts, and settings are stored in your browser profile using local extension storage and IndexedDB. Use Library backups to keep an independent copy of your work before removing the extension or clearing browser data.
-
-Local-first does not mean every optional feature is offline. Optional integrations and network-assisted snapshot capture have separate network behavior, described in [Data handling](docs/security/data-handling.md). See [Manifest permissions](docs/security/manifest-permissions.md) for browser access requirements.
+The extension keeps settings, captures, projects and drafts in the browser profile. Export a Library backup before you remove the extension or clear browser data. Optional integrations and some snapshot operations can send data over the network. Check [data handling](docs/security/data-handling.md) and [browser permissions](docs/security/manifest-permissions.md) before you enable them.
 
 ## Project structure
 
-Sniptale uses TypeScript, React, Vite, and CRXJS, with Fabric.js for image editing and browser media APIs for recording and video processing.
+- `apps/extension/` contains the Manifest V3 extension and its build inputs.
+- `apps/editor/` contains the editor CLI, MCP server and [editor skill](apps/editor/skills/sniptale-editor/SKILL.md).
+- `packages/` contains shared primitives, contracts, adapters and UI components.
+- `tooling/` contains development, test and release tools.
 
-```text
-apps/extension/              Extension pages, browser runtimes, and product workflows
-packages/foundation/         Shared domain primitives
-packages/runtime-contracts/  Cross-runtime data and message contracts
-packages/platform/           Browser, storage, and media adapters
-packages/ui/                 Shared interface components
-docs/                        Project documentation
-tooling/                     Development and release utilities
-```
+Use the [repository overview](docs/architecture/repository-overview.md) to find a source directory.
 
 ## Documentation and contributing
 
-Start with the [documentation index](docs/README.md) for architecture, data handling, and development guides. The [repository overview](docs/architecture/repository-overview.md) maps the main source areas.
-
-Bug reports and focused product proposals are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for participation and external code-contribution policy, and follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in [SECURITY.md](.github/SECURITY.md).
+Start with the [documentation index](docs/README.md). Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) before you submit a report or proposal. Report vulnerabilities privately as described in [SECURITY.md](.github/SECURITY.md).
 
 ## License
 
 Copyright (C) 2026 Lev Rozhkov.
 
-Sniptale is licensed under the [GNU Affero General Public License v3 or later](LICENSE) (`AGPL-3.0-or-later`). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Sniptale uses the [GNU Affero General Public License v3 or later](LICENSE) (`AGPL-3.0-or-later`). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party notices.

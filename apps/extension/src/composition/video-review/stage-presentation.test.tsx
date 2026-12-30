@@ -324,9 +324,8 @@ it.each(['pending', 'ready', 'failed'] as const)(
       const notice = host.querySelector<HTMLElement>(
         '[data-ui="gallery.videoReview.previewFailure"]'
       )!;
-      expect(notice.className).toContain('inset-x-0');
-      expect(notice.className).toContain('bg-[var(--sniptale-color-surface-panel-glass)]');
-      expect(notice.className).toContain('backdrop-blur-[var(--sniptale-glass-blur)]');
+      expect(notice.getAttribute('data-review-issue')).toBe('webcam');
+      expect(notice.getAttribute('data-tone')).toBe('error');
       expect(host.textContent).toContain('gallery.videoReview.webcamFailed');
       expect(host.textContent).not.toContain('gallery.videoReview.previewFailed');
       expect(host.textContent).not.toContain('gallery.videoReview.previewLoading');

@@ -154,3 +154,22 @@ it('passes the draft policy to frame rendering while finalizing explicit exports
     renderOptions,
   });
 });
+
+it('never copies the unmasked source when the visible frame cannot be rendered', async () => {
+  const controller = {
+    ...createController(),
+    canvas: {} as NonNullable<EditorDocumentCopyControllerApi['canvas']>,
+  };
+  mocks.renderWithFrameAnnotations.mockRejectedValueOnce(new Error('visible frame unavailable'));
+  await expect(copyRenderedEditorImageViaController(controller)).rejects.toThrow(
+    'visible frame unavailable'
+  );
+  expect(controller.renderToDataUrl).not.toHaveBeenCalled();
+  expect(mocks.copyRenderedImage).not.toHaveBeenCalled();
+  mocks.renderWithFrameAnnotations.mockResolvedValueOnce('masked');
+  await copyRenderedEditorImageViaController(controller);
+  expect(mocks.copyRenderedImage).toHaveBeenCalledExactlyOnceWith({
+    dataUrl: 'masked',
+    mimeType: 'image/png',
+  });
+});

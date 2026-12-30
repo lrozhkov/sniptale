@@ -128,6 +128,7 @@ function buildEditorDocumentActions(
     createCommandPaletteRunAction({
       id: 'editor-export-session',
       title: translate('editor.toolbar.exportSession'),
+      subtitle: translate('editor.toolbar.layerMaskProject'),
       section: translate('editor.documentActions.fileSection'),
       icon: commandPaletteIcon(Download),
       disabled: !args.hasImage,

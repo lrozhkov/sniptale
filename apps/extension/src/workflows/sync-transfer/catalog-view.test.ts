@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isCurrentCatalogSelection, readPersistedSyncCatalogCards } from './catalog-view';
+import { folderItemKey } from '../../features/media-hub/folders/model';
+import {
+  applyCatalogFolderCommand,
+  isCurrentCatalogSelection,
+  readLocalOnlyCatalog,
+  readCurrentCatalogCard,
+  readPersistedSyncCatalogCards,
+} from './catalog-view';
 import { hashSyncText } from './wire-record';
 const mocks = vi.hoisted(() => ({
   connection: vi.fn(),
+  apply: vi.fn(),
   cache: vi.fn(),
   manifest: vi.fn(),
   graph: vi.fn(),
@@ -10,6 +18,15 @@ const mocks = vi.hoisted(() => ({
   materialized: vi.fn<
     (input: { scope: unknown; selections: readonly unknown[] }) => Promise<readonly unknown[]>
   >(async () => []),
+}));
+vi.mock('../../composition/persistence/library-folders/commands', () => ({
+  applyFolderCommand: mocks.apply,
+}));
+vi.mock('./folder-merge', () => ({
+  folderMaterial: () => ({ operationId: 'parent', artifact: 'd'.repeat(64) }),
+}));
+vi.mock('../../composition/persistence/library-folders/exchange', () => ({
+  reviewedFolderCatalog: async (_scope: unknown, digest: string) => digest,
 }));
 vi.mock('../../composition/persistence/remote-connection/store', () => ({
   loadSyncConnection: mocks.connection,
@@ -21,7 +38,10 @@ vi.mock('../../composition/persistence/sync-capture/catalog-admission', () => ({
   loadMaterializedCatalogSelections: mocks.materialized,
 }));
 vi.mock('./catalog', () => ({ checkedSyncCatalogManifest: mocks.manifest }));
-vi.mock('./catalog-graph', () => ({ projectSyncCatalog: mocks.graph }));
+vi.mock('./catalog-graph', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./catalog-graph')>()),
+  projectSyncCatalog: mocks.graph,
+}));
 vi.mock('./prepared-root', () => ({ parsePortableSyncRoot: mocks.portable }));
 beforeEach(() => {
   vi.resetAllMocks();
@@ -79,6 +99,93 @@ describe('native advisory catalog display', () => {
 });
 
 const displayScope = { spaceId: 'space', connectionGeneration: 1, profileCreatedAt: 1 };
+it('requires every live head for retirement and rejects incomplete or ambiguous catalogs', async () => {
+  const active = { profileCreatedAt: 1, manifests: [], snapshotDigest: 'a'.repeat(64) };
+  mocks.connection.mockResolvedValue({ binding: displayScope, phase: 'paused' });
+  mocks.cache.mockResolvedValue(active);
+  const roots = new Map(
+    ['project', 'source', 'deleted'].map((rootId) => [
+      rootId,
+      {
+        rootId,
+        rootKind: rootId === 'project' ? 'video-project' : 'media',
+        heads: [`op-${rootId}`],
+        deleted: rootId === 'deleted',
+        blocked: false,
+        conflict: false,
+        unavailableDependencies: [] as string[],
+      },
+    ])
+  );
+  const operations = new Map(
+    [...roots.values()].map(({ rootId, rootKind, heads, deleted }) => [
+      heads[0]!,
+      {
+        operationText: rootId,
+        operation: {
+          rootKind,
+          rootId,
+          operationId: heads[0],
+          kind: deleted ? 'delete' : 'edit',
+          spaceId: 'space',
+          envelope: deleted
+            ? null
+            : { metadata: { savedIndependently: false, originalObjectId: 'original' } },
+          objects: [
+            { objectId: 'preview', sha256: hashSyncText('prv') },
+            { objectId: 'original', sha256: hashSyncText('raw') },
+          ],
+        },
+      },
+    ])
+  );
+  const graph = { roots, operations, invalidOperations: [], quarantined: [], pending: [] };
+  mocks.graph.mockReturnValue(graph);
+  await expect(readLocalOnlyCatalog()).resolves.toEqual({
+    scope: displayScope,
+    snapshotDigest: active.snapshotDigest,
+    mediaOriginalDigests: new Map([['source', hashSyncText('raw')]]),
+    selections: [
+      {
+        rootKind: 'video-project',
+        rootId: 'project',
+        operationId: 'op-project',
+        sourceDigest: hashSyncText('project'),
+      },
+      {
+        rootKind: 'media',
+        rootId: 'source',
+        operationId: 'op-source',
+        sourceDigest: hashSyncText('source'),
+      },
+    ],
+  });
+  expect(mocks.materialized).not.toHaveBeenCalled();
+  const missingOriginal = structuredClone(graph);
+  missingOriginal.operations.get('op-source')!.operation.objects.pop();
+  mocks.graph.mockReturnValueOnce(missingOriginal);
+  await expect(readLocalOnlyCatalog()).resolves.toBeNull();
+  for (const change of [
+    { blocked: true },
+    { conflict: true, deleted: true },
+    { heads: ['op-project', 'other'] },
+    { unavailableDependencies: ['source'] },
+    { heads: ['absent'] },
+    { deleted: true },
+  ]) {
+    const changed = structuredClone(graph);
+    Object.assign(changed.roots.get('project')!, change);
+    mocks.graph.mockReturnValueOnce(changed);
+    await expect(readLocalOnlyCatalog()).resolves.toBeNull();
+  }
+  mocks.graph.mockReturnValueOnce({ ...graph, pending: ['unknown'] });
+  await expect(readLocalOnlyCatalog()).resolves.toBeNull();
+  mocks.cache.mockResolvedValueOnce({ ...active, incomplete: true });
+  await expect(readLocalOnlyCatalog()).resolves.toBeNull();
+  mocks.cache.mockResolvedValueOnce(null);
+  await expect(readLocalOnlyCatalog()).resolves.toBeNull();
+});
+
 function installDisplayCatalog() {
   const entries = [
     {
@@ -163,7 +270,13 @@ function installDisplayCatalog() {
       },
     ])
   );
-  const operations = new Map(
+  const operations = new Map<
+    string,
+    {
+      operationText: string;
+      operation: { operationId: string; kind?: string; envelope: { fixtureId: string } | null };
+    }
+  >(
     entries.map((entry) => [
       `operation-${entry.id}`,
       {
@@ -199,6 +312,46 @@ function installDisplayCatalog() {
   });
   return { roots, operations };
 }
+
+it('projects only the current checked picker version and refuses stale or hidden media', async () => {
+  const { roots } = installDisplayCatalog();
+  const head = roots.get('video')!;
+  roots.set(JSON.stringify(['media', 'video']), head);
+  roots.delete('video');
+  const current = {
+    profileCreatedAt: 1,
+    snapshotDigest: 'a'.repeat(64),
+    manifests: [{ manifestKey: 'record', text: '{}', size: 2 }],
+  };
+  mocks.cache.mockResolvedValue(current);
+  const selection = {
+    rootKind: 'media' as const,
+    rootId: 'video',
+    operationId: 'operation-video',
+    sourceDigest: hashSyncText('{}'),
+  };
+  await expect(readCurrentCatalogCard(selection)).resolves.toMatchObject({
+    selection,
+    kind: 'video',
+    mimeType: 'video/mp4',
+  });
+  expect(mocks.portable).toHaveBeenCalledOnce();
+  for (const patch of [
+    { rootId: 'other' },
+    { operationId: 'older' },
+    { sourceDigest: 'f'.repeat(64) },
+  ])
+    await expect(readCurrentCatalogCard({ ...selection, ...patch })).resolves.toBeNull();
+  mocks.cache.mockResolvedValueOnce({ ...current, incomplete: true });
+  await expect(readCurrentCatalogCard(selection)).resolves.toBeNull();
+  mocks.portable.mockResolvedValueOnce({
+    kind: 'media',
+    metadata: { entry: videoCatalogEntry(), savedIndependently: false },
+  });
+  await expect(readCurrentCatalogCard(selection)).resolves.toBeNull();
+  head.conflict = true;
+  await expect(readCurrentCatalogCard(selection)).resolves.toBeNull();
+});
 
 it('projects each supported family and marks only exact materialized versions', async () => {
   installDisplayCatalog();
@@ -364,7 +517,7 @@ it('keeps a conflict visible when its first catalog head is already the local pu
   expect(card?.materialized).not.toBe(true);
 });
 
-it('hides a remote-only Image project in Trash while keeping its conflict visible', async () => {
+it('assigns a remote-only Image project to Trash while keeping its conflict visible', async () => {
   const { roots, operations } = installDisplayCatalog();
   roots.clear();
   operations.clear();
@@ -399,7 +552,9 @@ it('hides a remote-only Image project in Trash while keeping its conflict visibl
       },
     },
   });
-  await expect(readPersistedSyncCatalogCards()).resolves.toEqual([]);
+  await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([
+    { lifecycle: { trashedAt: expect.any(Number) } },
+  ]);
   root.conflict = true;
   await expect(readPersistedSyncCatalogCards()).resolves.toEqual([
     expect.objectContaining({ kind: 'image-project', conflict: true }),
@@ -443,7 +598,9 @@ it.each(['video', 'review'])(
           };
     };
     mocks.portable.mockResolvedValue(portable(true));
-    await expect(readPersistedSyncCatalogCards()).resolves.toEqual([]);
+    await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([
+      { lifecycle: { trashedAt: 2 } },
+    ]);
     root.conflict = true;
     await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([{ conflict: true }]);
     root.conflict = false;
@@ -468,7 +625,7 @@ it('keeps a camera recording in the remote catalog without offering it as a scre
   expect((await readPersistedSyncCatalogCards())[0]).not.toHaveProperty('auxiliaryRecording');
 });
 
-it('hides a trashed group microphone except for conflict resolution and restores it', async () => {
+it('keeps a group microphone in Trash except for conflict resolution and restores it', async () => {
   const { roots } = installDisplayCatalog();
   for (const key of roots.keys()) if (key !== 'audio') roots.delete(key);
   const root = roots.get('audio')!;
@@ -486,7 +643,9 @@ it('hides a trashed group microphone except for conflict resolution and restores
     kind: 'media',
     metadata: { entry: { ...recording, lifecycle: { ...entry.lifecycle, trashedAt: 3 } } },
   });
-  await expect(readPersistedSyncCatalogCards()).resolves.toEqual([]);
+  await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([
+    { lifecycle: { trashedAt: expect.any(Number) } },
+  ]);
   root.conflict = true;
   await expect(readPersistedSyncCatalogCards()).resolves.toMatchObject([{ conflict: true }]);
   root.conflict = false;
@@ -514,3 +673,187 @@ it('checks current materialization against the active profile before opening one
   mocks.materialized.mockResolvedValue([selection]);
   await expect(isCurrentCatalogSelection(selection)).resolves.toBe(true);
 });
+
+it('reports missing and incomplete catalogs across reads and clears the warning after retry', async () => {
+  installDisplayCatalog();
+  const report = vi.fn();
+  const base = { profileCreatedAt: 1, manifests: [] };
+  mocks.cache.mockResolvedValueOnce({ ...base, missing: true });
+  expect(await readPersistedSyncCatalogCards(report)).toEqual([]);
+  expect(report).toHaveBeenCalledTimes(1);
+  mocks.cache.mockResolvedValueOnce({ ...base, incomplete: true, checkedAt: 123 });
+  const retained = await readPersistedSyncCatalogCards(report);
+  expect(retained.length).toBeGreaterThan(0);
+  expect(retained.every((card) => card.unavailable)).toBe(true);
+  expect(report).toHaveBeenLastCalledWith(123);
+  expect(report).toHaveBeenCalledTimes(2);
+  expect((await readPersistedSyncCatalogCards(report)).some((card) => !card.unavailable)).toBe(
+    true
+  );
+  expect(report).toHaveBeenCalledTimes(2);
+});
+
+it('uses the edited head for a delete/edit conflict even when the deletion sorts first', async () => {
+  const { roots, operations } = installDisplayCatalog();
+  const audio = roots.get('audio')!;
+  audio.heads = ['deletion', 'operation-audio'];
+  audio.conflict = true;
+  audio.deleted = true;
+  operations.set('deletion', {
+    operationText: 'delete',
+    operation: { operationId: 'deletion', kind: 'delete', envelope: null },
+  });
+  const card = (await readPersistedSyncCatalogCards()).find(
+    (item) => item.selection.rootId === 'audio'
+  );
+  expect(card).toMatchObject({
+    label: 'audio.display',
+    kind: 'audio',
+    deleted: true,
+    conflict: true,
+    versions: [{ deleted: true }, { label: 'audio.display', deleted: false }],
+  });
+});
+
+it.each([
+  ['web-archive', 'application/x-sniptale-web-snapshot', 'web-archive'],
+  ['audio', 'audio/mp4', 'audio'],
+  ['screenshot', 'image/png', 'image'],
+])(
+  'keeps %s in its original category through Trash and restoration',
+  async (kind, mimeType, expected) => {
+    const { roots } = installDisplayCatalog();
+    for (const id of roots.keys()) if (id !== 'audio') roots.delete(id);
+    const lifecycle = { savedAt: 1, storageClass: 'library', updatedAt: 2 };
+    const entry = {
+      kind,
+      mimeType,
+      size: 23,
+      filename: 'Report',
+      tags: [],
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const setTrash = (trashedAt?: number) =>
+      mocks.portable.mockResolvedValue({
+        kind: 'media',
+        metadata: { entry: { ...entry, lifecycle: { ...lifecycle, trashedAt } } },
+      });
+    setTrash(8);
+    expect(await readPersistedSyncCatalogCards()).toMatchObject([
+      { kind: expected, lifecycle: { trashedAt: 8 } },
+    ]);
+    setTrash();
+    expect(await readPersistedSyncCatalogCards()).toMatchObject([{ kind: expected, lifecycle }]);
+  }
+);
+
+it('discards cards when the profile changes during catalog projection', async () => {
+  installDisplayCatalog();
+  mocks.connection
+    .mockResolvedValueOnce({ binding: displayScope })
+    .mockResolvedValue({ binding: { ...displayScope, connectionGeneration: 2 } });
+  const report = vi.fn();
+  expect(await readPersistedSyncCatalogCards(report)).toEqual([]);
+  expect(report).toHaveBeenCalledOnce();
+  expect(mocks.materialized).not.toHaveBeenCalled();
+});
+
+function installScenarioCatalog(trash?: 'project' | 'export') {
+  const { roots, operations } = installDisplayCatalog();
+  roots.clear();
+  operations.clear();
+  roots.set('scenario', {
+    rootKind: 'scenario-project',
+    rootId: 'scenario',
+    heads: ['parent'],
+    deleted: false,
+    blocked: false,
+    conflict: false,
+    unavailableDependencies: [],
+  });
+  operations.set('parent', {
+    operationText: '{}',
+    operation: { operationId: 'parent', envelope: { fixtureId: 'scenario' } },
+  });
+  const child = {
+    projectId: 'scenario',
+    id: 'old',
+    format: 'html',
+    filename: 'old.html',
+    createdAt: 1,
+    size: 3,
+  };
+  mocks.portable.mockResolvedValue({
+    kind: 'scenario-project',
+    name: 'Guide',
+    metadata: {
+      entry: {
+        createdAt: 1,
+        updatedAt: 3,
+        project: { tags: ['guide'] },
+        lifecycle: {
+          storageClass: 'library',
+          savedAt: 1,
+          updatedAt: 3,
+          ...(trash === 'project' ? { trashedAt: 3 } : {}),
+        },
+      },
+      exports: [
+        {
+          ...child,
+          html: { objectId: 'old-file' },
+          ...(trash === 'export' ? { trashState: { updatedAt: 4, trashedAt: 4 } } : {}),
+        },
+        { ...child, id: 'legacy' },
+      ],
+    },
+    envelope: { descriptor: { totalBytes: 9 } },
+  });
+}
+
+it('projects children and refuses stale moves', async () => {
+  installScenarioCatalog();
+  const cards = await readPersistedSyncCatalogCards();
+  expect(cards).toHaveLength(3);
+  expect(cards[1]).toMatchObject({
+    label: 'old.html',
+    unavailable: false,
+    selection: cards[0]!.selection,
+    scenarioExport: { id: 'old', projectId: 'scenario' },
+  });
+  expect(cards[2]?.unavailable).toBe(true);
+  expect(mocks.materialized.mock.calls[0]?.[0].selections).toHaveLength(1);
+  mocks.connection.mockResolvedValue({ binding: displayScope, phase: 'paused' });
+  mocks.materialized.mockResolvedValue([cards[0]!.selection]);
+  await expect(isCurrentCatalogSelection(cards[0]!.selection)).resolves.toBe(false);
+  await expect(isCurrentCatalogSelection(cards[0]!.selection, { allowPaused: true })).resolves.toBe(
+    true
+  );
+});
+
+it.each(['project', 'export'] as const)(
+  'uses only the remote export Trash marker for its card and placement when the %s is trashed',
+  async (trash) => {
+    installScenarioCatalog(trash);
+    mocks.cache.mockResolvedValue({ profileCreatedAt: 1, manifests: [], snapshotDigest: 'digest' });
+    const [parent, child] = await readPersistedSyncCatalogCards();
+    expect(parent?.lifecycle?.trashedAt).toBe(trash === 'project' ? 3 : undefined);
+    expect(child?.lifecycle?.trashedAt).toBe(trash === 'export' ? 4 : undefined);
+    const remote = child!.selection;
+    const item = { kind: 'scenario-export' as const, id: 'old', projectId: 'scenario', remote };
+    await applyCatalogFolderCommand({
+      type: 'place',
+      items: [item],
+      folderId: 'html',
+      commandId: 'move',
+      expectedRevision: 'initial',
+    });
+    const eligible =
+      trash === 'project' ? item : { kind: 'scenario-project' as const, id: 'scenario' };
+    expect(mocks.apply).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ selections: new Map([[folderItemKey(eligible), remote]]) })
+    );
+  }
+);

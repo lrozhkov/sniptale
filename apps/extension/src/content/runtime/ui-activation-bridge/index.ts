@@ -22,6 +22,7 @@ type EditableSelectionPoint = { node: Node; offset: number };
 
 type PointerSelectionSession = {
   anchor: EditableSelectionPoint | number;
+  owner: Node;
   pointerId: number;
   target: HTMLElement;
 };
@@ -186,7 +187,8 @@ function installEditablePointerSelectionBridge(root: ShadowRoot | HTMLElement): 
       return;
     }
     const target = resolveEditableTarget(event, root);
-    if (!target || target.matches(':disabled')) return;
+    if (!target?.isConnected || target.matches(':disabled')) return;
+    const owner = target.getRootNode();
     const point = resolveSelectionPoint(target, event, root);
     if (point === null) return;
     event.preventDefault();
@@ -213,11 +215,17 @@ function installEditablePointerSelectionBridge(root: ShadowRoot | HTMLElement): 
             : target.selectionStart) ?? point)
         : point
       : point;
-    session = { anchor, pointerId: event.pointerId, target };
+    session = { anchor, owner, pointerId: event.pointerId, target };
     applyPointerSelection(target, anchor, point);
   };
   const handlePointerMove = (event: PointerEvent) => {
     if (!session || session.pointerId !== event.pointerId || !isTrustedPointerEvent(event)) return;
+    // A portal can disappear during a drag. Never measure its text in another DOM tree.
+    if (!session.target.isConnected || session.target.getRootNode() !== session.owner) {
+      session = null;
+      recentPointerDown = null;
+      return;
+    }
     const point = resolveSelectionPoint(session.target, event, root);
     if (point === null) return;
     event.preventDefault();

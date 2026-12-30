@@ -1,4 +1,5 @@
 import { exportVideoProjectSubtitles } from '../project/text/subtitle-export';
+import { createReviewPrivacy } from './annotation-effects/shape';
 import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
 import { createVideoProjectAsset } from '../project/factories/creation';
 import { createBookendImagePresentation } from '../project/scene/bookend-media';
@@ -9,6 +10,7 @@ import { resolveVideoCompositionFrame } from '../composition/timeline/frame';
 import { resolveProjectRenderScope } from '../project/export/render-scope';
 import { createScopeSettings } from '../project/export/render-scope.test-support';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { resolveEffectOwner } from '../project/effect-instance/owner';
 import { isExportReadyVideoProject, parseHydratableVideoProject } from '../project/validation/root';
 import { calculateProjectDuration, syncProjectDuration } from '../project/timeline/basics';
@@ -27,14 +29,41 @@ import {
 import { buildReviewTimeMap } from './timeline';
 import { hydrateVideoProject } from '../project/hydration';
 
-async function annotationsFixture() {
+const titleSource = readFileSync(
+  'apps/extension/public/video-effects/animations/title.sniptale-animation.json',
+  'utf8'
+);
+
+// Keep the title's animated backplate, dimensions and phase clock without decoding its fonts
+// on every conversion and reopen in the timing matrix.
+function createClockSource() {
+  const title = readReviewAnnotationEffectDocument(titleSource)!;
+  const { animation } = title;
+  const slots = animation['slots'];
+  if (!isRecord(slots)) throw new Error('Missing title slots');
+  const text = new Set(['title', 'subtitle', 'textColor']);
+  return JSON.stringify({
+    ...title,
+    id: 'annotation-clock',
+    resources: [],
+    controls: title.controls.filter(({ id }) => !text.has(id)),
+    bindings: title.bindings.filter(({ slot }) => !text.has(slot)),
+    animation: {
+      ...animation,
+      fonts: undefined,
+      layers: animation.layers.filter((layer) => isRecord(layer) && layer['ty'] !== 5),
+      slots: Object.fromEntries(Object.entries(slots).filter(([id]) => !text.has(id))),
+    },
+  });
+}
+
+const clockSource = createClockSource();
+
+async function annotationsFixture(source = titleSource) {
   const input = fixture();
-  const source = readFileSync(
-    'apps/extension/public/video-effects/animations/title.sniptale-animation.json',
-    'utf8'
-  );
   const document = readReviewAnnotationEffectDocument(source)!;
-  const sha256 = bytesToHex(hashSha256(new TextEncoder().encode(source)));
+  const bytes = new TextEncoder().encode(source);
+  const sha256 = bytesToHex(hashSha256(bytes));
   const snapshot = {
     id: `effect:${sha256}`,
     sha256,
@@ -42,7 +71,7 @@ async function annotationsFixture() {
     documentId: document.id,
     schemaVersion: 'sniptale.animation.v1' as const,
     kind: 'standalone' as const,
-    retainedByteLength: new TextEncoder().encode(source).byteLength,
+    retainedByteLength: bytes.byteLength,
     assets: [],
   };
   input.document.edits.push({
@@ -71,6 +100,14 @@ async function annotationsFixture() {
   };
   return { ...input, annotationSnapshots: [snapshot] };
 }
+
+it('refuses conversion when the native project cannot protect the recording', async () => {
+  const input = await annotationsFixture(clockSource);
+  input.document.advancedContent.annotationEffects!.shapeClips = [
+    createReviewPrivacy(1, 2, 2, 'blur'),
+  ];
+  expect(planReviewProjectConversion(input).status).toBe('blocked');
+});
 
 it('converts both annotation planes with Gallery phase through cuts speed and reopen', async () => {
   const input = await annotationsFixture();
@@ -106,7 +143,7 @@ it('converts both annotation planes with Gallery phase through cuts speed and re
 });
 
 it('preserves intrinsic clock and end-frame hold for annotations longer than the document after reopen', async () => {
-  const input = await annotationsFixture();
+  const input = await annotationsFixture(clockSource);
   input.document.edits = [input.document.edits[0]!];
   for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
     annotation.start = 0;
@@ -139,7 +176,7 @@ it('preserves intrinsic clock and end-frame hold for annotations longer than the
 });
 
 it('refuses unavailable snapshots and retains wholly cut authored intervals without mutating the source', async () => {
-  const input = await annotationsFixture();
+  const input = await annotationsFixture(clockSource);
   expect(planReviewProjectConversion({ ...input, annotationSnapshots: [] }).status).toBe('blocked');
   input.document.advancedContent.annotationEffects!.instances[0]!.start = 3;
   input.document.advancedContent.annotationEffects!.instances[0]!.end = 4;
@@ -149,7 +186,7 @@ it('refuses unavailable snapshots and retains wholly cut authored intervals with
 });
 
 it('retains disabled annotations and a hidden lane without making their renderer active', async () => {
-  const input = await annotationsFixture();
+  const input = await annotationsFixture(clockSource);
   input.document.advancedContent.annotationEffects!.enabled = false;
   input.ui.tracks.annotationEffects = false;
   const result = planReviewProjectConversion(input);
@@ -165,7 +202,7 @@ it('retains disabled annotations and a hidden lane without making their renderer
 });
 
 it('keeps ordinary Native effect clips as duration owners even on hidden tracks', async () => {
-  const input = await annotationsFixture();
+  const input = await annotationsFixture(clockSource);
   const result = planReviewProjectConversion(input);
   if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
   const host = result.project.clips.find((clip) => clip.type === 'EFFECT')!;
@@ -328,7 +365,7 @@ it('does not accept annotation geometry authority from an unknown imported JSON 
 });
 
 it('retains dormant source annotations through bookend transfer and reopen', async () => {
-  const input = await annotationsFixture();
+  const input = await annotationsFixture(clockSource);
   input.document.edits = [
     { id: 'all-annotation', kind: 'cut', start: 1, end: 7, requestedStart: 1, requestedEnd: 7 },
   ];
@@ -407,7 +444,7 @@ it('retains dormant source annotations through bookend transfer and reopen', asy
 it.each([3.87, 3.86])(
   'retains both full-length Lottie clocks after main fitting and reopen with cut end %s',
   async (cutEnd) => {
-    const input = await annotationsFixture();
+    const input = await annotationsFixture(clockSource);
     input.document.edits[0]!.end = cutEnd;
     input.document.edits[0]!.requestedEnd = cutEnd;
     for (const annotation of input.document.advancedContent.annotationEffects!.instances)
@@ -501,7 +538,7 @@ it.each([
 ] as const)(
   'retains source-bound annotations that %s near the main end with cut end %s',
   async (edge, cutEnd) => {
-    const input = await annotationsFixture();
+    const input = await annotationsFixture(clockSource);
     input.document.edits[0]!.end = cutEnd;
     input.document.edits[0]!.requestedEnd = cutEnd;
     for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
@@ -593,7 +630,7 @@ it.each([
 );
 
 it('preserves intrinsic clock across anchored cuts, speed overrun, held tail, and reopen', async () => {
-  const input = await annotationsFixture();
+  const input = await annotationsFixture(clockSource);
   input.document.edits = [
     { id: 'cut', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
     {

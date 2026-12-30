@@ -3,6 +3,14 @@
 @source '../../../../apps/extension/src';
 @source '..';
 
+@layer utilities {
+  .cursor-pointer,
+  .aria-\[disabled\=false\]\:cursor-pointer[aria-disabled='false'],
+  .enabled\:cursor-pointer:enabled {
+    cursor: var(--sniptale-action-cursor, pointer);
+  }
+}
+
 @layer base {
   *,
   ::after,

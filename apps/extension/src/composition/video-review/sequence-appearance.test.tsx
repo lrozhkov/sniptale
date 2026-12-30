@@ -3,7 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
-import type { ReviewSourceStyleInspector } from './source-style-inspector';
+import type { ReviewSourceAppearance } from './source-style-inspector';
 import { SequenceControlsContext, type Controls } from './sequence-controls';
 import { ReviewSequencePaint } from './use-sequence';
 import { SequenceAppearance } from './sequence-appearance';
@@ -16,10 +16,10 @@ vi.mock('../../platform/i18n', async (original) => ({
     .translateCatalogFixture,
 }));
 
-type Editor = ComponentProps<typeof ReviewSourceStyleInspector>;
+type Editor = ComponentProps<typeof ReviewSourceAppearance>;
 let editor: Editor;
 vi.mock('./source-style-inspector', () => ({
-  ReviewSourceStyleInspector: (props: Editor) => {
+  ReviewSourceAppearance: (props: Editor) => {
     editor = props;
     return <div data-style-editor />;
   },
@@ -33,11 +33,12 @@ const apply = vi.fn(),
   paint = vi.fn(),
   select = vi.fn();
 const canvas = {
-  background: track.appearance.background,
-  time: 3,
+  windowHeader: undefined,
+  sourceFilters: undefined,
+  headerIdentity: 'canvas',
   disabled: false,
   pending: false,
-} as Editor;
+};
 let host: HTMLElement, root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -53,7 +54,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function show(overrides: Partial<Controls> | null = {}, actions = false) {
+function show(
+  overrides: Partial<Controls> | null = {},
+  actions = false,
+  section: Editor['section'] = 'header'
+) {
   const controls =
     overrides && ({ sequence, track, focus: {}, time: 4, apply, ...overrides } as Controls);
   act(() =>
@@ -63,7 +68,7 @@ function show(overrides: Partial<Controls> | null = {}, actions = false) {
           {actions ? (
             <SequenceStyleActions id="one" disabled={false} select={select} />
           ) : (
-            <SequenceAppearance {...canvas} />
+            <SequenceAppearance {...canvas} section={section} />
           )}
         </ReviewSequencePaint.Provider>
       </SequenceControlsContext.Provider>
@@ -72,7 +77,8 @@ function show(overrides: Partial<Controls> | null = {}, actions = false) {
 }
 it('opens the selected video header without writing to the canvas', () => {
   show();
-  expect(editor.videoOnly).toBe(true);
+  expect(editor.section).toBe('header');
+  expect(editor.headerIdentity).toBe(JSON.stringify([canvas.headerIdentity, track.id]));
   editor.onWindowHeaderChange?.(undefined);
   expect(apply).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -85,11 +91,11 @@ it('opens the selected video header without writing to the canvas', () => {
 
 it('always edits the video track even over a selected clip or a gap', () => {
   show(null);
-  expect(editor.background).toBe(canvas.background);
+  expect(editor.headerIdentity).toBe(canvas.headerIdentity);
   for (const context of [{ time: 4 }, { time: 14 }, { time: 4, clip }]) {
     show(context);
     expect(host.querySelector('fieldset button')).toBeNull();
-    expect(editor.videoOnly).toBe(true);
+    expect(editor.section).toBe('header');
     expect(editor.inheritance).toBeUndefined();
     editor.onWindowHeaderChange?.(undefined);
     expect(apply.mock.lastCall?.[0]).toEqual({
@@ -97,6 +103,8 @@ it('always edits the video track even over a selected clip or a gap', () => {
       trackId: track.id,
       value: { ...track.appearance, windowHeader: null },
     });
+    show(context, false, 'filter');
+    expect(editor.section).toBe('filter');
     editor.onSourceFiltersChange?.(undefined);
     expect(apply.mock.lastCall?.[0]).toEqual({
       kind: 'appearance',
@@ -104,12 +112,30 @@ it('always edits the video track even over a selected clip or a gap', () => {
       value: { ...track.appearance, sourceFilters: null },
     });
   }
-  show({ clip, blocked: true, failed: true });
+  show({ clip, blocked: true, failed: true }, false, 'filter');
   expect(host.querySelector('[role=alert]')).toBeTruthy();
   expect(editor.disabled).toBe(true);
   apply.mockClear();
-  editor.onWindowHeaderChange?.(undefined);
+  editor.onSourceFiltersChange?.(undefined);
   expect(apply).not.toHaveBeenCalled();
+});
+
+it('explains a locked track while keeping both style tabs available for inspection', () => {
+  show({ track: { ...track, locked: true } });
+  expect(host.querySelector('[role=status]')?.textContent).toBe(
+    translate('gallery.videoReview.trackEditBlocked')
+  );
+  expect(host.querySelector('[data-style-editor]')).toBeTruthy();
+  expect(editor.disabled).toBe(true);
+  editor.onWindowHeaderChange?.(undefined);
+  editor.onSourceFiltersChange?.(undefined);
+  expect(apply).not.toHaveBeenCalled();
+
+  show({ blocked: true });
+  expect(host.querySelector('[role=status]')).toBeNull();
+  expect(editor.disabled).toBe(true);
+  show({ blocked: false });
+  expect(editor.disabled).toBe(false);
 });
 
 it('splits only inside the style and keeps replacement separate from video editing', () => {

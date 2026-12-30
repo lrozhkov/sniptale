@@ -12,7 +12,7 @@ import { MessageContractError } from '@sniptale/runtime-contracts/messaging/pars
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   connectionUuid,
-  parseConnectionAuthentication,
+  parseUnboundSyncAuthentication,
   parseSyncConnectionIdentity,
   parseSyncWorkspaceSource,
 } from '../../../../composition/persistence/remote-connection/model';
@@ -255,14 +255,7 @@ export function parseSyncConnectionRuntimeMessage(
   }
   if (input['type'] === MessageType.OFFSCREEN_SYNC_WORKSPACE_START) {
     const source = parseSyncWorkspaceSource(input['source']);
-    const rawAuthentication = input['authentication'];
-    if (!isRecord(rawAuthentication)) return null;
-    const username = rawAuthentication['username'];
-    if (rawAuthentication['kind'] === 'basic' && typeof username !== 'string') return null;
-    const authentication = parseConnectionAuthentication(
-      rawAuthentication,
-      typeof username === 'string' ? username : ''
-    );
+    const authentication = parseUnboundSyncAuthentication(input['authentication']);
     if (
       !exact(input, [
         ...envelope,
@@ -400,10 +393,7 @@ export const runtimeSyncConnectionMessageContracts = {
         !exact(value, ['success', 'authentication', 'credentialLease'])
       )
         return null;
-      const authentication = parseConnectionAuthentication(
-        raw,
-        typeof raw['username'] === 'string' ? raw['username'] : ''
-      );
+      const authentication = parseUnboundSyncAuthentication(raw);
       return authentication ? { success: true, authentication, credentialLease } : null;
     }
   ),

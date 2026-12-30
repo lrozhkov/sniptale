@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { Canvas, Group, Rect } from 'fabric';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
 import { createEditorVectorInstance } from '../../../features/editor/document/vector-element';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_EDITOR_TOOL_SETTINGS } from '../../../features/editor/document/constants';
@@ -130,6 +131,23 @@ describe('drawing selection settings', () => {
     expect(surface.remove).toHaveBeenCalledWith(object);
     expect(surface.insertAt).toHaveBeenCalledWith(0, expect.any(Rect));
     expect(prepareObject).toHaveBeenCalledOnce();
+  });
+
+  it('updates the shared contour paint while preserving original styles', async () => {
+    const object = new Rect();
+    const surface = createCanvasWithObject(object);
+    const shape = createCompoundObjectFixture().sniptaleCompoundShape;
+    object.sniptaleCompoundShape = shape;
+    applySelectionToolSettingsToObjects(surface, [object], 'compound-shape', settings);
+    expect(object.sniptaleCompoundShape.style).toMatchObject({
+      stroke: '#333333',
+      fill: '#eeeeee',
+      strokeWidth: 4,
+    });
+    expect(object.stroke).toBe('#333333');
+    expect(object.sniptaleCompoundShape.parts).toBe(shape.parts);
+    expect(object.sniptaleCompoundShape.parts[0]!.style.stroke).toBe('#002299');
+    await surface.dispose();
   });
 
   it('applies shared shape style while retaining an existing parallelogram kind', () => {

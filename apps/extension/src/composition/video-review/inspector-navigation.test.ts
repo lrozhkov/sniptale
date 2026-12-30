@@ -3,6 +3,7 @@ import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import {
+  createReviewInspectorTrackView,
   reviewTimelineInspectorCommands,
   useReviewInspectorNavigation,
 } from './inspector-navigation';
@@ -280,8 +281,12 @@ it('guards openPreview with beforeAction, keeps preview on draft context reset, 
 
     // Recovery: admitted openPreview enters preview and survives the subsequent draft context reset.
     admitted = true;
-    act(() => navigation.openPreview(trigger));
+    act(() => navigation.openPreview(trigger, 'sound'));
     expect(navigation.shown).toBe('preview');
+    expect(navigation.projectTab).toBe('sound');
+    const sound = createReviewInspectorTrackView(undefined, true, navigation.projectTab);
+    expect(sound.read('source')).toEqual({ tab: 'settings', section: 'sound' });
+    expect(sound.sourceSettings.read()).toBe(false);
     act(() => setContextKey('settings:none:'));
     expect(navigation.shown).toBe('preview');
 
@@ -292,6 +297,7 @@ it('guards openPreview with beforeAction, keeps preview on draft context reset, 
 
     // Re-open preview, then verify explicit section switch leaves preview and clears previewReturn.
     act(() => navigation.openPreview(trigger));
+    expect(navigation.projectTab).toBe('preview');
     expect(navigation.shown).toBe('preview');
     act(() => navigation.setSection('track'));
     expect(navigation.shown).toBe('track');

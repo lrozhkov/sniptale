@@ -624,22 +624,20 @@ function framedLabelSuffix(image, inner, frame, parts, suffix, measure) {
     },
     m = measure(image, label);
 
-  if (
-    !(
-      caret &&
-      suffix.x - right >= Math.max(3, (bottom - top) * 0.5) &&
-      frame.x + frame.w - (suffix.x + suffix.w) <= Math.max(8, frame.h * 0.65) &&
-      m &&
-      m.glyphs >= 2 &&
-      m.foregroundCoverage >= 0.8 &&
-      m.baselineAgreement >= 0.8 &&
-      m.heightAgreement >= 0.8 &&
-      m.stroke / m.xHeight <= 0.4 &&
-      caret.h <= m.xHeight * 0.75 + 1 &&
-      Math.abs((caret.top + caret.bottom) / 2 - (top + bottom) / 2) <=
-        Math.max(3, (bottom - top) * 0.25)
-    )
-  )
+  if (!(
+    caret &&
+    suffix.x - right >= Math.max(3, (bottom - top) * 0.5) &&
+    frame.x + frame.w - (suffix.x + suffix.w) <= Math.max(8, frame.h * 0.65) &&
+    m &&
+    m.glyphs >= 2 &&
+    m.foregroundCoverage >= 0.8 &&
+    m.baselineAgreement >= 0.8 &&
+    m.heightAgreement >= 0.8 &&
+    m.stroke / m.xHeight <= 0.4 &&
+    caret.h <= m.xHeight * 0.75 + 1 &&
+    Math.abs((caret.top + caret.bottom) / 2 - (top + bottom) / 2) <=
+      Math.max(3, (bottom - top) * 0.25)
+  ))
     return null;
   return { tail, label, caret, m };
 }

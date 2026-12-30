@@ -69,6 +69,14 @@ function useEscapeDismiss(args: {
       : rootRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded]');
     const handleDocumentKeyDown = (event: Event) => {
       if ('key' in event && event.key === 'Escape') {
+        if (
+          event
+            .composedPath()
+            .some(
+              (node) => node instanceof Element && node.hasAttribute('data-picker-local-escape')
+            )
+        )
+          return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (pickerOpen) onPickerOutsideDismiss();

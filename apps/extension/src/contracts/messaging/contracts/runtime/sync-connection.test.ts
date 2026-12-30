@@ -629,3 +629,30 @@ it('projects Library backup jobs without exposing their selected IDs or native a
       parseSyncExecutorSnapshot({ ...input, products: [{ ...product, ...extra }] })
     ).toBeNull();
 });
+
+it('keeps S3 credentials in a closed private workspace request without origin authority', () => {
+  const authentication = {
+    kind: 's3',
+    accessKeyId: 'sample',
+    secretAccessKey: 'test-only',
+    sessionToken: 'token',
+  };
+  const command = { ...workspaceStart, authentication };
+  expect(parseSyncConnectionRuntimeMessage(command)).toEqual(command);
+  expect(
+    parseSyncConnectionRuntimeMessage({ ...command, endpoint: 'https://other.example' })
+  ).toBeNull();
+  expect(
+    parseSyncConnectionRuntimeMessage({
+      ...command,
+      authentication: { ...authentication, username: 's3' },
+    })
+  ).toBeNull();
+  expect(
+    parseSyncConnectionRuntimeMessage({
+      ...command,
+      authentication: { ...authentication, sessionToken: 'a\nb' },
+    })
+  ).toBeNull();
+  expect(parseSyncConnectionRuntimeMessage({ ...workspacePermission, authentication })).toBeNull();
+});

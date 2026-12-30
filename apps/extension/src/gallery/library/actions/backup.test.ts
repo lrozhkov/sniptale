@@ -24,7 +24,13 @@ import {
   createImportSelectedFileAction,
 } from './backup';
 
-const retained = vi.hoisted(() => ({ plan: vi.fn(), prepare: vi.fn() }));
+const retained = vi.hoisted(() => ({ plan: vi.fn(), prepare: vi.fn(), admitted: vi.fn() }));
+vi.mock('../../../composition/persistence/sync-capture/catalog-admission', async (original) => ({
+  ...(await original<
+    typeof import('../../../composition/persistence/sync-capture/catalog-admission')
+  >()),
+  loadMaterializedCatalogSelections: retained.admitted,
+}));
 vi.mock('../../../workflows/sync-transfer/retained-library', () => ({
   RetainedLibraryNotReadyError: class extends Error {
     constructor(readonly code: string) {
@@ -125,6 +131,7 @@ function createAllBackupOptions() {
 beforeEach(() => {
   vi.stubGlobal('__SNIPTALE_SECURITY_E2E__', false);
   retained.plan.mockReset();
+  retained.admitted.mockReset();
   retained.prepare.mockReset();
   retained.prepare.mockResolvedValue(false);
   exportMediaHubBackupMock.mockReset();
@@ -731,10 +738,50 @@ it('does not turn a remote-only selection into a full local backup', async () =>
       sourceDigest: 'a'.repeat(64),
     },
   });
-  const { controller } = createController({ selectedItems: [remote] });
+  const { controller, getState } = createController({ selectedItems: [remote] });
+  await expect(createExportBackupAction(controller, runBusyAction)()).rejects.toMatchObject({
+    code: 'revision-changed',
+  });
+  const selection = remote.remote.selection;
+  const preparation = { missing: [selection], binding: { spaceId: 'space' } };
+  retained.plan.mockResolvedValueOnce({
+    ...preparation,
+    missing: [{ ...selection, operationId: 'changed' }],
+  });
+  await expect(createExportBackupAction(controller, runBusyAction)()).rejects.toMatchObject({
+    code: 'revision-changed',
+  });
+  retained.plan.mockResolvedValue(preparation);
   await createExportBackupAction(controller, runBusyAction)();
+  expect(getState().storage.pendingExport).toMatchObject({
+    summary: null,
+    preparation,
+    options: {
+      selected: { mediaAssetIds: ['remote-root'] },
+      scope: 'selected',
+      folderItems: [{ kind: 'media', id: 'remote-root' }],
+      includeFolders: true,
+    },
+  });
   expect(inspectLocalMediaHubBackupMock).not.toHaveBeenCalled();
   expect(exportMediaHubBackupMock).not.toHaveBeenCalled();
+  expect(retained.admitted).not.toHaveBeenCalled();
+  const options = getState().storage.pendingExport!.options;
+  retained.prepare.mockResolvedValue(true);
+  retained.admitted.mockResolvedValueOnce([]);
+  const confirm = createConfirmExportBackupAction(controller);
+  await expect(confirm(options, runBusyAction)).rejects.toMatchObject({ code: 'revision-changed' });
+  expect(retained.admitted).toHaveBeenCalledExactlyOnceWith({
+    scope: preparation.binding,
+    selections: [selection],
+  });
+  expect(exportMediaHubBackupMock).not.toHaveBeenCalled();
+  retained.admitted.mockResolvedValueOnce([selection]);
+  await confirm(options, runBusyAction);
+  expect(exportMediaHubBackupMock).toHaveBeenCalledExactlyOnceWith(
+    options,
+    expect.objectContaining({ requirePreparedNative: true })
+  );
 });
 
 it('defers full catalog materialization and native byte inspection until backup confirmation', async () => {
@@ -816,4 +863,40 @@ it('keeps a connected selected backup modal metadata-only and sends final option
     expect.objectContaining({ requirePreparedNative: true, signal: expect.any(AbortSignal) })
   );
   expect(inspectLocalMediaHubBackupMock).not.toHaveBeenCalled();
+});
+
+it('captures only the selected export identity before conversion to its project root', async () => {
+  const { createSelectedBackupExportOptions } = await import('./backup');
+  const child = createScenarioExportItem({ entityId: 'a' });
+  const result = createSelectedBackupExportOptions([child, child]);
+  expect(result?.folderItems).toEqual([
+    { kind: 'scenario-export', id: 'a', projectId: child.project.id },
+  ]);
+  expect(result?.selected?.scenarioProjectIds).toEqual([child.project.id]);
+  expect(result?.includeFolders).toBe(true);
+});
+
+it('inspects and exports only the selected empty branch without planning an empty sync request', async () => {
+  const { controller, getState } = createController({ selectedItems: [createMediaItem()] });
+  inspectLocalMediaHubBackupMock.mockResolvedValue({
+    ...createLocalBackupSummary(),
+    folderCount: 2,
+  });
+  await createExportBackupAction(
+    controller,
+    runBusyAction
+  )({ id: 'empty', revision: 'r', items: [] });
+  const options = getState().storage.pendingExport!.options;
+  expect(options).toMatchObject({
+    scope: 'selected',
+    includeFolders: true,
+    folderItems: [],
+    folderIds: ['empty'],
+    folderRevision: 'r',
+    selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: [] },
+  });
+  expect(retained.plan).not.toHaveBeenCalled();
+  await createConfirmExportBackupAction(controller)(options, runBusyAction);
+  expect(retained.prepare).not.toHaveBeenCalled();
+  expect(exportMediaHubBackupMock).toHaveBeenCalledExactlyOnceWith(options, expect.any(Object));
 });

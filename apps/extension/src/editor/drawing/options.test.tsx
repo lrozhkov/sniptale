@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
+import type { FontFieldProps } from '../../ui/font-field';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
@@ -74,11 +75,29 @@ vi.mock('../../ui/drawing-tools/options', () => ({
   DrawingOptionsDivider: mocks.divider,
   DrawingShapeFillOptions: () => null,
   DrawingShapeOptions: () => null,
-  DrawingTextOptions: () => null,
+  DrawingTextOptions: (props: { renderFontField: (node: ReactNode) => ReactNode }) =>
+    props.renderFontField(<span data-ui="mock.font-presets" />),
   DrawingWidthOptions: (props: { tool: string }) => (
     <span data-tool={props.tool} data-ui="mock.width-options" />
   ),
   MarkerOpacityOptions: () => <span data-ui="mock.marker-opacity-options" />,
+}));
+
+vi.mock('../../ui/font-field', () => ({
+  FontField: (props: FontFieldProps) => (
+    <button
+      data-ui="mock.library"
+      data-editor={props.editor}
+      data-toolbar={String(props.toolbar)}
+      data-sample={props.text}
+      data-font={props.value ?? 'mixed'}
+      onClick={() =>
+        props.onChange('face-literata', { minWeight: 200, maxWeight: 900, italic: false })
+      }
+    >
+      {typeof props.children === 'function' ? props.children('Literata') : props.children}
+    </button>
+  ),
 }));
 
 const storeState = {
@@ -86,6 +105,7 @@ const storeState = {
   updateSelectionDrawingToolSettings: vi.fn(),
   selectionToolSettings: {},
   toolSettings: {
+    text: { backgroundColor: null, color: '#111111', fontFamily: 'sans', fontSize: 24 },
     blur: { amount: 20 },
     arrow: {
       color: '#333333',
@@ -98,6 +118,45 @@ const storeState = {
     pencil: { color: '#111111', width: 4 },
   },
 };
+
+it('uses the selected text as a sample and commits a library choice through one selection action', async () => {
+  storeState.updateDrawingToolSettings.mockClear();
+  storeState.updateSelectionDrawingToolSettings.mockClear();
+  Object.assign(storeState.selectionToolSettings, storeState.toolSettings);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onApplyToSelection = vi.fn();
+  const onPreviewSelection = vi.fn();
+  await act(async () =>
+    root.render(
+      <EditorDrawingOptions
+        getText={() => 'Текст Aa'}
+        selectedFontFamily={null}
+        onApplyToSelection={onApplyToSelection}
+        onPreviewSelection={onPreviewSelection}
+        onDirectionChange={vi.fn()}
+        onClearSelection={vi.fn()}
+        onDeleteSelection={vi.fn()}
+        selectedType="text"
+        tool="text"
+      />
+    )
+  );
+  const library = host.querySelector<HTMLButtonElement>('[data-ui="mock.library"]')!;
+  expect(library.dataset['editor']).toBe('image');
+  expect(library.dataset['toolbar']).toBe('true');
+  expect(library.dataset['sample']).toBe('Текст Aa');
+  expect(library.dataset['font']).toBe('mixed');
+  expect(library.querySelector('[data-ui="mock.font-presets"]')).not.toBeNull();
+  expect(onApplyToSelection).not.toHaveBeenCalled();
+  await act(async () => library.click());
+  expect(storeState.updateSelectionDrawingToolSettings).toHaveBeenCalledWith('text', {
+    fontFamily: 'face-literata',
+  });
+  expect(onApplyToSelection).toHaveBeenCalledExactlyOnceWith({ fontFamily: 'face-literata' });
+  expect(onPreviewSelection).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
 
 it('previews a selected pencil color without committing, then applies it once', async () => {
   storeState.updateDrawingToolSettings.mockClear();

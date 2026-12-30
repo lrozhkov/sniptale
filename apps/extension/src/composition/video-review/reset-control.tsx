@@ -25,6 +25,7 @@ export function ReviewResetControl(props: {
   const sources = props.sequence?.sources.filter(isSequenceVideo);
   const selected = sources?.length === 1 ? sources[0] : sources?.find((item) => item.id === picked);
   const submitting = useRef(false);
+  const [returnToOriginal, setReturnToOriginal] = useState(false);
   const target = anchor?.closest('dialog') ?? anchor?.parentElement;
   const close = () => {
     if (!submitting.current) {
@@ -54,7 +55,11 @@ export function ReviewResetControl(props: {
         disabled={props.busy}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
-        onClick={(event) => (anchor ? close() : setAnchor(event.currentTarget))}
+        onClick={(event) => {
+          setReturnToOriginal(false);
+          if (anchor) close();
+          else setAnchor(event.currentTarget);
+        }}
       >
         <RotateCcw size={16} aria-hidden="true" />
         {translate('gallery.videoReview.historyReset')}
@@ -64,6 +69,7 @@ export function ReviewResetControl(props: {
           anchor={anchor}
           target={target}
           canStart={props.cursor > 0}
+          focusOriginal={returnToOriginal}
           pending={pending || props.busy}
           onClose={close}
           onStart={() => void submit(props.onStart)}
@@ -86,6 +92,7 @@ export function ReviewResetControl(props: {
                       <ReviewOriginalChoices
                         sources={sources}
                         selected={selected?.id}
+                        disabled={pending || props.busy}
                         onSelect={setPicked}
                       />
                     )}
@@ -99,9 +106,12 @@ export function ReviewResetControl(props: {
                 confirmText={translate('gallery.videoReview.resetOriginal')}
                 cancelText={translate('gallery.videoReview.resetCancel')}
                 onCancel={() => {
-                  if (!submitting.current) setConfirming(false);
+                  if (!submitting.current) {
+                    setReturnToOriginal(true);
+                    setConfirming(false);
+                  }
                 }}
-                confirmDisabled={!!sources && !selected}
+                confirmDisabled={pending || props.busy || (!!sources && !selected)}
                 onConfirm={() =>
                   submit(() => (selected ? props.onReset(selected.id) : props.onReset()))
                 }

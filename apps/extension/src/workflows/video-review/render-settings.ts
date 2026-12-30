@@ -1,3 +1,4 @@
+import { reviewContainerCodecs } from '../../features/video/review/output-codecs';
 import { parseEnhancementMode } from '../../features/video/composition/export-enhancement/mode';
 import type { ReviewFrameExportInput } from './render-export-input';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -14,7 +15,10 @@ import { parseQuickEditCanvas } from '../../features/video/review/advanced/canva
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { VideoQuality, VideoResolutionPreset } from '@sniptale/runtime-contracts/video/types/types';
 import type { ReviewMediaIndex, ReviewRenderSettings } from './media-index';
-import type { PresentationRate } from '../../features/video/review/presentation-sequence';
+import {
+  planReviewPresentationSequence,
+  type PresentationRate,
+} from '../../features/video/review/presentation-sequence';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import { resolveReviewRenderBitrate, type ReviewOutputCodec } from './render-codec';
 
@@ -156,12 +160,14 @@ function resolveRenderProfile(
   parseEnhancementMode(settings?.detailEnhancement);
   if (
     settings &&
-    ((settings.quality !== undefined && !Object.values(VideoQuality).includes(settings.quality)) ||
+    ((settings.videoBitrate !== undefined &&
+      (!Number.isSafeInteger(settings.videoBitrate) ||
+        settings.videoBitrate < 1 ||
+        settings.videoBitrate > 0xffffffff ||
+        settings.quality !== undefined)) ||
+      (settings.quality !== undefined && !Object.values(VideoQuality).includes(settings.quality)) ||
       ![0, 24, 30, 60].includes(settings.frameRate) ||
-      (settings.frameRateMode !== undefined &&
-        settings.frameRateMode !== 'constant' &&
-        settings.frameRateMode !== 'adaptive') ||
-      (settings.frameRateMode === 'adaptive' && settings.frameRate !== 60) ||
+      (settings.frameRateMode !== undefined && settings.frameRateMode !== 'constant') ||
       (settings.resolution !== undefined &&
         !Object.values(VideoResolutionPreset).includes(settings.resolution)) ||
       (settings.format !== undefined && settings.format !== 'mp4' && settings.format !== 'webm'))
@@ -185,8 +191,32 @@ function resolveRenderProfile(
     dimensionsSupported: scene.supported,
     fps,
     rate,
-    bitrate: resolveReviewRenderBitrate({ ...dimensions, fps }, settings?.quality),
+    bitrate:
+      settings?.videoBitrate ??
+      resolveReviewRenderBitrate({ ...dimensions, fps }, settings?.quality),
+    ...(settings?.videoBitrate ? { variableOnly: true } : {}),
   };
+}
+
+/** Use the output clock, including only the cards that the renderer will write. */
+export function reviewRenderDuration(
+  presentation: ReturnType<typeof resolveQuickEditEffectiveState>['presentation'],
+  mainDuration: number,
+  fragmentOffset: number,
+  includeBookends: boolean,
+  rate: PresentationRate
+) {
+  if (!presentation) return mainDuration;
+  const sequence = planReviewPresentationSequence({
+    settings: presentation,
+    mainDuration,
+    fragmentOffset,
+    includeBookends,
+    rate,
+  });
+  if (!sequence.ok)
+    throw new Error('Presentation cannot be represented on the output frame lattice');
+  return sequence.plan.totalDurationUs / 1_000_000;
 }
 
 /** Admitted codecs per container; no source-codec substitution for an explicit unsupported choice. */
@@ -194,8 +224,7 @@ export function reviewOutputCodecs(
   index: ReviewMediaIndex,
   format: 'mp4' | 'webm'
 ): ReviewOutputCodec[] {
-  const allowed: readonly ReviewOutputCodec[] =
-    format === 'mp4' ? ['avc', 'hevc', 'vp9'] : ['vp9', 'vp8'];
+  const allowed: readonly ReviewOutputCodec[] = reviewContainerCodecs[format];
   const probed =
     index.outputCodecs?.[format] ??
     (format === index.container

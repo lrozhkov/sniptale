@@ -6,7 +6,11 @@ import {
   createQuickEditSpotlight,
 } from '../../../features/video/project/scene/focus-appearance';
 import { createLibraryLifecycle } from '../library-lifecycle/contracts';
-import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+  reviewDocumentBaseline,
+} from '../../../features/video/review/document';
 
 import { createQuickEditZoomRegion } from '../../../features/video/review/advanced/zoom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -53,8 +57,10 @@ vi.mock('../infrastructure/indexed-db/mutation', () => ({
 }));
 
 import {
+  assertRecordingSetWorkspace,
   commitVideoWorkspace,
   createVideoWorkspaceProject,
+  duplicateVideoWorkspaceProject,
   moveVideoWorkspaceHistory,
   openVideoWorkspace,
   readVideoWorkspace,
@@ -104,6 +110,13 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('refuses to confirm a recording set against a missing or unrelated workspace', async () => {
+  const db = await harness.database();
+  await expect(assertRecordingSetWorkspace(db.transaction(), id, 'other')).rejects.toThrow();
+  await openVideoWorkspace(id, source);
+  await expect(assertRecordingSetWorkspace(db.transaction(), id, 'other')).rejects.toThrow();
+});
 
 it('preserves lane membership and locks through durable history and retry', async () => {
   const opened = await openVideoWorkspace(id, source);
@@ -398,12 +411,87 @@ it('refuses edits against replaced original bytes without deleting the old sessi
   expect(rows.get('video_workspaces')!.get(id)).toEqual(retained);
 });
 
+function graphicPair(name: string) {
+  const title = createReviewAnnotationTextClip('restored-title', 'Restored', 5, 7, 0);
+  title.loop.preset = 'pulse';
+  return {
+    enabled: true,
+    instances: [],
+    textClips: [title, createReviewAnnotationTextClip('second', 'Second', 5, 9, 1)],
+    graphicGroups: [
+      {
+        id: 'pair',
+        name,
+        members: [title.id, 'second'],
+        x: 0.5,
+        y: 0.5,
+        width: 0.5,
+        height: 0.25,
+        rotation: -30,
+        scale: 1.5,
+      },
+    ],
+  };
+}
+
+it('persists one graphic group across competing writers and refuses corrupt groups before reopening', async () => {
+  const { workspace } = await openVideoWorkspace(id, source);
+  const before = reviewAdvancedContentBaseline(workspace.advanced);
+  const entry = {
+    aggregateId: id,
+    expectedSourceAssetId: workspace.sourceAssetId,
+    source,
+    requireExisting: true,
+  };
+  const write = (name: string) =>
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedSourceAssetId: workspace.sourceAssetId,
+      expectedRevision: workspace.revision,
+      operation: {
+        id: name,
+        target: 'advancedContent',
+        at: 1,
+        before,
+        after: { ...before, annotationEffects: graphicPair(name) },
+      },
+    });
+  const [winner, late] = await Promise.allSettled([write('accepted'), write('stale')]);
+  if (winner.status !== 'fulfilled') throw winner.reason;
+  expect(late).toMatchObject({ status: 'rejected', reason: { code: 'conflict' } });
+  const { snapshot } = await readVideoWorkspaceOpening(entry);
+  expect(snapshot.workspace.history).toHaveLength(1);
+  const doc = replayReviewHistory(
+    snapshot.workspace.history,
+    snapshot.workspace.cursor,
+    source,
+    snapshot.workspace.baseline
+  );
+  expect(doc.advancedContent.annotationEffects).toEqual(graphicPair('accepted'));
+  expect((await openVideoWorkspace(id, source)).workspace).toEqual(snapshot.workspace);
+
+  const history = rows.get('video_workspace_history')!;
+  const key = JSON.stringify([id, 1]);
+  const stored = history.get(key);
+  expect(stored).toBeDefined();
+  history.set(
+    key,
+    JSON.parse(
+      JSON.stringify(stored, (field, value: unknown) =>
+        field === 'members' ? ['restored-title', 'missing'] : value
+      )
+    )
+  );
+  const evidence = structuredClone(rows);
+  await expect(readVideoWorkspaceOpening(entry)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(openVideoWorkspace(id, source)).rejects.toMatchObject({ code: 'invalid' });
+  expect(rows).toEqual(evidence);
+});
+
 it('rejects a stale tab after restore even when imported history has the same numeric revision', async () => {
   const opened = await openVideoWorkspace(id, source);
   const before = reviewAdvancedContentBaseline(opened.workspace.advanced);
-  const restoredTitle = createReviewAnnotationTextClip('restored-title', 'Restored', 5, 7, 0);
-  restoredTitle.loop.preset = 'pulse';
-  const restoredLane = { enabled: true, instances: [], textClips: [restoredTitle] };
+  const restoredLane = graphicPair('Restored');
   const restoredCanvas = {
     width: 360,
     height: 360,
@@ -443,6 +531,7 @@ it('rejects a stale tab after restore even when imported history has the same nu
         after: {
           ...before,
           canvas: { ...restoredCanvas, crop: { ...restoredCanvas.crop, x: 0.3 } },
+          annotationEffects: graphicPair('Stale'),
         },
       },
     })
@@ -1066,6 +1155,55 @@ it.each(['legacy', 'metadata', 'rollback'] as const)(
     }
   }
 );
+
+it('retains one project normalization decision through quota retry, stale publication, undo and reopen', async () => {
+  const { workspace } = await openVideoWorkspace(id, source);
+  const before = reviewAdvancedContentBaseline(workspace.advanced);
+  const peakReduction = {
+    signal: '9'.repeat(64),
+    count: 1,
+    dips: [{ start: 4800, end: 5280, db: 6 }],
+  };
+  const after = {
+    ...before,
+    audio: { ...before.audio, normalization: 'tutorial-v1' as const, peakReduction },
+  };
+  const identity = { aggregateId: id, expectedSourceAssetId: workspace.sourceAssetId };
+  const request = {
+    ...identity,
+    expectedRevision: workspace.revision,
+    operation: { id: 'master', at: 1, target: 'advancedContent' as const, before, after },
+  };
+  harness.failure = true;
+  await expect(commitVideoWorkspace(request)).rejects.toMatchObject({ name: 'QuotaExceededError' });
+  harness.failure = false;
+  expect((await readVideoWorkspace(id))?.workspace).toEqual(workspace);
+  const saved = await commitVideoWorkspace(request);
+  await expect(commitVideoWorkspace(request)).rejects.toMatchObject({ code: 'conflict' });
+  const read = async () => {
+    const { workspace: reopened } = await openVideoWorkspace(id, source);
+    expect(reopened.history).toHaveLength(1);
+    return replayReviewHistory(
+      reopened.history,
+      reopened.cursor,
+      source,
+      reviewDocumentBaseline(reopened)
+    ).advancedContent.audio;
+  };
+  expect(await read()).toEqual(after.audio);
+  const undone = await moveVideoWorkspaceHistory({
+    ...identity,
+    expectedRevision: saved.workspace.revision,
+    direction: 'undo',
+  });
+  expect(await read()).toEqual(before.audio);
+  await moveVideoWorkspaceHistory({
+    ...identity,
+    expectedRevision: undone.workspace.revision,
+    direction: 'redo',
+  });
+  expect(await read()).toEqual(after.audio);
+});
 
 it('retains scene history through stale writes, quota failure, retry, undo and reopen', async () => {
   const opened = await openVideoWorkspace(id, source);
@@ -4072,4 +4210,67 @@ it('keeps a project cover independent of its source and rejects stale replacemen
   ).rejects.toThrow();
   expect(await read(aggregateId)).toBeUndefined();
   expect(await read(id)).toBe('source');
+});
+
+it('Копирование проверяет ревизию исходника при записи', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  // Simulate a concurrent edit advancing the source project revision before duplication writes.
+  await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    operation,
+  });
+  const copyId = 'recording:quick-project:stale-revision-copy';
+  const before = structuredClone(rows);
+  await expect(
+    duplicateVideoWorkspaceProject({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      newProjectId: copyId,
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(rows).toEqual(before);
+  expect(await readVideoWorkspace(copyId)).toBeNull();
+});
+
+it('Копия отклоняется после удаления источника', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  await deleteVideoWorkspaceProject(id, opened.workspace.revision);
+  const copyId = 'recording:quick-project:after-source-delete';
+  const before = structuredClone(rows);
+  await expect(
+    duplicateVideoWorkspaceProject({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      newProjectId: copyId,
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(rows).toEqual(before);
+  expect(await readVideoWorkspace(copyId)).toBeNull();
+});
+
+it('Старое поколение не создаёт копию', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  await deleteVideoWorkspaceProject(id, opened.workspace.revision);
+  const recreated = await openVideoWorkspace(id, source);
+  expect(recreated.workspace.revision).toBe(opened.workspace.revision);
+  expect(recreated.workspace.generation).not.toBe(opened.workspace.generation);
+  const copyId = 'recording:quick-project:stale-generation-copy';
+  const before = structuredClone(rows);
+  await expect(
+    duplicateVideoWorkspaceProject({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      newProjectId: copyId,
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(rows).toEqual(before);
+  expect(await readVideoWorkspace(copyId)).toBeNull();
 });

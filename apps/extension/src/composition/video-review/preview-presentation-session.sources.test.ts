@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import * as gpu from '../../features/video/composition/canvas/gpu-preview';
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import {
@@ -7941,6 +7943,113 @@ it('reports visual playStart subphases and closes the attempt on first advancing
     resultTime: request.time,
   });
 });
+
+it.each(['base', 'style'])(
+  'publishes the finished five-track raster with a %s scene filter',
+  async (owner) => {
+    const sequence = sequenceFixture();
+    const track = sequence.tracks[0]!;
+    const clip = track.clips[0]!;
+    const hd = { width: 1920, height: 1080 };
+    const program = (id: string) => {
+      const color = createSourceImageFilter('color', id);
+      if (color.kind !== 'color') throw new Error('Expected color controls');
+      color.parameters.brightness = 1.15;
+      return { version: 1 as const, filters: [color, createSourceImageFilter('blur', 'soft')] };
+    };
+    const tracks = Array.from({ length: 5 }, (_, i) => ({
+      ...track,
+      id: 'track-' + i,
+      appearance: { ...track.appearance, sourceFilters: program('local-' + i) },
+      clips: [{ ...clip, id: 'clip-' + i, occurrenceId: 'occurrence-' + i }],
+    }));
+    const montage = prepareSequenceExecution({ ...sequence, tracks }, hd, {
+      read: vi.fn().mockResolvedValue({ url: 'blob:video' }),
+    });
+    const f = sourceSession(undefined, undefined, undefined, montage);
+    const global = program('global');
+    const style = createQuickEditSourceStyle({
+      id: 'filtered',
+      placement: { start: 0, end: 3, visualAnchor: anchorReviewVisualSource({ start: 0, end: 3 }) },
+      appearance: { background: { enabled: false }, sourceFilters: global },
+    })!;
+    f.input.scene = {
+      ...f.description.scene,
+      source: hd,
+      ...(owner === 'base'
+        ? { sourceFilters: global }
+        : { sourceStyles: projectQuickEditSourceStyles([style], buildReviewTimeMap(20, [])) }),
+    };
+    f.description.scene = f.input.scene;
+    f.input.canonical = hd;
+    f.description.dimensions = { canonical: hd, backing: hd };
+    f.acquire.mockImplementation(async (demands) => ({
+      bindings: new Map(
+        demands.map(({ id }) => [
+          id,
+          {
+            ...f.binding,
+            source: {
+              sourceWidth: hd.width,
+              sourceHeight: hd.height,
+              draw: vi.fn(),
+              toVideoFrame: () => ({ close: vi.fn() }) as unknown as VideoFrame,
+            },
+          },
+        ])
+      ),
+      release: vi.fn(),
+    }));
+    const local: string[] = [];
+    vi.spyOn(gpu, 'createGpuPreviewRenderer').mockResolvedValue({
+      allocatedBytes: 0,
+      dispose: vi.fn(),
+      async render(request) {
+        local.push(request.layers[0]!.imageFilters!.stack.filters[0]!.id);
+        return Object.assign(document.createElement('canvas'), {
+          close: vi.fn(),
+        }) as unknown as ImageBitmap;
+      },
+    });
+    f.session.update(f.description, 1, false);
+    const request = {
+      scene: f.description,
+      generation: '1',
+      quality: 'selected' as const,
+      time: 1,
+    };
+    const prepared = await f.prepare();
+    const scene = io.prepareRenderer.mock.lastCall?.[0];
+    expect(
+      owner === 'base' ? scene?.sourceFilters : scene?.sourceStyles?.[0]?.appearance.sourceFilters
+    ).toEqual(global);
+    const frame = await f.hooks.capture(prepared.value, request.time, f.signal);
+    const captured = io.decoded.mock.lastCall![0];
+    try {
+      expect(captured.binding.playback).toBe('raster');
+      expect(local.sort()).toEqual(tracks.map((_, i) => 'local-' + i));
+      const canvas = document.createElement('canvas');
+      captured.binding.source.draw(canvas.getContext('2d')!, 0, 0, canvas.width, canvas.height);
+      io.renderPresentation.mockResolvedValueOnce({
+        canvas,
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        resultTime: request.time,
+        sourceTime: 1.25,
+        geometry: null,
+        release: vi.fn(),
+      });
+      const rendered = await f.hooks.render(prepared.value, frame.value, request, f.signal);
+      expect(f.hooks.publish(rendered.value, request)).not.toBe(false);
+      expect(canvas.dataset['previewFront']).toBe('true');
+      rendered.release();
+    } finally {
+      captured.releaseSource();
+      frame.release();
+      prepared.release();
+    }
+  }
+);
 
 it('paints the project canvas without waiting for metadata when the last video is removed', async () => {
   const media = { read: vi.fn() };

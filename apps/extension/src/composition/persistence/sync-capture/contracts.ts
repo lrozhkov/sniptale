@@ -44,6 +44,7 @@ export interface CapturedScenarioRows {
 
 export const SYNC_CAPTURE_PROFILE_KEY = 'profile';
 export const MAX_CAPTURE_ROWS = 32;
+export const MAX_CAPTURE_PROJECT_EXPORTS = MAX_CAPTURE_ROWS * MAX_CAPTURE_ROWS;
 export const MAX_CAPTURE_METADATA_BYTES = 1024 * 1024;
 
 /** The experiment admits only an explicitly enabled, local capture profile. */
@@ -75,6 +76,11 @@ export interface SyncPendingCheckpoint {
   dueAt: number;
   /** An explicit flush keeps its deadline when the automatic policy changes. */
   flushRequested?: true;
+  /** Local display evidence for the failed initial attempt. A later save replaces this revision. */
+  enrollmentFailure?: {
+    reason: 'unsupported-root' | 'capture-failed';
+    label: string;
+  };
 }
 
 /** The exact root key does not grant publication or deletion authority. */
@@ -318,4 +324,17 @@ export function captureProfileBounds(rootKind: unknown) {
           (rootKind === 'video-project' ? EDITOR_HISTORY_LIMITS.maxActions : 0),
         metadataBytes: MAX_CAPTURE_METADATA_BYTES,
       };
+}
+
+/** Preserve legacy attempts unless the video project needs its full object budget. */
+export function captureAttemptProfile(
+  rootKind: unknown,
+  objectCount: number
+): { rootKind?: 'scenario-project' | 'video-project' } {
+  if (
+    rootKind === 'scenario-project' ||
+    (rootKind === 'video-project' && objectCount > captureProfileBounds(undefined).objects)
+  )
+    return { rootKind };
+  return {};
 }

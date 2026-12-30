@@ -100,7 +100,9 @@ it('offers a visible video playback choice before capture and keeps the placemen
   renderRecording(true);
   const playback = host.querySelector<HTMLButtonElement>('[data-ui="audio-recording.play-video"]');
   expect(playback?.getAttribute('aria-checked')).toBe('true');
-  expect(host.textContent).toContain('00:03');
+  const header = host.querySelector('header');
+  expect(header?.textContent).toContain('gallery.videoReview.position');
+  expect(header?.textContent).toContain('00:03');
   act(() => playback?.click());
   expect(playback?.getAttribute('aria-checked')).toBe('false');
 });

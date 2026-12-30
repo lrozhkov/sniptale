@@ -1,0 +1,758 @@
+{
+  "offer": {
+    "protocol": "render-jobs-v1",
+    "recipeVersion": 1,
+    "engine": "sniptale-1",
+    "profiles": [
+      {
+        "profileId": "avc-mf",
+        "container": "mp4",
+        "video": "avc",
+        "audio": "aac",
+        "encoder": "media-foundation",
+        "maxWidth": 1920,
+        "maxHeight": 1080,
+        "maxFps": 60,
+        "control": "vbr"
+      }
+    ],
+    "features": [
+      "background"
+    ],
+    "maxBytes": 8589934592,
+    "maxChunkBytes": 1048576,
+    "resume": true
+  },
+  "intent": {
+    "provider": "desktop",
+    "preset": "balanced",
+    "codec": "avc"
+  },
+  "pairs": [
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000010",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "capabilities"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000010",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "capabilities",
+          "offer": {
+            "protocol": "render-jobs-v1",
+            "recipeVersion": 1,
+            "engine": "sniptale-1",
+            "profiles": [
+              {
+                "profileId": "avc-mf",
+                "container": "mp4",
+                "video": "avc",
+                "audio": "aac",
+                "encoder": "media-foundation",
+                "maxWidth": 1920,
+                "maxHeight": 1080,
+                "maxFps": 60,
+                "control": "vbr"
+              }
+            ],
+            "features": [
+              "background"
+            ],
+            "maxBytes": 8589934592,
+            "maxChunkBytes": 1048576,
+            "resume": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000011",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "prepare",
+          "key": "11111111-1111-4111-8111-000000000001",
+          "snapshot": {
+            "revision": 1,
+            "generation": "11111111-1111-4111-8111-000000000003",
+            "recipe": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 15
+            },
+            "resources": [
+              {
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bytes": 2500
+              }
+            ],
+            "engine": "sniptale-1",
+            "recipeVersion": 1,
+            "features": [
+              "background"
+            ]
+          },
+          "plan": {
+            "profileId": "avc-mf",
+            "width": 1920,
+            "height": 1080,
+            "fps": {
+              "numerator": 30,
+              "denominator": 1
+            },
+            "videoMode": "render",
+            "audioMode": "copy",
+            "durationUs": 4000000,
+            "preset": "balanced",
+            "presetVersion": 1
+          }
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000011",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "prepared",
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "key": "11111111-1111-4111-8111-000000000001",
+          "missing": [
+            {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "offset": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000012",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "grant",
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "direction": "upload",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "offset": 0,
+          "length": 15
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000012",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "granted",
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "direction": "upload",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "offset": 0,
+          "length": 15,
+          "port": 41460,
+          "ticket": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXU",
+          "expiresAtEpochMs": 2000000000000
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000013",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "start",
+          "jobId": "11111111-1111-4111-8111-000000000002"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000013",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "state",
+          "state": {
+            "jobId": "11111111-1111-4111-8111-000000000002",
+            "phase": "queued",
+            "sequence": 1,
+            "progressPermille": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000014",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "status",
+          "jobId": "11111111-1111-4111-8111-000000000002"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000014",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "state",
+          "state": {
+            "jobId": "11111111-1111-4111-8111-000000000002",
+            "phase": "running",
+            "sequence": 2,
+            "progressPermille": 125
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000015",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "status",
+          "jobId": "11111111-1111-4111-8111-000000000002"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000015",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "state",
+          "state": {
+            "jobId": "11111111-1111-4111-8111-000000000002",
+            "phase": "ready",
+            "sequence": 3,
+            "progressPermille": 1000,
+            "result": {
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "bytes": 2400,
+              "container": "mp4",
+              "video": "avc",
+              "audio": "aac",
+              "width": 1920,
+              "height": 1080,
+              "durationUs": 4000000,
+              "videoReencoded": true,
+              "audioReencoded": false
+            },
+            "expiresAtEpochMs": 2000000100000
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000016",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "grant",
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "direction": "download",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "offset": 0,
+          "length": 2400
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000016",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "granted",
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "direction": "download",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "offset": 0,
+          "length": 2400,
+          "port": 41460,
+          "ticket": "YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY",
+          "expiresAtEpochMs": 2000000000000
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000017",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "ack",
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "bytes": 2400,
+          "durable": true
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000017",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "acknowledged",
+          "jobId": "11111111-1111-4111-8111-000000000002"
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000018",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "release",
+          "jobId": "11111111-1111-4111-8111-000000000002"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000018",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "released",
+          "jobId": "11111111-1111-4111-8111-000000000002"
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000019",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "cancel",
+          "jobId": "11111111-1111-4111-8111-000000000004"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000019",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "state",
+          "state": {
+            "jobId": "11111111-1111-4111-8111-000000000004",
+            "phase": "cancelled",
+            "sequence": 1,
+            "progressPermille": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000020",
+        "connectionId": "test-session-01",
+        "type": "extension.render.request",
+        "request": {
+          "op": "status",
+          "jobId": "11111111-1111-4111-8111-000000000005"
+        }
+      },
+      "reply": {
+        "protocolVersion": 2,
+        "protocol": "render-jobs-v1",
+        "requestId": "11111111-1111-4111-8111-000000000020",
+        "connectionId": "test-session-01",
+        "type": "app.render.reply",
+        "reply": {
+          "op": "error",
+          "code": "denied",
+          "retryable": false
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "protocolVersion": 3,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000010",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "capabilities"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000011",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "prepare",
+        "key": "11111111-1111-4111-8111-000000000001",
+        "snapshot": {
+          "revision": 1,
+          "generation": "11111111-1111-4111-8111-000000000003",
+          "recipe": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 15
+          },
+          "resources": [
+            {
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "bytes": 2500
+            }
+          ],
+          "engine": "sniptale-1",
+          "recipeVersion": 1,
+          "features": [
+            "background"
+          ]
+        },
+        "plan": {
+          "profileId": "avc-mf",
+          "width": 1920,
+          "height": 1080,
+          "fps": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "videoMode": "render",
+          "audioMode": "copy",
+          "durationUs": 4000000,
+          "preset": "balanced",
+          "presetVersion": 1
+        },
+        "sourcePath": "forbidden"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000011",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "prepare",
+        "key": "11111111-1111-4111-8111-000000000001",
+        "snapshot": {
+          "revision": 1,
+          "generation": "11111111-1111-4111-8111-000000000003",
+          "recipe": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 15
+          },
+          "resources": [
+            {
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "bytes": 2500
+            }
+          ],
+          "engine": "sniptale-1",
+          "recipeVersion": 1,
+          "features": [
+            "background"
+          ]
+        },
+        "plan": {
+          "profileId": "avc-mf",
+          "width": 1920,
+          "height": 1080,
+          "fps": {
+            "numerator": 30,
+            "denominator": 0
+          },
+          "videoMode": "render",
+          "audioMode": "copy",
+          "durationUs": 4000000,
+          "preset": "balanced",
+          "presetVersion": 1
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000012",
+      "connectionId": "test-session-01",
+      "type": "app.render.reply",
+      "reply": {
+        "op": "granted",
+        "jobId": "11111111-1111-4111-8111-000000000002",
+        "direction": "upload",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "length": 15,
+        "port": 41460,
+        "ticket": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXU",
+        "expiresAtEpochMs": 2000000000000,
+        "host": "example.invalid"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000012",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "grant",
+        "jobId": "11111111-1111-4111-8111-000000000002",
+        "direction": "upload",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "length": 8388609
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000017",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "ack",
+        "jobId": "11111111-1111-4111-8111-000000000002",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "bytes": 2400,
+        "durable": false
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000015",
+      "connectionId": "test-session-01",
+      "type": "app.render.reply",
+      "reply": {
+        "op": "state",
+        "state": {
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "phase": "ready",
+          "sequence": 3,
+          "progressPermille": 1000
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000011",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "prepare",
+        "key": "11111111-1111-4111-8111-000000000001",
+        "snapshot": {
+          "revision": 1,
+          "generation": "11111111-1111-4111-8111-000000000003",
+          "recipe": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 15
+          },
+          "resources": [
+            {
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "bytes": 2500
+            }
+          ],
+          "engine": "sniptale-1",
+          "recipeVersion": 1,
+          "features": [
+            "background"
+          ]
+        },
+        "plan": {
+          "profileId": "avc-mf",
+          "width": 1920,
+          "height": 1080,
+          "fps": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "videoMode": "render",
+          "audioMode": "copy",
+          "durationUs": 4000000,
+          "preset": "size",
+          "presetVersion": 1
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000011",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "prepare",
+        "key": "11111111-1111-4111-8111-000000000001",
+        "snapshot": {
+          "revision": 1,
+          "generation": "11111111-1111-4111-8111-000000000003",
+          "recipe": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 15
+          },
+          "resources": [
+            {
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "bytes": 2500
+            }
+          ],
+          "engine": "sniptale-1",
+          "recipeVersion": 1,
+          "features": [
+            "background"
+          ]
+        },
+        "plan": {
+          "profileId": "avc-mf",
+          "width": 1920,
+          "height": 1080,
+          "fps": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "videoMode": "render",
+          "audioMode": "copy",
+          "durationUs": 4000000,
+          "preset": "balanced",
+          "presetVersion": 1,
+          "targetBytes": 1500000
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000012",
+      "connectionId": "test-session-01",
+      "type": "app.render.reply",
+      "reply": {
+        "op": "granted",
+        "jobId": "11111111-1111-4111-8111-000000000002",
+        "direction": "upload",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "length": 15,
+        "port": 41460,
+        "ticket": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "expiresAtEpochMs": 2000000000000
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000015",
+      "connectionId": "test-session-01",
+      "type": "app.render.reply",
+      "reply": {
+        "op": "state",
+        "state": {
+          "jobId": "11111111-1111-4111-8111-000000000002",
+          "phase": "ready",
+          "sequence": 3,
+          "progressPermille": 1000,
+          "result": {
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "bytes": 2400,
+            "container": "mp4",
+            "video": "avc",
+            "audio": "none",
+            "width": 1920,
+            "height": 1080,
+            "durationUs": 4000000,
+            "videoReencoded": true,
+            "audioReencoded": true
+          },
+          "expiresAtEpochMs": 2000000100000
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "protocol": "render-jobs-v1",
+      "requestId": "11111111-1111-4111-8111-000000000012",
+      "connectionId": "test-session-01",
+      "type": "extension.render.request",
+      "request": {
+        "op": "grant",
+        "jobId": "11111111-1111-4111-8111-000000000002",
+        "direction": "upload",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 8589934592,
+        "length": 15
+      }
+    }
+  ],
+  "validIntents": [
+    {},
+    {
+      "provider": "desktop",
+      "preset": "balanced",
+      "codec": "avc"
+    },
+    {
+      "preset": "size",
+      "targetBytes": 1500000
+    }
+  ],
+  "invalidIntents": [
+    {
+      "preset": "size"
+    },
+    {
+      "targetBytes": 1500000
+    },
+    {
+      "preset": "compact",
+      "targetBytes": 1500000
+    }
+  ]
+}

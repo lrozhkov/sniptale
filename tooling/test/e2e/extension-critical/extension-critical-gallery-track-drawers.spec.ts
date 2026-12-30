@@ -196,12 +196,12 @@ for (const { width, height, theme, motion } of variants) {
         await resizeInspector(page, inspector, 565 - initialWidth);
         await expect.poll(async () => (await inspector.boundingBox())!.width).toBe(565);
       }
-      const list = main.getByRole('tab', { name: 'Track', exact: true });
-      const timing = main.getByRole('tab', { name: 'Timing', exact: true });
+      const list = main.getByRole('tab', { name: 'List', exact: true });
+      const timing = main.getByRole('tab', { name: 'Track', exact: true });
       await expect(main.getByRole('tab')).toHaveCount(2);
       await expect(list).toHaveAttribute('aria-selected', 'true');
       await expectStableTabSelection(main, () => timing.click(), timing);
-      await expectTrackHeading(heading, 'Video', 'Timing', false);
+      await expectTrackHeading(heading, 'Video', 'Track', false);
       await editor.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
       const project = inspector
         .locator('[data-ui="gallery.videoReview.projectWorkspace"]')
@@ -209,28 +209,33 @@ for (const { width, height, theme, motion } of variants) {
         .first();
       const canvas = project.getByRole('tab', { name: 'Canvas', exact: true });
       const presentation = project.getByRole('tab', { name: 'Beginning and ending', exact: true });
-      await expect(project.getByRole('tab')).toHaveCount(5);
+      await expect(project.getByRole('tab')).toHaveCount(6);
       await expectStableTabSelection(project, () => canvas.click(), canvas);
       await expectStableTabSelection(project, () => canvas.press('ArrowRight'), presentation);
       await inspector.locator('[data-ui="gallery.videoReview.previewInspector"]').press('Escape');
       await track('style').click();
       await expect(track('style')).toHaveAttribute('aria-pressed', 'true');
       await expect(track('source')).toHaveAttribute('aria-pressed', 'false');
-      const style = main.getByRole('tab', { name: 'Style', exact: true });
-      await expectStableTabSelection(main, () => style.click(), style);
-
-      const nested = inspector
-        .locator('[data-ui="gallery.videoReview.sourceStyleInspector"]')
-        .getByRole('tablist');
-      const background = nested.getByRole('tab', { name: 'Background', exact: true });
-      const header = nested.getByRole('tab', { name: 'Header', exact: true });
-      const filter = nested.getByRole('tab', { name: 'Filter', exact: true });
-      await expect(background).toHaveCount(0);
-      await expect(header).toHaveAttribute('aria-selected', 'true');
-      await expectStableTabSelection(nested, () => header.press('End'), filter);
-      await expectTrackHeading(heading, 'Style · Video', 'Style', false);
+      const header = main.getByRole('tab', { name: 'Header', exact: true });
+      const filter = main.getByRole('tab', { name: 'Filter', exact: true });
+      await expect(main.getByRole('tab')).toHaveCount(3);
+      await expect(main.getByRole('tab', { name: 'Background', exact: true })).toHaveCount(0);
+      await expect(main.getByRole('tab', { name: 'Style', exact: true })).toHaveCount(0);
+      await expect(list).toHaveAttribute('aria-selected', 'true');
+      await expectStableTabSelection(main, () => header.click(), header);
+      await expect(inspector.locator('[data-track-panel="header"] [role="tablist"]')).toHaveCount(
+        0
+      );
+      await expect(
+        inspector.locator('[data-track-panel="header"] [data-style-tab="header"]')
+      ).toBeVisible();
+      await expectStableTabSelection(main, () => header.press('End'), filter);
+      await expect(
+        inspector.locator('[data-track-panel="filter"] [data-style-tab="filter"]')
+      ).toBeVisible();
+      await expectTrackHeading(heading, 'Style · Video', 'Filter', false);
       if (width === 1920) {
-        const scroll = inspector.getByRole('tabpanel', { name: 'Style', exact: true });
+        const scroll = inspector.getByRole('tabpanel', { name: 'Filter', exact: true });
         const contentWidth = () =>
           scroll.evaluate((node) => {
             const style = getComputedStyle(node);
@@ -241,14 +246,14 @@ for (const { width, height, theme, motion } of variants) {
         for (const target of [523, 524, 525]) {
           await resizeInspector(page, inspector, target - (await contentWidth()));
           await expect.poll(contentWidth).toBe(target);
-          await expectStableTabSelection(nested, () => header.click(), header);
-          await expectStableTabSelection(nested, () => header.press('End'), filter);
+          await expectStableTabSelection(main, () => header.click(), header);
+          await expectStableTabSelection(main, () => header.press('End'), filter);
         }
         const wideWidth = (await inspector.boundingBox())!.width;
         await resizeInspector(page, inspector, initialWidth - wideWidth);
-        await expectTrackHeading(heading, 'Style · Video', 'Style', false);
+        await expectTrackHeading(heading, 'Style · Video', 'Filter', false);
         await resizeInspector(page, inspector, wideWidth - initialWidth);
-        await expectTrackHeading(heading, 'Style · Video', 'Style', false);
+        await expectTrackHeading(heading, 'Style · Video', 'Filter', false);
         await expectConsistentTabFit(page, inspector, main, initialWidth, wideWidth);
       }
       await page.screenshot({
@@ -267,11 +272,11 @@ for (const { width, height, theme, motion } of variants) {
       }
       await track('cursorMotion').click();
       const appearance = main.getByRole('tab', { name: 'Appearance', exact: true });
-      const path = main.getByRole('tab', { name: 'Cursor focus path', exact: true });
+      const path = main.getByRole('tab', { name: 'Camera', exact: true });
       await expect(main.getByRole('tab')).toHaveCount(3);
       await expectStableTabSelection(main, () => appearance.click(), appearance);
       await expectStableTabSelection(main, () => appearance.press('End'), path);
-      await expectTrackHeading(heading, 'Cursor', 'Cursor focus path', false);
+      await expectTrackHeading(heading, 'Cursor', 'Camera', false);
       await page.screenshot({ path: info.outputPath('cursor-navigation.png'), fullPage: false });
 
       await track('music').click();
@@ -282,9 +287,9 @@ for (const { width, height, theme, motion } of variants) {
       await page.screenshot({ path: info.outputPath('music-navigation.png'), fullPage: false });
 
       await track('style').click();
-      await expect(style).toHaveAttribute('aria-selected', 'true');
-      await expectStableTabSelection(main, () => style.press('Home'), list);
-      await expectTrackHeading(heading, 'Style · Video', 'Track', false);
+      await expect(filter).toHaveAttribute('aria-selected', 'true');
+      await expectStableTabSelection(main, () => filter.press('Home'), list);
+      await expectTrackHeading(heading, 'Style · Video', 'List', false);
       await track('keyboard').click();
       await expect(main).toHaveCount(0);
       await expect(heading).toHaveText('Keys');

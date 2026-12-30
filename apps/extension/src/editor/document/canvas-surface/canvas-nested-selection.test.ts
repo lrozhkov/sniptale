@@ -10,6 +10,8 @@ import {
 import { prepareEditorObject } from '../../controller/document/objects/prepare';
 import { createEditorDrawingFabricObject } from '../../drawing/object/vector';
 import { EditorCanvas } from './render-region';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
+import { createCompoundPath } from '../../objects/compound-shape';
 
 const nestedSelectionCanvases: EditorCanvas[] = [];
 afterEach(async () => {
@@ -46,6 +48,28 @@ function createOverlapSelectionCanvas() {
   };
   return { canvas, rect, eventAt };
 }
+
+it('hits the visible contour and fill while a hole lets the layer below receive the click', () => {
+  const { canvas, rect, eventAt } = createOverlapSelectionCanvas();
+  const layer = rect(50, 50, 160, 160);
+  const shape = createCompoundObjectFixture().sniptaleCompoundShape;
+  shape.parts[0]!.width = 120;
+  shape.parts[0]!.height = 120;
+  shape.parts[1]!.matrix[4] = 0;
+  const path = createCompoundPath(
+    { ...shape, style: { ...shape.style, strokeWidth: 4 }, operation: 'subtract' },
+    'compound',
+    'Contour'
+  );
+  if (!path || path === 'empty') throw new Error('Empty path');
+  path.set({ left: 130, top: 130 });
+  canvas.add(layer, path);
+  expect(canvas.findTarget(eventAt(130, 130)).target).toBe(layer);
+  expect(canvas.findTarget(eventAt(90, 130)).target).toBe(path);
+  path.set({ fill: 'transparent' });
+  expect(canvas.findTarget(eventAt(90, 130)).target).toBe(layer);
+  expect(canvas.findTarget(eventAt(70, 130)).target).toBe(path);
+});
 
 it('hovers and clicks a smaller lower layer through an opaque raster while retaining the raster elsewhere', () => {
   const { canvas, rect, eventAt } = createOverlapSelectionCanvas();

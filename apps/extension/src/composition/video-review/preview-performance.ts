@@ -15,6 +15,7 @@ import type {
   PreviewPerformanceObserver,
   PreviewPerformanceOutcome,
   PreviewPerformancePhase,
+  SequenceFilterRoute,
 } from '../../workflows/video/preview-performance-observation';
 
 const phases = [
@@ -23,6 +24,9 @@ const phases = [
   'capture',
   'sourceReadWait',
   'sourceAcquire',
+  'sequenceDecode',
+  'sequenceDraw',
+  'sequenceFilter',
   'inputs',
   'admission',
   'render',
@@ -726,6 +730,9 @@ interface PreviewPerformanceSample {
   gpuBarriers?: PreviewGpuBarriersSample;
   peakGpuAllocatedBytes?: number;
   gpuTransfers?: GpuTransferSample;
+  sequenceFilters?: Partial<
+    Record<SequenceFilterRoute, { count: number; width: number; height: number }>
+  >;
   glTransition?: GlTransitionSample;
   phases: PhaseSamples;
   context: PreviewPerformanceContext;
@@ -982,6 +989,7 @@ export function createReviewPreviewPerformance(options: {
   let nextGpuWorkAt = 0;
   let peakGpuAllocatedBytes: number | undefined;
   let gpuTransfers: GpuTransferSample | undefined;
+  let sequenceFilters: PreviewPerformanceSample['sequenceFilters'];
   let glTransition: GlTransitionSample | undefined;
   const inFlight = new Map<object, { phase: PreviewPerformancePhase; at: number }>();
   type CadenceStageAccumulator = {
@@ -1096,6 +1104,7 @@ export function createReviewPreviewPerformance(options: {
     gpuBarriers = undefined;
     peakGpuAllocatedBytes = undefined;
     gpuTransfers = undefined;
+    sequenceFilters = undefined;
     glTransition = undefined;
   };
   const resetRun = () => {
@@ -1675,6 +1684,23 @@ export function createReviewPreviewPerformance(options: {
             },
           };
         },
+        recordSequenceFilter(route: SequenceFilterRoute, width: number, height: number) {
+          if (
+            run !== version ||
+            !active() ||
+            !Number.isSafeInteger(width) ||
+            width < 1 ||
+            !Number.isSafeInteger(height) ||
+            height < 1
+          )
+            return;
+          sequenceFilters ??= {};
+          sequenceFilters[route] = {
+            count: (sequenceFilters[route]?.count ?? 0) + 1,
+            width,
+            height,
+          };
+        },
         recordGpuAllocation(bytes: number) {
           if (run !== version || !active() || !Number.isSafeInteger(bytes) || bytes < 0) return;
           peakGpuAllocatedBytes = Math.max(peakGpuAllocatedBytes ?? 0, bytes);
@@ -1775,6 +1801,7 @@ export function createReviewPreviewPerformance(options: {
       ...(barrierSnapshot ? { gpuBarriers: barrierSnapshot } : {}),
       ...(peakGpuAllocatedBytes === undefined ? {} : { peakGpuAllocatedBytes }),
       ...(gpuTransfers ? { gpuTransfers } : {}),
+      ...(sequenceFilters ? { sequenceFilters } : {}),
       ...(glTransition ? { glTransition } : {}),
       phases: observed,
       context: { ...context },

@@ -1,4 +1,5 @@
-import { cloneScenarioSessionState } from '../../../helpers';
+import { readSessionSnapshot } from './session';
+import { readSurfaceSnapshot } from './surface';
 import type { ScenarioRestoreSnapshot } from '@sniptale/runtime-contracts/scenario/types/session';
 import type { ScenarioSessionServiceCore } from '../../types/core';
 
@@ -10,8 +11,8 @@ export function createRestoreSnapshotApi(core: ScenarioSessionServiceCore) {
     ): Promise<ScenarioRestoreSnapshot> {
       await core.ensureHydrated();
       return {
-        session: cloneScenarioSessionState(core.getMutableSession(tabId)),
-        surface: { ...core.getMutableSurface(tabId) },
+        session: readSessionSnapshot(core, tabId),
+        surface: readSurfaceSnapshot(core, tabId),
         projectRevision,
       };
     },

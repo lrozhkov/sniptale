@@ -10,7 +10,12 @@ import { getTourNarrationTargets } from '../project/tour-resources';
 import script from './runtime.js?tour-player-script';
 import styles from './player.css?raw';
 import { parseTourDocument } from '@sniptale/runtime-contracts/scenario/tour-parser';
-import type { TourDocument, TourImage } from '@sniptale/runtime-contracts/scenario/types/tour';
+import {
+  tourFontUsage,
+  type TourDocument,
+  type TourImage,
+} from '@sniptale/runtime-contracts/scenario/types/tour';
+import type { LibraryFont } from '@sniptale/runtime-contracts/validation/text';
 
 /** Passive artwork is disposable and never enters the authored project contract. */
 export function prepareTourWindowHeaders(tour: TourDocument): Record<string, string> {
@@ -186,12 +191,19 @@ function selectAssets<T extends { id: string; mime: string }>(
   return assets;
 }
 
-/** Fixed executable source, inert authored JSON and embedded media form the exact preview/export artifact. */
-async function buildTourPlayerShell(args: {
+type TourPlayerInput = {
   tour: TourDocument;
   title: string;
   labels: TourPlayerLabels;
-}): Promise<readonly [string, string]> {
+  /** Implemented by the trusted font library, never read from the project. */
+  embedFonts?: (
+    usage: ReadonlyMap<LibraryFont, string>,
+    additional: readonly LibraryFont[]
+  ) => Promise<{ css: string; licenses: string }>;
+};
+
+/** Fixed executable source, inert authored JSON and embedded media form the exact preview/export artifact. */
+async function buildTourPlayerShell(args: TourPlayerInput): Promise<readonly [string, string]> {
   const parsed = parseTourDocument(args.tour);
   if (parsed.status !== 'ok') throw new Error('Invalid tour.');
   const tour = {
@@ -224,6 +236,11 @@ async function buildTourPlayerShell(args: {
       throw new Error('Tour navigation target is missing.');
   }
   const { audioResources: _materials, ...viewerTour } = tour;
+  const usage = tourFontUsage(tour);
+  const additional = [...usage.keys()].filter((id) => id !== 'face-golos');
+  const embedded = usage.size ? await args.embedFonts?.(usage, additional) : undefined;
+  if ((additional.length && !embedded?.css) || /[<>]/u.test(embedded?.css ?? ''))
+    throw new Error('Tour font is unavailable.');
   const payload = {
     headers: prepareTourWindowHeaders(tour),
     tour: {
@@ -259,11 +276,12 @@ async function buildTourPlayerShell(args: {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${escape(policy)}">
 <title>${escape(args.title)}</title>
-<style>${playerFontStyles()}\n${styles}</style>
+<style>${playerFontStyles()}\n${embedded?.css ?? ''}\n${styles}</style>
 </head>
 <body>
 <pre hidden data-tour-interface-font-license>${escape(interfaceLicense)}</pre>
 <pre hidden data-tour-document-font-license>${escape(documentLicense)}</pre>
+${embedded?.licenses ? `<pre hidden data-tour-font-licenses>${escape(embedded.licenses)}</pre>` : ''}
 <main id="tour-player">
 <div class="tour-viewport" data-tour-viewport>
 <section class="tour-stage" data-tour-stage>
@@ -353,12 +371,11 @@ async function buildTourPlayerShell(args: {
 }
 
 /** Small fixtures and existing consumers use the same shell and media validation. */
-export async function buildTourPlayerHtml(args: {
-  tour: TourDocument;
-  title: string;
-  labels: TourPlayerLabels;
-  assets: readonly TourPlayerAsset[];
-}): Promise<string> {
+export async function buildTourPlayerHtml(
+  args: TourPlayerInput & {
+    assets: readonly TourPlayerAsset[];
+  }
+): Promise<string> {
   const [start, end] = await buildTourPlayerShell(args);
   const assets = selectAssets(args.tour, args.assets).map((asset) => {
     if (!asset.base64 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(asset.base64))
@@ -369,13 +386,12 @@ export async function buildTourPlayerHtml(args: {
 }
 
 /** Encodes bounded chunks once; preview and save retain the identical immutable Blob. */
-export async function buildTourPlayerBlob(args: {
-  tour: TourDocument;
-  title: string;
-  labels: TourPlayerLabels;
-  assets: readonly { id: string; mime: string; blob: Blob }[];
-  signal: AbortSignal;
-}): Promise<Blob> {
+export async function buildTourPlayerBlob(
+  args: TourPlayerInput & {
+    assets: readonly { id: string; mime: string; blob: Blob }[];
+    signal: AbortSignal;
+  }
+): Promise<Blob> {
   args.signal.throwIfAborted();
   const [start, end] = await buildTourPlayerShell(args);
   const parts: BlobPart[] = [start];

@@ -3,7 +3,10 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import { TabRuntimeCapability } from '@sniptale/runtime-contracts/tab-capabilities/types';
 import type { ToolbarWorkingMode } from '@sniptale/runtime-contracts/messaging/message-types';
 import { getScreenshotModeCapability } from '../../../features/tab-capabilities/capabilities';
-import { classifyTabRuntimeCapability } from '../../../features/tab-capabilities/runtime';
+import {
+  classifyTabRuntimeCapability,
+  getPreparationTarget,
+} from '../../../features/tab-capabilities/runtime';
 import { translate } from '../../../platform/i18n';
 import {
   disablePreparationByCapability,
@@ -224,9 +227,23 @@ async function enableNewScreenshotMode(
   return false;
 }
 
+// Keep a queued operation and its rollback on the same child, even if the Library reopens.
+function bindViewerPorts(tabId: number, ports: WebSnapshotViewerPorts): WebSnapshotViewerPorts {
+  const registration = ports.get(tabId);
+  return registration?.port.sender?.frameId ? new Map([[tabId, registration]]) : ports;
+}
+
+async function getModeTab(args: DisableScreenshotModeArgs): Promise<chrome.tabs.Tab> {
+  const tab = await browserTabs.get(args.tabId);
+  const viewer = args.webSnapshotViewerPorts.get(args.tabId)?.port.sender;
+  const target = getPreparationTarget(tab, viewer);
+  if (viewer?.frameId && target === tab) throw new Error('The Library viewer has closed.');
+  return target;
+}
+
 async function enableScreenshotModeOperation(args: EnableScreenshotModeArgs): Promise<boolean> {
   if (!(await evaluateGuard(args.options.commitGuard))) return false;
-  const tab = await browserTabs.get(args.tabId);
+  const tab = await getModeTab(args);
   const screenshotCapability = getScreenshotModeCapability(tab);
   if (!screenshotCapability.supported) {
     throw new Error(
@@ -252,6 +269,7 @@ export async function enableScreenshotMode(
     workingMode?: ToolbarWorkingMode;
   } = {}
 ): Promise<void> {
+  const ports = bindViewerPorts(tabId, webSnapshotViewerPorts);
   await runScreenshotModeOperation(tabId, () =>
     enableScreenshotModeOperation({
       options,
@@ -259,7 +277,7 @@ export async function enableScreenshotMode(
       tabId,
       viewportOwnerState,
       viewportState,
-      webSnapshotViewerPorts,
+      webSnapshotViewerPorts: ports,
     })
   );
 }
@@ -295,19 +313,20 @@ export async function disableScreenshotMode(
   viewportOwnerState: ViewportOwnerState,
   webSnapshotViewerPorts: WebSnapshotViewerPorts = new Map()
 ): Promise<void> {
+  const ports = bindViewerPorts(tabId, webSnapshotViewerPorts);
   return runScreenshotModeOperation(tabId, () =>
     disableScreenshotModeOperation({
       screenshotModeState,
       tabId,
       viewportOwnerState,
       viewportState,
-      webSnapshotViewerPorts,
+      webSnapshotViewerPorts: ports,
     })
   );
 }
 
 async function disableScreenshotModeOperation(args: DisableScreenshotModeArgs): Promise<void> {
-  const tab = await browserTabs.get(args.tabId);
+  const tab = await getModeTab(args);
   const capability = classifyTabRuntimeCapability(tab);
   if (capability === TabRuntimeCapability.Regular) {
     await releaseQuickActionSurface(args.tabId, args.viewportState);

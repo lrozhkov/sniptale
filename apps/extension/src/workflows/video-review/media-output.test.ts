@@ -122,6 +122,7 @@ it.each([
   ['vp8-opus.webm', false],
   ['avc-aac.mp4', true],
   ['vp8-opus.webm', true],
+  ['av1-opus.webm', true],
 ] as const)(
   'preserves bounded provenance in a real %s container (presentation=%s)',
   async (name, presentation) => {
@@ -166,7 +167,7 @@ it.each([
             plan: sequence.plan,
             output: {
               format: index.container,
-              videoCodec: index.container === 'mp4' ? 'avc' : 'vp9',
+              videoCodec: index.videoCodec,
               width: 160,
               height: 90,
               frameRateMode: 'constant',
@@ -197,6 +198,13 @@ it.each([
     try {
       const tags = await result.getMetadataTags();
       expect(tags.comment).toBe(provenance);
+      expect((await result.getPrimaryVideoTrack())?.codec).toBe(index.videoCodec);
+      if (name === 'av1-opus.webm') {
+        expect((await result.getPrimaryAudioTrack())?.codec).toBe('opus');
+        expect(parseReviewProvenance(tags.comment)).toMatchObject({
+          presentation: { output: { format: 'webm', videoCodec: 'av1' } },
+        });
+      }
       expect(parseReviewProvenance(tags.comment)).toMatchObject({
         edits: [edit],
         source: { filename: name },
@@ -207,3 +215,32 @@ it.each([
     }
   }
 );
+
+it('uses a complete MP4 only for an explicitly bounded packet source', async () => {
+  const create = (completeMp4: boolean) =>
+    createReviewMediaOutput({
+      index: {
+        duration: 12,
+        boundaries: [0, 12],
+        videoCodec: 'avc',
+        audioCodec: 'aac',
+        container: 'mp4',
+        rotation: 0,
+      },
+      processedAudio: null,
+      packetVideo: { codec: 'avc', frameRate: 10, completeMp4 },
+      signal: new AbortController().signal,
+      writer: { async writeAt() {} },
+      onAudioPacket() {},
+    });
+  const a = create(true),
+    b = create(false);
+  try {
+    expect(a.video.kind).toBe('copy');
+    expect(a.audio?.kind).toBe('copy');
+    expect(a.output.format).not.toEqual(b.output.format);
+  } finally {
+    await a.output.cancel();
+    await b.output.cancel();
+  }
+});

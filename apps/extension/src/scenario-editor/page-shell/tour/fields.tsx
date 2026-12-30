@@ -17,6 +17,7 @@ import type {
   TourTextAppearance,
 } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { GuideVoiceField } from '../voice-field';
+import { ScenarioFontField } from '../fonts';
 import { TourInspectorNumericRow } from './numeric-row';
 import { TextField } from '../../../ui/compact-inspector-controls/text-field';
 import type { Translate } from '../../../platform/i18n';
@@ -122,6 +123,7 @@ export function TourPointFields({
 
 export function TourTextPresentation({
   inherit = true,
+  text,
   kind,
   value,
   defaults,
@@ -130,6 +132,7 @@ export function TourTextPresentation({
   t,
 }: {
   inherit?: boolean;
+  text: string;
   kind?: 'hotspot' | 'annotation';
   value: TourTextAppearance | null;
   defaults: TourTextAppearance;
@@ -181,6 +184,14 @@ export function TourTextPresentation({
       )}
       {value && (
         <>
+          <ScenarioFontField
+            editor="tour"
+            value={effective.font ?? 'sans'}
+            text={text}
+            disabled={disabled}
+            t={t}
+            onChange={(font) => onChange({ ...effective, font })}
+          />
           <TourChoiceField
             label={t('scenario.editor.tourTextAlignment')}
             value={value.alignment}

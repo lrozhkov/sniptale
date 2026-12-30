@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAudioEffectInstance } from '../../features/video/audio/effects/catalog';
-import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import {
+  planQuickEditClipPlayback,
+  type QuickEditAudioPlanEntry,
+} from '../../features/video/review/advanced/audio-plan';
 import type { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
 import { ReviewAudioTrackMissingError, type ReviewAudioClipSource } from './audio-clip-source';
 import { createReviewAudioEngine, readAudioContextOutputDelay } from './audio-playback-engine';
+import { createReviewMaster } from './audio-master';
 
 const diagnostics = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@sniptale/platform/observability/logger', async (original) => {
@@ -144,6 +149,38 @@ it('keeps the output bus independent of original gain and disposes both stages o
   expect(original?.disconnect).toHaveBeenCalledOnce();
   expect(output?.disconnect).toHaveBeenCalledOnce();
   expect(context.original.disconnect).toHaveBeenCalledOnce();
+  expect(context.close).toHaveBeenCalledOnce();
+});
+
+it('sums the original and clip bus before one local envelope and one master gain', () => {
+  vi.stubGlobal('AudioContext', Context);
+  const master = createReviewMaster();
+  master.setGain(0.5);
+  master.setPeakDips([{ start: 48000, end: 48480, db: 6 }]);
+  const engine = createReviewAudioEngine(document.createElement('video'), { master })!;
+  const context = contexts[0]!;
+  const [original, external, local, common] = context.gains;
+  expect(engine.master).toBeDefined();
+  expect(original?.connect).toHaveBeenCalledExactlyOnceWith(local);
+  expect(external?.connect).toHaveBeenCalledExactlyOnceWith(local);
+  expect(local?.connect).toHaveBeenCalledExactlyOnceWith(common);
+  expect(common?.connect).toHaveBeenCalledExactlyOnceWith(context.destination);
+  engine.master!.start(1, false);
+  expect(local?.gain.setValueAtTime).toHaveBeenLastCalledWith(expect.closeTo(10 ** -0.3, 6), 0);
+  expect(common?.gain.value).toBe(0.5);
+  engine.setOriginalGain(2);
+  engine.setOutputGain(0.25);
+  expect(original?.gain.value).toBe(2);
+  expect(external?.gain.value).toBe(0.25);
+  engine.setOriginalProcessing?.(true);
+  expect(context.gains[4]?.gain.value).toBe(0);
+  expect(context.gains[4]?.connect).toHaveBeenCalledExactlyOnceWith(original);
+  expect(original?.gain.value).toBe(1);
+  expect(common?.gain.value).toBe(0.5);
+  engine.dispose();
+  engine.dispose();
+  expect(local?.disconnect).toHaveBeenCalledOnce();
+  expect(common?.disconnect).toHaveBeenCalledOnce();
   expect(context.close).toHaveBeenCalledOnce();
 });
 
@@ -581,4 +618,50 @@ it('reports processed clip preparation stages in order and suppresses late stage
   } finally {
     f.engine.dispose();
   }
+});
+
+it('primes the processed ramp once and seeks the worklet in result samples', async () => {
+  const { readAudioFixtureAsset } = await import('sniptale:audio-test-assets');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: URL) => new Response(readAudioFixtureAsset(url.pathname.slice(1))))
+  );
+  const { engine, decoder, createWorklet, entry, worklet } = processedFixture(true);
+  engine.setOriginalProcessing!(true);
+  const shape = {
+    sourceStart: 0,
+    sourceEnd: 2,
+    inSeconds: 0.2,
+    outSeconds: 0.2,
+    curve: 'smooth',
+  } as const;
+  const ramp = SpeedRamp.create(shape, { mode: 'speed', rate: 2 }).window(0, 2);
+  const track = {
+    ...entry,
+    lane: 'original' as const,
+    sourceOffset: 0,
+    playbackRate: 2,
+    duration: ramp.duration,
+    ramp,
+  };
+  const prepared = await engine.prepareProcessedClip!(
+    new Blob(),
+    track,
+    0.1,
+    new AbortController().signal,
+    vi.fn()
+  );
+  expect(worklet.prime).toHaveBeenCalledWith(4800);
+  const options = createWorklet.mock.calls[0]![0];
+  expect(options.durationFrames).toBe(52800);
+  expect(options.source.lengthFrames).toBe(52800);
+  expect(options.rate).toBe(1);
+  expect(options.processing).toMatchObject({ bypassed: true });
+  await options.source.read(4800, 5280);
+  expect(decoder.read).toHaveBeenCalled();
+  prepared.schedule(planQuickEditClipPlayback({ entry: track, outputTime: 0.1, audioNow: 1 })!);
+  expect(worklet.start).toHaveBeenCalledWith(1, 52800, 4800);
+  expect(engine.readActiveClock!()?.nativeDryMuted).toBe(true);
+  engine.dispose();
+  expect(decoder.dispose).toHaveBeenCalledOnce();
 });

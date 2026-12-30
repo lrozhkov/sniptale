@@ -12,15 +12,9 @@ import {
   settingsNeutralBadgeClassName,
   settingsSuccessBadgeClassName,
 } from '../../../../section-surface';
-import { getNativeConnectionStateLabel } from './state-labels';
+import { getNativeConnectionView } from './state-labels';
 import { normalizeNativeAppError, normalizeNativeSettingsWarning } from './error-copy';
 import type { NativeRuntimeOperation } from '../types';
-
-function getStatusBadgeClassName(status: NativeAppRuntimeStatus | null): string {
-  return status?.connectionState === 'connected'
-    ? settingsSuccessBadgeClassName
-    : settingsNeutralBadgeClassName;
-}
 
 function formatNativePlatform(platform: NativePlatform): string {
   const platformLabel =
@@ -33,24 +27,27 @@ function formatNativePlatform(platform: NativePlatform): string {
 }
 
 function NativeStatusActions(props: {
+  reconnect: boolean;
   busy?: boolean;
   onAction: (operation: NativeRuntimeOperation) => void;
   status: NativeAppRuntimeStatus | null;
 }) {
   return (
     <div className="flex flex-wrap gap-2">
-      <ProductActionButton
-        type="button"
-        compact
-        tone="secondary"
-        disabled={props.busy}
-        aria-busy={props.busy || undefined}
-        onClick={() => props.onAction('reconnect')}
-      >
-        <RefreshCw className="h-4 w-4" aria-hidden="true" />
-        {translate('settings.nativeApp.reconnect')}
-      </ProductActionButton>
-      {props.status?.connectionState === 'trust-required' ? (
+      {props.reconnect ? (
+        <ProductActionButton
+          type="button"
+          compact
+          tone="secondary"
+          disabled={props.busy}
+          aria-busy={props.busy || undefined}
+          onClick={() => props.onAction('reconnect')}
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          {translate('settings.nativeApp.reconnect')}
+        </ProductActionButton>
+      ) : null}
+      {props.status?.connectionState === 'trust-required' && props.status.appIdentity ? (
         <ProductActionButton
           type="button"
           compact
@@ -82,27 +79,42 @@ function NativeStatusWarnings({ status }: { status: NativeAppRuntimeStatus | nul
   if (!status?.warnings.length) {
     return null;
   }
-  const warningMessages = Array.from(
-    new Set(status.warnings.map((warning) => normalizeNativeSettingsWarning(warning)))
-  );
+  let deferredQuality = false;
+  const messages = new Set<string>();
+  for (const warning of status.warnings) {
+    if (warning.code === 'deferred-evaluation' && warning.field === 'video.effectiveQuality') {
+      deferredQuality = true;
+    } else {
+      messages.add(normalizeNativeSettingsWarning(warning));
+    }
+  }
   return (
-    <div
-      className={[
-        'space-y-1.5 rounded-[4px] border px-3 py-2',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_28%,transparent)]',
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_6%,transparent)]',
-      ].join(' ')}
-    >
-      <p className={settingsMetaLabelClassName}>{translate('settings.nativeApp.warnings')}</p>
-      {warningMessages.map((warning) => (
-        <p
-          key={warning}
-          className="m-0 text-[13px] leading-[18px] text-[var(--sniptale-color-warning)]"
-        >
-          {warning}
+    <>
+      {deferredQuality ? (
+        <p className="m-0 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+          {translate('settings.nativeApp.deferredQuality')}
         </p>
-      ))}
-    </div>
+      ) : null}
+      {messages.size > 0 ? (
+        <div
+          className={[
+            'space-y-1.5 rounded-[4px] border px-3 py-2',
+            'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_28%,transparent)]',
+            'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_6%,transparent)]',
+          ].join(' ')}
+        >
+          <p className={settingsMetaLabelClassName}>{translate('settings.nativeApp.warnings')}</p>
+          {Array.from(messages).map((warning) => (
+            <p
+              key={warning}
+              className="m-0 text-[13px] leading-[18px] text-[var(--sniptale-color-warning)]"
+            >
+              {warning}
+            </p>
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -162,37 +174,55 @@ export function NativeStatusPanel(props: {
   status: NativeAppRuntimeStatus | null;
 }) {
   const { status } = props;
+  const view = getNativeConnectionView(status);
+  const connected = view.state === 'connected';
+  const install = status?.appIdentity && !view.pending ? status.install : null;
+  const connectionError = !view.pending && !view.recovery && status?.error?.message;
   return (
     <SettingsGroup
       title={translate('settings.nativeApp.statusTitle')}
       actions={
-        <NativeStatusActions busy={props.busy ?? false} onAction={props.onAction} status={status} />
+        <NativeStatusActions
+          reconnect={view.reconnect}
+          busy={props.busy ?? false}
+          onAction={props.onAction}
+          status={status}
+        />
       }
     >
       <div className="space-y-3 px-2 pt-1">
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={getStatusBadgeClassName(status)}>
-              {translate(getNativeConnectionStateLabel(status?.connectionState))}
+            <span
+              role="status"
+              className={connected ? settingsSuccessBadgeClassName : settingsNeutralBadgeClassName}
+            >
+              {translate(view.label)}
             </span>
             <p className="m-0 max-w-3xl text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-              {status?.install
-                ? `${formatNativePlatform(status.install.platform)} · ${status.install.appVersion}`
-                : translate('settings.nativeApp.statusMissing')}
+              {view.recovery
+                ? translate(view.recovery)
+                : install
+                  ? `${formatNativePlatform(install.platform)} · ${install.appVersion}`
+                  : view.pending
+                    ? null
+                    : translate('settings.nativeApp.statusMissing')}
             </p>
           </div>
-          {status?.connectionState === 'controlled-by-other-profile' ||
-          status?.connectionState === 'selection-required' ? (
-            <p className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-warning)]">
-              {translate('settings.nativeApp.controlledByOtherProfile')}
-            </p>
+          {view.selection ? (
+            <p className="m-0 text-[13px] leading-[18px]">{translate(view.selection)}</p>
           ) : null}
-          {status?.error?.message ? (
+          {connectionError ? (
             <p
               role="alert"
               className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]"
             >
-              {normalizeNativeAppError(status.error.message, 'settings.nativeApp.actionError')}
+              {normalizeNativeAppError(
+                connectionError,
+                view.state === 'error'
+                  ? 'settings.nativeApp.connectionFailed'
+                  : 'settings.nativeApp.actionError'
+              )}
             </p>
           ) : null}
         </div>
@@ -210,7 +240,12 @@ export function NativeStatusPanel(props: {
             </p>
           </div>
         ) : null}
-        <NativeStatusDetails status={status} />
+        {install ? <NativeStatusDetails status={status} /> : null}
+        {connected && status?.capabilities?.renderJobs ? (
+          <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+            {translate('settings.nativeApp.backgroundExport')}
+          </p>
+        ) : null}
         <NativeOperationError status={status} />
         <NativeStatusWarnings status={status} />
       </div>

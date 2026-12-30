@@ -43,6 +43,9 @@ describe('toolbar-shell button contract', () => {
   });
   it('keeps toolbar button chrome on the button owner', () => {
     expect(toolbarShellButtonStylesheet).toContain('.sniptale-btn {');
+    expect(toolbarShellButtonStylesheet).toMatch(
+      /\.sniptale-btn-close:hover:not\(:disabled\)\s*\{\s*background: var\(--sniptale-color-surface-hover\)/
+    );
     expect(toolbarShellButtonStylesheet).toContain(".sniptale-toggle[data-active='true']");
     expect(toolbarShellButtonStylesheet).toContain('.sniptale-btn-danger:hover:not(:disabled)');
     expect(toolbarShellButtonStylesheet).toContain('.sniptale-split-action {');

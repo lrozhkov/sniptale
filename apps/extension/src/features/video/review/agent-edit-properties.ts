@@ -5,7 +5,8 @@ import {
   type GlTransitionSelection,
 } from '../project/transition/gl-catalog';
 import { reviewEditEdgeLimits } from './edit-range';
-import { REVIEW_SPEED_RATES } from './speed';
+import { REVIEW_SPEED_RATES, MIN_SEQUENCE_RATE, MAX_SEQUENCE_RATE } from './speed';
+import { sourceSpeedBounds, speedRampFields } from './track-editing';
 import { REVIEW_TRANSITION_MIN_SIDE, reviewCutPortionSeconds } from './transition-edit';
 import type { ReviewDocument, ReviewEdit, ReviewTransitionEdit } from './types';
 
@@ -106,12 +107,45 @@ function timingProperties(edit: ReviewEdit, edits: ReviewEdit[], duration?: numb
 export function editProperties(edit: ReviewEdit, document: ReviewDocument, duration?: number) {
   const fields = timingProperties(edit, document.edits, duration);
   switch (edit.kind) {
-    case 'speed':
+    case 'speed': {
+      const current =
+        edit.ramp &&
+        speedRampFields(edit.ramp, sourceSpeedBounds(edit, document.edits).holdSeconds);
       fields.push(
-        property(['rate'], edit.rate, { values: REVIEW_SPEED_RATES }),
-        property(['audio'], edit.audio, { values: ['speed', 'mute'] })
+        property(
+          ['rate'],
+          edit.rate,
+          current
+            ? {
+                min: MIN_SEQUENCE_RATE,
+                max: MAX_SEQUENCE_RATE,
+                ...(current.mode === 'duration' && { write: 'protected', reason: 'computed' }),
+              }
+            : { values: REVIEW_SPEED_RATES }
+        ),
+        property(['audio'], edit.audio, { values: ['speed', 'mute'] }),
+        property(['ramp'], current ?? null, {
+          initial: { mode: 'speed', curve: 'smooth', inSeconds: 0, outSeconds: 0 },
+        })
       );
+      if (current) {
+        fields.push(
+          property(['ramp', 'curve'], current.curve, { values: ['smooth', 'linear'] }),
+          property(['ramp', 'mode'], current.mode, { values: ['duration', 'speed'] })
+        );
+        for (const edge of ['inSeconds', 'outSeconds'] as const)
+          fields.push(property(['ramp', edge], current[edge], { ...seconds, min: 0 }));
+        if ('duration' in current)
+          fields.push(
+            property(['ramp', 'duration'], current.duration, {
+              ...seconds,
+              min: 0,
+              exclusiveMin: true,
+            })
+          );
+      }
       break;
+    }
     case 'freeze':
       fields.push(
         property(['duration'], edit.duration, { ...seconds, min: 0, exclusiveMin: true, max: 600 })

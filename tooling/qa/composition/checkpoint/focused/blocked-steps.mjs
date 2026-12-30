@@ -4,23 +4,6 @@ import {
   createHighRiskAmbiguousProofSteps,
   isHighRiskFocusedProofFile,
 } from './high-risk-proof.mjs';
-import { formatFocusedScopeDecision } from '../focused-scope-decision.mjs';
-
-function createDeferredUnitStep(scope) {
-  const decision = formatFocusedScopeDecision(scope, 'deferred');
-  return createSkippedStep(
-    'Unit tests',
-    `deferred: ambiguous focused scope; ${decision}; proof=ci:release`
-  );
-}
-
-function createDeferredCoverageStep(scope) {
-  return createSkippedStep(
-    'Test coverage',
-    `deferred to ci:proof; ${formatFocusedScopeDecision(scope, 'deferred')}`
-  );
-}
-
 function createBlockedNewFileSteps(scope) {
   return [
     timeSyncStep(() =>
@@ -43,19 +26,7 @@ function createBlockedInvalidOwnerMapSteps(scope) {
   ];
 }
 
-function createDeferredFocusedSteps(classification, directTestFiles) {
-  const unitStep =
-    directTestFiles.length === 0
-      ? createSkippedStep('Unit tests', 'skipped: no local test owner in diff')
-      : createDeferredUnitStep(classification);
-
-  return [
-    timeSyncStep(() => unitStep),
-    timeSyncStep(() => createDeferredCoverageStep(classification)),
-  ];
-}
-
-export function createFocusedEarlyExitSteps({ codeFiles, directTestFiles, focusedScope }) {
+export function createFocusedEarlyExitSteps({ codeFiles, focusedScope }) {
   if (focusedScope.verdict === 'block-new-file-no-owner') {
     return createBlockedNewFileSteps(focusedScope);
   }
@@ -66,7 +37,12 @@ export function createFocusedEarlyExitSteps({ codeFiles, directTestFiles, focuse
     if (codeFiles.some(isHighRiskFocusedProofFile)) {
       return createHighRiskAmbiguousProofSteps(focusedScope);
     }
-    return createDeferredFocusedSteps(focusedScope, directTestFiles);
+    return [
+      createFailureStep('Unit tests', 'missing required product proof', {
+        stderr: focusedScope.detail,
+      }),
+      createSkippedStep('Test coverage', 'blocked: missing product proof'),
+    ];
   }
   return null;
 }

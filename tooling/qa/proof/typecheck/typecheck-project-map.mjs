@@ -5,7 +5,6 @@ import { fromRelativePath } from '../../analysis/repository/shared-paths.mjs';
 import {
   FULL_TYPECHECK_PROJECT_IDS,
   OWNER_TEST_TYPECHECK_PROJECTS,
-  REFERENCE_NODE_TYPECHECK_PROJECT,
   PRODUCTION_TYPECHECK_PROJECTS,
   TEST_HARNESS_TYPECHECK_PROJECT,
   TYPECHECK_PROJECT_DEFINITIONS_PATH,
@@ -46,6 +45,7 @@ const FULL_TYPECHECK_TRIGGER_FILES = new Set([
   'package-lock.json',
   'tsconfig.json',
   'tsconfig.node.json',
+  'tooling/release/package/axe-static.mjs',
   'apps/extension/vite.config.ts',
   'apps/extension/build/content-runtime-build-id.ts',
   'apps/extension/build/injected-build.ts',
@@ -116,9 +116,6 @@ function collectReverseDependents(projectIds) {
 }
 
 function resolveDirectProjectId(file) {
-  if (REFERENCE_NODE_TYPECHECK_PROJECT.files.includes(file))
-    return REFERENCE_NODE_TYPECHECK_PROJECT.id;
-
   if (file === 'apps/extension/src/vite-env.d.ts') {
     return null;
   }

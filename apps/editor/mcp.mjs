@@ -1,14 +1,14 @@
 import { newProjectTool } from '@sniptale/runtime-contracts/video/editing';
-import { actionHelp, collectFrames, previewRequest } from './requests.mjs';
-import { bindReviewClient } from './wake.mjs';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
-  ListResourcesRequestSchema,
-  ReadResourceRequestSchema,
-  ListToolsRequestSchema,
-  CallToolRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+  actionHelp,
+  collectFrames,
+  editorApiAdvice,
+  previewRequest,
+  requestErrorMessage,
+} from './requests.mjs';
+import { bindReviewClient } from './wake.mjs';
+import { Server } from '@modelcontextprotocol/server';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 
 export async function connectMcp(tools, version, call, createProject, desktop) {
   const enabled = process.env.SNIPTALE_CLAUDE_CHANNEL === '1';
@@ -42,12 +42,18 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
       }))
     ),
   ];
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+  server.setRequestHandler('resources/list', async () => ({
     resources: resources.map(({ name, uri }) => ({ name, uri, mimeType: 'application/json' })),
   }));
-  server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
-    if (params.uri.startsWith('sniptale://preview/'))
-      return { contents: [await call.preview(params.uri)] };
+  server.setRequestHandler('resources/read', async ({ params }) => {
+    if (params.uri.startsWith('sniptale://preview/')) {
+      try {
+        return { contents: [await call.preview(params.uri)] };
+      } catch (error) {
+        if (error.message !== 'incompatible-editor-api') throw error;
+        throw Error(requestErrorMessage(error.message), { cause: error });
+      }
+    }
     const item = resources.find((entry) => entry.uri === params.uri);
     if (!item) throw new Error('unknown-resource');
     return {
@@ -55,8 +61,8 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
     };
   });
   server.onclose = client.close;
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
+  server.setRequestHandler('tools/list', async () => ({ tools }));
+  server.setRequestHandler('tools/call', async ({ params }, { mcpReq: { signal } }) => {
     try {
       if (
         !tools.some((tool) => tool.name === params.name) ||
@@ -81,7 +87,7 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
           ? await createProject(params.arguments.version)
           : params.name === 'frames.render'
             ? await collectFrames(client.invoke, request)
-            : params.name === 'preview.range'
+            : ['preview.range', 'export.start', 'export.status'].includes(params.name)
               ? await call(request, signal)
               : await client.invoke(request);
       if ((params.name === 'export.status' || params.name === 'preview.range') && value.preview) {
@@ -120,7 +126,10 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
           ],
         };
       }
-      return { structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] };
+      const content = [{ type: 'text', text: JSON.stringify(value) }];
+      const advice = params.name === 'diagnostics.doctor' && editorApiAdvice(value);
+      if (advice) content.push({ type: 'text', text: advice });
+      return { structuredContent: value, content };
     } catch (error) {
       return {
         isError: true,
@@ -131,7 +140,7 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
               ? 'service-unavailable'
               : error.message === 'closed'
                 ? 'closed: check diagnostics.doctor, then session.show if offline. Inspect before retrying.'
-                : error.message,
+                : requestErrorMessage(error.message),
           },
         ],
       };

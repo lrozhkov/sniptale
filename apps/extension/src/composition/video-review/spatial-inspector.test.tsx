@@ -395,7 +395,10 @@ it('exposes contextual edit-in-frame controls, splits optics, and gates focus pi
       />
     )
   );
-  expect(host.querySelector('[aria-label="gallery.videoReview.depthMode"]')).not.toBeNull();
+  const mode = host.querySelector('[aria-label="gallery.videoReview.depthMode"]')!;
+  const map = host.querySelector('[data-ui="focus.camera.focusMap"]')!;
+  expect(mode.compareDocumentPosition(map)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(map.hasAttribute('data-area')).toBe(false);
   expect(host.querySelector('input[aria-label="gallery.videoReview.depthStrength"]')).toBeNull();
   expect(host.querySelector('[data-ui="focus.camera.focusGesture"]')).toBeNull();
 
@@ -436,6 +439,7 @@ it('exposes contextual edit-in-frame controls, splits optics, and gates focus pi
       />
     )
   );
+  expect(host.querySelector('[data-ui="focus.camera.focusMap"][data-area]')).not.toBeNull();
   const pickFocusBtn = host.querySelector<HTMLButtonElement>(
     'button[aria-label="gallery.videoReview.cameraPickFocusInFrame"]'
   )!;

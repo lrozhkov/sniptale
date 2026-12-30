@@ -125,6 +125,31 @@ it('bounds settings-transfer package, inspection, and import requests', () => {
     type: MessageType.SETTINGS_TRANSFER,
   };
   expect(settingsTransferContract.parseRequest(commitImport)).toEqual(commitImport);
+  const accepted = { ...commitImport, contrastAcceptance: 'b'.repeat(64) };
+  expect(settingsTransferContract.parseRequest(accepted)).toEqual(accepted);
+  for (const invalid of [
+    { ...commitImport, fingerprint: 'g'.repeat(64) },
+    { ...commitImport, decisions: [] },
+    { ...commitImport, accepted: true },
+    { ...accepted, extra: true },
+    { ...accepted, [Symbol('extra')]: true },
+    { ...inspectImport, contrastAcceptance: accepted.contrastAcceptance },
+    Object.assign(Object.create({ contrastAcceptance: accepted.contrastAcceptance }), commitImport),
+    ...[
+      true,
+      null,
+      undefined,
+      {},
+      'a'.repeat(63),
+      'C'.repeat(64),
+      'x'.repeat(64),
+      'a'.repeat(65),
+    ].map((contrastAcceptance) => ({ ...commitImport, contrastAcceptance })),
+  ]) {
+    expect(() => settingsTransferContract.parseRequest(invalid)).toThrow(
+      /^Invalid runtime SETTINGS_TRANSFER message$/u
+    );
+  }
   expect(() =>
     settingsTransferContract.parseRequest({
       ...commitImport,

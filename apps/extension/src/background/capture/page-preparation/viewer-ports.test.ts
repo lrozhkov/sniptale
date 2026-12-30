@@ -15,6 +15,7 @@ import { createViewerPortRegistration } from './viewer-ports.test-support';
 
 const subscribeToConnectionsMock = vi.hoisted(() => vi.fn());
 const runtimeInfoGetUrlMock = vi.hoisted(() => vi.fn());
+const isLibraryToolSenderMock = vi.hoisted(() => vi.fn());
 const disconnectListeners = new Set<() => void>();
 const messageListeners = new Set<(message: unknown, port: chrome.runtime.Port) => void>();
 
@@ -26,6 +27,9 @@ vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
   runtimeInfo: {
     getURL: runtimeInfoGetUrlMock,
   },
+}));
+vi.mock('../../../platform/navigation/extension-pages/library-frame', () => ({
+  isLibraryToolSender: isLibraryToolSenderMock,
 }));
 
 function createViewerUrl(snapshotId = 'snapshot-1'): string {
@@ -104,12 +108,71 @@ function emitViewerExportResponse(port: chrome.runtime.Port, response: Record<st
 }
 
 beforeEach(() => {
+  isLibraryToolSenderMock.mockReset();
   subscribeToConnectionsMock.mockReset();
   runtimeInfoGetUrlMock.mockReturnValue(
     'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html'
   );
   disconnectListeners.clear();
   messageListeners.clear();
+});
+
+function connectLibraryViewer(documentId: string) {
+  const port = createPort(11, WEB_SNAPSHOT_VIEWER_PORT, createViewerUrl(), documentId);
+  port.sender = {
+    ...port.sender,
+    frameId: 3,
+    tab: { ...createTab(11), url: 'chrome-extension://test/apps/extension/src/gallery/index.html' },
+  };
+  const listeners = new Set<(port: chrome.runtime.Port) => void>();
+  port.onDisconnect = createChromeEvent(listeners);
+  subscribeToConnectionsMock.mock.calls[0]?.[0](port);
+  return { port, close: () => listeners.forEach((listener) => listener(port)) };
+}
+
+it('admits only a current direct Library viewer and retires it exactly once', async () => {
+  const ports: WebSnapshotViewerPorts = new Map();
+  const closed = vi.fn();
+  registerWebSnapshotViewerPorts(ports, closed);
+  isLibraryToolSenderMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  const viewer = connectLibraryViewer('active');
+  expect(ports.has(11)).toBe(false);
+  await Promise.resolve();
+  expect(isLibraryToolSenderMock).toHaveBeenCalledWith(viewer.port.sender, 'archive');
+  expect(ports.get(11)?.port).toBe(viewer.port);
+  const rejected = connectLibraryViewer('nested');
+  await Promise.resolve();
+  rejected.close();
+  expect(closed).not.toHaveBeenCalled();
+  expect(ports.get(11)?.port).toBe(viewer.port);
+  viewer.close();
+  expect(ports.has(11)).toBe(false);
+  expect(closed).toHaveBeenCalledExactlyOnceWith(11);
+});
+
+it('does not publish a disconnected or superseded viewer after delayed admission', async () => {
+  const ports: WebSnapshotViewerPorts = new Map();
+  const closed = vi.fn();
+  registerWebSnapshotViewerPorts(ports, closed);
+  let release!: (allowed: boolean) => void;
+  const pending = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  isLibraryToolSenderMock.mockReturnValueOnce(pending).mockResolvedValueOnce(true);
+  const first = connectLibraryViewer('first');
+  const current = connectLibraryViewer('current');
+  await Promise.resolve();
+  release(true);
+  await pending;
+  first.close();
+  expect(ports.get(11)?.port).toBe(current.port);
+  expect(current.port.disconnect).not.toHaveBeenCalled();
+  current.close();
+  isLibraryToolSenderMock.mockResolvedValueOnce(true);
+  connectLibraryViewer('already-closed').close();
+  await Promise.resolve();
+  expect(ports.has(11)).toBe(false);
+  expect(closed).toHaveBeenCalledExactlyOnceWith(11);
 });
 
 it('registers owned viewer ports and drops them on disconnect', () => {

@@ -1,6 +1,12 @@
-import { reviewLockableTracks } from '../../features/video/review/advanced/types';
-import { durationOf } from '../../features/video/review/document';
-import { sequenceClipTargets, sequenceEdits } from './agent-sequence-edit';
+import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import { durationOf, equalAdvancedContentValue } from '../../features/video/review/document';
+import {
+  addressableTrack,
+  agentSequenceView,
+  sequenceClipTargets,
+  sequenceEdits,
+  publicSequenceEdits,
+} from './agent-sequence-edit';
 import {
   audioEffectKinds,
   getAudioEffectDefinition,
@@ -19,18 +25,29 @@ import {
   GL_TRANSITIONS,
 } from '../../features/video/project/transition/gl-catalog';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
-import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import { availableFiles, bundledFonts, selectFont } from '../../workflows/fonts/catalog';
+import {
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
+} from '../../features/video/review/advanced/track-controls';
 import { applyBeatGrid } from '../../features/video/audio/rhythm';
 import { analyzeBeatWindow } from '../../workflows/video-review/waveform';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { address, inspectReviewObjects } from '../../features/video/review/agent-objects';
-import { readTrackValue } from '../../features/video/review/track-editing';
 import {
+  effectiveCueStyles,
+  publicCaptionTracks,
+  readTrackValue,
+} from '../../features/video/review/track-editing';
+import {
+  editorLockableTracks,
+  editorOutputSwitches,
   editorTrackSwitches,
   type EditingRequest,
 } from '@sniptale/runtime-contracts/video/editing';
 import { createReviewRecordingHistorySource } from '../../workflows/video-review/recording-review';
 import { projectReviewTelemetry } from '../../features/video/review/telemetry';
+import { isSequenceVideo } from '../../features/video/review/source-identity';
 import { reviewActionAudioTarget } from '../../features/video/review/action-audio';
 import { isReviewClick } from '../../features/video/review/click-animation';
 import { isReviewKey } from '../../features/video/review/key-animation';
@@ -42,6 +59,16 @@ type Session = LoadedReview['session'];
 async function catalogValue(
   catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' | 'beats' | 'captured' }>
 ) {
+  if (catalog.kind === 'fonts') {
+    // The full picker also enumerates installed system faces, outside the editor grant.
+    const files = await availableFiles().catch(() => []);
+    return [...bundledFonts, ...files].flatMap((entry) => {
+      const { id, family, style, source, minWeight, maxWeight, italic } = entry;
+      const portable = entry.source === 'bundled' || (entry.embedding && !!entry.license.trim());
+      if (catalog.portable && !portable) return [];
+      return [{ id, family, style, source, minWeight, maxWeight, italic, portable }];
+    });
+  }
   if (catalog.kind === 'audio-effects')
     return {
       roles: ['voiceover', 'music', 'sfx', 'ambience'],
@@ -139,6 +166,48 @@ async function capturedReferences(input: CaptureSource, start: number, duration:
   }
 }
 
+/** General patches cannot create, replace or remove a measured correction. */
+export function checkAgentPeakChanges(
+  before: QuickEditAdvancedContent,
+  after: QuickEditAdvancedContent
+) {
+  if (!equalAdvancedContentValue(before.audio.peakReduction, after.audio.peakReduction))
+    throw Error('protected-peaks');
+}
+
+/** A margin edit must work even when a previously chosen file has since disappeared. */
+export function checkAgentCaptionFiles(
+  before: QuickEditAdvancedContent,
+  after: QuickEditAdvancedContent,
+  authorize: () => void
+) {
+  const needed = new Set<string>();
+  const check = (prior?: string, font?: string) => {
+    if (font?.startsWith('face-file-') && font !== prior) needed.add(font);
+  };
+  check(before.captions?.style.font, after.captions?.style.font);
+  if (before.text !== after.text && after.text) {
+    const previous = effectiveCueStyles(before);
+    for (const cue of after.text.fragments) check(previous.get(cue.id)?.font, cue.style?.font);
+  }
+  if (!needed.size) return;
+  return verifyCaptionFiles(needed, authorize);
+}
+
+async function verifyCaptionFiles(needed: ReadonlySet<string>, authorize: () => void) {
+  authorize();
+  const entries = await availableFiles().catch(() => []);
+  authorize();
+  for (const id of needed) {
+    const file = entries.find((entry) => entry.id === id);
+    if (!file) throw Error('font-unavailable');
+    // Match the inspector's strict file read even when the profile still has cached metadata.
+    const selected = await selectFont(file, false).catch(() => null);
+    authorize();
+    if (!selected) throw Error('font-unavailable');
+  }
+}
+
 export async function inspectTracks(
   state: ReturnType<Session['getSnapshot']>,
   request: Read,
@@ -151,7 +220,7 @@ export async function inspectTracks(
   } = state;
   const ui = workspace.advanced.ui;
   const locked = Object.fromEntries(
-    reviewLockableTracks.map((track) => [track, ui.lockedTracks?.[track] === true])
+    editorLockableTracks.map((track) => [track, ui.lockedTracks?.[track] === true])
   );
   const enabled = Object.fromEntries(
     editorTrackSwitches.map((track) => [
@@ -159,15 +228,24 @@ export async function inspectTracks(
       track === 'audio' ? ui.tracks.audio : reviewTrackEnabled(ui, track),
     ])
   );
+  const advanced = { ...document.advancedContent, ui };
+  const outputVisible = Object.fromEntries(
+    editorOutputSwitches.map((track) => [track, reviewTrackOutputVisible(advanced, track)])
+  );
+  const switches = { projectId: workspace.aggregateId, enabled, locked, outputVisible };
   if (request.catalog?.kind === 'captured') {
     if (request.path || !capture) throw Error('invalid-request');
+    const { sourceId, start } = request.catalog;
+    const source = document.sequence?.sources.find(
+      (item) => isSequenceVideo(item) && (sourceId === undefined || item.id === sourceId)
+    );
+    if (sourceId !== undefined && !source) throw Error('missing-source');
     const value = await capturedReferences(
       capture,
-      request.catalog.start ?? 0,
-      document.sequence?.sources.find((item) => item.width > 0)?.duration ??
-        workspace.source.duration
+      start ?? 0,
+      source?.duration ?? workspace.source.duration
     );
-    return { projectId: workspace.aggregateId, enabled, locked, value };
+    return { ...switches, value };
   }
   if (request.catalog?.kind === 'beats') {
     const { id, start } = request.catalog;
@@ -192,24 +270,36 @@ export async function inspectTracks(
     const result = await analyzeBeatWindow(file, from, end, analysis.signal);
     const beat = result.estimate;
     const beatMarkers = beat ? applyBeatGrid([], from, result.end, beat.first, beat.bpm) : null;
-    return { projectId: workspace.aggregateId, enabled, locked, value: { ...result, beatMarkers } };
+    return { ...switches, value: { ...result, beatMarkers } };
   }
+  // Apply the same projection before direct path reads and object catalog traversal.
+  const { peakReduction: _private, ...audio } = document.advancedContent.audio;
+  const advancedContent = { ...document.advancedContent, audio };
   if (request.catalog?.kind === 'objects') {
+    // Synthetic timeline objects use the original clock. Do not apply their speed
+    // a second time to other objects already on the composed result timeline.
+    const { id } = request.catalog;
+    const sequence = !id || id.startsWith('edits/') ? document.sequence : undefined;
+    const sourceId = sequence && addressableTrack(sequence)?.clips[0]?.sourceId;
+    const source = sequence?.sources.find((item) => item.id === sourceId);
     const value = inspectReviewObjects(
-      document,
-      request.catalog.id,
+      { ...document, advancedContent, edits: source ? sequenceEdits(document) : document.edits },
+      id,
       request.catalog.at,
-      durationOf(document, workspace.source),
+      source?.duration ?? durationOf(document, workspace.source),
       workspace.source
     );
-    return { projectId: workspace.aggregateId, enabled, locked, value };
+    return { ...switches, value };
   }
   const data = request.catalog
     ? await catalogValue(request.catalog)
     : {
-        ...document.advancedContent,
+        ...advancedContent,
+        ...publicCaptionTracks(advancedContent),
         annotations: document.annotations,
-        edits: sequenceEdits(document),
+        canvasComments: document.canvasComments,
+        edits: publicSequenceEdits(document),
+        sequence: document.sequence ? agentSequenceView(document.sequence) : null,
         ...(document.sequence && { clips: sequenceClipTargets(document.sequence) }),
       };
   const value =
@@ -217,9 +307,7 @@ export async function inspectTracks(
       ? (document.advancedContent.canvas ?? null)
       : readTrackValue(data, request.path ?? []);
   return {
-    projectId: workspace.aggregateId,
-    enabled,
-    locked,
+    ...switches,
     value: JSON.parse(JSON.stringify(value ?? null)) as unknown,
   };
 }

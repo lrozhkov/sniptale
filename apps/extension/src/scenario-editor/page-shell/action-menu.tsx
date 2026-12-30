@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -42,6 +43,7 @@ type GuideMenuItem = {
   dividerBefore?: boolean;
   opensDialog?: boolean | undefined;
   section?: string;
+  after?: ReactNode;
 };
 
 function GuideMenuItems({
@@ -76,6 +78,7 @@ function GuideMenuItems({
               <ProductDropdownDivider />
             ) : null}
             <GuideMenuCommand primary={primary} item={item} close={close} />
+            {item.after}
           </Fragment>
         );
       })}
@@ -190,6 +193,14 @@ export function GuideActionMenu({
     if (open && focusEdge.current) focusGuideMenuEdge(menuRef.current, focusEdge.current);
     focusEdge.current = null;
   }, [open]);
+  useLayoutEffect(() => {
+    // Autosave can disable the focused command before the browser updates focus.
+    const menu = menuRef.current;
+    const active = menu?.ownerDocument.activeElement;
+    if (primary && active?.matches('button:disabled') && menu?.contains(active)) {
+      focusGuideMenuEdge(menu, 'first');
+    }
+  }, [items, primary]);
   useEffect(() => {
     if (disabled) close(false);
   }, [close, disabled]);

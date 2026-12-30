@@ -118,7 +118,11 @@ export function createWebdavConnectionHarness(setStore: (remote: SyncRemoteStore
       const remote = await createWebdavRemoteStore(
         {
           rootUrl: metadata.binding.rootUrl,
-          authentication: () => loadSyncConnectionAuthentication(metadata.identity),
+          authentication: async () => {
+            const auth = await loadSyncConnectionAuthentication(metadata.identity);
+            if (auth.kind === 's3') throw new Error('Expected WebDAV credentials');
+            return auth;
+          },
           request: requests.request,
         },
         new AbortController().signal
@@ -203,6 +207,7 @@ export function createWebdavConnectionHarness(setStore: (remote: SyncRemoteStore
   async function transferExclusion() {
     const metadata = required(await loadSyncConnection());
     const authentication = await loadSyncConnectionAuthentication(metadata.identity);
+    if (authentication.kind === 's3') throw new Error('Expected WebDAV credentials');
     const db = await initDB();
     const before = JSON.stringify(await db.getAll(SYNC_CONNECTION_STORE));
     const credential: unknown = await db.get(SYNC_CONNECTION_STORE, 'credential');

@@ -10,7 +10,7 @@ import { useDesignSystemPageState } from './state';
 export function DesignSystemPage() {
   const locale = useAppLocale();
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const { previewTheme, setPreviewTheme } = useDesignSystemThemeSurface();
+  const { previewTheme, setPreviewTheme, palette } = useDesignSystemThemeSurface();
   const state = useDesignSystemPageState(locale);
 
   useEffect(() => {
@@ -33,6 +33,7 @@ export function DesignSystemPage() {
       }
     >
       <DesignSystemAppShell
+        palette={palette}
         locale={locale}
         previewMap={previewMap}
         previewTheme={previewTheme}

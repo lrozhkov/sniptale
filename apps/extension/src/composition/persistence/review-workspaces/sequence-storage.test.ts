@@ -331,22 +331,37 @@ it('refuses a first sequence save after retirement', async () => {
   expect(await readVideoWorkspace(aggregateId)).toBeNull();
 });
 
-it('protects a recreated sequence identity from the previous generation', async () => {
-  const { workspace: base } = await saveVideoWorkspaceSnapshot(await capture());
-  const request = {
-    ...basis(base),
-    expectedGeneration: base.generation,
-    operation: command(base, remove),
-  };
-  const table = rows.get('video_workspaces')!;
-  const head = table.get(aggregateId);
-  if (!isRecord(head)) throw new Error('Missing head');
-  table.set(aggregateId, { ...head, generation: crypto.randomUUID() });
-  const replacement = await reopen();
-  expect(replacement.revision).toBe(base.revision);
-  await expect(commitVideoWorkspace(request)).rejects.toMatchObject({ code: 'conflict' });
-  expect(await reopen()).toEqual(replacement);
-});
+it.each([
+  remove,
+  {
+    kind: 'clip-framing',
+    changes: [{ clipId: 'initial-clip', value: { crop: { x: 0, y: 0, width: 1, height: 0.2 } } }],
+  },
+] as const)(
+  'protects a recreated sequence identity from the previous generation ($kind)',
+  async (edit) => {
+    const { workspace: base } = await saveVideoWorkspaceSnapshot(await capture());
+    const request = {
+      ...basis(base),
+      expectedGeneration: base.generation,
+      operation: command(base, edit),
+    };
+    const table = rows.get('video_workspaces')!;
+    const head = table.get(aggregateId);
+    if (!isRecord(head)) throw new Error('Missing head');
+    table.set(aggregateId, { ...head, generation: crypto.randomUUID() });
+    const replacement = await reopen();
+    expect(replacement.revision).toBe(base.revision);
+    await expect(commitVideoWorkspace(request)).rejects.toMatchObject({ code: 'conflict' });
+    expect(await reopen()).toEqual(replacement);
+    if (edit.kind === 'clip-framing') {
+      await commit(replacement, edit);
+      expect(current(await reopen()).sequence!.tracks[0]!.clips[0]!.framing).toEqual(
+        edit.changes[0].value
+      );
+    }
+  }
+);
 
 it('retries insertion once after missing material is restored', async () => {
   const opening = await capture();

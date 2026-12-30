@@ -87,10 +87,12 @@ function toTranslationSegment(value: string): string {
 export const SETTINGS_TRANSFER_REGISTRY = [
   ...domain('interface.preferences', [
     field('interface.preferences', 'theme'),
+    field('interface.preferences', 'palettes'),
     field('interface.preferences', 'locale'),
     field('interface.preferences', 'popup-startup'),
     field('interface.preferences', 'context-menu'),
     field('interface.preferences', 'page-launch'),
+    field('interface.preferences', 'interaction'),
   ]),
   ...domain('capture.quick-actions', [
     field('capture.quick-actions', 'items', { kind: 'collection', dynamicItems: true }),

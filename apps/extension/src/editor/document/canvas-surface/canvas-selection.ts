@@ -13,6 +13,12 @@ import {
 } from 'fabric';
 import { CUSTOM_JSON_PROPS, isEditableObject } from '../model/index';
 import { isDrawingQuadStrictlyContained } from '../../../features/drawing/public';
+import {
+  captureUnlinkedMasks,
+  commitUnlinkedMasks,
+  paintWithMaskPreview,
+} from './layer-mask-transform';
+import { paintWithCompoundPreview } from './compound-preview';
 
 /** Visible bounds of a projected layer in Fabric scene coordinates. */
 export type EditorLayerPresentationBounds = {
@@ -28,9 +34,23 @@ const SELECTION_DRAG_THRESHOLD_PX = 3;
 
 /** Owns native selection gestures, group scope, and interrupted transform recovery. */
 export class EditorSelectionCanvas extends Canvas {
+  override renderCanvas(
+    ctx: CanvasRenderingContext2D,
+    objects: Parameters<Canvas['renderCanvas']>[1]
+  ) {
+    paintWithMaskPreview(this, ctx, this.transformDraft?.masks, () =>
+      paintWithCompoundPreview(this, ctx, () => super.renderCanvas(ctx, objects))
+    );
+  }
+
   private marqueeSelection: { objects: FabricObject[]; scope: Group | null } | null = null;
   private marqueeCancelled = false;
-  private transformDraft: { transform: Transform; restore: () => void } | null = null;
+  private transformDraft: {
+    masks: ReturnType<typeof captureUnlinkedMasks>;
+    transform: Transform;
+    restore: () => void;
+    restoreSource?: () => void;
+  } | null = null;
   private deferSelectionTarget = false;
   private selectionGesture: {
     target: FabricObject;
@@ -261,6 +281,7 @@ export class EditorSelectionCanvas extends Canvas {
     }
     capture(transform.target);
     this.transformDraft = {
+      masks: captureUnlinkedMasks(selected),
       transform,
       restore: () => {
         restore.forEach((apply) => apply());
@@ -269,12 +290,34 @@ export class EditorSelectionCanvas extends Canvas {
     };
   }
 
+  /** The live source preview must roll back with its Fabric object, even on Escape. */
+  rememberMaskSource(target: FabricObject, restore: () => void) {
+    const draft = this.transformDraft;
+    if (draft && draft.transform.target === target) draft.restoreSource ??= restore;
+  }
+
+  finishLayerMaskTransform(target: FabricObject) {
+    const draft = this.transformDraft;
+    if (!draft || draft.transform.target !== target || !draft.masks.length) return true;
+    if (!commitUnlinkedMasks(draft.masks)) {
+      draft.restore();
+      draft.restoreSource?.();
+      this.transformDraft = null;
+      this.requestRenderAll();
+      return false;
+    }
+    this.transformDraft = null;
+    return true;
+  }
+
   /** Restores an interrupted native transform without publishing a document modification. */
   cancelCurrentTransform(): boolean {
     const transform = this._currentTransform;
     if (!transform) return false;
-    if (this.transformDraft?.transform === transform) this.transformDraft.restore();
-    else {
+    if (this.transformDraft?.transform === transform) {
+      this.transformDraft.restore();
+      this.transformDraft.restoreSource?.();
+    } else {
       const { left, top, scaleX, scaleY, skewX, skewY, angle, flipX, flipY } = transform.original;
       transform.target.set({
         left,

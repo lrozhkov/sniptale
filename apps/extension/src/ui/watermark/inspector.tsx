@@ -1,5 +1,8 @@
 import type { BackgroundImageSource } from '../../composition/background-resources/picker';
-import { RotateCcw } from 'lucide-react';
+import { InspectorParameterRow } from '../compact-inspector-controls/layout';
+import { InspectorGroupReset } from '../compact-inspector-controls/disclosure';
+import { CompactSegmentedSelector } from '../compact-inspector-controls/control-renderers';
+import { RefreshCw } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { InspectorDisclosureProps } from '../compact-inspector-controls/shared';
 import './inspector.css';
@@ -16,13 +19,19 @@ import {
   type QuickEditWatermarkSettings,
 } from '../../features/video/project/scene/watermark';
 import { translate, useAppLocale } from '../../platform/i18n';
-import { WatermarkTextFields, WatermarkNumber, type WatermarkBinding as Binding } from './controls';
+import {
+  useWatermarkTextDraft,
+  WatermarkTextFields,
+  WatermarkNumber,
+  type WatermarkBinding as Binding,
+} from './controls';
 
 /** Controlled scene settings; acquisition, preview resources and history remain with the scene owner. */
 export interface WatermarkInspectorProps {
   Disclosure: ComponentType<InspectorDisclosureProps>;
   dataUi?: string;
   settings: QuickEditWatermarkSettings | undefined;
+  textDraft?: Binding['textDraft'];
   output: { width: number; height: number };
   onChange(settings: QuickEditWatermarkSettings): Promise<boolean>;
   onPreview(settings: QuickEditWatermarkSettings | null): void;
@@ -45,8 +54,20 @@ export function WatermarkInspector(props: WatermarkInspectorProps) {
   useAppLocale();
   const settings =
     props.settings ?? createQuickEditWatermark(translate('gallery.videoReview.watermarkSeed'));
+  const localDraft = useWatermarkTextDraft(undefined, settings.text.value);
+  const textDraft = props.textDraft ?? localDraft;
+  const reset = async () => {
+    const invalid = settings.mode === 'text' ? textDraft.invalid : undefined;
+    const next = resetQuickEditWatermark(settings, translate('gallery.videoReview.watermarkSeed'));
+    props.onPreview(null);
+    const saved = await props.onChange(next).catch(() => false);
+    if (!saved || !invalid || textDraft.invalid !== invalid) return;
+    textDraft.invalid = undefined;
+    textDraft.onReset?.(next.text.value);
+  };
   const binding = {
     settings,
+    textDraft,
     onChange: props.onChange,
     onPreview: props.onPreview,
     Disclosure: props.Disclosure,
@@ -58,70 +79,66 @@ export function WatermarkInspector(props: WatermarkInspectorProps) {
       className="sniptale-parameter-stack"
       data-ui={props.dataUi ?? 'watermark.inspector'}
     >
-      <SegmentedRow
-        columns={3}
-        ariaLabel={translate('gallery.videoReview.watermark')}
-        value={settings.mode}
-        options={modes.map((mode) => ({ ...mode, label: translate(mode.label) }))}
-        onChange={(mode) => {
-          props.onPreview(null);
-          void props.onChange(
-            setQuickEditWatermarkMode(
-              props.settings,
-              mode,
-              translate('gallery.videoReview.watermarkSeed')
-            )
-          );
-        }}
-      />
-      {props.error && (
-        <div role="alert" className="space-y-1 text-xs">
-          <p>{props.error}</p>
-          {props.onRetry && (
-            <ContentToolbarButton
-              tone="outline"
-              aria-label={translate('gallery.videoReview.watermarkRetry')}
-              onClick={() =>
-                void props
-                  .onRetry?.()
-                  .catch(() => props.onError(translate('gallery.videoReview.watermarkImageFailed')))
-              }
-            >
-              {translate('gallery.videoReview.watermarkRetry')}
-            </ContentToolbarButton>
+      <div className="sniptale-watermark-columns" data-inspector-layout="workspace">
+        <div className="sniptale-parameter-stack">
+          <InspectorParameterRow
+            label={translate('gallery.videoReview.watermarkType')}
+            labelAccessory={
+              settings.mode !== 'none' && (
+                <InspectorGroupReset
+                  label={translate('gallery.videoReview.watermarkReset')}
+                  disabled={props.pending}
+                  onClick={() => void reset()}
+                />
+              )
+            }
+          >
+            <CompactSegmentedSelector
+              columns={3}
+              ariaLabel={translate('gallery.videoReview.watermark')}
+              value={settings.mode}
+              options={modes.map((mode) => ({ ...mode, label: translate(mode.label) }))}
+              onChange={(mode) => {
+                props.onPreview(null);
+                void props.onChange(
+                  setQuickEditWatermarkMode(
+                    props.settings,
+                    mode,
+                    translate('gallery.videoReview.watermarkSeed')
+                  )
+                );
+              }}
+            />
+          </InspectorParameterRow>
+          {props.error && (
+            <div role="alert" className="space-y-1 text-xs">
+              <p>{props.error}</p>
+              {props.onRetry && (
+                <ContentToolbarButton
+                  tone="outline"
+                  aria-label={translate('gallery.videoReview.watermarkRetry')}
+                  onClick={() =>
+                    void props
+                      .onRetry?.()
+                      .catch(() =>
+                        props.onError(translate('gallery.videoReview.watermarkImageFailed'))
+                      )
+                  }
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  {translate('gallery.videoReview.watermarkRetry')}
+                </ContentToolbarButton>
+              )}
+            </div>
           )}
+
+          {settings.mode === 'text' && (
+            <WatermarkTextFields {...binding} output={props.output} disabled={props.pending} />
+          )}
+          {settings.mode === 'image' && <WatermarkImageFields {...props} {...binding} />}
         </div>
-      )}
-      {settings.mode !== 'none' && (
-        <div className="sniptale-watermark-columns">
-          <div className="sniptale-parameter-stack">
-            {settings.mode === 'text' ? (
-              <WatermarkTextFields {...binding} output={props.output} />
-            ) : (
-              <WatermarkImageFields {...props} {...binding} />
-            )}
-          </div>
-          <WatermarkPlacementFields {...binding} />
-        </div>
-      )}
-      {settings.mode !== 'none' && (
-        <ContentToolbarButton
-          type="button"
-          tone="outline"
-          size="compact"
-          className="flex w-full items-center justify-center gap-2"
-          aria-label={translate('gallery.videoReview.watermarkReset')}
-          onClick={() => {
-            props.onPreview(null);
-            void props.onChange(
-              resetQuickEditWatermark(settings, translate('gallery.videoReview.watermarkSeed'))
-            );
-          }}
-        >
-          <RotateCcw size={14} aria-hidden="true" />
-          {translate('gallery.videoReview.watermarkReset')}
-        </ContentToolbarButton>
-      )}
+        {settings.mode !== 'none' && <WatermarkPlacementFields {...binding} />}
+      </div>
     </fieldset>
   );
 }

@@ -15,6 +15,7 @@ import {
   planReviewSceneResourceUses,
 } from './preview-frame-inputs';
 
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import {
   createGlTransitionSelection,
@@ -133,6 +134,43 @@ it.each([
     ]);
   }
 );
+
+it('warms a montage filter at the incoming join and ignores disabled stacks', () => {
+  const scene: PreviewScene = { ...sourceScene(), sourceStyles: [] };
+  const sequence = sequenceFixture();
+  const track = sequence.tracks[0]!;
+  const clip = track.clips[0]!;
+  const bloom = createSourceImageFilter('bloom', 'bloom');
+  const sourceFilters = { version: 1 as const, filters: [bloom] };
+  const uses = planReviewGpuProgramUses(scene, [], {
+    ...sequence,
+    tracks: [
+      {
+        ...track,
+        appearance: {
+          ...track.appearance,
+          sourceFilters: { ...sourceFilters, filters: [{ ...bloom, enabled: false }] },
+        },
+        clips: [
+          { ...clip, sourceEnd: 4 },
+          { ...clip, id: 'b', start: 4, sourceStart: 4, appearance: { sourceFilters } },
+        ],
+        joins: [
+          { leftId: clip.id, rightId: 'b', settings: { type: 'dissolve', before: 1, after: 1 } },
+        ],
+      },
+    ],
+  });
+  expect(uses).toEqual([
+    {
+      kind: 'source-filter',
+      key: expect.any(Object),
+      includeBloom: true,
+      firstUse: 3,
+      playbackPlane: true,
+    },
+  ]);
+});
 
 it('uses the earlier fixed cut endpoint rather than the local style start, including video scope', () => {
   const scene = sourceScene(filterStyle(5, 7));

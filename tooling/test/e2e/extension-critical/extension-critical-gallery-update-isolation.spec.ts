@@ -1,3 +1,7 @@
+import {
+  openGalleryPreviewBackgroundInspector,
+  openGalleryStyleTrack,
+} from '../support/inspector-utilities';
 import { numericControl } from '../support/inspector-numeric';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
@@ -206,20 +210,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const timings: { action: string; started: number; paintOpportunity: number }[] = [];
     const ui = previewPlaybackControls(page);
     const inspector = ui.review.locator('[data-ui="gallery.videoReview.inspector"]');
-    const sections = inspector
-      .locator('[data-ui="gallery.videoReview.inspectorSectionNavigation"]')
-      .first();
-    const section = (id: string) =>
-      sections.locator(`[data-inspector-tab-motion="${id}"] [role="tab"]`);
-    const styleInspector = inspector.locator(
-      '[data-ui="gallery.videoReview.sourceStyleInspector"]'
-    );
-    const styleTab = (
-      key:
-        | 'gallery.videoReview.background'
-        | 'gallery.videoReview.styleHeader'
-        | 'videoEditor.sidebar.sourceFiltersEnabled'
-    ) => styleInspector.getByRole('tab', { name: translate(key, 'en'), exact: true });
     try {
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
@@ -242,33 +232,23 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       );
       await page.reload();
       await ui.open();
-      await ui.review
-        .locator('[data-review-header-track="source"] [data-review-track-select]')
-        .click();
+      await openGalleryPreviewBackgroundInspector(ui.review);
+      const styleInspector = await openGalleryStyleTrack(ui.review);
+      const section = (id: string) =>
+        styleInspector.locator(`[role="tab"][aria-controls$="-${id}"]`);
       await section('list').click();
-      await section('canvas').click();
-      await expect(section('canvas')).toHaveAttribute('aria-selected', 'true');
-      timings.push({ action: 'section:style', ...(await selectSection(page, section('style'))) });
-      await expect(section('style')).toHaveAttribute('aria-selected', 'true');
-      await expect(styleInspector).toBeVisible();
-      for (const [id, key] of [
-        ['filter', 'videoEditor.sidebar.sourceFiltersEnabled'],
-        ['header', 'gallery.videoReview.styleHeader'],
-        ['background', 'gallery.videoReview.background'],
-      ] as const) {
-        timings.push({ action: `style:${id}`, ...(await selectSection(page, styleTab(key))) });
-        await expect(styleTab(key)).toHaveAttribute('aria-selected', 'true');
+      await expect(section('list')).toHaveAttribute('aria-selected', 'true');
+      for (const id of ['header', 'filter'] as const) {
+        timings.push({ action: `style:${id}`, ...(await selectSection(page, section(id))) });
+        await expect(section(id)).toHaveAttribute('aria-selected', 'true');
         await expect(styleInspector.locator(`[data-style-tab="${id}"]`)).toBeVisible();
       }
       timings.push({
         action: 'style:ArrowLeft',
-        ...(await selectSection(page, styleTab('gallery.videoReview.background'), true)),
+        ...(await selectSection(page, section('filter'), true)),
       });
-      await expect(styleTab('videoEditor.sidebar.sourceFiltersEnabled')).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
-      await expect(styleInspector.locator('[data-style-tab="filter"]')).toBeVisible();
+      await expect(section('header')).toHaveAttribute('aria-selected', 'true');
+      await expect(styleInspector.locator('[data-style-tab="header"]')).toBeVisible();
       await addReviewFocus(page, 'en');
       await ui.seek(4);
       await addReviewFocus(page, 'en');

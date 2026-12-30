@@ -55,7 +55,6 @@ const io = vi.hoisted(() => ({
   inputs: vi.fn(),
   stage: vi.fn(),
   frame: vi.fn(),
-  feedback: vi.fn(),
   prepareRange:
     vi.fn<
       typeof import('../../workflows/video-review/preview-rendered-range').prepareReviewRenderedRange
@@ -73,13 +72,6 @@ vi.mock('./preview-frame', () => ({
   ReviewPreviewFrame: (props: ComponentProps<typeof ReviewPreviewFrame>) => {
     io.frame(props);
     return props.children(io.fullscreen);
-  },
-}));
-vi.mock('./feedback', () => ({
-  ReviewMoveFeedback: () => null,
-  ReviewFeedback: (props: unknown) => {
-    io.feedback(props);
-    return null;
   },
 }));
 vi.mock('../../workflows/video-review/preview-rendered-range', async (importOriginal) => ({
@@ -277,13 +269,12 @@ it('forwards immutable session annotation sources and full clocks, reading local
   expect(stage().annotationEffects).toBeUndefined();
 });
 
-it('keeps scene, request and command ports stable across selection and feedback changes', async () => {
+it('keeps scene, request and command ports stable across selection and busy changes', async () => {
   await render();
   const first = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
   state = {
     ...state,
     activeSelection: { kind: 'annotation-effect', id: 'chosen' },
-    message: 'changed',
     busy: true,
   };
   await render();
@@ -292,7 +283,6 @@ it('keeps scene, request and command ports stable across selection and feedback 
   expect(next.request).toBe(first.request);
   expect(next.commands).toBe(first.commands);
   expect(next.overlays.selection).toEqual({ kind: 'annotation-effect', id: 'chosen' });
-  expect(next.status.message).toBe('changed');
   expect(next.status.busy).toBe(true);
 });
 
@@ -312,6 +302,7 @@ it('forwards caption clocks and guards conflict navigation', async () => {
   state.advanced.text = { version: 1, fragments: [fragment] };
   state.advanced.captions = { ...createReviewCaptionSettings(), enabled: true };
   await render();
+  expect(frame().captionPosition).toBe('bottom');
   expect(stage().captions).toMatchObject({
     document: state.advanced.text,
     settings: state.advanced.captions,
@@ -376,8 +367,6 @@ beforeEach(() => {
       isPlaying: () => state.playing,
       subscribe: () => () => {},
     },
-    message: 'notice',
-    messageInfo: false,
     clickCues: [],
     keyCues: [],
     displayRegion: undefined,
@@ -394,7 +383,6 @@ beforeEach(() => {
     },
     composer: { annotation: null, change: vi.fn() },
     snapshot: { document: { edits: [], annotations: [] } },
-    audio: { originalFeedback: null, dismissOriginalFeedback: vi.fn() },
     webcam: {
       failed: false,
       pending: false,
@@ -626,7 +614,7 @@ it('selects fullscreen focus through the cut map and commits its overlay gesture
   expect(stage().zoomOverlay).toBeUndefined();
 });
 
-it('shows webcam recovery and dismisses both feedback owners', async () => {
+it('retries only the failed webcam', async () => {
   state.webcam.pending = true;
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   expect(host.querySelector('[role="status"]')).toBeNull();
@@ -635,9 +623,7 @@ it('shows webcam recovery and dismisses both feedback owners', async () => {
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   act(() => host.querySelector<HTMLButtonElement>('button')!.click());
   expect(state.webcam.retry).toHaveBeenCalledOnce();
-  (io.feedback.mock.lastCall![0] as { onDismiss(): void }).onDismiss();
-  expect(state.setMessage).toHaveBeenCalledWith(null);
-  expect(state.audio.dismissOriginalFeedback).toHaveBeenCalledOnce();
+  expect(state.setMessage).not.toHaveBeenCalled();
 });
 
 it('restores annotation anchors on media readiness and restricts drawing to an idle composer', async () => {
@@ -774,6 +760,10 @@ it('uses effective preview controls and retains geometry while overlays are hidd
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
     solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    layout: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    selectGraphic: vi.fn(),
+    previewBatch: vi.fn(),
+    applyBatch: vi.fn(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     changeText: vi.fn(),
     change: vi.fn(),
@@ -914,12 +904,9 @@ it('shows a retryable history failure while keeping the existing video transport
   expect(button).toBeDefined();
   await act(async () => button!.click());
   expect(retry).toHaveBeenCalledOnce();
-  const stack = host.querySelector('[data-ui="gallery.videoReview.previewNoticeStack"]');
-  const notices = stack?.querySelector('[data-ui="gallery.videoReview.previewNotices"]');
-  expect(stack?.classList.contains('absolute')).toBe(true);
-  expect(stack?.classList.contains('inset-x-0')).toBe(true);
-  expect(stack?.classList.contains('overflow-y-auto')).toBe(true);
-  expect(notices?.contains(host.querySelector('[role="alert"]'))).toBe(true);
+  expect(host.querySelector('[data-review-issue="history"]')).toBe(
+    host.querySelector('[role="alert"]')
+  );
   expect(frame().disabled).toBe(false);
   state.history = { ...state.history, failed: false, pending: true, initialLoading: true };
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
@@ -1178,7 +1165,7 @@ it('forwards transport decoded-surface lease and native visual gate without dest
   expect(stage().preview?.onDecodedSurfaceOwnership).toBe(setDecodedSurfaceOwnership);
   expect(stage().preview?.nativeVisualGated?.read).toBe(isNativeVisualGated);
   expect(stage().preview?.nativeVisualGated?.subscribe).toBe(subscribeNativeVisualGated);
-  state = { ...state, message: 'updated' };
+  state = { ...state, busy: !state.busy };
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   const next = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
   expect(next.request).toBe(first.request);
@@ -1273,6 +1260,10 @@ it('forwards annotationMagnetEnabled to stage annotationEditing without mutating
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
     solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    layout: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    selectGraphic: vi.fn(),
+    previewBatch: vi.fn(),
+    applyBatch: vi.fn(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     changeText: vi.fn(),
     change: vi.fn(),

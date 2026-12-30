@@ -2,7 +2,7 @@
 import { applySourceImageFilters } from '../../../image-filters/reference';
 import { expect, it, vi } from 'vitest';
 import { createSourceImageFilter } from '../../../image-filters/contract';
-import { withSourceImageFilterCanvas } from './source-image-filter';
+import { acquireSourceImageFilterCanvas, withSourceImageFilterCanvas } from './source-image-filter';
 import type { RenderResources } from './render-resources';
 function fixture() {
   const canvas = document.createElement('canvas');
@@ -43,6 +43,31 @@ it('matches analytic color while snapshotting parameters and releasing owned lea
   expect(output).toEqual([64, 128, 192, 255]);
   expect(f.releaseCanvas).toHaveBeenCalledOnce();
   expect(f.releaseBytes).toHaveBeenCalledOnce();
+});
+it('releases temporary pixels before the filtered canvas is shared by two transition sides', () => {
+  const f = fixture();
+  const size = { width: 4, height: 2 };
+  const lease = acquireSourceImageFilterCanvas({
+    stack: f.stack,
+    logical: size,
+    raster: size,
+    resources: f.resources,
+    paint(context) {
+      context.fillStyle = 'rgb(32,64,96)';
+      context.fillRect(0, 0, 4, 2);
+    },
+  });
+  try {
+    expect(f.releaseBytes).toHaveBeenCalledOnce();
+    expect(f.releaseCanvas).not.toHaveBeenCalled();
+    for (const x of [0, 3])
+      expect([...lease.canvas.getContext('2d')!.getImageData(x, 0, 1, 1).data]).toEqual([
+        64, 128, 192, 255,
+      ]);
+  } finally {
+    lease.release();
+  }
+  expect(f.releaseCanvas).toHaveBeenCalledOnce();
 });
 it.each(['paint', 'consume'] as const)('releases both leases after a %s refusal', (phase) => {
   const f = fixture();
@@ -85,6 +110,64 @@ it('refuses a working budget before allocating a canvas and releases it after ca
   expect(() => withSourceImageFilterCanvas(args, vi.fn())).toThrow('Canvas refused');
   expect(f.releaseBytes).toHaveBeenCalledOnce();
 });
+it.each([
+  { width: 3840, height: 2160, blur: false },
+  { width: 2560, height: 1440, blur: true },
+  { width: 3840, height: 2160, blur: true },
+])('admits $height-line correction with blur=$blur beside the sequence composite', (raster) => {
+  const f = fixture();
+  const filters = [f.color, ...(raster.blur ? [createSourceImageFilter('blur', 'blur')] : [])];
+  const canvasBytes = raster.width * raster.height * 4;
+  vi.mocked(f.resources.bytes).mockImplementationOnce((_role, count) => {
+    if (count + 2 * canvasBytes > 256 * 1024 * 1024) throw new Error('Over budget.');
+    return { release: f.releaseBytes };
+  });
+  // Stop after admission. The pixel test below exercises the same band layout at narrow width.
+  const paint = vi.fn(() => {
+    throw new Error('Admitted.');
+  });
+  expect(() =>
+    withSourceImageFilterCanvas(
+      { stack: { version: 1, filters }, logical: raster, raster, resources: f.resources, paint },
+      vi.fn()
+    )
+  ).toThrow('Admitted.');
+  expect(f.releaseBytes).toHaveBeenCalledOnce();
+  expect(f.releaseCanvas).toHaveBeenCalledOnce();
+});
+
+it('matches the full reference across bands for spatial and clocked filters at fractional scale', () => {
+  const f = fixture();
+  const raster = { width: 13, height: 397 };
+  const logical = { width: 17, height: 293 };
+  f.canvas.width = raster.width;
+  f.canvas.height = raster.height;
+  const kinds = ['sharpen', 'pixelate', 'vignette', 'blur', 'grain', 'bloom'] as const;
+  const filters = kinds.map((kind) => createSourceImageFilter(kind, kind));
+  const stack = { version: 1, filters };
+  const input = new Uint8ClampedArray(raster.width * raster.height * 4);
+  for (let i = 0; i < input.length; i++) input[i] = i % 4 === 3 ? 255 : (i * 13 + (i >> 7)) % 256;
+  const expected = applySourceImageFilters(input, raster.width, raster.height, stack, logical, 0.7);
+  withSourceImageFilterCanvas(
+    {
+      stack,
+      logical,
+      raster,
+      resources: f.resources,
+      projectTime: 0.7,
+      paint(context) {
+        const image = context.createImageData(raster.width, raster.height);
+        image.data.set(input);
+        context.putImageData(image, 0, 0);
+      },
+    },
+    (canvas) => {
+      const actual = canvas.getContext('2d')!.getImageData(0, 0, raster.width, raster.height);
+      expect([...actual.data]).toEqual([...expected]);
+    }
+  );
+});
+
 it('owns and clears its temporary canvas when no shared resources are injected', () => {
   const f = fixture();
   let borrowed: HTMLCanvasElement | undefined;

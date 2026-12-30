@@ -25,6 +25,40 @@ const spatialResourceMappings = [
 }));
 
 const sequenceOwnerMappings = [
+  {
+    owner: 'review-sequence-resource',
+    productionFile: 'apps/extension/src/composition/video-review/use-sequence.ts',
+    reason: 'Mounted previews keep one media view across changes to the composition and canvas.',
+    testFiles: ['apps/extension/src/composition/video-review/sequence-stability.test.tsx'],
+  },
+  {
+    owner: 'review-clip-framing',
+    productionFile: 'apps/extension/src/composition/video-review/sequence-framing.tsx',
+    reason: 'Canvas defaults, clip fields and group transfers share placement controls.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/scene-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-position.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-clip-framing-gestures',
+    productionFile: 'apps/extension/src/composition/video-review/sequence-framing-geometry.ts',
+    reason: 'The framing overlay maps pointer gestures to source edges and window coordinates.',
+    testFiles: ['apps/extension/src/composition/video-review/sequence-framing-overlay.test.tsx'],
+  },
+  {
+    owner: 'review-sequence-persistence',
+    productionFile: 'apps/extension/src/features/video/review/montage/model.ts',
+    reason: 'Sequence snapshots must survive replay, restore and conflicting workspace writes.',
+    allowCrossOwner: true,
+    testFiles: [
+      'apps/extension/src/composition/persistence/review-workspaces/backup-restore.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/sequence-storage.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
+      'apps/extension/src/workflows/video-review/sequence-session.test.ts',
+    ],
+  },
   ...[
     'apps/extension/src/composition/video-review/clip-owner-field.tsx',
     'apps/extension/src/composition/video-review/inspector-timing-binding-field.tsx',
@@ -305,6 +339,91 @@ const sequenceStorageMappings = [
 ];
 
 export const VIDEO_EDITOR_ARCHITECTURE_OWNER_MAPPINGS = [
+  ...[
+    'apps/extension/src/composition/video-review/tool-template-audio.tsx',
+    'apps/extension/src/composition/video-review/tool-template-fields.tsx',
+    'apps/extension/src/composition/video-review/tool-template-labels.ts',
+    'apps/extension/src/composition/video-review/tool-template-library.tsx',
+    'apps/extension/src/composition/video-review/tool-template-menu.tsx',
+    'apps/extension/src/composition/video-review/tool-template-panel.tsx',
+    'apps/extension/src/composition/video-review/use-tool-templates.ts',
+  ].map((productionFile) => ({
+    owner: 'video-review-tool-templates',
+    productionFile,
+    reason:
+      'The inspector shares one template menu, catalog and pending selection across its tools.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/tool-templates.test.tsx',
+      'apps/extension/src/composition/video-review/tool-template-catalog.test.tsx',
+      'apps/extension/src/composition/video-review/tool-template-commit.test.ts',
+      'apps/extension/src/composition/video-review/tool-template-preview.test.ts',
+      'apps/extension/src/composition/video-review/tool-template-selection.test.ts',
+      'apps/extension/src/composition/video-review/tool-template-sequence.test.ts',
+      'apps/extension/src/composition/video-review/audio-preset-drawer.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-text-interactions.test.tsx',
+      'apps/extension/src/composition/video-review/inspector.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/preview-graphics.tsx',
+    'apps/extension/src/composition/video-review/graphic-drag.ts',
+    'apps/extension/src/composition/video-review/graphic-handles.tsx',
+    'apps/extension/src/composition/video-review/graphic-inspector.tsx',
+    'apps/extension/src/composition/video-review/graphic-pose.ts',
+    'apps/extension/src/composition/video-review/graphic-movement.ts',
+  ].map((productionFile) => ({
+    owner: 'video-review-graphic-selection',
+    productionFile,
+    reason:
+      'The mounted overlay and inspector share graphic selection, transforms and command history.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/annotation-effects-editor.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-effects-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/annotation-effects-overlay.test.tsx',
+      'apps/extension/src/composition/video-review/graphic-commands.test.ts',
+      'apps/extension/src/composition/video-review/graphic-frame.test.ts',
+      'apps/extension/src/composition/video-review/graphic-gesture.test.ts',
+      'apps/extension/src/composition/video-review/graphic-layout.test.ts',
+      'apps/extension/src/composition/video-review/graphic-selection.test.ts',
+      'apps/extension/src/composition/video-review/graphic-transfer.test.ts',
+      'apps/extension/src/composition/video-review/graphic-transform.test.ts',
+      'apps/extension/src/composition/video-review/graphics-layers.test.tsx',
+      'apps/extension/src/composition/video-review/project-clipboard.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/composition/video-review/use-preview-presentation.test.tsx',
+    ],
+  })),
+  {
+    owner: 'video-review-track-edits',
+    productionFile: 'apps/extension/src/features/video/review/track-editing.ts',
+    reason:
+      'Track edits apply the same placement and removal checks to objects, commands and direct patches.',
+    testFiles: [
+      'apps/extension/src/features/video/review/agent-objects.test.ts',
+      'apps/extension/src/features/video/review/agent-edit-properties.test.ts',
+      'apps/extension/src/features/video/review/editing-commands.test.ts',
+      'apps/extension/src/features/video/review/project-shapes.test.ts',
+      'apps/extension/src/features/video/review/track-editing.test.ts',
+    ],
+  },
+  {
+    owner: 'video-review-graphic-groups',
+    productionFile: 'apps/extension/src/features/video/review/annotation-effects/graphic-groups.ts',
+    reason:
+      'Group membership survives timeline edits, sequence sampling, session recovery and concurrent writes.',
+    allowCrossOwner: true,
+    testFiles: [
+      'apps/extension/src/features/video/review/annotation-effects/graphic-groups.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/delta-publication.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
+      'apps/extension/src/composition/video-review/timeline-clone.test.ts',
+      'apps/extension/src/workflows/video-review/sequence-graphics.test.ts',
+      'apps/extension/src/workflows/video-review/session.test.ts',
+      'apps/extension/src/workflows/video-review/session.autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.project-purge.test.ts',
+    ],
+  },
   {
     owner: 'video-review-cursor-visibility',
     productionFile: 'apps/extension/src/composition/video-review/cursor-visibility.ts',

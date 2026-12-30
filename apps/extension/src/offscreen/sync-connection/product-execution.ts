@@ -3,7 +3,7 @@ import {
   parseSyncStoragePolicy,
   sameSyncConnectionIdentity,
 } from '../../composition/persistence/remote-connection/model';
-import { SyncRemoteError } from '../../workflows/sync-transfer/remote-store';
+import { SyncRemoteError, type SyncRemoteStore } from '../../workflows/sync-transfer/remote-store';
 import type { createPublishedOutgoingRetirement } from '../../workflows/sync-transfer/outgoing-retirement';
 import {
   readCurrentExecutionConnection,
@@ -12,6 +12,7 @@ import {
 } from './connection-admission';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { releaseNativeEditingRoot } from '../../workflows/sync-transfer/native-cache';
+import { repairNativeEditingRoot } from '../../workflows/sync-transfer/native-repair';
 import { trimNativeCache } from '../../workflows/sync-transfer/native-cache-policy';
 import { indexCatalogCopies } from '../../workflows/sync-transfer/residency-copy';
 import {
@@ -22,6 +23,8 @@ import {
 } from '../../workflows/sync-transfer/native-residency';
 import type { createAutomaticCatalogSync } from '../../workflows/sync-transfer/automatic';
 import { resolveCatalogConflict } from '../../workflows/sync-transfer/conflict-resolution';
+import { syncFolderCatalog } from '../../workflows/sync-transfer/folder-sync';
+import { sendSelectedLibraryFile } from '../../workflows/sync-transfer/selected-file';
 import { readSyncProductThumbnail } from './product-thumbnail';
 import type {
   SyncExecutorBinding,
@@ -31,7 +34,6 @@ import type {
   SyncProductWork,
 } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { createSyncConnectionRequests } from '../../workflows/sync-transfer/connection-requests';
-import type { createWebdavRemoteStore } from '../../workflows/sync-transfer/webdav';
 import { verifySyncWorkspaceIdentity } from '../../workflows/sync-transfer/workspace';
 import { readCheckedPersistedSyncCatalog } from '../../workflows/sync-transfer/catalog-view';
 import type { scanSyncCatalog } from '../../workflows/sync-transfer/catalog';
@@ -73,8 +75,10 @@ function failure(error: unknown, signal: AbortSignal): SyncProductFailureCode {
         return 'authentication';
       case 'access-denied':
         return 'access-denied';
+      case 'metadata-limit':
+      case 'catalog-storage':
       case 'storage-full':
-        return 'storage-full';
+        return error.code;
       case 'missing':
       case 'unavailable':
         return 'unavailable';
@@ -90,7 +94,7 @@ function failure(error: unknown, signal: AbortSignal): SyncProductFailureCode {
 }
 
 async function loadProductCatalog(
-  remote: Awaited<ReturnType<typeof createWebdavRemoteStore>>,
+  remote: SyncRemoteStore,
   selection: SyncExecutorBinding,
   work: SyncProductWork,
   signal: AbortSignal
@@ -112,8 +116,25 @@ async function loadProductCatalog(
       selection.scope.spaceId,
       selection.scope.connectionGeneration,
       signal,
-      { bypassCache: work.kind === 'catalog-refresh' && work.bypassCache }
+      {
+        ...((work.kind === 'catalog-refresh' && !work.bypassCache) ||
+        (work.kind === 'library-backup-prepare' && work.options.requireFolders) ||
+        work.kind === 'automatic-sync'
+          ? { bindFolders: true }
+          : {}),
+        bypassCache:
+          work.kind === 'native-repair' || (work.kind === 'catalog-refresh' && work.bypassCache),
+      }
     );
+    if (
+      catalog.invalid.length ||
+      catalog.invalidOperations?.length ||
+      catalog.quarantined?.length ||
+      catalog.pending?.length
+    )
+      throw new Error('Catalog refresh is incomplete.');
+    if ('cacheUpdated' in catalog && !catalog.cacheUpdated)
+      throw Object.assign(new Error('Catalog could not be saved.'), { code: 'catalog-storage' });
     thumbnailCatalog = { bindingKey, catalog: Promise.resolve(catalog) };
   }
   return catalog;
@@ -129,6 +150,7 @@ function checkedSelectedCatalogOperation(
         | 'automatic-sync'
         | 'native-prepare'
         | 'native-release'
+        | 'native-repair'
         | 'cache-trim'
         | 'backup-prepare'
         | 'library-backup-prepare'
@@ -142,7 +164,7 @@ function checkedSelectedCatalogOperation(
   if (
     !operation ||
     hashSyncText(operation.operationText) !== selected.sourceDigest ||
-    (work.kind === 'replica-prepare' &&
+    ((work.kind === 'replica-prepare' || work.kind === 'file-read') &&
       (catalog.invalid.length ||
         !root ||
         root.deleted ||
@@ -169,9 +191,12 @@ export function createSyncProductExecution(
   const work = structuredClone(input.work);
   const downloadAllowance =
     work.kind === 'native-prepare' ||
+    work.kind === 'native-repair' ||
     work.kind === 'backup-prepare' ||
     work.kind === 'library-backup-prepare' ||
     work.kind === 'scenario-export-prepare' ||
+    work.kind === 'file-read' ||
+    work.kind === 'conflict-resolve' ||
     work.kind === 'replica-prepare'
       ? createSyncDownloadAllowance()
       : undefined;
@@ -205,21 +230,67 @@ export function createSyncProductExecution(
   });
   async function current() {
     const connection = await readCurrentExecutionConnection(selection, signal);
-    if (!connection) throw new Error('Sync product authorization refused');
+    if (!connection && work.kind !== 'native-repair')
+      throw new Error('Sync product authorization refused');
     if (
-      work.kind === 'library-backup-prepare' &&
-      !sameSyncConnectionIdentity(connection.identity, work.expected)
+      !connection ||
+      ((work.kind === 'library-backup-prepare' || work.kind === 'native-repair') &&
+        !sameSyncConnectionIdentity(connection.identity, work.expected))
     )
-      throw Object.assign(new Error('Library backup connection changed.'), {
+      throw Object.assign(new Error('Sync product connection changed.'), {
         code: 'selection-changed',
       });
     return connection;
   }
   async function executeWork(
-    remote: Awaited<ReturnType<typeof createWebdavRemoteStore>>,
+    remote: SyncRemoteStore,
     catalog: Awaited<ReturnType<typeof scanSyncCatalog>> | null
   ): Promise<SyncProductCompletion> {
+    let folderDigest: string | null = null;
+    const requireFolders = work.kind === 'library-backup-prepare' && work.options.requireFolders;
+    let checkedFolders = false;
+    if (
+      catalog &&
+      (work.kind === 'catalog-refresh' || work.kind === 'automatic-sync' || requireFolders) &&
+      'snapshotDigest' in catalog &&
+      typeof catalog.snapshotDigest === 'string'
+    ) {
+      try {
+        const folders = await syncFolderCatalog({
+          ...selection,
+          digest: catalog.snapshotDigest,
+          catalog,
+          remote,
+          signal,
+          publish: work.kind === 'automatic-sync',
+          bypassCache: work.kind === 'catalog-refresh' && work.bypassCache,
+          verifyCurrent: async (admitted) => {
+            const active = await current();
+            if (active.workspace)
+              await verifySyncWorkspaceIdentity(admitted, active.workspace, signal);
+            await current();
+          },
+        });
+        if (folders?.changed) notifyLibraryChanged();
+        // A completed listing can include pending local edits. No listing means no coverage.
+        checkedFolders = folders !== null;
+        folderDigest = folders?.digest ?? null;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (
+          work.kind === 'library-backup-prepare' ||
+          (work.kind === 'catalog-refresh' && work.bypassCache)
+        )
+          throw error;
+        logger.warn('sync.folders.deferred');
+        notifyLibraryChanged();
+      }
+    }
     if (work.kind === 'library-backup-prepare') {
+      if (requireFolders && !checkedFolders)
+        throw Object.assign(new Error('Library folder inventory is unavailable.'), {
+          code: 'selection-changed',
+        });
       if (!catalog || !downloadAllowance)
         throw new Error('Library backup admission is unavailable.');
       const connection = await current();
@@ -242,6 +313,8 @@ export function createSyncProductExecution(
     }
     if (work.kind === 'scenario-export-prepare') {
       const connection = await current();
+      if (!downloadAllowance) throw new Error('Selected HTML preparation is unavailable.');
+      if (work.originalUsage) downloadAllowance.resume(work.originalUsage);
       try {
         await prepareNativeScenarioExport({
           projectId: work.projectId,
@@ -250,25 +323,35 @@ export function createSyncProductExecution(
           authorization: selection.authorization,
           remote,
           signal,
-          ...(downloadAllowance ? { downloadAllowance } : {}),
+          downloadAllowance,
         });
       } finally {
         notifyLibraryChanged();
       }
-      return { kind: 'scenario-export', projectId: work.projectId, exportId: work.exportId };
+      return {
+        kind: 'scenario-export',
+        projectId: work.projectId,
+        exportId: work.exportId,
+        ...(work.originalUsage ? { originalUsage: downloadAllowance.usage() } : {}),
+      };
     }
     if (work.kind === 'native-prepare' || work.kind === 'backup-prepare') {
       const connection = await current();
+      if (!downloadAllowance) throw new Error('Native preparation admission is unavailable.');
+      const originalUsage = work.kind === 'backup-prepare' && work.originalUsage;
+      if (originalUsage) downloadAllowance.resume(originalUsage);
       try {
         await prepareNativeEditingRoot({
           root: work.root,
           purpose:
             work.kind === 'native-prepare'
               ? 'editing'
-              : work.includeMontageHistory
-                ? 'backup'
-                : 'cache',
-          ...(downloadAllowance ? { downloadAllowance } : {}),
+              : originalUsage
+                ? 'original'
+                : work.includeMontageHistory
+                  ? 'backup'
+                  : 'cache',
+          downloadAllowance,
           remote,
           binding: connection.binding,
           authorization: selection.authorization,
@@ -277,9 +360,47 @@ export function createSyncProductExecution(
       } finally {
         notifyLibraryChanged();
       }
-      return { kind: 'native', root: work.root };
+      return {
+        kind: 'native',
+        root: work.root,
+        ...(originalUsage ? { originalUsage: downloadAllowance.usage() } : {}),
+      };
     }
     if (!catalog) throw new Error('Sync product catalog unavailable.');
+    if (work.kind === 'native-repair') {
+      if (!downloadAllowance) throw new Error('Sync repair admission is unavailable.');
+      const connection = await current();
+      try {
+        const result = await repairNativeEditingRoot({
+          root: work.root,
+          expected: work.expected,
+          operationId: work.operationId,
+          authorization: selection.authorization,
+          binding: connection.binding,
+          catalog,
+          remote,
+          signal,
+          downloadAllowance,
+          async assertCurrent(verifyWorkspace = false) {
+            const active = await current();
+            if (verifyWorkspace && active.workspace) {
+              await verifySyncWorkspaceIdentity(remote, active.workspace, signal);
+              await current();
+            }
+          },
+          async refreshCatalog() {
+            await current();
+            const refreshed = await loadProductCatalog(remote, selection, work, signal);
+            await current();
+            return refreshed;
+          },
+        });
+        await current();
+        return { kind: 'native-repair', root: work.root, result };
+      } finally {
+        notifyLibraryChanged();
+      }
+    }
     if (work.kind === 'native-release' || work.kind === 'cache-trim') {
       const connection = await current();
       const args = {
@@ -320,12 +441,47 @@ export function createSyncProductExecution(
       if (result.applied > 0) notifyLibraryChanged();
       return { kind: 'automatic', ...result };
     }
-    if (work.kind === 'catalog-refresh') return { kind: 'catalog', count: catalog.roots.size };
+    if (work.kind === 'catalog-refresh') {
+      const count = catalog.roots.size;
+      if (!work.bypassCache) return { kind: 'catalog', count };
+      if (
+        !('cacheUpdated' in catalog) ||
+        catalog.cacheUpdated !== true ||
+        !('snapshotDigest' in catalog) ||
+        typeof catalog.snapshotDigest !== 'string' ||
+        !/^[a-f0-9]{64}$/u.test(catalog.snapshotDigest)
+      )
+        throw Object.assign(new Error('Catalog could not be saved.'), { code: 'catalog-storage' });
+      // A user refresh still updates the catalog when a pending folder edit prevents retirement.
+      return folderDigest
+        ? { kind: 'catalog', count, snapshotDigest: folderDigest }
+        : { kind: 'catalog', count };
+    }
     const selected = work.selection;
     const operation = checkedSelectedCatalogOperation(catalog, work);
+    if (work.kind === 'file-read') {
+      if (!downloadAllowance) throw new Error('Missing selected download allowance.');
+      return sendSelectedLibraryFile(
+        remote,
+        operation,
+        work,
+        downloadAllowance,
+        signal,
+        async () => {
+          await current();
+          const refreshed = await loadProductCatalog(remote, selection, work, signal);
+          checkedSelectedCatalogOperation(refreshed, work);
+          await current();
+        }
+      );
+    }
     if (work.kind === 'conflict-resolve') {
+      if (!downloadAllowance) throw new Error('Conflict resolution admission is unavailable.');
       const accepted = await resolveCatalogConflict({
         catalog,
+        remote,
+        signal,
+        downloadAllowance,
         ...selection,
         selection: selected,
         expectedHeads: work.expectedHeads,
@@ -392,6 +548,15 @@ export function createSyncProductExecution(
         if (connection.workspace)
           await verifySyncWorkspaceIdentity(remote, connection.workspace, signal);
         await current();
+        if (
+          work.kind === 'automatic-sync' &&
+          connection.workspace &&
+          remote.releaseCancelledUploads
+        ) {
+          // A deferred abort must not block unrelated catalog work.
+          await remote.releaseCancelledUploads(signal).catch(() => signal.throwIfAborted());
+          await current();
+        }
         if (work.kind === 'automatic-sync' && retirement) {
           await retirement.run({ ...selection, remote, signal });
           await current();
@@ -401,8 +566,9 @@ export function createSyncProductExecution(
           work.kind === 'backup-prepare' ||
           work.kind === 'scenario-export-prepare'
             ? null
-            : await loadProductCatalog(remote, selection, work, signal);
-        if (catalog && work.kind !== 'thumbnail-read') notifyLibraryChanged();
+            : await loadProductCatalog(remote, selection, work, signal).finally(() => {
+                if (work.kind !== 'thumbnail-read' && !signal.aborted) notifyLibraryChanged();
+              });
         await current();
         const completion = await executeWork(remote, catalog);
         outcome = { state: 'ready', failureCode: null, completion };

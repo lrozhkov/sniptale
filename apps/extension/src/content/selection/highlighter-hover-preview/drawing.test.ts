@@ -273,7 +273,7 @@ describe('free frame drawing gesture', () => {
 
     const preview = document.querySelector<HTMLElement>('.sniptale-free-frame-draft');
     expect(preview?.style.backgroundImage).toBe('linear-gradient(red, blue)');
-    expect(preview?.style.boxShadow).toBe('0 0 4px red');
+    expect(preview?.style.boxShadow).toBe('red 0px 0px 4px');
     expect(preview?.style.borderWidth).toBe('4px');
     expect(preview?.style.borderStyle).toBe(DEFAULT_BORDER_PRESET.style);
     expect(preview?.style.borderRadius).toBe('12px');

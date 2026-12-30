@@ -32,23 +32,21 @@ function parseRecordingMediaMetadata(value: unknown): StoredRecordingEntry['medi
 
 function parseRecordingEntryValue(value: unknown): StoredRecordingEntry | null {
   if (!isRecord(value)) return null;
-  if (
-    !(
-      isString(value['assetId']) &&
-      isString(value['id']) &&
-      isString(value['filename']) &&
-      isString(value['mimeType']) &&
-      isNumber(value['createdAt']) &&
-      isNumber(value['size']) &&
-      value['assetId'].length > 0 &&
-      value['id'].length > 0 &&
-      value['filename'].length > 0 &&
-      value['mimeType'].length > 0 &&
-      Number.isFinite(value['createdAt']) &&
-      Number.isSafeInteger(value['size']) &&
-      value['size'] >= 0
-    )
-  )
+  if (!(
+    isString(value['assetId']) &&
+    isString(value['id']) &&
+    isString(value['filename']) &&
+    isString(value['mimeType']) &&
+    isNumber(value['createdAt']) &&
+    isNumber(value['size']) &&
+    value['assetId'].length > 0 &&
+    value['id'].length > 0 &&
+    value['filename'].length > 0 &&
+    value['mimeType'].length > 0 &&
+    Number.isFinite(value['createdAt']) &&
+    Number.isSafeInteger(value['size']) &&
+    value['size'] >= 0
+  ))
     return null;
   const lifecycle = parseLibraryLifecycle(value['lifecycle'], {
     storageClass: 'library',

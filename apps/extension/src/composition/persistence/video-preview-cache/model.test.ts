@@ -75,6 +75,19 @@ it('admits export-only WebM records without weakening the preview format boundar
   expect(parseVideoPreviewCacheRecord({ ...record, purpose: undefined })).toBeNull();
   expect(parseVideoPreviewCacheRecord({ ...record, segments: base.segments })).toBeNull();
   expect(parseVideoPreviewCacheRecord({ ...record, codec: 'avc1.42E01E' })).toBeNull();
+  const av1 = { ...record, codec: 'av01.0.08M.08' };
+  expect(parseVideoPreviewCacheRecord(av1)).toMatchObject({ codec: av1.codec, purpose: 'export' });
+  expect(parseVideoPreviewCacheRecord({ ...av1, purpose: undefined })).toBeNull();
+  expect(parseVideoPreviewCacheRecord({ ...base, purpose: 'export', codec: av1.codec })).toBeNull();
+  for (const codec of [
+    'av01.0.02M.08',
+    'av01.0.08H.08',
+    'av01.0.08M.10',
+    'av01.1.08M.08',
+    'av1',
+    'av01.0.08M.08.',
+  ])
+    expect(parseVideoPreviewCacheRecord({ ...av1, codec })).toBeNull();
 });
 
 it('admits bounded unique opaque media identities only for export records', () => {

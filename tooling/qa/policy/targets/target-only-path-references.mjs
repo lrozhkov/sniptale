@@ -110,12 +110,6 @@ function classifyReference(path, policy) {
     return { classification: 'tracked-historical-control', disposition: 'retain' };
   }
   if (isTestPath(path)) return { classification: 'negative-fixture', disposition: 'retain' };
-  if (
-    path === 'docs/architecture/shared-topology.md' ||
-    path === 'docs/tooling/repo-root-inventory.md'
-  ) {
-    return { classification: 'target-policy', disposition: 'retain' };
-  }
   if (/^packages\/[^/]+\/package\.json$/u.test(path)) {
     return { classification: 'package-relative-export', disposition: 'retain' };
   }

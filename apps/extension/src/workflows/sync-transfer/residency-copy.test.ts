@@ -1,8 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import { fixture, attempt, mediaEnvelope } from './incoming.test-support';
 import { projectSyncCatalog } from './catalog-graph';
-import { indexCatalogCopies, verifyCatalogCopy } from './residency-copy';
+import { catalogCopiesForDigest, indexCatalogCopies, verifyCatalogCopy } from './residency-copy';
 import { SyncRemoteError } from './remote-store';
+import { compactCatalogAttempt } from './catalog-archive';
+import { createSyncAttempt } from './wire-record';
 
 const signal = () => new AbortController().signal;
 const original = () =>
@@ -25,6 +27,26 @@ it('finds a verified physical original by content without sender or receiver ass
   expect(f.reads).toEqual([result!.remoteKey]);
   expect(wholeRead).not.toHaveBeenCalled();
   expect(await source.bytes()).toEqual(new Uint8Array(3));
+});
+
+it('keeps checked original alternatives from a compact ancestor available to a cold reader', async () => {
+  const f = await fixture();
+  const previous = await createSyncAttempt(f.selected.operationText, f.selected.attemptId);
+  const body = new Blob([previous.recordText]);
+  const compact = compactCatalogAttempt(f.selected, body);
+  const newer = await attempt(mediaEnvelope().envelope, 'later', 3, ['media-op']);
+  const catalog = { ...f.catalog, ...projectSyncCatalog('space', [compact, newer]) };
+  const index = indexCatalogCopies(catalog, 'space');
+  expect(index.operations.get('media-op')).toEqual({
+    rootKind: 'media',
+    rootId: f.selected.operation.rootId,
+  });
+  expect(f.reads).toEqual([]);
+  await expect(verifyCatalogCopy(index, original(), f.remote, signal())).resolves.toMatchObject({
+    operationId: 'media-op',
+    remoteKey: f.selected.objects[0]!.remoteKey,
+  });
+  expect(f.reads).toEqual([newer.objects[0]!.remoteKey, f.selected.objects[0]!.remoteKey]);
 });
 
 it('does not read any remote body for an unmatched local-only source', async () => {
@@ -124,6 +146,22 @@ it('deduplicates the same immutable remote key across retained logical records',
   const entry = f.catalog.operations.get('media-op')!;
   entry.attempts.push(entry.attempts[0]!);
   expect([...indexCatalogCopies(f.catalog, 'space').copies.values()][0]).toHaveLength(1);
+});
+
+it('finds only immutable alternatives with the requested digest and exact byte size', async () => {
+  const f = await fixture(false, true);
+  const index = indexCatalogCopies(f.catalog, 'space');
+  const sha256 = f.selected.operation.objects[0]!.sha256;
+  expect(catalogCopiesForDigest(index, sha256, 3).map((item) => item.remoteKey)).toEqual([
+    ...f.data.keys(),
+  ]);
+  expect(catalogCopiesForDigest(index, sha256, 4)).toEqual([]);
+  expect(catalogCopiesForDigest(index, 'e'.repeat(64), 3)).toEqual([]);
+  const copies = catalogCopiesForDigest(index, sha256, 3);
+  copies[0]!.remoteKey = 'replaced';
+  expect(catalogCopiesForDigest(index, sha256, 3)[0]!.remoteKey).toBe(
+    f.selected.objects[0]!.remoteKey
+  );
 });
 
 it('honors cancellation before verification and during a controlled remote read', async () => {

@@ -5,6 +5,34 @@ import { describe, expect, it } from 'vitest';
 import { createTempRoot, importFresh, withCwd } from '../../test-support/test-helpers';
 import { collectFocusedCoverageOwnerMapInventoryViolations } from '../../proof/focused-coverage/focused-coverage-owner-map.mjs';
 
+it('assigns just the browser spec suffix to Playwright in the e2e tree', async () => {
+  const { isBrowserSpecFile } = await import('./qa-scope.mjs');
+  expect(
+    isBrowserSpecFile('tooling/test/e2e/extension-critical/editor-compound-shapes.spec.ts')
+  ).toBe(true);
+  for (const file of [
+    'tooling/test/e2e/support/browser-viewport.test.ts',
+    'tooling/test/e2e/support/mock.spec.tsx',
+    'tooling/test/e2e-extra/check.spec.ts',
+    'tooling/ci/add.spec.ts',
+    'apps/editor/service.test.mjs',
+  ])
+    expect(isBrowserSpecFile(file)).toBe(false);
+});
+
+it('keeps local Actions in both product and executable harness scope', async () => {
+  const { partitionQaScopeFiles, isHarnessVerificationQaFile } = await import('./qa-scope.mjs');
+  const action = '.github/actions/setup-locked-node/action.yml';
+  const helper = '.github/actions/example/scripts/prepare.sh';
+  const neighbor = '.github/actions-other/action.yml';
+  const files = [action, helper, neighbor];
+  expect(partitionQaScopeFiles(files)).toEqual({
+    productFiles: files,
+    harnessFiles: [action, helper],
+  });
+  expect(files.filter(isHarnessVerificationQaFile)).toEqual([action, helper]);
+});
+
 it('routes harness-owned policy and shared guidance without blind spots', async () => {
   const root = createTempRoot('qa-scope-guidance-');
 

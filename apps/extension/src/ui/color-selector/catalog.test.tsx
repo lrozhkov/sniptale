@@ -197,7 +197,10 @@ it('filters CSS families, resets an empty search and selects through the virtual
     act(() => button(t('shared.ui.colorCatalogClear')).click());
     expect(input.value).toBe('');
     await type('coral');
+    input.focus();
+    expect(input.matches('input[type="search"][data-picker-local-escape]')).toBe(true);
     act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.activeElement).toBe(input);
     expect(input.value).toBe('');
     expect(exit).not.toHaveBeenCalled();
     act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));

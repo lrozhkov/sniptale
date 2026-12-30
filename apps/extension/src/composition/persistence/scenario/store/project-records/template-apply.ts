@@ -1,5 +1,9 @@
 import type { ScenarioProjectSnapshot } from '../../contracts';
 import { parseGuideProject } from '@sniptale/runtime-contracts/scenario/guide-parser';
+import {
+  isPortableLibraryFont,
+  type LibraryFont,
+} from '@sniptale/runtime-contracts/validation/text';
 import type {
   GuideImageBlock,
   GuideProject,
@@ -26,6 +30,7 @@ export async function applyScenarioStepTemplate(args: {
   stepId: string;
   templateId: string;
   mode: GuideTemplateApplication;
+  prepareFont?: (font: LibraryFont) => Promise<void>;
 }): Promise<ScenarioProjectSnapshot> {
   const parsed = parseGuideProject(args.project);
   if (parsed.status !== 'ok') throw new Error('Invalid template destination.');
@@ -35,6 +40,12 @@ export async function applyScenarioStepTemplate(args: {
   const source = template?.items[0];
   if (target?.kind !== 'step' || template?.purpose !== 'step-template' || source?.kind !== 'step')
     throw new Error('Template or destination step is unavailable.');
+  const font = source.styleOverrides.font ?? template.style.font;
+  if (font !== 'sans' && font !== 'face-golos') {
+    if (!isPortableLibraryFont(font) || !args.prepareFont)
+      throw new Error('Template font is unavailable.');
+    await args.prepareFont(font);
+  }
   const assets: PreparedScenarioAssetEntry[] = [];
   const documents: ScenarioStepEditorDocumentEntry[] = [];
   let handedOff = false;

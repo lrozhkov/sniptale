@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewInspectorPresentation } from './inspector-sections';
 import {
   ReviewTimelineResizeGuide,
   type ReviewBoundaryDraft,
@@ -19,6 +20,7 @@ import {
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
 import {
+  createReviewPrivacy,
   createReviewRectangle,
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
@@ -130,6 +132,24 @@ function pointer(node: Element, type: string, x: number, altKey = false, elapsed
   Object.defineProperty(event, 'pointerId', { value: 1 });
   act(() => node.dispatchEvent(event));
 }
+
+it('names an active privacy area on the timeline and keeps it selected across a mode change', () => {
+  const shape = createReviewPrivacy(1, 4, 0, 'blur');
+  const label = () => {
+    const lane = render({
+      instances: [],
+      shapeClips: [shape],
+      enabled: true,
+      selectedId: shape.id,
+    });
+    const plate = lane.querySelector('[data-annotation-effect-id="' + shape.id + '"]')!;
+    expect(plate.getAttribute('aria-pressed')).toBe('true');
+    return plate.getAttribute('aria-label');
+  };
+  expect(label()).toContain(i18n.translate('gallery.videoReview.privacyBlur'));
+  shape.privacy = { mode: 'cover', blurRadius: 12 };
+  expect(label()).toContain(i18n.translate('gallery.videoReview.privacyCover'));
+});
 
 it('places a default-duration click or explicit overlapping source range without entering history', () => {
   const place = vi.fn();
@@ -933,6 +953,20 @@ it('keeps title and data-review-hint unchanged across drag pointermove while pre
   expect(commit).toHaveBeenCalledOnce();
 });
 
+it('distinguishes adjacent property keyframes in the accessible overview labels', () => {
+  const shape = editRectangleKeys(createReviewRectangle(2, 5, 0), [
+    { property: 'opacity', at: 1, value: 0.6 },
+    { property: 'opacity', at: 1 + 1 / 30, value: 0.6 },
+  ]);
+  const lane = render({ instances: [], shapeClips: [shape], enabled: true, selectedId: null });
+  const markers = [...lane.querySelectorAll<HTMLButtonElement>('[data-property-key]')];
+  const property = i18n.translate('gallery.videoReview.shapeOpacity');
+  expect(markers.map((marker) => marker.getAttribute('aria-label'))).toEqual([
+    property + ' · 0:01.000',
+    property + ' · 0:01.033',
+  ]);
+});
+
 it('shows only the active rectangle curve and seeks the mapped time from its marker', async () => {
   const { createReviewRectangle } =
     await import('../../features/video/review/annotation-effects/shape');
@@ -961,7 +995,7 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   expect(marker.dataset['keyframeBand']).toBe('top');
   expect(marker.className).toContain('-top-1.5');
   expect(marker.style.left).toContain('33.333');
-  expect(marker.getAttribute('aria-label')).toBe('Opacity · 1.0');
+  expect(marker.getAttribute('aria-label')).toBe('Opacity · 0:01.000');
   marker.click();
   expect(seek).toHaveBeenCalledWith(3);
   expect(marker.getAttribute('aria-pressed')).toBe('true');
@@ -988,6 +1022,9 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
     expect(event.defaultPrevented).toBe(true);
   }
   marker.focus();
+  press('Delete');
+  press('Backspace');
+  expect(document.activeElement).toBe(marker);
   press('ArrowRight');
   expect(document.activeElement).toBe(later);
   expect(seek).toHaveBeenCalledTimes(1);
@@ -1093,20 +1130,20 @@ it('moves one property key on release and discards cancelled or superseded gestu
     pointer(marker, 'pointermove', end);
   };
   move(350);
-  expect(marker.getAttribute('aria-label')).toBe('Y · 1.5');
+  expect(marker.getAttribute('aria-label')).toBe('Y · 0:01.500');
   expect(commit).not.toHaveBeenCalled();
   act(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
   pointer(marker, 'pointerup', 350);
-  expect(marker.getAttribute('aria-label')).toBe('Y · 1.0');
+  expect(marker.getAttribute('aria-label')).toBe('Y · 0:01.000');
   move(350);
   pointer(marker, 'pointercancel', 350);
   move(350);
   act(() => {
     window.dispatchEvent(new Event('blur'));
   });
-  expect(marker.getAttribute('aria-label')).toBe('Y · 1.0');
+  expect(marker.getAttribute('aria-label')).toBe('Y · 0:01.000');
   pointer(marker, 'pointerup', 350);
   move(400);
   pointer(marker, 'pointerup', 400);
@@ -1882,14 +1919,16 @@ it('adds a sampled shape key at clicked time via ReviewShapeInspector for select
             onCancel={cancel}
           />
           <InspectorLayout>
-            <ReviewShapeInspector
-              clip={shape}
-              editor={editor}
-              busy={busy}
-              segments={[]}
-              time={2}
-              seek={seek}
-            />
+            <ReviewInspectorPresentation value="all">
+              <ReviewShapeInspector
+                clip={shape}
+                editor={editor}
+                busy={busy}
+                segments={[]}
+                time={2}
+                seek={seek}
+              />
+            </ReviewInspectorPresentation>
           </InspectorLayout>
         </ReviewTimelineResizeGuide>
       )
@@ -2316,7 +2355,7 @@ it(
     expect(interiorCapture).toHaveBeenCalledOnce();
     pointer(interiorBtn, 'pointermove', 300, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
     expect(interiorBtn.style.cursor).toBe('grabbing');
-    expect(interiorBtn.getAttribute('aria-label')).toBe('Opacity · 2.0');
+    expect(interiorBtn.getAttribute('aria-label')).toBe('Opacity · 0:02.000');
     expect(commitKey).not.toHaveBeenCalled();
     pointer(interiorBtn, 'pointerup', 300);
     expect(interiorBtn.style.cursor).toBe('grab');
@@ -2651,4 +2690,32 @@ it('restores a released shape when admission is refused and accepts the next ges
   pointer(plate, 'pointermove', 200, true);
   pointer(plate, 'pointerup', 200, true);
   expect(commit).toHaveBeenCalledOnce();
+});
+
+it('labels a group on both independent timeline clips without combining their ranges', () => {
+  const group = {
+    id: 'pair',
+    name: 'Heading',
+    members: ['first', 'second'],
+    x: 0.4,
+    y: 0.4,
+    width: 0.3,
+    height: 0.2,
+    scale: 1,
+    rotation: 0,
+  };
+  const selection = { ids: group.members };
+  const lane = render({
+    enabled: true,
+    graphicGroups: [group],
+    layout: { read: () => selection, subscribe: () => () => {} },
+  });
+  const blocks = [...lane.querySelectorAll('[data-graphic-group="pair"]')];
+  expect(blocks).toHaveLength(2);
+  for (const block of blocks) {
+    expect(block.getAttribute('aria-label')).toContain('Heading');
+    expect(block.getAttribute('aria-pressed')).toBe('true');
+  }
+  expect(blocks.map((block) => block.getAttribute('data-review-snap-start'))).toEqual(['1', '2']);
+  expect(blocks.map((block) => block.getAttribute('data-review-snap-end'))).toEqual(['4', '3']);
 });

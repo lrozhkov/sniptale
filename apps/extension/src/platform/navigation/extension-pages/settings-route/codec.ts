@@ -7,6 +7,7 @@ export const SETTINGS_SECTION_IDS = [
   'annotations',
   'video-effects',
   'editor-resources',
+  'fonts',
   'scenario-layouts',
   'ai-connections',
   'ai-prompts',
@@ -22,6 +23,7 @@ export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 export const SETTINGS_SECTION_VIEWS = {
   'video-effects': ['animation', 'transition', 'audio'],
   'scenario-layouts': [],
+  fonts: [],
   'interface-browser': ['interface', 'context-menu'],
   'quick-actions': [],
   'screen-sizes': [],

@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { translate } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
+import { installBrowserLocaleBeforeNavigation } from '../../support/browser-preferences';
 import {
   applyHarnessBootstrap,
   getRuntimeMessagesByType,
@@ -12,6 +13,27 @@ import {
 import { createExactBrowserFrameHarnessPayload } from '../../harness/editor/scenarios/browser-frame-exact';
 
 const EVIDENCE_DIR = '/tmp';
+
+async function configureRussianEditor(
+  page: Page,
+  bootstrap: Parameters<typeof applyHarnessBootstrap>[1] = {}
+) {
+  await applyHarnessBootstrap(page, {
+    ...bootstrap,
+    storage: { ...bootstrap.storage, 'sniptale-locale-preference': 'ru' },
+  });
+  await installBrowserLocaleBeforeNavigation(page, 'ru');
+}
+
+// Opening a Library original alone must not create a workspace.
+async function expectUneditedOriginal(page: Page, assetId: string) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__sniptaleEditorHarness?.getInteractionState().historyReady)
+    )
+    .toBe(true);
+  expect(await readImageWorkspaceRevision(page, assetId)).toBeNull();
+}
 
 function editorHarnessUrl(hostOrigin: string, assetId: string): string {
   return `${hostOrigin}${EDITOR_HARNESS_PATH}?assetId=${assetId}`;
@@ -72,7 +94,8 @@ async function seedImageAssetBootstrap(
           },
         },
       ],
-      preserveMediaLibrary: true,
+      // A shared worker may still have the previous test's workspace and history.
+      preserveMediaLibrary: false,
     };
   }, asset);
 }
@@ -195,7 +218,7 @@ async function verifySaveErrorPopover(page: Page) {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(popup.getByRole('button', { name: 'Сохранить копию', exact: true })).toHaveCSS(
     'color',
-    'rgb(250, 250, 250)'
+    'rgb(235, 238, 247)' // --sniptale-palette-dark-text on primary commands
   );
   await page.screenshot({ path: `${EVIDENCE_DIR}/editor-save-error-dark.png` });
 }
@@ -208,34 +231,37 @@ test('same image in two tabs rejects the stale publication and keeps the winner'
   const createdAt = Date.now();
 
   const pageA = await context.newPage();
+  await configureRussianEditor(pageA);
   await seedImageAssetBootstrap(pageA, { id: assetId, filename: 'two-tab.png', createdAt });
   await pageA.goto(editorHarnessUrl(hostOrigin, assetId), { waitUntil: 'domcontentloaded' });
   await waitForEditorReady(pageA);
+  await expectUneditedOriginal(pageA, assetId);
+  await pageA.evaluate(() => window.__sniptaleEditorHarness!.applyBrowserFrameMutation());
+  await expect.poll(() => readImageWorkspaceRevision(pageA, assetId)).toBe(1);
   await expect(
     pageA.getByRole('button', { name: 'Автосохранение: Сохранено', exact: true })
   ).toBeVisible();
-  await expect.poll(() => readImageWorkspaceRevision(pageA, assetId)).toBe(1);
-
   const pageB = await context.newPage();
+  await configureRussianEditor(pageB);
   await preserveMediaLibraryBootstrap(pageB);
   await pageB.goto(editorHarnessUrl(hostOrigin, assetId), { waitUntil: 'domcontentloaded' });
   await waitForEditorReady(pageB);
   await expect(
     pageB.getByRole('button', { name: 'Автосохранение: Сохранено', exact: true })
   ).toBeVisible();
-  await expect.poll(() => readImageWorkspaceRevision(pageB, assetId)).toBe(2);
+  expect(await readImageWorkspaceRevision(pageB, assetId)).toBe(1);
 
   await pageB.evaluate(() => window.__sniptaleEditorHarness?.applyBrowserFrameMutation());
   await expect(
     pageB.getByRole('button', { name: 'Автосохранение: Сохранено', exact: true })
   ).toBeVisible();
-  await expect.poll(() => readImageWorkspaceRevision(pageB, assetId)).toBe(3);
+  await expect.poll(() => readImageWorkspaceRevision(pageB, assetId)).toBe(2);
 
   await pageA.evaluate(() => window.__sniptaleEditorHarness?.applyBrowserFrameMutation());
   await expect(
     pageA.locator('[data-ui="autosave-control"] button[aria-expanded="true"]')
   ).toBeVisible();
-  await expect.poll(() => readImageWorkspaceRevision(pageA, assetId)).toBe(3);
+  expect(await readImageWorkspaceRevision(pageA, assetId)).toBe(2);
 
   await verifySaveErrorPopover(pageA);
 
@@ -258,18 +284,19 @@ test('same image in two tabs rejects the stale publication and keeps the winner'
   expect(persistedBeforeReopen.browserFrameTitle).toContain('change-');
 
   const pageReopen = await context.newPage();
+  await configureRussianEditor(pageReopen);
   await preserveMediaLibraryBootstrap(pageReopen);
   await pageReopen.goto(editorHarnessUrl(hostOrigin, assetId), { waitUntil: 'domcontentloaded' });
   await waitForEditorReady(pageReopen);
   await expect(
     pageReopen.getByRole('button', { name: 'Автосохранение: Сохранено', exact: true })
   ).toBeVisible();
-  await expect.poll(() => readImageWorkspaceRevision(pageReopen, assetId)).toBe(4);
+  expect(await readImageWorkspaceRevision(pageReopen, assetId)).toBe(2);
   // The reopened editor must show the winner's persisted document state, not a
   // fresh bootstrap: the live browser-frame title matches the stored record.
   await pageReopen.locator('[data-ui="editor.floating.layers.mode.browser-frame"]').click();
   await expect(
-    pageReopen.getByRole('textbox', { name: /Заголовок вкладки|Tab title/ })
+    pageReopen.getByRole('textbox', { name: translate('windowHeader.tabTitle', 'ru'), exact: true })
   ).toHaveValue(persistedBeforeReopen.browserFrameTitle ?? '');
   await pageReopen.screenshot({ path: `${EVIDENCE_DIR}/sniptale-e2e-reopen-latest.png` });
 
@@ -287,6 +314,7 @@ test('floating inspector shows focused rail content with styled grouped sections
   const createdAt = Date.now();
 
   const page = await context.newPage();
+  await configureRussianEditor(page);
   await seedImageAssetBootstrap(page, { id: assetId, filename: 'inspector.png', createdAt });
   await page.goto(editorHarnessUrl(hostOrigin, assetId), { waitUntil: 'domcontentloaded' });
   await waitForEditorReady(page);
@@ -321,6 +349,14 @@ test('floating inspector shows focused rail content with styled grouped sections
   // grouped scene sections keep open and closed states.
   await page.locator('[data-ui="editor.floating.layers.mode.frame"]').click();
   const disclosures = page.locator('[data-ui="editor.inspector.disclosure"]');
+  await expect(disclosures).toHaveCount(0);
+  await page
+    .locator('[data-ui="editor.frame.background-mode"]')
+    .getByRole('button', {
+      name: translate('editor.compact.frameBackgroundModeColor', 'ru'),
+      exact: true,
+    })
+    .click();
   await expect(disclosures.first()).toBeVisible();
   await disclosures.first().locator('summary').first().click();
   await expect.poll(async () => disclosures.count()).toBeGreaterThanOrEqual(2);
@@ -340,17 +376,15 @@ test('floating inspector shows focused rail content with styled grouped sections
     return {
       disclosureSummaryRule: texts.some(
         (text) =>
-          text.includes('editor.inspector.disclosure') &&
-          text.includes('summary') &&
-          text.includes('flex')
+          text.includes('sniptale-disclosure') && text.includes('summary') && text.includes('flex')
       ),
       markerRule: texts.some(
         (text) =>
-          text.includes('editor.inspector.disclosure') &&
+          text.includes('sniptale-disclosure') &&
           text.includes('-webkit-details-marker') &&
           text.includes('none')
       ),
-      selectMenuRule: texts.some((text) => text.includes('editor-inspector-select-menu')),
+      selectMenuRule: texts.some((text) => text.includes('sniptale-inspector-select-menu')),
     };
   });
   expect(loadedRules).toEqual({
@@ -408,6 +442,7 @@ test('draft document controls leave the frame tool reachable at desktop and narr
   hostOrigin,
 }) => {
   const page = await context.newPage();
+  await configureRussianEditor(page);
   await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
   await waitForEditorReady(page);
   for (const width of [1440, 1280, 740]) {
@@ -465,6 +500,7 @@ test('inspector numeric and paint controls retain shared hover, focus and Escape
   hostOrigin,
 }, info) => {
   const page = await context.newPage();
+  await configureRussianEditor(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
   await waitForEditorReady(page);
@@ -484,7 +520,10 @@ test('inspector numeric and paint controls retain shared hover, focus and Escape
   }
   await expect(framePanel.locator('[data-ui="editor.frame.source-basics"]')).toBeVisible();
   await expect(framePanel.locator('[data-ui="editor.frame.source-glow"]')).toBeVisible();
-  const panelBounds = await framePanel.boundingBox();
+  // The scroll surface owns the insets around the full-width background control.
+  const panelBounds = await page
+    .locator('[data-ui="editor.floating.inspector-scroll"]')
+    .boundingBox();
   const kindsBounds = await kinds.boundingBox();
   expect(panelBounds).not.toBeNull();
   expect(kindsBounds).not.toBeNull();
@@ -505,20 +544,41 @@ test('inspector numeric and paint controls retain shared hover, focus and Escape
   });
   await row.scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
-  const range = row.locator('[data-ui="shared.ui.compact-inspector.numeric-range-scrub"]');
-  await expect(row).toHaveAttribute('data-appearance', 'plain');
-  await expect(range).toHaveCSS('opacity', '0');
-  await row.hover();
-  await expect(range).toHaveCSS('opacity', '1');
+  // Radius is an exact stepper. Its hover feedback and the shadow range share the focus edge.
+  const shell = row.locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]');
+  await expect(row).toHaveAttribute('data-appearance', 'surface');
+  await expect(shell).toHaveAttribute('data-stepper-placement', 'sides');
+  const idleBorder = await shell.evaluate((el) => getComputedStyle(el).borderTopColor);
+  await field.hover();
+  await expect(field).toHaveCSS('cursor', 'ew-resize');
+  await expect(shell).not.toHaveCSS('border-top-color', idleBorder);
+  const hoverBorder = await shell.evaluate((el) => getComputedStyle(el).borderTopColor);
+  const shadow = framePanel.locator('[data-ui="editor.frame.source-glow"]');
+  const range = shadow.getByRole('slider');
+  const disclosure = shadow.locator('details');
+  if (!(await disclosure.evaluate((node) => node.hasAttribute('open')))) {
+    await expect(range).toBeHidden();
+    await disclosure.locator('summary').click();
+  }
+  await expect(range).toBeVisible();
+  await expect(range).toHaveAttribute('min', '0');
+  await expect(range).toHaveAttribute('max', '100');
+  await range.hover();
+  await expect(range).toHaveCSS('cursor', 'ew-resize');
+  await expect(shadow.locator('[data-ui="shared.ui.compact-inspector.numeric-dial"]')).toHaveCSS(
+    'border-top-color',
+    hoverBorder
+  );
   await page.screenshot({
     path: info.outputPath('editor-shared-range-hover.png'),
     fullPage: false,
   });
+  await disclosure.locator('summary').click();
+  await expect(range).toBeHidden();
   await field.focus();
-  const shell = row.locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]');
   await expect(shell).toHaveAttribute('data-focus-appearance', 'accent-box');
-  // This harness mounts the unscoped EditorPage; native migration proof uses the product entry.
-  await expect(shell).toHaveCSS('border-radius', '7px');
+  await expect(shell).toHaveCSS('border-top-color', hoverBorder);
+  await expect(shell).toHaveCSS('border-radius', '6px');
   // Shared numeric inputs retain the browser's native text-input cursor.
   await expect(field).toHaveCSS('cursor', 'auto');
   await field.fill('7');
@@ -576,16 +636,12 @@ for (const variant of [
     const page = await context.newPage();
     const assetId = `e2e-caption-history-${variant.locale}`;
     await applyHarnessBootstrap(page, {
-      preserveMediaLibrary: true,
       storage: {
         'sniptale-locale-preference': variant.locale,
         'sniptale-theme-preference': variant.theme,
       },
     });
-    await page.addInitScript(
-      (locale) => localStorage.setItem('sniptale-locale-preference', locale),
-      variant.locale
-    );
+    await installBrowserLocaleBeforeNavigation(page, variant.locale);
     await seedImageAssetBootstrap(page, {
       id: assetId,
       filename: 'source-original.png',
@@ -608,6 +664,12 @@ for (const variant of [
     await rename.press('Enter');
     await expect(rename).toHaveCount(0);
     await expect(title).toContainText('Схема.png');
+    await expect(title).toBeFocused();
+    // Enter restores keyboard focus. A mouse click followed by Escape restores quiet focus.
+    await expect(title).not.toHaveCSS('outline-style', 'none');
+    await title.click();
+    await expect(rename).toBeFocused();
+    await rename.press('Escape');
     await expect(title).toBeFocused();
     await expect(title).toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Tab');
@@ -661,10 +723,7 @@ for (const variant of [
         'sniptale-theme-preference': variant.theme,
       },
     });
-    await reopened.addInitScript(
-      (locale) => localStorage.setItem('sniptale-locale-preference', locale),
-      variant.locale
-    );
+    await installBrowserLocaleBeforeNavigation(reopened, variant.locale);
     await preserveMediaLibraryBootstrap(reopened);
     await reopened.setViewportSize({ width: 1280, height: 720 });
     await reopened.goto(editorHarnessUrl(hostOrigin, assetId));
@@ -727,6 +786,7 @@ test('managed background follows canvas expansion and history', async ({
   hostOrigin,
 }) => {
   const assetId = 'e2e-managed-background-resize';
+  await configureRussianEditor(page);
   await seedImageAssetBootstrap(page, {
     id: assetId,
     filename: 'background-resize.png',
@@ -754,8 +814,25 @@ test('managed background follows canvas expansion and history', async ({
       buffer: Buffer.from(image, 'base64'),
     });
   const frame = page.locator('[data-ui="editor.frame-panel"]');
-  await expect(frame.locator('img')).toBeVisible();
-  await frame.locator('[data-ui="editor.frame.actions"] button').click();
+  // Preset thumbnails are independent of the uploaded image. The panel applies edits immediately.
+  const picker = frame.locator('[data-ui="background.image.picker"]');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('img').first()).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const source = window.__sniptaleEditorHarness!.exportDocument().frame.backgroundImageData;
+        if (!source) return null;
+        const uploaded = new Image();
+        uploaded.src = source;
+        await uploaded.decode();
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.drawImage(uploaded, 0, 0);
+        return [...context.getImageData(12, 12, 1, 1).data];
+      })
+    )
+    .toEqual([40, 100, 200, 255]);
+  await expect(frame.locator('[data-ui="editor.frame.actions"] button')).toBeEnabled();
   const background = () =>
     page.evaluate(() =>
       window.__sniptaleEditorHarness
@@ -779,7 +856,13 @@ test('managed background follows canvas expansion and history', async ({
   await dimensions.nth(0).press('Tab');
   await dimensions.nth(1).fill('600');
   await dimensions.nth(1).press('Tab');
-  await page.getByRole('button', { name: /Apply area|Применить область/, exact: true }).click();
+  const resizeActions = page.locator('[data-ui="editor.resize.actions"]');
+  await resizeActions
+    .getByRole('button', {
+      name: translate('editor.compact.applyExpandCanvas', 'ru'),
+      exact: true,
+    })
+    .click();
   await expect
     .poll(async () => Number((await background())?.scaledWidth))
     .toBeGreaterThanOrEqual(800);
@@ -807,7 +890,12 @@ test('managed background follows canvas expansion and history', async ({
   await dimensions.nth(0).press('Tab');
   await dimensions.nth(1).fill('300');
   await dimensions.nth(1).press('Tab');
-  await page.getByRole('button', { name: /Apply crop|Применить обрезку/, exact: true }).click();
+  await resizeActions
+    .getByRole('button', {
+      name: translate('editor.compact.applyCropCanvas', 'ru'),
+      exact: true,
+    })
+    .click();
   await expect.poll(async () => Number((await background())?.scaledWidth)).toBe(400);
   await expect
     .poll(async () => (await readImageWorkspaceRecord(page, assetId)).canvasWidth)
@@ -837,7 +925,7 @@ for (const theme of ['light', 'dark'] as const) {
   }) => {
     await page.setViewportSize({ width: 1680, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
-    await applyHarnessBootstrap(page, { storage: { 'sniptale-theme-preference': theme } });
+    await configureRussianEditor(page, { storage: { 'sniptale-theme-preference': theme } });
     await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
     await waitForEditorReady(page);
     await page.locator('[data-ui="content.toolbar.future-frame-style"]').click();
@@ -847,7 +935,14 @@ for (const theme of ['light', 'dark'] as const) {
     await page.mouse.down();
     await page.mouse.move(start.x + 160, start.y + 100, { steps: 4 });
     await page.mouse.up();
-    await page.getByRole('button', { name: 'Добавить комментарий', exact: true }).click();
+    // Opening the selected frame's comment settings also creates the first comment.
+    await page
+      .locator('.sniptale-action-toolbar')
+      .getByRole('button', {
+        name: translate('content.interactiveFrame.calloutSettings', 'ru'),
+        exact: true,
+      })
+      .click();
     const editable = page.locator('.sniptale-callout [contenteditable="true"]');
     const picker = page.locator('[data-ui="content.toolbar.future-callout-popover"]');
     await expect(editable).toBeVisible();
@@ -883,7 +978,7 @@ for (const effect of ['Рамка', 'Фокус']) {
     hostOrigin,
   }) => {
     await page.setViewportSize({ width: 1680, height: 1000 });
-    await applyHarnessBootstrap(page, { apiBehavior: E2E_RUNTIME_SUCCESS_API_BEHAVIOR });
+    await configureRussianEditor(page, { apiBehavior: E2E_RUNTIME_SUCCESS_API_BEHAVIOR });
     await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
     await waitForEditorReady(page);
     const tool = page.locator('[data-ui="content.toolbar.future-frame-style"]');
@@ -897,7 +992,9 @@ for (const effect of ['Рамка', 'Фокус']) {
       page.evaluate(() => window.__sniptaleEditorHarness?.getCanvasObjects().length ?? 0);
     const initialCount = await objectCount();
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      await tool.click();
+      // Selecting a different effect already activates the drawing tool.
+      if ((await tool.getAttribute('aria-pressed')) !== 'true') await tool.click();
+      await expect(tool).toHaveAttribute('aria-pressed', 'true');
       const plane = await page.locator('[data-ui="editor.frame-annotation-plane"]').boundingBox();
       const start = { x: plane!.x + plane!.width / 2 - 80, y: plane!.y + plane!.height / 2 - 50 };
       await page.mouse.move(start.x, start.y);
@@ -929,6 +1026,7 @@ for (const theme of ['light', 'dark'] as const) {
     hostOrigin,
   }, testInfo) => {
     const assetId = `e2e-held-arrow-${theme}`;
+    await configureRussianEditor(page);
     await page.setViewportSize({ width: 1680, height: 1000 });
     await seedImageAssetBootstrap(page, {
       id: assetId,
@@ -945,7 +1043,7 @@ for (const theme of ['light', 'dark'] as const) {
       { theme, apiBehavior: E2E_RUNTIME_SUCCESS_API_BEHAVIOR }
     );
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect.poll(() => readImageWorkspaceRevision(page, assetId)).toBe(1);
+    await expectUneditedOriginal(page, assetId);
     await page.locator('[data-ui="content.toolbar.future-frame-style"]').click();
     const plane = await page.locator('[data-ui="editor.frame-annotation-plane"]').boundingBox();
     const start = { x: plane!.x + plane!.width / 2 - 80, y: plane!.y + plane!.height / 2 - 50 };
@@ -953,6 +1051,8 @@ for (const theme of ['light', 'dark'] as const) {
     await page.mouse.down();
     await page.mouse.move(start.x + 160, start.y + 100, { steps: 4 });
     await page.mouse.up();
+    // The frame itself establishes the saved state before the next gesture starts.
+    await expect.poll(() => readImageWorkspaceRevision(page, assetId)).toBe(1);
     await page.locator('[data-ui="editor.floating.tool-rail.arrow"]').click();
     await page.mouse.move(start.x, start.y + 120);
     await page.mouse.down();
@@ -1022,3 +1122,126 @@ for (const theme of ['light', 'dark'] as const) {
     await reopened.close();
   });
 }
+
+test('image layer mask reopens with the same accepted Library pixels and its undo history', async ({
+  context,
+  hostOrigin,
+}) => {
+  const assetId = 'e2e-masked-library-image';
+  const page = await context.newPage();
+  await seedImageAssetBootstrap(page, {
+    id: assetId,
+    filename: 'masked.png',
+    createdAt: Date.now(),
+  });
+  await page.goto(editorHarnessUrl(hostOrigin, assetId));
+  await waitForEditorReady(page);
+  await page.waitForFunction(
+    () => window.__sniptaleEditorHarness?.getInteractionState().historyReady
+  );
+  await page.evaluate(async () => {
+    const h = window.__sniptaleEditorHarness!;
+    const doc = h.exportDocument();
+    const scene: { objects: Record<string, unknown>[] } = JSON.parse(doc.canvasJson);
+    const source = scene.objects.find((o) => o['sniptaleType'] === 'source-image')!;
+    source['sniptaleLayerMask'] = {
+      kind: 'vector',
+      version: 1,
+      enabled: false,
+      linked: true,
+      inverted: false,
+      feather: 0,
+      shape: {
+        id: 'half',
+        name: 'Half',
+        kind: 'rectangle',
+        width: 160,
+        height: 180,
+        skewX: 0,
+        matrix: [1, 0, 0, 1, 80, 90],
+        style: { stroke: '#000', fill: null, opacity: 1, strokeWidth: 1, shadow: null },
+      },
+    };
+    await h.loadDocument({ ...doc, version: 6, canvasJson: JSON.stringify(scene) });
+    h.clearSelection();
+  });
+  const result = (owner: Page) =>
+    owner.evaluate(async () => {
+      const h = window.__sniptaleEditorHarness!;
+      const image = new Image();
+      image.src = await h.renderImage();
+      await image.decode();
+      const g = document.createElement('canvas').getContext('2d')!;
+      g.canvas.width = image.width;
+      g.canvas.height = image.height;
+      g.drawImage(image, 0, 0);
+      const pixel = (x: number) => [...g.getImageData(x, 70, 1, 1).data];
+      return { version: h.exportDocument().version, left: pixel(75), right: pixel(220) };
+    });
+  const original = await result(page);
+  await page.locator('[data-ui="editor.floating.layers.mode.layers"]').click();
+  const thumbnail = page.locator('[data-ui="editor.mask.thumbnail"]');
+  await thumbnail.click({ button: 'right' });
+  await page.locator('[data-ui="editor.mask.toggle"]').click();
+  const accepted = await result(page);
+  expect(accepted.version).toBe(6);
+  expect(accepted.left).toEqual(original.left);
+  expect(accepted.right).not.toEqual(original.right);
+  const stored = () =>
+    page.evaluate(async (id) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('sniptale-db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const read = <T>(store: string, key: IDBValidKey) =>
+          new Promise<T | undefined>((resolve, reject) => {
+            const request = db.transaction(store, 'readonly').objectStore(store).get(key);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+        const row = await read<{
+          revision: number;
+          document: { version: number };
+          history?: { requiresDocumentVersion?: number };
+        }>('image_workspaces', id);
+        const preview = await read<{ presentationRevision: number; previewBlob?: Blob }>(
+          'aggregate_presentations',
+          ['image', id]
+        );
+        if (!row || !preview?.previewBlob || preview.presentationRevision !== row.revision)
+          return null;
+        const image = await createImageBitmap(preview.previewBlob);
+        try {
+          const g = document.createElement('canvas').getContext('2d')!;
+          g.canvas.width = image.width;
+          g.canvas.height = image.height;
+          g.drawImage(image, 0, 0);
+          const pixel = (x: number) => [...g.getImageData(x, 70, 1, 1).data];
+          return {
+            version: row.document.version,
+            requires: row.history?.requiresDocumentVersion,
+            left: pixel(75),
+            right: pixel(220),
+          };
+        } finally {
+          image.close();
+        }
+      } finally {
+        db.close();
+      }
+    }, assetId);
+  await expect
+    .poll(stored, { timeout: 12000 })
+    .toEqual({ version: 7, requires: 6, left: accepted.left, right: accepted.right });
+  const reopened = await context.newPage();
+  await preserveMediaLibraryBootstrap(reopened);
+  await reopened.goto(editorHarnessUrl(hostOrigin, assetId));
+  await waitForEditorReady(reopened);
+  await expect.poll(() => result(reopened)).toEqual(accepted);
+  await reopened.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
+  await expect.poll(() => result(reopened)).toEqual(original);
+  await reopened.close();
+  await page.close();
+});

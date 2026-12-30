@@ -42,7 +42,7 @@
   width: 100%;
   min-width: 0;
   font: 500 12px / 16px var(--sniptale-font-interface);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 .sniptale-workspace-inspector-categories > nav button {
   border: 0;

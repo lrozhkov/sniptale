@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { act } from 'react';
+import { renderThemeSurface } from './fixtures';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   assertContentPopoverTheme,
@@ -79,6 +81,65 @@ describe('design-system theme ownership surfaces', () => {
     );
     cleanupPreviewHarness = rendered.cleanup;
   }, 10000);
+
+  it('keeps per-mode overrides in the preview and rejects unreadable local updates', async () => {
+    const { DesignSystemThemeSurface, useDesignSystemThemeSurface } = await import('../theme');
+    function Harness() {
+      const { palette, setPreviewTheme } = useDesignSystemThemeSurface();
+      return (
+        <>
+          <button id="warm" onClick={() => palette.select('warm')}>
+            Warm
+          </button>
+          <button id="accent" onClick={() => palette.setAccent('#A33B09')}>
+            Accent
+          </button>
+          <button id="invalid" onClick={() => palette.setAccent('#FFFFFF')}>
+            Invalid
+          </button>
+          <button id="warning" onClick={() => palette.setAccent('#737373')}>
+            Reduced contrast
+          </button>
+          <button id="reset" onClick={() => palette.setAccent(null)}>
+            Reset
+          </button>
+          <ThemeSwitchHarness setPreviewTheme={setPreviewTheme} />
+        </>
+      );
+    }
+    const rendered = renderThemeSurface(
+      <DesignSystemThemeSurface>
+        <Harness />
+      </DesignSystemThemeSurface>
+    );
+    cleanupPreviewHarness = rendered.cleanup;
+    const host = rendered.container;
+    const click = (selector: string) =>
+      act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+    const surface = host.querySelector<HTMLElement>('[data-ui="design-system.theme-surface"]')!;
+    const value = (mode: string) =>
+      surface.style.getPropertyValue('--sniptale-palette-' + mode + '-accent');
+    await click('[data-ui="theme-switch.light"]');
+    const original = value('light');
+    await click('#warm');
+    const warm = value('light');
+    expect(warm).not.toBe(original);
+    await click('#accent');
+    expect(value('light')).toBe('#A33B09');
+    await click('#invalid');
+    expect(value('light')).toBe('#A33B09');
+    await click('#warning');
+    expect(value('light')).toBe('#A33B09');
+    await click('[data-ui="theme-switch.dark"]');
+    expect(surface.dataset['palette']).toBe('sniptale');
+    expect(value('light')).toBe('#A33B09');
+    await click('[data-ui="theme-switch.light"]');
+    expect(surface.dataset['palette']).toBe('warm');
+    await click('#reset');
+    expect(value('light')).toBe(warm);
+    expect(document.body.style.getPropertyValue('--sniptale-palette-light-accent')).toBe('');
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
+  });
 
   it('propagates the local theme onto portaled glass-select surfaces', async () => {
     const { DesignSystemThemeSurface, useDesignSystemThemeSurface } = await import('../theme');

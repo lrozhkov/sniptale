@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { isNativeAppTrusted, isNativeAppAutoConnectPaused } from '../native-app-trust';
+import { createInspectorDisclosureStore } from '../inspector-disclosures/store';
+import { isNativeAppTrusted, readNativeAppAutoConnectPause } from '../native-app-trust';
 
 import { EXPECTED_STORES } from '../infrastructure/indexed-db/core.stores.ts';
 import { AI_SECRET_UNLOCK_REQUESTS_STORAGE_KEY } from '../ai-settings/constants';
@@ -54,6 +55,36 @@ let deps: ReturnType<typeof createErasureDeps>;
 beforeEach(() => {
   deps = createErasureDeps();
 });
+
+it.each([true, false])(
+  'reopens inspector preferences after erasure with preservation %s',
+  async (preservePreferences) => {
+    const values: Record<string, unknown> = {};
+    const area = deps.browserStorageAreas.local;
+    area.get.mockImplementation(async () => ({ ...values }));
+    area.set.mockImplementation(async (items: Record<string, unknown>) => {
+      Object.assign(values, items);
+    });
+    area.remove.mockImplementation(async (keys) => {
+      for (const key of Array.isArray(keys) ? keys : [keys]) delete values[key];
+    });
+    const first = createInspectorDisclosureStore(area);
+    const view = JSON.stringify(['gallery:inspector', 'show-all']);
+    const group = JSON.stringify(['gallery:sequence-clip', 'speed:rate']);
+    await first.set(view, true);
+    await first.set(group, false);
+    expect(Object.keys(values)).toHaveLength(2);
+    const erased = await erasePersistentLocalExtensionData(
+      { includeAiProviderSecrets: false, preservePreferences },
+      deps
+    );
+    expect(erased.success).toBe(true);
+    const reopened = createInspectorDisclosureStore(area);
+    await Promise.all([reopened.load(view), reopened.load(group)]);
+    expect(reopened.read(view)).toBe(preservePreferences ? true : undefined);
+    expect(reopened.read(group)).toBe(preservePreferences ? false : undefined);
+  }
+);
 
 it('clears every IndexedDB store before removing browser storage keys', async () => {
   await erasePersistentLocalExtensionData(
@@ -325,9 +356,14 @@ it('erases private recovery records and claims through the canonical inventory',
   expect(session).toEqual({});
 });
 
-it.each([true, false])(
-  'removes native trust and session pause during actual erasure with preferences %s',
-  async (preservePreferences) => {
+it.each([
+  [true, true],
+  [false, true],
+  [true, 'incompatible-protocol'],
+  [false, 'extension-upgrade-required'],
+] as const)(
+  'removes native trust and session pause during actual erasure with preferences %s and pause %s',
+  async (preservePreferences, pause) => {
     const local: Record<string, unknown> = {
       'sniptale.nativeApp.trustedClient': {
         hostName: 'com.sniptale.native_host',
@@ -335,7 +371,7 @@ it.each([true, false])(
         trustVersion: 1,
       },
     };
-    const session: Record<string, unknown> = { 'sniptale.nativeApp.autoConnectPaused': true };
+    const session: Record<string, unknown> = { 'sniptale.nativeApp.autoConnectPaused': pause };
     for (const [area, values] of [
       [deps.browserStorageAreas.local, local],
       [deps.browserStorageAreas.session, session],
@@ -366,7 +402,7 @@ it.each([true, false])(
         'a'.repeat(64)
       )
     ).toBe(false);
-    expect(await isNativeAppAutoConnectPaused(deps.browserStorageAreas.session)).toBe(false);
+    expect(await readNativeAppAutoConnectPause(deps.browserStorageAreas.session)).toBe(false);
   }
 );
 it('removes shared protection with preferences retained', async () => {

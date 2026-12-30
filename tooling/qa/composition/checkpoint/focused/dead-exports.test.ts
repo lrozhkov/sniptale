@@ -49,6 +49,7 @@ it('triggers the graph-lane query from import-only and deleted product TypeScrip
     summary: { unusedTypeExportCount: 0, unusedValueExportCount: 0 },
   }));
 
+  const dependencyGraphRunner = vi.fn(async () => []);
   const result = await collectFocusedGraphLane(
     {
       existingTargetFiles: [targetFiles[0]],
@@ -56,10 +57,11 @@ it('triggers the graph-lane query from import-only and deleted product TypeScrip
     },
     {
       deadExportsRunner,
-      dependencyGraphRunner: async () => [],
+      dependencyGraphRunner,
     }
   );
 
+  expect(dependencyGraphRunner).toHaveBeenCalledWith(targetFiles);
   expect(deadExportsRunner).toHaveBeenCalledWith(targetFiles);
   expect(result.deadExportsStep).toMatchObject({ label: 'Dead exports', status: 'ok' });
 });

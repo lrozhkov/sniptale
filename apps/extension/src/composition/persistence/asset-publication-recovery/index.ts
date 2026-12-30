@@ -1,3 +1,4 @@
+import { fontPublicationAdapter } from '../font-library/publication';
 import { recoverNativeRecordingHistories } from '../recordings/native-history/recovery';
 import { retireJournalRecordingEventStages } from '../recordings/recording-events/staging';
 import { publishMediaHubLibraryChanged } from '../../../features/media-hub/events';
@@ -1058,6 +1059,7 @@ async function recoverPublications(
         imageWorkspacePublicationAdapter,
         videoProjectWorkspacePublicationAdapter,
         editorVectorPublicationAdapter,
+        fontPublicationAdapter,
         webSnapshotPublicationAdapter,
         syncReplicaPublicationAdapter,
       ];

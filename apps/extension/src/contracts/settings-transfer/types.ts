@@ -115,6 +115,8 @@ export type SettingsTransferMessage =
       decisions: Record<string, SettingsTransferConflictDecision>;
       fingerprint: string;
       destructiveConfirmed: boolean;
+      /** Only for a reviewed replacement with reduced contrast. Never part of a backup. */
+      contrastAcceptance?: string;
     };
 
 export type SettingsTransferResponse =

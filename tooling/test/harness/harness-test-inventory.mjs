@@ -8,6 +8,13 @@ const JSDOM_DIRECTIVE = '// @vitest-environment jsdom\n';
 const HARNESS_TEST_GLOB = 'tooling/**/*.{test,spec}.{ts,tsx}';
 const FORK_COMPATIBILITY_PATTERN = /(?:process\.chdir\s*\(|\bwithCwd\b)/u;
 const FORK_COMPATIBILITY_FILES = new Set([
+  // VM contexts do not propagate syncBuiltinESMExports to the named imports under test.
+  // Remove these entries when both read counters observe those imports in vmThreads.
+  'tooling/qa/guards/product-contracts/package-boundaries/check.test.ts',
+  'tooling/qa/policy/targets/verify-target-only-paths.test.ts',
+  // Tailwind calls module.registerHooks during the inline CSS build.
+  // Remove when the Vitest VM supports that Node API.
+  'tooling/test/harness/content-runtime-dependencies.test.ts',
   'tooling/ci/ci-contract.test.ts',
   'tooling/qa/wrappers/advisory.test.ts',
   'tooling/qa/guards/product-contracts/react/verify-react-transform.test.ts',
@@ -106,7 +113,14 @@ export function classifyHarnessTestFiles({ files, readFile }) {
 }
 
 export function collectHarnessTestInventory({ cwd = process.cwd() } = {}) {
-  const files = globSync(HARNESS_TEST_GLOB, { cwd, onlyFiles: true }).sort();
+  // Match unpartitioned Vitest discovery before reading sources or assigning weights.
+  const files = globSync(HARNESS_TEST_GLOB, {
+    cwd,
+    dot: true,
+    expandDirectories: false,
+    ignore: ['tooling/test/e2e/**/*.spec.ts', '**/node_modules/**'],
+    onlyFiles: true,
+  }).sort();
   return classifyHarnessTestFiles({
     files,
     readFile: (file) => fs.readFileSync(path.join(cwd, file), 'utf8'),

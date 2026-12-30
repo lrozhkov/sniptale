@@ -256,13 +256,26 @@ function laneContent(content: QuickEditAdvancedContent, track: QuickEditTrack) {
     }
     case 'originalAudio': {
       const { muted: _muted, ...authoredOriginal } = audio.original;
-      return [authoredOriginal, audio.originalSpeech];
+      return [
+        authoredOriginal,
+        audio.originalSpeech,
+        audio.speechEnhancement?.filter(
+          (item) => item.kind === 'original' || item.kind === 'occurrence'
+        ) ?? [],
+      ];
     }
     case 'voiceover':
     case 'music': {
       const roles = track === 'voiceover' ? (['voiceover'] as const) : reviewMusicRoles;
       return [
         audio[track],
+        ...(track === 'voiceover'
+          ? [
+              audio.speechEnhancement?.filter(
+                (item) => item.kind === 'voiceover' || item.kind === 'sound'
+              ) ?? [],
+            ]
+          : []),
         roles.map((role) => [
           audio.roleProcessing?.[role],
           audio.roleModes?.[role] ?? 'mix',
@@ -297,11 +310,16 @@ function graphicItems(content: QuickEditAdvancedContent, global: boolean) {
   const lane = content.annotationEffects;
   const belongs = (item: { graphicTrack?: string | null }) =>
     (item.graphicTrack === null) === global;
-  return [
+  const rows = [
     lane?.instances.filter(belongs) ?? [],
     lane?.shapeClips?.filter(belongs) ?? [],
     lane?.textClips?.filter(belongs) ?? [],
   ];
+  const members = new Set(rows.flat().map((item) => item.id));
+  const groups = lane?.graphicGroups?.filter((group) =>
+    group.members.some((id) => members.has(id))
+  );
+  return [...rows, groups ?? []];
 }
 
 /** Compare authored values only. Projected placement and display/mute toggles are excluded. */

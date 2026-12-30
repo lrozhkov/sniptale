@@ -1,5 +1,7 @@
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { isOwnedSnapshotViewerPage } from '../../../../features/tab-capabilities/url';
+import { getPreparationTarget } from '../../../../features/tab-capabilities/runtime';
+import { isGallerySenderUrl } from '../../../../platform/navigation/extension-pages/sender-url';
 import { createRouteErrorResponse } from '../../../routing-contracts/response';
 import { handleTriggerQuickAction } from '../actions.quick-action';
 import type { CaptureRouteCommandContext } from './types';
@@ -37,13 +39,18 @@ export function routeQuickActionMessage(args: CaptureRouteCommandContext): boole
       .catch((error: unknown) => args.context.sendResponse(createRouteErrorResponse(error)));
     return true;
   }
+  const { resolvedTabId, webSnapshotViewerPorts } = args.context;
+  const viewer = webSnapshotViewerPorts?.get(resolvedTabId);
+  const context = viewer?.port.sender?.frameId
+    ? { ...args.context, webSnapshotViewerPorts: new Map([[resolvedTabId, viewer]]) }
+    : args.context;
   const runtimeContextPromise =
     message.type === 'TRIGGER_QUICK_ACTION'
       ? loadQuickActionRuntimeContext(message.actionId)
       : loadScreenshotCaptureRuntimeContext(message.config);
   void runtimeContextPromise
     .then(async (runtimeContext) => {
-      await authorizePageAccess(args, runtimeContext.captureMode);
+      await authorizePageAccess({ ...args, context }, runtimeContext.captureMode);
       handleTriggerQuickAction(
         message.type === 'TRIGGER_QUICK_ACTION'
           ? message
@@ -53,7 +60,7 @@ export function routeQuickActionMessage(args: CaptureRouteCommandContext): boole
                 ? {}
                 : { desktopSelection: message.desktopSelection }),
             },
-        args.context,
+        context,
         runtimeContext
       );
     })
@@ -89,10 +96,18 @@ async function authorizePageAccess(
     return;
   }
   const tabId = args.context.resolvedTabId;
-  const tab = await browserTabs.get(tabId);
-  if (isOwnedSnapshotViewerPage(tab.url)) {
+  const current = await browserTabs.get(tabId);
+  const viewer = args.context.webSnapshotViewerPorts?.get(tabId);
+  if (viewer?.port.sender?.frameId) {
+    if (
+      args.routeArgs.webSnapshotViewerPorts?.get(tabId) !== viewer ||
+      getPreparationTarget(current, viewer.port.sender) === current
+    )
+      throw new Error('The Library viewer has closed.');
     return;
   }
+  if (isOwnedSnapshotViewerPage(current.url)) return;
+  if (isGallerySenderUrl(current.url)) throw new Error('The Library viewer is not ready.');
 
   const { pageAccessPort } = args.routeArgs;
   if (!pageAccessPort) {

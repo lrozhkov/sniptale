@@ -206,24 +206,22 @@ export function isVideoRecordingRuntimeState(value: unknown): value is VideoReco
 }
 
 export function isVideoProjectExportSettings(value: unknown): value is VideoProjectExportSettings {
-  if (
-    !(
-      isRecord(value) &&
-      isNumber(value['width']) &&
-      isNumber(value['height']) &&
-      isNumber(value['fps']) &&
-      isEnumValue(value['quality'], videoExportQualitySet) &&
-      isEnumValue(value['format'], videoExportFormatSet) &&
-      isBoolean(value['downloadAfterExport']) &&
-      isEnumValue(value['resolution'], videoResolutionPresetSet) &&
-      hasOptionalField(value, 'scope', (entry) => isEnumValue(entry, videoExportScopeSet)) &&
-      hasOptionalField(value, 'selectedClipIds', isStringArray) &&
-      hasOptionalField(value, 'burnInSubtitles', isBoolean) &&
-      hasOptionalField(value, 'subtitleSidecarFormats', isStringArray) &&
-      hasOptionalField(value, 'rangeStartSeconds', isNumber) &&
-      hasOptionalField(value, 'rangeEndSeconds', isNumber)
-    )
-  ) {
+  if (!(
+    isRecord(value) &&
+    isNumber(value['width']) &&
+    isNumber(value['height']) &&
+    isNumber(value['fps']) &&
+    isEnumValue(value['quality'], videoExportQualitySet) &&
+    isEnumValue(value['format'], videoExportFormatSet) &&
+    isBoolean(value['downloadAfterExport']) &&
+    isEnumValue(value['resolution'], videoResolutionPresetSet) &&
+    hasOptionalField(value, 'scope', (entry) => isEnumValue(entry, videoExportScopeSet)) &&
+    hasOptionalField(value, 'selectedClipIds', isStringArray) &&
+    hasOptionalField(value, 'burnInSubtitles', isBoolean) &&
+    hasOptionalField(value, 'subtitleSidecarFormats', isStringArray) &&
+    hasOptionalField(value, 'rangeStartSeconds', isNumber) &&
+    hasOptionalField(value, 'rangeEndSeconds', isNumber)
+  )) {
     return false;
   }
 

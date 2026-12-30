@@ -22,6 +22,7 @@ import {
   FlipVertical2,
   SlidersHorizontal,
   SquareDashedX,
+  SquareDashedMousePointer,
   X,
 } from 'lucide-react';
 import { translate, useAppLocale } from '../../../platform/i18n';
@@ -37,6 +38,7 @@ import {
   QuickOptionButton,
 } from '../../../ui/drawing-tools/parameter';
 import { rasterParameters, type RasterParameter } from '../../../features/editor/raster-parameters';
+import { NumericValueField } from '../../chrome/ui';
 import { CompactColorSelector } from '../../../ui/color-selector';
 
 type RasterSnapshot = ReturnType<EditorRasterRuntime['getSnapshot']>;
@@ -226,7 +228,24 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
           ))}
         </div>
       ) : null}
-      {tool === 'fill' || tool === 'brush' ? (
+      {snapshot.maskEditing ? (
+        <div className="flex items-center gap-1">
+          <span className="text-xs">{message('opacity')}</span>
+          <div className="w-[84px] shrink-0" data-ui="editor.raster.maskOpacity">
+            <NumericValueField
+              label={message('opacity')}
+              value={snapshot.maskOpacity ?? 100}
+              min={0}
+              max={100}
+              density="compact"
+              unit="%"
+              enterBehavior="blur"
+              keyboardStep
+              onChange={(value) => runtime.setMaskOpacity(value)}
+            />
+          </div>
+        </div>
+      ) : tool === 'fill' || tool === 'brush' ? (
         <CompactColorSelector
           className="editor-raster-color"
           pickerOnly
@@ -354,62 +373,75 @@ export function EditorRasterTools(props: {
       <ContentToolbarDivider />
       <CanvasToolButtons
         dataUi="editor.raster"
-        actions={tools.map(({ tool, name }) => ({
-          id: name,
-          label:
-            tool === 'select'
-              ? `${message(name)}\n${message('selectionModifierHint')}`
-              : message(name),
-          icon: <RasterGlyph icon={rasterToolIcons[tool]} size={18} />,
-          active: snapshot.tool === tool,
-          onSelect: () => {
-            if (snapshot.tool === tool) {
-              disclosure?.setCollapsedTool(disclosure.collapsedTool === tool ? null : tool);
-              return;
-            }
-            if (runtime.getSnapshot().busy) return;
-            disclosure?.setCollapsedTool(null);
-            runtime.selectTool(tool);
-          },
-        }))}
+        actions={tools
+          .filter(({ tool }) => !snapshot.filterMaskSelection || tool === 'select')
+          .filter(({ tool }) => !snapshot.maskEditing || tool === 'brush' || tool === 'erase')
+          .map(({ tool, name }) => ({
+            id: name,
+            label:
+              tool === 'select'
+                ? `${message(name)}\n${message('selectionModifierHint')}`
+                : message(name),
+            icon: <RasterGlyph icon={rasterToolIcons[tool]} size={18} />,
+            active: snapshot.tool === tool,
+            onSelect: () => {
+              if (snapshot.tool === tool) {
+                disclosure?.setCollapsedTool(disclosure.collapsedTool === tool ? null : tool);
+                return;
+              }
+              if (runtime.getSnapshot().busy) return;
+              disclosure?.setCollapsedTool(null);
+              runtime.selectTool(tool);
+            },
+          }))}
       />
       <ContentToolbarDivider />
-      <CanvasToolButtons
-        dataUi="editor.raster"
-        actions={[
-          {
-            id: 'flipHorizontal',
-            label: message('flipHorizontal'),
-            icon: <FlipHorizontal2 size={18} />,
-            onSelect: () => {
-              if (!runtime.getSnapshot().busy) void runtime.flipHorizontal();
-            },
-          },
-          {
-            id: 'flipVertical',
-            label: message('flipVertical'),
-            icon: <FlipVertical2 size={18} />,
-            onSelect: () => {
-              if (!runtime.getSnapshot().busy) void runtime.flipVertical();
-            },
-          },
-          {
-            id: 'adjustments',
-            label: message('adjustments'),
-            icon: <SlidersHorizontal size={18} />,
-            onSelect: () => {
-              if (!runtime.getSnapshot().busy && snapshot.targetId)
-                props.onOpenAdjustments?.(snapshot.targetId);
-            },
-          },
-        ]}
-      />
-      <ContentToolbarDivider />
+      {snapshot.filterMaskSelection ? (
+        <span className="text-xs">{translate('editor.layerEffects.filterMask')}</span>
+      ) : !snapshot.maskEditing ? (
+        <>
+          <CanvasToolButtons
+            dataUi="editor.raster"
+            actions={[
+              {
+                id: 'flipHorizontal',
+                label: message('flipHorizontal'),
+                icon: <FlipHorizontal2 size={18} />,
+                onSelect: () => {
+                  if (!runtime.getSnapshot().busy) void runtime.flipHorizontal();
+                },
+              },
+              {
+                id: 'flipVertical',
+                label: message('flipVertical'),
+                icon: <FlipVertical2 size={18} />,
+                onSelect: () => {
+                  if (!runtime.getSnapshot().busy) void runtime.flipVertical();
+                },
+              },
+              {
+                id: 'adjustments',
+                label: message('adjustments'),
+                icon: <SlidersHorizontal size={18} />,
+                onSelect: () => {
+                  if (!runtime.getSnapshot().busy && snapshot.targetId)
+                    props.onOpenAdjustments?.(snapshot.targetId);
+                },
+              },
+            ]}
+          />
+          <ContentToolbarDivider />
+        </>
+      ) : (
+        <span className="text-xs">{translate('editor.toolbar.layerMask')}</span>
+      )}
       <ContentToolbarButton
         dataUi="editor.raster.exit"
         title={message('exitEditing')}
         aria-label={message('exitEditing')}
-        onClick={() => runtime.finishEditing()}
+        onClick={() =>
+          snapshot.filterMaskSelection ? runtime.exitEditing() : runtime.finishEditing()
+        }
       >
         <Icon icon={editOffIcon} ssr aria-hidden width={18} height={18} />
       </ContentToolbarButton>
@@ -418,7 +450,13 @@ export function EditorRasterTools(props: {
 }
 
 /** Commands for the accepted pixel mask have their own contextual strip. */
-export function EditorRasterSelectionActions({ runtime }: { runtime: EditorRasterRuntime }) {
+export function EditorRasterSelectionActions({
+  runtime,
+  createMask,
+}: {
+  runtime: EditorRasterRuntime;
+  createMask?: (() => boolean) | null;
+}) {
   useAppLocale();
   const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
   if (!snapshot.editing || snapshot.selection === 'none') return null;
@@ -442,19 +480,46 @@ export function EditorRasterSelectionActions({ runtime }: { runtime: EditorRaste
       >
         <Icon icon={arrowsTransferIcon} ssr aria-hidden width={16} height={16} />
       </ContentToolbarButton>
-      <ContentToolbarButton
-        dataUi="editor.raster.copySelected"
-        tone="utility"
-        className={BUTTON_CLASS}
-        title={message('copySelected')}
-        aria-label={message('copySelected')}
-        disabled={!active}
-        onClick={() => {
-          if (!runtime.getSnapshot().busy) void runtime.copySelected();
-        }}
-      >
-        <Copy size={16} />
-      </ContentToolbarButton>
+      {snapshot.filterMaskSelection ? (
+        <ContentToolbarButton
+          dataUi="editor.raster.confirmFilterMask"
+          className="!h-7 !min-h-7 !w-auto shrink-0 gap-1 !px-2 text-xs whitespace-nowrap"
+          tone="utility"
+          title={translate('editor.layerEffects.filterMaskApply')}
+          disabled={!active || snapshot.busy || !createMask}
+          onClick={createMask ?? undefined}
+        >
+          <Check size={16} aria-hidden />
+          {translate('editor.layerEffects.filterMaskApply')}
+        </ContentToolbarButton>
+      ) : (
+        <ContentToolbarButton
+          dataUi="editor.raster.copySelected"
+          tone="utility"
+          className={BUTTON_CLASS}
+          title={message('copySelected')}
+          aria-label={message('copySelected')}
+          disabled={!active}
+          onClick={() => {
+            if (!runtime.getSnapshot().busy) void runtime.copySelected();
+          }}
+        >
+          <Copy size={16} />
+        </ContentToolbarButton>
+      )}
+      {!snapshot.filterMaskSelection && active && createMask ? (
+        <ContentToolbarButton
+          dataUi="editor.raster.createMask"
+          tone="utility"
+          className={BUTTON_CLASS}
+          title={message('createMask')}
+          aria-label={message('createMask')}
+          disabled={snapshot.busy}
+          onClick={createMask}
+        >
+          <SquareDashedMousePointer size={16} aria-hidden />
+        </ContentToolbarButton>
+      ) : null}
       <ContentToolbarButton
         dataUi="editor.raster.clearSelection"
         tone="utility"

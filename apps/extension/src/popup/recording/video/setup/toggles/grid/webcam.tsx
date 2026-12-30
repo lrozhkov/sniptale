@@ -19,7 +19,7 @@ export function VideoWebcamToggle({
       active={active}
       disabled={disabled}
       onClick={onToggleWebcam}
-      accentClassName="text-[var(--sniptale-color-technical)]"
+      accentClassName="text-[var(--sniptale-color-accent)]"
       geometry="square"
       inactiveDecoration="slash"
     />

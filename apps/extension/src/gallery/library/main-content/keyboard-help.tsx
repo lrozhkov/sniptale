@@ -5,6 +5,7 @@ import {
   KeyboardShortcutsDialog,
   type KeyboardCommand,
 } from '../../../ui/keyboard-shortcuts-dialog';
+import { InteractionSwitches } from '../../../ui/native-hints/preferences';
 import { translate } from '../../../platform/i18n';
 import { getGalleryPrimaryShortcut } from '../keyboard/shortcut-labels';
 
@@ -15,9 +16,9 @@ export function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
     [translate('gallery.keyboard.range'), 'Shift + ← ↑ ↓ →'],
     [translate('gallery.keyboard.toggle'), 'Space'],
     [translate('gallery.keyboard.open'), 'Enter'],
-    [translate('gallery.app.selectAllResults'), getGalleryPrimaryShortcut('A')],
+    [translate('gallery.app.selectAllResults'), getGalleryPrimaryShortcut('A').keys],
     [translate('gallery.app.clearSelection'), 'Escape'],
-    [translate('gallery.app.searchLabel'), getGalleryPrimaryShortcut('F')],
+    [translate('gallery.app.searchLabel'), getGalleryPrimaryShortcut('F').keys],
     [translate('common.actions.delete'), 'Del'],
   ];
   const preview: KeyboardCommand[] = [
@@ -50,6 +51,7 @@ export function GalleryKeyboardHelpDialog(props: { onClose(): void }) {
       copiedLabel={translate('gallery.preview.copied')}
       copyFailedLabel={translate('gallery.videoReview.keyboardCopyFailed')}
       showCopyFallback
+      preferences={<InteractionSwitches mode="all" />}
       onClose={props.onClose}
     >
       <KeyboardCommandSection title={listTitle} commands={list} className="min-w-0" />

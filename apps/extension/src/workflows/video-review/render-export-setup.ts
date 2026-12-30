@@ -20,14 +20,13 @@ export async function prepareReviewFrameDecorations(
   exportEnhancer?: ExportEnhancer,
   plannedMainTimes?: () => Iterable<number>
 ) {
-  const maximumLeasedFrames: 1 | 2 =
-    !args.frameProbe && !exportEnhancer && args.renderSettings?.frameRateMode !== 'adaptive'
-      ? 2
-      : 1;
+  const maximumLeasedFrames: 1 | 2 = !args.frameProbe && !exportEnhancer ? 2 : 1;
   return {
     main: await createReviewPresentationMain({
       renderer: 'gpu',
+      requiredFonts: 'range',
       preparedScene: !exportEnhancer,
+      cacheExportShadow: !exportEnhancer,
       maximumLeasedFrames,
       ...(maximumLeasedFrames === 2 ? { maximumInFlight: 2 } : {}),
       transitionFrameRetention: 'transition',
@@ -46,25 +45,32 @@ export async function prepareReviewFrameDecorations(
   };
 }
 
+// A muxer FPS hint rounds timestamps and durations to full ticks, including short edit tails.
+function needsExactTiming({ windows, fps }: ReviewRenderPreparation) {
+  return windows.some(({ segment }) => {
+    const end = segment.resultEnd * fps;
+    return Math.abs(end - Math.round(end)) > 1e-9;
+  });
+}
+
 /** Both direct output and independently encoded checkpoint chunks use the admitted profile. */
 export function reviewFrameVideoSettings(
   args: ReviewFrameExportInput,
   preparation: ReviewRenderPreparation,
   dimensions: Dimensions
 ): ReviewSampleVideoSettings {
+  const size = { fps: preparation.fps, ...dimensions.backing };
+  const bitrate =
+    args.renderSettings?.videoBitrate ??
+    resolveReviewRenderBitrate(size, args.renderSettings?.quality);
   return {
     codec: preparation.codec,
     quality: preparation.quality,
-    fullCodecString: resolveReviewVideoEncoderConfig(preparation.codec, {
-      ...dimensions.backing,
-      fps: preparation.fps,
-    }).codec,
+    ...(args.renderSettings?.videoBitrate ? { variableOnly: true } : {}),
+    fullCodecString: resolveReviewVideoEncoderConfig(preparation.codec, { ...size, bitrate }).codec,
     frameRate: preparation.fps,
-    frameRateMode: args.renderSettings?.frameRateMode,
-    bitrate: resolveReviewRenderBitrate(
-      { fps: preparation.fps, ...dimensions.backing },
-      args.renderSettings?.quality
-    ),
+    preserveFrameTiming: needsExactTiming(preparation),
+    bitrate,
   };
 }
 
@@ -86,7 +92,12 @@ export function createReviewFrameOutput(
         signal: args.signal,
         ...(args.provenance ? { provenance: args.provenance } : {}),
         ...(checkpoint
-          ? { packetVideo: { codec: preparation.codec, frameRate: preparation.fps } }
+          ? {
+              packetVideo: {
+                codec: preparation.codec,
+                ...(needsExactTiming(preparation) ? {} : { frameRate: preparation.fps }),
+              },
+            }
           : { sampleVideo: reviewFrameVideoSettings(args, preparation, source.dimensions) }),
         onAudioPacket,
       });

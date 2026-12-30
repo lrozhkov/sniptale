@@ -1,5 +1,4 @@
 import { type ReviewOriginal } from './original-source';
-import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   createAudioProcessingWorklet,
@@ -7,8 +6,12 @@ import {
 } from '../../features/video/audio/effects/worklet-node';
 import {
   createReviewAudioClipCanonicalSource,
+  createReviewProcessedClip,
+  dryProcessing,
   hasReviewAudioProcessing,
+  reviewDspConfiguration,
 } from './audio-clip-processing';
+import type { ReviewMaster, ReviewMasterOutput } from './audio-master';
 import {
   decodeReviewAudioClipBuffer,
   openReviewAudioClipSource,
@@ -16,12 +19,12 @@ import {
 } from './audio-clip-source';
 import { createReviewPlaybackOriginalSource } from './audio-playback-original-source';
 import { renderTempoBuffer } from '../../features/video/audio/tempo-buffer';
-import type {
-  QuickEditAudioPlanEntry,
-  QuickEditClipSchedule,
+import {
+  audioTempoClock,
+  type QuickEditAudioPlanEntry,
+  type QuickEditClipSchedule,
 } from '../../features/video/review/advanced/audio-plan';
 
-const dryProcessing: AudioProcessing = { version: 1, bypassed: true, effects: [] };
 const audioLogger = createLogger({ namespace: 'video-review.audio-processing' });
 function reportAudioProcessingFailure(
   stage: 'resume' | 'decode' | 'source' | 'worklet' | 'prime' | 'start' | 'stream',
@@ -99,6 +102,8 @@ export interface ReviewAudioClockSample {
   readonly nativeDryMuted?: boolean;
 }
 export interface ReviewAudioEngine {
+  /** Shared audible bus and its display-only meter. */
+  readonly master?: Pick<ReviewMasterOutput, 'prepare' | 'start' | 'stop'>;
   now(): number;
   /** Borrow one running context without creating a graph or changing scheduling time. */
   readActiveClock?(): ReviewAudioClockSample | null;
@@ -310,6 +315,7 @@ export function readAudioContextOutputDelay(context: AudioContext | null): numbe
 export function createReviewAudioEngine(
   element: HTMLMediaElement | null,
   dependencies: {
+    master?: ReviewMaster | undefined;
     openSource?: typeof openReviewAudioClipSource;
     createWorklet?: typeof createAudioProcessingWorklet;
   } = {}
@@ -339,17 +345,26 @@ export function createReviewAudioEngine(
     originalSource = source;
     originalGain = context.createGain();
     source.connect(originalGain);
-    originalGain.connect(context.destination);
   }
   const output = context.createGain();
   output.gain.value = 1;
-  output.connect(context.destination);
+  const master = dependencies.master?.connect(context);
+  const destination = master?.input ?? context.destination;
+  originalGain?.connect(destination);
+  output.connect(destination);
+  let monitor: GainNode | undefined;
   if (import.meta.env.MODE === 'standalone') {
     const viewer = globalThis as typeof globalThis & {
       sniptalePreviewMix?: (mix: GainNode, original: GainNode | null) => void;
     };
-    viewer.sniptalePreviewMix?.(output, originalGain);
+    if (master && viewer.sniptalePreviewMix) {
+      // The standalone listener can mute its monitor without touching the project meter.
+      monitor = context.createGain();
+      monitor.connect(context.destination);
+    }
+    viewer.sniptalePreviewMix?.(monitor ?? output, monitor ? null : originalGain);
   }
+  master?.output.connect(monitor ?? context.destination);
   const handles = new Set<OwnedAudioHandle>();
   const decoding = new AbortController();
   const openSource = dependencies.openSource ?? openReviewAudioClipSource;
@@ -361,6 +376,7 @@ export function createReviewAudioEngine(
     for (const handle of handles) handle.stop();
   };
   return {
+    ...(master ? { master } : {}),
     now: () => context.currentTime,
     readActiveClock,
     resume: () => context.resume(),
@@ -376,9 +392,17 @@ export function createReviewAudioEngine(
     prepareClip: async (buffer, entry, signal) => {
       const rate = entry.playbackRate ?? 1;
       if (rate === 1) return buffer;
+      const sourceSeconds = audioTempoClock(entry.ramp);
       const prepared = await renderTempoBuffer(
         browserBuffer(buffer),
-        { start: entry.sourceOffset, duration: entry.duration * rate, rate },
+        {
+          start: entry.sourceOffset,
+          duration: entry.ramp
+            ? entry.ramp.sourceEnd - entry.ramp.sourceStart
+            : entry.duration * rate,
+          rate,
+          ...(sourceSeconds && { motion: { sourceSeconds, duration: entry.duration } }),
+        },
         signal
       );
       signal.throwIfAborted();
@@ -498,10 +522,31 @@ export function createReviewAudioEngine(
         reportStage('decode', stageStartedAt);
         stage = 'source';
         stageStartedAt = onStage ? performance.now() : 0;
-        reader = createReviewAudioClipCanonicalSource(entry, decoder, signal);
-        reportStage('source', stageStartedAt);
         const rate = entry.playbackRate ?? 1;
         const durationFrames = Math.round(entry.duration * 48000);
+        if (entry.ramp) {
+          // Share the export renderer and feed result-time pages to the existing Worklet.
+          // Its identity route schedules those pages without applying DSP or tempo twice.
+          const channels = decoder.numberOfChannels;
+          if (channels !== 1 && channels !== 2)
+            throw new Error('Audio processing supports mono and stereo sources only.');
+          const renderer = await createReviewProcessedClip(
+            { ...entry, audioProcessing: processing },
+            decoder,
+            signal
+          );
+          if (closed) {
+            renderer.dispose();
+            throw new Error('Processed audio preparation is closed.');
+          }
+          reader = {
+            channels,
+            lengthFrames: durationFrames,
+            read: renderer.render,
+            dispose: renderer.dispose,
+          };
+        } else reader = createReviewAudioClipCanonicalSource(entry, decoder, signal);
+        reportStage('source', stageStartedAt);
         const startFrame = Math.max(0, Math.min(durationFrames - 1, Math.round(elapsed * 48000)));
         stage = 'worklet';
         stageStartedAt = onStage ? performance.now() : 0;
@@ -513,8 +558,8 @@ export function createReviewAudioEngine(
             read: reader.read,
             dispose: releaseSource,
           },
-          processing,
-          rate,
+          processing: entry.ramp ? dryProcessing : reviewDspConfiguration(processing),
+          rate: entry.ramp ? 1 : rate,
           durationFrames,
           generation: 1,
           signal,
@@ -545,15 +590,13 @@ export function createReviewAudioEngine(
               throw new Error('Processed audio placement is unavailable.');
             const when = Math.max(schedule.when, context.currentTime + 256 / 48000);
             const skipped = when - schedule.when;
-            const from = Math.round(
-              ((schedule.offset - entry.sourceOffset) / rate + skipped) * 48000
-            );
-            const end = Math.min(
-              durationFrames,
-              Math.round(
-                ((schedule.offset - entry.sourceOffset + schedule.duration) / rate) * 48000
-              )
-            );
+            const relative = schedule.offset - entry.sourceOffset;
+            const elapsed = schedule.result?.offset ?? relative / rate;
+            const until = schedule.result
+              ? elapsed + schedule.result.duration
+              : (relative + schedule.duration) / rate;
+            const from = Math.round((elapsed + skipped) * 48000);
+            const end = Math.min(durationFrames, Math.round(until * 48000));
             if (end <= from) {
               handle.stop();
               return handle;
@@ -630,6 +673,8 @@ export function createReviewAudioEngine(
       originalDryGate?.disconnect();
       originalGain?.disconnect();
       output.disconnect();
+      master?.dispose();
+      monitor?.disconnect();
       void context.close().catch(() => undefined);
     },
   };

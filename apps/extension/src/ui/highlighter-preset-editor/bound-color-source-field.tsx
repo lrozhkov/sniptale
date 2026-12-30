@@ -35,13 +35,6 @@ interface BoundColorSourceFieldProps<TSource extends string = string> {
   sourceAriaLabel?: string | undefined;
 }
 
-const CHECKERBOARD_BACKGROUND = [
-  'linear-gradient(45deg, rgba(128, 128, 128, 0.22) 25%, transparent 25%,',
-  'transparent 75%, rgba(128, 128, 128, 0.22) 75%) 0 0 / 8px 8px,',
-  'linear-gradient(45deg, rgba(128, 128, 128, 0.22) 25%, transparent 25%,',
-  'transparent 75%, rgba(128, 128, 128, 0.22) 75%) 4px 4px / 8px 8px',
-].join(' ');
-
 /** Direct color-source selector with editable picker for custom values and read-only preview swatch. */
 export function BoundColorSourceField<TSource extends string = string>(
   props: BoundColorSourceFieldProps<TSource>
@@ -164,7 +157,10 @@ export function BoundColorSourceField<TSource extends string = string>(
                 data-resolved-color={props.resolvedColor}
                 data-ui="shared.highlighter-preset-editor.bound-color-preview"
                 role="img"
-                style={{ background: CHECKERBOARD_BACKGROUND }}
+                style={{
+                  backgroundImage: 'var(--sniptale-swatch-checkerboard)',
+                  backgroundSize: '8px 8px',
+                }}
                 title={props.resolvedColor}
               >
                 <span

@@ -1,11 +1,31 @@
 import { ReviewButton } from './controls';
 import type { useLoadedReview, useReviewSnapshot } from './use-session';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ArrowLeft, CircleAlert, Info, LoaderCircle, X } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef } from 'react';
-import { translate } from '../../platform/i18n';
-import { reviewOriginalAudioFeedbackMessage } from './original-audio-feedback';
+import { ProductToast } from '@sniptale/ui/product-feedback/toast';
+import { ArrowLeft, ChevronRight, CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { translate, type AppLocale } from '../../platform/i18n';
 import type { ReviewTransportFailure } from './transport';
+import {
+  initialFeedback,
+  reviewFeedbackState,
+  type FeedbackEvent,
+  type FeedbackState,
+  type ReviewToastTone,
+} from './feedback-state';
+import './feedback.css';
 
 /** Preserve the failing resource class when transport failures reach the preview curtain. */
 export function reviewPlaybackFailureMessage(failure: ReviewTransportFailure) {
@@ -17,81 +37,6 @@ export function reviewPlaybackFailureMessage(failure: ReviewTransportFailure) {
         : failure.reason
           ? 'gallery.videoReview.actionAudioResource'
           : 'gallery.videoReview.audioPlaybackFailed'
-  );
-}
-
-/** Action feedback stays in the modal; dismissing it never changes document recovery state. */
-export function ReviewFeedback({
-  message,
-  info,
-  originalFeedback,
-  onDismiss,
-}: {
-  message: string | null;
-  info?: boolean | undefined;
-  originalFeedback: Parameters<typeof reviewOriginalAudioFeedbackMessage>[0];
-  onDismiss(): void;
-}) {
-  const text = message ?? reviewOriginalAudioFeedbackMessage(originalFeedback);
-  const notice = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!text) return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && !notice.current?.contains(active)) {
-      trigger.current = active;
-    }
-  }, [text]);
-  const dismiss = () => {
-    if (notice.current?.contains(document.activeElement) && trigger.current?.isConnected) {
-      trigger.current.focus({ preventScroll: true });
-    }
-    onDismiss();
-  };
-  if (!text) return null;
-  return (
-    <div
-      ref={notice}
-      data-ui="gallery.videoReview.feedback"
-      role={info ? 'status' : 'alert'}
-      aria-atomic="true"
-      className="pointer-events-auto flex shrink-0 items-start gap-3 border-b
-        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel-glass)] p-3
-        text-sm text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-sm)]
-        backdrop-blur-[var(--sniptale-glass-blur)]"
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          dismiss();
-        }
-      }}
-    >
-      {info ? (
-        <Info
-          size={20}
-          aria-hidden="true"
-          className="mt-0.5 shrink-0 text-[var(--sniptale-color-text-secondary)]"
-        />
-      ) : (
-        <CircleAlert
-          size={20}
-          aria-hidden="true"
-          className="mt-0.5 shrink-0 text-[var(--sniptale-color-danger)]"
-        />
-      )}
-      <p className="min-w-0 flex-1 self-center">{text}</p>
-      <ContentToolbarButton
-        type="button"
-        tone="utility"
-        size="compact"
-        className="shrink-0"
-        title={translate('gallery.videoReview.dismissFeedback')}
-        onClick={dismiss}
-      >
-        <X size={16} aria-hidden="true" />
-      </ContentToolbarButton>
-    </div>
   );
 }
 
@@ -161,26 +106,268 @@ export function ReviewLoadStatus({
   );
 }
 
-export const MoveFeedbackContext = createContext<{
-  message: string;
-  info?: boolean;
-  dismiss: () => void;
+const FOCUS_HIDDEN_SELECTOR = '[hidden],[aria-hidden="true"],[inert],fieldset:disabled';
+const PREVIEW_FOCUSABLE_SELECTOR =
+  'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]';
+
+function isUsableFocusTarget(
+  element: HTMLElement | null,
+  notice: HTMLElement | null
+): element is HTMLElement {
+  if (!element || !element.isConnected || element === document.body || notice?.contains(element)) {
+    return false;
+  }
+  if (element.closest(FOCUS_HIDDEN_SELECTOR)) return false;
+  return !('disabled' in element && Boolean((element as HTMLButtonElement).disabled));
+}
+
+function findPreviewFallbackFocus(notice: HTMLElement): HTMLElement | null {
+  const container =
+    notice.closest<HTMLElement>('[data-ui="gallery.videoReview.previewFrame"]') ??
+    notice.closest<HTMLElement>('[data-ui="gallery.videoReview.workspaceSurface"]') ??
+    notice.parentElement;
+  if (!container) return null;
+  const control =
+    Array.from(container.querySelectorAll<HTMLElement>(PREVIEW_FOCUSABLE_SELECTOR)).find((el) =>
+      isUsableFocusTarget(el, notice)
+    ) ?? null;
+  if (control) return control;
+  if (!container.hasAttribute('tabindex')) container.tabIndex = -1;
+  return container;
+}
+
+const Events = createContext<Dispatch<FeedbackEvent> | null>(null);
+const Display = createContext<{
+  state: FeedbackState;
+  target: HTMLDivElement | null;
+  mount(target: HTMLDivElement | null): void;
+  focusNext: { current: boolean };
+  locale?: AppLocale | undefined;
 } | null>(null);
-export function ReviewMoveFeedback() {
-  const notice = useContext(MoveFeedbackContext);
-  if (!notice) return null;
+
+/** Keep the notification lifetime inside one mounted editor, including fullscreen. */
+export function ReviewFeedbackProvider({
+  children,
+  locale,
+}: {
+  children: ReactNode;
+  locale?: AppLocale;
+}) {
+  const [state, dispatch] = useReducer(reviewFeedbackState, initialFeedback);
+  const [target, mount] = useState<HTMLDivElement | null>(null);
+  const focusNext = useRef(false);
+  return (
+    <Events value={dispatch}>
+      <Display value={{ state, target, mount, locale, focusNext }}>{children}</Display>
+    </Events>
+  );
+}
+
+/** Emit once per user action, even for an identical repeated refusal. */
+export function useReviewToast() {
+  const dispatch = useContext(Events);
+  return useCallback(
+    (tone: ReviewToastTone, message: string) => {
+      dispatch?.({ type: 'toast', tone, message });
+    },
+    [dispatch]
+  );
+}
+
+export function ReviewFeedbackHost() {
+  const display = useContext(Display);
+  const dispatch = useContext(Events);
+  const toast = display?.state.toast;
+  const expire = useCallback(() => {
+    if (toast) dispatch?.({ type: 'expire', revision: toast.revision });
+  }, [dispatch, toast]);
+  if (!display) return null;
+  const { state, locale } = display;
+  const first = state.issues[0];
+  return (
+    <>
+      <div ref={display.mount} className="review-feedback-top">
+        {!state.active && first && (
+          <ContentToolbarButton
+            tone="utility"
+            size="compact"
+            data-local-space-activation="true"
+            aria-label={translate('gallery.videoReview.showIssues', locale)}
+            title={translate('gallery.videoReview.showIssues', locale)}
+            onClick={() => {
+              display.focusNext.current = true;
+              dispatch?.({ type: 'select', id: first.id });
+            }}
+          >
+            {first.priority === 1 ? (
+              <TriangleAlert
+                size={16}
+                aria-hidden
+                className="text-[var(--sniptale-color-warning)]"
+              />
+            ) : (
+              <CircleAlert size={16} aria-hidden className="text-[var(--sniptale-color-danger)]" />
+            )}
+            {new Set(state.issues.map((issue) => issue.id)).size}
+          </ContentToolbarButton>
+        )}
+      </div>
+      {toast && (
+        <div data-ui="gallery.videoReview.feedback" className="review-feedback-bottom">
+          <ProductToast
+            key={toast.revision}
+            tone={toast.tone}
+            message={toast.message}
+            duration={toast.tone === 'warning' ? 5000 : 3000}
+            onClose={expire}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+type IssueProps = {
+  id: string;
+  tone: 'error' | 'warning';
+  priority?: 'save';
+  children: ReactNode;
+  actions?: ReactNode;
+  dataUi?: string;
+  dismissUi?: string;
+  onDismiss?: () => void;
+};
+
+/** The source keeps its own recovery commands and React context when placed over the preview. */
+export function ReviewIssue(props: IssueProps) {
+  const display = useContext(Display);
+  const dispatch = useContext(Events);
+  const source = useId();
+  const { id, tone, priority } = props;
+  useLayoutEffect(() => {
+    if (!dispatch) return;
+    dispatch({
+      type: 'show',
+      issue: { source, id, priority: priority === 'save' ? 3 : tone === 'error' ? 2 : 1 },
+    });
+    return () => dispatch({ type: 'resolve', source });
+  }, [dispatch, id, priority, source, tone]);
+  if (!display) return <IssuePanel {...props} />;
+  const { state, target } = display;
+  if (
+    !target ||
+    state.active !== id ||
+    state.issues.find((item) => item.id === id)?.source !== source
+  )
+    return null;
+  return createPortal(<IssuePanel {...props} />, target);
+}
+
+function IssuePanel(props: IssueProps) {
+  const display = useContext(Display);
+  const dispatch = useContext(Events);
+  const ids = [...new Set(display?.state.issues.map((item) => item.id))];
+  const index = ids.indexOf(props.id);
+  const focusNext = display?.focusNext;
+  const prior = useRef<HTMLElement | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && isUsableFocusTarget(active, panel.current))
+      prior.current = active;
+    if (focusNext?.current) {
+      focusNext.current = false;
+      panel.current
+        ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+        ?.focus({ preventScroll: true });
+    }
+  }, [focusNext]);
+  const dismiss = () => {
+    const notice = panel.current;
+    if (notice?.contains(document.activeElement)) {
+      const destination = isUsableFocusTarget(prior.current, notice)
+        ? prior.current
+        : findPreviewFallbackFocus(notice);
+      destination?.focus({ preventScroll: true });
+    }
+    if (props.onDismiss) props.onDismiss();
+    else dispatch?.({ type: 'collapse', id: props.id });
+  };
+  const Icon = props.tone === 'error' ? CircleAlert : TriangleAlert;
+  const label = translate('gallery.videoReview.dismissFeedback', display?.locale);
   return (
     <div
-      className="pointer-events-none absolute inset-x-3 bottom-3 z-[42] mx-auto
-                max-h-full w-fit max-w-[min(calc(100%_-_1.5rem),32rem)]
-                overflow-auto rounded-[var(--sniptale-radius-sm)]"
+      ref={panel}
+      role={props.tone === 'error' ? 'alert' : 'status'}
+      data-ui={props.dataUi ?? 'gallery.videoReview.issue'}
+      data-tone={props.tone}
+      data-review-issue={props.id}
+      className="review-feedback-issue"
+      onFocus={(event) => {
+        const from = event.relatedTarget;
+        if (from instanceof HTMLElement && isUsableFocusTarget(from, panel.current))
+          prior.current = from;
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          dismiss();
+        }
+      }}
     >
-      <ReviewFeedback
-        info={notice.info}
-        message={notice.message}
-        originalFeedback={null}
-        onDismiss={notice.dismiss}
-      />
+      <Icon size={18} aria-hidden />
+      <div className="review-feedback-content">
+        <div className="review-feedback-message">{props.children}</div>
+        {props.actions && <div className="review-feedback-actions">{props.actions}</div>}
+      </div>
+      {ids.length > 1 && (
+        <ContentToolbarButton
+          tone="utility"
+          size="compact"
+          data-local-space-activation="true"
+          aria-label={translate('gallery.videoReview.nextIssue', display?.locale)}
+          title={translate('gallery.videoReview.nextIssue', display?.locale)}
+          onClick={() => {
+            if (focusNext) focusNext.current = true;
+            dispatch?.({ type: 'select', id: ids[(index + 1) % ids.length]! });
+          }}
+        >
+          {index + 1}/{ids.length}
+          <ChevronRight size={14} aria-hidden />
+        </ContentToolbarButton>
+      )}
+      {(props.onDismiss || dispatch) && (
+        <ContentToolbarButton
+          {...(props.dismissUi && { dataUi: props.dismissUi })}
+          data-local-space-activation="true"
+          type="button"
+          tone="utility"
+          size="compact"
+          aria-label={label}
+          title={label}
+          onClick={dismiss}
+        >
+          <X size={16} aria-hidden />
+        </ContentToolbarButton>
+      )}
     </div>
+  );
+}
+
+export function ReviewHistoryIssue({ retry }: { retry: (() => void) | undefined }) {
+  return (
+    <ReviewIssue
+      id="history"
+      tone="error"
+      dataUi="gallery.videoReview.previewNotices"
+      actions={
+        retry && <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+      }
+    >
+      {translate('gallery.videoReview.recordingHistoryFailed')}
+    </ReviewIssue>
   );
 }

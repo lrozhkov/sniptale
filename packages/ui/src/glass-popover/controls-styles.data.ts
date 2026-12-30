@@ -44,7 +44,7 @@ export const glassPopoverControlsStyles = `
   height: 30px;
   padding: 0;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -74,7 +74,7 @@ export const glassPopoverControlsStyles = `
   min-height: 32px;
   padding: 7px 10px;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   font-size: 12px;
   font-weight: 500;
   text-align: center;
@@ -116,7 +116,7 @@ export const glassPopoverControlsStyles = `
     var(--sniptale-color-surface-panel) 86%
   );
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sniptale-color-border-subtle) 40%, transparent);
 }
 .sniptale-glass-preset-item:hover {

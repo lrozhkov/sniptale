@@ -28,6 +28,7 @@ const definitions: readonly Definition[] = [
       inspector,
       'stepper',
       'slider-input',
+      'curve',
       'dimensions',
       'toolbar-values',
       'numeric-row',

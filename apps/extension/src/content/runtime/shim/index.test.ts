@@ -24,15 +24,19 @@ vi.mock('@sniptale/platform/browser/content-runtime-shim', () => ({
     subscribeToStorageChanges: mocks.subscribe,
   },
 }));
-vi.mock('./preferences', () => ({ createShimPreferencesLoader: () => mocks.load }));
+vi.mock('./preferences', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./preferences')>()),
+  createShimPreferencesLoader: () => mocks.load,
+}));
 vi.mock('./launcher', () => ({ createShimLauncher: mocks.view }));
-vi.mock('../entrypoint/markers', () => ({
+vi.mock('../entrypoint/markers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../entrypoint/markers')>()),
   isFullContentRuntimeMounted: mocks.full,
   requestFullContentRuntimeRelease: mocks.release,
 }));
 vi.mock('./quick-actions', () => ({
   loadShimQuickActions: mocks.actions,
-  shimQuickActionStorage: {},
+  shimQuickActionStorage: { canObserveChanges: () => false },
 }));
 vi.mock('./transport/wakeup', () => ({ wakeContentRuntimeFromShim: mocks.wake }));
 vi.mock('./transport/launcher', () => ({
@@ -40,6 +44,7 @@ vi.mock('./transport/launcher', () => ({
   savePageCornerFromShim: mocks.save,
 }));
 vi.mock('./transport/quick-action', () => ({ triggerQuickActionFromShim: mocks.trigger }));
+vi.mock('../../platform/trusted-events', () => ({ isTrustedKeyboardEvent: () => true }));
 vi.mock('../../platform/quick-action-hotkeys', () => ({
   createQuickActionHotkeyRuntime: mocks.hotkeys,
 }));
@@ -178,11 +183,11 @@ it('latest storage reload wins over an older completed read', async () => {
       })
   );
   const changed = mocks.subscribe.mock.calls[0]![0];
-  changed();
+  changed({ sniptale_settings: {} }, 'sync');
   const newest = presentation();
   newest.preferences.corner = 'top-left';
   mocks.load.mockResolvedValue(newest);
-  changed();
+  changed({ sniptale_settings: {} }, 'sync');
   await flush();
   old(presentation());
   await flush();
@@ -231,4 +236,103 @@ it('returns a retryable group after failed quick action rollback', async () => {
   expect(mocks.release).toHaveBeenCalledOnce();
   expect(mocks.view).toHaveBeenCalledTimes(2);
   expect(mocks.view.mock.calls[1]![0].failed).toBe(true);
+});
+
+it('leaves Ctrl+A to the private search after marker substitution until the full owner releases', async () => {
+  const markers =
+    await vi.importActual<typeof import('../entrypoint/markers')>('../entrypoint/markers');
+  const lifecycle = await import('../entrypoint/lifecycle');
+  const { createQuickActionHotkeyRuntime } = await vi.importActual<
+    typeof import('../../platform/quick-action-hotkeys')
+  >('../../platform/quick-action-hotkeys');
+  mocks.full.mockImplementation(markers.isFullContentRuntimeMounted);
+  mocks.hotkeys.mockImplementation(createQuickActionHotkeyRuntime);
+  const action = {
+    id: 'capture',
+    status: true,
+    hotkey: { key: 'a', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false },
+  };
+  mocks.actions.mockResolvedValue([action]);
+  const host = document.body.appendChild(document.createElement('div'));
+  host.id = markers.CONTENT_RUNTIME_HOST_ID;
+  host.setAttribute(markers.CONTENT_RUNTIME_MARKER_ATTRIBUTE, 'active');
+  const menu = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('div'));
+  const input = menu.attachShadow({ mode: 'closed' }).appendChild(document.createElement('input'));
+  lifecycle.registerContentRuntimeCleanup(() => host.remove());
+  const selectAll = () =>
+    new KeyboardEvent('keydown', {
+      key: 'a',
+      ctrlKey: true,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+  try {
+    await import('.');
+    await flush();
+    expect(mocks.hotkeys).not.toHaveBeenCalled();
+    const duplicate = document.createElement('div');
+    duplicate.id = host.id;
+    document.body.prepend(duplicate);
+    host.removeAttribute(markers.CONTENT_RUNTIME_MARKER_ATTRIBUTE);
+    await flush();
+    expect(mocks.hotkeys).toHaveBeenCalledOnce();
+    input.focus();
+    expect(input.dispatchEvent(selectAll())).toBe(true);
+    await flush();
+    expect(mocks.trigger).not.toHaveBeenCalled();
+    markers.installContentRuntimeReleaseGuard(async () => true);
+    expect(await markers.requestFullContentRuntimeRelease()).toBe(true);
+    await flush();
+    expect(window.dispatchEvent(selectAll())).toBe(false);
+    await flush();
+    expect(mocks.trigger).toHaveBeenCalledExactlyOnceWith(action);
+  } finally {
+    lifecycle.disposeExistingContentRuntime();
+  }
+});
+
+it('reuses the live launcher and pending action read for accepted palette changes and removal', async () => {
+  const unsubscribe = vi.fn();
+  mocks.subscribe.mockReturnValue(unsubscribe);
+  await import('.');
+  await flush();
+  const changed = mocks.subscribe.mock.calls[0]![0];
+  const palette = 'sniptale-interface-palettes';
+  changed({ [palette]: {} }, 'sync');
+  changed({ unrelated: {} }, 'local');
+  changed({ 'sniptale-interface-palettes-import-session': {} }, 'session');
+  expect(mocks.load).toHaveBeenCalledOnce();
+
+  const pending = Promise.withResolvers<unknown[]>();
+  mocks.actions.mockReturnValueOnce(pending.promise);
+  changed({ sniptale_quick_actions: {} }, 'local');
+  const current = { ...presentation(), colors: { light: { panel: '#FFFCF8' } } };
+  mocks.load.mockResolvedValueOnce(current);
+  changed({ [palette]: { newValue: 'signal only' } }, 'local');
+  const accepted = [{ id: 'updated', status: true, hotkey: null }];
+  pending.resolve(accepted);
+  await flush();
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    expect.objectContaining({ presentation: current, actions: accepted })
+  );
+
+  const reset = presentation();
+  mocks.load.mockResolvedValueOnce(reset);
+  changed({ [palette]: { oldValue: 'removed' } }, 'local');
+  await flush();
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    expect.objectContaining({ presentation: reset, actions: accepted })
+  );
+  expect(mocks.actions).toHaveBeenCalledTimes(2);
+  expect(mocks.view).toHaveBeenCalledOnce();
+  expect(mocks.dispose).not.toHaveBeenCalled();
+  expect(mocks.save).not.toHaveBeenCalled();
+
+  const loads = mocks.load.mock.calls.length;
+  runtime.__sniptaleContentRuntimeShimCleanup?.();
+  changed({ 'sniptale-theme-preference': {} }, 'local');
+  expect(mocks.load).toHaveBeenCalledTimes(loads);
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });

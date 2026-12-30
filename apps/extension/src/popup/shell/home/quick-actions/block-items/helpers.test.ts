@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../meta', (_importOriginal) => ({
-  formatHotkeyShort: () => 'Ctrl+Shift+S',
+  getQuickActionAriaShortcut: () => 'Control+Shift+S',
   getQuickActionMeta: () => '',
 }));
 
@@ -44,10 +44,10 @@ describe('popup quick action block helper styling', () => {
     expect(shouldShowQuickActionMeta('tight')).toBe(false);
   });
 
-  it('builds disabled quick action item state metadata and title fragments', () => {
+  it('separates the disabled reason from the action name and omits the inactive shortcut', () => {
     const state = getQuickActionItemState({
       action: {
-        id: 'capture-visible',
+        id: 'user-capture-visible',
         status: true,
         name: 'Capture visible',
         icon: 'camera',
@@ -72,6 +72,8 @@ describe('popup quick action block helper styling', () => {
 
     expect(state.disabled).toBe(true);
     expect(state.meta).toBe('');
-    expect(state.title).toContain('Unavailable');
+    expect(state.label).toBe('Capture visible');
+    expect(state.description).toBe('Unavailable');
+    expect(state.shortcut).toBeUndefined();
   });
 });

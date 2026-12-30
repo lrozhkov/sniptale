@@ -1,3 +1,4 @@
+import { reviewSegmentSourceTime } from '../../features/video/review/time-segment';
 import { captureTrackRange } from '../../features/video/review/montage/composition-media';
 import { CopyPlus, Trash2 } from 'lucide-react';
 import type {
@@ -29,7 +30,12 @@ import { translate } from '../../platform/i18n';
 import { SelectField } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow as NumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { formatPreciseTime } from '../library-preview/time-format';
-import { ReviewButton, reviewTextButtonClassName, reviewSelectFieldClassName } from './controls';
+import {
+  ReviewButton,
+  reviewDeleteButtonClassName,
+  reviewSelectFieldClassName,
+  reviewTextButtonClassName,
+} from './controls';
 import { trackName } from './sequence-position';
 import { SequencePoster } from './sequence-posters';
 import type { Controls } from './sequence-controls';
@@ -173,7 +179,7 @@ export function FragmentFields({
         media.duration,
         (b.segment.kind === 'freeze'
           ? b.address.sourceTime
-          : b.segment.sourceStart + (end - b.segment.resultStart) * b.segment.rate) - offset
+          : reviewSegmentSourceTime(b.segment, end)) - offset
       );
       if (first >= media.duration || last < first) return [];
       const still = first === last;
@@ -203,8 +209,10 @@ export function FragmentFields({
   const limit = montage ? Math.max(active.end, clipEnd(montage.clips.at(-1)!)) : source.duration;
   const lower = montage ? Math.min(active.start, montage.clips[0]!.start) : 0;
   const still = active?.mode === 'still';
+  const selectedMode = active ? (still ? 'still' : 'fragment') : 'timeline';
   const epsilon = Math.min(0.001, source.duration);
-  const button = reviewTextButtonClassName + ' !w-full justify-start';
+  const lockedTrack = sequence.tracks.find((entry) => entry.locked);
+  const button = ' review-inspector-parameter-command !w-full';
   const add = translate('gallery.videoReview.fragmentAdd');
   const remove = translate('gallery.videoReview.fragmentRemove');
   return (
@@ -212,17 +220,18 @@ export function FragmentFields({
       <SelectField
         className={reviewSelectFieldClassName}
         label={translate('gallery.videoReview.fragmentMode')}
-        value={active ? (still ? 'still' : 'fragment') : 'timeline'}
+        value={selectedMode}
         options={(['timeline', 'fragment', 'still'] as const).map((mode) => ({
           value: mode,
           label: translate(`gallery.videoReview.fragment_${mode}`),
           disabled: mode === 'timeline' && !!virtual,
         }))}
-        onChange={(mode) =>
+        onChange={(mode) => {
+          if (mode === selectedMode) return;
           change(
             mode === 'timeline' ? null : { ...fragment, mode: mode === 'still' ? 'still' : 'hold' }
-          )
-        }
+          );
+        }}
       />
       {choices.length > 0 && (
         <SelectField
@@ -261,7 +270,8 @@ export function FragmentFields({
             }))}
             onChange={(id) => {
               const next = sources.find((s) => s.id === id);
-              if (next) change({ mode: fragment.mode, sourceId: id, start: 0, end: next.duration });
+              if (next && id !== fragment.sourceId)
+                change({ mode: fragment.mode, sourceId: id, start: 0, end: next.duration });
             }}
           />
           <div className="flex overflow-hidden rounded">
@@ -330,10 +340,16 @@ export function FragmentFields({
           )}
         </>
       )}
+      {lockedTrack && (
+        <p role="status" className="review-inspector-notice">
+          {trackName(controls, lockedTrack.id)} ·{' '}
+          {translate('gallery.videoReview.trackEditBlocked')}
+        </p>
+      )}
       <ReviewButton
         label={add}
-        className={button}
-        disabled={sequence.tracks.some((t) => t.locked)}
+        className={reviewTextButtonClassName + button}
+        disabled={!!lockedTrack}
         onClick={() => {
           const id = crypto.randomUUID();
           controls.apply(
@@ -342,14 +358,14 @@ export function FragmentFields({
           );
         }}
       >
-        <CopyPlus size={14} />
-        {add}
+        <CopyPlus size={14} aria-hidden />
+        <span className="truncate">{add}</span>
       </ReviewButton>
       {virtual && (
         <ReviewButton
           label={remove}
-          className={button}
-          disabled={sequence.tracks.some((t) => t.locked)}
+          className={reviewDeleteButtonClassName + button}
+          disabled={!!lockedTrack}
           onClick={() => {
             controls.apply(
               {
@@ -360,8 +376,8 @@ export function FragmentFields({
             );
           }}
         >
-          <Trash2 size={14} />
-          {remove}
+          <Trash2 size={14} aria-hidden />
+          <span className="truncate">{remove}</span>
         </ReviewButton>
       )}
     </div>

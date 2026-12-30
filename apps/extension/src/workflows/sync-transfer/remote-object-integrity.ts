@@ -1,5 +1,5 @@
 import { digestBackupObject } from '../media-hub-backup/v6/shared-objects';
-import type { SyncRemoteStore } from './remote-store';
+import type { SyncRemoteStore, SyncUploadSource, SyncWriteRecheck } from './remote-store';
 
 export class RemoteContentMismatch extends Error {}
 
@@ -71,4 +71,22 @@ export async function verifyRemoteObject(
     signal
   );
   if (actual !== sha256) throw new RemoteContentMismatch();
+}
+
+/** One physical read verifies a file even if a lost completion reply requires early verification. */
+export async function writeVerifiedRemoteFile(
+  remote: SyncRemoteStore,
+  key: string,
+  body: Blob,
+  signal: AbortSignal,
+  source: SyncUploadSource,
+  recheck?: SyncWriteRecheck
+) {
+  let verification: Promise<void> | undefined;
+  const verify = () =>
+    (verification ??= verifyRemoteObject(remote, key, body.size, source.sha256, signal));
+  if (remote.resumeUploadKey) await remote.write(key, body, signal, source, recheck, verify);
+  else await remote.write(key, body, signal);
+  signal.throwIfAborted();
+  await verify();
 }

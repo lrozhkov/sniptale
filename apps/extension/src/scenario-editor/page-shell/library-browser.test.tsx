@@ -35,6 +35,7 @@ vi.mock('../../composition/persistence/aggregate-presentations', () => ({
   getAggregatePresentation: io.presentation,
 }));
 import { GuideLibraryBrowser } from './library-browser';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 let root: Root;
 let host: HTMLDivElement;
 const item: MediaLibraryItem = {
@@ -102,6 +103,39 @@ async function click(label: string) {
   if (!button) throw new Error(`Missing ${label}`);
   await act(async () => button.click());
 }
+it('suspends categories while navigating a mixed folder and preserves image order on return', async () => {
+  io.list.mockResolvedValue([
+    item,
+    { ...item, id: 'movie', kind: 'video', mimeType: 'video/webm', filename: 'Source.webm' },
+    { ...item, id: 'hidden', filename: 'Private.png', savedIndependently: false },
+  ]);
+  vi.stubGlobal('sniptaleConnectedGallery', {
+    read: vi.fn().mockResolvedValue({
+      enabled: true,
+      snapshot: {
+        ...emptyFolderSnapshot(),
+        folders: [{ tree: 'files', id: 'course', name: 'Course', parentId: null, revision: '1' }],
+        placements: ['image', 'movie', 'hidden'].map((id) => ({
+          item: { kind: 'media', id },
+          folderId: 'course',
+          revision: '2',
+        })),
+      },
+    }),
+  });
+  await render(false, ['another', 'image']);
+  expect(host.querySelectorAll('.guide-library-card')).toHaveLength(0);
+  expect(io.create).not.toHaveBeenCalled();
+  await click('Course');
+  expect(host.querySelectorAll('.guide-library-card')).toHaveLength(2);
+  expect(host.textContent).toContain('Source.webm');
+  expect(host.textContent).not.toContain('Private');
+  await click('Current.png');
+  await click('Back to materials');
+  expect(host.querySelector('.guide-library-card-select')?.textContent).toBe('2');
+  expect(io.choose).not.toHaveBeenCalled();
+});
+
 it('loads images immediately and displays current revision previews with URL cleanup', async () => {
   await render();
   expect(host.querySelectorAll('.guide-library-card')).toHaveLength(1);

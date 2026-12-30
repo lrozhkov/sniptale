@@ -8,9 +8,13 @@ import {
   installReconciliationKeyRanges,
 } from './queue-reconciliation.test-support';
 import { reconcileSyncQueueCaptures } from './queue-reconciliation';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
-import { runWithExclusivePersistenceMutationPermit } from '../infrastructure/mutation-barrier';
+import {
+  installPersistenceLockManagerForTests,
+  runWithExclusivePersistenceMutationPermit,
+  tryRunWithAtomicPersistenceMutationPermit,
+} from '../infrastructure/mutation-barrier';
 import { captureRootKey } from './contracts';
 import {
   beginSyncQueueRun,
@@ -491,10 +495,25 @@ it('preserves prior continuation and committed admissions when the final progres
 });
 
 it('keeps newer progress when a controlled parallel pass finishes from an older discovery snapshot', async () => {
+  // Node shares native locks across workers. Only passes on this database compete with each other.
+  const prefix = 'queue-reconciliation:' + crypto.randomUUID() + ':';
+  const release = deferred();
+  let delayed: ReturnType<typeof reconcileSyncQueueCaptures> | undefined;
+  onTestFinished(async () => {
+    release.resolve();
+    try {
+      await delayed;
+    } finally {
+      installPersistenceLockManagerForTests(null);
+    }
+  });
+  installPersistenceLockManagerForTests({
+    request: (name, options, operation) =>
+      navigator.locks.request(prefix + name, options, operation),
+  });
   const f = setup();
   for (let index = 0; index < 130; index += 1) f.capture(`op-${String(index).padStart(3, '0')}`);
   const entered = deferred();
-  const release = deferred();
   const original = f.database.transaction.bind(f.database);
   let discoveries = 0;
   vi.spyOn(f.database, 'transaction').mockImplementation((stores, mode) => {
@@ -516,8 +535,9 @@ it('keeps newer progress when a controlled parallel pass finishes from an older 
     });
     return tx;
   });
-  const delayed = reconcileSyncQueueCaptures(scope, authorization);
+  delayed = reconcileSyncQueueCaptures(scope, authorization);
   await entered.promise;
+  expect(await tryRunWithAtomicPersistenceMutationPermit(() => true)).toBeNull();
   expect(await reconcileSyncQueueCaptures(scope, authorization)).toEqual({
     enqueued: 64,
     existing: 0,
@@ -532,6 +552,7 @@ it('keeps newer progress when a controlled parallel pass finishes from an older 
   const accepted = structuredClone(f.table('sync_outbox'));
   release.resolve();
   expect(await delayed).toEqual({ enqueued: 0, existing: 64, refused: 0 });
+  expect(await tryRunWithAtomicPersistenceMutationPermit(() => true)).toBe(true);
   expect(progress(f)).toEqual(newer);
   expect(f.table('sync_outbox')).toEqual(accepted);
   expect(await reconcileSyncQueueCaptures(scope, authorization)).toEqual({

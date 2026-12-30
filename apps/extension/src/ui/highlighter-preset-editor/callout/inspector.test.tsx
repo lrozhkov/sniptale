@@ -14,7 +14,12 @@ import type {
 import { createSystemCalloutPresetCatalog } from '../../../features/highlighter/callout-presets/catalog';
 import { CalloutManualSettings } from './inspector';
 import { CalloutConnectorSettings } from './inspector-effects';
-import { CalloutBadgeSettings, CalloutTitleSettings } from './inspector-typography';
+import {
+  CalloutBadgeSettings,
+  CalloutTitleSettings,
+  CalloutTextSettings,
+  CalloutFontFieldContext,
+} from './inspector-typography';
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -210,6 +215,87 @@ afterEach(async () => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
+
+it('offers the injected font picker for extension callouts only and presents plain sample text', async () => {
+  const settings = structuredClone(latestSettings);
+  settings.content = { bodyHtml: '<b>Текст</b> &amp; Aa', titleText: 'Заголовок' };
+  settings.style.title.enabled = true;
+  settings.style.title.fontWeight = 'bold';
+  settings.style.title.fontStyle = 'italic';
+  const onChange = vi.fn();
+  const controls = (
+    <>
+      <CalloutTextSettings settings={settings} onChange={onChange} />
+      <CalloutTitleSettings settings={settings} onChange={onChange} />
+    </>
+  );
+  await act(async () => root.render(controls));
+  expect(container.querySelector('[data-ui="font-toggle"]')).toBeNull();
+  expect(container.querySelectorAll('[aria-label="content.callout.fontFamilyLabel"]')).toHaveLength(
+    2
+  );
+  await act(async () =>
+    root.render(
+      <CalloutFontFieldContext.Provider
+        value={(props) => (
+          <button
+            data-ui="font-toggle"
+            onClick={() =>
+              props.onChange('face-literata', { minWeight: 200, maxWeight: 500, italic: false })
+            }
+          >
+            {props.text}
+          </button>
+        )}
+      >
+        {controls}
+      </CalloutFontFieldContext.Provider>
+    )
+  );
+  const fields = [...container.querySelectorAll<HTMLButtonElement>('[data-ui="font-toggle"]')];
+  expect(fields.map((field) => field.textContent)).toEqual(['Текст & Aa', 'Заголовок']);
+  for (const field of fields) await act(async () => field.click());
+  expect(onChange).toHaveBeenNthCalledWith(1, {
+    style: { typography: { fontFamily: 'face-literata' } },
+  });
+  expect(onChange).toHaveBeenNthCalledWith(2, {
+    style: { title: { fontFamily: 'face-literata', fontStyle: 'normal', fontWeight: 'normal' } },
+  });
+});
+
+it.each([true, false])(
+  'keeps the active callout font name beside quick controls, inspector %s',
+  async (inspector) => {
+    const settings = structuredClone(latestSettings);
+    settings.style.typography.fontFamily = 'face-literata';
+    const onChange = vi.fn();
+    const controls = <CalloutTextSettings settings={settings} onChange={onChange} />;
+    await act(async () =>
+      root.render(
+        <CalloutFontFieldContext.Provider
+          value={(props) => (
+            <div data-callout={props.callout}>
+              {typeof props.children === 'function' ? props.children('Literata') : props.children}
+            </div>
+          )}
+        >
+          {inspector ? <InspectorLayout>{controls}</InspectorLayout> : controls}
+        </CalloutFontFieldContext.Provider>
+      )
+    );
+    expect(
+      container.querySelector('[data-parameter-label-accessory] [title="Literata"]')?.textContent
+    ).toBe('Literata');
+    const quick = container.querySelector(
+      '[data-callout="true"] [aria-label="content.callout.fontFamilyLabel · Literata"]'
+    )!;
+    expect(quick.querySelector('button[aria-pressed="true"]')).toBeNull();
+    await act(async () => quick.querySelector<HTMLButtonElement>('button')!.click());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      style: { typography: { fontFamily: 'sans' } },
+    });
+  }
+);
 
 it('edits every consolidated callout inspector tab and connector mode', async () => {
   await openSection('content.callout.manualText');

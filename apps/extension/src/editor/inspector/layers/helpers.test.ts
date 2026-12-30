@@ -1,3 +1,4 @@
+import { translate } from '../../../platform/i18n';
 import type { EditorLayerItem } from '../../../features/editor/document/types';
 import { describe, expect, it } from 'vitest';
 import {
@@ -6,13 +7,17 @@ import {
   canMergeLayerSelection,
   canGroupLayerSelection,
   canReorderLayerSelection,
-  getLayerActionTitle,
+  getLayerActionDescription,
 } from './helpers';
 
 describe('editor layers sidebar helpers', () => {
   it('adds the disabled reason only when a selection action is unavailable', () => {
-    expect(getLayerActionTitle({ enabled: true, label: 'Raise' })).toBe('Raise');
-    expect(getLayerActionTitle({ enabled: false, label: 'Raise' })).toContain('Raise');
+    const action = { enabled: false, description: 'Edit the copy' };
+    expect(getLayerActionDescription({ ...action, enabled: true }, 1)).toBe('Edit the copy');
+    expect(getLayerActionDescription(action, 0)).toBe(
+      translate('editor.toolbar.layerSelectionRequiredReason')
+    );
+    expect(getLayerActionDescription(action, 1)).toBeUndefined();
   });
 });
 

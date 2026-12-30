@@ -17,8 +17,8 @@ export function enableSelectionModeCursor(state: SelectionModeCursorSession): vo
     .sniptale-content-size-tooltip input,
     .sniptale-selection-final-frame input,
     .sniptale-selection-final-frame textarea { cursor: text !important; }
-    .sniptale-content-size-tooltip button,
-    .sniptale-selection-final-frame button { cursor: pointer !important; }
+    .sniptale-content-size-tooltip button:enabled,
+    .sniptale-selection-final-frame button:enabled { cursor: var(--sniptale-action-cursor, pointer) !important; }
     .sniptale-resize-handle[data-direction="nw"],
     .sniptale-resize-handle[data-direction="se"] { cursor: nwse-resize !important; }
     .sniptale-resize-handle[data-direction="ne"],

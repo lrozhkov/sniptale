@@ -12,7 +12,7 @@
   width: 36px;
   height: 36px;
   padding: 0;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   background: var(--sniptale-color-surface-panel);
   color: var(--sniptale-color-text-primary);
   opacity: 0;
@@ -63,7 +63,7 @@
   padding: 0 10px;
   border: 1px solid var(--sniptale-color-border-soft);
   border-radius: 8px;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   color: inherit;
   background: var(--sniptale-color-surface-canvas);
 }
@@ -161,7 +161,7 @@
 }
 [data-guide-pagination] button {
   font: inherit;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   border: 1px solid var(--sniptale-color-border-soft);
   border-radius: var(--sniptale-radius-md);
   padding: 0.375rem 0.625rem;

@@ -1,4 +1,4 @@
-import { resolveVideoEditorDocument } from '../../../../platform/navigation/extension-pages/video-editor';
+import { resolveActiveVideoReviewTarget } from '../../../../platform/navigation/extension-pages/video-editor';
 import { isAIScenario, type AIScenario } from '../../../../contracts/settings/ai-catalog';
 import type { AiSettingsQueryMessage } from '../../../../contracts/messaging/ai-settings-runtime';
 import { markPreauthorizedAiSettingsMutationMessage } from '../../../ai/routes';
@@ -21,16 +21,24 @@ import {
   isImageEditorSenderUrl,
 } from '../../../../platform/navigation/extension-pages/sender-url';
 
-function isReviewEditor(sender: chrome.runtime.MessageSender): boolean {
-  const target = resolveVideoEditorDocument(sender)?.target;
-  return target?.kind === 'workspace' || target?.kind === 'media';
+function withPickerAccess(
+  sender: chrome.runtime.MessageSender,
+  decide: (review: boolean) => IpcAuthorizationResult
+) {
+  if (!isVideoEditorSenderUrl(sender.url)) return decide(false);
+  return resolveActiveVideoReviewTarget(sender).then((target) =>
+    target ? decide(true) : reject('Unauthorized video editor document')
+  );
 }
 
-export function authorizeAiSettingsMutationRoute(
-  request: BackgroundOwnedAuthorizationRequest
+export function authorizeAiSettingsMutationRoute(request: BackgroundOwnedAuthorizationRequest) {
+  return withPickerAccess(request.sender, (review) => authorizeMutation(request, review));
+}
+
+function authorizeMutation(
+  request: BackgroundOwnedAuthorizationRequest,
+  review: boolean
 ): IpcAuthorizationResult {
-  if (isVideoEditorSenderUrl(request.sender.url) && !isReviewEditor(request.sender))
-    return reject('Unauthorized video editor document');
   const senderClass = classifySettingsPageSenderUrl(request.sender.url);
   if (senderClass === 'ai-unlock-settings-page') {
     return reject('Unauthorized AI settings mutation sender: unlock mode');
@@ -40,7 +48,7 @@ export function authorizeAiSettingsMutationRoute(
     (request.sender.tab?.id !== undefined ||
       isScenarioEditorSenderUrl(request.sender.url) ||
       isGallerySenderUrl(request.sender.url) ||
-      isVideoEditorSenderUrl(request.sender.url) ||
+      review ||
       isImageEditorSenderUrl(request.sender.url));
   const selection = request.message['selection'];
   const isScenarioChoice =
@@ -49,7 +57,7 @@ export function authorizeAiSettingsMutationRoute(
     selection !== null &&
     'scenario' in selection &&
     isAIScenario(selection.scenario) &&
-    isScenarioSelectionSender(request.sender, selection.scenario);
+    isScenarioSelectionSender(request.sender, selection.scenario, review);
   if (senderClass !== 'ordinary-settings-page' && !isPickerMaintenance && !isScenarioChoice) {
     return reject('Unauthorized AI settings mutation sender');
   }
@@ -60,19 +68,22 @@ export function authorizeAiSettingsMutationRoute(
 export function authorizeAiSettingsQueryRoute(
   request: BackgroundOwnedAuthorizationRequest,
   routeEntry: BackgroundOwnedRouteInventoryEntry
+) {
+  return withPickerAccess(request.sender, (review) => authorizeQuery(request, routeEntry, review));
+}
+
+function authorizeQuery(
+  request: BackgroundOwnedAuthorizationRequest,
+  routeEntry: BackgroundOwnedRouteInventoryEntry,
+  review: boolean
 ): IpcAuthorizationResult {
-  if (isVideoEditorSenderUrl(request.sender.url) && !isReviewEditor(request.sender))
-    return reject('Unauthorized video editor document');
   const message = request.message as AiSettingsQueryMessage;
-  if (
-    message.operation === 'read-chrome-ai-content-system-prompt' &&
-    isReviewEditor(request.sender)
-  )
+  if (message.operation === 'read-chrome-ai-content-system-prompt' && review)
     return reject('Unauthorized AI settings query sender');
   if (message.operation === 'read-scenario-selection') {
     if (
       classifySettingsPageSenderUrl(request.sender.url) === 'ai-unlock-settings-page' ||
-      !isScenarioSelectionSender(request.sender, message.scenario)
+      !isScenarioSelectionSender(request.sender, message.scenario, review)
     )
       return reject('Unauthorized AI scenario selection sender');
     return authorize(
@@ -130,14 +141,15 @@ function isAuthorizedAiSettingsQuerySender(args: {
 
 function isScenarioSelectionSender(
   sender: chrome.runtime.MessageSender,
-  scenario: AIScenario
+  scenario: AIScenario,
+  review: boolean
 ): boolean {
   if (classifySettingsPageSenderUrl(sender.url) === 'ordinary-settings-page') return true;
   if (isImageEditorSenderUrl(sender.url))
     return scenario === 'image-generation' || scenario === 'image-editing';
   if (isScenarioEditorSenderUrl(sender.url))
     return scenario === 'scenario-edit' || scenario === 'scenario-speech';
-  if (isGallerySenderUrl(sender.url) || isReviewEditor(sender))
+  if (isGallerySenderUrl(sender.url) || review)
     return (
       scenario === 'gallery-text-edit' ||
       scenario === 'gallery-speech' ||

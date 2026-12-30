@@ -46,6 +46,44 @@ function model() {
   return { loaded, bind, release, state, commitSequence };
 }
 
+it('resizes the preview without reopening the source or changing the clip crop', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const { loaded, state, bind, release } = model();
+  const crop = { x: 0, y: 0, width: 1, height: 144 / 1080 };
+  state.document.sequence.tracks[0]!.clips[0]!.framing = { crop };
+  const advanced = createQuickEditAdvancedContent();
+  let view!: ReturnType<typeof useSequenceResource>;
+  function Screen() {
+    view = useSequenceResource(loaded);
+    return null;
+  }
+  const render = async (width: number, height: number) => {
+    Object.assign(state.document, { advancedContent: { ...advanced, canvas: { width, height } } });
+    await act(async () => root.render(<Screen />));
+    expect(view.resource.source).toMatchObject({ width, height, duration: 12 });
+    expect(view.montage!.canvas).toEqual({ width, height });
+    const sample = view.montage!.projection.frameAt(1).layers[0]!;
+    expect(sample.clip.framing?.crop).toEqual(crop);
+    expect(sample.source).toMatchObject({ width: 1920, height: 1080 });
+    await view.montage!.media.read(sample.source.id, new AbortController().signal);
+  };
+  try {
+    await render(1920, 1080);
+    const original = view.montage!.media;
+    await render(1080, 1920);
+    expect(view.montage!.media).toBe(original);
+    await render(1920, 1080);
+    expect(loaded.source).toMatchObject({ width: 1920, height: 1080 });
+    expect(bind).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+  expect(release).toHaveBeenCalledOnce();
+});
+
 it('retains thumbnails and peak windows across mute and layout until file bytes change', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(

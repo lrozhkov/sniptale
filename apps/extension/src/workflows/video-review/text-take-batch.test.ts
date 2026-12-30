@@ -1,6 +1,10 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { applyReviewTextTakeBatch } from './text-take-batch';
-import { createTextTakeBatchFixture } from './text-take-batch.test-support';
+import { applyReviewTextTakeBatch, assertReviewTakeCapacity } from './text-take-batch';
+import {
+  createDirectTakeBatchFixture,
+  createTextTakeBatchFixture,
+} from './text-take-batch.test-support';
+import type { ReviewTextTakeOptions } from './text-take';
 import { importedAudioClip } from './audio-import';
 import { projectReviewWorkspace } from './session-durable-access';
 import { parseReviewOperation } from '../../features/video/review/validation';
@@ -42,6 +46,17 @@ function apply(fixture: Fixture, signal = new AbortController().signal) {
 }
 function clips(fixture: Fixture) {
   return fixture.session.getSnapshot().document.advancedContent.audio.voiceover;
+}
+function applyDirect(
+  { session, entries }: ReturnType<typeof createDirectTakeBatchFixture>,
+  direct: ReviewTextTakeOptions['direct'] = { at: 12, subtitles: true }
+) {
+  return applyReviewTextTakeBatch({
+    session,
+    entries,
+    signal: new AbortController().signal,
+    options: { direct, muteSource: true, sourceAudioAvailable: () => true },
+  });
 }
 async function editText(fixture: Fixture) {
   const before = fixture.session.getSnapshot().document.advancedContent;
@@ -448,4 +463,158 @@ it('rejects a changed fragment during preparation', async () => {
   expect(fixture.session.getSnapshot().document.advancedContent.text?.fragments[0]?.text).toBe(
     'Changed locally'
   );
+});
+
+it('cancels queued direct voice while preserving a buffered edit', async () => {
+  const fixture = createDirectTakeBatchFixture(1);
+  const controller = new AbortController();
+  await editText(fixture);
+  const save = fixture.save.getMockImplementation()!;
+  fixture.save.mockImplementationOnce(async (request) => {
+    const saved = await save(request);
+    controller.abort();
+    return saved;
+  });
+  await expect(
+    applyReviewTextTakeBatch({
+      session: fixture.session,
+      entries: fixture.entries,
+      signal: controller.signal,
+      options: { direct: { at: 12, subtitles: true } },
+    })
+  ).rejects.toThrow();
+  expect(fixture.stored().workspace.history.map((operation) => operation.id)).toEqual(['own-text']);
+  expect(fixture.commit).not.toHaveBeenCalled();
+  expect(fixture.session.getSnapshot().error).toBeNull();
+  expect(prepared).toHaveLength(2);
+  for (const handle of prepared) expect(handle.cancel).toHaveBeenCalledOnce();
+});
+
+it('preserves a concurrent edit during direct voice apply', async () => {
+  const fixture = createDirectTakeBatchFixture(1);
+  const write = fixture.commit.getMockImplementation()!;
+  fixture.commit.mockImplementationOnce(async (request) => {
+    // Another editor wins the same revision after preparation but before our CAS.
+    await write({
+      ...request,
+      operation: {
+        id: 'other-editor',
+        at: 2,
+        target: 'sourceAudio',
+        before: { muted: false, volume: 1 },
+        after: { muted: false, volume: 0.5 },
+      },
+    });
+    return write(request);
+  });
+  await expect(applyDirect(fixture)).rejects.toThrow('conflict');
+  const stored = fixture.stored();
+  const content = projectReviewWorkspace(stored).advancedContent;
+  expect(stored.workspace.history.map((op) => op.id)).toEqual(['other-editor']);
+  expect(content.audio.original).toEqual({ muted: false, volume: 0.5 });
+  expect(content.audio.voiceover).toHaveLength(0);
+  expect(content.text?.fragments.map((fragment) => fragment.id)).toEqual(['text-0']);
+  for (const handle of prepared) expect(handle.publish).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'recovers direct voice and optional captions exactly once',
+  async (subtitles) => {
+    const fixture = createDirectTakeBatchFixture(1);
+    const direct = { at: 12, subtitles };
+    const write = fixture.commit.getMockImplementation()!;
+    fixture.commit.mockImplementationOnce(async (request) => {
+      await write(request);
+      throw new Error('lost acknowledgement');
+    });
+    fixture.read.mockRejectedValueOnce(new Error('canonical unavailable'));
+    await expect(applyDirect(fixture, direct)).rejects.toThrow('lost acknowledgement');
+    await editText(fixture);
+    await expect(applyDirect(fixture, { at: 12, subtitles: !subtitles })).rejects.toThrow('stale');
+    prepared[1]!.publish.mockRejectedValueOnce(new Error('publication refused'));
+    await expect(applyDirect(fixture, direct)).rejects.toThrow('publication refused');
+    await Promise.all([applyDirect(fixture, direct), applyDirect(fixture, direct)]);
+    expect(fixture.commit).toHaveBeenCalledOnce();
+    expect(io.prepare).toHaveBeenCalledTimes(2);
+    expect(prepared[0]!.publish).toHaveBeenCalledOnce();
+    expect(prepared[1]!.publish).toHaveBeenCalledTimes(2);
+    expect(clips(fixture).map((clip) => clip.id)).toEqual(['direct-0', 'direct-1']);
+    const phrases = () => fixture.session.getSnapshot().document.advancedContent.text!.fragments;
+    const additions = subtitles ? ['Direct line 0', 'Direct line 1'] : [];
+    expect(phrases().map((fragment) => fragment.text)).toEqual(['Changed locally', ...additions]);
+    await fixture.session.saveBuffered();
+    await fixture.session.history('undo');
+    expect(phrases().map((fragment) => fragment.text)).toEqual(['Narration 0', ...additions]);
+    expect(clips(fixture)).toHaveLength(2);
+    await fixture.session.history('undo');
+    expect(clips(fixture)).toHaveLength(0);
+    expect(phrases()).toHaveLength(1);
+  }
+);
+
+it('fits direct drafts by decoded duration and allows repositioning after refusal', async () => {
+  const fixture = createDirectTakeBatchFixture(1, [1.8, 2.4]);
+  const durations = [1.8001, 2.3999];
+  for (const [index, duration] of [...durations, ...durations].entries()) {
+    const handle = { ...asset(`decoded-${index}`), duration };
+    prepared.push(handle);
+    io.prepare.mockResolvedValueOnce(handle);
+  }
+  await expect(applyDirect(fixture, { at: 12, end: 16.1999, subtitles: true })).rejects.toThrow(
+    'duration'
+  );
+  expect(fixture.commit).not.toHaveBeenCalled();
+  expect(prepared[0]!.cancel).toHaveBeenCalledOnce();
+  expect(prepared[1]!.cancel).toHaveBeenCalledOnce();
+  await applyDirect(fixture, { at: 10, end: 14.2, subtitles: true });
+  const content = fixture.session.getSnapshot().document.advancedContent;
+  expect(content.text?.fragments).toHaveLength(3);
+  let start = 10;
+  for (const [index, clip] of clips(fixture).entries()) {
+    const end = start + durations[index]!;
+    const draft = fixture.drafts[index]!.textSnapshot;
+    expect(clip.timelineStart).toBe(start);
+    expect(clip.duration).toBe(durations[index]);
+    expect(clip.textSnapshot).toEqual({ ...draft, start, end });
+    expect(content.text?.fragments[index + 1]).toMatchObject({
+      id: draft.textId,
+      text: draft.text,
+      start,
+      end,
+      timeDomain: 'result',
+      alignment: 'manual',
+    });
+    start = end;
+  }
+});
+
+it.each(['mixed', 'generation', 'workspace', 'expired', 'geometry'] as const)(
+  'refuses a %s direct batch before audio preparation',
+  async (kind) => {
+    const fixture = createDirectTakeBatchFixture(1);
+    const preview = fixture.drafts[1]!;
+    if (kind === 'mixed') fixture.entries[1]!.preview = fixture.previews[0]!;
+    if (kind === 'generation') preview.draft!.workspaceGeneration = 'old-generation';
+    if (kind === 'workspace') preview.draft!.workspaceId = 'other-workspace';
+    if (kind === 'expired') preview.expiresAt = Date.now() - 1;
+    if (kind === 'geometry') preview.geometry = 'old-placement';
+    await expect(applyDirect(fixture)).rejects.toThrow();
+    expect(io.prepare).not.toHaveBeenCalled();
+    expect(fixture.commit).not.toHaveBeenCalled();
+  }
+);
+
+it('checks direct placement and only the requested text capacity before synthesis', async () => {
+  const { session } = createDirectTakeBatchFixture(1);
+  const check = (at: number, subtitles: boolean, count = 2, units = 2) =>
+    assertReviewTakeCapacity(session, count, { direct: { at, subtitles } }, units);
+  expect(() => check(39.9, true)).not.toThrow();
+  expect(() => check(39.91, false)).toThrow('duration');
+  expect(() => check(40, false)).toThrow('duration');
+  expect(() => check(-1, false)).toThrow('duration');
+  expect(() => check(0, false, 129)).toThrow('invalid-request');
+  expect(() => check(0, true, 2, 2_000_000)).toThrow('invalid-request');
+  await session.setTrackControl('text', { locked: true });
+  expect(() => check(0, true)).toThrow('track-locked:text');
+  expect(() => check(0, false)).not.toThrow();
 });

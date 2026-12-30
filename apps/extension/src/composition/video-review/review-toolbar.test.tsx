@@ -44,20 +44,18 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     options: [{ value: 'title', label: 'Title' }],
     phase: 'ready',
     pending: false,
-    failure: null,
-    retryable: true,
     onChoose: (value) => {
       admitted = () => choose(value);
     },
     onReload: vi.fn(),
-    onRetry: vi.fn(),
   };
   const render = async (
     mode: 'basic' | 'advanced',
     busy = false,
     selectedTrack: Parameters<
       typeof ReviewTimelineToolbar
-    >[0]['selectedTrack'] = 'annotationEffects'
+    >[0]['selectedTrack'] = 'annotationEffects',
+    canvasGraphics = false
   ) => {
     advanced.ui.mode = mode;
     await act(async () =>
@@ -70,6 +68,7 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
           selection={{ kind: 'point', time: 0 }}
           edits={[]}
           annotationTool={tool}
+          canvasGraphics={canvasGraphics}
           beforeAction={(action) => {
             admitted = action;
           }}
@@ -130,17 +129,31 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     expect(host.textContent).not.toContain(
       translate('gallery.videoReview.annotationEffectsRequired')
     );
+    const tools = host.querySelector('[data-ui="gallery.videoReview.editingTools"]')!;
+    const captions = tools.textContent;
+    const buttons = tools.querySelectorAll('button').length;
+    const expectStableTools = () => {
+      expect(tools.textContent).toBe(captions);
+      expect(tools.querySelectorAll('button')).toHaveLength(buttons);
+      expect(tools.querySelector('[role="alert"], [role="status"]')).toBeNull();
+    };
     tool.phase = 'loading';
     tool.options = [];
     await render('advanced');
+    expectStableTools();
     expect(selector().disabled).toBe(true);
     expect(selector().hasAttribute('aria-describedby')).toBe(false);
-    expect(selector().textContent).toContain(
+    expect(selector().getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
       translate('gallery.videoReview.annotationEffectsLoading')
     );
     tool.phase = 'failed';
+    await render('advanced', true);
+    expectStableTools();
+    expect(host.querySelector<HTMLButtonElement>('[role="alert"] button')?.disabled).toBe(true);
     await render('advanced');
-    expect(selector().textContent).toContain(
+    expectStableTools();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       translate('gallery.videoReview.annotationEffectsCatalogFailed')
     );
     await act(async () =>
@@ -154,41 +167,60 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     tool.phase = 'ready';
     tool.options = [];
     await render('advanced');
+    expectStableTools();
     expect(selector().disabled).toBe(true);
-    expect(selector().textContent).toContain(
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
       translate('gallery.videoReview.annotationEffectsCatalogEmpty')
     );
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click());
+    expect(tool.onReload).toHaveBeenCalledTimes(2);
     tool.options = [{ value: 'title', label: 'Title' }];
     tool.pending = true;
     await render('advanced');
+    expectStableTools();
     expect(selector().disabled).toBe(true);
-    expect(button()?.disabled).toBe(true);
+    expect(selector().getAttribute('aria-busy')).toBe('true');
     expect(host.querySelector('[role="status"]')?.textContent).toBe(
       translate('gallery.videoReview.annotationEffectsAdding')
     );
     tool.pending = false;
-    tool.failure = translate('gallery.videoReview.annotationEffectsUnsupported');
-    tool.retryable = false;
     await render('advanced');
-    expect(host.querySelector('[role="alert"] button')).toBeNull();
+    expectStableTools();
+    expect(host.querySelector('[role="status"], [role="alert"]')).toBeNull();
     expect(selector().disabled).toBe(false);
-    tool.failure = translate('gallery.videoReview.annotationEffectsAddFailed');
-    tool.retryable = true;
+    expect(selector().getAttribute('aria-busy')).toBe('false');
+    tool.addShape = vi.fn();
+    await render('advanced', false, 'annotationEffects', true);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="' + translate('gallery.videoReview.shapeAdd') + '"]'
+        )!
+        .click()
+    );
+    expect(host.querySelector('[data-preset-value="rectangle"]')).not.toBeNull();
+    expect(
+      host.querySelector('[data-preset-value="blur"], [data-preset-value="cover"]')
+    ).toBeNull();
+    const hint = () => host.querySelector('[data-ui="gallery.videoReview.trackToolHint"]');
+    advanced.ui.lockedTracks = { annotationEffects: true };
     await render('advanced');
-    await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
-    expect(tool.onRetry).not.toHaveBeenCalled();
-    act(() => admitted?.());
-    expect(tool.onRetry).toHaveBeenCalledOnce();
+    expect(button()).toBeNull();
+    expect(hint()?.getAttribute('aria-label')).toBe(
+      translate('gallery.videoReview.trackEditBlocked')
+    );
+    expect(hint()?.textContent).toBe('');
     for (const track of ['text', 'voiceover', 'music', 'webcam', 'actions', null] as const) {
       await render('advanced', false, track);
       expect(button()).toBeNull();
-      expect(host.querySelector('[data-ui="gallery.videoReview.trackToolHint"]')?.textContent).toBe(
+      expect(hint()?.getAttribute('aria-label')).toBe(
         translate(
           track === null
             ? 'gallery.videoReview.noTrackSelected'
             : 'gallery.videoReview.trackActionsHint'
         )
       );
+      expect(hint()?.textContent).toBe('');
       expect(host.textContent).not.toContain(translate('gallery.videoReview.noTrackActions'));
     }
   } finally {
@@ -360,12 +392,9 @@ it('keeps View and Graphics tool choices and guards busy or unavailable tools', 
             options: [],
             phase: 'ready',
             pending: false,
-            failure: null,
-            retryable: false,
             onToggle: vi.fn(),
             onChoose: vi.fn(),
             onReload: vi.fn(),
-            onRetry: vi.fn(),
             addRegion,
             addShape: vi.fn(),
             addText: vi.fn(),
@@ -804,16 +833,13 @@ it('assigns stable 1-based aria-keyshortcuts across disabled slots, track change
             active: false,
             available: true,
             value: 'title',
-            options: [{ value: 'title', label: 'Title' }],
-            phase: 'ready',
+            options: [],
+            phase: 'failed',
             pending: false,
-            failure: 'Failed',
-            retryable: true,
             onToggle: vi.fn(),
             onChoose: vi.fn(),
             addText: vi.fn(),
             onReload: vi.fn(),
-            onRetry: vi.fn(),
           }}
           setMode={vi.fn()}
           setTrackVisibility={vi.fn()}

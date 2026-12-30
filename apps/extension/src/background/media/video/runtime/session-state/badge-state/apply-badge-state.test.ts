@@ -1,124 +1,97 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const mocks = vi.hoisted(() => ({
-  applyCountdownBadgeState: vi.fn(),
-  applyDurationBadgeState: vi.fn(),
-  applyPendingBadgeState: vi.fn(),
-  clearBadgeState: vi.fn(),
-}));
-
-vi.mock('./countdown', () => ({
-  applyCountdownBadgeState: mocks.applyCountdownBadgeState,
-}));
-
-vi.mock('./duration', () => ({
-  applyDurationBadgeState: mocks.applyDurationBadgeState,
-}));
-
-vi.mock('./pending', () => ({
-  applyPendingBadgeState: mocks.applyPendingBadgeState,
-}));
-
-vi.mock('./clear', () => ({
-  clearBadgeState: mocks.clearBadgeState,
-}));
-
-import { applyBadgeState } from './apply-badge-state';
-import { DEFAULT_COLOR_RECORDING, DEFAULT_COLOR_WARNING_STRONG } from './colors';
+import { expect, it, vi } from 'vitest';
+import { VideoRecordingStatus as Status } from '@sniptale/runtime-contracts/video/types/types';
+import { DEFAULT_COLOR_WARNING_STRONG } from '@sniptale/ui/default-colors/constants';
 import { translate } from '../../../../../../platform/i18n';
-import {
-  VideoRecordingStatus,
-  type VideoRecordingRuntimeState,
-} from '@sniptale/runtime-contracts/video/types/types';
+import { createIdleState } from '../service/idle-state';
+import { createRecordingBadge } from './apply-badge-state';
+import { durationCaption } from './duration';
 
-function createState(status: VideoRecordingStatus): VideoRecordingRuntimeState {
-  return {
-    status,
-    duration: 0,
-    countdownEndsAt: null,
-    captureMode: null,
-    captureSource: null,
-    viewportPresetId: null,
-    error: null,
+const quiet = { status: 'ready' as const, level: 0, warning: true };
+
+it('shows the microphone advisory in yellow and restores the recording badge after activity returns', () => {
+  const display = vi.fn();
+  const badge = createRecordingBadge(display);
+  const state = {
+    ...createIdleState(),
+    status: Status.RECORDING,
+    duration: 32,
+    microphoneActivity: quiet,
   };
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
+  badge.apply(state);
+  expect(display).toHaveBeenLastCalledWith(
+    'recording',
+    expect.objectContaining({
+      background: DEFAULT_COLOR_WARNING_STRONG,
+      title: translate('background.runtime.actionMicrophoneQuiet') + ' 0:00:32',
+    })
+  );
+  badge.apply({ ...state, microphoneActivity: { ...quiet, level: 0.5, warning: false } });
+  expect(display).toHaveBeenLastCalledWith('recording', durationCaption(32, 'recording'));
+  badge.apply({ ...state, status: Status.PAUSED });
+  expect(display).toHaveBeenLastCalledWith('paused', durationCaption(32, 'paused'));
 });
 
-describe('applyBadgeState', () => {
-  it('shows the microphone advisory in yellow and restores the recording badge after activity returns', () => {
-    const state = {
-      ...createState(VideoRecordingStatus.RECORDING),
-      duration: 32,
-      microphoneActivity: { status: 'ready' as const, level: 0, warning: true },
-    };
-    applyBadgeState(state);
-    expect(mocks.applyDurationBadgeState).toHaveBeenLastCalledWith(
-      state,
-      DEFAULT_COLOR_WARNING_STRONG,
-      translate('background.runtime.actionMicrophoneQuiet')
-    );
-    const recovered = {
-      ...state,
-      microphoneActivity: { ...state.microphoneActivity, level: 0.5, warning: false },
-    };
-    applyBadgeState(recovered);
-    expect(mocks.applyDurationBadgeState).toHaveBeenLastCalledWith(
-      recovered,
-      DEFAULT_COLOR_RECORDING,
-      translate('background.runtime.actionRecordingPrefix')
-    );
-  });
+it.each([
+  [Status.PREPARING, 'preparing', '...'],
+  [Status.COUNTDOWN, 'preparing', 'REC'],
+  [Status.STOPPING, 'saving', '...'],
+  [Status.IDLE, 'idle', ''],
+  ['UNKNOWN' as never, 'idle', ''],
+] as const)('keeps the lifecycle caption on %s despite a stale warning', (status, phase, text) => {
+  const display = vi.fn();
+  createRecordingBadge(display).apply({ ...createIdleState(), status, microphoneActivity: quiet });
+  expect(display).toHaveBeenCalledExactlyOnceWith(phase, expect.objectContaining({ text }));
+});
 
-  it.each([
-    VideoRecordingStatus.PREPARING,
-    VideoRecordingStatus.COUNTDOWN,
-    VideoRecordingStatus.STOPPING,
-    VideoRecordingStatus.IDLE,
-  ])('preserves the %s lifecycle badge when a stale microphone warning exists', (status) => {
-    applyBadgeState({
-      ...createState(status),
-      microphoneActivity: { status: 'ready', level: 0, warning: true },
-    });
-    expect(mocks.applyDurationBadgeState).not.toHaveBeenCalled();
-    if (status === VideoRecordingStatus.COUNTDOWN)
-      expect(mocks.applyCountdownBadgeState).toHaveBeenCalledOnce();
-    else if (status === VideoRecordingStatus.IDLE)
-      expect(mocks.clearBadgeState).toHaveBeenCalledOnce();
-    else expect(mocks.applyPendingBadgeState).toHaveBeenCalledOnce();
-  });
+it('defers only the startup reset and discards a late recovery after a real publication', () => {
+  const display = vi.fn();
+  const badge = createRecordingBadge(display);
+  const idle = createIdleState();
+  const old = badge.beginRecovery();
+  badge.apply(idle);
+  expect(display).not.toHaveBeenCalled();
+  badge.apply({ ...idle, status: Status.COUNTDOWN });
+  old({ phase: 'paused', caption: durationCaption(25, 'paused') });
+  expect(display).toHaveBeenCalledExactlyOnceWith('preparing', expect.anything());
+  const release = badge.beginRecovery();
+  badge.apply(idle);
+  badge.apply(idle);
+  release(null);
+  expect(display).toHaveBeenCalledTimes(2);
+  expect(display).toHaveBeenLastCalledWith('idle', expect.anything());
+});
 
-  it('preserves the pause label over a microphone warning', () => {
-    const state = {
-      ...createState(VideoRecordingStatus.PAUSED),
-      microphoneActivity: { status: 'ready' as const, level: 0, warning: true },
-    };
-    applyBadgeState(state);
-    expect(mocks.applyDurationBadgeState).toHaveBeenCalledExactlyOnceWith(
-      state,
-      DEFAULT_COLOR_WARNING_STRONG,
-      translate('background.runtime.actionPausedPrefix')
-    );
-  });
+it('waits for recovery when the lease projects zero duration before translations are ready', () => {
+  const display = vi.fn();
+  const badge = createRecordingBadge(display);
+  const idle = createIdleState();
+  const restore = badge.beginRecovery();
+  badge.apply(idle);
+  badge.apply({ ...idle, status: Status.RECORDING });
+  const caption = durationCaption(83, 'paused');
+  restore({ phase: 'paused', caption });
+  expect(display).toHaveBeenCalledExactlyOnceWith('paused', caption);
+});
 
-  it('dispatches countdown, duration, pending, and clear branches', () => {
-    applyBadgeState(createState(VideoRecordingStatus.COUNTDOWN));
-    applyBadgeState(createState(VideoRecordingStatus.RECORDING));
-    applyBadgeState(createState(VideoRecordingStatus.PREPARING));
-    applyBadgeState(createState(VideoRecordingStatus.STOPPING));
-    applyBadgeState(createState(VideoRecordingStatus.IDLE));
+it('keeps a recovered paused time until a confirmed timed update replaces lease hydration', () => {
+  const display = vi.fn();
+  const badge = createRecordingBadge(display);
+  const idle = createIdleState();
+  const restore = badge.beginRecovery();
+  badge.apply(idle);
+  const caption = durationCaption(125, 'paused');
+  restore({ phase: 'paused', caption });
+  badge.apply({ ...idle, status: Status.RECORDING });
+  expect(display).toHaveBeenCalledExactlyOnceWith('paused', caption);
+  badge.apply({ ...idle, status: Status.RECORDING, duration: 126 });
+  expect(display).toHaveBeenLastCalledWith('recording', durationCaption(126, 'recording'));
+});
 
-    expect(mocks.applyCountdownBadgeState).toHaveBeenCalledTimes(1);
-    expect(mocks.applyDurationBadgeState).toHaveBeenCalledTimes(1);
-    expect(mocks.applyPendingBadgeState).toHaveBeenCalledTimes(2);
-    expect(mocks.clearBadgeState).toHaveBeenCalledTimes(1);
-  });
-
-  it('clears the badge for impossible runtime statuses too', () => {
-    applyBadgeState({ ...createState(VideoRecordingStatus.IDLE), status: 'UNKNOWN' as never });
-
-    expect(mocks.clearBadgeState).toHaveBeenCalledTimes(1);
-  });
+it('releases the action when recovery cannot confirm a session', () => {
+  const display = vi.fn();
+  const badge = createRecordingBadge(display);
+  const release = badge.beginRecovery();
+  badge.apply(createIdleState());
+  release(null);
+  expect(display).toHaveBeenCalledExactlyOnceWith('idle', expect.objectContaining({ text: '' }));
 });

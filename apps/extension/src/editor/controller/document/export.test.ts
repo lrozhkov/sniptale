@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { prepareAppliedDocument } from './prepare-applied';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
+import { createCompoundPath } from '../../objects/compound-shape';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRichShapeObject } from '../../../features/editor/document/rich-shape';
@@ -9,6 +11,24 @@ import {
   renderEditorCanvasToDataUrl,
   renderEditorCanvasToBlob,
 } from './export';
+
+it('exports version five only while there is an editable contour', () => {
+  const { canvas, options } = createEditorCanvasDocumentOptions();
+  const path = createCompoundPath(
+    createCompoundObjectFixture().sniptaleCompoundShape,
+    'owner',
+    'Outline'
+  );
+  if (!path || path === 'empty') throw new Error('Empty path');
+  canvas.getObjects.mockReturnValue([path] as never);
+  const doc = buildEditorCanvasDocument(options);
+  expect(doc.version).toBe(5);
+  expect(doc.canvasJson).toContain('"sniptaleCompoundShape"');
+  expect(doc.canvasJson).not.toContain('"path"');
+  canvas.getObjects.mockReturnValue([]);
+  expect(buildEditorCanvasDocument(options).version).toBe(2);
+  path.dispose();
+});
 
 it('encodes async output without synchronous data URLs and releases the detached render', async () => {
   const canvas = createExportCanvas();

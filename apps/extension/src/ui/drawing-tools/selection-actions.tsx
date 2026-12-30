@@ -132,6 +132,7 @@ export function DrawingSelectionActions(props: {
   onDelete: () => void;
   onDeselect: () => void;
   layerCombination?: LayerCombinationActions;
+  shapeActions?: import('react').ReactNode;
 }) {
   const scoped = useContext(CommandPressScope);
   const { expanded, onExpandedChange } = props.disclosure;
@@ -172,6 +173,7 @@ export function DrawingSelectionActions(props: {
       >
         <RevealIcon aria-hidden size={14} />
       </ContentToolbarButton>
+      {props.shapeActions}
       {expanded ? (
         <>
           {moves.map(({ direction, icon: Icon, label }) => (

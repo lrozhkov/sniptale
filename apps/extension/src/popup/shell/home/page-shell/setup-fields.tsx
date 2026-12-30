@@ -9,8 +9,8 @@ import { getViewportPresetDisplayName } from '../../../../features/viewport-pres
 import { formatViewportPresetDimensions } from '../../../../features/viewport-presets/format';
 import { orderViewportPresetsForSelector } from '../../../../features/viewport-presets/operations';
 import { ProductRange } from '@sniptale/ui/product-form-controls';
-import { ImageEditorIcon, ScenarioEditorIcon } from '@sniptale/ui/editor-chrome';
-import { Copy, Download, FolderOpen, Library, Save } from 'lucide-react';
+import { IrisGuidesTours, IrisImageEditor, IrisLibrary } from '../../../../ui/application-icons';
+import { Copy, Download, FolderOpen, Save } from 'lucide-react';
 
 const captureActions: CaptureActionType[] = [
   'download_default',
@@ -25,10 +25,10 @@ const actionIcons: Record<CaptureActionType, NonNullable<InlineCurtainOption['ic
   download_default: Download,
   ask_preset: FolderOpen,
   ask_system: Save,
-  edit: ImageEditorIcon,
+  edit: IrisImageEditor,
   copy: Copy,
-  scenario: ScenarioEditorIcon,
-  save_to_library: Library,
+  scenario: IrisGuidesTours,
+  save_to_library: IrisLibrary,
 };
 
 const actionKeys: Record<CaptureActionType, Parameters<typeof translate>[0]> = {

@@ -11,6 +11,7 @@ import type { createDiagnosticPortWriter } from '../../platform/runtime-messagin
 import type { releasePublishedOutgoing } from '../../workflows/sync-transfer/outgoing';
 import type { refreshPersistedSyncCatalog } from '../../workflows/sync-transfer/catalog-refresh';
 import type { runSyncQueueOperation } from '../../workflows/sync-transfer/queue';
+import type { createS3RemoteStore } from '../../workflows/sync-transfer/s3';
 import type { createWebdavRemoteStore } from '../../workflows/sync-transfer/webdav';
 import { DIAGNOSTIC_LOG_PORT } from '../../contracts/diagnostics';
 import { SyncRemoteError, type SyncRemoteStore } from '../../workflows/sync-transfer/remote-store';
@@ -19,16 +20,16 @@ import {
   createSyncWorkspaceExecution,
 } from './execution';
 import type { verifySyncWorkspaceIdentity } from '../../workflows/sync-transfer/workspace';
-import type { createWebdavWorkspaceCreation } from '../../workflows/sync-transfer/webdav-workspace';
-import type { createWebdavWorkspaceJoin } from '../../workflows/sync-transfer/webdav-workspace-join';
+import type { createWorkspaceCreation } from '../../workflows/sync-transfer/workspace-create';
+import type { createWorkspaceJoinExecution } from '../../workflows/sync-transfer/workspace-join';
 import type { SyncExecutionInput } from './executor';
 
 const mocks = vi.hoisted(() => ({
   verifyWorkspace: vi.fn<typeof verifySyncWorkspaceIdentity>(),
-  join: vi.fn<typeof createWebdavWorkspaceJoin>(),
-  joinRun: vi.fn<ReturnType<typeof createWebdavWorkspaceJoin>['run']>(),
-  workspace: vi.fn<typeof createWebdavWorkspaceCreation>(),
-  workspaceRun: vi.fn<ReturnType<typeof createWebdavWorkspaceCreation>['run']>(),
+  join: vi.fn<typeof createWorkspaceJoinExecution>(),
+  joinRun: vi.fn<ReturnType<typeof createWorkspaceJoinExecution>['run']>(),
+  workspace: vi.fn<typeof createWorkspaceCreation>(),
+  workspaceRun: vi.fn<ReturnType<typeof createWorkspaceCreation>['run']>(),
   workspaceClose: vi.fn<() => Promise<void>>(),
   database: vi.fn<() => Promise<{ get(store: string, key: string): Promise<unknown> }>>(),
   get: vi.fn<(store: string, key: string) => Promise<unknown>>(),
@@ -41,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   run: vi.fn<typeof runSyncQueueOperation>(),
   release: vi.fn<typeof releasePublishedOutgoing>(),
   refresh: vi.fn<typeof refreshPersistedSyncCatalog>(),
+  s3: vi.fn<typeof createS3RemoteStore>(),
   webdav: vi.fn<typeof createWebdavRemoteStore>(),
   history: vi.fn<ReturnType<typeof createDiagnosticPortWriter>['send']>(),
   writer: vi.fn<typeof createDiagnosticPortWriter>(),
@@ -72,12 +74,13 @@ vi.mock('../../platform/runtime-messaging/diagnostic-capture', () => ({
 vi.mock('../../workflows/sync-transfer/workspace', () => ({
   verifySyncWorkspaceIdentity: mocks.verifyWorkspace,
 }));
-vi.mock('../../workflows/sync-transfer/webdav-workspace-join', () => ({
-  createWebdavWorkspaceJoin: mocks.join,
+vi.mock('../../workflows/sync-transfer/workspace-join', () => ({
+  createWorkspaceJoinExecution: mocks.join,
 }));
-vi.mock('../../workflows/sync-transfer/webdav-workspace', () => ({
-  createWebdavWorkspaceCreation: mocks.workspace,
+vi.mock('../../workflows/sync-transfer/workspace-create', () => ({
+  createWorkspaceCreation: mocks.workspace,
 }));
+vi.mock('../../workflows/sync-transfer/s3', () => ({ createS3RemoteStore: mocks.s3 }));
 vi.mock('../../workflows/sync-transfer/webdav', () => ({ createWebdavRemoteStore: mocks.webdav }));
 
 function deferred<T>() {
@@ -238,9 +241,11 @@ describe('native queue admission and authorization', () => {
     ]);
     const admitted = mocks.run.mock.calls[0]?.[0];
     if (!admitted) throw new Error('Missing native queue invocation.');
-    await admitted.authorize();
+    await admitted.authorize(admitted.remote);
     mocks.connection.mockResolvedValueOnce({ ...connection(), phase: 'paused' });
-    await expect(admitted.authorize()).rejects.toMatchObject({ code: 'authentication' });
+    await expect(admitted.authorize(admitted.remote)).rejects.toMatchObject({
+      code: 'authentication',
+    });
   });
 
   it('checks a selected workspace only from native queue admission and coalesces concurrent effects', async () => {
@@ -256,15 +261,15 @@ describe('native queue admission and authorization', () => {
     const effect = vi.fn();
     mocks.run.mockImplementation(async (selected) => {
       expect(mocks.verifyWorkspace).not.toHaveBeenCalled();
-      const first = selected.authorize().then(effect);
-      const second = selected.authorize().then(effect);
+      const first = selected.authorize(selected.remote).then(effect);
+      const second = selected.authorize(selected.remote).then(effect);
       await checking.promise;
       expect(mocks.verifyWorkspace).toHaveBeenCalledOnce();
       expect(effect).not.toHaveBeenCalled();
       expect(mocks.verifyWorkspace).toHaveBeenCalledWith(remote, workspace, selected.signal);
       held.resolve();
       await Promise.all([first, second]);
-      await selected.authorize();
+      await selected.authorize(selected.remote);
       return { status: 'finished', operation: operation({ status: 'published' }) };
     });
     await createSyncQueueExecution(input(), async () => true).run();
@@ -274,7 +279,7 @@ describe('native queue admission and authorization', () => {
 
   it('does not check a marker for a legacy connection', async () => {
     mocks.run.mockImplementation(async (selected) => {
-      await selected.authorize();
+      await selected.authorize(selected.remote);
       return { status: 'finished', operation: operation({ status: 'published' }) };
     });
     await createSyncQueueExecution(input(), async () => true).run();
@@ -289,7 +294,9 @@ describe('native queue admission and authorization', () => {
       return workspace;
     });
     mocks.run.mockImplementation(async (selected) => {
-      await expect(selected.authorize()).rejects.toMatchObject({ code: 'authentication' });
+      await expect(selected.authorize(selected.remote)).rejects.toMatchObject({
+        code: 'authentication',
+      });
       return {
         status: 'finished',
         operation: operation({ status: 'failed', failureCode: 'authentication' }),
@@ -832,6 +839,7 @@ describe('queue publication retirement and reconciliation', () => {
   it('loads the fresh catalog inside the native queue run for publication reconciliation', async () => {
     const selected = input();
     const catalog: Awaited<ReturnType<typeof refreshPersistedSyncCatalog>> = {
+      cacheUpdated: true,
       operations: new Map(),
       roots: new Map(),
       quarantined: [],
@@ -870,4 +878,59 @@ it('preserves secrets-locked in the queue execution projection', async () => {
     containment: 'contained',
   });
   expect(mocks.run).not.toHaveBeenCalled();
+});
+
+it('fences multipart completion across connection lifetimes', async () => {
+  const selected = input();
+  const active = connection();
+  const s3 = {
+    endpoint: 'https://store.example',
+    region: 'auto',
+    bucket: 'sample',
+    addressing: 'path' as const,
+  };
+  active.binding = {
+    ...active.binding,
+    provider: 's3',
+    s3,
+    rootUrl: 'https://store.example/sample/app/',
+    accountId: 's3',
+  };
+  active.workspace = { spaceId: 'space', bootstrapId: 'bootstrap', fingerprint: 'a'.repeat(64) };
+  const original = structuredClone(active);
+  mocks.connection.mockResolvedValue(active);
+  const issue = vi.fn(async () => new Response(null));
+  const barrier = deferred<void>();
+  const ready = deferred<void>();
+  mocks.s3.mockImplementation((options) => ({
+    ...remote,
+    async write(_key, _body, signal) {
+      await options.request(signal, issue);
+      ready.resolve();
+      await barrier.promise;
+      await options.request(signal, issue);
+    },
+  }));
+  mocks.request.mockImplementation(async (signal, send, binding) => {
+    if (binding?.credentialId !== active.credentialId) throw new SyncRemoteError('authentication');
+    return send(signal);
+  });
+  mocks.run.mockImplementation(async (args) => {
+    await args.remote.write('Files/key', new Blob(['content']), args.signal);
+    throw new Error('Completion after replacement');
+  });
+  const running = createSyncQueueExecution(selected, async () => true).run();
+  await ready.promise;
+  active.credentialId = '33333333-3333-4333-8333-333333333333';
+  active.identity.revision++;
+  barrier.resolve();
+  await expect(running).resolves.toMatchObject({
+    snapshot: { state: 'failed', failureCode: 'authentication' },
+  });
+  expect(mocks.s3).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ s3 }), original);
+  expect(mocks.webdav).not.toHaveBeenCalled();
+  expect(mocks.request.mock.calls.map((call) => call[2])).toEqual([original, original]);
+  expect(issue).toHaveBeenCalledOnce();
+  expect(mocks.release).not.toHaveBeenCalled();
+  expect(mocks.close).toHaveBeenCalledOnce();
 });

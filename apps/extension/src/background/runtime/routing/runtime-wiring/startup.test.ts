@@ -14,6 +14,13 @@ const reconcileRetiredProjectExport = vi.hoisted(() => vi.fn(async () => undefin
 vi.mock('../../../media/video/runtime/handlers/export/reconcile', () => ({
   reconcileRetiredProjectExport,
 }));
+const recoverScenarioAssetPublications = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock('../../../../composition/persistence/scenario/aggregate-mutations', async (original) => ({
+  ...(await original<
+    typeof import('../../../../composition/persistence/scenario/aggregate-mutations')
+  >()),
+  recoverScenarioAssetPublications,
+}));
 const startDraftMaintenance = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('./draft-maintenance', () => ({ startDraftMaintenance }));
 
@@ -60,6 +67,14 @@ import {
 import { runStartupMaintenance } from './startup';
 import { createViewerPortRegistration } from '../../../capture/page-preparation/viewer-ports.test-support';
 
+const actionRecovery = vi.hoisted(() => {
+  const complete = vi.fn().mockResolvedValue(undefined);
+  return { begin: vi.fn(() => complete), complete };
+});
+vi.mock('../../../media/video/runtime/session-state/badge-state/recovery', () => ({
+  beginActionRecovery: actionRecovery.begin,
+}));
+
 const logger = {
   log: vi.fn(),
   warn: vi.fn(),
@@ -70,6 +85,10 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   initializeBackgroundRuntimeWiringMocks.ensurePersistentStorage.mockRejectedValue(
     new Error('persist failed')
   );
+  vi.mocked(state.scenarioSessionService.recoverPendingAssets).mockRejectedValueOnce(
+    new Error('inventory failed')
+  );
+  recoverScenarioAssetPublications.mockRejectedValueOnce(new Error('replay failed'));
   startDraftMaintenance.mockRejectedValueOnce(new Error('alarm setup failed'));
   reconcileRetiredProjectExport.mockRejectedValueOnce(new Error('export ledger failed'));
   cleanupExpiredProjectExportInputs.mockRejectedValue(new Error('export input cleanup failed'));
@@ -84,6 +103,16 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   await flushMicrotasks();
 
   expect(startDraftMaintenance).toHaveBeenCalledWith(logger);
+  expect(state.scenarioSessionService.recoverPendingAssets).toHaveBeenCalledOnce();
+  expect(recoverScenarioAssetPublications).toHaveBeenCalledOnce();
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Scenario pending asset cleanup failed',
+    expect.any(Error)
+  );
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Scenario publication recovery failed',
+    expect.any(Error)
+  );
   expect(reconcileRetiredProjectExport).toHaveBeenCalledOnce();
   expect(logger.warn).toHaveBeenCalledWith(
     'Retired export reconciliation failed (non-critical)',
@@ -100,6 +129,14 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   expect(migrateCalloutSystemPresetCatalog).toHaveBeenCalledOnce();
   expect(migrateStepBadgeSystemPresetCatalog).toHaveBeenCalledOnce();
   expect(resetVideoRecordingRuntimeState).toHaveBeenCalledOnce();
+  expect(actionRecovery.begin).toHaveBeenCalledBefore(resetVideoRecordingRuntimeState);
+  expect(resetVideoRecordingRuntimeState).toHaveBeenCalledBefore(
+    recoverVideoCaptureSurfaceOnStartup
+  );
+  expect(actionRecovery.complete).toHaveBeenCalledWith(
+    prepareTranslations.mock.results[0]!.value,
+    recoverVideoCaptureSurfaceOnStartup.mock.results[0]!.value
+  );
   expect(recoverPendingVideoRecordingCameraPeerCleanup).toHaveBeenCalledOnce();
   expect(recoverVideoCaptureSurfaceOnStartup).toHaveBeenCalledWith(ensureActivePageAccessRuntime);
   expect(logger.warn).toHaveBeenCalledWith(
@@ -164,6 +201,14 @@ it('prepares translated preset migrations without delaying recording recovery', 
   expect(migrateCalloutSystemPresetCatalog).not.toHaveBeenCalled();
   expect(migrateStepBadgeSystemPresetCatalog).not.toHaveBeenCalled();
   expect(resetVideoRecordingRuntimeState).toHaveBeenCalledOnce();
+  expect(actionRecovery.begin).toHaveBeenCalledBefore(resetVideoRecordingRuntimeState);
+  expect(resetVideoRecordingRuntimeState).toHaveBeenCalledBefore(
+    recoverVideoCaptureSurfaceOnStartup
+  );
+  expect(actionRecovery.complete).toHaveBeenCalledWith(
+    prepareTranslations.mock.results[0]!.value,
+    recoverVideoCaptureSurfaceOnStartup.mock.results[0]!.value
+  );
   expect(recoverVideoCaptureSurfaceOnStartup).toHaveBeenCalledOnce();
   complete();
   await flushMicrotasks();

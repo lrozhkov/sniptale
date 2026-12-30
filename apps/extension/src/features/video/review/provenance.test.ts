@@ -289,3 +289,11 @@ it('admits historical v2 colored fragments with baked edge fades', () => {
   };
   expect(parseReviewProvenance(JSON.stringify(legacy))).toEqual(legacy);
 });
+
+it('roundtrips AV1 presentation metadata only in WebM', () => {
+  const value = presentation();
+  value.presentation.output.videoCodec = 'av1';
+  expect(parseReviewProvenance(encodeReviewProvenance(value))).toEqual(value);
+  value.presentation.output.format = 'mp4';
+  expect(parseReviewProvenance(JSON.stringify(value))).toBeNull();
+});

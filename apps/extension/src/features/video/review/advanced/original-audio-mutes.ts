@@ -2,7 +2,7 @@ import { parseSourceAudioAttenuationRanges } from '../../audio/source-envelope';
 import { composeSourceAudioRanges } from '../../audio/source-attenuation';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { firstSegmentEndingAfterResult, projectReviewVoiceover } from '../voiceover-edits';
-import type { ReviewTimeSegment } from '../time-segment';
+import { sliceReviewSegment, type ReviewTimeSegment } from '../time-segment';
 import type {
   QuickEditAudioState,
   QuickEditOriginalAudioMute,
@@ -84,20 +84,9 @@ function takeSourceRanges(
       const start = Math.max(slice.timelineStart, segment.resultStart);
       const end = Math.min(sliceEnd, segment.resultEnd);
       if (end <= start) continue;
-      const from =
-        start === segment.resultStart
-          ? segment.sourceStart
-          : Math.min(
-              segment.sourceEnd,
-              segment.sourceStart + (start - segment.resultStart) * segment.rate
-            );
-      const to =
-        end === segment.resultEnd
-          ? segment.sourceEnd
-          : Math.min(
-              segment.sourceEnd,
-              segment.sourceStart + (end - segment.resultStart) * segment.rate
-            );
+      const part = sliceReviewSegment(segment, start, end);
+      const from = Math.min(segment.sourceEnd, part.sourceStart);
+      const to = Math.min(segment.sourceEnd, part.sourceEnd);
       const previous = ranges.at(-1);
       if (previous?.end === from) previous.end = to;
       else if (to > from) ranges.push({ start: from, end: to });

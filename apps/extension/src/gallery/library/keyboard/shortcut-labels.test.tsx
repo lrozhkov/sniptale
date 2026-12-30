@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { getGalleryPrimaryShortcut, getGalleryShortcutTitle } from './shortcut-labels';
+import { getGalleryPrimaryShortcut } from './shortcut-labels';
 afterEach(() => vi.unstubAllGlobals());
 it.each([
   ['Win32', 'Ctrl+A', 'Ctrl+F'],
@@ -7,7 +7,7 @@ it.each([
   ['MacIntel', '⌘A', '⌘F'],
 ])('labels actual primary commands on %s', (platform, all, find) => {
   vi.stubGlobal('navigator', { platform });
-  expect(getGalleryPrimaryShortcut('A')).toBe(all);
-  expect(getGalleryPrimaryShortcut('F')).toBe(find);
-  expect(getGalleryShortcutTitle('Search', find)).toBe(`Search (${find})`);
+  const modifier = platform === 'MacIntel' ? 'Meta' : 'Control';
+  expect(getGalleryPrimaryShortcut('A')).toEqual({ aria: modifier + '+A', keys: all });
+  expect(getGalleryPrimaryShortcut('F')).toEqual({ aria: modifier + '+F', keys: find });
 });

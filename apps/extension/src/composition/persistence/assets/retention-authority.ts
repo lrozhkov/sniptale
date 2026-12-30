@@ -57,6 +57,7 @@ export async function collectDurableAssetSnapshot(
   const publishedProjectAssetIds = new Set<string>();
   for (const store of [
     'editor_vector_library',
+    'font_library',
     STORE_NAME,
     VIDEO_PROJECTS_STORE,
     PROJECT_ASSETS_STORE,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Image as CanvasImage } from 'canvas';
+import { Image as CanvasImage } from '@napi-rs/canvas';
 import { afterEach, expect, it, vi } from 'vitest';
 import { compositeContentDrawingCapture, type ContentDrawingCaptureSnapshot } from './capture';
 
@@ -35,9 +35,10 @@ function snapshot(): ContentDrawingCaptureSnapshot {
   };
 }
 
-function pixels(dataUrl: string) {
+async function pixels(dataUrl: string) {
   const image = new Image();
   image.src = dataUrl;
+  await image.decode();
   const canvas = document.createElement('canvas');
   canvas.width = image.width;
   canvas.height = image.height;
@@ -46,8 +47,7 @@ function pixels(dataUrl: string) {
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-function pixel(dataUrl: string, left: number, top: number) {
-  const image = pixels(dataUrl);
+function pixel(image: ImageData, left: number, top: number) {
   const offset = (top * image.width + left) * 4;
   return Array.from(image.data.slice(offset, offset + 4));
 }
@@ -60,11 +60,11 @@ it('returns an unchanged source without decoding when no crop drawing exists', a
 it('projects document ink and independently scales both raster axes without changing source', async () => {
   vi.stubGlobal('Image', CanvasImage);
   const original = source();
-  const result = await compositeContentDrawingCapture(original, snapshot());
+  const result = await pixels(await compositeContentDrawingCapture(original, snapshot()));
   expect(pixel(result, 60, 75)).toEqual([255, 0, 0, 255]);
   expect(pixel(result, 60, 110)).toEqual([34, 102, 170, 255]);
   expect(pixel(result, 10, 10)).toEqual([34, 102, 170, 255]);
-  expect(pixel(original, 60, 75)).toEqual([34, 102, 170, 255]);
+  expect(pixel(await pixels(original), 60, 75)).toEqual([34, 102, 170, 255]);
 });
 
 it('rejects invalid viewport dimensions before decoding', async () => {
@@ -99,8 +99,8 @@ it.each(['shape-first', 'text-first'])(
       ...snapshot(),
       objects: order === 'shape-first' ? [shape, text] : [text, shape],
     });
-    const textPixels = pixels(textOnly);
-    const combinedPixels = pixels(combined);
+    const textPixels = await pixels(textOnly);
+    const combinedPixels = await pixels(combined);
     let textPixelsCoveredByInk = 0;
     for (let top = 65; top < 85; top += 1) {
       for (let left = 45; left < 75; left += 1) {
@@ -126,8 +126,23 @@ it('rejects undecodable capture input instead of exporting without drawings', as
 
 it('fails closed when the canvas runtime cannot render requested blur', async () => {
   vi.stubGlobal('Image', CanvasImage);
-  await expect(
-    compositeContentDrawingCapture(source(), {
+  const original = source();
+  const context = document.createElement('canvas').getContext('2d')!;
+  const setFilter = vi.fn();
+  Object.defineProperty(context, 'filter', {
+    configurable: true,
+    get: () => 'none',
+    set: setFilter,
+  });
+  const missingFilter = new Proxy(context, {
+    has: (target, key) => key !== 'filter' && Reflect.has(target, key),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValueOnce(context)
+    .mockReturnValueOnce(missingFilter)
+    .mockReturnValue(context);
+  const capture = () =>
+    compositeContentDrawingCapture(original, {
       ...snapshot(),
       objects: [
         {
@@ -137,8 +152,11 @@ it('fails closed when the canvas runtime cannot render requested blur', async ()
           amount: 8,
         },
       ],
-    })
-  ).rejects.toThrow('blur is unavailable');
+    });
+  await expect(capture()).rejects.toThrow('blur is unavailable');
+  expect(setFilter).not.toHaveBeenCalled();
+  await expect(capture()).rejects.toThrow('blur is unavailable');
+  expect(setFilter).toHaveBeenCalledWith('blur(16px)');
 });
 
 it('clips rotated blur in its document position after ordinary ink', async () => {
@@ -201,7 +219,7 @@ it('waits for requested text fonts and keeps stencil glyphs transparent over sou
       viewport: { width: 100, height: 50 },
     });
     expect(load).toHaveBeenCalledWith(expect.stringContaining('20px'), 'TEST');
-    expect(pixel(result, 10, 10)).toEqual([34, 102, 170, 255]);
+    expect(pixel(await pixels(result), 10, 10)).toEqual([34, 102, 170, 255]);
     expect(result).not.toBe(source());
   } finally {
     Reflect.deleteProperty(document, 'fonts');
@@ -246,9 +264,10 @@ it('flattens only accepted Simplify tiles at the existing capture boundary', asy
       },
     ],
   });
-  expect(pixel(result, 60, 75)).toEqual([238, 204, 0, 255]);
-  expect(pixel(result, 10, 10)).toEqual([34, 102, 170, 255]);
-  expect(pixel(original, 60, 75)).toEqual([34, 102, 170, 255]);
+  const output = await pixels(result);
+  expect(pixel(output, 60, 75)).toEqual([238, 204, 0, 255]);
+  expect(pixel(output, 10, 10)).toEqual([34, 102, 170, 255]);
+  expect(pixel(await pixels(original), 60, 75)).toEqual([34, 102, 170, 255]);
 });
 
 it('clips a rotated Auto mask without rotating its recognized source content', async () => {
@@ -286,7 +305,8 @@ it('clips a rotated Auto mask without rotating its recognized source content', a
       },
     ],
   });
-  expect(pixel(result, 25, 15)).toEqual([255, 0, 0, 255]);
-  expect(pixel(result, 35, 15)).toEqual([0, 0, 255, 255]);
-  expect(pixel(result, 15, 30)).toEqual([34, 102, 170, 255]);
+  const output = await pixels(result);
+  expect(pixel(output, 25, 15)).toEqual([255, 0, 0, 255]);
+  expect(pixel(output, 35, 15)).toEqual([0, 0, 255, 255]);
+  expect(pixel(output, 15, 30)).toEqual([34, 102, 170, 255]);
 });

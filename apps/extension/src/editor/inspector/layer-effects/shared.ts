@@ -8,7 +8,7 @@ import type { EditorLayerEffectCommandId } from '../../controller/layer-effects/
 
 /** Metadata required by the effects panel for root layers and nested children. */
 export type EditorLayerEffectsTarget = Pick<EditorLayerItem, 'id' | 'name' | 'effects'> &
-  Partial<Pick<EditorLayerItem, 'type'>>;
+  Partial<Pick<EditorLayerItem, 'type' | 'composition'>>;
 
 export interface EditorInspectorLayerEffectsState {
   layerId: string | null;

@@ -68,14 +68,12 @@ vi.mock('../assets', async (original) => {
       ...args: Parameters<typeof actual.createAssetPublicationJournal>
     ) => {
       const journal = await actual.createAssetPublicationJournal(...args);
-      if (
-        !(
-          typeof journal.payload === 'object' &&
-          journal.payload !== null &&
-          'phase' in journal.payload &&
-          journal.payload.phase === 'prepare'
-        )
-      )
+      if (!(
+        typeof journal.payload === 'object' &&
+        journal.payload !== null &&
+        'phase' in journal.payload &&
+        journal.payload.phase === 'prepare'
+      ))
         await hooks.ready(journal);
       return journal;
     },

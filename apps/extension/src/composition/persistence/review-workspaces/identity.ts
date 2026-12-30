@@ -1,7 +1,7 @@
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { VIDEO_REVIEW_IDENTITIES_STORE } from '../infrastructure/indexed-db/core.stores';
 
-type VideoReviewIdentityKind = 'original' | 'retired-project';
+type VideoReviewIdentityKind = 'original' | 'retired-project' | 'restored-project';
 
 interface IdentityReader {
   objectStore(name: typeof VIDEO_REVIEW_IDENTITIES_STORE): {
@@ -53,7 +53,7 @@ async function readIdentity(
   };
 }
 
-/** Missing rows identify an original with no known restore, or an unused project ID. */
+/** Missing rows indicate no known restoration or retirement for this ID. */
 export async function readVideoReviewIdentity(
   tx: IdentityReader,
   kind: VideoReviewIdentityKind,
@@ -69,7 +69,7 @@ export async function readVideoReviewRetiredRevision(
   return (await readIdentity(tx, 'retired-project', id))?.retiredRevision ?? 0;
 }
 
-/** Advance a restored source or retire a project in the same transaction as its lifecycle change. */
+/** Record restoration or project retirement in the same transaction as its lifecycle change. */
 export async function fenceVideoReviewIdentity(
   tx: IdentityWriter,
   kind: VideoReviewIdentityKind,

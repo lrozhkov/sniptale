@@ -18,6 +18,13 @@ import type { RecordingGroupMember } from '../../../features/media-hub/recording
 export type GalleryItemKind = MediaAssetKind | 'scenario' | 'scenario-export' | 'video-project';
 
 interface GalleryItemBase {
+  folderVersionConflict?: boolean;
+  recordingGroup?: RecordingGroupMember;
+  recordingGroupView?: RecordingGroupMember & {
+    memberCount: number;
+    projectId: string | null;
+    projectName?: string | null;
+  };
   createdAt: number;
   expiresAt?: number | null;
   filename: string;
@@ -49,12 +56,6 @@ export interface GalleryMediaItem extends GalleryItemBase {
   type?: 'media';
   width: number | null;
   source: MediaAssetSource;
-  recordingGroup?: RecordingGroupMember;
-  recordingGroupView?: RecordingGroupMember & {
-    memberCount: number;
-    projectId: string | null;
-    projectName?: string | null;
-  };
 }
 
 export interface GalleryScenarioItem extends GalleryItemBase {
@@ -202,10 +203,22 @@ export function createGalleryMediaItem(item: MediaLibraryItem): GalleryMediaItem
   };
 }
 
+/** Trash preparation materializes the same version for an explicit local restore. */
+export function canPrepareRemoteTrash(item: GalleryRemoteRootItem): boolean {
+  return (
+    item.lifecycle?.trashedAt !== undefined &&
+    !item.remote.conflict &&
+    !item.remote.deleted &&
+    !item.remote.unavailable
+  );
+}
+
 /** Project availability is shared by gallery cards, details and editor actions. */
 export function canOpenGalleryProject(item: GalleryItem): boolean {
   if (isGalleryRemoteItem(item))
     return (
+      item.lifecycle?.trashedAt === undefined &&
+      !item.remote.scenarioExport &&
       item.remote.selection.rootKind !== 'video-project' &&
       !item.remote.conflict &&
       !item.remote.unavailable &&

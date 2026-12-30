@@ -5,7 +5,7 @@ import { loadSyncConnection } from '../../composition/persistence/remote-connect
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import type { StorageEstimateInfo } from '../../features/media-hub/storage-capacity';
-import { translate } from '../../platform/i18n';
+import { formatDateTime, getCurrentLocale, translate } from '../../platform/i18n';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   isGalleryMediaItem,
@@ -218,6 +218,8 @@ function areMediaSourcesEqual(left: GalleryMediaItem['source'], right: GalleryMe
 function areGalleryItemBaseFieldsEqual(left: GalleryItem, right: GalleryItem) {
   return (
     left.id === right.id &&
+    left.folderVersionConflict === right.folderVersionConflict &&
+    areRecordingGroupViewsEqual(left.recordingGroupView, right.recordingGroupView) &&
     left.entityId === right.entityId &&
     left.type === right.type &&
     left.kind === right.kind &&
@@ -253,9 +255,14 @@ function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | und
   if (isGalleryRemoteItem(left)) {
     return (
       isGalleryRemoteItem(right) &&
+      areRecordingGroupMembersEqual(left.recordingGroup, right.recordingGroup) &&
+      left.remote.materialized === right.remote.materialized &&
+      left.remote.auxiliaryRecording === right.remote.auxiliaryRecording &&
+      left.remote.scenarioExport?.format === right.remote.scenarioExport?.format &&
       left.remote.selection.operationId === right.remote.selection.operationId &&
       left.remote.selection.sourceDigest === right.remote.selection.sourceDigest &&
       left.remote.conflict === right.remote.conflict &&
+      JSON.stringify(left.remote.versions) === JSON.stringify(right.remote.versions) &&
       left.remote.unavailable === right.remote.unavailable &&
       left.remote.deleted === right.remote.deleted
     );
@@ -297,6 +304,7 @@ function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | und
       isGalleryScenarioExportItem(right) &&
       left.format === right.format &&
       left.exportEntry.id === right.exportEntry.id &&
+      left.exportEntry.html?.assetId === right.exportEntry.html?.assetId &&
       left.exportEntry.projectId === right.exportEntry.projectId &&
       left.exportEntry.createdAt === right.exportEntry.createdAt &&
       left.project.id === right.project.id &&
@@ -449,14 +457,29 @@ async function runGalleryRefresh(
     args.setIsLoading(true);
   }
   try {
-    const { estimate, nextItems, remoteUnavailable } = await loadGalleryLibrarySnapshot({
+    const snapshot = await loadGalleryLibrarySnapshot({
       signal: snapshotController.signal,
     });
     if (!isCurrent()) {
       return;
     }
 
-    if (remoteUnavailable) args.onBanner(translate('gallery.app.remoteCatalogFailed'));
+    const { estimate, nextItems, remoteUnavailable } = snapshot;
+    if (remoteUnavailable) {
+      const checkedAt = snapshot.remoteCheckedAt;
+      args.onBanner(
+        checkedAt !== undefined
+          ? translate('gallery.app.remoteCatalogStale').replace(
+              '{date}',
+              formatDateTime(
+                checkedAt,
+                { dateStyle: 'short', timeStyle: 'short' },
+                getCurrentLocale()
+              )
+            )
+          : translate('gallery.app.remoteCatalogFailed')
+      );
+    }
     applyGalleryRefreshResult({ ...args, nextItems });
     args.completeCatalogueRef.current = !remoteUnavailable;
     void Promise.resolve(estimate).then((value) => {

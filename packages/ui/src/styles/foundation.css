@@ -85,18 +85,79 @@
   -webkit-user-select: text;
 }
 
-:where(.sniptale-extension-surface)
-  :where(
-    button:not(:disabled),
-    [role='button']:not([aria-disabled='true']),
-    [role='menuitem']:not([aria-disabled='true']),
-    a[href]
-  ) {
-  cursor: pointer;
-
-  & * {
-    cursor: pointer;
+@layer base {
+  :where([data-sniptale-interactions], .sniptale-extension-surface)
+    :where(
+      button,
+      a[href],
+      summary,
+      select,
+      input[type='button'],
+      input[type='submit'],
+      input[type='checkbox'],
+      input[type='radio'],
+      label:has(:enabled:is(button, [type='checkbox'], [type='radio'])),
+      [role='button'],
+      [role='tab'],
+      [role='switch'],
+      [role='menuitem'],
+      [role='menuitemcheckbox'],
+      [role='menuitemradio'],
+      [role='option'],
+      [role='checkbox'],
+      [role='radio']
+    ):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])) {
+    cursor: var(--sniptale-action-cursor, pointer);
   }
+
+  /* Component hover and selection treatments take precedence over this fallback. */
+  @media (hover: hover) {
+    :where([data-sniptale-interactions], .sniptale-extension-surface)
+      :where(
+        button,
+        a[href],
+        summary,
+        [role='button'],
+        [role='tab'],
+        [role='switch'],
+        [role^='menuitem'],
+        [role='option'],
+        [role='checkbox'],
+        [role='radio']
+      ):where(
+        :hover:not(
+          :disabled,
+          [aria-disabled='true'],
+          [aria-busy='true'],
+          [draggable='true'],
+          [role='slider'],
+          [style*='cursor:'],
+          :has(:is(button, a[href], [role='button'], [role='slider']):hover)
+        )
+      ) {
+      background-color: var(--sniptale-color-surface-hover);
+    }
+  }
+}
+
+:where([data-sniptale-interactions], .sniptale-extension-surface)
+  :where(:disabled, [aria-disabled='true'], [aria-busy='true']:is(button, [role='button'])) {
+  --sniptale-action-cursor: default;
+}
+
+.sniptale-shortcut-key {
+  display: inline-flex;
+  min-width: 18px;
+  min-height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  color: var(--sniptale-color-text-secondary);
+  background: var(--sniptale-color-surface-input);
+  font: 500 11px/16px var(--sniptale-font-sans);
+  white-space: nowrap;
 }
 
 :where(.sniptale-extension-surface) :where(input, textarea, select, [contenteditable]),

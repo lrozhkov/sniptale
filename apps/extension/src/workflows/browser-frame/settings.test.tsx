@@ -375,6 +375,10 @@ it('keeps the address and icon actions in one inspector value owner', async () =
     const address = host.querySelector<HTMLInputElement>(
       `input[aria-label="${translate('windowHeader.address')}"]`
     )!;
+    const typeLabel = host.querySelector(
+      '[data-ui="window-header-settings"] .sniptale-parameter-name'
+    );
+    expect(typeLabel?.textContent).toBe(translate('windowHeader.type'));
     const value = address.closest('.sniptale-parameter-value');
     expect(address.placeholder).toBe('example.com');
     expect(

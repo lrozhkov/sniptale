@@ -4,6 +4,13 @@ import { createBackgroundRuntimeState } from '../../../application/runtime-state
 import type { AiStorageReadiness } from '../../../../composition/persistence/ai-settings/init';
 import { runStartupMaintenance } from './startup';
 
+vi.mock('../../../../composition/persistence/scenario/aggregate-mutations', async (original) => ({
+  ...(await original<
+    typeof import('../../../../composition/persistence/scenario/aggregate-mutations')
+  >()),
+  recoverScenarioAssetPublications: async () => 0,
+}));
+
 const ports = vi.hoisted(() => ({
   readiness: vi.fn<() => Promise<AiStorageReadiness>>(),
   initialize: vi.fn<() => Promise<void>>(),
@@ -57,6 +64,9 @@ vi.mock('../../../storage/diagnostics/active-sessions', () => ({
 vi.mock('../../../capture/page-package/job/recovery', () => ({
   recoverInterruptedPagePackageJob: async () => undefined,
 }));
+vi.mock('../../../media/video/runtime/session-state/badge-state/recovery', () => ({
+  beginActionRecovery: () => async () => undefined,
+}));
 vi.mock('../../../media/lifecycle', () => ({
   recoverVideoCaptureSurfaceOnStartup: async () => undefined,
   resetVideoRecordingRuntimeState: () => undefined,
@@ -83,6 +93,7 @@ function fixture() {
   const prepare = vi.spyOn(service, 'prepare').mockResolvedValue(undefined);
   const reset = vi.spyOn(service, 'resetParticipant').mockResolvedValue(undefined);
   const state = createBackgroundRuntimeState();
+  vi.spyOn(state.scenarioSessionService, 'recoverPendingAssets').mockResolvedValue(undefined);
   state.secretProtection = service;
   const failed = deferred();
   const initialized = deferred();

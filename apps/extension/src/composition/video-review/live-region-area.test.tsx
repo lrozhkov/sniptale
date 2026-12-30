@@ -150,7 +150,10 @@ it('projects and clips placement handles in split screen while leaving overlay/s
     expect(clipHost).not.toBeNull();
     expect(clipHost!.style.clipPath).toContain('inset(');
     const areaHost = host.querySelector<HTMLElement>('[data-live-source="false"]')!;
-    expect(areaHost.style.transform).toBe(quickEditProjectionCss(splitTransform.matrix));
+    const expected = document.createElement('div');
+    expected.style.transform = quickEditProjectionCss(splitTransform.matrix);
+    expect(expected.style.transform).not.toBe('');
+    expect(areaHost.style.transform).toBe(expected.style.transform);
 
     // Overlay split keeps ordinary untransformed placement.
     act(() =>
@@ -165,6 +168,83 @@ it('projects and clips placement handles in split screen while leaving overlay/s
     );
     expect(host.querySelector('[data-ui="gallery.videoReview.liveRegionSplitClip"]')).toBeNull();
     expect(host.querySelector<HTMLElement>('[data-live-source="false"]')!.style.transform).toBe('');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('previews the destination at pointer time, rolls it back on Escape and commits the release once', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const size = { width: 640, height: 360 };
+  const geometry = createReviewAnnotationGeometry({
+    source: size,
+    output: size,
+    background: { enabled: false },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  })!;
+  const clip = createReviewRectangle(0, 3, 0, true);
+  const editor = {
+    pending: false,
+    previewLane: { enabled: true, instances: [], shapeClips: [clip] },
+    changeShape: vi.fn(async () => true),
+    beginGesture: vi.fn(() => true),
+    previewGesture: vi.fn(),
+    cancelGesture: vi.fn(),
+    commitGesture: vi.fn(async () => true),
+  };
+  const binding = {
+    editor,
+    time: 1,
+    selectedId: clip.id,
+    segments: [],
+    liveView: { source: false },
+    busy: false,
+  };
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const pointer = (node: Element, type: string, x: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 70 });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    act(() => node.dispatchEvent(event));
+  };
+  try {
+    act(() => root.render(<LiveRegionArea binding={binding} geometry={geometry} size={size} />));
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.focusArea"]')!;
+    const frame = host.querySelector('[data-focus-frame]')!;
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+      getBoundingClientRect: () => new DOMRect(0, 0, size.width, size.height),
+    });
+    pointer(frame, 'pointerdown', 100);
+    pointer(plane, 'pointermove', 132);
+    expect(editor.previewGesture).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        x: expect.closeTo(clip.x + 0.05, 6),
+        sourceX: clip.sourceX,
+      })
+    );
+    expect(editor.commitGesture).not.toHaveBeenCalled();
+    act(() => frame.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    expect(editor.cancelGesture).toHaveBeenCalledOnce();
+    pointer(frame, 'pointerdown', 100);
+    pointer(plane, 'pointerup', 164);
+    expect(editor.previewGesture).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        x: expect.closeTo(clip.x + 0.1, 6),
+        sourceX: clip.sourceX,
+      })
+    );
+    expect(editor.commitGesture).toHaveBeenCalledOnce();
+    expect(editor.cancelGesture).toHaveBeenCalledOnce();
+    editor.beginGesture.mockReturnValue(false);
+    pointer(frame, 'pointerdown', 100);
+    pointer(plane, 'pointermove', 120);
+    pointer(plane, 'pointerup', 130);
+    expect(editor.commitGesture).toHaveBeenCalledOnce();
+    expect(editor.changeShape).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

@@ -4,6 +4,10 @@ import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extens
 import { translate } from '../support/catalog-fixture';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import {
+  replayReviewHistory,
+  reviewDocumentBaseline,
+} from '../../../../apps/extension/src/features/video/review/document';
+import {
   seedReviewWebcamBundle,
   clickReviewExport,
   expectReviewColorBars,
@@ -535,4 +539,455 @@ test('a stale standalone writer keeps its text while Gallery saves and can retry
   await expect(page.getByText(retry, { exact: true })).toBeVisible();
   await expect(page.getByText('Saved in Gallery', { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('accepted.png'), fullPage: false });
+});
+
+test('editor and ruler step between presented 10 fps frames', async ({ extension }, info) => {
+  const page = await extension.context.newPage();
+  await page.goto(
+    `chrome-extension://${extension.extensionId}/apps/extension/src/video-editor/index.html`
+  );
+  const locale = page.viewportSize()!.width === 1280 ? 'ru' : 'en';
+  await page.evaluate(async (locale) => {
+    await chrome.storage.local.set({ 'sniptale-locale-preference': locale });
+    localStorage.setItem('sniptale-locale-preference', locale);
+  }, locale);
+  await page.reload();
+  await page.locator('[data-ui="editor.start.actions"] button').first().click();
+  await page
+    .locator('[data-ui="video.start.picker"] input[type=file]')
+    .setInputFiles('tooling/test/e2e/fixtures/review-vp9-opus.webm');
+  await page.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+  const plane = page.locator('[data-ui="gallery.videoReview.timePlane"]');
+  const front = page.locator(dialog).locator('canvas[data-preview-front=true]').first();
+  await expect(front).toBeVisible();
+  // The burned-in tenths digit has a bright vertical stroke at (80, 12) only on frame one.
+  const tenthsStroke = () =>
+    front.evaluate((canvas: HTMLCanvasElement) => {
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.drawImage(canvas, 0, 0, 160, 90);
+      // Normalize against the red bar because the opening fade changes brightness.
+      const red = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[0]!;
+      const bar = red(12, 60);
+      return bar > 0 ? red(80, 12) / bar : NaN;
+    });
+  const point = (time: number) =>
+    expect.poll(async () => Number(await plane.getAttribute('aria-valuenow'))).toBeCloseTo(time, 3);
+  await page.locator(dialog).focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  await point(0.1);
+  await expect.poll(tenthsStroke).toBeGreaterThan(0.55);
+  await page.screenshot({ path: info.outputPath('frame-one.png'), fullPage: false });
+  await plane.focus();
+  await page.keyboard.press('ArrowRight');
+  await point(0.2);
+  await expect.poll(tenthsStroke).toBeLessThan(0.4);
+  await page.keyboard.press('ArrowLeft');
+  await point(0.1);
+  await expect.poll(tenthsStroke).toBeGreaterThan(0.55);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await point(0.3);
+
+  await page.bringToFront();
+  await page.locator('[data-ui="gallery.videoReview.fullscreen"]').click();
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  await page.keyboard.press('ArrowLeft');
+  await point(0.2);
+  await page.evaluate(() => document.exitFullscreen());
+  await page.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+  await page.getByRole('menuitem', { name: translate('gallery.keyboard.title', locale) }).click();
+  const help = page.locator('[data-ui="gallery.videoReview.keyboardHelp"]');
+  await expect(help).toContainText(translate('gallery.videoReview.keyboardSeek', locale));
+  await expect(help).not.toContainText('1/30');
+  await page.screenshot({ path: info.outputPath('frame-help.png'), fullPage: false });
+  const insert = help.getByText(translate('gallery.videoReview.keyboardInsertStep', locale), {
+    exact: true,
+  });
+  await insert.scrollIntoViewIfNeeded();
+  await expect(insert).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+});
+
+async function openMaterialEditor(extension: Awaited<ReturnType<typeof launchExtensionBrowser>>) {
+  const page = await extension.context.newPage();
+  await page.goto(
+    `chrome-extension://${extension.extensionId}/apps/extension/src/video-editor/index.html`
+  );
+  const locale = page.viewportSize()!.width === 1280 ? 'ru' : 'en';
+  await page.evaluate(async (locale) => {
+    await chrome.storage.local.set({ 'sniptale-locale-preference': locale });
+    localStorage.setItem('sniptale-locale-preference', locale);
+  }, locale);
+  await page.reload();
+  const ui = (id: string) => page.locator('[data-ui="gallery.videoReview.' + id + '"]');
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+  await page.locator('[data-ui="editor.start.actions"] button').first().click();
+  await page
+    .locator('[data-ui="video.start.picker"] input[type=file]')
+    .setInputFiles('tooling/test/e2e/fixtures/review-vp9-opus.webm');
+  await ui('modeChoice.advanced').click();
+  await expect(ui('timePlane')).toBeVisible();
+  await expect(
+    page.locator(dialog).locator('canvas[data-preview-front=true]').first()
+  ).toBeVisible();
+  return { page, ui, label };
+}
+
+test('a standalone title keeps its library choice, undo and appearance when reopened from Gallery', async ({
+  extension,
+}, info) => {
+  const { page, label, ui } = await openMaterialEditor(extension);
+  const root = page.locator(dialog);
+  await root
+    .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+    .click();
+  await root
+    .getByRole('button', { name: label('gallery.videoReview.annotationTextAdd'), exact: true })
+    .click();
+  const inspector = ui('annotationTextInspector');
+  await expect(inspector).toBeVisible();
+  const appearance = inspector.getByRole('tab', {
+    name: label('gallery.videoReview.annotationTextAppearance'),
+    exact: true,
+  });
+  if (await appearance.isVisible()) await appearance.click();
+  const toggle = inspector.locator('[data-ui="font-toggle"]');
+  const row = inspector
+    .locator('.sniptale-parameter-row')
+    .filter({ has: page.locator('[data-ui="font-toggle"]') });
+  await row.scrollIntoViewIfNeeded();
+  const before = await row.boundingBox();
+  await row.hover();
+  await expect(toggle).toBeVisible();
+  expect(await row.boundingBox()).toEqual(before);
+  await toggle.click();
+  const search = page.locator('[data-ui="font-search"]');
+  await expect(search).toBeFocused();
+  const fontTrigger = inspector.locator('[data-ui="font-trigger"]');
+  await expect(fontTrigger).toHaveClass(/sniptale-inspector-select/u);
+  await expect(fontTrigger).toHaveCSS('height', '32px');
+  await expect(page.locator('[data-ui="font-menu"]')).toHaveCSS('width', '272px');
+  await expect(page.locator('[data-ui="font-menu"]')).toBeInViewport({ ratio: 1 });
+  await search.fill('Literata');
+  const literata = page.locator('[data-ui="font-option"][data-font-id="face-literata"]');
+  await expect(literata).toBeVisible();
+  await page.screenshot({ path: info.outputPath('title-library-search.png'), fullPage: false });
+  await literata.click();
+  await expect(fontTrigger).toContainText('Literata');
+  await expect(fontTrigger).toHaveAttribute('aria-expanded', 'false');
+  await page.screenshot({ path: info.outputPath('title-library-selection.png'), fullPage: false });
+  await expect(page).toHaveURL((url) => url.searchParams.has('workspaceId'));
+  const id = new URL(page.url()).searchParams.get('workspaceId')!;
+  const title = async () => {
+    const workspace = await readNativeReviewWorkspace(page, id);
+    if (!workspace) return;
+    return replayReviewHistory(
+      workspace.history,
+      workspace.cursor,
+      workspace.source,
+      reviewDocumentBaseline(workspace)
+    ).advancedContent.annotationEffects?.textClips?.[0];
+  };
+  await expect.poll(async () => (await title())?.appearance?.family).toBe('face-literata');
+  const plate = ui('annotationEffectsLane').locator('[data-annotation-effect-id]').first();
+  const openTitle = async () => {
+    await plate.click();
+    await expect(inspector).toBeVisible();
+    if (await appearance.isVisible()) await appearance.click();
+    await expect(inspector.locator('[data-ui="font-trigger"]')).toContainText('Literata');
+    await expect
+      .poll(async () =>
+        page.evaluate(() =>
+          Array.from(document.fonts).some(
+            (face) => face.family.includes('Sniptale-face-literata') && face.status === 'loaded'
+          )
+        )
+      )
+      .toBe(true);
+    await expect
+      .poll(async () => Number(await ui('timePlane').getAttribute('aria-valuenow')))
+      .toBeCloseTo(1.5, 1);
+  };
+  await openTitle();
+  await page.screenshot({ path: info.outputPath('title-library.png'), fullPage: false });
+  await root.getByRole('button', { name: label('gallery.videoReview.undo'), exact: true }).click();
+  await expect.poll(async () => (await title())?.appearance?.family).not.toBe('face-literata');
+  await root.getByRole('button', { name: label('gallery.videoReview.redo'), exact: true }).click();
+  await expect.poll(async () => (await title())?.appearance?.family).toBe('face-literata');
+  const gallery = `chrome-extension://${extension.extensionId}/apps/extension/src/gallery/index.html`;
+  await page.goto(`${gallery}?mode=edit&mediaId=${encodeURIComponent(id)}`);
+  await openTitle();
+  await expect(search).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('title-library-reopen.png'), fullPage: false });
+});
+
+test('project clipboard keeps selection, cancels collisions, pastes and starts empty in a duplicate', async ({
+  extension,
+}, info) => {
+  const { page, ui, label } = await openMaterialEditor(extension);
+  const clips = page.locator('[data-review-video-clip]');
+  await expect(clips).toHaveCount(1);
+  await clips.first().click();
+  await page.keyboard.press('Control+c');
+  await expect(ui('clipboardPaste')).toBeVisible();
+  await ui('timePlane').focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Control+v');
+  const shift = page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: label('gallery.videoReview.placeShift'), exact: true });
+  await expect(shift).toBeVisible();
+  await shift.evaluate(async (el) => {
+    await Promise.all(
+      el
+        .closest('[role=alertdialog]')!
+        .getAnimations({ subtree: true })
+        .map((a) => a.finished)
+    );
+  });
+  await page.screenshot({ path: info.outputPath('paste-confirm.png'), fullPage: false });
+  await page.keyboard.press('Escape');
+  await expect(shift).toBeHidden();
+  await expect(clips).toHaveCount(1);
+  await ui('timePlane').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Control+v');
+  await expect(clips).toHaveCount(2);
+  await expect(clips.last()).toHaveAttribute('aria-pressed', 'true');
+  await ui('timePlane').focus();
+  await page.keyboard.press('Control+z');
+  await expect(clips).toHaveCount(1);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(clips).toHaveCount(2);
+  await ui('moreActions').click();
+  await page.getByRole('menuitem', { name: label('gallery.keyboard.title') }).click();
+  await expect(ui('keyboardHelp')).toContainText(label('gallery.videoReview.keyboardDragCopy'));
+  await expect(ui('keyboardHelp')).toContainText(label('gallery.videoReview.clipboardPaste'));
+  await page.screenshot({ path: info.outputPath('clipboard-help.png'), fullPage: false });
+  await page.keyboard.press('Escape');
+  await ui('moreActions').click();
+  await ui('duplicateProject').click();
+  await expect(page.locator('.review-project-title').first()).toContainText(
+    label('gallery.videoReview.projectCopySuffix')
+  );
+  await expect(clips).toHaveCount(2);
+  await ui('timePlane').focus();
+  await page.keyboard.press('Control+v');
+  await expect(ui('clipboardPaste')).toHaveCount(0);
+  await expect(shift).toBeHidden();
+  await expect(
+    ui('feedback').filter({ hasText: label('gallery.videoReview.projectCopyCreated') })
+  ).toHaveAttribute('role', 'status');
+  await page.screenshot({ path: info.outputPath('project-copy.png'), fullPage: false });
+});
+
+test('material downloads decode as a frame, stereo PCM and two multi-frame animations', async ({
+  extension,
+}, info) => {
+  test.setTimeout(180000);
+  const { page, ui, label } = await openMaterialEditor(extension);
+  await page.locator(dialog).focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(ui('timePlane')).toHaveAttribute('aria-valuenow', '1');
+  await ui('moreActions').click();
+  await ui('openExport').click();
+  const modes = ui('exportMode');
+  const download = async (key: Parameters<typeof translate>[0], suffix: string) => {
+    const button = page.getByRole('button', { name: label(key), exact: true });
+    await expect(button).toBeEnabled();
+    await button.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: info.outputPath('material-' + suffix + '.png'),
+      fullPage: false,
+    });
+    const [file] = await Promise.all([
+      page.waitForEvent('download', { timeout: 45000 }),
+      button.click(),
+    ]);
+    expect(
+      file
+        .suggestedFilename()
+        .toLowerCase()
+        .endsWith('.' + suffix.toLowerCase())
+    ).toBe(true);
+    return readFile(await file.path());
+  };
+  await modes.getByText(label('gallery.videoReview.exportModeFrame'), { exact: true }).click();
+  const png = await download('gallery.videoReview.exportFrameDownload', 'png');
+  const geometry = await page.evaluate(async (data) => {
+    const image = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' })
+    );
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(image, 0, 0, 160, 90);
+    const pixels = ctx.getImageData(0, 0, 160, 90).data;
+    const spread = new Set(pixels.filter((_, index) => index % 4 === 0)).size;
+    image.close();
+    return spread;
+  }, png.toString('base64'));
+  expect(geometry).toBeGreaterThan(10);
+  await modes.getByText(label('gallery.videoReview.exportModeAudio'), { exact: true }).click();
+  const wav = await download('gallery.videoReview.exportAudioDownload', 'wav');
+  expect(wav.toString('ascii', 8, 12)).toBe('WAVE');
+  expect(wav.readUInt32LE(24)).toBe(48000);
+  expect(wav.readUInt16LE(34)).toBe(16);
+  expect(wav.readUInt16LE(22)).toBeGreaterThan(0);
+  expect(wav.readUInt32LE(40)).toBe(wav.length - 44);
+  expect(wav.subarray(44).some((byte) => byte !== 0)).toBe(true);
+  await modes.getByText(label('gallery.videoReview.exportModeAnimation'), { exact: true }).click();
+  for (const format of ['gif', 'webp']) {
+    if (format === 'webp')
+      await ui('materialExport.animation').getByText('WebP', { exact: true }).click();
+    const data = await download(
+      format === 'gif'
+        ? 'gallery.videoReview.exportAnimationDownload'
+        : 'gallery.videoReview.exportWebpDownload',
+      format
+    );
+    const decoded = await page.evaluate(
+      async ({ data, type }) => {
+        const decoder = new ImageDecoder({
+          data: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+          type,
+        });
+        await decoder.tracks.ready;
+        const track = decoder.tracks.selectedTrack!;
+        const count = track.frameCount;
+        const first = (await decoder.decode({ frameIndex: 0 })).image;
+        const last = (await decoder.decode({ frameIndex: count - 1 })).image;
+        const result = {
+          count,
+          loops: track.repetitionCount === Infinity,
+          start: first.timestamp,
+          end: last.timestamp + (last.duration ?? 0),
+          width: last.displayWidth,
+        };
+        first.close();
+        last.close();
+        decoder.close();
+        return result;
+      },
+      { data: data.toString('base64'), type: 'image/' + format }
+    );
+    expect(decoded.count).toBe(75);
+    expect(decoded.loops).toBe(true);
+    expect(decoded.width).toBeLessThanOrEqual(1280);
+    expect(decoded.start).toBe(0);
+    expect(Math.abs(decoded.end - 5000000)).toBeLessThanOrEqual(format === 'gif' ? 10000 : 1000);
+  }
+  await modes.getByText(label('gallery.videoReview.exportModeVideo'), { exact: true }).click();
+  const video = await download('gallery.videoReview.downloadVideo', 'webm');
+  expect(video.readUInt32BE(0)).toBe(0x1a45dfa3);
+});
+
+test('mixed batch keeps both library originals and undoes both timeline placements together', async ({
+  extension,
+}, info) => {
+  const { page, ui } = await openMaterialEditor(extension);
+  await ui('timePlane').focus();
+  await page.keyboard.press('End');
+  await ui('sequenceInsert').first().click();
+  await page
+    .locator('input[type=file][multiple]')
+    .first()
+    .setInputFiles(
+      ['review-vp8-opus.webm', 'review-voice-speech.wav'].map(
+        (name) => 'tooling/test/e2e/fixtures/' + name
+      )
+    );
+  await expect(ui('batchConfirm')).toBeEnabled();
+  await expect(ui('batchList')).toContainText('review-voice-speech');
+  await page.screenshot({ path: info.outputPath('batch-files.png'), fullPage: false });
+  await ui('batchConfirm').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('batch-apply.png'), fullPage: false });
+  await ui('batchConfirm').click();
+  const clips = page.locator('[data-review-video-clip]');
+  await expect(clips).toHaveCount(2);
+  const audio = page.locator('[data-audio-id]');
+  await expect(audio).toHaveCount(1);
+  await ui('timePlane').focus();
+  await page.keyboard.press('Control+z');
+  await expect(clips).toHaveCount(1);
+  await expect(audio).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(clips).toHaveCount(2);
+  await expect(audio).toHaveCount(1);
+});
+
+test('inspector drag previews a collision and keeps the original when cancelled', async ({
+  extension,
+}, info) => {
+  const { page, ui } = await openMaterialEditor(extension);
+  await ui('sequenceInsert').first().click();
+  const card = ui('batchCardToggle').first().locator('..');
+  await expect(card).toBeInViewport();
+  const clip = page.locator('[data-review-video-clip]').first();
+  await card.dragTo(clip, { targetPosition: { x: 120, y: 20 } });
+  await expect(ui('batchConfirm')).toBeEnabled();
+  await expect(ui('batchList')).toContainText('review-vp9-opus');
+  await ui('batchConfirm').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('batch-drag.png'), fullPage: false });
+  await page.keyboard.press('Escape');
+  await expect(ui('batchConfirm')).toBeHidden();
+  await expect(page.locator('[data-review-video-clip]')).toHaveCount(1);
+});
+
+test('file drop queues mixed files once on the target lane without navigating or placing before confirmation', async ({
+  extension,
+}, info) => {
+  const { page, ui } = await openMaterialEditor(extension);
+  const original = page.url();
+  const clip = page.locator('[data-review-video-clip]').first();
+  await clip.drop(
+    {
+      files: ['review-vp8-opus.webm', 'review-voice-speech.wav'].map(
+        (name) => 'tooling/test/e2e/fixtures/' + name
+      ),
+    },
+    { position: { x: 120, y: 20 } }
+  );
+  await expect(ui('batchConfirm')).toBeEnabled();
+  await expect(ui('batchList')).toContainText('review-vp8-opus');
+  await expect(ui('batchList')).toContainText('review-voice-speech');
+  await expect(page.locator('[data-review-video-clip]')).toHaveCount(1);
+  await expect(page.locator('[data-audio-id]')).toHaveCount(0);
+  await ui('batchConfirm').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('batch-files-drop.png'), fullPage: false });
+  await ui('batchConfirm').click();
+  await expect(page.locator('[data-review-video-clip]')).toHaveCount(3);
+  await expect(page.locator('[data-audio-id]')).toHaveCount(1);
+  expect(new URL(page.url()).pathname).toBe(new URL(original).pathname);
+});
+
+test('gallery inspector duplicates a saved video project without overwriting the original', async ({
+  extension,
+}, info) => {
+  const { page, ui, label } = await openMaterialEditor(extension);
+  await ui('moreActions').click();
+  await ui('duplicateProject').click();
+  const suffix = label('gallery.videoReview.projectCopySuffix');
+  await expect(page.locator('.review-project-title').first()).toContainText(suffix);
+  const gallery = await extension.context.newPage();
+  await gallery.goto(
+    'chrome-extension://' + extension.extensionId + '/apps/extension/src/gallery/index.html'
+  );
+  const projects = gallery.locator('[data-gallery-keyboard-id^="quick-edit-project:"]');
+  await expect(projects.first()).toBeVisible();
+  const count = await projects.count();
+  const selected = projects.filter({ hasText: suffix }).first();
+  const originalId = await selected.getAttribute('data-gallery-keyboard-id');
+  await selected.click();
+  const duplicate = gallery.locator('[data-ui="gallery.videoReview.duplicateProject"]');
+  await expect(duplicate).toBeEnabled();
+  await duplicate.click();
+  await expect(projects).toHaveCount(count + 1);
+  await expect(gallery.locator('[data-gallery-keyboard-id="' + originalId + '"]')).toHaveCount(1);
+  await gallery.screenshot({
+    path: info.outputPath('gallery-copy.png'),
+    fullPage: false,
+    animations: 'disabled',
+  });
 });

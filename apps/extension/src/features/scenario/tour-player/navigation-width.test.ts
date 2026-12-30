@@ -75,21 +75,11 @@ async function mount(layout: {
   return value;
 }
 
-function measuredGrid(root: HTMLElement) {
-  const buttons = root.querySelector<HTMLElement>('.tour-navigation-buttons')!;
-  const match = /repeat\((\d+), ([\d.]+)px\)/.exec(buttons.style.gridTemplateColumns);
-  if (!match) throw new Error(`Unexpected columns: ${buttons.style.gridTemplateColumns}`);
-  return {
-    buttons,
-    columns: Number(match[1]),
-    columnWidth: Number(match[2]),
-    gridWidth: Number.parseFloat(buttons.style.width),
-  };
-}
-
 /** One reference column width keeps buttons equal across 1, 2 and 3 authored columns. */
 it('keeps one button width across 1, 2 and 3 columns and aligns the block', async () => {
-  const widths: number[] = [];
+  // The CSSOM rounds the track and the whole grid independently.
+  const contentWidth = (1024 - 2 * 576 * 0.06) * 0.64;
+  const columnWidth = (contentWidth - 2 * 12) / 3;
   const alignments = ['flex-start', 'center', 'flex-end'];
   for (const [index, columns] of ([1, 2, 3] as const).entries()) {
     const layout = {
@@ -107,12 +97,14 @@ it('keeps one button width across 1, 2 and 3 columns and aligns the block', asyn
       clientHeight: { value: 576 },
     });
     player.update({ tour, labels, assets: [] });
-    const grid = measuredGrid(root);
-    expect(grid.columns).toBe(columns);
-    widths.push(grid.columnWidth);
-    expect(grid.buttons.style.alignSelf).toBe(alignments[index]);
-    expect(grid.gridWidth).toBeCloseTo(grid.columnWidth * columns + 12 * (columns - 1), 5);
+    const buttons = root.querySelector<HTMLElement>('.tour-navigation-buttons')!;
+    const expected = document.createElement('div').style;
+    expected.gridTemplateColumns = `repeat(${columns}, ${columnWidth}px)`;
+    expected.width = `${columnWidth * columns + 12 * (columns - 1)}px`;
+    expect(buttons.style.gridTemplateColumns).toBe(expected.gridTemplateColumns);
+    expect(buttons.style.width).toBe(expected.width);
+    expect(Number.parseFloat(buttons.style.width)).toBeGreaterThan(0);
+    expect(buttons.style.gap).toBe('12px');
+    expect(buttons.style.alignSelf).toBe(alignments[index]);
   }
-  for (const width of widths) expect(width).toBeCloseTo(widths[0]!, 5);
-  expect(widths[0]!).toBeGreaterThan(0);
 });

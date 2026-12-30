@@ -54,6 +54,7 @@ function CatalogHeader({
         <input
           ref={input}
           type="search"
+          data-picker-local-escape=""
           aria-label={t('shared.ui.colorCatalogSearch')}
           placeholder={t('shared.ui.colorCatalogPlaceholder')}
           spellCheck={false}

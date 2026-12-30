@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { resolveLocalExecutionEnvironmentIdentity } from './local-toolchain.mjs';
+import { npmAdapterFiles } from './npm-adapter/verify.mjs';
 
 it('runs local full gates directly in WSL and keeps Docker limited to external reproduction', () => {
   const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
@@ -106,4 +108,29 @@ it('fixes resource profiles as planning-only metadata and rejects ci:build prove
     releaseReady: true,
   });
   expect(policy.environmentAdmissibility.releaseProvenanceRequires).toBe('locked-container');
+});
+
+it('binds local proof identity to npm code, the selected lock and every adapter resource', () => {
+  const original = resolveLocalExecutionEnvironmentIdentity();
+  const read = fs.readFileSync.bind(fs);
+  const paths = [
+    'tooling/configs/ci/npm/package.json',
+    'tooling/ci/npm-runtime.mjs',
+    'tooling/ci/runtime-parity.mjs',
+    ...npmAdapterFiles.map((name) => 'tooling/ci/npm-adapter/' + name),
+  ];
+  for (const file of paths) {
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation((...args) => {
+      const bytes = read(...args);
+      if (args[0] === file && Buffer.isBuffer(bytes))
+        return Buffer.concat([bytes, Buffer.from(' ')]);
+      return bytes;
+    });
+    try {
+      expect(resolveLocalExecutionEnvironmentIdentity().digest, file).not.toEqual(original.digest);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  expect(resolveLocalExecutionEnvironmentIdentity()).toEqual(original);
 });

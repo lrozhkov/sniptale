@@ -6,6 +6,12 @@ vi.mock('../effect-bundles/preferences', async (original) => ({
   ...(await original<typeof import('../effect-bundles/preferences')>()),
   readVisualCatalogPreferences: async () => [],
 }));
+import { defaultInterfacePalette } from '../../../contracts/settings/interface-palette';
+import {
+  createPaletteRecord,
+  INTERFACE_PALETTE_KEY,
+  PALETTE_IMPORT_SESSION_KEY,
+} from '../interface-palette';
 import { createQuickActionAppearance } from '../../../contracts/quick-action-appearance';
 import { parseSettingsTransferPackageText } from '../../../contracts/settings-transfer';
 vi.mock('../effect-bundles', async (original) => ({
@@ -49,6 +55,7 @@ const mocks = vi.hoisted(() => ({
   gradients: vi.fn(),
   highlighter: vi.fn(),
   localGet: vi.fn(),
+  sessionGet: vi.fn(),
   palette: vi.fn(),
   popup: vi.fn(),
   quickActions: vi.fn(),
@@ -90,7 +97,7 @@ vi.mock('../highlighter', async (importOriginal) => ({
   loadHighlighterSettings: mocks.highlighter,
 }));
 vi.mock('../infrastructure/browser-storage', () => ({
-  browserStorage: { local: { get: mocks.localGet } },
+  browserStorage: { local: { get: mocks.localGet }, session: { get: mocks.sessionGet } },
 }));
 vi.mock('../drawing-palette', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../drawing-palette')>()),
@@ -126,6 +133,7 @@ import {
   collectSettingsTransferDependencies,
   collectSettingsTransferDynamicItems,
   readSettingsTransferSnapshot,
+  readSettingsTransferImportSnapshot,
 } from './read';
 
 beforeEach(() => {
@@ -183,6 +191,75 @@ beforeEach(() => {
     'sniptale-theme-preference': 'dark',
     'sniptale-locale-preference': 'en',
   });
+});
+
+it('exports an old pair in the current format without modifying the original', async () => {
+  const stored = createPaletteRecord(defaultInterfacePalette());
+  const original = {
+    ...stored,
+    palettes: {
+      schemaVersion: 1,
+      light: { selected: 'warm', overrides: { warm: { accent: '#8F381A' } } },
+      dark: { selected: 'neutral', overrides: { nature: { border: '#345678' } } },
+    },
+  };
+  const data = structuredClone(original);
+  mocks.localGet.mockResolvedValue({ [INTERFACE_PALETTE_KEY]: data });
+  const canonical = {
+    schemaVersion: 2,
+    light: { selected: 'warm', overrides: { warm: { accent: '#8F381A', legacy: true } } },
+    dark: { selected: 'neutral', overrides: { nature: { border: '#345678', legacy: true } } },
+  };
+  const before = await readSettingsTransferSnapshot();
+  expect(before.domains['interface.preferences']?.data).toMatchObject({ palettes: canonical });
+  expect(JSON.stringify(data)).toBe(JSON.stringify(original));
+  mocks.localGet.mockResolvedValue({ [INTERFACE_PALETTE_KEY]: { ...stored, palettes: canonical } });
+  const after = await readSettingsTransferSnapshot();
+  expect(after.domains['interface.preferences']).toEqual(before.domains['interface.preferences']);
+});
+
+it('exports only the portable interface palettes and binds the inspection to that same record', async () => {
+  const stored = createPaletteRecord(defaultInterfacePalette());
+  stored.palettes.dark.selected = 'warm';
+  stored.palettes.light.overrides = { warm: { accent: '#8F381A' } };
+  const missing = await readSettingsTransferSnapshot();
+  expect(missing.domains['interface.preferences']?.data).toMatchObject({
+    palettes: defaultInterfacePalette(),
+  });
+  expect(mocks.sessionGet).not.toHaveBeenCalled();
+  mocks.localGet.mockResolvedValue({ [INTERFACE_PALETTE_KEY]: stored });
+  const snapshot = await readSettingsTransferSnapshot();
+  expect(snapshot.domains['interface.preferences']?.data).toMatchObject({
+    palettes: stored.palettes,
+  });
+  expect(JSON.stringify(snapshot)).not.toContain(stored.generation);
+  const inspecting = await readSettingsTransferImportSnapshot();
+  expect(inspecting?.snapshot).toEqual(snapshot);
+  expect(inspecting?.paletteIdentity).toBe(stored.generation + ':0');
+  expect(await inspecting?.isCurrent()).toBe(true);
+  mocks.localGet.mockResolvedValue({ [INTERFACE_PALETTE_KEY]: { ...stored, revision: 1 } });
+  expect(await inspecting?.isCurrent()).toBe(false);
+  mocks.localGet.mockResolvedValueOnce({ [INTERFACE_PALETTE_KEY]: stored });
+  expect(await readSettingsTransferImportSnapshot()).toBeNull();
+  mocks.localGet.mockResolvedValue({ [INTERFACE_PALETTE_KEY]: { ...stored, version: 2 } });
+  expect(
+    (await readSettingsTransferSnapshot()).domains['interface.preferences']?.data
+  ).not.toHaveProperty('palettes');
+  expect(await readSettingsTransferImportSnapshot()).toBeNull();
+});
+
+it('refuses missing and replaced import markers throughout snapshot assembly', async () => {
+  mocks.sessionGet.mockResolvedValue({});
+  expect(await readSettingsTransferImportSnapshot()).toBeNull();
+  const marker = { [PALETTE_IMPORT_SESSION_KEY]: crypto.randomUUID() };
+  mocks.sessionGet.mockResolvedValueOnce(marker);
+  expect(await readSettingsTransferImportSnapshot()).toBeNull();
+  mocks.sessionGet.mockResolvedValue(marker);
+  const inspected = await readSettingsTransferImportSnapshot();
+  expect(await inspected?.isCurrent()).toBe(true);
+  expect(JSON.stringify(inspected?.snapshot)).not.toContain(marker[PALETTE_IMPORT_SESSION_KEY]);
+  mocks.sessionGet.mockResolvedValue({ [PALETTE_IMPORT_SESSION_KEY]: crypto.randomUUID() });
+  expect(await inspected?.isCurrent()).toBe(false);
 });
 
 it('reads every visible domain while removing secret and device-bound state', async () => {
@@ -660,6 +737,7 @@ it('does not export effect documents when only preferences are selected', () => 
 
 function settingsFixture() {
   return {
+    interaction: { hand: false, details: true, keys: false, video: { keys: true } },
     captureAction: 'download_default',
     contextMenu: { enabled: true },
     localStoragePolicy: { cleanupEnabled: true },

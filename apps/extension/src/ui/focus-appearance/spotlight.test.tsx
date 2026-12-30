@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import { translate } from '../../platform/i18n';
+import { InspectorLayout } from '../compact-inspector-controls/layout';
 import { SpotlightAppearanceFields } from './spotlight';
 
 let host: HTMLDivElement;
@@ -64,6 +65,62 @@ it('uses diameter for a circle and rectangular geometry for explicit and legacy 
   act(() => circle.click());
   expect(change).toHaveBeenCalledExactlyOnceWith({ lensShape: 'circle' });
 });
+it.each(['circle', 'rounded'] as const)(
+  'keeps precise X and Y beside placement for a %s lens without resizing it',
+  (lensShape) => {
+    const area = { x: 0.1, y: 0.25, width: 0.25, height: 0.5 };
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <SpotlightAppearanceFields
+            value={{ ...createQuickEditSpotlight('lens'), area, lensShape }}
+            onChange={change}
+            onPreview={preview}
+            preferenceId="lens-test"
+            framing={{ renderChoice: (choice) => choice, lensPlacement: <div data-placement /> }}
+            Details={({ label, children }) => (
+              <details>
+                <summary>{label}</summary>
+                {children}
+              </details>
+            )}
+          />
+        </InspectorLayout>
+      )
+    );
+    const shape = host.querySelector(
+      `[aria-label="${translate('gallery.videoReview.clickLensShape')}"]`
+    );
+    expect(shape?.closest('.sniptale-parameter-row')?.getAttribute('data-layout')).toBe('inline');
+    expect(shape?.hasAttribute('data-adaptive-icons')).toBe(true);
+    const buttons = [...shape!.querySelectorAll('button')];
+    expect(buttons.map((option) => option.textContent)).toEqual([
+      translate('gallery.videoReview.clickLens_circle'),
+      translate('gallery.videoReview.focusLensRounded'),
+    ]);
+    expect(buttons[lensShape === 'circle' ? 0 : 1]?.getAttribute('aria-pressed')).toBe('true');
+    const optics = host.querySelector(
+      `[aria-label="${translate('gallery.videoReview.clickLensOptics')}"]`
+    )!;
+    const details = host.querySelector('[data-placement] ~ details')!;
+    expect(optics.closest('details')).toBeNull();
+    expect(optics.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const summary = details?.querySelector('summary');
+    expect(summary?.textContent).toBe(translate('gallery.videoReview.precisePosition'));
+    act(() => summary!.click());
+    const fields = [...details!.querySelectorAll('input[type="text"]')];
+    expect(fields.map((input) => input.getAttribute('aria-label'))).toEqual([
+      translate('gallery.videoReview.focusAreaX'),
+      translate('gallery.videoReview.focusAreaY'),
+    ]);
+    expect(change).not.toHaveBeenCalled();
+    act(() => {
+      fields[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(change).toHaveBeenCalledExactlyOnceWith({ area: { ...area, x: 0.11 } });
+    expect(preview).toHaveBeenLastCalledWith(null);
+  }
+);
 it('previews diameter, cancels without writing, then commits one centered size change', () => {
   render('circle');
   const fieldLabel = translate('gallery.videoReview.focusLensDiameter');

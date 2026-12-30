@@ -213,7 +213,8 @@ function CameraFocusMap(props: {
 /** Exact fields follow the camera group or preview tool without enabling authored effects. */
 export function ReviewSpatialInspector(props: Props) {
   const { onRevealPreciseHandled, revealPrecise, revealPreciseToken } = props;
-  const hasSpatialToolbar = Boolean(useContext(ReviewSpatialToolContext)?.contextualToolbar);
+  const spatial = useContext(ReviewSpatialToolContext);
+  const hasSpatialToolbar = Boolean(spatial?.contextualToolbar);
   const perspective = props.region.perspective ?? DEFAULT_QUICK_EDIT_PERSPECTIVE;
   const depth = props.region.depthOfField ?? DEFAULT_QUICK_EDIT_DEPTH;
   const [preciseOpen, setPreciseOpen] = useInspectorDisclosure(
@@ -381,12 +382,6 @@ export function ReviewSpatialInspector(props: Props) {
     const focusActive = props.tool === 'focus';
     return (
       <div ref={containerRef} className="sniptale-parameter-stack" data-ui="focus.camera.depth">
-        <CameraFocusMap
-          region={props.region}
-          previewRegion={props.previewRegion}
-          onChange={props.onChange}
-          onPreview={props.onPreview}
-        />
         <SegmentedRow<'off' | 'area' | 'depth'>
           ariaLabel={translate('gallery.videoReview.depthMode')}
           label={translate('gallery.videoReview.depthMode')}
@@ -406,6 +401,19 @@ export function ReviewSpatialInspector(props: Props) {
               },
             });
           }}
+        />
+        {spatial?.setFocusTarget && (
+          <div
+            className="review-camera-focus-preview"
+            data-ui="gallery.videoReview.cameraFocusPreview"
+            ref={spatial.setFocusTarget}
+          />
+        )}
+        <CameraFocusMap
+          region={props.region}
+          previewRegion={props.previewRegion}
+          onChange={props.onChange}
+          onPreview={props.onPreview}
         />
         {props.onTool && isAreaMode && !hasSpatialToolbar ? (
           <div className="review-camera-gesture-row" data-ui="focus.camera.focusGesture">

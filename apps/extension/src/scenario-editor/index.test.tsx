@@ -23,7 +23,7 @@ vi.mock('../composition/persistence/scenario/export-artifacts', () => ({
   readScenarioHtmlArtifact: io.prepare,
 }));
 vi.mock('./page-shell/runtime/html-export', () => ({ prepareGuideHtml: io.prepare }));
-vi.mock('./page-shell/runtime/tour-html', () => ({ prepareTourHtml: io.prepare }));
+vi.mock('./page-shell/runtime/tour-html', () => ({ prepareTourView: io.prepare }));
 afterEach(() => vi.unstubAllGlobals());
 it.each(['guide', 'tour', 'invalid'])(
   'routes %s without mounting editor state or autosave',

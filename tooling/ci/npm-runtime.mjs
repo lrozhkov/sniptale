@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { createRuntimeParityReceipt } from './runtime-parity.mjs';
+import { verifyConsumers, verifyPackageTree } from './npm-adapter/verify.mjs';
 
 export const PATCHED_DEPENDENCIES = Object.freeze([
   { name: 'brace-expansion', version: '5.0.12', consumers: ['minimatch'] },
-  { name: 'undici', version: '6.29.1', consumers: ['node-gyp'] },
+  { name: 'tar', version: '8.1.12', consumers: ['libnpmdiff', 'node-gyp', 'pacote'] },
+  { name: 'undici', version: '6.29.2', consumers: ['node-gyp'] },
   { name: 'ip-address', version: '10.7.4', consumers: ['socks'] },
   { name: 'postcss-selector-parser', version: '7.1.8', consumers: ['@npmcli/query'] },
   { name: 'http-cache-semantics', version: '4.3.0', consumers: ['make-fetch-happen'] },
@@ -50,7 +53,21 @@ export const PATCHED_DEPENDENCIES = Object.freeze([
   },
 ]);
 
-const PATCHED_DEPENDENCY_NAMES = new Set(PATCHED_DEPENDENCIES.map((dependency) => dependency.name));
+// The removed packages only belong to the old tar entry point or the replaced init loader.
+// The separate yallist 4 under minipass-pipeline is still in use.
+const retired = [
+  'promzard',
+  '@isaacs/fs-minipass',
+  'chownr',
+  'yallist',
+  'balanced-match',
+  'cssesc',
+  'util-deprecate',
+];
+const PATCHED_DEPENDENCY_NAMES = new Set([
+  ...PATCHED_DEPENDENCIES.map((dependency) => dependency.name),
+  'promzard',
+]);
 
 // Published 4.3.0 is still vulnerable; canonical npm applies this reviewed local correction.
 const CACHE_SOURCE_SHA256 = 'ede1cc404a492fa348eb9d97a3007a0d72aa717bd22cd86a56bd0824c19729ca';
@@ -76,6 +93,7 @@ function withCacheSource(directory, writable, consume) {
   const descriptor = fs.openSync(file, flags);
   try {
     if (
+      fs.fstatSync(descriptor).nlink !== 1 ||
       !fs.fstatSync(descriptor).isFile() ||
       fs.realpathSync(`/proc/self/fd/${descriptor}`) !== file
     )
@@ -132,6 +150,13 @@ export function validateNpmInputs(root, lock) {
     )
       throw new Error(`Canonical npm input version drift: ${name}`);
   }
+  const approved = {
+    name: 'sniptale-ci-npm',
+    private: true,
+    dependencies: expected,
+    overrides: { glob: '$glob', minimatch: '$minimatch', tar: '$tar' },
+  };
+  if (!isDeepStrictEqual(manifest, approved)) throw new Error('Canonical npm manifest drift.');
   for (const packagePath of Object.keys(packageLock.packages ?? {})) {
     const marker = packagePath.lastIndexOf('node_modules/');
     if (marker <= 0) continue;
@@ -168,34 +193,22 @@ function resolveConsumerRequire(npmRequire, consumer) {
   return resolver;
 }
 
-function rejectNestedBundledDependencies(nodeModulesDir, allowTopLevel = false) {
-  if (!fs.existsSync(nodeModulesDir)) return;
-  for (const entry of fs.readdirSync(nodeModulesDir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue;
-    const entryPath = path.join(nodeModulesDir, entry.name);
-    if (entry.name.startsWith('@')) {
-      if (!entry.isDirectory()) continue;
-      for (const scoped of fs.readdirSync(entryPath, { withFileTypes: true })) {
-        const packageName = `${entry.name}/${scoped.name}`;
-        if (!allowTopLevel && PATCHED_DEPENDENCY_NAMES.has(packageName))
-          throw new Error(`Canonical npm still resolves a bundled dependency: ${packageName}`);
-        if (scoped.isDirectory())
-          rejectNestedBundledDependencies(path.join(entryPath, scoped.name, 'node_modules'));
-      }
-      continue;
-    }
-    if (!allowTopLevel && PATCHED_DEPENDENCY_NAMES.has(entry.name))
-      throw new Error(`Canonical npm still resolves a bundled dependency: ${entry.name}`);
-    if (entry.isDirectory()) rejectNestedBundledDependencies(path.join(entryPath, 'node_modules'));
-  }
-}
+const marker = (directory) => path.join(directory, 'node_modules/.sniptale-normalizing');
 
 export function validateNpmRuntime(root, lock) {
-  const { directory, npmRoot, replacements } = preparedRuntime(root, lock);
-  rejectNestedBundledDependencies(path.join(directory, 'node_modules'), true);
+  const state = preparedRuntime(root, lock);
+  if (fs.lstatSync(marker(state.directory), { throwIfNoEntry: false })) {
+    throw new Error('Unfinished npm normalization. Reinstall the canonical npm runtime.');
+  }
+  return verifyInstallation(state);
+}
+
+function verifyInstallation({ directory, npmRoot, replacements }) {
+  verifyPackageTree(directory, PATCHED_DEPENDENCY_NAMES);
   withCacheSource(directory, false, (cache) => {
     if (!cache.patched) throw new Error('Canonical npm cache source is not patched.');
   });
+  verifyConsumers(npmRoot);
   const npmRequire = createRequire(path.join(npmRoot, 'package.json'));
   for (const dependency of replacements) {
     const expected = path.join(dependency.replacement, 'package.json');
@@ -221,21 +234,56 @@ export function validateNpmRuntimeEnvironment(root, lock, environment) {
   return receipt;
 }
 
-/** npm ci restores upstream bundles; normalization completes the canonical locked installation. */
+function cleanupCommands(npmRoot) {
+  const bin = path.join(npmRoot, 'node_modules/.bin');
+  if (!fs.lstatSync(bin, { throwIfNoEntry: false })) return [];
+  requirePhysicalDirectory(bin);
+  const links = [];
+  for (const [command, expected] of [
+    ['semver', '../semver/bin/semver.js'],
+    ['cssesc', '../cssesc/bin/cssesc'],
+  ]) {
+    const file = path.join(bin, command);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) continue;
+    if (fs.readlinkSync(file) !== expected) throw new Error('Unexpected npm link: ' + command);
+    links.push(file);
+  }
+  return links;
+}
+
+/** npm ci restores the upstream bundles. A failed write requires a fresh npm ci. */
 export function normalizeNpmRuntime(root, lock) {
-  const { directory, npmRoot, replacements } = preparedRuntime(root, lock);
+  const state = preparedRuntime(root, lock);
+  const { directory, npmRoot, replacements } = state;
+  requirePhysicalDirectory(path.join(directory, 'node_modules'));
   requirePhysicalDirectory(path.join(npmRoot, 'node_modules'));
+  const scoped = path.join(npmRoot, 'node_modules/@isaacs');
+  if (fs.lstatSync(scoped, { throwIfNoEntry: false })) requirePhysicalDirectory(scoped);
+  const pending = marker(directory);
+  fs.mkdirSync(pending, { mode: 0o700 });
   withCacheSource(directory, true, (cache) => {
+    const links = cleanupCommands(npmRoot);
+    verifyConsumers(npmRoot, true);
     if (!cache.patched) writeCachePatch(cache);
-    for (const dependency of replacements)
-      fs.rmSync(path.join(npmRoot, 'node_modules', dependency.name), {
+    for (const entry of links) fs.unlinkSync(entry);
+    for (const name of [...retired, ...replacements.map((dependency) => dependency.name)])
+      fs.rmSync(path.join(npmRoot, 'node_modules', name), {
         recursive: true,
         force: true,
       });
+    // The hidden lock describes the pre-normalization tree.
+    fs.rmSync(path.join(directory, 'node_modules/.package-lock.json'), { force: true });
   });
-  return validateNpmRuntime(root, lock);
+  const result = verifyInstallation(state);
+  fs.rmdirSync(pending);
+  return result;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  normalizeNpmRuntime(process.argv[2], readJson(process.argv[3]));
+  const [, , root, lockFile, mode] = process.argv;
+  const lock = readJson(lockFile);
+  if (mode === '--check-inputs') validateNpmInputs(root, lock);
+  else if (mode === '--check-environment') validateNpmRuntimeEnvironment(root, lock, process.env);
+  else if (mode === undefined) normalizeNpmRuntime(root, lock);
+  else throw new Error('Unexpected canonical npm mode.');
 }

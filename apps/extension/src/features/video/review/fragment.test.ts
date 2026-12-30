@@ -1,3 +1,4 @@
+import { SpeedRamp } from './speed-ramp';
 import { expect, it } from 'vitest';
 import { createReviewFragment } from './fragment';
 import { planReviewCutTransitions, reviewCutTransitionAt } from './cuts';
@@ -344,3 +345,41 @@ it.each([3.25, 3])(
     });
   }
 );
+
+it('clips a rendered range inside both ramps without restarting its motion', () => {
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+  const edit = {
+    id: 'typing',
+    kind: 'speed',
+    start: 2,
+    end: 10,
+    requestedStart: 2,
+    requestedEnd: 10,
+    rate: 4,
+    audio: 'speed',
+    ramp: motion.store(),
+  } as const;
+  const result = { start: 2.2, end: 4.15 };
+  const source = motion.window(2, 10);
+  const clip = createReviewFragment({
+    ...input,
+    duration: 12,
+    snapToKeyframes: false,
+    edits: [edit],
+    selection: { kind: 'range', start: 2, end: 10, result },
+  })!;
+  const speed = clip.edits.find((e) => e.kind === 'speed')!;
+  expect(speed.start).toBeCloseTo(2.3125, 9);
+  expect(speed.ramp).toMatchObject({
+    sourceStart: 2,
+    sourceEnd: 10,
+    windowStart: expect.closeTo(0.2, 9),
+    windowEnd: expect.closeTo(2.15, 9),
+  });
+  expect(speed.ramp?.windowEnd).toBeLessThan(source.duration);
+  expect(buildReviewTimeMap(12, clip.edits).at(-1)?.resultEnd).toBeCloseTo(1.95, 9);
+  expect(edit.ramp.windowStart).toBe(0);
+});

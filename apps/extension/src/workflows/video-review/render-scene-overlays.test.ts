@@ -26,13 +26,20 @@ vi.mock('./scene-frame', async (original) => ({
   drawReviewSceneComments: vi.fn(),
 }));
 
-it.each([false, true])(
-  'clips content annotations in the actual video plane and paints viewport annotations after projection=%s',
-  (spatial) => {
+it.each([
+  [false, false, false],
+  [true, false, false],
+  [true, true, false],
+  [true, true, true],
+] as const)(
+  'clips content before viewport annotations with projection=%s, blending=%s, track=%s',
+  (spatial, blended, track) => {
     const events: string[] = [];
     const bitmap = { width: 20, height: 10, close: vi.fn() };
     const context = (role: string) =>
       ({
+        resetTransform: vi.fn(),
+        clearRect: vi.fn(),
         save: vi.fn(),
         restore: vi.fn(),
         beginPath: vi.fn(),
@@ -72,12 +79,19 @@ it.each([false, true])(
     const renderer: ReviewSpatialRenderer = {
       validateSizes: vi.fn(),
       surface: vi.fn(() => ({ canvas, context: overlay })),
-      draw: vi.fn(() => events.push('projection')),
+      draw: vi.fn(() => {
+        events.push('projection');
+        if (blended)
+          expect(main.globalCompositeOperation).toBe(
+            events.length === 3 ? 'multiply' : events.length === 6 ? 'screen' : 'difference'
+          );
+      }),
       dispose: vi.fn(),
     };
     drawReviewSceneOverlays({
       scene: { canvas, layout, background, image: null, sample: { draw: vi.fn() } },
       renderer,
+      projectTrackGraphics: track,
       context: main,
       canvas,
       spotlightScratch: null,
@@ -86,9 +100,33 @@ it.each([false, true])(
       cameraScale: 2,
       sourceWidth: 800,
       annotationFrames: [
-        { instance, bitmap, bitmapBounds: { x: -0.1, y: 0, width: 1.1, height: 1 } },
         {
-          instance: { ...instance, id: 'viewport', attachment: 'viewport', order: 1 },
+          instance: blended ? { ...instance, layerStyle: { blend: 'multiply' } } : instance,
+          bitmap,
+          bitmapBounds: { x: -0.1, y: 0, width: 1.1, height: 1 },
+        },
+        ...(blended
+          ? [
+              {
+                instance: {
+                  ...instance,
+                  id: 'second',
+                  order: 1,
+                  layerStyle: { blend: 'screen' as const },
+                },
+                bitmap,
+                bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+              },
+            ]
+          : []),
+        {
+          instance: {
+            ...instance,
+            id: 'viewport',
+            attachment: 'viewport',
+            order: 2,
+            ...(track ? { layerStyle: { blend: 'difference' } } : {}),
+          },
           bitmap,
           bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
         },
@@ -96,13 +134,23 @@ it.each([false, true])(
     });
     expect(events).toEqual(
       spatial
-        ? ['clip-overlay', 'annotation-overlay', 'projection', 'annotation-main']
+        ? [
+            ...(blended ? ['clip-overlay', 'annotation-overlay', 'projection'] : []),
+            'clip-overlay',
+            'annotation-overlay',
+            'projection',
+            ...(track ? ['annotation-overlay', 'projection'] : ['annotation-main']),
+          ]
         : ['clip-main', 'annotation-main', 'annotation-main']
     );
     const contentContext = spatial ? overlay : main;
-    expect(contentContext.clip).toHaveBeenCalledOnce();
-    expect(main.translate).toHaveBeenLastCalledWith((0.2 + 0.4 / 2) * 800, (0.3 + 0.1 / 2) * 450);
-    expect(main.rotate).toHaveBeenLastCalledWith(0.2);
+    expect(contentContext.clip).toHaveBeenCalledTimes(blended ? 2 : 1);
+    expect(overlay.clearRect).toHaveBeenCalledTimes(track ? 2 : blended ? 1 : 0);
+    expect((track ? overlay : main).translate).toHaveBeenLastCalledWith(
+      (0.2 + 0.4 / 2) * 800,
+      (0.3 + 0.1 / 2) * 450
+    );
+    expect((track ? overlay : main).rotate).toHaveBeenLastCalledWith(0.2);
     expect(contentContext.drawImage).toHaveBeenCalledWith(
       bitmap,
       spatial ? -192 : -384,
@@ -110,7 +158,7 @@ it.each([false, true])(
       spatial ? 352 : 704,
       spatial ? 45 : 90
     );
-    expect(renderer.draw).toHaveBeenCalledTimes(spatial ? 1 : 0);
+    expect(renderer.draw).toHaveBeenCalledTimes(track ? 3 : blended ? 2 : spatial ? 1 : 0);
   }
 );
 

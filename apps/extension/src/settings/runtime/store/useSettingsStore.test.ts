@@ -6,6 +6,7 @@ import {
 } from '../../catalog-fixture.test-support';
 
 const settingsFixture = {
+  interaction: { hand: true, details: false, keys: true },
   captureAction: 'download_default' as const,
   localStoragePolicy: {
     cleanupEnabled: true,

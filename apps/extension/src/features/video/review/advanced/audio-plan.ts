@@ -1,6 +1,8 @@
 import { sourceAudioGainAtTime, type AudioGainRange } from '../../audio/source-attenuation';
 import type { ReviewTimeSegment } from '../time-segment';
+import { movingTimeAt, sourceAtMovingTime, type SpeedWindow } from '../speed-ramp';
 import type { ReviewEdit } from '../types';
+import type { ReviewSpeechProcessing } from '../speech-enhancement';
 import { buildAudioLevelEnvelope } from '../../audio/fades';
 import type { QuickEditOriginalAudio, QuickEditAudioClip } from './types';
 import type { ActionSoundSampleId } from '../action-audio-catalog';
@@ -50,7 +52,30 @@ export interface QuickEditAudioPlanEntry {
   fadeIn: number;
   fadeOut: number;
   playbackRate?: number;
+  /** Resolved file clock for a variable-rate entry. Offsets and clip duration stay in seconds. */
+  ramp?: SpeedWindow;
   fadePhase?: { offset: number; duration: number };
+}
+
+/** WSOLA requests elapsed input seconds relative to the selected source span. */
+export function audioTempoClock(ramp: SpeedWindow | undefined) {
+  if (!ramp) return undefined;
+  return (time: number) =>
+    sourceAtMovingTime(ramp, Math.min(time, ramp.duration)) - ramp.sourceStart;
+}
+
+/** Keep the content of each shared speech envelope once in a playback fingerprint. */
+export function reviewVoiceoverKey(clips: readonly QuickEditAudioClip[]) {
+  const seen = new Map<NonNullable<ReviewSpeechProcessing['speechLevels']>, number>();
+  return clips.map((clip, index) => {
+    const processing: ReviewSpeechProcessing | undefined = clip.audioProcessing;
+    if (!processing?.speechLevels) return clip;
+    const previous = seen.get(processing.speechLevels);
+    if (previous !== undefined)
+      return { ...clip, audioProcessing: { ...processing, speechLevels: previous } };
+    seen.set(processing.speechLevels, index);
+    return clip;
+  });
 }
 
 /**
@@ -61,11 +86,15 @@ export function buildQuickEditAudioPlan(args: {
   voiceover: readonly QuickEditAudioClip[];
   music: readonly QuickEditAudioClip[];
 }): readonly QuickEditAudioPlanEntry[] {
-  return (['voiceover', 'music'] as const).flatMap((lane) =>
-    args[lane].map((clip) => ({
+  return (['voiceover', 'music'] as const).flatMap((lane) => {
+    // Clone the graph once so repeated windows share immutable speech data in the snapshot.
+    const settings = args[lane].some((clip) => clip.audioProcessing)
+      ? structuredClone(args[lane].map((clip) => clip.audioProcessing))
+      : undefined;
+    return args[lane].map((clip, index) => ({
       lane,
       ...(clip.role ? { role: clip.role } : {}),
-      ...(clip.audioProcessing ? { audioProcessing: structuredClone(clip.audioProcessing) } : {}),
+      ...(settings?.[index] ? { audioProcessing: settings[index] } : {}),
       ...(clip.gainPoints ? { gainPoints: clip.gainPoints } : {}),
       clipId: clip.id,
       source: { kind: 'project' as const, assetId: clip.assetId },
@@ -77,8 +106,8 @@ export function buildQuickEditAudioPlan(args: {
       fadeOut: clip.fadeOut,
       ...(clip.playbackRate ? { playbackRate: clip.playbackRate } : {}),
       ...(clip.fadePhase ? { fadePhase: clip.fadePhase } : {}),
-    }))
-  );
+    }));
+  });
 }
 
 /** Original audio retains each visible source interval for processing or clocked preview. */
@@ -89,7 +118,9 @@ export function buildQuickEditOriginalAudioPlan(args: {
   sourceId: string;
   includeDry?: boolean;
 }): QuickEditAudioPlanEntry[] {
-  const processing = args.original.audioProcessing;
+  // One snapshot for the source. Its read-only speech automation is shared by every interval.
+  const processing =
+    args.original.audioProcessing && structuredClone(args.original.audioProcessing);
   if (!processing && !args.includeDry) return [];
   return args.segments
     .filter((segment) => segment.kind !== 'cut' && segment.kind !== 'freeze')
@@ -101,6 +132,7 @@ export function buildQuickEditOriginalAudioPlan(args: {
       duration: segment.resultEnd - segment.resultStart,
       sourceOffset: segment.sourceStart,
       playbackRate: segment.rate,
+      ...(segment.ramp && { ramp: segment.ramp }),
       volume:
         args.original.muted ||
         args.edits.some(
@@ -114,7 +146,7 @@ export function buildQuickEditOriginalAudioPlan(args: {
           : args.original.volume,
       fadeIn: 0,
       fadeOut: 0,
-      ...(processing ? { audioProcessing: structuredClone(processing) } : {}),
+      ...(processing ? { audioProcessing: processing } : {}),
       ...(args.original.ranges
         ? {
             sourceGainRanges: args.original.ranges.map(({ start, end, volume }) => ({
@@ -226,6 +258,8 @@ export interface QuickEditClipSchedule {
   /** Seconds of asset to play. */
   duration: number;
   playbackRate?: number;
+  /** The prepared ramp buffer is on the result clock, without a second speed conversion. */
+  result?: { offset: number; duration: number };
   /** Audio-clock gain automation points. */
   envelope: QuickEditAudioEnvelope;
   /** Original authored gain ranges change at their exact half-open source boundary. */
@@ -244,7 +278,13 @@ export function planQuickEditClipPlayback(args: {
 }): QuickEditClipSchedule | null {
   const elapsed = args.outputTime - args.entry.timelineStart;
   if (args.entry.volume <= 0 || elapsed >= args.entry.duration) return null;
-  const remaining = args.entry.duration - Math.max(0, elapsed);
+  const offset = Math.max(0, elapsed);
+  const remaining = args.entry.duration - offset;
+  const { ramp, playbackRate = 1 } = args.entry;
+  const first = ramp
+    ? sourceAtMovingTime(ramp, Math.min(offset, ramp.duration))
+    : args.entry.sourceOffset + offset * playbackRate;
+  const last = ramp ? ramp.sourceEnd : first + remaining * playbackRate;
   const when = args.audioNow + Math.max(0, -elapsed);
   let envelope = buildQuickEditClipEnvelope({
     entry: args.entry,
@@ -253,8 +293,6 @@ export function planQuickEditClipPlayback(args: {
   }).map(([local, value]) => [when + (local - Math.max(0, elapsed)), value] as const);
   const step = args.entry.lane === 'original' && !args.entry.sequenceGain;
   if (step) {
-    const first = args.entry.sourceOffset + Math.max(0, elapsed) * (args.entry.playbackRate ?? 1);
-    const last = first + remaining * (args.entry.playbackRate ?? 1);
     const ranges = args.entry.sourceGainRanges ?? [];
     const boundaries = [...new Set(ranges.flatMap((range) => [range.start, range.end]))]
       .filter((at) => at > first && at < last)
@@ -262,7 +300,12 @@ export function planQuickEditClipPlayback(args: {
     envelope = [first, ...boundaries].map(
       (sourceTime) =>
         [
-          when + (sourceTime - first) / (args.entry.playbackRate ?? 1),
+          sourceTime === first
+            ? when
+            : when +
+              (ramp
+                ? movingTimeAt(ramp, sourceTime) - offset
+                : (sourceTime - first) / playbackRate),
           args.entry.volume * sourceAudioGainAtTime(ranges, sourceTime),
         ] as const
     );
@@ -270,8 +313,9 @@ export function planQuickEditClipPlayback(args: {
   return {
     when,
     ...(step ? { envelopeMode: 'step' as const } : {}),
-    offset: args.entry.sourceOffset + Math.max(0, elapsed) * (args.entry.playbackRate ?? 1),
-    duration: remaining * (args.entry.playbackRate ?? 1),
+    offset: first,
+    duration: ramp ? last - first : remaining * playbackRate,
+    ...(ramp && { result: { offset, duration: remaining } }),
     ...(args.entry.playbackRate ? { playbackRate: args.entry.playbackRate } : {}),
     envelope,
   };

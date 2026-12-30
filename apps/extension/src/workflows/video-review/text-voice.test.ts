@@ -1,3 +1,4 @@
+import { generateDirectVoice, reviewDirectLines } from './direct-voice';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   applyReviewTextVoice,
@@ -494,7 +495,7 @@ it('places source-authored narration through Speed while keeping its natural pla
     approvedSelection
   );
   expect(preview.resultStart).toBe(0.5);
-  expect(preview.scope.timeDomain).toBe('source');
+  expect('timeDomain' in preview.scope && preview.scope.timeDomain).toBe('source');
   mocks.prepare.mockResolvedValue({
     id: 'take',
     protect: vi.fn(),
@@ -604,5 +605,59 @@ it('rejects a foreign approved narration model before Save or provider work', as
     })
   ).rejects.toThrow('invalid-request');
   expect(saveSnapshot).not.toHaveBeenCalled();
+  expect(mocks.job).not.toHaveBeenCalled();
+});
+
+it('freezes explicit lines before saving, stops on cancellation and keeps ready audio', async () => {
+  const { session, commit } = fixture();
+  const rows = reviewDirectLines('  First. Same line. \r\n\nSecond\rThird').map((text) => ({
+    id: crypto.randomUUID(),
+    text,
+  }));
+  const controller = new AbortController();
+  const ready = vi.fn(() => controller.abort());
+  const run = generateDirectVoice(
+    session,
+    rows,
+    profile,
+    approvedSelection,
+    controller.signal,
+    ready,
+    { direct: { at: 0, subtitles: false } }
+  );
+  rows[0]!.text = 'changed';
+  await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+  expect(ready).toHaveBeenCalledOnce();
+  expect(mocks.job).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      text: 'First. Same line.',
+      scope: expect.objectContaining({ target: { kind: 'voiceover-draft', draftId: rows[0]!.id } }),
+    }),
+    expect.anything()
+  );
+  expect(mocks.discard).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it('refuses invalid drafts and stale contexts before transmitting any line', async () => {
+  const { session } = fixture();
+  const submit = (text: string, assertCurrent?: () => void) =>
+    generateDirectVoice(
+      session,
+      [{ id: crypto.randomUUID(), text }],
+      profile,
+      approvedSelection,
+      signal(),
+      vi.fn(),
+      { direct: { at: 0, subtitles: true } },
+      assertCurrent
+    );
+  for (const text of ['', '   ', 'A\nB', '💬'.repeat(2049)])
+    await expect(submit(text)).rejects.toThrow('invalid-request');
+  await expect(
+    submit('A', () => {
+      throw Error('stale');
+    })
+  ).rejects.toThrow('stale');
   expect(mocks.job).not.toHaveBeenCalled();
 });

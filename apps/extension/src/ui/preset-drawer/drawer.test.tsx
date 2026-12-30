@@ -672,6 +672,12 @@ describe('Gallery preset drawer', () => {
     expect(card('3').querySelector('.review-preset-check svg.lucide-check')).not.toBeNull();
     expect(headerApply.disabled).toBe(false);
     expect(footerApply.disabled).toBe(false);
+    search('no match here');
+    expect(headerApply.disabled).toBe(true);
+    expect(footerApply.disabled).toBe(true);
+    search('');
+    expect(headerApply.disabled).toBe(false);
+    expect(footerApply.disabled).toBe(false);
 
     click(cancel);
     expect(host.querySelector('.review-preset-drawer')).toBeNull();

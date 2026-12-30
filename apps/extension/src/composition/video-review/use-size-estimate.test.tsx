@@ -51,7 +51,7 @@ it.each(['overlays', 'zoom', 'audio', 'annotationEffects'] as const)(
     const originalDocument = resource.session.getSnapshot().document;
     const root = createRoot(document.createElement('div'));
     let state!: ReturnType<typeof useReviewSizeEstimate>;
-    let adaptive = false;
+    let frameRate: 30 | 60 = 30;
     function Harness() {
       state = useReviewSizeEstimate({
         resource,
@@ -70,9 +70,8 @@ it.each(['overlays', 'zoom', 'audio', 'annotationEffects'] as const)(
         },
         renderSettings: {
           codec: 'vp9',
-          frameRate: adaptive ? 60 : 30,
+          frameRate,
           quality: 'HIGH',
-          frameRateMode: adaptive ? 'adaptive' : 'constant',
         },
       });
       return null;
@@ -111,24 +110,19 @@ it.each(['overlays', 'zoom', 'audio', 'annotationEffects'] as const)(
         originalDocument.annotations
       );
       expect(state.status?.kind).toBe('pending');
-      adaptive = true;
-      await act(async () => root.render(<Harness />));
-      expect(state.status).toBeNull();
-      await act(async () => vi.advanceTimersByTimeAsync(2000));
-      expect(mocks.estimate).toHaveBeenCalledOnce();
-      adaptive = false;
-      await act(async () => root.render(<Harness />));
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       expect(mocks.estimate).toHaveBeenCalledTimes(2);
       expect(mocks.estimate.mock.lastCall?.[0].advanced.ui).toEqual(
         resource.session.getSnapshot().snapshot.workspace.advanced.ui
       );
       expect(state.status?.kind).toBe('ready');
-      adaptive = true;
+      frameRate = 60;
       await act(async () => root.render(<Harness />));
-      expect(state.status).toBeNull();
-      await act(async () => vi.advanceTimersByTimeAsync(2000));
-      expect(mocks.estimate).toHaveBeenCalledTimes(2);
+      expect(state.status?.kind).toBe('pending');
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(mocks.estimate).toHaveBeenCalledTimes(3);
+      expect(mocks.estimate.mock.lastCall?.[0].renderSettings.frameRate).toBe(60);
+      expect(state.status?.kind).toBe('ready');
     } finally {
       await act(async () => root.unmount());
       vi.useRealTimers();
@@ -206,5 +200,82 @@ it('requires montage media and releases the view even when sampling fails', asyn
     expect(release).toHaveBeenCalledTimes(1);
   } finally {
     await session.dispose();
+  }
+});
+
+it('requests a connected size estimate without transferring a derived bitrate', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const root = createRoot(document.createElement('div'));
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const source = { duration: 6, width: 160, height: 90, mimeType: 'video/webm', size: 5 };
+  const snapshot = {
+    workspace: {
+      aggregateId: 'recording:r',
+      sourceAssetId: 'original',
+      formatVersion: 1 as const,
+      source,
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  const call = vi.fn().mockResolvedValue({
+    bytes: 150000,
+    lowerBytes: 100000,
+    upperBytes: 180000,
+    sampledSeconds: 2,
+  });
+  const resource: LoadedReview = {
+    source,
+    snapshot,
+    file: new File(['video'], 'clip.webm'),
+    filename: 'clip.webm',
+    url: 'blob:original',
+    telemetry: null,
+    session: createVideoReviewSession(snapshot),
+    video: { version: () => 'v1', call },
+  };
+  let state!: ReturnType<typeof useReviewSizeEstimate>;
+  function Harness() {
+    state = useReviewSizeEstimate({
+      resource,
+      context: 'version',
+      enabled: true,
+      index: {
+        duration: 6,
+        boundaries: [0, 6],
+        container: 'webm',
+        videoCodec: 'vp9',
+        audioCodec: null,
+        rotation: 0,
+      },
+      renderSettings: { frameRate: 30, videoBitrate: 150000, codec: 'vp9' },
+      request: { settings: { frameRate: 30 }, render: { preset: 'size', targetBytes: 160000 } },
+    });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => state.setVisible(true));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(call).toHaveBeenCalledWith({
+      kind: 'video-query',
+      input: {
+        action: 'estimate',
+        settings: { frameRate: 30 },
+        render: { preset: 'size', targetBytes: 160000 },
+      },
+    });
+    expect(state.status?.kind).toBe('ready');
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });

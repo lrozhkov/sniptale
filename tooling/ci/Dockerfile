@@ -28,12 +28,15 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources \
     && rm -rf /tmp/ca-certificates.deb /tmp/ca-bootstrap \
     && rm -rf /var/lib/apt/lists/*
 
-COPY tooling/configs/ci/npm /opt/sniptale-npm
+COPY tooling/configs/ci/npm/package.json tooling/configs/ci/npm/package-lock.json /opt/sniptale-npm/
+COPY tooling/ci/npm-adapter/verify.mjs tooling/ci/npm-adapter/inputs.json tooling/ci/npm-adapter/consumers.patch tooling/ci/npm-adapter/init-template.cjs.txt /opt/sniptale-ci/npm-adapter/
 COPY tooling/configs/ci/toolchain.lock.json tooling/ci/runtime-parity.mjs tooling/ci/npm-runtime.mjs /opt/sniptale-ci/
-RUN npm ci --ignore-scripts --prefix /opt/sniptale-npm \
+RUN node /opt/sniptale-ci/npm-runtime.mjs /opt/sniptale-npm /opt/sniptale-ci/toolchain.lock.json --check-inputs \
+    && npm ci --ignore-scripts --prefix /opt/sniptale-npm \
     && node /opt/sniptale-ci/npm-runtime.mjs /opt/sniptale-npm /opt/sniptale-ci/toolchain.lock.json \
     && ln -sf /opt/sniptale-npm/node_modules/.bin/npm /usr/local/bin/npm \
     && ln -sf /opt/sniptale-npm/node_modules/.bin/npx /usr/local/bin/npx \
+    && node /opt/sniptale-ci/npm-runtime.mjs /opt/sniptale-npm /opt/sniptale-ci/toolchain.lock.json --check-environment \
     && node /opt/sniptale-ci/runtime-parity.mjs /opt/sniptale-ci/toolchain.lock.json > /tmp/runtime-parity.json \
     && test -s /tmp/runtime-parity.json \
     && rm -f /tmp/runtime-parity.json

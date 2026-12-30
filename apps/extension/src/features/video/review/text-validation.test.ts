@@ -85,6 +85,57 @@ it('preserves text and scene captions through advanced parsing, baseline and und
   ).toBeNull();
 });
 
+it('preserves independent caption fonts and upgrades older projects without adding a choice', () => {
+  const base = {
+    ...createQuickEditAdvancedState(),
+    text: textDocument(),
+    captions: createReviewCaptionSettings(),
+  };
+  expect(loadQuickEditAdvancedState({ ...base, schemaVersion: 63 })).toEqual(base);
+  const withFonts = structuredClone(base);
+  withFonts.captions.style.font = 'face-literata';
+  withFonts.text.fragments[0]!.style = { ...base.captions.style, font: 'face-jetbrains' };
+  expect(loadQuickEditAdvancedState(withFonts)).toEqual(withFonts);
+  expect(loadQuickEditAdvancedState({ ...withFonts, schemaVersion: 63 })).toBeNull();
+  expect(
+    loadQuickEditAdvancedState({ ...base, schemaVersion: 63, text: withFonts.text })
+  ).toBeNull();
+  const style = { ...base.captions.style, font: 'url(file:///font)' };
+  expect(loadQuickEditAdvancedState({ ...base, captions: { ...base.captions, style } })).toBeNull();
+  expect(
+    parseReviewTextDocument({
+      ...base.text,
+      fragments: [{ ...base.text.fragments[0], style }],
+    })
+  ).toBeNull();
+});
+
+it('retains explicit caption margins only on schema 69 and leaves older styles unchanged', () => {
+  const scene = createReviewCaptionSettings();
+  const state = { ...createQuickEditAdvancedState(), text: textDocument(), captions: scene };
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 68 })).toEqual(state);
+  const local = { ...scene.style, margin: 0 };
+  state.text.fragments[0]!.style = local;
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 68 })).toBeNull();
+  scene.style.margin = 0.5;
+  expect(loadQuickEditAdvancedState(state)).toEqual(state);
+  const content = reviewAdvancedContentBaseline(state);
+  expect(loadQuickEditAdvancedContentState(content)).toEqual(content);
+  expect(
+    loadQuickEditAdvancedState({ ...state, schemaVersion: 68, text: textDocument() })
+  ).toBeNull();
+  for (const margin of [-0.01, 0.501, NaN, Infinity, '0', null]) {
+    const style = { ...scene.style, margin };
+    expect(loadQuickEditAdvancedState({ ...state, captions: { ...scene, style } })).toBeNull();
+    expect(
+      parseReviewTextDocument({
+        version: 1,
+        fragments: [{ ...state.text.fragments[0], style }],
+      })
+    ).toBeNull();
+  }
+});
+
 it('keeps immutable voice snapshots without requiring a surviving fragment and validates AI profile', () => {
   const value = {
     kind: 'microphone',

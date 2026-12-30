@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createQuickEditAdvancedContent } from '../advanced/defaults';
 import { createQuickEditZoomRegion } from '../advanced/zoom';
 import { createReviewAnnotationTextClip } from '../annotation-effects/text-animation';
@@ -7,12 +8,43 @@ import type { ReviewDocument, ReviewOperation } from '../types';
 import { parseReviewDocumentBaseline, parseReviewOperation } from '../validation';
 import { editSequence } from './commands';
 import { planSequenceEdit, applySequenceChange } from './history';
-import { pendingVisualSequence, projectSequenceVisuals, editSequenceVisuals } from './materials';
+import {
+  pendingVisualSequence,
+  projectSequenceVisuals,
+  editSequenceVisuals,
+  requiresLayerComposition,
+} from './materials';
 import { parseReviewSequence } from './parser';
 import { createSequenceProjection } from './projection';
 import { sequenceFixture } from './test-support';
 
 const sequence = sequenceFixture();
+it('retains authored neutral and disabled controls without routing ordinary footage through composition', () => {
+  const track = sequence.tracks[0]!;
+  const color = createSourceImageFilter('color', 'neutral');
+  const sepia = createSourceImageFilter('sepia', 'sepia');
+  const sourceFilters = { version: 1 as const, filters: [color, { ...sepia, enabled: false }] };
+  const local = {
+    ...track,
+    appearance: { ...track.appearance, sourceFilters },
+    clips: [{ ...track.clips[0]!, appearance: { sourceFilters } }],
+    styles: [{ id: 'local', start: 1, end: 3, appearance: { sourceFilters } }],
+  };
+  expect(requiresLayerComposition({ ...sequence, tracks: [local] })).toBe(false);
+  const active = {
+    ...local,
+    styles: [
+      {
+        ...local.styles[0]!,
+        appearance: { sourceFilters: { ...sourceFilters, filters: [sepia] } },
+      },
+    ],
+  };
+  expect(requiresLayerComposition({ ...sequence, tracks: [active] })).toBe(true);
+  expect(
+    requiresLayerComposition({ ...sequence, tracks: [{ ...active, styleHidden: true }] })
+  ).toBe(false);
+});
 const source = sequence.sources[0]!;
 const trackId = 'screen';
 const baseline: ReviewDocument = {
@@ -29,6 +61,39 @@ const zoom = {
   ...createQuickEditZoomRegion({ id: 'camera', at: 4, duration: 4 }),
   timeDomain: 'result' as const,
 };
+
+it('keeps graphics on their own camera plane when color correction is neutral or hidden', () => {
+  const track = sequence.tracks[0]!;
+  const camera = {
+    id: 'camera-link',
+    kind: 'focus',
+    itemId: zoom.id,
+    time: 'project',
+    position: 'layer',
+  } as const;
+  const text = { id: 'text-link', kind: 'label', itemId: label.id, time: 'material' } as const;
+  const sourceFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('color', 'neutral')],
+  };
+  for (const hidden of [false, true]) {
+    const scene = (position: 'canvas' | 'layer') => ({
+      ...sequence,
+      tracks: [
+        {
+          ...track,
+          appearance: { ...track.appearance, sourceFilters },
+          ...(hidden && { styleHidden: true as const }),
+          bindings: [camera],
+          clips: [{ ...track.clips[0]!, bindings: [{ ...text, position }] }],
+        },
+      ],
+    });
+    expect(requiresLayerComposition(scene('canvas'))).toBe(false);
+    expect(requiresLayerComposition(scene('layer'))).toBe(true);
+  }
+});
+
 const before = baseline.advancedContent;
 const after = {
   ...before,

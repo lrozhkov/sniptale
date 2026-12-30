@@ -66,10 +66,25 @@ async function executeSave(
   await assertBackgroundResponse(result, translate('editor.runtime.saveImageFailed'));
 }
 
-function applyEmbedSave(controller: SaveEditorRenderedImageController, dataUrl: string): void {
-  const sessionId = readEditorEmbedSession(window.location.search);
-  if (!sessionId) throw new Error(translate('editor.runtime.saveImageFailed'));
-  const document = controller.exportDocument();
+type EmbedDocument = ReturnType<SaveEditorRenderedImageController['exportDocument']>;
+
+/** Compare the large raster and scene strings directly, without copying them into another JSON. */
+function sameEmbedDocument(before: EmbedDocument, after: EmbedDocument) {
+  const { sourceImageData, canvasJson, ...settings } = before;
+  const { sourceImageData: source, canvasJson: scene, ...current } = after;
+  return (
+    sourceImageData === source &&
+    canvasJson === scene &&
+    JSON.stringify(settings) === JSON.stringify(current)
+  );
+}
+
+function applyEmbedSave(sessionId: string, document: EmbedDocument, dataUrl: string): void {
+  if (
+    readEditorEmbedMode(window.location.search) !== 'scenario' ||
+    readEditorEmbedSession(window.location.search) !== sessionId
+  )
+    throw new Error(translate('editor.runtime.saveImageFailed'));
   window.parent.postMessage(
     createScenarioEditorEmbedApplyMessage(dataUrl, document, sessionId),
     window.location.origin
@@ -115,17 +130,18 @@ export async function saveEditorRenderedImage(
 export async function applyEditorRenderedImageToScenario(
   controller: SaveEditorRenderedImageController
 ): Promise<void> {
-  if (
-    readEditorEmbedMode(window.location.search) !== 'scenario' ||
-    !readEditorEmbedSession(window.location.search)
-  ) {
+  const sessionId = readEditorEmbedSession(window.location.search);
+  if (readEditorEmbedMode(window.location.search) !== 'scenario' || !sessionId) {
     throw new Error(translate('editor.runtime.saveImageFailed'));
   }
   await controller.getRasterRuntime?.()?.prepareRasterSave();
   const settings = await loadEditorExportSettings();
   const options = { format: settings.imageFormat, quality: settings.imageQuality } as const;
+  const document = controller.exportDocument();
   const dataUrl = controller.renderForExport
     ? await controller.renderForExport(options)
     : controller.renderToDataUrl(options);
-  applyEmbedSave(controller, dataUrl);
+  if (controller.renderForExport && !sameEmbedDocument(document, controller.exportDocument()))
+    throw new Error(translate('editor.runtime.saveImageFailed'));
+  applyEmbedSave(sessionId, document, dataUrl);
 }

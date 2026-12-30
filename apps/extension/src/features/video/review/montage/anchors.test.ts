@@ -1,11 +1,16 @@
+import { SpeedRamp } from '../speed-ramp';
+import { readSpeedRamps } from '../speed-ramp-storage';
+import { linkSequenceContent } from './links';
+import { requiresLayerComposition } from './materials';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedContent } from '../advanced/defaults';
 import type { QuickEditAdvancedContent } from '../advanced/types';
 import { createQuickEditZoomRegion } from '../advanced/zoom';
+import { createReviewPrivacy } from '../annotation-effects/shape';
 import { createReviewAnnotationTextClip } from '../annotation-effects/text-animation';
 import { projectReviewFocusGroups } from '../focus-edits';
 import type { ReviewTextFragment } from '../text-types';
-import { anchorSequenceVisual } from './anchors';
+import { anchorSequenceVisual, sequenceBindingsFit } from './anchors';
 import { previousInstant, spanSegments } from './clock';
 import { editSequence, type SequenceCommand } from './commands';
 import { applySequenceChange, planSequenceEdit } from './history';
@@ -72,6 +77,40 @@ const bound = {
   ...initial,
   tracks: [{ ...track, clips: [{ ...clip, bindings }] }],
 };
+
+it('refuses partial retargeting to a different moving plane even when both graphicTrack fields are absent', () => {
+  const group = {
+    id: 'group',
+    name: 'Pair',
+    members: [label.id, 'edited'],
+    x: 0.5,
+    y: 0.5,
+    width: 0.4,
+    height: 0.3,
+    rotation: 0,
+    scale: 1,
+  };
+  const grouped = {
+    ...content,
+    annotationEffects: { ...content.annotationEffects!, graphicGroups: [group] },
+  };
+  const target = { ...track, id: 'other', clips: [] };
+  const second = linked('label', 'edited');
+  const fits = (a: SequenceBinding, b: SequenceBinding) =>
+    sequenceBindingsFit(
+      {
+        ...initial,
+        tracks: [{ ...track, clips: [{ ...clip, bindings: [a, b] }] }, target],
+      },
+      grouped
+    );
+  expect(fits(original, second)).toBe(true);
+  expect(fits(original, { ...second, position: 'canvas' })).toBe(false);
+  expect(fits(original, { ...second, positionTrackId: target.id })).toBe(false);
+  expect(
+    fits({ ...original, positionTrackId: target.id }, { ...second, positionTrackId: target.id })
+  ).toBe(true);
+});
 let next = 0;
 const ids = () => 'new-' + ++next;
 function edit(start: ReviewSequence, ...commands: SequenceCommand[]) {
@@ -367,4 +406,98 @@ it('keeps a solo layer on its original row when its owner moves to another empty
     { elapsed: 1.5, owner: label },
   ]);
   expect(view.frameAt(17.5).layers.flatMap((x) => x.bindings)).toEqual([]);
+});
+
+it('requires a recording binding for privacy and refuses canvas, missing tracks and track mattes', () => {
+  const shape = createReviewPrivacy(1, 2, 0, 'cover');
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [], shapeClips: [shape] },
+  };
+  const link: SequenceBinding = {
+    id: 'mask',
+    kind: 'shape',
+    itemId: shape.id,
+    position: 'layer',
+    time: 'material',
+    anchor: [{ start: 1, end: 2, offset: 0, rate: 1 }],
+  };
+  const bound = (binding: SequenceBinding) => ({
+    ...track,
+    clips: [{ ...clip, bindings: [binding] }],
+  });
+  expect(sequenceBindingsFit(initial, content)).toBe(false);
+  expect(sequenceBindingsFit({ ...initial, tracks: [bound(link)] }, content)).toBe(true);
+  expect(
+    sequenceBindingsFit({ ...initial, tracks: [bound({ ...link, position: 'canvas' })] }, content)
+  ).toBe(false);
+  expect(
+    sequenceBindingsFit(
+      { ...initial, tracks: [bound({ ...link, positionTrackId: 'absent' })] },
+      content
+    )
+  ).toBe(false);
+  const mask = { sourceId: shape.id, inverted: false, feather: 0 };
+  expect(
+    sequenceBindingsFit({ ...initial, tracks: [{ ...bound(link), layerStyle: { mask } }] }, content)
+  ).toBe(false);
+});
+
+it('keeps a mask on the same ramp sample across re-easing, splitting, removal and undo', () => {
+  const shape = {
+    sourceStart: 2,
+    sourceEnd: 10,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    curve: 'smooth',
+  } as const;
+  const goal = { mode: 'speed', rate: 4 } as const;
+  const command = { kind: 'speed', trackIds: [trackId], rate: 4, spacing: 'ripple' } as const;
+  const first = edit(initial, {
+    ...command,
+    range: { start: 2, end: 10 },
+    ramp: SpeedRamp.create(shape, goal).store(),
+  });
+  const mask = createReviewPrivacy(2, 2.4, 0, 'cover');
+  const empty = createQuickEditAdvancedContent();
+  const content = {
+    ...empty,
+    annotationEffects: { enabled: true, instances: [], shapeClips: [mask] },
+  };
+  const attached = linkSequenceContent(first, empty, content, trackId);
+  const anchor = attached.tracks[0]!.clips[1]!.bindings![0]!.anchor!;
+  expect(anchor[0]!.ramp!.windowEnd).toBeCloseTo(0.4, 12);
+  const linear = SpeedRamp.create({ ...shape, curve: 'linear' }, goal);
+  const range = { start: 2, end: 4.45 };
+  const plan = planSequenceEdit(
+    attached,
+    { ...command, range, ramp: linear.store() },
+    ids,
+    undefined,
+    content,
+    undefined,
+    readSpeedRamps
+  )!;
+  const segment = plan.after.tracks[0]!.clips[1]!;
+  const split = edit(plan.after, { kind: 'split', trackId, clipId: segment.id, time: 2.1 });
+  const removed = edit(split, { ...command, range, rate: 1 });
+  const restored = applySequenceChange(plan.after, plan.change, 'undo');
+  const check = (sequence: ReviewSequence, time: number) => {
+    const saved = parseReviewSequence(structuredClone(sequence), readSpeedRamps)!;
+    expect(saved).toEqual(sequence);
+    expect(sequenceBindingsFit(saved, content)).toBe(true);
+    expect(requiresLayerComposition(saved)).toBe(true);
+    const layer = createSequenceProjection(saved, content).frameAt(time).layers[0]!;
+    expect(layer.address.sourceTime).toBeCloseTo(2.3125, 12);
+    expect(layer.bindings[0]?.elapsed).toBeCloseTo(0.2, 12);
+    expect(layer.bindings[0]?.owner.id).toBe(mask.id);
+  };
+  check(attached, 2.2);
+  // 0.3125 = t + (4 - 1) t² / (2 × 0.4) on the linear entry.
+  const instant = 2 + (Math.sqrt(1 + 15 * 0.3125) - 1) / 7.5;
+  check(plan.after, instant);
+  check(split, instant);
+  check(removed, 2.3125);
+  check(restored, 2.2);
+  check(applySequenceChange(restored, plan.change, 'redo'), instant);
 });

@@ -8,40 +8,13 @@ import { timeSyncStep } from '../../qa/runtime/observability/step-timing.helpers
 import { parseWrapperArguments } from '../../qa/wrappers/contracts/cli-contracts.mjs';
 import { runObservedWrapper } from '../../qa/wrappers/observed/runner.mjs';
 
-const SECURITY_SPECS = [
-  'tooling/test/e2e/security/production-surface.spec.ts',
-  'tooling/test/e2e/security/ipc-authorization.spec.ts',
-  'tooling/test/e2e/security/permission-revocation.spec.ts',
-  'tooling/test/e2e/security/mv3-lifecycle.spec.ts',
-  'tooling/test/e2e/security/secret-retention.spec.ts',
-  'tooling/test/e2e/security/privacy-erasure.spec.ts',
-  'tooling/test/e2e/security/hostile-page.spec.ts',
-];
-const SMOKE_SPECS = ['tooling/test/e2e/extension-smoke/extension-smoke.spec.ts'];
-const CRITICAL_SPECS = [
-  'tooling/test/e2e/extension-critical/extension-critical-frozen-selection.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-scenario-viewing.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-full-page.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-highlighter-geometry.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-page-toolbar-fit.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-gallery-video-review.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-gallery-header-gpu.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-click-lens-overflow.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-gallery-export-cancellation.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-gallery-focus-border.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-image-editor-persistence.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-media.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-offscreen.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-popup.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-recording-restart.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-unified-video-editor.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-video-effects.spec.ts',
-];
-const E2E_BUILD_DIRS = {
-  release: '.tmp/e2e-builds/release',
-  security: '.tmp/e2e-builds/security',
-  test: '.tmp/e2e-builds/test',
-};
+import {
+  buildScriptsForSuite,
+  CRITICAL_SPECS,
+  E2E_BUILD_DIRS,
+  SECURITY_SPECS,
+  SMOKE_SPECS,
+} from './local-profiles.mjs';
 
 const SUITES = {
   'preview-performance': ['tooling/test/e2e/preview-performance'],
@@ -106,14 +79,6 @@ function combineResults(results) {
       .filter(Boolean)
       .join('\n'),
   };
-}
-
-function buildScriptsForSuite(suite) {
-  if (suite === 'security') return ['qa:e2e:build:release', 'qa:e2e:build:security'];
-  if (suite === 'all') {
-    return ['qa:e2e:build', 'qa:e2e:build:release', 'qa:e2e:build:security'];
-  }
-  return suite === 'critical' ? ['qa:e2e:build:release', 'qa:e2e:build'] : ['qa:e2e:build'];
 }
 
 function playwrightWavesForSuite(suite, specs) {

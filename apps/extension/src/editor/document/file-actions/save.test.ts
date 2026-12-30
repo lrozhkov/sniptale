@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { createMaskedImageFixture } from '../../../composition/persistence/document-assets/test-support';
 import { useEditorStore } from '../../state/useEditorStore';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import {
@@ -247,3 +248,41 @@ it.each(['download_default', 'ask_system'] as const)(
     }
   }
 );
+
+it('refuses to combine a visible frame with a changed mask document or a later embed session', async () => {
+  const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined);
+  window.history.replaceState({}, '', '/editor?embed=scenario&embedSession=session-test');
+  const image = createMaskedImageFixture('data:image/png;base64,doc');
+  image.sniptaleLayerMask.enabled = true;
+  const snapshot = () => ({
+    ...createEditorDocument(),
+    version: 6 as const,
+    canvasJson: JSON.stringify({ objects: [image] }),
+  });
+  controller.exportDocument.mockImplementation(snapshot);
+  const renderForExport = vi.fn(async () => {
+    image.sniptaleLayerMask.enabled = false;
+    return 'data:image/png;base64,masked';
+  });
+  const target = { ...controller, renderForExport };
+  await expect(editorFileSave.applyEditorRenderedImageToScenario(target)).rejects.toThrow();
+  expect(post).not.toHaveBeenCalled();
+  renderForExport.mockImplementationOnce(async () => {
+    window.history.replaceState({}, '', '/editor?embed=scenario&embedSession=another');
+    return 'data:image/png;base64,masked';
+  });
+  await expect(editorFileSave.applyEditorRenderedImageToScenario(target)).rejects.toThrow();
+  expect(post).not.toHaveBeenCalled();
+  image.sniptaleLayerMask.enabled = true;
+  renderForExport.mockResolvedValueOnce('data:image/png;base64,visible');
+  await editorFileSave.applyEditorRenderedImageToScenario(target);
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      document: snapshot(),
+      dataUrl: 'data:image/png;base64,visible',
+      sessionId: 'another',
+    }),
+    window.location.origin
+  );
+  expect(mockRenderToDataUrl).not.toHaveBeenCalled();
+});

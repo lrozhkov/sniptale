@@ -134,8 +134,12 @@ it('preserves mixed-clock text and provenance through real Native admission and 
 
 it('uses the shared caption layout with the same visible cues in both editors', () => {
   const args = fixture();
+  args.captions.style.margin = 0.18;
+  args.text.fragments[0]!.style = { ...args.captions.style, position: 'top', margin: 0 };
   const planned = planReviewProjectDocuments(args);
-  const native = videoProjectCaptionInput(project(args, planned));
+  const reopened = parseHydratableVideoProject(project(args, planned))!;
+  expect(reopened.textDocuments).toEqual(planned.textDocuments);
+  const native = videoProjectCaptionInput(reopened);
   const geometry = {
     output: { width: 1280, height: 720 },
     measure: (text: string, pixels: number) => (text.length * pixels) / 2,

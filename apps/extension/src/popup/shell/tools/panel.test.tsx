@@ -46,6 +46,11 @@ it('opens the toolbar directly or with each supported working mode selected', ()
   expect(container.textContent).toContain('popup.home.toolsEditingGroup');
   expect(container.textContent).toContain('popup.home.toolsWorkflowGroup');
   expect(buttons[4]?.getAttribute('data-popup-hint')).toBe('content.toolbar.designReviewEnable');
+  expect(buttons[4]?.dataset['hintLabel']).toBe('content.toolbar.designReviewLabel');
+  expect(buttons[4]?.dataset['hintDescription']).toBe('content.toolbar.designReviewEnable');
+  expect(buttons[4]?.querySelector('.line-clamp-2')?.getAttribute('data-hint-label')).toBe(
+    'content.toolbar.designReviewEnable'
+  );
   expect(buttons[4]?.querySelector('svg')?.getAttribute('class')).toContain('lucide-swatch-book');
   expect(buttons[5]?.getAttribute('data-popup-hint')).toBe('content.toolbar.videoRecordingEnable');
   expect(buttons.every((button) => button.className.includes('shrink-0'))).toBe(true);
@@ -77,7 +82,11 @@ it('disables every tools action when page preparation is unavailable', () => {
   const buttons = [...container.querySelectorAll('button')];
   expect(
     buttons.every(
-      (button) => button.disabled && button.getAttribute('data-popup-hint') === 'blocked'
+      (button) =>
+        button.disabled &&
+        button.getAttribute('data-popup-hint') === 'blocked' &&
+        button.dataset['hintDescription'] === 'blocked' &&
+        button.querySelector('.line-clamp-2')?.hasAttribute('data-hint-label') === false
     )
   ).toBe(true);
 });

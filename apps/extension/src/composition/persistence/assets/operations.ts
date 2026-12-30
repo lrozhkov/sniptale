@@ -1002,7 +1002,7 @@ export async function abortArchiveRestoreSession(
 ): Promise<ArchiveRestoreSession> {
   return mutateArchiveRestoreSession(operationId, (session) => {
     if (session.status !== 'pending') throw new Error('Archive restore session is not pending.');
-    return { ...session, status: 'aborted', updatedAt: Date.now() };
+    return { ...session, status: 'aborted', currentRoot: null, updatedAt: Date.now() };
   });
 }
 

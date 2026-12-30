@@ -1,4 +1,5 @@
 import { Rect } from 'fabric';
+import { createCompoundObjectFixture } from '../../../composition/persistence/document-assets/test-support';
 import { createEditorVectorInstance } from '../../../features/editor/document/vector-element';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,6 +33,19 @@ import { syncSelectionToolSettingsFromObject } from './sync/dispatch';
 describe('editor-controller selection sync drawing dispatch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('reads the contour style without choosing a primitive for its parts', () => {
+    const object = new Rect();
+    syncSelectionToolSettingsFromObject(object, 'compound-shape');
+    expect(mocks.updateSelectionDrawingToolSettings).not.toHaveBeenCalled();
+    object.sniptaleCompoundShape = createCompoundObjectFixture().sniptaleCompoundShape;
+    syncSelectionToolSettingsFromObject(object, 'compound-shape');
+    expect(mocks.updateSelectionDrawingToolSettings).toHaveBeenCalledWith('shape', {
+      color: '#002299',
+      fillColor: '#cc0011',
+      width: 0,
+    });
   });
 
   it.each([

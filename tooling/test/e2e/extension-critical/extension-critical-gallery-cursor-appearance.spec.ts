@@ -1,3 +1,4 @@
+import { chooseInspectorValue } from '../support/inspector-utilities';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { normalizeVideoProjectCursorSkin } from '../../../../apps/extension/src/features/video/project/cursor';
@@ -13,6 +14,21 @@ import { persistedReviewContent } from '../support/voiceover-speech-fixture';
 const trackAppearanceSelector = '[data-ui="gallery.videoReview.cursorAppearanceEditor"]';
 const inspectorSelector = '[data-ui="gallery.videoReview.inspector"]';
 const sourceMedia = new URL('../fixtures/review-vp8-opus.webm', import.meta.url);
+
+function cursorMode(panel: Locator, label: (key: Parameters<typeof translate>[0]) => string) {
+  const name = label('gallery.videoReview.cursorAppearanceMode');
+  return {
+    select: (key: Parameters<typeof translate>[0]) =>
+      chooseInspectorValue(panel.page(), panel, name, label(key)),
+    async check(key: Parameters<typeof translate>[0]) {
+      const button = panel.getByRole('button', { name: label(key), exact: true });
+      const menu = panel.getByRole('button', { name, exact: true });
+      await expect(button.or(menu)).toBeVisible();
+      if (await button.isVisible()) await expect(button).toHaveAttribute('aria-pressed', 'true');
+      else await expect(menu).toHaveText(label(key));
+    },
+  };
+}
 
 async function seedObservedCursor(page: Page) {
   const recordingId = betaV1Fixture.records.recordings[0]!.id;
@@ -96,7 +112,7 @@ async function openEditor(page: Page, origin: string, locale: 'en' | 'ru') {
     if (!(await panel.isVisible())) {
       await inspector
         .getByRole('tab', {
-          name: label('gallery.videoReview.cursorAppearanceTitle'),
+          name: label('videoEditor.effectsLibrary.objectAppearance'),
           exact: true,
         })
         .click();
@@ -150,18 +166,14 @@ test('renders and exports an explicit cursor appearance on recorded coordinates'
   try {
     const editor = await prepareRecordedEditor(page, host.origin, 'en');
     const panel = await editor.openTrackAppearance();
-    const mode = (key: Parameters<typeof translate>[0]) =>
-      panel.getByRole('button', { name: editor.label(key), exact: true });
+    const mode = cursorMode(panel, editor.label);
     await expect(panel).toHaveAttribute('data-cursor-recorded-supported', 'true');
-    await expect(mode('gallery.videoReview.cursorAppearanceRecorded')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-    await mode('gallery.videoReview.cursorAppearanceDynamic').click();
+    await mode.check('gallery.videoReview.cursorAppearanceRecorded');
+    await mode.select('gallery.videoReview.cursorAppearanceDynamic');
     await expect
       .poll(async () => (await persistedReviewContent(page))?.cursorAppearance?.mode)
       .toBe('dynamic');
-    await mode('gallery.videoReview.cursorAppearanceFixed').click();
+    await mode.select('gallery.videoReview.cursorAppearanceFixed');
     await panel
       .getByRole('button', { name: editor.label('gallery.videoReview.cursorShapeCrosshair') })
       .click();
@@ -169,7 +181,7 @@ test('renders and exports an explicit cursor appearance on recorded coordinates'
       .poll(async () => (await persistedReviewContent(page))?.cursorAppearance)
       .toMatchObject({ mode: 'fixed', shape: 'crosshair' });
     const trackPane = editor.inspector.getByRole('tabpanel', {
-      name: editor.label('gallery.videoReview.cursorAppearanceTitle'),
+      name: editor.label('videoEditor.effectsLibrary.objectAppearance'),
       exact: true,
     });
     const resizeHandle = editor.dialog.locator('[data-ui="gallery.videoReview.resizeInspector"]');
@@ -317,18 +329,11 @@ test('opens recorded cursor settings and previews a recorded path at 1280x560', 
   try {
     const editor = await prepareRecordedEditor(page, host.origin, 'ru');
     const panel = await editor.openTrackAppearance();
-    const mode = (key: Parameters<typeof translate>[0]) =>
-      panel.getByRole('button', { name: editor.label(key), exact: true });
-    await expect(mode('gallery.videoReview.cursorAppearanceRecorded')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-    await mode('gallery.videoReview.cursorAppearanceDynamic').click();
-    await expect(mode('gallery.videoReview.cursorAppearanceDynamic')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-    await mode('gallery.videoReview.cursorAppearanceFixed').click();
+    const mode = cursorMode(panel, editor.label);
+    await mode.check('gallery.videoReview.cursorAppearanceRecorded');
+    await mode.select('gallery.videoReview.cursorAppearanceDynamic');
+    await mode.check('gallery.videoReview.cursorAppearanceDynamic');
+    await mode.select('gallery.videoReview.cursorAppearanceFixed');
     await panel
       .getByRole('button', { name: editor.label('gallery.videoReview.cursorShapeCrosshair') })
       .click();
@@ -460,12 +465,7 @@ test('a new cursor motion inherits the recorded track appearance after reload', 
     const editor = await prepareRecordedEditor(page, host.origin, 'en');
     const { dialog, label } = editor;
     const track = await editor.openTrackAppearance();
-    await track
-      .getByRole('button', {
-        name: label('gallery.videoReview.cursorAppearanceFixed'),
-        exact: true,
-      })
-      .click();
+    await cursorMode(track, label).select('gallery.videoReview.cursorAppearanceFixed');
     await track
       .getByRole('button', { name: label('gallery.videoReview.cursorShapeCrosshair') })
       .click();

@@ -72,3 +72,43 @@ export function videoEditorWorkspaceId(sender: chrome.runtime.MessageSender | un
   const target = resolveVideoEditorDocument(sender)?.target;
   return target?.kind === 'workspace' ? target.id : null;
 }
+
+/** Chrome retains the initial sender URL across replaceState. Only the same live document
+ * can supply a new Review target, and only for the tab URL captured with this request.
+ */
+export async function resolveActiveVideoReviewTarget(
+  sender: chrome.runtime.MessageSender
+): Promise<VideoEditorTarget | null> {
+  const tabId = sender.tab?.id;
+  const url = sender.tab?.url;
+  if (
+    !resolveVideoEditorDocument(sender) ||
+    sender.documentLifecycle !== 'active' ||
+    sender.origin !== 'chrome-extension://' + sender.id ||
+    tabId === undefined ||
+    !Number.isSafeInteger(tabId) ||
+    tabId < 0 ||
+    !url
+  )
+    return null;
+  const target = resolveVideoEditorDocument({ ...sender, url })?.target;
+  if (target?.kind !== 'workspace' && target?.kind !== 'media') return null;
+  try {
+    const contexts = await runtimeInfo.getContexts({ tabIds: [tabId] });
+    const pages = contexts.filter(
+      (page) => page.contextType === 'TAB' && page.tabId === tabId && page.frameId === 0
+    );
+    const page = pages[0];
+    if (
+      pages.length !== 1 ||
+      !page ||
+      page.documentId !== sender.documentId ||
+      page.documentOrigin !== sender.origin ||
+      page.documentUrl !== url
+    )
+      return null;
+    return target;
+  } catch {
+    return null;
+  }
+}

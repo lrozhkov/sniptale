@@ -1,4 +1,5 @@
 import type { InputVideoTrack, VideoSample } from 'mediabunny';
+import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview-types';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import {
   EFFECT_RUNTIME_RESOURCE_LIMITS,
@@ -46,6 +47,8 @@ export interface PreviewSourceBinding {
           rect: { x: number; y: number; width: number; height: number };
           opacity: number;
           blend: 'over' | 'add';
+          /** Process the decoded source before placement, alpha and independent planes. */
+          imageFilters?: NonNullable<GpuPreviewLayer['imageFilters']>;
           inverse?: import('../../features/video/composition/motion/spatial-geometry').QuickEditHomography;
           clip?: { rect: { x: number; y: number; width: number; height: number }; radius: number };
 
@@ -80,7 +83,7 @@ export interface PreviewSourceStream {
   readonly timeResolution?: number;
   /** Verified first PTS admitted within one estimated frame plus one container tick. */
   readonly leadingSampleTime?: number;
-  /** Latest independently decodable sample at or before a forward request. */
+  /** Latest independently decodable sample at or before the request. */
   keyframeAtOrBefore?(time: number): Promise<number | null>;
   samples(start: number, end: number): AsyncIterableIterator<VideoSample>;
   dispose(): void;
@@ -89,6 +92,8 @@ export interface PreviewSourceStream {
 /** Explicit paused or seek intent; ordinary live frames keep their sequential decoder. */
 export interface PreviewSourceAcquireOptions {
   readonly discontinuity?: boolean;
+  /** A pointer request can continue a nearby cursor or skip to a verified keyframe. */
+  readonly interactiveSeek?: boolean;
   /** Marks the complete set of physical inputs for this output time in seconds. */
   readonly outputTime?: number;
   /** Opts in to an opaque retained-sample identity token for held-frame consumers. */
@@ -99,6 +104,8 @@ export interface PreviewSourceAcquireOptions {
 
 /** Source storage outlives individual requests and retires only removed physical URLs. */
 export interface PreviewSourceProvider {
+  /** Only a pending interactive source read may be retargeted before composition. */
+  readonly readingInteractiveSample?: boolean;
   /** Only report confirmed opacity for the currently open physical stream. */
   isOpaque?(url: string): boolean;
   /** Fill independent upcoming read positions without queuing an ordinary frame behind them. */
@@ -149,6 +156,7 @@ type Acquisition = {
   demands: readonly PreviewSourceDemand[];
   outputTime: number | undefined;
   discontinuity: boolean;
+  interactiveSeek: boolean;
   sampleIdentity: boolean;
   retainedSamples?: Set<SampleEntry>;
   signal: AbortSignal;
@@ -157,7 +165,10 @@ type Acquisition = {
   resolve: (lease: PreviewSourceLease | null) => void;
   reject: (error: unknown) => void;
 };
-type SourceRead = Pick<Acquisition, 'signal' | 'sampleIdentity' | 'retainedSamples'>;
+type SourceRead = Pick<
+  Acquisition,
+  'signal' | 'sampleIdentity' | 'retainedSamples' | 'interactiveSeek'
+>;
 
 /** Identifies replacement of queued interest, separately from caller cancellation. */
 export class PreviewSourceSupersededError extends DOMException {
@@ -174,6 +185,9 @@ const BIDIRECTIONAL_LOOKBEHIND_SECONDS = 0.5;
 const MAX_LOOKBEHIND_SAMPLES = 4;
 // Avoid restarting the decoder to save a short run of already queued packets.
 const MIN_FORWARD_KEYFRAME_SKIP_SECONDS = 0.75;
+// Hover is not clocked playback. Keep nearby packets but skip a quarter second
+// of decode when an independent picture is available beyond that run.
+const MIN_HOVER_KEYFRAME_SKIP_SECONDS = 0.25;
 const unavailable = (cause?: unknown) =>
   new Error('Preview source frame is unavailable.', cause === undefined ? undefined : { cause });
 const aborted = () => new DOMException('Preview source request was cancelled.', 'AbortError');
@@ -225,14 +239,31 @@ export async function readPreviewSourceLeadingSampleTime(
   return first <= 1 / fps + 1 / resolution && first < end ? first : undefined;
 }
 
+/** An isolated export can only decode the material that its job already verified. */
+export function isolatedSourceOpener({
+  key,
+  file,
+}: {
+  readonly key: string;
+  readonly file: Blob;
+}): OpenSource {
+  return async (requested, signal) => {
+    signal.throwIfAborted();
+    if (!key || requested !== key || !(file instanceof Blob)) throw unavailable();
+    return openPreviewSource(file, signal, true);
+  };
+}
+
 async function openPreviewSource(
-  url: string,
+  original: string | Blob,
   signal: AbortSignal,
   preparedPlayback: boolean
 ): Promise<PreviewSourceStream | null> {
   const sdk = await import('mediabunny');
   signal.throwIfAborted();
-  const input = new sdk.Input({ source: new sdk.UrlSource(url), formats: sdk.ALL_FORMATS });
+  const source =
+    typeof original === 'string' ? new sdk.UrlSource(original) : new sdk.BlobSource(original);
+  const input = new sdk.Input({ source, formats: sdk.ALL_FORMATS });
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -577,7 +608,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         const warmed = await this.readDemand(
           state,
           demand,
-          { signal, sampleIdentity: false },
+          { signal, sampleIdentity: false, interactiveSeek: false },
           true
         );
         if (warmed) warmed.release();
@@ -608,6 +639,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         })),
         outputTime: options.outputTime,
         discontinuity: options.discontinuity === true,
+        interactiveSeek: options.interactiveSeek === true,
         sampleIdentity: options.sampleIdentity === true,
         ...(options.retainSelectedSamples ? { retainedSamples: new Set<SampleEntry>() } : {}),
         signal,
@@ -622,6 +654,11 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         this.pending = request;
       } else this.start(request);
     });
+  }
+
+  get readingInteractiveSample() {
+    const request = this.pending ?? this.active;
+    return !!request?.interactiveSeek && !request.settled;
   }
 
   isOpaque(url: string) {
@@ -1004,7 +1041,9 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       if (last?.sample.timestamp === sample.timestamp) this.remove(last);
       this.reserve(bytes, state);
       const previous = state.ring.at(-1);
-      if (previous) previous.nextTimestamp = sample.timestamp;
+      // Replacing a duplicate PTS can expose an older frame across an evicted
+      // interval. Its original successor still defines the end of that frame.
+      if (previous?.nextTimestamp === null) previous.nextTimestamp = sample.timestamp;
       const entry: SampleEntry = {
         sample,
         nextTimestamp: null,
@@ -1036,7 +1075,10 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     const lookupTime = ordinary
       ? resolvePreviewSourceOrdinaryTime(target, state.asset.stream.end).lookupTime
       : target;
-    const minimumNext = ordinary ? target - ROUNDING_SECONDS : target;
+    // A borrowed sample can survive eviction of its successor. At the successor
+    // timestamp, hover must reconstruct that interval instead of accepting its predecessor.
+    const minimumNext =
+      ordinary && !request.interactiveSeek ? target - ROUNDING_SECONDS : lookupTime;
     const covered = () => this.covering(state, lookupTime, minimumNext, retainedEnd);
     const cached = covered();
     if (cached) {
@@ -1044,9 +1086,23 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       return cached;
     }
     const decodedThrough = state.ring.at(-1)?.sample.timestamp;
+    const hover = ordinary && request.interactiveSeek;
+    const skip = hover ? MIN_HOVER_KEYFRAME_SKIP_SECONDS : MIN_FORWARD_KEYFRAME_SKIP_SECONDS;
+    // At a join the outgoing cursor can jump to an exclusive end. Use its
+    // strict lookup directly, never the independent picture at the boundary.
+    const distantEnd =
+      request.interactiveSeek &&
+      retainedEnd !== undefined &&
+      decodedThrough !== undefined &&
+      target - decodedThrough >= MIN_HOVER_KEYFRAME_SKIP_SECONDS;
+    // Under shared memory pressure the retained samples need not be contiguous.
+    const beforeCursor =
+      request.interactiveSeek && decodedThrough !== undefined && lookupTime < decodedThrough;
     if (
       !state.iterator ||
       discontinuity ||
+      distantEnd ||
+      beforeCursor ||
       (state.ring.length > 0 && lookupTime < state.ring[0]!.sample.timestamp)
     ) {
       const reverse = decodedThrough !== undefined && target < decodedThrough;
@@ -1058,22 +1114,29 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         interval > 0
           ? Math.min(this.lookbehind, interval * MAX_LOOKBEHIND_SAMPLES)
           : this.lookbehind;
-      await this.restart(state, reverse ? Math.max(0, target - aperture) : target, request);
+      let start = reverse ? Math.max(0, target - aperture) : target;
+      if (hover && state.asset.stream.keyframeAtOrBefore) {
+        const keyframe = await state.asset.stream.keyframeAtOrBefore(target).catch(() => null);
+        this.check(request, state);
+        if (keyframe !== null && keyframe >= 0 && keyframe <= target) {
+          // A sink hides all packets before its start inside the first next().
+          // Yield from the key on a cold cursor so cancellation is checked per sample.
+          // On reversal, only trim the cache aperture to avoid the previous GOP.
+          start = reverse ? Math.max(start, keyframe) : keyframe;
+        }
+      }
+      await this.restart(state, start, request);
     } else if (
       retainedEnd === undefined &&
       !request.retainedSamples &&
       !state.eof &&
       state.asset.stream.keyframeAtOrBefore &&
       decodedThrough !== undefined &&
-      target - decodedThrough >= MIN_FORWARD_KEYFRAME_SKIP_SECONDS
+      target - decodedThrough >= skip
     ) {
       const keyframe = await state.asset.stream.keyframeAtOrBefore(target).catch(() => null);
       this.check(request, state);
-      if (
-        keyframe !== null &&
-        keyframe <= target &&
-        keyframe - decodedThrough >= MIN_FORWARD_KEYFRAME_SKIP_SECONDS
-      )
+      if (keyframe !== null && keyframe <= target && keyframe - decodedThrough >= skip)
         await this.restart(state, keyframe, request);
     }
     while (true) {

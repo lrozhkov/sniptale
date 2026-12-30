@@ -12,6 +12,8 @@ import {
   supportsPreparedReviewCutSide,
 } from './cut-transition-frames';
 import { compileSourceImageFilters } from '../../features/image-filters/plan';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import { overrideAppearance } from '../../features/video/review/montage/appearance';
 import { resolveQuickEditSourceStyleSliceAtTime } from '../../features/video/review/advanced/source-style';
 import { planQuickEditSourceStyleTransitions } from '../../features/video/review/advanced/source-style-transitions';
 import {
@@ -33,6 +35,14 @@ import {
   resolveReviewPreviewSceneForSlice,
   resolveReviewPreviewStyleTransitionAtTime,
 } from './preview-source-style';
+
+/** Cut and style endpoints sample a finished source instead of a playback group. */
+export function canPresentReviewPlaybackGroup(
+  scene: Pick<PreviewScene, 'sourceStyles'>,
+  hasTransition: boolean
+) {
+  return !hasTransition && !scene.sourceStyles?.length;
+}
 
 /** Optional immutable output range. Current quality must use the live composition. */
 export function planReviewFixedRangeUse(args: {
@@ -166,7 +176,11 @@ export type ReviewPreviewGpuProgramUse = {
   readonly key: object;
   readonly firstUse: number;
 } & (
-  | { readonly kind: 'source-filter'; readonly includeBloom: boolean }
+  | {
+      readonly kind: 'source-filter';
+      readonly includeBloom: boolean;
+      readonly playbackPlane?: true;
+    }
   | { readonly kind: 'transition'; readonly selection: GlTransitionSelection }
   | { readonly kind: 'raster-pipeline'; readonly variant: GpuPreviewRasterProgram }
 );
@@ -270,10 +284,67 @@ export interface ReviewPreviewSceneResourceUses {
   readonly styleMaterials: readonly ReviewPreviewStyleMaterialUse[];
 }
 
+function filterPrograms(scene: PreviewScene) {
+  const programs = new WeakMap<
+    NonNullable<PreviewScene['sourceFilters']>,
+    'base' | 'bloom' | 'none'
+  >();
+  return (stack: PreviewScene['sourceFilters']) => {
+    if (!stack) return 'none';
+    let kind = programs.get(stack);
+    if (!kind) {
+      const program = compileSourceImageFilters(stack, scene.source, 0, { fuseBloom: true });
+      kind = program.steps.some((step) => step.kind === 'kawase-bloom')
+        ? 'bloom'
+        : program.steps.length
+          ? 'base'
+          : 'none';
+      programs.set(stack, kind);
+    }
+    return kind;
+  };
+}
+
+/** Layer programs are advisory. A join can need its incoming source before the clip starts. */
+function sequencePrograms(
+  sequence: ReviewSequence,
+  programs: ReviewPreviewGpuProgramUse[],
+  programFor: ReturnType<typeof filterPrograms>
+) {
+  const starts = new Map<boolean, number>();
+  const offer = (stack: PreviewScene['sourceFilters'], time: number) => {
+    const kind = programFor(stack);
+    if (kind === 'none') return;
+    const bloom = kind === 'bloom';
+    starts.set(bloom, Math.min(starts.get(bloom) ?? Infinity, Math.max(0, time)));
+  };
+  for (const track of sequence.tracks) {
+    if (!track.visible || track.styleHidden) continue;
+    const lead = new Map(track.joins.map((join) => [join.rightId, join.settings.before]));
+    for (const clip of track.clips) {
+      if (clip.cut) continue;
+      const base = overrideAppearance(track.appearance, clip.appearance);
+      offer(base.sourceFilters, clip.start - (lead.get(clip.id) ?? 0));
+    }
+    for (const style of track.styles)
+      offer(style.appearance.sourceFilters ?? undefined, style.start);
+  }
+  for (const [includeBloom, firstUse] of starts) {
+    programs.push({
+      kind: 'source-filter',
+      key: includeBloom ? SOURCE_FILTER_BLOOM_PROGRAM_KEY : SOURCE_FILTER_PROGRAM_KEY,
+      firstUse,
+      includeBloom,
+      playbackPlane: true,
+    });
+  }
+}
+
 /** The actual composition clock determines each device or artwork resource's first use. */
 export function planReviewSceneResourceUses(
   scene: PreviewScene,
-  cuts: readonly ReviewCutTransitionPlan[]
+  cuts: readonly ReviewCutTransitionPlan[],
+  sequence?: ReviewSequence
 ): ReviewPreviewSceneResourceUses {
   const hasFilters = hasReviewPreviewSourceFilters(scene);
   const styles = scene.sourceStyles;
@@ -282,6 +353,11 @@ export function planReviewSceneResourceUses(
     cuts.some((cut) => cut.type === 'gl') ||
     styleWindows.some((window) => window.transition.type === 'gl');
   const rasterPrograms = planReviewRasterProgramUses(scene);
+  const programFor = filterPrograms(scene);
+  if (sequence) {
+    sequencePrograms(sequence, rasterPrograms, programFor);
+    rasterPrograms.sort((a, b) => a.firstUse - b.firstUse);
+  }
   if (!hasFilters && !hasGl && !styles?.length)
     return { gpuPrograms: rasterPrograms, styleMaterials: [] };
   const times = new Set([0]);
@@ -301,25 +377,6 @@ export function planReviewSceneResourceUses(
     times.add(cut.seam);
     times.add(cut.seam + cut.after);
   }
-  const programs = new WeakMap<
-    NonNullable<PreviewScene['sourceFilters']>,
-    'base' | 'bloom' | 'none'
-  >();
-  const programFor = (appearance: PreviewScene) => {
-    const stack = appearance.sourceFilters;
-    if (!stack) return 'none';
-    let kind = programs.get(stack);
-    if (!kind) {
-      const program = compileSourceImageFilters(stack, scene.source, 0, { fuseBloom: true });
-      kind = program.steps.some((step) => step.kind === 'kawase-bloom')
-        ? 'bloom'
-        : program.steps.length
-          ? 'base'
-          : 'none';
-      programs.set(stack, kind);
-    }
-    return kind;
-  };
   const sliceAt = (time: number) => resolveQuickEditSourceStyleSliceAtTime(styles ?? [], time);
   const sliceIndices = new Map((styles ?? []).map((slice, index) => [slice, index]));
   const gpuPrograms: ReviewPreviewGpuProgramUse[] = rasterPrograms;
@@ -356,7 +413,9 @@ export function planReviewSceneResourceUses(
     }
     previousMaterials = currentMaterials;
     const active = hasFilters
-      ? slices.map((slice) => programFor(resolveReviewPreviewSceneForSlice(scene, slice)))
+      ? slices.map((slice) =>
+          programFor(resolveReviewPreviewSceneForSlice(scene, slice).sourceFilters)
+        )
       : [];
     const kind = active.includes('bloom') ? 'bloom' : active.includes('base') ? 'base' : 'none';
     if (kind !== previous && kind !== 'none')

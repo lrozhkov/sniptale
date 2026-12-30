@@ -6,7 +6,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ send: vi.fn() }));
+const mocks = vi.hoisted(() => ({ send: vi.fn(), prepare: vi.fn(), identity: vi.fn() }));
+
+vi.mock('../../../../composition/persistence/interface-palette', async (original) => ({
+  ...(await original<typeof import('../../../../composition/persistence/interface-palette')>()),
+  preparePaletteImport: mocks.prepare,
+  readPaletteImportIdentity: mocks.identity,
+}));
 
 vi.mock('../../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../platform/i18n')>()),
@@ -19,6 +25,8 @@ vi.mock('../../../runtime/settings-transfer-client', async (importOriginal) => (
 
 import { SettingsTransferSection } from './index';
 import { SETTINGS_TRANSFER_MAX_BYTES } from '../../../../contracts/settings-transfer';
+import { resolvePalette } from '../../../../contracts/settings/palette-colors';
+import { buildSettingsTransferTree } from '../../../../workflows/settings-transfer';
 import { SettingsNavigationLockProvider } from '../../../section-surface';
 
 let container: HTMLDivElement;
@@ -26,6 +34,8 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prepare.mockResolvedValue('missing:first');
+  mocks.identity.mockResolvedValue('missing:first');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('URL', {
     createObjectURL: vi.fn(() => 'blob:settings'),
@@ -188,6 +198,221 @@ it('hides a conflict question when its tree node is deselected and shows its nam
   ).toBeNull();
 });
 
+it('prepares on selection only, blocks stale palette reviews and leaves legacy imports available', async () => {
+  await renderSection();
+  await clickLabel('settings.settingsTransfer.importTab');
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  const response = inspectResponse('a'.repeat(64));
+  response.inspection.tree[0]!.id = 'interface.preferences.palettes';
+  mocks.send.mockResolvedValueOnce(response);
+  mocks.identity.mockResolvedValueOnce('missing:replacement');
+  await selectFile();
+  expect(mocks.prepare).toHaveBeenCalledBefore(vi.mocked(File.prototype.text));
+  expect(container.textContent).toContain('settings.settingsTransfer.paletteImportUnavailable');
+  expect(container.textContent).not.toContain('settings.settingsTransfer.apply');
+  mocks.prepare.mockResolvedValueOnce(null);
+  mocks.send.mockResolvedValueOnce(response);
+  await selectFile();
+  expect(container.textContent).toContain('settings.settingsTransfer.paletteImportUnavailable');
+  mocks.prepare.mockResolvedValueOnce(null);
+  await selectFile();
+  await clickLabel('settings.settingsTransfer.apply');
+  expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ operation: 'commit-import' }));
+});
+
+const paletteId = 'interface.preferences.palettes';
+const acceptContrast = 'settings.settingsTransfer.paletteContrastConfirm';
+
+function paletteResponse() {
+  const inspection = inspectionFixture();
+  const palettes = {
+    schemaVersion: 2,
+    light: {
+      selected: 'nature',
+      overrides: { nature: { secondary: '#737373' }, warm: { secondary: '#737373' } },
+    },
+    dark: { selected: 'sniptale', overrides: {} },
+  };
+  const domains = {
+    'interface.preferences': { schemaVersion: 1, data: { palettes, theme: 'dark' } },
+  };
+  return {
+    operation: 'inspect-import',
+    inspection: {
+      ...inspection,
+      package: { ...inspection.package, domains },
+      tree: buildSettingsTransferTree([], {}, domains),
+      conflicts: [{ ...inspection.conflicts[0]!, id: paletteId, nodeId: paletteId }],
+    },
+  };
+}
+
+function applyButton() {
+  return [...container.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'settings.settingsTransfer.apply'
+  )!;
+}
+
+async function openPaletteImport() {
+  await renderSection();
+  await clickLabel('settings.settingsTransfer.importTab');
+  mocks.send.mockResolvedValueOnce(paletteResponse());
+  await selectFile();
+  const choice = () =>
+    container.querySelector<HTMLInputElement>(`[aria-label="${acceptContrast}"]`);
+  return { apply: applyButton(), choice };
+}
+
+it('checks acceptance only for effective replacement and resets it with each review', async () => {
+  const { apply, choice } = await openPaletteImport();
+  expect(apply.disabled).toBe(true);
+  const scope = apply.closest<HTMLElement>('[data-sniptale-portal-scope]');
+  expect(scope?.getAttribute('data-theme')).toMatch(/^(light|dark)$/u);
+  for (const mode of ['light', 'dark'] as const) {
+    expect(scope?.style.getPropertyValue(`--sniptale-palette-${mode}-secondary`)).toBe(
+      resolvePalette(mode, 'sniptale').secondary
+    );
+  }
+  expect(scope?.textContent).toContain('settings.settingsTransfer.paletteContrastWarning');
+  expect(scope?.textContent).toContain('settings.appearance.palette.nature');
+  expect(scope?.textContent).toContain('settings.appearance.palette.warm');
+  expect(scope?.contains(choice())).toBe(true);
+  await clickLabel(acceptContrast);
+  expect(apply.disabled).toBe(false);
+  await selectProductOption(
+    'settings.settingsTransfer.conflictDecisionLabel',
+    'settings.settingsTransfer.keepLocal'
+  );
+  expect(choice()).toBeNull();
+  expect(apply.disabled).toBe(false);
+  await selectProductOption(
+    'settings.settingsTransfer.conflictDecisionLabel',
+    'settings.settingsTransfer.useImported'
+  );
+  expect(choice()?.checked).toBe(false);
+  await clickLabel(acceptContrast);
+  await clickLabel('settings.settingsTransfer.clearAll');
+  expect(choice()).toBeNull();
+  expect(apply.disabled).toBe(true);
+  await clickLabel('settings.settingsTransfer.selectAll');
+  expect(choice()?.checked).toBe(false);
+  await clickLabel(acceptContrast);
+  await selectProductOption(
+    'settings.settingsTransfer.strategy',
+    'settings.settingsTransfer.overwrite'
+  );
+  expect(choice()?.checked).toBe(false);
+  await clickLabel(acceptContrast);
+  mocks.send.mockResolvedValueOnce(paletteResponse());
+  await selectFile();
+  expect(choice()?.checked).toBe(false);
+  await clickLabel('settings.settingsTransfer.excludePalettes');
+  expect(choice()).toBeNull();
+  expect(document.activeElement?.getAttribute('role')).toBe('group');
+  await clickLabel('settings.settingsTransfer.apply');
+  const request = mocks.send.mock.calls.at(-1)?.[0];
+  expect(request.operation).toBe('commit-import');
+  expect(request.selectedNodeIds).not.toContain(paletteId);
+  expect(request).not.toHaveProperty('contrastAcceptance');
+});
+
+it('requires separate exact restore and contrast choices on each attempt', async () => {
+  const { apply, choice } = await openPaletteImport();
+  await selectProductOption(
+    'settings.settingsTransfer.strategy',
+    'settings.settingsTransfer.exactRestore'
+  );
+  expect(
+    container.querySelector('[aria-label="settings.settingsTransfer.conflictDecisionLabel"]')
+  ).toBeNull();
+  await clickLabel('settings.settingsTransfer.destructiveConfirm');
+  expect(apply.disabled).toBe(true);
+  await clickLabel(acceptContrast);
+  expect(apply.disabled).toBe(false);
+  const sent = Promise.withResolvers<void>();
+  mocks.send.mockImplementationOnce(async () => {
+    sent.resolve();
+    throw Object.assign(new Error('Settings changed'), { code: 'stale-plan' });
+  });
+  await act(async () => {
+    apply.click();
+    apply.click();
+    await sent.promise;
+  });
+  expect(container.textContent).toContain('settings.settingsTransfer.staleError');
+  expect(choice()?.checked).toBe(false);
+  expect(apply.disabled).toBe(true);
+  const commits = mocks.send.mock.calls.filter(
+    ([message]) => message.operation === 'commit-import'
+  );
+  expect(commits).toHaveLength(1);
+  expect(commits[0]?.[0]).toMatchObject({
+    strategy: 'exact-restore',
+    destructiveConfirmed: true,
+    contrastAcceptance: expect.stringMatching(/^[a-f0-9]{64}$/u),
+  });
+  await clickLabel(acceptContrast);
+  expect(apply.disabled).toBe(true);
+
+  const updated = paletteResponse();
+  updated.inspection.fingerprint = 'b'.repeat(64);
+  mocks.send.mockResolvedValueOnce(updated);
+  await selectFile();
+  expect(choice()?.checked).toBe(false);
+  await clickLabel(acceptContrast);
+  const retried = Promise.withResolvers<void>();
+  mocks.send.mockImplementationOnce(async () => {
+    retried.resolve();
+    return { operation: 'commit-import', report: { ...reportFixture(), strategy: 'safe-merge' } };
+  });
+  expect(applyButton().disabled).toBe(false);
+  await act(async () => {
+    applyButton().click();
+    await retried.promise;
+  });
+  const retry = mocks.send.mock.calls.at(-1)?.[0];
+  expect(retry).toMatchObject({
+    strategy: 'safe-merge',
+    destructiveConfirmed: false,
+    fingerprint: updated.inspection.fingerprint,
+    contrastAcceptance: expect.stringMatching(/^[a-f0-9]{64}$/u),
+  });
+  expect(retry.contrastAcceptance).not.toBe(commits[0]?.[0].contrastAcceptance);
+  expect(container.textContent).toContain('settings.settingsTransfer.reportTitle');
+});
+
+it('drops a pending contrast confirmation if the review closes before dispatch', async () => {
+  const { apply } = await openPaletteImport();
+  await clickLabel(acceptContrast);
+  const pending = Promise.withResolvers<ArrayBuffer>();
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockReturnValueOnce(pending.promise);
+  await act(async () => apply.click());
+  expect(digest).toHaveBeenCalledTimes(1);
+  expect(apply.disabled).toBe(true);
+  await act(async () => root.render(null));
+  await act(async () => pending.resolve(new ArrayBuffer(32)));
+  expect(mocks.send).not.toHaveBeenCalledWith(
+    expect.objectContaining({ operation: 'commit-import' })
+  );
+});
+
+it('drops an accepted review when the next file contains a blocked hidden edit', async () => {
+  const { apply } = await openPaletteImport();
+  await clickLabel(acceptContrast);
+  expect(apply.disabled).toBe(false);
+  const invalid = paletteResponse();
+  const preferences = invalid.inspection.package.domains['interface.preferences'].data;
+  preferences.palettes.light.overrides.warm.secondary = '#FFFFFF';
+  mocks.send.mockResolvedValueOnce(invalid);
+  await selectFile();
+  expect(container.textContent).toContain('settings.settingsTransfer.invalidFileError');
+  expect(container.textContent).not.toContain(acceptContrast);
+  expect(container.contains(apply)).toBe(false);
+  expect(mocks.send).not.toHaveBeenCalledWith(
+    expect.objectContaining({ operation: 'commit-import' })
+  );
+});
+
 it('recovers from a file error and surfaces stale review without committing', async () => {
   await renderSection();
   await clickLabel('settings.settingsTransfer.importTab');
@@ -201,12 +426,25 @@ it('recovers from a file error and surfaces stale review without committing', as
   expect(container.textContent).toContain('settings.settingsTransfer.fileError');
 
   await selectFile();
-  mocks.send.mockRejectedValueOnce({ code: 'stale-plan' });
-  await clickLabel('settings.settingsTransfer.apply');
-  expect(container.textContent).toContain('settings.settingsTransfer.staleError');
+  const reveal = vi.fn();
+  const element = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: reveal,
+  });
+  try {
+    mocks.send.mockRejectedValueOnce({ code: 'stale-plan' });
+    await clickLabel('settings.settingsTransfer.apply');
+    expect(container.textContent).toContain('settings.settingsTransfer.staleError');
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest' });
+  } finally {
+    if (element) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', element);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  }
 });
 
 it.each([
+  ['stale-plan', 'settings.settingsTransfer.paletteImportUnavailable'],
   ['future-format', 'settings.settingsTransfer.futureFileError'],
   ['invalid-package', 'settings.settingsTransfer.invalidFileError'],
   ['unsupported-domain', 'settings.settingsTransfer.domainFileError'],
@@ -256,6 +494,7 @@ it('rejects an oversized file before reading or sending it', async () => {
 
   await selectFile(oversizedFile);
 
+  expect(mocks.prepare).not.toHaveBeenCalled();
   expect(readText).not.toHaveBeenCalled();
   expect(mocks.send).not.toHaveBeenCalledWith(
     expect.objectContaining({ operation: 'inspect-import' })

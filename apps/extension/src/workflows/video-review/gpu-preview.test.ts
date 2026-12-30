@@ -1195,13 +1195,36 @@ it('propagates scene or resource planning failures without silently switching ba
   f.owner.dispose();
 });
 
+it('reuses the advisory device and retires a late device when the owner closes', async () => {
+  const f = fixture();
+  await f.owner.prepareDevice();
+  expect(io.create).toHaveBeenCalledOnce();
+  expect(f.allocate).not.toHaveBeenCalled();
+  expect(await f.owner.render(f.input)).toBe(true);
+  expect(io.create).toHaveBeenCalledOnce();
+  f.owner.dispose();
+  const late = fixture();
+  const gate = Promise.withResolvers<void>();
+  const dispose = vi.fn();
+  io.create.mockReturnValueOnce(
+    gate.promise.then(() => ({ render: io.render, dispose, allocatedBytes: 0 }))
+  );
+  const opening = late.owner.prepareDevice();
+  late.owner.dispose();
+  gate.resolve();
+  await opening;
+  expect(dispose).toHaveBeenCalledOnce();
+});
+
 it('surfaces initialization validation failures but falls back on typed device failures', async () => {
   const f = fixture();
   io.create.mockRejectedValueOnce(new Error('Shader validation failed'));
+  await f.owner.prepareDevice();
   await expect(f.owner.render(f.input)).rejects.toThrow('Shader validation failed');
   f.owner.dispose();
   const next = fixture();
   io.create.mockRejectedValueOnce(new GpuPreviewDeviceError('Adapter unavailable'));
+  await next.owner.prepareDevice();
   expect(await next.owner.render(next.input)).toBe(false);
   expect(next.allocate).not.toHaveBeenCalled();
   next.owner.dispose();
@@ -3894,6 +3917,123 @@ it('rebinds video and camera in one prepared scene across two ordinary zooms', a
     reference.mockRestore();
     f.owner.dispose();
   }
+});
+
+it('rebinds paused graphics in order on one prepared video plane and invalidates changed ink', async () => {
+  const f = directFixture(1, true);
+  const pausedSampleIdentity = {};
+  const filters = { version: 1 as const, filters: [createSourceImageFilter('monochrome', 'a')] };
+  const first = createReviewRectangle(0, 4, 0);
+  const fixed = createReviewAnnotationTextClip('fixed', 'Title', 0, 4, 1);
+  const last = switchReviewShape(createReviewRectangle(0, 4, 2), 'arrow');
+  const pose = (x: number, headSize: number): PreviewScene => ({
+    ...scene,
+    sourceFilters: filters,
+    annotationEffects: {
+      segments: [],
+      snapshots: [],
+      lane: {
+        enabled: true,
+        instances: [],
+        shapeClips: [
+          { ...last, x, headSize },
+          { ...first, x },
+        ],
+        textClips: [fixed],
+      },
+    },
+  });
+  const graphicsBaseline = pose(0, 20);
+  const nodes: GpuPreviewLayer[] = [];
+  const positions: number[] = [];
+  const revisions: unknown[] = [];
+  f.present.mockImplementation(async ({ layers }) => {
+    const [video] = collectFilteredLayers(layers);
+    expect(video!.source).toBe(f.frame);
+    expect(video!.imageFilters).toEqual({
+      stack: filters,
+      logical: dimensions.canonical,
+      projectTime: 2,
+      reuseToken: pausedSampleIdentity,
+      reuseMode: 'static-program',
+    });
+    const stack = [layers, ...groups(layers).map((group) => group.layers)].find((items) =>
+      items.includes(video!)
+    )!;
+    const graphics = stack.slice(stack.indexOf(video!) + 1);
+    expect(graphics.map((layer) => layer.cache?.key)).toEqual([
+      'preview-gpu-figure:' + first.id,
+      'preview-gpu-annotation-text-material:' + fixed.id,
+      'preview-gpu-figure:' + last.id,
+    ]);
+    positions.push(graphics[0]!.rect.x);
+    revisions.push(graphics[2]!.cache!.revision);
+    nodes.push(video!);
+  });
+  try {
+    for (const current of [pose(0.1, 20), pose(0.3, 20), pose(0.3, 40)]) {
+      const completed = await f.owner.renderPresentation({
+        ...f.input,
+        scene: current,
+        graphicsBaseline,
+        pausedSampleIdentity,
+        geometry: reviewPresentedGeometry(current, dimensions, 2),
+        playback: false,
+      });
+      if (!completed) throw new Error('Expected composed presentation');
+      completed.release();
+    }
+    expect(nodes).toHaveLength(3);
+    expect(nodes[1]).toBe(nodes[0]);
+    expect(nodes[2]).toBe(nodes[0]);
+    expect(positions[1]! - positions[0]!).toBeCloseTo(0.2 * dimensions.canonical.width);
+    expect(revisions[1]).toBe(revisions[0]);
+    expect(revisions[2]).not.toBe(revisions[0]);
+    expect(
+      f.allocate.mock.calls.filter(([role]) => role.startsWith('preview-gpu-figure:'))
+    ).toHaveLength(3);
+    expect(f.frame.close).not.toHaveBeenCalled();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('keeps gesture materials and the borrowed sample live until a cancelled GPU read ends', async () => {
+  const f = directFixture(1, true);
+  const baseline: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      segments: [],
+      snapshots: [],
+      lane: { enabled: true, instances: [], shapeClips: [createReviewRectangle(0, 4, 0)] },
+    },
+  };
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  f.present.mockImplementationOnce(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  const pending = f.owner.renderPresentation({
+    ...f.input,
+    scene: baseline,
+    graphicsBaseline: baseline,
+    pausedSampleIdentity: {},
+    geometry: reviewPresentedGeometry(baseline, dimensions, 2),
+    playback: false,
+  });
+  await entered.promise;
+  const released = f.released.mock.calls.length;
+  f.owner.releaseScene();
+  expect(f.released).toHaveBeenCalledTimes(released);
+  expect(f.releaseOutput).not.toHaveBeenCalled();
+  expect(f.frame.close).not.toHaveBeenCalled();
+  gate.resolve();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(f.releaseOutput).toHaveBeenCalledOnce();
+  expect(f.frame.close).not.toHaveBeenCalled();
+  expect(f.released).toHaveBeenCalledTimes(f.allocate.mock.calls.length);
+  f.owner.dispose();
 });
 
 it('retains the filtered video draw and updates its result time and header edge', async () => {

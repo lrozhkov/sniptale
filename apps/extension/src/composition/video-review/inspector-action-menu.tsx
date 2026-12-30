@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
@@ -14,8 +14,17 @@ export function ReviewInspectorActionMenu({
   onHost,
   scope,
   disabled = false,
+  templates,
 }: {
-  onHost(host: HTMLDivElement | null): void;
+  onHost?(host: HTMLDivElement | null): void;
+  templates?: {
+    label: string;
+    icon: ReactNode;
+    children: ReactNode;
+    trigger: RefObject<HTMLButtonElement | null>;
+    level: string;
+    reset(): void;
+  };
   scope: string;
   disabled?: boolean;
 }) {
@@ -23,9 +32,13 @@ export function ReviewInspectorActionMenu({
   const focusOwner = useFloatingFocusOwner();
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const fallbackTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = templates?.trigger ?? fallbackTrigger;
+  const level = templates?.level;
+  const reset = templates?.reset;
+  const label = templates?.label ?? translate('gallery.videoReview.actionActions');
   const menu = useRef<HTMLDivElement>(null);
-  const last = useRef(false);
+  const branchIndex = useRef(0);
   useEffect(() => setOpen(false), [scope]);
   useEffect(() => {
     if (!open) return;
@@ -34,24 +47,33 @@ export function ReviewInspectorActionMenu({
     ];
     const close = (restore = true, mode?: 'pointer' | 'keyboard') => {
       setOpen(false);
+      reset?.();
       if (restore) {
         restoreFloatingFocus(trigger.current, focusOwner, mode ? { mode } : undefined);
       }
     };
     const items = buttons();
-    const initial = last.current ? items.at(-1) : items[0];
-    if (initial) restoreFloatingFocus(initial, focusOwner);
+    const initial = items.at(level ? 0 : branchIndex.current) ?? items[0];
+    if (initial) restoreFloatingFocus(initial, focusOwner, { preventScroll: false });
     const outside = (event: PointerEvent) => {
       if (!isComposedEventWithinElement(event, root.current)) close(false);
     };
     const focusOutside = (event: FocusEvent) => {
+      if (level === '' && event.target instanceof HTMLButtonElement) {
+        const index = items.indexOf(event.target);
+        if (index >= 0) branchIndex.current = index;
+      }
       if (event.target instanceof Node && root.current && !root.current.contains(event.target)) {
         close(false);
       }
     };
     const panel = menu.current;
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (level && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
+        event.preventDefault();
+        event.stopPropagation();
+        reset?.();
+      } else if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         close(true);
@@ -77,6 +99,8 @@ export function ReviewInspectorActionMenu({
       }
     };
     const activate = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('button[aria-haspopup="menu"]'))
+        return;
       if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) {
         close(true, event.detail === 0 ? 'keyboard' : 'pointer');
       }
@@ -84,7 +108,7 @@ export function ReviewInspectorActionMenu({
     // Authored commands are React portals; native listeners follow their actual menu placement.
     document.addEventListener('keydown', key, true);
     document.addEventListener('focusin', focusOutside, true);
-    panel?.addEventListener('click', activate);
+    if (level === undefined) panel?.addEventListener('click', activate);
     document.addEventListener('pointerdown', outside, true);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
@@ -92,46 +116,51 @@ export function ReviewInspectorActionMenu({
       document.removeEventListener('keydown', key, true);
       panel?.removeEventListener('click', activate);
     };
-  }, [open, focusOwner]);
+  }, [open, focusOwner, level, reset, trigger]);
   return (
     <div ref={root} className="review-inspector-action-menu-root relative shrink-0">
       <ContentToolbarButton
         ref={trigger}
         tone="utility"
         size="compact"
-        title={translate('gallery.videoReview.actionActions')}
-        aria-label={translate('gallery.videoReview.actionActions')}
+        title={label}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={id}
         disabled={disabled}
-        dataUi="gallery.videoReview.inspectorActionMenuTrigger"
+        dataUi={
+          templates
+            ? 'gallery.videoReview.templateMenuTrigger'
+            : 'gallery.videoReview.inspectorActionMenuTrigger'
+        }
         onClick={() => {
-          last.current = false;
+          branchIndex.current = 0;
+          reset?.();
           setOpen(!open);
         }}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
           event.stopPropagation();
-          last.current = event.key === 'ArrowUp';
+          branchIndex.current = event.key === 'ArrowUp' ? -1 : 0;
           setOpen(true);
         }}
       >
-        <MoreHorizontal size={16} aria-hidden="true" />
+        {templates?.icon ?? <MoreHorizontal size={16} aria-hidden="true" />}
       </ContentToolbarButton>
       <div ref={menu} hidden={!open} style={{ display: open ? undefined : 'none' }}>
         <ProductDropdownMenu
           id={id}
           role="menu"
-          aria-label={translate('gallery.videoReview.actionActions')}
+          aria-label={label}
           className="review-inspector-action-menu"
           style={{
             position: 'absolute',
             top: 'calc(100% + 4px)',
             right: 0,
             left: 'auto',
-            width: 224,
+            width: 248,
             maxWidth: 'calc(100vw - 24px)',
             maxHeight: 'min(60vh, 320px)',
             overflowY: 'auto',
@@ -139,7 +168,27 @@ export function ReviewInspectorActionMenu({
           }}
         >
           <fieldset disabled={disabled} className="m-0 min-w-0 border-0 p-0">
-            <div ref={onHost} data-ui="gallery.videoReview.inspectorActionMenu" />
+            {templates ? (
+              <div
+                className="review-template-menu"
+                data-ui="gallery.videoReview.templateMenu"
+                onClick={(event) => {
+                  // Collapse only after React delivers the command to the active submenu.
+                  if (!(event.target instanceof Element)) return;
+                  const button = event.target.closest('button:not(:disabled)');
+                  if (!button || button.getAttribute('aria-haspopup') === 'menu') return;
+                  setOpen(false);
+                  reset?.();
+                  restoreFloatingFocus(trigger.current, focusOwner, {
+                    mode: event.detail === 0 ? 'keyboard' : 'pointer',
+                  });
+                }}
+              >
+                {open && templates.children}
+              </div>
+            ) : (
+              <div ref={onHost} data-ui="gallery.videoReview.inspectorActionMenu" />
+            )}
           </fieldset>
         </ProductDropdownMenu>
       </div>

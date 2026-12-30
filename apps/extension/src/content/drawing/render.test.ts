@@ -6,7 +6,7 @@ import {
   renderDrawingMultiSelection,
   renderDrawingHoverOutline,
 } from './render';
-import type { DrawingObject } from '../../features/drawing/public';
+import { resolveDrawingTextFontFamily, type DrawingObject } from '../../features/drawing/public';
 import { renderCanvasRotationHandle } from '../../ui/drawing-tools/selection-chrome';
 
 const stencilText: Extract<DrawingObject, { kind: 'text' }> = {
@@ -146,7 +146,7 @@ it('keeps fully transparent text without a fill invisible', () => {
 
 it('bounds zoomed stencil allocation to the visible scene without changing visible pixels', () => {
   const context = createPixelCanvas(true);
-  const scene = context.getImageData(0, 0, 500, 500).data;
+  const scene = context.getImageData(0, 0, 500, 500);
   const reference = createPixelCanvas();
   reference.canvas.width = reference.canvas.height = 1_500;
   reference.drawImage(context.canvas, 0, 0);
@@ -158,10 +158,28 @@ it('bounds zoomed stencil allocation to the visible scene without changing visib
     rotation: 17,
   };
   reference.scale(4.2, 4.2);
+  const project = vi.spyOn(reference, 'drawImage');
   renderDrawingObject(reference, object, { x: 0, y: 0 });
+  const [fullTile, left, top] = project.mock.calls[0]!;
+  project.mockRestore();
+  if (!(fullTile instanceof HTMLCanvasElement)) throw new Error('Expected full stencil');
+  expect(fullTile.width + left).toBeGreaterThan(scene.width);
+  expect(fullTile.height + top).toBeGreaterThan(scene.height);
+  reference.putImageData(scene, 0, 0);
   context.scale(4.2, 4.2);
+  const nativeGet = HTMLCanvasElement.prototype.getContext;
   const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
   try {
+    // Clip the full-size reference to the same viewport. Skia antialiases clipped edges
+    // during path rasterization, before the tile is transferred to the destination.
+    getContext.mockImplementationOnce(function (this: HTMLCanvasElement) {
+      const target = nativeGet.call(this, '2d') as CanvasRenderingContext2D;
+      target.rect(0, 0, scene.width - left, scene.height - top);
+      target.clip();
+      return target;
+    });
+    renderDrawingObject(reference, object, { x: 0, y: 0 });
+    getContext.mockClear();
     renderDrawingObject(context, object, { x: 0, y: 0 });
     expect(getContext).toHaveBeenCalledTimes(1);
     const scratch = getContext.mock.contexts[0];
@@ -177,12 +195,8 @@ it('bounds zoomed stencil allocation to the visible scene without changing visib
       const background = channels.every(
         (channel) => expected[offset + channel] === [255, 136, 0, 255][channel]
       );
-      const source = channels.every(
-        (channel) => expected[offset + channel] === scene[offset + channel]
-      );
       if (background) backgroundPixels += 1;
       if (
-        (background || source) &&
         // Scratch compositing can round an antialias channel by one byte.
         channels.some(
           (channel) => Math.abs(actual[offset + channel]! - expected[offset + channel]!) > 1
@@ -224,7 +238,8 @@ it.each([
     };
     for (const target of [context, mask]) target.scale(settings.zoom, settings.zoom);
     const projection = { x: 7.2, y: 11.6 };
-    renderDrawingObject(mask, { ...object, color: '#ffffff', backgroundColor: null }, projection);
+    // The font rasterizer uses ink-dependent antialiasing. Match the black stencil ink.
+    renderDrawingObject(mask, { ...object, color: '#000000', backgroundColor: null }, projection);
     renderDrawingObject(context, object, projection);
     const glyphs = mask.getImageData(0, 0, 500, 500).data;
     const after = context.getImageData(0, 0, 500, 500).data;
@@ -484,6 +499,7 @@ it('paints pasted tab-separated text at native eight-space stops in capture', ()
     },
     { x: 0, y: 0 }
   );
+  context.font = `24px ${resolveDrawingTextFontFamily('sans')}`;
   const stop = context.measureText(' ').width * 8;
   expect(fill.mock.calls.map((call) => call[0])).toEqual(['A', 'B', 'C']);
   expect(fill.mock.calls[1]![1] - fill.mock.calls[0]![1]).toBeCloseTo(stop, 4);

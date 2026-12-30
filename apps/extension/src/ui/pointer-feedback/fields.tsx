@@ -172,6 +172,7 @@ function ClickTiming({
     <>
       {number('before', 'gallery.videoReview.clickBefore', 1000)}
       {number('after', 'gallery.videoReview.clickAfter', 1000)}
+      {number('offset', 'gallery.videoReview.clickOffset', 1000)}
       {!magnify ? number('pulses', 'gallery.videoReview.clickPulses') : null}
       <PointerChoice
         label={translate('gallery.videoReview.clickEasing')}
@@ -188,7 +189,6 @@ function ClickTiming({
           {translate('gallery.videoReview.clickMixed')}
         </p>
       ) : null}
-      {number('offset', 'gallery.videoReview.clickOffset', 1000)}
     </>
   );
 }
@@ -201,6 +201,7 @@ function clickFieldValues(styles: readonly ReviewClickStyle[]) {
     lensEdgeWidth: 8,
     lensShape: 'circle' as const,
     lensOptics: 'flat' as const,
+    gestureAppearance: 'halo' as const,
     ...value,
   }));
   const magnify = values.every((value) => value.effect === 'magnify');
@@ -466,11 +467,11 @@ function ClickAnimation({
       ) : (
         <ClickEffectChoice props={props} value={common('effect') ?? ''} sampleColor={sampleColor} />
       )}
-      {props.gesture ? (
+      {props.gesture && common('effect') !== 'off' ? (
         <>
           <PointerChoice
             label={translate('gallery.videoReview.gestureAppearance')}
-            value={common('gestureAppearance') ?? 'halo'}
+            value={common('gestureAppearance') ?? ''}
             options={(['halo', 'path', 'area'] as const).map((value) => ({
               value,
               label: translate(`gallery.videoReview.gesture_${value}`),
@@ -513,7 +514,8 @@ function ClickAnimation({
           ) : null}
         </>
       ) : null}
-      {common('effect') === null ? (
+      {common('effect') === null ||
+      (props.gesture && common('effect') !== 'off' && common('gestureAppearance') === null) ? (
         <p className="text-right text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.clickMixed')}
         </p>

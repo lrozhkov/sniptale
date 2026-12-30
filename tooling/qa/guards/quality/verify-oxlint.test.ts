@@ -12,10 +12,10 @@ it('keeps oxlint scoped to JS-like files and skips empty scopes', async () => {
       'tooling/qa/guards/quality/verify-oxlint.mjs',
       'docs/readme.md',
       '.tmp/generated.ts',
-      'tooling/design-reference/.generated/pickers.js',
+      'tasks/fixture/generated.js',
     ])
   ).toEqual(['tooling/qa/guards/quality/verify-oxlint.mjs']);
-  expect(isIgnoredRelativePath('tooling/design-reference/.generated/pickers.js')).toBe(true);
+  expect(isIgnoredRelativePath('tasks/fixture/generated.js')).toBe(true);
   expect(isIgnoredRelativePath('apps/extension/src/.generated/probe.ts')).toBe(false);
   expect(module.runOxlint({ files: [] }).step).toEqual(
     expect.objectContaining({

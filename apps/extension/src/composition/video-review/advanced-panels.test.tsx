@@ -5,6 +5,9 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 
 import { InspectorDisclosurePreferences } from '../inspector-disclosures/state';
 import { ReviewDetails } from './controls';
+import { createReviewInspectorTrackView } from './inspector-navigation';
+import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewTrackWorkspace } from './track-workspace';
 import { createInspectorDisclosureStore } from '../persistence/inspector-disclosures/store';
 import { hideAllToasts } from '@sniptale/ui/product-feedback/toast-service';
 import { act, useContext, useState } from 'react';
@@ -13,7 +16,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { setImmediate as settleHostTurn } from 'node:timers/promises';
-import { ReviewAdvancedPanels, ReviewSceneProperties } from './advanced-panels';
+import { ReviewAdvancedPanels, ReviewSceneProperties, TrackVisibility } from './advanced-panels';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { detachSequenceSound, editSequenceSound } from '../../features/video/review/montage/audio';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { ReviewSequenceContext } from './use-sequence';
+import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { SequenceSoundSelection } from './sequence-audio';
+import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { ReviewZoomInspector } from './zoom-inspector';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomEditor, useReviewZoomPreview } from './zoom-editor';
@@ -186,8 +196,8 @@ it('edits the background paint and the selected zoom region through the panel ca
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).toBeNull();
   await act(async () => button('toggleMode').click());
   expect(host.querySelector('[role="tab"][aria-controls$="-background"]')).toBeNull();
-  expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
-  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-header"]')).not.toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-filter"]')).not.toBeNull();
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-canvas"]')!.click()
   );
@@ -566,6 +576,186 @@ it.each(['perspectiveX', 'depthWidth'])(
   }
 );
 
+it('keeps saved lane levels available before the first sound in a silent project', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.audio.laneVolumes = { voiceover: 0.65, music: 0.4 };
+  const onRoleMode = vi.fn();
+  for (const track of ['voiceover', 'music'] as const) {
+    act(() =>
+      root.render(
+        <ReviewSceneProperties
+          track={track}
+          background={advanced.background}
+          canvas={advanced.canvas}
+          source={{ width: 320, height: 180 }}
+          audio={advanced.audio}
+          hasOriginalAudio={false}
+          onCanvas={vi.fn()}
+          onOriginalVolume={vi.fn()}
+          onLaneVolume={vi.fn()}
+          onRoleMode={onRoleMode}
+          busy={false}
+          pending={false}
+          failed={false}
+          onImportImage={vi.fn()}
+          setBackground={vi.fn()}
+        />
+      )
+    );
+    const fields = host.querySelectorAll<HTMLInputElement>('input[type="text"]');
+    expect(fields).toHaveLength(1);
+    expect(fields[0]?.value).toBe(track === 'voiceover' ? '65' : '40');
+    act(() => button('gallery.videoReview.audioMixSolo').click());
+    expect(onRoleMode).toHaveBeenLastCalledWith(track, 'solo');
+  }
+});
+
+it('retains the chosen music role across mixer tabs and presentations without an edit', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const view = createReviewInspectorTrackView();
+  const onRoleProcessing = vi.fn();
+  const render = (value: 'sections' | 'all') =>
+    act(async () =>
+      root.render(
+        <ReviewInspectorPresentation value={value} section="track">
+          <ReviewSceneProperties
+            track="music"
+            renderSections={(sections) => (
+              <ReviewTrackWorkspace
+                id="lane"
+                track="music"
+                view={view}
+                list={null}
+                sections={sections}
+              />
+            )}
+            background={advanced.background}
+            canvas={advanced.canvas}
+            source={{ width: 320, height: 180 }}
+            audio={advanced.audio}
+            hasOriginalAudio={false}
+            onCanvas={vi.fn()}
+            onOriginalVolume={vi.fn()}
+            onLaneVolume={vi.fn()}
+            onRoleProcessing={onRoleProcessing}
+            busy={false}
+            pending={false}
+            failed={false}
+            onImportImage={vi.fn()}
+            setBackground={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+  const tab = (section: string) =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(`[role="tab"][aria-controls="lane-${section}"]`)!
+        .click()
+    );
+  const role = () => button('gallery.videoReview.audioRole');
+  const select = async (label: string) => {
+    await act(async () => role().click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent === label
+    )!;
+    await act(async () => option.click());
+  };
+  await render('sections');
+  await tab('role-processing');
+  await select('gallery.videoReview.audioSfx');
+  await tab('audio');
+  await tab('role-processing');
+  expect(role().textContent).toContain('gallery.videoReview.audioSfx');
+  await render('all');
+  expect(role().textContent).toContain('gallery.videoReview.audioSfx');
+  await select('gallery.videoReview.audioAmbience');
+  await render('sections');
+  expect(role().textContent).toContain('gallery.videoReview.audioAmbience');
+  expect(onRoleProcessing).not.toHaveBeenCalled();
+});
+
+it('shows one fade editor for the selected detached sound in the combined view', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const detached = detachSequenceSound(sequenceFixture(), 'screen', 'a1', 'music', () => 'first');
+  const sequence = editSequenceSound(
+    detached,
+    'first',
+    { kind: 'split', time: 6 },
+    () => 'second',
+    new Set()
+  );
+  const execution = prepareSequenceExecution(sequence, sequence.sources[0]!, { read: vi.fn() });
+  const apply = vi.fn();
+  const controls = {
+    sequence,
+    apply,
+    duration: 12,
+    time: 0,
+    focus: {},
+    blocked: false,
+    resource: {
+      session: { getSnapshot: () => ({ document: {}, snapshot: { workspace: { advanced } } }) },
+    },
+  } as unknown as Controls;
+  const view = createReviewInspectorTrackView();
+  view.choose('music', 'sound-clip');
+  const scene = (
+    <ReviewSceneProperties
+      track="music"
+      renderSections={(sections) => (
+        <ReviewTrackWorkspace id="lane" track="music" view={view} list={null} sections={sections} />
+      )}
+      background={advanced.background}
+      canvas={advanced.canvas}
+      source={execution.canvas}
+      audio={advanced.audio}
+      hasOriginalAudio={false}
+      onCanvas={vi.fn()}
+      onOriginalVolume={vi.fn()}
+      onLaneVolume={vi.fn()}
+      busy={false}
+      pending={false}
+      failed={false}
+      onImportImage={vi.fn()}
+      setBackground={vi.fn()}
+    />
+  );
+  const render = (value: 'sections' | 'all', id?: string) =>
+    act(async () =>
+      root.render(
+        <ReviewInspectorPresentation value={value} section="track">
+          <ReviewSequenceContext value={execution}>
+            <SequenceControlsContext value={controls}>
+              <SequenceSoundSelection value={{ id, open: vi.fn() }}>{scene}</SequenceSoundSelection>
+            </SequenceControlsContext>
+          </ReviewSequenceContext>
+        </ReviewInspectorPresentation>
+      )
+    );
+  await render('all');
+  await act(async () => button('videoEditor.sidebar.audioClipLabel').click());
+  const options = document.querySelectorAll<HTMLButtonElement>('[role="option"]');
+  await act(async () => options[1]!.click());
+  await render('all', 'first');
+  expect(host.querySelectorAll('[data-envelope-edge]')).toHaveLength(2);
+  const exact = host.querySelectorAll('input[aria-label="gallery.videoReview.audioFadeIn"]');
+  expect(exact).toHaveLength(1);
+  expect(apply).not.toHaveBeenCalled();
+  const fade = host.querySelector<HTMLButtonElement>('[data-envelope-edge="fadeIn"]')!;
+  await act(async () => {
+    fade.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  });
+  expect(apply).toHaveBeenCalledWith({
+    kind: 'sound',
+    soundId: 'first',
+    edit: { kind: 'fade', edge: 'fadeIn', seconds: 0.05 },
+  });
+  await render('sections', 'first');
+  const clip = host.querySelector('[data-track-panel="sound-clip"]:not([hidden])');
+  expect(clip?.querySelectorAll('[data-envelope-edge]')).toHaveLength(2);
+});
+
 it('keeps computer admission cancellation reachable while Scene controls are disabled', async () => {
   const advanced = createQuickEditAdvancedState();
   const cancel = vi.fn();
@@ -650,17 +840,12 @@ it('dispatches shared source filter controls through the Gallery content adapter
     )
   );
   expect(host.querySelector('[data-section="canvas"]')).not.toBeNull();
-  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
-  act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-style"]')!.click()
-  );
-  act(() =>
-    host
-      .querySelector<HTMLButtonElement>(
-        '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-filter"]'
-      )!
-      .click()
-  );
+  expect(host.querySelector('[role="tab"][aria-controls$="-style"]')).toBeNull();
+  const filterTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-filter"]'
+  )!;
+  act(() => filterTab.click());
+  expect(host.querySelector('[role="tabpanel"] [role="tablist"]')).toBeNull();
   const add = [...host.querySelectorAll('button')].find(
     (item) => item.getAttribute('aria-label') === translate('videoEditor.sidebar.sourceFiltersAdd')
   );
@@ -678,13 +863,8 @@ it('dispatches shared source filter controls through the Gallery content adapter
     version: 1,
     filters: [expect.objectContaining({ kind: 'bloom', enabled: true, intensity: 1 })],
   });
-  expect(
-    host
-      .querySelector(
-        '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-filter"]'
-      )
-      ?.getAttribute('aria-selected')
-  ).toBe('true');
+  expect(filterTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(add);
 });
 
 it('selects, adds at explicit result time, and deletes a Focus point through ReviewAdvancedPanels', () => {
@@ -844,4 +1024,122 @@ it('opens an active camera link from either boundary and restores the exit after
   );
   expect(phase('Out')).not.toBeNull();
   expect(connection()).toBeNull();
+});
+
+it('keeps the first displayed caption sample independent of hidden source track ranges', async () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.text = {
+    version: 1,
+    fragments: ['Hidden', '  ', 'Example'].map((text, index) => ({
+      id: 'phrase-' + index,
+      text,
+      originalText: text,
+      start: index,
+      end: index + 1,
+      alignment: 'manual',
+      timeDomain: 'result',
+      revision: 0,
+      timingRevision: 0,
+      showInVideo: index !== 0,
+    })),
+  };
+  const apply = vi.fn(),
+    seek = vi.fn(),
+    onCaptions = vi.fn();
+  const track = sequenceFixture(12).tracks[0]!;
+  const range = { start: 1, end: 3 };
+  const captionProps = { ...createReviewCaptionSettings(), enabled: true };
+  type Visibility = Parameters<typeof TrackVisibility>[0];
+  const render = (
+    selection: typeof range | null,
+    hidden: typeof track.hidden,
+    lane: 'text' | 'source' | 'music' | 'voiceover' | 'originalAudio' = 'text'
+  ) => {
+    const controls = {
+      duration: 12,
+      range: selection,
+      apply,
+      seek,
+    } as unknown as Visibility['controls'];
+    root.render(
+      <>
+        <ReviewSceneProperties
+          track={lane}
+          focus={{ advanced, time: 0 }}
+          background={advanced.background}
+          canvas={advanced.canvas}
+          audio={advanced.audio}
+          source={{ width: 320, height: 180 }}
+          captions={captionProps}
+          onCaptions={onCaptions}
+          renderSections={(sections) =>
+            sections.find((section) => section.id === 'captions')?.content
+          }
+          hasOriginalAudio={false}
+          onCanvas={vi.fn()}
+          onOriginalVolume={vi.fn()}
+          onLaneVolume={vi.fn()}
+          busy={false}
+          pending={false}
+          failed={false}
+          onImportImage={vi.fn()}
+          setBackground={vi.fn()}
+        />
+        <section data-track>
+          <TrackVisibility controls={controls} track={{ ...track, hidden }} />
+        </section>
+      </>
+    );
+  };
+  const sample = () =>
+    host.querySelector('[data-ui="gallery.videoReview.captionPreview"]')?.textContent;
+  await act(async () => render(null, []));
+  expect(sample()).toBe('Example');
+  expect(host.querySelector('[data-track] button')).toBeNull();
+  for (const lane of ['source', 'music', 'voiceover', 'originalAudio'] as const) {
+    await act(async () => render(null, [], lane));
+    expect(sample()).toBeUndefined();
+    expect(host.querySelector('[data-ui="font-toggle"]')).toBeNull();
+  }
+  const hide = () => button('gallery.videoReview.webcamHideRange').click();
+  await act(async () => render(range, []));
+  expect(sample()).toBe('Example');
+  act(hide);
+  expect(apply).toHaveBeenCalledWith({
+    kind: 'hidden',
+    trackId: track.id,
+    before: null,
+    after: range,
+  });
+  await act(async () => render(range, [range]));
+  act(hide);
+  expect(host.querySelector('[data-track] [role=alert]')?.textContent).toBe(
+    'gallery.videoReview.sequenceHiddenOverlap'
+  );
+  expect(apply).toHaveBeenCalledOnce();
+  await act(async () => render(null, [range, { start: 5, end: 7 }]));
+  expect(host.querySelector('[data-track] h3')?.textContent).toBe(
+    'gallery.videoReview.sequenceHiddenVideo'
+  );
+  const restore = host.querySelectorAll<HTMLButtonElement>(
+    '[data-track] [aria-label="gallery.videoReview.sequenceShowVideo"]'
+  );
+  expect(
+    Array.from(
+      restore,
+      (item) => document.getElementById(item.getAttribute('aria-describedby')!)?.textContent
+    )
+  ).toEqual(['0:01.000–0:03.000', '0:05.000–0:07.000']);
+  await act(async () => render(null, [range]));
+  act(() => host.querySelector<HTMLButtonElement>('[data-track] button')!.click());
+  expect(seek).toHaveBeenCalledWith(1);
+  act(() => button('gallery.videoReview.sequenceShowVideo').click());
+  expect(apply).toHaveBeenLastCalledWith({
+    kind: 'hidden',
+    trackId: track.id,
+    before: range,
+    after: null,
+  });
+  expect(sample()).toBe('Example');
+  expect(onCaptions).not.toHaveBeenCalled();
 });

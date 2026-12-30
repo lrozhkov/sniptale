@@ -275,11 +275,12 @@ it('describes drawing modifiers and toggles options on a repeated active-tool cl
     onToggleActiveToolOptions,
   });
 
-  const shapeLabel = `${translate('editor.tools.shape')}\n${translate(
-    'content.toolbar.drawingShapeModifierHint'
-  )}`;
   const shapeButton = getToolButton('shape');
-  expect(shapeButton.getAttribute('aria-label')).toBe(shapeLabel);
+  expect(shapeButton.getAttribute('aria-label')).toBe(translate('editor.tools.shape'));
+  expect(shapeButton.getAttribute('data-hint-gesture')).toBe('Shift');
+  expect(shapeButton.getAttribute('data-hint-gesture-label')).toBe(
+    translate('editor.toolbar.gestureShape')
+  );
   act(() => shapeButton.click());
 
   expect(onToggleActiveToolOptions).toHaveBeenCalledWith('shape');
@@ -452,11 +453,32 @@ it('closes the history choices when its single toolbar button is clicked again',
   expect(getHistoryButton('redo').disabled).toBe(true);
 });
 
+it('keeps drawing gestures separate from tool names and activation shortcuts', () => {
+  renderToolRail(createProps());
+  const arrow = getToolButton('arrow');
+  expect(arrow.title).toBe(translate('editor.tools.arrow'));
+  expect(arrow.getAttribute('aria-label')).toBe(arrow.title);
+  expect(arrow.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(arrow.dataset['hintGesture']).toBe('Shift');
+  expect(arrow.dataset['hintGestureLabel']).toBe(translate('editor.toolbar.gestureArrow'));
+  expect(getToolButton('text').dataset['hintGesture']).toBe('Shift+Enter');
+  expect(getToolButton('pencil').dataset['hintGestureLabel']).toBe(
+    translate('editor.toolbar.gestureStrokeSnap')
+  );
+  expect(getToolButton('select').dataset['hintDescription']).toBe(
+    translate('editor.toolbar.selectionHint')
+  );
+});
+
 it('keeps document-required controls disabled before an image is loaded', () => {
   const props = createProps({ hasImage: false });
   renderToolRail(props);
 
   expect(getToolButton('text').disabled).toBe(true);
+  expect(getToolButton('text').dataset['hintDescription']).toBe(
+    translate('editor.toolbar.documentRequiredReason')
+  );
+  expect(getToolButton('text').dataset['hintGesture']).toBeUndefined();
   expect(getHistoryButton('reset').disabled).toBe(true);
   const frame = getContentFrameButton('future-frame-style');
   expect(frame.disabled).toBe(true);

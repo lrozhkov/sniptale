@@ -169,14 +169,37 @@ export function composeWindowHeaderSvg(
   rasterHeight?: number
 ): string {
   const geometry = windowHeaderGeometry(header, source);
+  return renderWindowHeader(
+    header,
+    geometry.width,
+    rasterHeight ?? geometry.height,
+    geometry.scale
+  );
+}
+
+/** A cropped window has its own viewport. Reflow the toolbar at one scale on both axes. */
+export function composeFittedWindowHeaderSvg(
+  header: WindowHeaderPresentation,
+  viewport: { width: number; height: number }
+): string {
+  const template = { ...header, scaleMode: 'original' as const };
+  const height = windowHeaderGeometry(template, viewport).height;
+  return renderWindowHeader(template, viewport.width, viewport.height, viewport.height / height);
+}
+
+function renderWindowHeader(
+  header: WindowHeaderPresentation,
+  width: number,
+  outputHeight: number,
+  scale: number
+): string {
   const { kind, title } = header;
   const os = header.style === 'windows' ? 'win' : header.style === 'macos' ? 'mac' : 'linux';
   const dark = header.theme === 'dark';
-  const w = geometry.layoutWidth;
-  const outputHeight = rasterHeight ?? geometry.height;
-  const h = outputHeight / geometry.scale;
+  const w = width / scale;
+  const h = outputHeight / scale;
   let s =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${geometry.width}" ` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" ` +
     `height="${outputHeight}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${kind} ` +
     `${os} ${dark ? 'dark' : 'light'}"><title>${esc(title)}</title>` +
     `<style>${headerFontCss}text{font-family:"Sniptale Interface",sans-serif}</style>`;

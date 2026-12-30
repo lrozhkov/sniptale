@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   FOCUSED_DIRECT_WRAPPER_STEPS,
   FULL_DIRECT_WRAPPER_STEPS,
@@ -107,23 +107,53 @@ it('keeps the focused wrapper direct steps in the aggregate reporting order arou
   ]);
 });
 
-it('keeps focused guardrail runners on explicit existing code files', () => {
-  const executionSource = fs.readFileSync(
-    'tooling/qa/composition/checkpoint/focused/execution.mjs',
-    'utf8'
-  );
+it('keeps focused guardrail runners on explicit existing code files', async () => {
+  const { FOCUSED_CODE_VIOLATION_STEPS } = await import('../checkpoint/focused/code-steps.mjs');
+  const { runUiAutomationSeamCheck } =
+    await import('../../guards/product-contracts/ui-automation/verify-ui-automation-seams.mjs');
+  const ui = FOCUSED_CODE_VIOLATION_STEPS.find(([label]) => label === 'UI automation seams');
+  expect(ui?.[2]).toBe(runUiAutomationSeamCheck);
   const codeStepsSource = fs.readFileSync(
     'tooling/qa/composition/checkpoint/focused/code-steps.mjs',
     'utf8'
   );
-
-  expect(executionSource).toContain('filterImportOrMockOnlyDiffFiles(codeFiles)');
-  expect(executionSource).toContain(
-    "runner({ astGrepReceipt, files: stepCodeFiles, scope: 'workspace' })"
-  );
   expect(codeStepsSource).not.toContain('(files) =>');
-  expect(codeStepsSource).toContain('runUiAutomationSeamCheck');
-  expect(codeStepsSource).not.toContain('runChangedUiAutomationSeamCheck');
+
+  const files = ['src/behavior.ts', 'src/import-only.ts'];
+  const behavioral = [files[0]];
+  const astGrepReceipt = { version: 2, skipped: true, files: [], violations: [] };
+  const filter = vi.fn(() => behavioral);
+  const full = vi.fn(() => ({ violations: [] }));
+  const limited = vi.fn(() => ({ violations: [] }));
+  vi.doMock('../../audits/ast-grep/unified-ast-grep.mjs', () => ({
+    runUnifiedAstGrepReceipt: () => astGrepReceipt,
+  }));
+  vi.doMock('../../analysis/imports/import-only-diff/check.mjs', () => ({
+    filterImportOrMockOnlyDiffFiles: filter,
+  }));
+  vi.doMock('../checkpoint/focused/code-steps.mjs', () => ({
+    FOCUSED_CODE_VIOLATION_STEPS: [
+      ['All files', 'All', full],
+      ['Behavioral files', 'Behavioral', limited, { preserveImportOnly: false }],
+    ],
+    FOCUSED_CONTEXTUAL_VIOLATION_STEPS: [],
+  }));
+  try {
+    const { runFocusedCodeSteps } = await import('../checkpoint/focused/source-guardrails.mjs');
+    await runFocusedCodeSteps(files, [...files, 'src/deleted.ts'], {});
+    expect(filter).toHaveBeenCalledExactlyOnceWith(files);
+    expect(full).toHaveBeenCalledExactlyOnceWith({ astGrepReceipt, files, scope: 'workspace' });
+    expect(limited).toHaveBeenCalledExactlyOnceWith({
+      astGrepReceipt,
+      files: behavioral,
+      scope: 'workspace',
+    });
+  } finally {
+    vi.doUnmock('../checkpoint/focused/code-steps.mjs');
+    vi.doUnmock('../../analysis/imports/import-only-diff/check.mjs');
+    vi.doUnmock('../../audits/ast-grep/unified-ast-grep.mjs');
+    vi.resetModules();
+  }
 });
 
 it('keeps qa:checkpoint self-contained with advisory and a blocking-wrapper lock', () => {

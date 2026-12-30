@@ -9,6 +9,7 @@ import {
   presentationAudioGain,
   presentationColorOpacity,
   presentationMainHoldTime,
+  presentationMainSampleTime,
   presentationMainColorOpacity,
   type PresentationRate,
   type PresentationSequenceInput,
@@ -74,6 +75,9 @@ describe('presentation sequence', () => {
       expect(heldTime).toBe(last.mapping.mainLocalTime);
       expect(heldTime).toBeLessThan(request.mainDuration);
       expect(last.mapping.globalMainTime).toBe(17 + heldTime);
+      for (const candidate of iteratePresentationCandidates(sequence))
+        if (candidate.mapping.kind === 'main' && candidate.mapping.holdLast)
+          expect(presentationMainSampleTime(sequence, candidate)).toBe(17 + heldTime);
     }
   );
 
@@ -405,6 +409,28 @@ describe('bounded presentation candidate lookup', () => {
       'Invalid presentation candidate range'
     );
   });
+});
+
+it('follows the borrowed main frame across both sides of a bookend join and stops at its end', () => {
+  const request = input([1, 2, 1]);
+  request.fragmentOffset = 7;
+  request.settings.introTransition = { type: 'dissolve', before: 0.2, after: 0.2 };
+  request.settings.outroTransition = { type: 'dissolve', before: 0.2, after: 0.2 };
+  const result = plan(request);
+  const frames = [...iteratePresentationCandidates(result)];
+  const at = (tick: number) => presentationMainSampleTime(result, frames[tick]!);
+  expect(at(23)).toBeUndefined();
+  expect(at(24)).toBe(7);
+  expect(at(35)).toBe(7);
+  expect(at(36)).toBe(7.2);
+  expect(at(83)).toBe(7 + 1.766667);
+  expect(at(84)).toBe(7 + 1.966667);
+  expect(at(95)).toBe(7 + 1.966667);
+  expect(at(96)).toBeUndefined();
+  request.settings.introTransition.type = 'fade-black';
+  const fade = plan(request);
+  expect(presentationMainSampleTime(fade, frames[29]!)).toBeUndefined();
+  expect(presentationMainSampleTime(fade, frames[32]!)).toBe(7 + 0.066667);
 });
 
 it('plans separate intro/outro joins without changing duration and bounds their shared main span', () => {

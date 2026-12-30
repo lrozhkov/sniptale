@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+import { productVersion } from '../release/package/build-identity.mjs';
 import { assertReleasePublisher, assertReleaseTagRuleset } from './release-tag-policy.mjs';
 
 const ADMISSION_PATH = '.tmp/ci-release-admission.json';
@@ -20,8 +21,16 @@ function api(repository, endpoint) {
 
 function readRemoteTag(repository, tag) {
   const tagRef = api(repository, `git/ref/tags/${tag}`);
-  if (tagRef.object?.type !== 'tag') throw new Error('GitHub tag ref is not annotated.');
+  if (
+    tagRef.ref !== `refs/tags/${tag}` ||
+    tagRef.object?.type !== 'tag' ||
+    !/^[a-f0-9]{40}$/u.test(tagRef.object.sha)
+  )
+    throw new Error('GitHub tag ref is not annotated.');
   const tagObject = api(repository, `git/tags/${tagRef.object.sha}`);
+  if (tagObject.tag !== tag || tagObject.sha !== tagRef.object.sha) {
+    throw new Error('Remote tag identity differs from the requested tag.');
+  }
   if (tagObject.verification?.verified !== true) {
     throw new Error(
       `GitHub did not verify tag signature: ${tagObject.verification?.reason ?? 'unknown'}.`
@@ -57,44 +66,50 @@ function assertExpectedCommit(commit) {
 
 const tag = process.env.GITHUB_REF_NAME ?? process.argv.find((value) => /^v/u.test(value));
 const repository = process.env.GITHUB_REPOSITORY ?? 'lrozhkov/sniptale';
-const githubPolicy = JSON.parse(fs.readFileSync('tooling/configs/ci/github-policy.json', 'utf8'));
+const githubPolicy = JSON.parse(
+  fs.readFileSync(new URL('../configs/ci/github-policy.json', import.meta.url), 'utf8')
+);
 const expectedTagRuleset = githubPolicy.releaseTagRuleset;
 assertReleasePublisher(
   process.env.GITHUB_ACTOR,
   process.env.GITHUB_TRIGGERING_ACTOR,
   githubPolicy.releasePublisher
 );
-const recheck = process.argv.includes('--recheck');
-if (recheck) {
+const version = productVersion(JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
+if (tag !== `v${version}`)
+  throw new Error(`Tag ${tag} must exactly match package version v${version}.`);
+const ref = `refs/tags/${tag}`;
+if (run('git', ['cat-file', '-t', ref]) !== 'tag') {
+  throw new Error('Release tag must be annotated.');
+}
+const remote = readRemoteTag(repository, tag);
+assertExpectedCommit(remote.commit);
+if (
+  run('git', ['rev-parse', ref]) !== remote.tagObjectSha ||
+  run('git', ['rev-parse', `${ref}^{commit}`]) !== remote.commit ||
+  run('git', ['rev-parse', 'HEAD']) !== remote.commit
+)
+  throw new Error('Local checkout and remote release tag differ.');
+assertLiveReleaseTagRuleset(repository, expectedTagRuleset);
+assertImmutableReleases(repository);
+if (process.argv.includes('--recheck')) {
   const admission = JSON.parse(fs.readFileSync(ADMISSION_PATH, 'utf8'));
-  const current = readRemoteTag(repository, admission.tag);
-  assertExpectedCommit(current.commit);
-  assertLiveReleaseTagRuleset(repository, expectedTagRuleset);
-  assertImmutableReleases(repository);
   if (
-    current.tagObjectSha !== admission.tagObjectSha ||
-    current.commit !== admission.commit ||
+    admission.schemaVersion !== 1 ||
+    admission.verified !== true ||
+    admission.tag !== tag ||
+    admission.version !== version ||
+    remote.tagObjectSha !== admission.tagObjectSha ||
+    remote.commit !== admission.commit ||
     admission.repository !== repository ||
     admission.releasePublisher !== githubPolicy.releasePublisher
   ) {
     throw new Error('Release tag authority changed after admission.');
   }
-  process.stdout.write(`Release tag authority rechecked: ${admission.tag}\n`);
+  process.stdout.write(`Release tag authority rechecked: ${tag}\n`);
   process.exit(0);
 }
 
-const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-if (tag !== `v${version}`)
-  throw new Error(`Tag ${tag} must exactly match package version v${version}.`);
-if (run('git', ['cat-file', '-t', `refs/tags/${tag}`]) !== 'tag') {
-  throw new Error('Release tag must be annotated.');
-}
-const remote = readRemoteTag(repository, tag);
-assertExpectedCommit(remote.commit);
-assertLiveReleaseTagRuleset(repository, expectedTagRuleset);
-assertImmutableReleases(repository);
-const localCommit = run('git', ['rev-list', '-n', '1', `refs/tags/${tag}`]);
-if (localCommit !== remote.commit) throw new Error('Local and remote release tag commits differ.');
 run('git', ['fetch', '--no-tags', 'origin', 'main']);
 const ancestry = spawnSync('git', ['merge-base', '--is-ancestor', remote.commit, 'origin/main']);
 if (ancestry.status !== 0) throw new Error(`Tagged commit ${remote.commit} is not in origin/main.`);

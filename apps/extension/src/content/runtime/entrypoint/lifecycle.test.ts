@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   disposeExistingContentRuntime,
-  hasRegisteredContentRuntimeCleanup,
   registerContentRuntimeCleanup,
   registerContentRuntimePreparation,
   runWhenContentBodyReady,
 } from './lifecycle';
 import {
   CONTENT_RUNTIME_CLEANUP_KEY,
+  hasRegisteredContentRuntimeCleanup,
   installContentRuntimeReleaseGuard,
   requestFullContentRuntimeRelease,
 } from './markers';

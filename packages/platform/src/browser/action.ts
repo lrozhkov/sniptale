@@ -6,6 +6,8 @@ interface BrowserActionAdapter {
   setPopup(details: chrome.action.PopupDetails): Promise<void>;
   openPopup(options?: chrome.action.OpenPopupOptions): Promise<void>;
   setIcon(details: Parameters<typeof chrome.action.setIcon>[0]): Promise<void>;
+  getTitle(details: chrome.action.TabDetails): Promise<string>;
+  setBadgeTextColor(details: chrome.action.BadgeColorDetails): Promise<void>;
   setTitle(details: chrome.action.TitleDetails): Promise<void>;
   setBadgeText(details: chrome.action.BadgeTextDetails): Promise<void>;
   setBadgeBackgroundColor(details: chrome.action.BadgeColorDetails): Promise<void>;
@@ -26,6 +28,14 @@ export const browserAction: BrowserActionAdapter = {
 
   setIcon(details) {
     return chrome.action.setIcon(details);
+  },
+
+  getTitle(details) {
+    return chrome.action.getTitle(details);
+  },
+
+  setBadgeTextColor(details) {
+    return chrome.action.setBadgeTextColor(details);
   },
 
   setTitle(details) {

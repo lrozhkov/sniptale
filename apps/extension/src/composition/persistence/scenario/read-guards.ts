@@ -224,13 +224,11 @@ export function parseScenarioProjectEntry(
   });
   if (lifecycle === null) return null;
   const workspaceRevision = value['workspaceRevision'];
-  if (
-    !(
-      typeof workspaceRevision === 'number' &&
-      Number.isInteger(workspaceRevision) &&
-      workspaceRevision >= 0
-    )
-  ) {
+  if (!(
+    typeof workspaceRevision === 'number' &&
+    Number.isInteger(workspaceRevision) &&
+    workspaceRevision >= 0
+  )) {
     return null;
   }
   const history = parseScenarioSavedVersions(

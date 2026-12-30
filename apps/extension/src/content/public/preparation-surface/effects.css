@@ -372,7 +372,7 @@
   position: absolute;
   border: 3px solid var(--sniptale-color-accent);
   pointer-events: auto;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   z-index: 2147483644;
   transition: opacity 0.15s ease-out;
 }

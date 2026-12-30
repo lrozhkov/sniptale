@@ -85,28 +85,37 @@ export async function expectAudioClipWindows(args: {
   const bounded = createReviewAudioClipRenderer();
   const padding = Math.round(source.sampleRate * 0.02);
   let previous: { to: number; buffer: AudioBuffer } | null = null;
-  for (const [from, to] of windows) {
-    const expected = await buffered.render(clip, source, from, to, new AbortController().signal);
-    const actual = await bounded.render(clip, streamed, from, to, new AbortController().signal);
-    expect(actual.sampleRate).toBe(source.sampleRate);
-    expect(actual.numberOfChannels).toBe(source.numberOfChannels);
-    for (let channel = 0; channel < source.numberOfChannels; channel++) {
-      const actualPcm = actual.getChannelData(channel);
-      expectPcmBitsEqual(actualPcm, expected.getChannelData(channel));
-      if (preview) {
-        const start = Math.round(from * source.sampleRate) - padding;
-        const reference = new Float32Array(actual.length);
-        for (let frame = 0; frame < reference.length; frame++)
-          reference[frame] = preview.getChannelData(channel)[start + frame] ?? 0;
-        expectPcmBitsEqual(actualPcm, reference);
+  // Keep the stream in one export job. Rebuild only the reference on a backward seek.
+  const job = new AbortController().signal;
+  let referenceJob = new AbortController().signal;
+  try {
+    for (const [from, to] of windows) {
+      if (previous && from < previous.to) referenceJob = new AbortController().signal;
+      const expected = await buffered.render(clip, source, from, to, referenceJob);
+      const actual = await bounded.render(clip, streamed, from, to, job);
+      expect(actual.sampleRate).toBe(source.sampleRate);
+      expect(actual.numberOfChannels).toBe(source.numberOfChannels);
+      for (let channel = 0; channel < source.numberOfChannels; channel++) {
+        const actualPcm = actual.getChannelData(channel);
+        expectPcmBitsEqual(actualPcm, expected.getChannelData(channel));
+        if (preview) {
+          const start = Math.round(from * source.sampleRate) - padding;
+          const reference = new Float32Array(actual.length);
+          for (let frame = 0; frame < reference.length; frame++)
+            reference[frame] = preview.getChannelData(channel)[start + frame] ?? 0;
+          expectPcmBitsEqual(actualPcm, reference);
+        }
+        if (previous?.to === from)
+          expectPcmBitsEqual(
+            previous.buffer.getChannelData(channel).slice(-2 * padding),
+            actualPcm.slice(0, 2 * padding)
+          );
       }
-      if (previous?.to === from)
-        expectPcmBitsEqual(
-          previous.buffer.getChannelData(channel).slice(-2 * padding),
-          actualPcm.slice(0, 2 * padding)
-        );
+      previous = { to, buffer: actual };
     }
-    previous = { to, buffer: actual };
+  } finally {
+    bounded.dispose?.();
+    buffered.dispose?.();
   }
   expect(reads.length).toBeGreaterThan(2);
   expect(Math.max(...reads.map((window) => window.end - window.start))).toBeLessThanOrEqual(

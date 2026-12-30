@@ -1,4 +1,5 @@
-import { Download, Film, Library, Trash2, X, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Download, Trash2, X, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { IrisLibrary, IrisVideoEditor } from '../../ui/application-icons';
 import { useEffect, useRef, useState } from 'react';
 import type {
   VideoPostRecordResult,
@@ -74,7 +75,7 @@ export function CameraRecordingFailurePanel({
         </div>
         <div className="flex flex-col gap-2" aria-busy={pending}>
           <CameraPostRecordOpenButton
-            icon={Library}
+            icon={IrisLibrary}
             disabled={pending}
             label={translate('popup.video.postRecordOpenGallery')}
             onClick={() => void openLibrary()}
@@ -186,13 +187,13 @@ function CameraPostRecordActions(props: {
     <div className="flex flex-col gap-3" aria-busy={props.isBusy}>
       <div className="grid grid-cols-2 gap-2">
         <CameraPostRecordOpenButton
-          icon={Film}
+          icon={IrisVideoEditor}
           disabled={props.isBusy}
           label={translate('popup.video.postRecordOpenEditor')}
           onClick={() => props.decide(() => openSavedRecordingInVideoEditor(props.result), true)}
         />
         <CameraPostRecordOpenButton
-          icon={Library}
+          icon={IrisLibrary}
           disabled={props.isBusy}
           label={translate('popup.video.postRecordOpenGallery')}
           onClick={() =>

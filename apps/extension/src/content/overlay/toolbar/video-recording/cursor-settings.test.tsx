@@ -36,6 +36,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('shows the recording fallback for both unset colors without writing it into settings', () => {
+  const onChange = vi.fn();
+  const settings = {
+    cursorHaloEnabled: true,
+    cursorDimmingEnabled: false,
+    clickAnimationEnabled: true,
+    cursorEffects: { ...DEFAULT_VIDEO_CURSOR_EFFECTS, haloOpacity: 50 },
+  };
+  host.style.setProperty('--sniptale-color-accent', '#FF3344');
+  act(() => {
+    root.render(
+      <RecordingCursorSettingsPanel
+        disabled={false}
+        settings={settings}
+        onChange={onChange}
+        onPreview={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+  });
+  expect(colorField.mock.calls.at(-1)![0].value).toBe('#7868EF');
+  host.style.setProperty('--sniptale-color-accent', '#003399');
+  act(() => host.querySelectorAll<HTMLButtonElement>('nav button')[1]!.click());
+  expect(colorField.mock.calls.at(-1)![0].value).toBe('#7868ef80');
+  expect(onChange).not.toHaveBeenCalled();
+  expect(settings.cursorEffects).not.toHaveProperty('haloColor');
+  expect(settings.cursorEffects).not.toHaveProperty('clickColor');
+});
+
 it.each(['#2563eb80', '#2563eb00', '#2563eb'])(
   'edits halo alpha through the shared picker as one color channel: %s',
   (color) => {

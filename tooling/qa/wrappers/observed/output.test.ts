@@ -61,6 +61,177 @@ it('preserves a profile-authorized structured skip reason', () => {
   });
 });
 
+it('reports actual step skips separately from activity skips and inherited checks', () => {
+  const steps = Array.from({ length: 11 }, (_, i) => ({
+    stepId: `check.${i}`,
+    outcome: 'skipped',
+    skipReasonId: 'no-applicable-targets',
+  }));
+  const summary = formatObservedRunSummary({
+    label: 'QA checkpoint',
+    runPath: 'record.json',
+    record: {
+      status: 'interrupted',
+      durationMs: 200,
+      steps: [
+        ...steps,
+        { stepId: 'coverage', outcome: 'skipped', skipReasonId: 'conditional-not-run' },
+        { stepId: 'audit', outcome: 'inherited' },
+        { stepId: 'build', outcome: 'blocked' },
+        { stepId: 'worker', outcome: 'interrupted' },
+      ],
+      timeline: { activities: [] },
+      summary: { problemIds: ['build.blocked', 'worker.stopped'] },
+    },
+  });
+  expect(summary).toContain('QA checkpoint: interrupted');
+  expect(summary).toContain('Skipped: 12');
+  expect(summary).toContain('no-applicable-targets=11');
+  expect(summary).toContain('conditional-not-run=1');
+  expect(summary).toContain('Inherited: audit');
+  expect(summary).not.toContain('critical=0ms');
+});
+
+it('reports the approved harness summary in embedded checkpoint results without replaying other output', () => {
+  const summary = 'Reused qa:release-harness run earlier-run (passed, 2 harness targets)';
+  const step = (label: string, status: string) =>
+    normalizeObservedStep({ label, status, summary }).observation;
+  const render = (steps: ReturnType<typeof step>[]) =>
+    formatObservedRunSummary({
+      label: 'QA closeout',
+      runPath: 'record.json',
+      record: { status: 'all-passed', steps, summary: { problemIds: [] } },
+    });
+  const result = step('Harness QA', 'ok');
+  expect(result).toMatchObject({ outcome: 'passed', inheritance: null, skipReasonId: null });
+  expect(render([result])).toContain(summary);
+  expect(render([step('Oxlint', 'ok'), step('Harness QA', 'skipped')])).not.toContain(summary);
+  expect(
+    render([
+      normalizeObservedStep({
+        label: 'Harness QA',
+        status: 'ok',
+        detail: summary,
+      }).observation,
+    ])
+  ).not.toContain(summary);
+});
+
+it('marks product diagnostics explicitly without suggesting reusable proof', () => {
+  const render = (mode: string) =>
+    formatObservedRunSummary({
+      label: 'QA',
+      runPath: 'record.json',
+      record: {
+        repository: { mode },
+        status: 'problems-found',
+        steps: [],
+        summary: { problemIds: ['qa.rule.harness-qa.failed'] },
+      },
+    });
+  const marker = 'Product diagnostics only. Harness approval is required.';
+  expect(render('product-diagnostics')).toContain(marker);
+  expect(render('executed-product-diagnostics-checkpoint-only')).toContain(marker);
+  expect(render('default')).not.toContain(marker);
+});
+
+it('bounds and redacts harness summaries and omits failed sources from reuse', () => {
+  const summarize = (status: string) => {
+    const { observation } = normalizeObservedStep({
+      label: 'Harness QA',
+      status,
+      summary: 'earlier-run\npassword=private-fixture ' + 'x'.repeat(900),
+    });
+    return formatObservedRunSummary({
+      label: 'QA checkpoint',
+      runPath: 'record.json',
+      record: { steps: [observation], summary: { problemIds: observation.problemIds } },
+    });
+  };
+  expect(summarize('ok')).toContain('earlier-run password=<redacted>');
+  expect(summarize('ok')).not.toContain('private-fixture');
+  expect(summarize('ok')).not.toContain('x'.repeat(801));
+  expect(summarize('failed')).not.toContain('earlier-run');
+});
+
+it('reports verified checkpoint reuse and build time without inferring reuse from text', () => {
+  const checkpoint = normalizeObservedStep({
+    label: 'QA checkpoint',
+    status: 'skipped',
+    skipReasonId: 'fresh-proof-reused',
+  }).observation;
+  const summary = formatObservedRunSummary({
+    label: 'QA closeout',
+    runPath: 'record.json',
+    record: {
+      status: 'all-passed',
+      durationMs: 33000,
+      steps: [checkpoint, { stepId: 'qa.rule.full-build', outcome: 'passed', durationMs: 32000 }],
+      timeline: {
+        activities: [
+          {
+            activityId: 'wrapper.host-admission',
+            kind: 'host-admission',
+            dependencies: [],
+            state: 'completed',
+            startedAt: '2026-07-14T01:00:00.000Z',
+            finishedAt: '2026-07-14T01:00:00.001Z',
+            durationMs: 1,
+            waitDurations: { resourceTokensMs: 0, concurrencyLimitMs: 0 },
+          },
+        ],
+      },
+      summary: { problemIds: [] },
+    },
+  });
+  expect(summary).toContain('Reused: qa.rule.qa-checkpoint');
+  expect(summary).toContain('fresh-proof-reused=1');
+  expect(summary).toContain('qa.rule.full-build=32s');
+  expect(summary).not.toContain('critical=1ms');
+  expect(
+    normalizeObservedStep({
+      label: 'Advisory report',
+      status: 'skipped',
+      detail: 'could not refresh or reuse old results',
+    }).observation.skipReasonId
+  ).toBe('conditional-not-run');
+});
+
+it('bounds activity lists and keeps step reasons when the timeline is absent', () => {
+  const noTargets = normalizeObservedStep({
+    label: 'No applicable targets',
+    status: 'skipped',
+  }).observation;
+  const record = {
+    status: 'skipped',
+    durationMs: 200,
+    steps: [noTargets],
+    summary: { problemIds: [] },
+  };
+  const input = { label: 'QA checkpoint', runPath: 'record.json', record };
+  expect(formatObservedRunSummary(input)).toContain('Skipped: 1 — no-applicable-targets=1');
+
+  const activities = Array.from({ length: 8 }, (_, index) => ({
+    activityId: `lane.${index}`,
+    kind: 'scheduler-lane',
+    state: 'skipped',
+    dependencies: [],
+    startedAt: null,
+    finishedAt: '2026-07-14T01:00:00.001Z',
+    waitDurations: { resourceTokensMs: 0, concurrencyLimitMs: 0 },
+    reused: index === 0,
+  }));
+  const summary = formatObservedRunSummary({
+    ...input,
+    record: { ...record, timeline: { activities } },
+  });
+  expect(summary).toContain('Skipped: 1 — no-applicable-targets=1');
+  expect(summary).toContain('Reused activities: lane.0');
+  expect(summary).toContain('Skipped activities: lane.0');
+  expect(summary).toContain('+2 more');
+  expect(summary).not.toContain('lane.6');
+});
+
 it('prints both the structured run record and the wrapper diagnostic log', () => {
   expect(
     formatObservedRunSummary({

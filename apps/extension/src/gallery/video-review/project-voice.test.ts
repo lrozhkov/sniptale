@@ -181,3 +181,35 @@ it('handles invalid local selections and missing recognition capability', async 
   expect(voice.recognition().active).toBeUndefined();
   voice.close();
 });
+
+it('retains the first direct line after provider failure and disallows cross-mode apply', async () => {
+  const { voice, generate, fixture, finish } = setup();
+  const { ids: _ids, ...settings } = generate;
+  const direct = { at: 1, end: 3, subtitles: true };
+  const lines = ['One', 'Two'].map((text) => ({ id: crypto.randomUUID(), text }));
+  const request = { ...settings, action: 'generate-direct', direct, lines, muteSource: false };
+  io.job.mockResolvedValueOnce(speech).mockRejectedValueOnce(Error('failed'));
+  voice.submit('current', request);
+  await finish();
+  expect(voice.getJob(request.job)).toMatchObject({ completed: 1, error: 'failed' });
+  expect(voice.submit('current', request)).toMatchObject({ running: false });
+  const result = voice.summary().previews;
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({ direct: true, textSnapshot: { text: 'One' } });
+  expect(() => voice.submit('current', { ...request, job: crypto.randomUUID() })).toThrow('busy');
+  const apply = {
+    action: 'apply',
+    job: crypto.randomUUID(),
+    ids: [result[0]!.clipId],
+    muteSource: false,
+  };
+  voice.submit('current', apply);
+  await finish();
+  expect(voice.getJob(apply.job).error).toBe('failed');
+  expect(fixture.stored().workspace.history).toHaveLength(0);
+  voice.submit('current', { ...apply, direct, job: crypto.randomUUID() });
+  await finish();
+  expect(fixture.stored().workspace.history).toHaveLength(1);
+  expect(io.job).toHaveBeenCalledTimes(2);
+  voice.close();
+});

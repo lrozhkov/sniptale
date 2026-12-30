@@ -1,4 +1,7 @@
-import { createDrawingCleanup } from '../../../../../features/drawing/public';
+import {
+  createDrawingCleanup,
+  type DrawingToolDefaults,
+} from '../../../../../features/drawing/public';
 import { readEditorDrawingObject } from '../../../../drawing/object/metadata';
 import {
   cancelPendingEditorSimplify,
@@ -10,15 +13,18 @@ import { useEditorStore } from '../../../../state/useEditorStore';
 import { applySelectionToolSettingsToObjects } from '../../../selection';
 import { getSingleSelectionType } from '../../../../document/model';
 import { getMutableEditorSelection } from './active-selection';
+import { isTextbox } from '../../../core/helpers';
+import { setEditingTextboxFont } from '../../../document/objects/textbox-lifecycle';
 
-function runSelectionSettingsMutation(
-  options: {
-    canvas: Canvas | null;
-    prepareObject: (object: import('fabric').FabricObject) => void;
-    withHistoryMuted: <T>(callback: () => T) => T;
-  },
-  preview = false
-): boolean {
+type SelectionSettingsOptions = {
+  canvas: Canvas | null;
+  textPatch?: Partial<DrawingToolDefaults['text']> | undefined;
+  prepareObject: (object: import('fabric').FabricObject) => void;
+  withHistoryMuted: <T>(callback: () => T) => T;
+  syncRuntimeState: () => void;
+};
+
+function runSelectionSettingsMutation(options: SelectionSettingsOptions, preview = false): boolean {
   const { canvas, withHistoryMuted } = options;
   if (!canvas) {
     return false;
@@ -29,8 +35,14 @@ function runSelectionSettingsMutation(
   }
 
   const selectedType = getSingleSelectionType(activeObjects);
-  if (!selectedType) {
+  if (!selectedType || (options.textPatch && selectedType !== 'text')) {
     return false;
+  }
+
+  const [active] = activeObjects;
+  const family = options.textPatch?.fontFamily;
+  if (family && active && activeObjects.length === 1 && isTextbox(active) && active.isEditing) {
+    return withHistoryMuted(() => setEditingTextboxFont(active, family));
   }
 
   if (
@@ -61,11 +73,12 @@ function runSelectionSettingsMutation(
   if (selectedType === 'blur' && !preview) cancelPendingEditorSimplify(canvas);
 
   withHistoryMuted(() => {
+    const settings = useEditorStore.getState().selectionToolSettings;
     applySelectionToolSettingsToObjects(
       canvas,
       activeObjects,
       selectedType,
-      useEditorStore.getState().selectionToolSettings,
+      options.textPatch ? { ...settings, text: options.textPatch } : settings,
       options.prepareObject
     );
     canvas?.requestRenderAll();
@@ -74,25 +87,18 @@ function runSelectionSettingsMutation(
   return true;
 }
 
-export function applyEditorSelectionSettings(options: {
-  canvas: Canvas | null;
-  prepareObject: (object: import('fabric').FabricObject) => void;
-  withHistoryMuted: <T>(callback: () => T) => T;
-  commitHistory: () => void;
-  syncRuntimeState: () => void;
-}): void {
+export function applyEditorSelectionSettings(
+  options: SelectionSettingsOptions & {
+    commitHistory: () => void;
+  }
+): void {
   if (runSelectionSettingsMutation(options)) {
     options.commitHistory();
     options.syncRuntimeState();
   }
 }
 
-export function previewEditorSelectionSettings(options: {
-  canvas: Canvas | null;
-  prepareObject: (object: import('fabric').FabricObject) => void;
-  withHistoryMuted: <T>(callback: () => T) => T;
-  syncRuntimeState: () => void;
-}): void {
+export function previewEditorSelectionSettings(options: SelectionSettingsOptions): void {
   if (runSelectionSettingsMutation(options, true)) {
     options.syncRuntimeState();
   }

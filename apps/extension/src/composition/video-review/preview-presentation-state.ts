@@ -1,6 +1,9 @@
 import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import type { ReviewAnnotationMovement } from './annotation-effects-editor';
-import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import type {
+  ReviewAnnotationEffect,
+  ReviewAnnotationEffects,
+} from '../../features/video/review/annotation-effects/types';
 import { areQuickEditSpotlightAreasEqual } from '../../features/video/project/scene/focus-appearance';
 import type {
   PreviewRendererStatus,
@@ -68,6 +71,7 @@ export interface PresentationInput {
   interacting?: boolean;
   /** Committed baseline of the one annotation being edited by the active pointer gesture. */
   annotationGesture?: ReviewAnnotationEffect | undefined;
+  graphicGesture?: { before: ReviewAnnotationEffects; after: ReviewAnnotationEffects } | undefined;
   annotationMovement?: ReviewAnnotationMovement | undefined;
   focusAreaGesture?: FocusAreaGesture | undefined;
   /** A paused inspector draft retains the displayed frame while its smaller preview renders. */
@@ -149,6 +153,7 @@ export function createPresentationFrameStatistics() {
 export type Description = {
   montage?: PresentationInput['montage'];
   montageRevision?: number;
+  graphicsBase?: Description;
   annotationMove?: { instance: ReviewAnnotationEffect; baseline: Scene } | undefined;
   interactionKey?: PreviewSceneKey | undefined;
   sceneKey?: PreviewSceneKey | undefined;
@@ -356,6 +361,7 @@ export function canCoalescePresentationInteraction(
   next: Description
 ): boolean {
   return (
+    previous.graphicsBase === next.graphicsBase &&
     !!previous.interactionKey &&
     !!next.interactionKey &&
     sameReviewPreviewSceneKey(previous.interactionKey, next.interactionKey)

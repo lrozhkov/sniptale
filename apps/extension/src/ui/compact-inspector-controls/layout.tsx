@@ -69,6 +69,101 @@ const InspectorRowFittingContext = React.createContext<ReturnType<
   typeof createInspectorRowFitting
 > | null>(null);
 
+/** Plot and slider positions share the same horizontal axis, including its endpoints. */
+export function InspectorCurve({
+  label,
+  children,
+  level = 0.5,
+  separation = 1,
+}: {
+  label: string;
+  children: React.ReactNode;
+  /** Vertical position from the top of the plot, as a fraction of its height. */
+  level?: number;
+  /** Distance between the two slider centres, as a fraction of plot width. */
+  separation?: number;
+}) {
+  const style = {
+    '--curve-level': level,
+    '--curve-separation': 100 * separation + 'cqi',
+  } as React.CSSProperties;
+  return (
+    <div role="group" aria-label={label} className="sniptale-inspector-curve" style={style}>
+      {children}
+    </div>
+  );
+}
+
+/** Fractional position follows the plotted axis. Keyboard input edits the actual value. */
+export function InspectorCurveSlider({
+  label,
+  value,
+  valueText,
+  max,
+  step,
+  position,
+  onAdjust,
+  ...button
+}: Pick<
+  React.ComponentProps<'button'>,
+  | 'onPointerDown'
+  | 'onPointerMove'
+  | 'onPointerUp'
+  | 'onPointerCancel'
+  | 'onLostPointerCapture'
+  | 'onDoubleClick'
+  | 'disabled'
+  | 'className'
+> & {
+  label: string;
+  value: number;
+  valueText: string;
+  max: number;
+  step: number;
+  position: number;
+  onAdjust(next: number): void;
+}) {
+  return (
+    <button
+      {...button}
+      type="button"
+      role="slider"
+      aria-label={label}
+      aria-valuenow={value}
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuetext={valueText}
+      title={label + ' · ' + valueText}
+      style={{ left: 100 * position + '%' }}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        const delta = event.shiftKey ? step * 10 : step;
+        const { key } = event;
+        let next: number;
+        if (key === 'Home') next = 0;
+        else if (key === 'End') next = max;
+        else if (key === 'ArrowRight' || key === 'ArrowUp') next = value + delta;
+        else if (key === 'ArrowLeft' || key === 'ArrowDown') next = value - delta;
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+        onAdjust(Math.max(0, Math.min(next, max)));
+      }}
+    />
+  );
+}
+
+/** Keep dependent groups in reading order and independent of the neighbouring stack. */
+export function InspectorColumn({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return <div className={cx('sniptale-inspector-column', className)}>{children}</div>;
+}
+
 /** Enables the canonical parameter construction for a migrated inspector owner. */
 export function InspectorLayout({ children }: { children: React.ReactNode }) {
   const [, invalidate] = React.useReducer((revision: number) => revision + 1, 0);

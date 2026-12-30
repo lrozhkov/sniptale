@@ -1,6 +1,6 @@
 import { useSequenceExecution } from './use-sequence';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { LoaderCircle, X } from 'lucide-react';
+import { ReviewIssue } from './feedback';
+import { LoaderCircle } from 'lucide-react';
 import { tryRunWithPersistenceMutationPermit } from '../persistence/infrastructure/mutation-barrier';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
@@ -248,6 +248,7 @@ export function useStagePresentation(
     preparingPlayback: props.preview?.preparingPlayback ?? false,
     registerVisualStart: props.preview?.registerVisualStart,
     interacting: interaction !== null || !!props.preview?.interacting,
+    graphicGesture: props.annotationEditing?.editor.graphicGesture,
     annotationMovement: props.annotationEditing?.editor.movement,
     annotationGesture: props.annotationEditing?.editor.lane?.instances.find(
       (entry) => entry.id === props.annotationEditing?.editor.gestureId
@@ -364,36 +365,6 @@ function writeCaptionConflictDismissed(): Promise<void> {
   }
 }
 
-const FOCUS_HIDDEN_SELECTOR = '[hidden],[aria-hidden="true"],[inert],fieldset:disabled';
-const PREVIEW_FOCUSABLE_SELECTOR =
-  'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]';
-
-function isUsableFocusTarget(
-  element: HTMLElement | null,
-  notice: HTMLElement | null
-): element is HTMLElement {
-  if (!element || !element.isConnected || element === document.body || notice?.contains(element)) {
-    return false;
-  }
-  if (element.closest(FOCUS_HIDDEN_SELECTOR)) return false;
-  return !('disabled' in element && Boolean((element as HTMLButtonElement).disabled));
-}
-
-function findPreviewFallbackFocus(notice: HTMLElement): HTMLElement | null {
-  const container =
-    notice.closest<HTMLElement>('[data-ui="gallery.videoReview.previewFrame"]') ??
-    notice.closest<HTMLElement>('[data-ui="gallery.videoReview.workspaceSurface"]') ??
-    notice.parentElement;
-  if (!container) return null;
-  const control =
-    Array.from(container.querySelectorAll<HTMLElement>(PREVIEW_FOCUSABLE_SELECTOR)).find((el) =>
-      isUsableFocusTarget(el, notice)
-    ) ?? null;
-  if (control) return control;
-  if (!container.hasAttribute('tabindex')) container.tabIndex = -1;
-  return container;
-}
-
 /** Presentation feedback is independent of authored scene layers and handles. */
 export function ReviewStagePresentationFeedback({
   presentation,
@@ -420,33 +391,13 @@ export function ReviewStagePresentationFeedback({
   const [captionConflictsDismissed, setCaptionConflictsDismissed] = useState(
     readCaptionConflictDismissed
   );
-  const captionConflictsNotice = useRef<HTMLDivElement>(null);
-  const priorCaptionConflictFocus = useRef<HTMLElement | null>(null);
   const manual = presentation.active;
   const showCaptionConflicts =
     manual &&
     presentation.status.phase === 'ready' &&
     !captionConflictsDismissed &&
     !!presentation.status.captionConflicts?.length;
-  useEffect(() => {
-    if (!showCaptionConflicts) return;
-    const active = document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      !captionConflictsNotice.current?.contains(active)
-    ) {
-      priorCaptionConflictFocus.current = active;
-    }
-  }, [showCaptionConflicts]);
   const dismissCaptionConflicts = () => {
-    const notice = captionConflictsNotice.current;
-    if (notice?.contains(document.activeElement)) {
-      const destination = isUsableFocusTarget(priorCaptionConflictFocus.current, notice)
-        ? priorCaptionConflictFocus.current
-        : findPreviewFallbackFocus(notice);
-      destination?.focus({ preventScroll: true });
-    }
     setCaptionConflictsDismissed(true);
     void writeCaptionConflictDismissed();
   };
@@ -471,31 +422,12 @@ export function ReviewStagePresentationFeedback({
   return (
     <>
       {showCaptionConflicts && (
-        <div
-          ref={captionConflictsNotice}
-          role="alert"
-          data-ui="gallery.videoReview.captionConflicts"
-          onFocus={(event) => {
-            if (
-              event.relatedTarget instanceof HTMLElement &&
-              event.relatedTarget !== document.body &&
-              !captionConflictsNotice.current?.contains(event.relatedTarget)
-            ) {
-              priorCaptionConflictFocus.current = event.relatedTarget;
-            }
-          }}
-          onPointerDown={(event) => event.stopPropagation()}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              dismissCaptionConflicts();
-            }
-          }}
-          className={[
-            'absolute inset-x-0 top-0 z-40 flex max-h-32 items-start gap-2 overflow-y-auto',
-            'bg-[var(--sniptale-color-surface-panel)] px-3 py-1 text-xs',
-          ].join(' ')}
+        <ReviewIssue
+          id="captions"
+          tone="warning"
+          dataUi="gallery.videoReview.captionConflicts"
+          dismissUi="gallery.videoReview.captionConflictsDismiss"
+          onDismiss={dismissCaptionConflicts}
         >
           <div className="min-w-0 flex-1">
             <p>{translate('gallery.videoReview.captionConflict')}</p>
@@ -529,46 +461,25 @@ export function ReviewStagePresentationFeedback({
                 ) : null;
               })}
           </div>
-          <ContentToolbarButton
-            type="button"
-            tone="utility"
-            size="compact"
-            className="shrink-0"
-            dataUi="gallery.videoReview.captionConflictsDismiss"
-            data-local-space-activation="true"
-            title={translate('gallery.videoReview.dismissFeedback')}
-            aria-label={translate('gallery.videoReview.dismissFeedback')}
-            onClick={dismissCaptionConflicts}
-          >
-            <X size={16} aria-hidden="true" />
-          </ContentToolbarButton>
-        </div>
+        </ReviewIssue>
       )}
-      {failed ? (
-        <div
-          role="alert"
-          data-ui="gallery.videoReview.previewFailure"
-          className={[
-            'absolute inset-x-0 top-0 z-40 flex max-h-full items-start gap-3 overflow-y-auto border-b',
-            'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel-glass)] p-3',
-            'text-sm text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-sm)]',
-            'backdrop-blur-[var(--sniptale-glass-blur)]',
-          ].join(' ')}
+      {failed && (
+        <ReviewIssue
+          id={cameraFailed ? 'webcam' : 'preview'}
+          tone="error"
+          dataUi="gallery.videoReview.previewFailure"
+          actions={
+            <ReviewButton
+              label={translate('gallery.videoReview.retry')}
+              onClick={presentation.retry}
+            />
+          }
         >
-          <span className="min-w-0 flex-1 self-center">
-            {translate(
-              cameraFailed
-                ? 'gallery.videoReview.webcamFailed'
-                : 'gallery.videoReview.previewFailed'
-            )}
-          </span>
-          <ReviewButton
-            className="shrink-0"
-            label={translate('gallery.videoReview.retry')}
-            onClick={presentation.retry}
-          />
-        </div>
-      ) : null}
+          {translate(
+            cameraFailed ? 'gallery.videoReview.webcamFailed' : 'gallery.videoReview.previewFailed'
+          )}
+        </ReviewIssue>
+      )}
       <div
         data-ui="gallery.videoReview.previewPerformance"
         className={[
@@ -642,15 +553,14 @@ function ReviewPreviewFrameRate(props: {
 export function ReviewHeaderFailure(props: { failed: boolean; retry(): void }) {
   if (!props.failed) return null;
   return (
-    <div
-      role="alert"
-      className={[
-        'absolute inset-x-0 top-0 z-20 flex items-center gap-2',
-        'bg-[var(--sniptale-color-surface-panel)] p-2 text-xs',
-      ].join(' ')}
+    <ReviewIssue
+      id="header"
+      tone="error"
+      actions={
+        <ReviewButton label={translate('gallery.videoReview.retry')} onClick={props.retry} />
+      }
     >
-      <span>{translate('gallery.videoReview.windowHeaderFailed')}</span>
-      <ReviewButton label={translate('gallery.videoReview.retry')} onClick={props.retry} />
-    </div>
+      {translate('gallery.videoReview.windowHeaderFailed')}
+    </ReviewIssue>
   );
 }

@@ -13,6 +13,7 @@ interface LayerMutationButtonsProps {
 
 interface LayerMutationButtonConfig {
   title: string;
+  description?: string;
   onClick: () => void;
   icon: React.ReactNode;
   danger?: true;
@@ -31,8 +32,8 @@ export function LayerMutationButtons(props: LayerMutationButtonsProps) {
           density="compact"
           key={button.title}
           title={button.title}
+          data-hint-description={button.disabled ? undefined : button.description}
           onClick={button.onClick}
-
           {...(button.disabled === undefined ? {} : { disabled: button.disabled })}
           {...(button.danger === undefined ? {} : { danger: button.danger })}
         >
@@ -50,6 +51,7 @@ function buildLayerMutationButtons(
   return [
     {
       title: translate('editor.toolbar.duplicateLayer'),
+      description: translate('editor.toolbar.duplicateLayerHint'),
       onClick: () =>
         withSingleLayerSelection(controller, props.layerId, props.autoNavigateSelectedLayer, () =>
           controller.duplicateSelection()

@@ -12,6 +12,7 @@ import {
   type InputVideoTrack,
 } from 'mediabunny';
 import type { SeekableAssetObjectWriter } from '../../composition/persistence/assets';
+import { hasVariableSpeed } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
 import {
   buildReviewTimeMap,
@@ -61,6 +62,7 @@ export async function writeReviewPackets(args: {
     (part) => part.kind !== 'cut'
   );
   if (!segments.length) throw new Error('The edited video is empty.');
+  if (segments.some(hasVariableSpeed)) throw new Error('Variable speed requires frame rendering.');
   const speedExists = segments.some((part) => part.kind === 'speed');
   const clipRenderer = createReviewAudioClipRenderer();
   const input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
@@ -84,7 +86,7 @@ export async function writeReviewPackets(args: {
     const processing = (speedExists && !!audio) || !!args.exportAudio;
     const processedAudio = processing
       ? await reviewExportPhase(signal, 'audio-prepare', () =>
-          chooseReviewAudioCodec(audio, index.container)
+          chooseReviewAudioCodec(args.exportAudio?.sequenceMix ? null : audio, index.container)
         )
       : null;
     if (processing && !processedAudio) throw new Error('Audio processing is unavailable.');
@@ -174,6 +176,10 @@ export async function writeReviewPackets(args: {
         })
       );
     }
+    signal.throwIfAborted();
+    // Time zero may precede the first keyframe. Never finalize a video with only sound.
+    if (!receipt.videoPackets)
+      throw classifyReviewExportFailure(signal, 'decode', new Error('The edited video is empty.'));
     videoSource.close();
     tracks.audio?.source.close();
     signal.throwIfAborted();

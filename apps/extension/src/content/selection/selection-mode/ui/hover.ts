@@ -45,7 +45,7 @@ export function createHoverElements(
     pointer-events: none;
     display: none;
     z-index: ${zIndexBase + 2};
-    box-shadow: var(--sniptale-shadow-md);
+    box-shadow: var(--sniptale-shadow-floating);
   `;
   dom.overlayContainer.appendChild(hoverSizeLabel);
   dom.hoverSizeLabel = hoverSizeLabel;

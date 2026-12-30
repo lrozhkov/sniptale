@@ -9,7 +9,7 @@
 .sniptale-callout-settings-popover:not(.sniptale-content-appearance-surface) button,
 .sniptale-callout-settings-popover:not(.sniptale-content-appearance-surface) [role='button'],
 .sniptale-callout-settings-popover:not(.sniptale-content-appearance-surface) [role='option'] {
-  cursor: pointer !important;
+  cursor: var(--sniptale-action-cursor, pointer) !important;
 }
 
 .sniptale-callout-settings-popover:not(.sniptale-content-appearance-surface) button *,

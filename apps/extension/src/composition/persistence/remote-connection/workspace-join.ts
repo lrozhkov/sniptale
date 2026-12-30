@@ -1,6 +1,5 @@
 import { withSecretProtectionWriter } from '../secret-protection/service';
 import { assertSecretProtectionStableInTransaction } from '../secret-protection/transition.store';
-import { connectionText, connectionExact as exact } from './model';
 import type { IDBPTransaction } from 'idb';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
@@ -17,28 +16,27 @@ import {
 import { runWithPersistenceMutationPermit } from '../infrastructure/mutation-barrier';
 import { withSyncConnectionAdmissionLock } from './coordination';
 import {
+  connectionExact as exact,
   connectionUuid,
-  parseConnectionRootUrl,
+  parseConnectionAddress,
   parseSyncConnectionIdentity,
   sameSyncConnectionIdentity,
+  type SyncConnectionAddress,
   type SyncConnectionIdentity,
 } from './model';
 import { readSyncWorkspaceAllocation } from './workspace-allocation';
 
 /** Native read-only JOIN selection. Checked evidence grants no network authority. */
-export interface SyncWorkspaceJoin {
+export type SyncWorkspaceJoin = SyncConnectionAddress & {
   version: 1;
   kind: 'sync-workspace-join';
   key: 'workspace-join';
-  provider: 'webdav';
-  rootUrl: string;
-  accountId: string;
   createdAt: number;
   identity: SyncConnectionIdentity;
   phase: 'planned' | 'checking' | 'ready';
   expected: SyncWorkspaceIdentity | null;
   workspace: SyncWorkspaceIdentity | null;
-}
+};
 type JoinTransaction = IDBPTransaction<unknown, string[], 'readonly' | 'readwrite'>;
 const stores = [
   SECRET_PROTECTION_STORE,
@@ -64,6 +62,7 @@ function parseJoin(value: unknown): SyncWorkspaceJoin | null {
       'kind',
       'key',
       'provider',
+      ...(value['provider'] === 's3' ? ['s3'] : []),
       'rootUrl',
       'accountId',
       'createdAt',
@@ -75,17 +74,15 @@ function parseJoin(value: unknown): SyncWorkspaceJoin | null {
     value['version'] !== 1 ||
     value['kind'] !== 'sync-workspace-join' ||
     value['key'] !== 'workspace-join' ||
-    value['provider'] !== 'webdav' ||
-    !connectionText(value['accountId'], 1024) ||
     typeof value['createdAt'] !== 'number' ||
     !Number.isSafeInteger(value['createdAt']) ||
     value['createdAt'] < 0
   )
     return null;
-  const rootUrl = parseConnectionRootUrl(value['rootUrl']);
+  const address = parseConnectionAddress(value);
   const identity = parseSyncConnectionIdentity(value['identity']);
   const phase = value['phase'];
-  if (!rootUrl || !identity || (phase !== 'planned' && phase !== 'checking' && phase !== 'ready'))
+  if (!address || !identity || (phase !== 'planned' && phase !== 'checking' && phase !== 'ready'))
     return null;
   try {
     const expected = parseSyncWorkspaceIdentity(value['expected']);
@@ -100,9 +97,7 @@ function parseJoin(value: unknown): SyncWorkspaceJoin | null {
       version: 1,
       kind: 'sync-workspace-join',
       key: 'workspace-join',
-      provider: 'webdav',
-      rootUrl,
-      accountId: value['accountId'],
+      ...address,
       createdAt: value['createdAt'],
       identity,
       phase,
@@ -174,20 +169,24 @@ export async function createSyncWorkspaceJoin(
       : parseSyncConnectionIdentity(structuredClone(expectedIdentityInput));
   if (
     !isRecord(detached) ||
-    !exact(detached, ['rootUrl', 'accountId', 'expected']) ||
-    !connectionText(detached['accountId'], 1024) ||
+    !exact(detached, [
+      'rootUrl',
+      'accountId',
+      'expected',
+      ...(Object.hasOwn(detached, 's3') ? ['s3'] : []),
+    ]) ||
     (expectedIdentityInput !== null && !expectedIdentity)
   )
     return refused();
-  const rootUrl = parseConnectionRootUrl(detached['rootUrl']);
-  if (!rootUrl) return refused();
+  const provider = Object.hasOwn(detached, 's3') ? 's3' : 'webdav';
+  const address = parseConnectionAddress({ ...detached, provider });
+  if (!address) return refused();
   let expected: SyncWorkspaceIdentity | null;
   try {
     expected = parseSyncWorkspaceIdentity(detached['expected']);
   } catch {
     return refused();
   }
-  const accountId = detached['accountId'];
   return mutate(async (tx) => {
     const current = await readSyncWorkspaceJoin(tx);
     if (
@@ -200,9 +199,7 @@ export async function createSyncWorkspaceJoin(
       version: 1,
       kind: 'sync-workspace-join',
       key: 'workspace-join',
-      provider: 'webdav',
-      rootUrl,
-      accountId,
+      ...address,
       expected,
       workspace: null,
       createdAt: Date.now(),

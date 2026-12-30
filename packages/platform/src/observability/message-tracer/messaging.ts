@@ -192,6 +192,12 @@ function isSyncProductTrace(messageType: string): boolean {
   return (
     messageType === 'SYNC_PRODUCT_COMMAND' ||
     messageType === 'OFFSCREEN_SYNC_PRODUCT_COMMAND' ||
+    messageType === 'OFFSCREEN_SYNC_WORKSPACE_START' ||
+    messageType === 'OFFSCREEN_SYNC_START' ||
+    messageType === 'OFFSCREEN_SYNC_INSPECT' ||
+    messageType === 'OFFSCREEN_SYNC_STOP' ||
+    messageType === 'SYNC_WORKSPACE_ORIGIN_PERMISSION' ||
+    messageType === 'SYNC_CONNECTION_ORIGIN_PERMISSION' ||
     messageType === 'SYNC_CONNECTION_CREDENTIAL'
   );
 }

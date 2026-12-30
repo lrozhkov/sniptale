@@ -34,6 +34,18 @@ it('uses the canonical IndexedDB store inventory for local data erasure', () => 
   expect(getIndexedDbStoresForLocalExtensionDataErasure()).not.toContain('editor_sessions');
 });
 
+it.each([true, false])(
+  'invalidates pending palette imports when preservePreferences is %s',
+  (preservePreferences) => {
+    const plan = buildBrowserStorageErasurePlan({
+      preservePreferences,
+      includeAiProviderSecrets: false,
+    });
+    expect(plan.local.includes('sniptale-interface-palettes')).toBe(!preservePreferences);
+    expect(plan.session).toContain('sniptale-interface-palettes-import-session');
+  }
+);
+
 it('preserves preferences and AI provider secrets for the default delete-data mode', () => {
   const plan = buildBrowserStorageErasurePlan({
     includeAiProviderSecrets: false,
@@ -127,6 +139,7 @@ it('removes preferences and AI provider secrets for factory reset mode', () => {
 });
 
 it('includes extension-page trace localStorage in the page-local erasure inventory', () => {
+  expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale-palette-paint-hint');
   expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale:trace:namespaces');
   expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale.gallery.filters');
   expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale.gallery.facet-disclosures');
@@ -184,6 +197,8 @@ it.each([true, false])(
       preservePreferences,
     });
     expect(plan.local).toContain('sniptale.nativeApp.trustedClient');
+    expect(plan.local).toContain('sniptale.nativeApp.renderGeneration');
+    expect(plan.local).toContain('sniptale.renderServer.renderGeneration');
     expect(plan.session).toContain('sniptale.nativeApp.autoConnectPaused');
     expect(getIndexedDbStoresForLocalExtensionDataErasure()).toContain('sync_connection');
     if (preservePreferences) expect(plan.local).not.toContain('sniptale-theme-preference');
@@ -205,3 +220,26 @@ it('preserves audio presets only when the user keeps preferences', () => {
       .local
   ).toContain('sniptale_audio_presets');
 });
+
+it.each([true, false])(
+  'treats complete and partial tool templates alike with preservePreferences=%s',
+  (preservePreferences) => {
+    const plan = buildBrowserStorageErasurePlan({
+      includeAiProviderSecrets: true,
+      preservePreferences,
+    });
+    for (const key of [
+      'sniptale_audio_presets',
+      'sniptale_gallery_annotation_text_templates',
+      'sniptale_gallery_tool_templates:text',
+      'sniptale_gallery_tool_templates:audio',
+      'sniptale_gallery_tool_templates:shape',
+      'sniptale_gallery_tool_templates:export',
+    ]) {
+      const erased = plan.local.includes(key) || plan.localPrefixes.some((p) => key.startsWith(p));
+      expect(erased).toBe(!preservePreferences);
+      expect(plan.sync).not.toContain(key);
+      expect(plan.session).not.toContain(key);
+    }
+  }
+);

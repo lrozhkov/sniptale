@@ -95,7 +95,7 @@ const candidateIdentity = resolveCandidateIdentity(candidateSha);
 const candidateControlDigest = createCandidateControlDigest();
 const trustedControlDigest = createCandidateControlDigest({ cwd: trustedRoot });
 const controlsChanged = candidateControlDigest !== trustedControlDigest;
-const gateInputDigest = createFastGateInputDigest();
+const gateInputDigest = createFastGateInputDigest({ cwd: root, policyRoot: trustedRoot });
 
 if (process.env.SNIPTALE_CI_SKIP_BUILD !== '1') {
   runDocker([

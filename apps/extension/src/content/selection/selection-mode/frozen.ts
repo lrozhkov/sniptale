@@ -392,7 +392,7 @@ export function mountFrozenSelectionFrame(
       border-radius: 8px;
       background: var(--sniptale-color-surface-panel);
       color: var(--sniptale-color-text-primary);
-      box-shadow: var(--sniptale-shadow-md);
+      box-shadow: var(--sniptale-shadow-floating);
       font: 500 13px/1.35 var(--sniptale-font-sans);
       pointer-events: none;
       z-index: 1;

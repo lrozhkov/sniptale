@@ -231,6 +231,8 @@ export function ReviewAnnotationLane({
       key={JSON.stringify([sourceId, tool])}
       instances={instances}
       curveSelection={editor.curveSelection}
+      layout={lane.layout ?? editor.layout}
+      graphicGroups={advanced.annotationEffects?.graphicGroups}
       onAddKeyAtResultTime={(id, resultTime) =>
         addReviewShapeKeyAtResultTime(editor.curveSelection, id, resultTime)
       }

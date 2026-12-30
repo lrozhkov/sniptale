@@ -3,6 +3,7 @@ import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-languag
 
 export function PreviewFloatingControl(props: {
   ariaLabel: string;
+  'aria-keyshortcuts'?: string;
   children: ReactNode;
   disabled?: boolean;
   dismiss?: boolean;
@@ -25,6 +26,7 @@ export function PreviewFloatingControl(props: {
       data-command-chrome={scoped && props.dismiss ? 'true' : undefined}
       type="button"
       aria-label={props.ariaLabel}
+      aria-keyshortcuts={props['aria-keyshortcuts']}
       aria-pressed={props.pressed}
       title={props.title ?? props.ariaLabel}
       tabIndex={props.tabIndex}

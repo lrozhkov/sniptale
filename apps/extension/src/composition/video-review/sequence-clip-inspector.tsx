@@ -1,11 +1,13 @@
-import { useContext, useState, type KeyboardEvent } from 'react';
+import { formatPreciseTime } from '../library-preview/time-format';
+import { LayerStyleFields } from './layer-style';
+import { Fragment, useContext, useState, type KeyboardEvent } from 'react';
+import { ProductDropdownDivider } from '@sniptale/ui/product-menus/dropdown';
+import { ReviewCommandMenuContext } from './selection-command-slots';
 import {
-  ScanLine,
+  Crop,
   Timer,
   Blend,
   Clock3,
-  Film,
-  Image,
   Layers2,
   LayoutDashboard,
   Scissors,
@@ -16,6 +18,7 @@ import type { Controls } from './sequence-controls';
 import { sequenceClipIdentity, useSourceNames } from './project-sources';
 import {
   ReviewInspectorActionTray,
+  ReviewInspectorColumn,
   ReviewInspectorColumns,
   ReviewInspectorSections,
   reviewInspectorActions,
@@ -23,20 +26,21 @@ import {
 import { ClipFadeField, SequenceJoinInspector, trackSeams } from './sequence-join';
 import { ReviewJoinFields } from './selected-properties';
 import { clipEnd } from '../../features/video/review/montage/clock';
-import { NumericRow, PanelSection } from '../../ui/compact-inspector-controls';
-import { formatNumber, translate } from '../../platform/i18n';
+import { NumericRow, PanelSection, StatusRow } from '../../ui/compact-inspector-controls';
+import { translate } from '../../platform/i18n';
+import { ReviewIntervalHintContext } from './interval-timing';
 import { LinkedScope } from './sequence-operation';
 import { ReviewSequenceClipTiming } from './sequence-editing';
 import { SequenceClipSound } from './sequence-audio';
+import { SequenceClipFraming, SequenceGroupFraming } from './sequence-framing';
 import { SequenceControlsContext } from './sequence-controls';
 import { clipCommands } from './sequence-clip';
 import {
-  ClipIntervalStrip,
   ReviewButton,
+  ReviewDetails,
   ReviewInterval,
   reviewDeleteButtonClassName,
   reviewTextButtonClassName,
-  reviewTimeLabel,
 } from './controls';
 
 /** Selection and its inspector must describe the same item, including after Undo. */
@@ -113,160 +117,132 @@ export function sequenceInspectorItem(
   };
 }
 
-function ClipSummary({
-  controls,
-  clip,
-}: {
-  controls: Controls;
-  clip: NonNullable<Controls['clip']>;
-}) {
+function ClipHint({ controls, clip }: { controls: Controls; clip: NonNullable<Controls['clip']> }) {
   const sources = controls.sequence.sources;
   const name = useSourceNames(sources);
   const index = sources.findIndex((source) => source.id === clip.sourceId);
   const file = sources[index];
-  if (!file) return null;
-  const title = clip.still ? name(file, index).replace(/\.webm$/i, '') : name(file, index);
-  const Icon = clip.still ? Image : Film;
+  const fallback = `${translate('gallery.videoReview.fragmentFile')} ${index + 1}`;
+  const filename = file && name(file, index, fallback);
+  const title = clip.still ? filename?.replace(/\.webm$/i, '') : filename;
+  const sound =
+    file &&
+    !clip.still &&
+    (!file.hasAudio || clip.audio?.detached) &&
+    translate(
+      file.hasAudio
+        ? 'gallery.videoReview.sequenceSoundDetached'
+        : 'gallery.videoReview.sequenceNoAudio'
+    );
   return (
-    <div
-      className="flex min-h-9 min-w-0 items-center gap-2 rounded-[var(--sniptale-editor-radius,6px)]
-        border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]
-        px-2.5 py-1.5 text-xs"
-    >
-      <Icon
-        size={15}
-        aria-hidden
-        className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
-      />
-      <span
-        className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--sniptale-color-text-primary)]"
-        title={title}
-      >
-        {title}
-      </span>
-      <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)]">
-        {formatNumber(clipEnd(clip) - clip.start, { maximumFractionDigits: 3 })}{' '}
-        {translate('gallery.videoReview.sequenceSeconds')}
-      </span>
-    </div>
+    <ReviewInterval
+      timeBasis="result"
+      start={clip.start}
+      end={clipEnd(clip)}
+      sourceHint={[title, sound].filter(Boolean).join('\n')}
+    />
   );
 }
 
 const clampValue = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-function ClipActionButtons({ items }: Pick<ReturnType<typeof clipCommands>, 'items'>) {
-  return (
-    <>
-      {items.map((item) => {
-        const Icon = item.icon;
-        return (
-          <ReviewButton
-            key={item.label}
-            label={item.label}
-            className={item.destructive ? reviewDeleteButtonClassName : reviewTextButtonClassName}
-            disabled={item.disabled ?? false}
-            {...(item.preview ? { onFocus: item.preview, onPointerEnter: item.preview } : {})}
-            onClick={() => void item.run()}
-          >
-            <Icon size={15} aria-hidden />
-            <span>{item.label}</span>
-          </ReviewButton>
-        );
-      })}
-    </>
-  );
+function ClipActionButtons({ itemGroups }: Pick<ReturnType<typeof clipCommands>, 'itemGroups'>) {
+  const menu = useContext(ReviewCommandMenuContext);
+  return itemGroups.map((items, index) => (
+    <Fragment key={items[0]!.label}>
+      {menu && index > 0 && (
+        <div role="separator">
+          <ProductDropdownDivider />
+        </div>
+      )}
+      {items.map((item) => (
+        <ReviewButton
+          key={item.label}
+          label={item.label}
+          leadingIcon={item.icon}
+          className={item.destructive ? reviewDeleteButtonClassName : reviewTextButtonClassName}
+          disabled={item.disabled ?? false}
+          {...(item.preview ? { onFocus: item.preview, onPointerEnter: item.preview } : {})}
+          onClick={() => void item.run()}
+        />
+      ))}
+    </Fragment>
+  ));
 }
 
 /** Numeric alternatives address the same clip and use the same commands as the timeline handles. */
 export function ReviewSequenceClipInspector() {
   const controls = useContext(SequenceControlsContext);
+  const hintOwner = useContext(ReviewIntervalHintContext);
   const [draft, setDraft] = useState<{ id: string; key: string; value: number } | null>(null);
   const track = controls?.track;
   const clip = controls?.clip;
   if (!controls || !track || !clip) return null;
   const actions = clipCommands({ controls, track, clip });
   if (actions.group && controls.cuts?.mode !== 'basic') {
-    const { members, start, end, locked } = actions.group;
+    const { members, start, end } = actions.group;
     return (
       <div data-ui="gallery.videoReview.sequenceGroup" className="sniptale-parameter-stack">
         <ReviewInterval timeBasis="result" start={start} end={end} />
-        <PanelSection
-          label={translate('gallery.videoReview.sequenceGroupCount').replace(
-            '{count}',
-            String(members.length)
-          )}
-          value={`${reviewTimeLabel(start)}–${reviewTimeLabel(end)}`}
-        >
-          <div className="sniptale-parameter-stack">
-            <ClipIntervalStrip
-              start={start}
-              end={end}
-              totalDuration={controls.duration}
-              maxEnd={controls.duration}
-              disabled
-            />
-          </div>
-        </PanelSection>
-        <LinkedScope clips={members.map((member) => member.clip)} />
-        <PanelSection
-          label={
-            <span
-              className="inline-flex items-center gap-2"
-              title={translate('gallery.videoReview.groupCutScope')}
-            >
-              <Scissors size={14} aria-hidden />
-              <span>{translate('gallery.videoReview.groupRippleAmount')}</span>
-            </span>
-          }
-        >
-          <div className="sniptale-parameter-stack">
-            {[...new Set(members.map(({ track }) => track))].map((owner) => {
-              const selected = members.filter((member) => member.track === owner);
-              const length = selected.reduce(
-                (sum, item) => sum + (clipEnd(item.clip) - item.clip.start),
-                0
-              );
-              return (
-                <div
-                  key={owner.id}
-                  className="flex min-h-7 items-center justify-between gap-2 text-xs"
-                >
-                  <span className="truncate text-[var(--sniptale-color-text-primary)]">
-                    {owner.name ??
-                      translate('gallery.videoReview.sequenceTrack').replace(
-                        '{number}',
-                        String(controls.sequence.tracks.indexOf(owner) + 1)
-                      )}
-                  </span>
-                  <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)]">
-                    −{reviewTimeLabel(length)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </PanelSection>
-        {locked && (
-          <p className="review-inspector-notice">
-            {translate('gallery.videoReview.trackEditBlocked')}
-          </p>
-        )}
         {controls.failed && (
           <p role="alert" className="review-inspector-notice">
             {translate('gallery.videoReview.sequenceClipConflict')}
           </p>
         )}
+        <ReviewInspectorColumns>
+          <ReviewInspectorColumn>
+            <LinkedScope clips={members.map((member) => member.clip)} />
+            <PanelSection
+              label={
+                <span className="inline-flex items-center gap-2">
+                  <Scissors size={14} aria-hidden />
+                  <span>{translate('gallery.videoReview.groupRippleAmount')}</span>
+                </span>
+              }
+            >
+              <div className="sniptale-parameter-stack">
+                {[...new Set(members.map(({ track }) => track))].map((owner) => {
+                  const selected = members.filter((member) => member.track === owner);
+                  const length = selected.reduce(
+                    (sum, item) => sum + (clipEnd(item.clip) - item.clip.start),
+                    0
+                  );
+                  return (
+                    <div
+                      key={owner.id}
+                      className="flex min-h-7 items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="min-w-0 text-[var(--sniptale-color-text-primary)] [overflow-wrap:anywhere]">
+                        {owner.name ??
+                          translate('gallery.videoReview.sequenceTrack').replace(
+                            '{number}',
+                            String(controls.sequence.tracks.indexOf(owner) + 1)
+                          )}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-secondary)]">
+                        −{formatPreciseTime(length)}
+                      </span>
+                    </div>
+                  );
+                })}
+                <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                  {translate('gallery.videoReview.groupCutScope')}
+                </p>
+              </div>
+            </PanelSection>
+          </ReviewInspectorColumn>
+          <PanelSection label={translate('gallery.videoReview.framingTitle')}>
+            <SequenceGroupFraming controls={controls} members={members} />
+          </PanelSection>
+        </ReviewInspectorColumns>
         <ReviewInspectorActionTray>
           <div className="review-inspector-actions">
-            <ClipActionButtons items={actions.items} />
+            <ClipActionButtons itemGroups={actions.itemGroups} />
           </div>
         </ReviewInspectorActionTray>
       </div>
     );
   }
-  const timing = controls.cuts ? (
-    <ReviewSequenceClipTiming clip={clip} editing={controls.cuts} />
-  ) : null;
   if (controls.focus.leftId) {
     const seam = trackSeams(track).find(
       (pair) => pair.left.id === controls.focus.leftId && pair.right.id === clip.id
@@ -282,38 +258,12 @@ export function ReviewSequenceClipInspector() {
       );
     return null;
   }
-  if (clip.cut) return timing;
-  if (controls.cuts?.mode === 'basic')
-    return (
-      <div className="sniptale-parameter-stack">
-        <ReviewInterval timeBasis="result" start={clip.start} end={clipEnd(clip)} />
-        <PanelSection label={translate('gallery.videoReview.interval')}>
-          <div className="sniptale-parameter-stack">
-            <ClipSummary controls={controls} clip={clip} />
-            <ClipIntervalStrip
-              start={clip.start}
-              end={clipEnd(clip)}
-              totalDuration={controls.duration}
-              maxEnd={controls.duration}
-              disabled
-            />
-          </div>
-        </PanelSection>
-        {!clip.still && timing && (
-          <PanelSection label={translate('gallery.videoReview.speedMode')}>
-            <div className="sniptale-parameter-stack">{timing}</div>
-          </PanelSection>
-        )}
-        <LinkedScope clips={[clip]} />
-      </div>
-    );
-  // Source fields are precise to a millisecond. A trim cannot cross a hold,
-  // and a hold adds its full duration regardless of playback speed.
+  if (clip.cut) return <ReviewSequenceClipTiming clip={clip} editing={controls.cuts} />;
+  const basic = controls.cuts?.mode === 'basic';
+  // A trim must leave a millisecond of source and cannot cross a hold.
   let maxSourceStart = Math.max(clip.sourceStart, clip.sourceEnd - 0.001);
   let minSourceEnd = Math.min(clip.sourceEnd, clip.sourceStart + 0.001);
-  let holdTime = 0;
   for (const hold of clip.holds) {
-    holdTime += hold.duration;
     maxSourceStart = Math.min(maxSourceStart, hold.at);
     minSourceEnd = Math.max(minSourceEnd, hold.at);
   }
@@ -411,135 +361,78 @@ export function ReviewSequenceClipInspector() {
       </div>
     );
   };
-  const editableSound = actions.source?.hasAudio && !clip.audio?.detached;
-  const rate = clip.rate > 0 ? clip.rate : 1;
-  const currentEnd = clipEnd(clip);
-  const currentDuration = Math.max(0, currentEnd - clip.start);
-  const exactMinVideoDuration = holdTime + (minSourceEnd - clip.sourceStart) / rate;
-  const minVideoDuration = Math.min(currentDuration, Math.max(0.01, exactMinVideoDuration));
-  const maxStillEnd = Math.max(controls.duration, currentEnd + 10);
-  const maxVideoEnd = currentEnd + (maxSourceEnd - clip.sourceEnd) / rate;
-  const durationValue =
-    draft?.id === clip.id && draft.key === 'duration' ? draft.value : currentDuration;
-  const timingFields = (
-    <ReviewInspectorColumns>
-      <PanelSection label={translate('gallery.videoReview.interval')}>
-        <div className="sniptale-parameter-stack">
-          <ClipSummary controls={controls} clip={clip} />
-          <ClipIntervalStrip
-            start={clip.start}
-            end={currentEnd}
-            totalDuration={controls.duration}
-            minDuration={clip.still ? undefined : minVideoDuration}
-            maxEnd={clip.still ? maxStillEnd : maxVideoEnd}
-            disabled={actions.blocked}
-            onMove={(time) => actions.move(time)}
-            onTrimEnd={(nextEnd) => {
-              if (clip.still) {
-                actions.trim('end', nextEnd);
-              } else {
-                const nextSourceEnd = clampValue(
-                  clip.sourceStart + (nextEnd - clip.start - holdTime) * rate,
-                  minSourceEnd,
-                  maxSourceEnd
-                );
-                actions.trim('end', nextSourceEnd);
-              }
-            }}
-          />
-          {row(fields[0]!)}
-          {clip.still && (
-            <div
-              onKeyDownCapture={(event) =>
-                handleFastStep(event, durationValue, 0.01, 172800, (next) =>
-                  actions.trim('end', clip.start + next)
-                )
-              }
-            >
-              <NumericRow
-                appearance="plain"
-                enterBehavior="blur"
-                stepperPlacement="sides"
-                label={translate('gallery.videoReview.presentationDuration')}
-                unit="s"
-                disabled={actions.blocked}
-                min={0.01}
-                max={172800}
-                step={0.1}
-                precision={3}
-                value={durationValue}
-                onPreviewValue={(value) => setDraft({ id: clip.id, key: 'duration', value })}
-                onCancelValue={() => setDraft(null)}
-                onCommitValue={(value) => {
-                  setDraft(null);
-                  actions.trim('end', clip.start + value);
-                }}
-              />
-            </div>
-          )}
-        </div>
-      </PanelSection>
-      {!clip.still && timing && (
-        <PanelSection label={translate('gallery.videoReview.speedMode')}>
-          <div className="sniptale-parameter-stack">{timing}</div>
-        </PanelSection>
-      )}
+  const additionalControls = (
+    <>
       <LinkedScope clips={[clip]} />
-      {!clip.still && !editableSound && (
-        <PanelSection label={translate('videoEditor.sidebar.inspectorGroupAudio')}>
-          <SequenceClipSound controls={controls} clip={clip} track={track} />
-        </PanelSection>
+      {!basic && (
+        <ReviewDetails
+          label={translate(
+            clip.still
+              ? 'videoEditor.sidebar.inspectorExactPlacement'
+              : 'gallery.videoReview.clipTimingExact'
+          )}
+          preferenceId={clip.still ? 'sequence-still:placement' : 'group:source'}
+        >
+          <div className="sniptale-parameter-stack">
+            {(clip.still ? fields.slice(0, 1) : fields).map(row)}
+          </div>
+        </ReviewDetails>
       )}
-    </ReviewInspectorColumns>
+    </>
   );
+  // The host title can expose timing on hover without another visible row.
+  const hint = hintOwner && <ClipHint controls={controls} clip={clip} />;
+  const framing = {
+    id: 'clip-framing',
+    label: translate('gallery.videoReview.framingTitle'),
+    icon: Crop,
+    content: <SequenceClipFraming key={clip.id} controls={controls} track={track} clip={clip} />,
+  };
+  const mainFields = (
+    <div className="sniptale-parameter-stack">
+      {clip.still && !basic && framing.content}
+      {!clip.still && controls.cuts?.track ? (
+        <ReviewSequenceClipTiming
+          clip={clip}
+          editing={controls.cuts}
+          additionalControls={additionalControls}
+        />
+      ) : (
+        additionalControls
+      )}
+    </div>
+  );
+  if (basic)
+    return (
+      <>
+        {hint}
+        {clip.still && (
+          <StatusRow
+            label={translate('gallery.preview.duration')}
+            value={formatPreciseTime(clipEnd(clip) - clip.start)}
+          />
+        )}
+        {mainFields}
+      </>
+    );
+  const timing = {
+    id: 'timing',
+    label: translate('videoEditor.sidebar.inspectorGroupTiming'),
+    icon: Clock3,
+  };
+  const editableSound = actions.source?.hasAudio && !clip.audio?.detached;
   return (
     <div data-ui="gallery.videoReview.sequenceProperties" className="min-w-0">
-      <ReviewInterval timeBasis="result" start={clip.start} end={clipEnd(clip)} />
+      {hint}
       {controls.failed ? (
         <p role="alert" className="review-inspector-notice">
           {translate('gallery.videoReview.sequenceClipConflict')}
         </p>
       ) : null}
       <ReviewInspectorSections
-        secondColumnFrom="audio"
+        secondColumnFrom={clip.still ? 'clip-fades' : 'clip-framing'}
         sections={[
-          {
-            id: 'timing',
-            label: translate('videoEditor.sidebar.inspectorGroupTiming'),
-            icon: Clock3,
-            content: timingFields,
-          },
-          {
-            id: 'clip-fades',
-            label: translate('gallery.videoReview.clipFades'),
-            icon: Blend,
-            content: (
-              <ReviewInspectorColumns>
-                <ClipFadeField controls={controls} track={track} clip={clip} edge="start" />
-                <ClipFadeField controls={controls} track={track} clip={clip} edge="end" />
-              </ReviewInspectorColumns>
-            ),
-          },
-          ...(clip.still
-            ? []
-            : [
-                {
-                  id: 'source',
-                  label: translate('videoEditor.sidebar.inspectorSourceBounds'),
-                  icon: ScanLine,
-                  content: (
-                    <ReviewInspectorColumns>
-                      <PanelSection label={translate('videoEditor.sidebar.inspectorSourceBounds')}>
-                        <div className="sniptale-parameter-stack">
-                          {row(fields[1]!)}
-                          {row(fields[2]!)}
-                          {row(fields[3]!)}
-                        </div>
-                      </PanelSection>
-                    </ReviewInspectorColumns>
-                  ),
-                },
-              ]),
+          { ...(clip.still ? framing : timing), content: mainFields },
           ...(editableSound
             ? [
                 {
@@ -557,7 +450,43 @@ export function ReviewSequenceClipInspector() {
                 },
               ]
             : []),
-          reviewInspectorActions(<ClipActionButtons items={actions.items} />),
+          ...(clip.still ? [] : [framing]),
+          {
+            id: 'clip-fades',
+            label: translate('gallery.videoReview.clipFades'),
+            icon: Blend,
+            content: (
+              <ReviewInspectorColumns>
+                <ClipFadeField controls={controls} track={track} clip={clip} edge="start" />
+                <ClipFadeField controls={controls} track={track} clip={clip} edge="end" />
+              </ReviewInspectorColumns>
+            ),
+          },
+          {
+            id: 'layer-style',
+            label: translate('gallery.videoReview.layerTrack'),
+            icon: Layers2,
+            content: (
+              <div className="sniptale-parameter-stack">
+                <LayerStyleFields
+                  target={{
+                    id: track.id,
+                    graphicTrack: null,
+                    ...(track.layerStyle ? { layerStyle: track.layerStyle } : {}),
+                  }}
+                  lane={
+                    controls.resource?.session.getSnapshot().document.advancedContent
+                      .annotationEffects
+                  }
+                  disabled={actions.blocked}
+                  onChange={(value) =>
+                    controls.apply({ kind: 'layer-style', trackId: track.id, value })
+                  }
+                />
+              </div>
+            ),
+          },
+          reviewInspectorActions(<ClipActionButtons itemGroups={actions.itemGroups} />),
         ]}
       />
     </div>

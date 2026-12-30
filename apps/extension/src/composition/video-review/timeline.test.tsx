@@ -24,7 +24,12 @@ import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { markerWrites, structureKeys, useReviewEditorShortcuts } from './use-review-shortcuts';
 import { StructureProvider, useStructure } from './project-structure';
 import { TaskRailContext, ReviewCommentMarkers } from './timeline-comment-markers';
-import { ReviewFeedback } from './feedback';
+import {
+  ReviewFeedbackProvider,
+  ReviewFeedbackHost,
+  ReviewIssue,
+  useReviewToast,
+} from './feedback';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { StructurePointRail, StructureStrip, StructureTools } from './structure-strip';
 import { MarkerForm } from './structure-panel';
@@ -3188,7 +3193,7 @@ it('keeps marker drag, chapter and color changes stable through publication and 
     expect(writes[1]?.markers[0]).toMatchObject({ time: 3, color: 'rose', chapter: false });
     expect(notice).toHaveBeenLastCalledWith({
       message: expect.stringContaining('00:03'),
-      info: true,
+      tone: 'success',
     });
   } finally {
     vi.useRealTimers();
@@ -3196,15 +3201,30 @@ it('keeps marker drag, chapter and color changes stable through publication and 
 });
 
 it('shows task marker information as a status and failures as alerts', () => {
-  const view = (info: boolean) =>
+  function TaskMarker({ failed }: { failed: boolean }) {
+    const toast = useReviewToast();
+    return failed ? (
+      <ReviewIssue id="task" tone="error">
+        failure
+      </ReviewIssue>
+    ) : (
+      <button onClick={() => toast('info', 'notice')}>move</button>
+    );
+  }
+  const view = (failed: boolean) =>
     act(() =>
       environment.root!.render(
-        <ReviewFeedback message="notice" info={info} originalFeedback={null} onDismiss={vi.fn()} />
+        <ReviewFeedbackProvider>
+          <TaskMarker failed={failed} />
+          <ReviewFeedbackHost />
+        </ReviewFeedbackProvider>
       )
     );
-  view(true);
-  expect(environment.host!.querySelector('[role=status] .lucide-info')).toBeTruthy();
   view(false);
+  act(() => environment.host!.querySelector('button')!.click());
+  expect(environment.host!.querySelector('[role=status] .lucide-info')).toBeTruthy();
+  view(true);
+  expect(environment.host!.querySelector('[role=status]')).toBeNull();
   expect(environment.host!.querySelector('[role=alert]')).toBeTruthy();
 });
 

@@ -1,4 +1,5 @@
-import { isEditorVectorDocumentData } from './vector-document';
+import { inspectEditorVectorCanvas, isEditorVectorDocumentData } from './vector-document';
+import { acceptsCanvasVersion, inspectCanvasContent } from './canvas-content';
 import { inspectEditorRasterCanvas } from './raster-state';
 import {
   DEFAULT_WINDOW_HEADER,
@@ -161,14 +162,50 @@ function isBrowserFrameState(value: unknown): boolean {
   );
 }
 
+function inspectRasterData(canvas: unknown) {
+  return inspectEditorRasterCanvas(
+    canvas,
+    (resource, kind): resource is string =>
+      isImageDataUrl(resource) && (kind === 'image' || resource.startsWith('data:image/png;'))
+  );
+}
+
+/** Use the same content version for proposed history entries and saved documents. */
+export function resolveEditorCanvasFormat(
+  canvas: unknown,
+  definitions: EditorDocument['vectorDefinitions']
+) {
+  const raster = inspectRasterData(canvas);
+  const vectors = inspectEditorVectorCanvas(canvas, new Set(Object.keys(definitions ?? {})));
+  if (!vectors.valid) throw new Error('Invalid editor vector metadata');
+  if (!raster.valid) throw new Error('Invalid editor raster metadata');
+  const compounds = inspectCanvasContent(canvas);
+  if (!compounds) throw new Error('Invalid editor compound shape');
+  const version: EditorDocument['version'] = compounds.hasFilterMasks
+    ? 8
+    : compounds.hasPixelMasks
+      ? 7
+      : compounds.hasMasks
+        ? 6
+        : compounds.hasCompounds
+          ? 5
+          : vectors.hasVectors
+            ? 4
+            : raster.hasRaster
+              ? 3
+              : 2;
+  return {
+    version,
+    ...(vectors.hasVectors && definitions ? { vectorDefinitions: definitions } : {}),
+  };
+}
+
 function hasValidRasterCanvas(canvasJson: string, version: unknown): boolean {
   try {
-    const result = inspectEditorRasterCanvas(
-      JSON.parse(canvasJson) as unknown,
-      (resource, kind): resource is string =>
-        isImageDataUrl(resource) && (kind === 'image' || resource.startsWith('data:image/png;'))
-    );
-    return result.valid && (version === 3 || version === 4 || !result.hasRaster);
+    const canvas: unknown = JSON.parse(canvasJson);
+    if (!acceptsCanvasVersion(canvas, version)) return false;
+    const result = inspectRasterData(canvas);
+    return result.valid && (version !== 2 || !result.hasRaster);
   } catch {
     return false;
   }
@@ -177,7 +214,13 @@ function hasValidRasterCanvas(canvasJson: string, version: unknown): boolean {
 export function isEditorDocument(value: unknown): value is EditorDocument {
   return (
     isRecord(value) &&
-    (value['version'] === 2 || value['version'] === 3 || value['version'] === 4) &&
+    (value['version'] === 2 ||
+      value['version'] === 3 ||
+      value['version'] === 4 ||
+      value['version'] === 5 ||
+      value['version'] === 6 ||
+      value['version'] === 7 ||
+      value['version'] === 8) &&
     isImageDataUrl(value['sourceImageData']) &&
     isNullableString(value['sourceName']) &&
     (value['displayName'] === undefined || isString(value['displayName'])) &&

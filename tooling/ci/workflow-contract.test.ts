@@ -4,9 +4,14 @@ import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 
+import { resultJobs } from './release-attempt.mjs';
+
 type Permissions = Record<string, 'none' | 'read' | 'write'>;
 
 interface WorkflowStep {
+  'continue-on-error'?: boolean;
+  shell?: string;
+  'working-directory'?: string;
   env?: Record<string, unknown>;
   if?: string;
   name?: string;
@@ -34,9 +39,12 @@ interface Workflow {
   permissions?: Permissions;
 }
 
+const REPORTS = '.github/workflows/_additional-reports.yml';
 const WORKFLOW_PATHS = [
+  REPORTS,
   '.github/workflows/_canonical-proof.yml',
   '.github/workflows/pr.yml',
+  '.github/workflows/prepare-version.yml',
   '.github/workflows/provenance.yml',
   '.github/workflows/provenance-finalize.yml',
   '.github/workflows/release.yml',
@@ -45,6 +53,7 @@ const WORKFLOW_PATHS = [
 ] as const;
 
 const CANONICAL = '.github/workflows/_canonical-proof.yml';
+const PREPARE = '.github/workflows/prepare-version.yml';
 const PR = '.github/workflows/pr.yml';
 const PROVENANCE = '.github/workflows/provenance.yml';
 const FINALIZE = '.github/workflows/provenance-finalize.yml';
@@ -78,7 +87,7 @@ function expectExactPermissions(job: WorkflowJob, expected: Permissions) {
 }
 
 describe('split workflow topology', () => {
-  it('has one exact reusable proof owner and five bounded public entrypoints', () => {
+  it('keeps the proof and additional reports private to their callers', () => {
     const actual = fs
       .readdirSync('.github/workflows')
       .filter((file) => file.endsWith('.yml'))
@@ -88,7 +97,9 @@ describe('split workflow topology', () => {
 
     const expectedTriggers: Record<string, string[]> = {
       [CANONICAL]: ['workflow_call'],
+      [REPORTS]: ['workflow_call'],
       [PR]: ['pull_request_target'],
+      [PREPARE]: ['workflow_dispatch'],
       [PROVENANCE]: ['schedule', 'workflow_dispatch'],
       [FINALIZE]: ['workflow_dispatch'],
       [RELEASE]: ['workflow_dispatch'],
@@ -109,7 +120,9 @@ describe('split workflow topology', () => {
     );
     expect(callers).toEqual([
       { path: PR, uses: REUSABLE_PROOF },
+      { path: PR, uses: './' + REPORTS },
       { path: PROVENANCE, uses: REUSABLE_PROOF },
+      { path: PROVENANCE, uses: './' + REPORTS },
       { path: SMOKE, uses: REUSABLE_PROOF },
     ]);
     expect(readWorkflow(PR).jobs['canonical-proof'].with).toMatchObject({
@@ -160,6 +173,26 @@ describe('split workflow topology', () => {
 });
 
 describe('release workflow topology', () => {
+  it('prepares only a patch on main through the existing version command', () => {
+    const workflow = readWorkflow(PREPARE);
+    expect(Object.keys(workflow.jobs)).toEqual(['prepare']);
+    const job = workflow.jobs.prepare;
+    expect(job.if).toBe("github.ref == 'refs/heads/main'");
+    expect(job.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
+    const steps = job.steps ?? [];
+    const step = steps.find((item) => item.name === 'Prepare version patch');
+    expect(step?.env).toEqual({ RELEASE_VERSION: '${{ inputs.version }}' });
+    expect(step?.run).toContain('npm run release:version -- "$RELEASE_VERSION"');
+    expect(step?.run).not.toContain('${{');
+    expect(step?.run).toContain('git diff --binary --full-index HEAD');
+    expect(steps.at(-1)?.with).toMatchObject({
+      name: 'version-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/version.patch',
+      'if-no-files-found': 'error',
+    });
+    expect(readSource(PREPARE)).not.toMatch(/git push|npm publish|secrets\./u);
+  });
+
   it('finalizes admitted proof without repeating canonical QA', () => {
     const finalizer = readWorkflow(FINALIZE);
     expect(Object.keys(finalizer.jobs)).toEqual(['finalize']);
@@ -194,6 +227,57 @@ describe('release workflow topology', () => {
     expect(String(upload?.with?.path)).toContain('finalizer-admission.json');
   });
 
+  it('uses the same publication controls in both jobs even when the tag is older', () => {
+    const { admission, publish } = readWorkflow(RELEASE).jobs;
+    for (const job of [admission, publish]) {
+      const steps = job.steps ?? [];
+      const checkout = steps.findIndex((step) => step.name === 'Check out release controls');
+      const setup = steps.findIndex(
+        (step) => step.uses === './build/release-control/.github/actions/setup-locked-node'
+      );
+      expect(steps[checkout]?.with).toEqual({
+        ref: '${{ github.sha }}',
+        path: 'build/release-control',
+        'persist-credentials': false,
+      });
+      expect(setup).toBeGreaterThan(checkout);
+      expect(steps[setup]?.with).toEqual({ 'repository-root': 'build/release-control' });
+    }
+    const script =
+      publish.steps?.find((step) => step.name === 'Publish immutable release')?.run ?? '';
+    for (const command of [
+      'release-policy',
+      'classify-release-state',
+      'upload-release-assets',
+      'verify-draft-release',
+      'verify-published-release',
+    ]) {
+      expect(script).toContain(`node build/release-control/tooling/ci/${command}.mjs`);
+    }
+    expect(script).not.toContain('node tooling/ci/');
+    const install = publish.steps?.find((step) => step.name === 'Install dependencies');
+    expect(install?.['working-directory']).toBe('build/release-control');
+    const checks = admission.steps?.find((step) => step.name === 'Verify release source');
+    expect(checks?.run).toContain(
+      'build/release-control/tooling/ci/resolve-run-artifact.mjs "$PROVENANCE_RUN_ID" "$finalized_prefix"'
+    );
+  });
+
+  it('retains the two image receipts for the release proof lifetime', () => {
+    const proof = readWorkflow(CANONICAL);
+    const receipts = proof.jobs['qa-image'].steps?.find((step) =>
+      String(step.with?.name).startsWith('candidate-image-use-')
+    );
+    const upload = proof.jobs['canonical-qa'].steps?.find((step) => step.name === 'Upload results');
+    expect(upload?.with?.['retention-days']).toBe(
+      "${{ github.event_name == 'pull_request_target' && 14 || 30 }}"
+    );
+    expect(receipts?.with?.['retention-days']).toBe(
+      "${{ env.PROOF_LANE == 'release' && github.event_name == 'workflow_dispatch' && " +
+        "github.ref == 'refs/heads/main' && !inputs.release_diagnostic && 30 || 9 }}"
+    );
+  });
+
   it('keeps deployment diagnostics read-only and publication environment-gated', () => {
     const release = readWorkflow(RELEASE);
     const diagnosticInput = (
@@ -215,10 +299,11 @@ describe('release workflow topology', () => {
     expect(release.jobs.publish.environment).toBe('release-publisher');
     expect(release.jobs.publish.if).toContain("github.ref == 'refs/heads/main'");
     expect(release.jobs.publish.if).toContain('!inputs.diagnostic');
-    for (const job of [release.jobs.admission, release.jobs.publish]) {
-      const setup = job.steps?.find((step) => step.uses === `.${LOCKED_NODE_ACTION}`);
-      expect(setup?.with).toBeUndefined();
-    }
+    const branchSetup = release.jobs.admission.steps?.find(
+      (step) => step.uses === `.${LOCKED_NODE_ACTION}`
+    );
+    expect(branchSetup?.if).toBe("github.ref != 'refs/heads/main' && inputs.diagnostic");
+    expect(branchSetup?.with).toBeUndefined();
     const branchCheckout = release.jobs.admission.steps?.find(
       (step) => step.name === 'Check out diagnostic candidate'
     );
@@ -226,10 +311,6 @@ describe('release workflow topology', () => {
       if: "github.ref != 'refs/heads/main' && inputs.diagnostic",
       uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     });
-    const controlCheckout = release.jobs.admission.steps?.find(
-      (step) => step.name === 'Check out release controls'
-    );
-    expect(controlCheckout?.with?.path).toBe('build/release-control');
     const admission = (release.jobs.admission.steps ?? []).map((step) => step.run ?? '').join('\n');
     const publication = (release.jobs.publish.steps ?? []).map((step) => step.run ?? '').join('\n');
     expect(publication).not.toContain('verify-release-assets.mjs');
@@ -252,15 +333,44 @@ describe('release workflow topology', () => {
     expect(admission).toContain(
       'cp build/release-finalized/attestations.json build/release-deployment/attestations.json'
     );
-    const provenanceAdmission = release.jobs.admission.steps?.find(
-      (step) => step.name === 'Verify release source'
+    const steps = release.jobs.admission.steps ?? [];
+    const signed = steps.findIndex((step) => step.name === 'Verify signed tag');
+    const setup = steps.findIndex(
+      (step) => step.uses === './build/release-control/.github/actions/setup-locked-node'
     );
-    expect(provenanceAdmission?.env?.RELEASE_POLICY_READ_TOKEN).toBe(
+    expect(steps[setup]?.with).toEqual({ 'repository-root': 'build/release-control' });
+    expect(steps[setup]?.if).toBe("github.ref == 'refs/heads/main'");
+    expect(signed).toBeGreaterThan(setup);
+    expect(signed).toBeLessThan(steps.findIndex((step) => step.name === 'Install dependencies'));
+    expect(steps[signed]?.env?.GH_TOKEN).toBe(
       '${{ secrets.RELEASE_POLICY_TOKEN || secrets.GITHUB_TOKEN }}'
     );
-    expect(provenanceAdmission?.run).toContain('GH_TOKEN="$RELEASE_POLICY_READ_TOKEN"');
+    expect(steps[signed]?.run).toContain(
+      'node build/release-control/tooling/ci/release-policy.mjs'
+    );
+    expect(steps.find((step) => step.name === 'Check out release tag')?.with?.ref).toBe(
+      'refs/tags/${{ inputs.release_tag }}'
+    );
+    expect(release.jobs.publish.steps?.[0]?.with?.ref).toBe(
+      '${{ needs.admission.outputs.release-sha }}'
+    );
+    expect(admission).toContain('post-proof-classifier.mjs "$release_sha" "$control_sha"');
+    expect(admission).toContain('test "${finalized_name##*-}" = "$finalizer_attempt"');
+    expect(admission).toContain(
+      'finalize-image-receipts.mjs build/image-use "$release_sha" "$tree" "$source_run_id" "$source_attempt"'
+    );
+    expect(admission).toContain(
+      '.images.qa == $images.qaDigest and .images.controller == $images.controllerDigest'
+    );
+    expect(publication).toContain('test "$digest" = "$DEPLOYMENT_DIGEST"');
+    const verify = publication.indexOf('sha256sum --strict -c SHA256SUMS');
+    expect(verify).toBeGreaterThan(0);
+    expect(verify).toBeLessThan(publication.indexOf('gh api --method DELETE'));
+    expect(verify).toBeLessThan(publication.indexOf('upload-release-assets.mjs'));
     expect(admission).toContain('.display_title == "Release diagnostics"');
-    expect(admission).toContain('.name == "Diagnostic result"');
+    expect(admission).toContain(
+      'release-attempt.mjs diagnostic "$source_run_id" "$source_attempt"'
+    );
     expect(admission).toContain('prepare-release-assets.mjs');
     expect(admission).toContain('sniptale-branch-diagnostic-release-admission');
     expect(admission).toContain('deferred-to-main');
@@ -276,7 +386,7 @@ describe('release workflow topology', () => {
     expect(readWorkflow(PROVENANCE).jobs['canonical-proof'].secrets).toBe('inherit');
     expect(readWorkflow(PR).jobs['canonical-proof'].secrets).toBeUndefined();
     expect(readWorkflow(SMOKE).jobs['canonical-smoke'].secrets).toBeUndefined();
-    for (const path of [CANONICAL, PR, FINALIZE, RELEASE, MAINTENANCE, SMOKE]) {
+    for (const path of [CANONICAL, REPORTS, PR, FINALIZE, RELEASE, MAINTENANCE, SMOKE]) {
       expect(readSource(path), path).not.toMatch(/\bsecrets\s*:\s*inherit\b/u);
     }
   });
@@ -305,7 +415,11 @@ describe('release workflow topology', () => {
 
   it('exposes the exact stable PR required-check boundary', () => {
     const workflow = readWorkflow(PR);
-    expect(Object.keys(workflow.jobs)).toEqual(['canonical-proof', 'pr-gate']);
+    expect(Object.keys(workflow.jobs)).toEqual([
+      'canonical-proof',
+      'pr-gate',
+      'additional-reports',
+    ]);
     expect(workflow.jobs['pr-gate']).toMatchObject({
       name: 'pr-gate',
       permissions: {},
@@ -361,17 +475,19 @@ describe('workflow supply-chain and privilege contracts', () => {
         expect(uses, `${path}: ${uses}`).toMatch(/^[^@\s]+@[a-f0-9]{40}$/u);
       }
     }
-    expect(readSource(LOCKED_NODE_ACTION_PATH)).toMatch(/uses: actions\/setup-node@[a-f0-9]{40}/u);
+    expectLockedNodeAction(readSource(LOCKED_NODE_ACTION_PATH));
   });
 
   it('keeps each job at its exact permission ceiling', () => {
     const canonical = readWorkflow(CANONICAL).jobs;
+    const reports = readWorkflow(REPORTS).jobs;
+    expect(Object.keys(reports)).toEqual(['advisory-artifacts']);
+    expectExactPermissions(reports['advisory-artifacts'], { contents: 'read' });
     const canonicalPermissions: Record<string, Permissions> = {
       'fast-classifier': { actions: 'read', contents: 'read' },
       'qa-image': { contents: 'read', packages: 'write' },
       provision: { contents: 'read', packages: 'read' },
       'canonical-qa': { actions: 'read', contents: 'read' },
-      'advisory-artifacts': { contents: 'read' },
       'infrastructure-smoke': { contents: 'read', packages: 'read' },
       'trusted-admission': { actions: 'read', contents: 'read' },
       cleanup: { actions: 'read', contents: 'read', packages: 'read' },
@@ -480,22 +596,96 @@ describe('publication proof ownership', () => {
   });
 });
 
-describe('repository Node entrypoint runtime parity', () => {
-  it('verifies the exact locked Node, npm, npx, and paths before every repository entrypoint', () => {
-    const action = readSource(LOCKED_NODE_ACTION_PATH);
-    expect(action).toContain('node-version-file: ${{ inputs.repository-root }}/.nvmrc');
-    expect(action).toContain('package-manager-cache: false');
-    expect(action).toContain('npm install --global "npm@$npm_version"');
-    expect(action).toContain('(cd "${RUNNER_TEMP:?}" && npm install --global');
-    expect(action).toContain('tooling/ci/runtime-parity.mjs');
-    expect(action).toContain('tooling/configs/ci/toolchain.lock.json');
+function expectLockedNodeAction(action: string) {
+  const { runs } = YAML.parse(action) as { runs: { using: string; steps: WorkflowStep[] } };
+  expect(runs.using).toBe('composite');
+  const { steps } = runs;
+  for (const { uses } of steps) {
+    if (uses && !uses.startsWith('./')) expect(uses).toMatch(/^[^@\s]+@[a-f0-9]{40}$/u);
+  }
+  const setup = steps.filter((step) => step.uses?.startsWith('actions/setup-node@'));
+  expect(setup).toHaveLength(1);
+  expect(setup[0].with).toMatchObject({
+    'node-version-file': '${{ inputs.repository-root }}/.nvmrc',
+    'package-manager-cache': false,
+  });
+  const parity = steps.filter((step) => step.run?.includes('tooling/ci/runtime-parity.mjs'));
+  expect(parity).toHaveLength(1);
+  expect(steps.indexOf(parity[0])).toBeGreaterThan(steps.indexOf(setup[0]));
+  for (const step of [setup[0], parity[0]]) {
+    expect(step.if).toBeUndefined();
+    expect(step['continue-on-error'] ?? false).toBe(false);
+  }
+  expect(parity[0].shell).toBe('bash');
+  expect(parity[0].env?.SNIPTALE_REPOSITORY_ROOT).toBe('${{ inputs.repository-root }}');
+  const commands = parity[0].run!.split('\n').map((line) => line.trim());
+  const lock = commands.indexOf(
+    'lock="$SNIPTALE_REPOSITORY_ROOT/tooling/configs/ci/toolchain.lock.json"'
+  );
+  expect(lock).toBeGreaterThanOrEqual(0);
+  expect(commands.filter(Boolean)).toEqual([
+    'set -euo pipefail',
+    'lock="$SNIPTALE_REPOSITORY_ROOT/tooling/configs/ci/toolchain.lock.json"',
+    'runtime="$SNIPTALE_REPOSITORY_ROOT/tooling/ci/npm-runtime.mjs"',
+    'npm_dir=$(mktemp -d "${RUNNER_TEMP:?}/sniptale-npm.XXXXXXXX")',
+    'cp "$SNIPTALE_REPOSITORY_ROOT/tooling/configs/ci/npm/"{package.json,package-lock.json} "$npm_dir/"',
+    'node "$runtime" "$npm_dir" "$lock" --check-inputs',
+    '(cd "$npm_dir" && npm ci --ignore-scripts --no-audit --no-fund)',
+    'node "$runtime" "$npm_dir" "$lock"',
+    'export PATH="$npm_dir/node_modules/.bin:$PATH"',
+    'node "$runtime" "$npm_dir" "$lock" --check-environment',
+    'mkdir -p "$SNIPTALE_REPOSITORY_ROOT/build/runtime-parity"',
+    'node "$SNIPTALE_REPOSITORY_ROOT/tooling/ci/runtime-parity.mjs" "$lock" \\',
+    '> "$SNIPTALE_REPOSITORY_ROOT/build/runtime-parity/hosted.json"',
+    'echo "$npm_dir/node_modules/.bin" >> "$GITHUB_PATH"',
+  ]);
+}
 
+describe('repository Node entrypoint runtime parity', () => {
+  it('rejects an inactive, malformed or reordered setup and verification step', () => {
+    const source = readSource(LOCKED_NODE_ACTION_PATH);
+    const { runs } = YAML.parse(source) as { runs: { steps: WorkflowStep[] } };
+    const setup = runs.steps.find((step) => step.uses?.startsWith('actions/setup-node@'))!;
+    const verify = runs.steps.find((step) => step.run?.includes('tooling/ci/runtime-parity.mjs'))!;
+    const composite = (...steps: WorkflowStep[]) =>
+      YAML.stringify({ runs: { using: 'composite', steps } });
+    const cases = [
+      YAML.stringify({ runs: { ...runs, using: 'node20' } }),
+      composite({ ...setup, uses: 'actions/setup-node@main' }, verify) + '# uses: ' + setup.uses,
+      composite({ ...setup, uses: setup.uses + 'extra' }, verify),
+      composite({ ...setup, if: 'false' }, verify),
+      composite(setup, { ...verify, if: 'false' }),
+      composite(setup, { ...verify, 'continue-on-error': true }),
+      composite(setup, { ...verify, run: verify.run!.replace(/^\s*node /mu, '# node ') }),
+      composite(setup, {
+        ...verify,
+        run: verify.run!.replace('--ignore-scripts', '--ignore-scripts=false'),
+      }),
+      composite(setup, {
+        ...verify,
+        run: verify.run!.replace('--check-environment', '--check-inputs'),
+      }),
+      composite(setup, { ...verify, run: verify.run!.replace('mktemp -d', 'echo') }),
+      composite(verify, setup),
+    ];
+    expectLockedNodeAction(composite(setup, verify));
+    expectLockedNodeAction(source);
+    for (const [index, candidate] of cases.entries()) {
+      expect(candidate).not.toBe(source);
+      expect(() => expectLockedNodeAction(candidate), 'mutation ' + index).toThrow();
+    }
+  });
+
+  it('verifies the exact locked Node, npm, npx, and paths before every repository entrypoint', () => {
+    expectLockedNodeAction(readSource(LOCKED_NODE_ACTION_PATH));
     for (const path of WORKFLOW_PATHS) {
       const workflow = readWorkflow(path);
       for (const [jobName, job] of Object.entries(workflow.jobs)) {
         const steps = job.steps ?? [];
         const firstNodeEntry = steps.findIndex((step) =>
-          /\bnode (?:\.\.\/)?(?:candidate\/|trusted-control\/)?tooling\//u.test(step.run ?? '')
+          /\bnode (?:\.\.\/)?(?:candidate\/|trusted-control\/|build\/release-control\/)?tooling\//u.test(
+            step.run ?? ''
+          )
         );
         if (firstNodeEntry < 0) continue;
 
@@ -514,35 +704,19 @@ describe('repository Node entrypoint runtime parity', () => {
 });
 
 it('completes every dedicated npm installation before publishing or using its CLI', () => {
-  let installations = 0;
-  for (const file of [CANONICAL, RELEASE, FINALIZE]) {
-    const workflow = readWorkflow(file);
-    for (const job of Object.values(workflow.jobs)) {
+  expectLockedNodeAction(readSource(LOCKED_NODE_ACTION_PATH));
+  for (const file of WORKFLOW_PATHS) {
+    for (const job of Object.values(readWorkflow(file).jobs)) {
+      let verified = false;
       for (const step of job.steps ?? []) {
+        if (step.uses?.endsWith(LOCKED_NODE_ACTION)) verified = true;
         const script = step.run ?? '';
-        if (
-          !/npm ci --ignore-scripts --prefix (?:candidate\/)?tooling\/configs\/ci\/npm(?:\s|$)/u.test(
-            script
-          )
-        )
-          continue;
-        installations += 1;
-        const installation = script.indexOf('npm ci --ignore-scripts --prefix');
-        const normalization = script.indexOf('npm-runtime.mjs');
-        expect(normalization, file).toBeGreaterThan(installation);
-        expect(normalization, file).toBeLessThan(script.indexOf('>> "$GITHUB_PATH"'));
-        if (script.includes('npm ci --ignore-scripts\n')) {
-          expect(script, file).toContain(
-            'export PATH="$GITHUB_WORKSPACE/tooling/configs/ci/npm/node_modules/.bin:$PATH"'
-          );
-          expect(script.indexOf('export PATH='), file).toBeLessThan(
-            script.lastIndexOf('npm ci --ignore-scripts')
-          );
-        }
+        expect(script, file).not.toContain('tooling/configs/ci/npm');
+        expect(script, file).not.toContain('tooling/ci/npm-runtime.mjs');
+        if (/^\s*npm\s+ci\b/mu.test(script)) expect(verified, file).toBe(true);
       }
     }
   }
-  expect(installations).toBe(4);
 });
 
 it('keeps readable pipeline labels aligned with exact release admission checks', () => {
@@ -561,14 +735,16 @@ it('keeps readable pipeline labels aligned with exact release admission checks',
   const proof = readWorkflow(CANONICAL);
   const nested = `${provenance.jobs['canonical-proof'].name} / ${proof.jobs['release-provenance-gate'].name}`;
   expect(nested).toBe('Checks / Release result');
+  expect(resultJobs.source).toEqual([nested, provenance.jobs['release-provenance-gate'].name]);
+  expect(resultJobs.finalizer).toEqual([readWorkflow(FINALIZE).jobs.finalize.name]);
+  expect(resultJobs.diagnostic).toEqual([provenance.jobs['diagnostic-gate'].name]);
   for (const path of [RELEASE, FINALIZE]) {
-    expect(readSource(path)).toContain(`.name == "${nested}"`);
+    expect(readSource(path)).toContain('release-attempt.mjs source');
+    expect(readSource(path)).not.toContain('jobs?filter=all');
     expect(readSource(path)).toContain('.display_title == "Release checks"');
   }
-  expect(readSource(FINALIZE)).toContain(
-    `.name == "${provenance.jobs['release-provenance-gate'].name}"`
-  );
-  expect(readSource(RELEASE)).toContain(`.name == "${readWorkflow(FINALIZE).jobs.finalize.name}"`);
+  expect(readSource(FINALIZE)).toContain('test "$proof_attempt" = "$image_attempt"');
+  expect(readSource(RELEASE)).toContain('release-attempt.mjs finalizer');
   expect(readSource(RELEASE)).toContain('.display_title == "Prepare release"');
 });
 
@@ -624,4 +800,67 @@ it('attests the separately distributed dependency source archive', () => {
   expect(attestation?.with?.['subject-path']).toContain(
     'build/release-proof/release-assets/sniptale-dependency-source-*.zip'
   );
+});
+
+it('keeps additional reports downstream of PR, scheduled and manual mandatory results', () => {
+  const canonical = readWorkflow(CANONICAL);
+  expect(canonical.jobs['advisory-artifacts']).toBeUndefined();
+  expect(canonical.on).toMatchObject({
+    workflow_call: {
+      outputs: {
+        'reports-ready': {
+          value: '${{ jobs.canonical-qa.outputs.reports-ready }}',
+        },
+      },
+    },
+  });
+  expect(canonical.jobs['canonical-qa']).toMatchObject({
+    outputs: { 'reports-ready': '${{ steps.reports.outputs.ready }}' },
+  });
+  expect(canonical.jobs['canonical-qa'].steps?.at(-1)).toMatchObject({
+    id: 'reports',
+    if: 'success()',
+    run: `echo 'ready=true' >> "$GITHUB_OUTPUT"`,
+  });
+  const calls = readWorkflow(REPORTS);
+  expect(calls.on).toEqual({ workflow_call: null });
+  expect(calls.jobs['advisory-artifacts'].environment).toBeUndefined();
+  expect(calls).toMatchObject({
+    env: {
+      CANDIDATE_SHA: '${{ github.event.pull_request.head.sha || github.sha }}',
+      TRUSTED_CONTROL_SHA: '${{ github.event.pull_request.base.sha || github.sha }}',
+      PROOF_LANE: "${{ github.event_name == 'pull_request_target' && 'proof' || 'release' }}",
+    },
+  });
+  expect(readSource(REPORTS)).toContain(
+    'advisory-evidence-${{ env.CANDIDATE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}'
+  );
+  for (const gate of ['pr-gate', 'release-provenance-gate', 'release-diagnostic-gate']) {
+    expect(canonical.jobs[gate].needs).toEqual([
+      'fast-classifier',
+      'qa-image',
+      'provision',
+      'canonical-qa',
+      'trusted-admission',
+      'cleanup',
+    ]);
+  }
+  for (const [file, gates] of [
+    [PR, ['pr-gate']],
+    [PROVENANCE, ['release-provenance-gate', 'diagnostic-gate']],
+  ] as const) {
+    const { jobs } = readWorkflow(file);
+    const reports = jobs['additional-reports'];
+    expect(reports.needs).toEqual(['canonical-proof', ...gates]);
+    expect(reports.uses).toBe('./.github/workflows/_additional-reports.yml');
+    expect(reports.secrets).toBeUndefined();
+    expect(reports.permissions).toEqual({ contents: 'read' });
+    expect(reports.if).toContain("needs.canonical-proof.outputs.reports-ready == 'true'");
+    for (const gate of gates) {
+      expect(jobs[gate].needs).toBe('canonical-proof');
+      expect(reports.if).toContain('needs.' + gate + ".result == 'success'");
+    }
+    for (const job of Object.values(jobs))
+      expect(job.needs ?? []).not.toContain('additional-reports');
+  }
 });

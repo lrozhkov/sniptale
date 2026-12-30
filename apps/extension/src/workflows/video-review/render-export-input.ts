@@ -18,7 +18,7 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 /** Caller-owned inputs shared by ordinary and presentation frame export. */
 export interface ReviewFrameExportInput {
   recordingHistory?: ReviewRecordingRenderSource;
-  /** Full immutable export only; probes and adaptive exports never retain rendered chunks. */
+  /** Full immutable export only; probes never retain rendered chunks. */
   checkpoint?: ReviewExportCheckpointIdentity;
   cursorFacts?: {
     facts:

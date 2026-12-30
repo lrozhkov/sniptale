@@ -9,7 +9,9 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { Save } from 'lucide-react';
+import { RefreshCw, Save } from 'lucide-react';
+import { isLibraryFont } from '@sniptale/runtime-contracts/validation/text';
+import { prepareLibraryFonts } from '../../workflows/fonts/prepare';
 import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import {
   captureReviewTextTemplate,
@@ -38,8 +40,16 @@ type Editor = { id: string; name: string } & (
   | { type: 'create'; afterDeletion: string | null }
   | { type: 'update'; previous: string; targetName: string }
 );
-function TemplateSample({ template }: { template: ReviewTextTemplate }) {
+export function TemplateSample({ template }: { template: ReviewTextTemplate }) {
   const { appearance, color } = template;
+  useEffect(() => {
+    if (!isLibraryFont(appearance.family)) return;
+    const controller = new AbortController();
+    void prepareLibraryFonts([appearance.family], { signal: controller.signal }).catch(
+      () => undefined
+    );
+    return () => controller.abort();
+  }, [appearance.family]);
   const { background, shadow, outline } = appearance;
   const style: CSSProperties = {
     fontFamily: reviewTextPreferredFont(appearance.family),
@@ -960,6 +970,7 @@ export function useReviewAnnotationTextTemplates(
   };
   const reload = catalog.status === 'unavailable' && (
     <ReviewButton
+      leadingIcon={RefreshCw}
       label={translate('gallery.videoReview.annotationTextTemplatesReloadList')}
       className={reviewTextButtonClassName}
       disabled={pending}

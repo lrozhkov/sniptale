@@ -3,6 +3,9 @@ import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import { VideoReview } from './index';
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
+import * as aiSettings from '../../workflows/ai-settings/query';
+import * as audioContracts from '../../contracts/ai/audio';
+import * as textVoice from '../../workflows/video-review/text-voice';
 import * as audioPlaybackEngine from '../../workflows/video-review/audio-playback-engine';
 import { FakeEngine } from './review-audio-runtime.test-support';
 import * as projectInfo from './project-info';
@@ -43,6 +46,11 @@ vi.mock('../../workflows/video-review/media-index', () => ({
     format === 'mp4' ? ['avc'] : ['vp9', 'vp8']
   ),
 }));
+// The fixture has one recording. Avoid an unrelated camera lookup in the absent media library.
+vi.mock('../../workflows/video-review/webcam-source', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/webcam-source')>()),
+  findReviewWebcam: async () => null,
+}));
 vi.mock('../../workflows/video-review/source', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workflows/video-review/source')>()),
   loadVideoReviewSource: integration.load,
@@ -64,6 +72,14 @@ vi.mock('../persistence/review-workspaces/store', async (importOriginal) => ({
   readVideoWorkspace: integration.read,
 }));
 vi.mock('../../workflows/video-review/audio-import', () => ({
+  prepareReviewAudio: async () => ({
+    assetId: 'project-asset:direct-voice',
+    duration: 1,
+    protect: async () => undefined,
+    publish: async () => undefined,
+    cancel: async () => undefined,
+    discard: async () => undefined,
+  }),
   importReviewAudio: vi.fn(
     async (args: {
       attach(assetId: string, duration: number): Promise<void>;
@@ -139,7 +155,7 @@ async function dragRange(
 
 async function selectTrack(
   host: HTMLElement,
-  track: 'source' | 'zoom' | 'originalAudio' | 'mouse'
+  track: 'source' | 'zoom' | 'originalAudio' | 'mouse' | 'voiceover'
 ) {
   await act(async () =>
     host
@@ -507,6 +523,91 @@ vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
 }));
 
+it('opens direct voiceover from the track, selects the clip and opens its hidden subtitles', async () => {
+  const fixture = createEditorFixture(integration);
+  const { host, root, click, back } = fixture;
+  try {
+    vi.spyOn(audioPlaybackEngine, 'createReviewAudioEngine').mockImplementation(
+      () => new FakeEngine()
+    );
+    vi.spyOn(aiSettings, 'requestAIScenarioModelSelection').mockResolvedValue({
+      scenario: 'gallery-speech',
+      remembered: null,
+      resolution: { status: 'initial', modelId: 'model', previousSelection: null, reason: null },
+      globalSystemPrompt: '',
+      providers: [
+        {
+          id: 'provider',
+          name: 'Local',
+          incarnation: 'first',
+          destinationBinding: 'sha256:' + 'a'.repeat(64),
+          connectionType: 'openai-compatible',
+          destinationKind: 'local-custom',
+          hasStoredApiKey: false,
+          createdAt: 1,
+        },
+      ],
+      models: [
+        {
+          id: 'model',
+          providerId: 'provider',
+          modelCode: 'tts',
+          displayName: 'Voice',
+          operation: 'speech',
+          audio: { speech: { voiceId: 'voice', responseFormat: 'mp3' } },
+        },
+      ],
+    });
+    vi.spyOn(aiSettings, 'rememberAIScenarioModelSelection').mockResolvedValue(undefined);
+    vi.spyOn(audioContracts, 'draftSpeechHash').mockResolvedValue('sha256:' + 'b'.repeat(64));
+    vi.spyOn(textVoice, 'cleanupReviewTextVoicePreview').mockResolvedValue(undefined);
+    vi.spyOn(textVoice, 'prepareReviewSpeechTake').mockImplementation(
+      async (_session, _signal, start, basis) => ({
+        ...basis,
+        clipId: 'first-take',
+        scope: start.scope,
+        duration: 1,
+        blob: new Blob(['audio'], { type: 'audio/mpeg' }),
+        url: 'blob:direct',
+        staged: { id: 'staged', mimeType: 'audio/mpeg', size: 5 },
+        textSnapshot: { ...basis.textSnapshot, end: 1 },
+      })
+    );
+    await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={back} />));
+    await click('advancedEditing');
+    await selectTrack(host, 'voiceover');
+    await click('aiVoiceover');
+    const panel = '[data-ui="gallery.videoReview.aiVoiceover"]';
+    expect(document.activeElement).toBe(host.querySelector(panel + ' textarea'));
+    await fixture.fill('Show this line');
+    await click('aiVoiceoverSubtitles');
+    await click(
+      fixture.liveSession.getSnapshot().autosaveEnabled
+        ? 'aiVoiceoverGenerate'
+        : 'textVoiceSaveStart'
+    );
+    expect(host.querySelector(panel + ' audio')).not.toBeNull();
+    await click('speechApply');
+    expect(host.querySelector(panel)).toBeNull();
+    expect(host.querySelector('[data-audio-id="first-take"][aria-pressed="true"]')).not.toBeNull();
+    const issue = host.querySelector('[data-review-issue="direct-voice-subtitles"]');
+    expect(issue?.textContent).toContain('gallery.videoReview.aiVoiceoverHidden');
+    const accepted = fixture.snapshot.workspace.history;
+    await act(async () =>
+      issue!
+        .querySelector<HTMLButtonElement>('button[aria-label="gallery.videoReview.textTrack"]')!
+        .click()
+    );
+    const text = host.querySelector('[data-ui="gallery.videoReview.textDocument"]');
+    expect(text?.closest('[hidden]')).toBeNull();
+    expect(text?.textContent).toContain('Show this line');
+    expect(host.textContent).not.toContain('gallery.videoReview.aiVoiceoverHidden');
+    expect(fixture.snapshot.workspace.history).toEqual(accepted);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 it('isolates editing controls while the voiceover tab is open and restores them on close', async () => {
   const fixture = createEditorFixture(integration);
   const { host, root, click, back } = fixture;
@@ -663,8 +764,13 @@ it('coalesces mixed edits to one idle save with distinct Undo steps', async () =
     expect(fixture.liveSession.getSnapshot().document.advancedContent.zoom.regions).toHaveLength(0);
     expect(fixture.publication).toHaveBeenCalledTimes(1);
   } finally {
-    await fixture.cleanup();
-    vi.useRealTimers();
+    try {
+      await fixture.cleanup();
+      // Let jsdom finish its queued render before discarding the simulated clock.
+      await vi.runOnlyPendingTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
   }
 });
 

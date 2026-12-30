@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Canvas, Rect } from 'fabric';
-import { Image as CanvasImage } from 'canvas';
+import { Image as CanvasImage } from '@napi-rs/canvas';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultSimplifySettings } from '../../features/simplify/settings';
 import { createEditorDrawingSimplifyObject, sampleEditorSimplifyRegion } from './object/simplify';
@@ -50,7 +50,7 @@ function fixture(bounds = { x: 100, y: 9000, width: 200, height: 80 }) {
   });
   return { canvas, drawing, object };
 }
-it('captures native pixels under a small region on an oversized document without upper layers', () => {
+it('captures native pixels under a small region on an oversized document without upper layers', async () => {
   const { canvas, drawing, object } = fixture();
   const viewport = [...canvas.viewportTransform];
   const dimensions = { width: canvas.width, height: canvas.height };
@@ -64,6 +64,7 @@ it('captures native pixels under a small region on an oversized document without
   vi.stubGlobal('Image', CanvasImage);
   const decoded = new Image();
   decoded.src = source.dataUrl;
+  await decoded.decode();
   const pixels = document.createElement('canvas');
   pixels.width = source.width;
   pixels.height = source.height;

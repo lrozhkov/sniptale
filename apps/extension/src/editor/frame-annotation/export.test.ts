@@ -4,13 +4,20 @@ import { createFrameAnnotationProxy } from './proxy';
 import { createFabricCanvasFixture } from '../testing/fabric-canvas.test-support';
 import { EditorCanvas } from '../document/canvas-surface/render-region';
 import { createDefaultRichShapeObject } from '../../features/editor/document/rich-shape';
+import { LibraryFontUnavailable } from '../../workflows/fonts/prepare';
+import { translate } from '../../platform/i18n';
 
 const mocks = vi.hoisted(() => ({
+  prepareFonts: vi.fn<() => Promise<void>>(async () => undefined),
   blobToDataUrl: vi.fn(async () => 'data:image/png;base64,final'),
   dataUrlToBlob: vi.fn(async () => new Blob(['base'], { type: 'image/png' })),
   rasterize: vi.fn(),
   renderCanvas: vi.fn(async () => new Blob(['base'], { type: 'image/png' })),
   showToast: vi.fn(),
+}));
+vi.mock('../../workflows/fonts/prepare', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../workflows/fonts/prepare')>()),
+  prepareLibraryFonts: mocks.prepareFonts,
 }));
 
 vi.mock('../controller/document/export', async (importOriginal) => ({
@@ -67,6 +74,60 @@ it('delegates directly when the Fabric canvas is unavailable', async () => {
     })
   ).resolves.toBe('data:image/png;base64,final');
   expect(mocks.renderCanvas).toHaveBeenCalledWith(null, { format: 'png', quality: 100 });
+});
+
+it('blocks missing visible fonts before encoding and allows a retry after the layer is hidden', async () => {
+  const { canvas, object } = createCanvas();
+  const shape = createDefaultRichShapeObject();
+  object.sniptaleType = 'rich-shape';
+  object.sniptaleRichShape = {
+    ...shape,
+    text: { ...shape.text, fontFamily: 'face-jetbrains', content: 'Aa' },
+  };
+  mocks.prepareFonts.mockRejectedValueOnce(new LibraryFontUnavailable());
+  const options = {
+    canvas: createFabricCanvasFixture(canvas),
+    canvasDocumentSize: { width: 200, height: 100 },
+    renderOptions: { format: 'png' as const, quality: 100 },
+  };
+  await expect(renderEditorWithFrameAnnotations(options)).rejects.toThrow(
+    translate('fonts.unavailable')
+  );
+  expect(mocks.prepareFonts).toHaveBeenCalledWith(['face-jetbrains'], { strict: true });
+  expect(mocks.renderCanvas).not.toHaveBeenCalled();
+  expect(mocks.rasterize).not.toHaveBeenCalled();
+  object.visible = false;
+  await expect(renderEditorWithFrameAnnotations(options)).resolves.toBe(
+    'data:image/png;base64,final'
+  );
+  expect(mocks.prepareFonts).toHaveBeenCalledOnce();
+  expect(mocks.rasterize).toHaveBeenCalledOnce();
+});
+
+it('refuses to publish a different document after deferred font preparation', async () => {
+  const { canvas, object } = createCanvas();
+  const shape = createDefaultRichShapeObject();
+  object.sniptaleType = 'rich-shape';
+  object.sniptaleRichShape = {
+    ...shape,
+    text: { ...shape.text, fontFamily: 'face-golos', content: 'Aa' },
+  };
+  const delay = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  mocks.prepareFonts.mockImplementationOnce(() => {
+    started.resolve();
+    return delay.promise;
+  });
+  const operation = renderEditorWithFrameAnnotations({
+    canvas: createFabricCanvasFixture(canvas),
+    canvasDocumentSize: { width: 200, height: 100 },
+    renderOptions: { format: 'png', quality: 100 },
+  });
+  await started.promise;
+  object.left += 2;
+  delay.resolve();
+  await expect(operation).rejects.toThrow('changed while loading fonts');
+  expect(mocks.renderCanvas).not.toHaveBeenCalled();
 });
 
 it('keeps the active frame draft during presentation rendering and finalizes it for export', async () => {

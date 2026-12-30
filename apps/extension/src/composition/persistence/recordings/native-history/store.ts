@@ -1,3 +1,4 @@
+import { guardHistoryCommit, matchesHistoryScope } from './source-binding';
 import { verifyNativeRecordingBody } from './video-body';
 import { isCursorTrajectoryDescriptor } from '../../../../features/video/project/cursor-trajectory/records';
 import { isRecordingEventsDescriptor } from '../../../../features/video/project/recording-events/records';
@@ -35,6 +36,7 @@ import {
   type NativeRecordingHistoryParent,
   type NativeHistoryPullUpdate,
   type NativeHistoryPublicationGrant,
+  type NativeSetHistoryScope,
 } from './contracts';
 
 /** Updates the history field while retaining the complete operational parent. */
@@ -88,13 +90,28 @@ async function admitRoot(
     NativeRecordingHistoryOffer,
     'recordingId' | 'controllerLeaseId' | 'videoSha256' | 'width' | 'height'
   >,
-  allowUnverifiedBody = false
+  allowUnverifiedBody = false,
+  scope?: NativeSetHistoryScope
 ) {
   const parent: unknown = await tx
     .objectStore(NATIVE_TRANSFER_SESSIONS_STORE)
     .get(offer.recordingId);
-  if (!isNativeRecordingHistoryParent(parent) || parent.id !== offer.recordingId)
+  if (
+    !isNativeRecordingHistoryParent(parent) ||
+    parent.id !== offer.recordingId ||
+    !matchesHistoryScope(parent, scope)
+  )
     throw new NativeRecordingHistoryError('missing');
+  if (scope) {
+    await scope.check(tx);
+    const intent = parent.metadata.history;
+    if (
+      intent !== undefined &&
+      (!isNativeRecordingHistoryIntent(intent) ||
+        !exactHistoryDescriptors(scope.offer, intent.cursor?.descriptor, intent.events?.descriptor))
+    )
+      throw new NativeRecordingHistoryError('conflict');
+  }
   if (
     parent.controllerLeaseId !== offer.controllerLeaseId ||
     parent.sha256 !== offer.videoSha256 ||
@@ -165,14 +182,25 @@ function requireCurrentIntent(
 const sameDescriptor = (left: object, right: object) =>
   JSON.stringify(Object.entries(left).sort()) === JSON.stringify(Object.entries(right).sort());
 
+function exactHistoryDescriptors(
+  offer: NativeRecordingHistoryOffer,
+  cursor: object | undefined,
+  events: object | undefined
+) {
+  const match = (a?: object, b?: object) => (a && b ? sameDescriptor(a, b) : a === b);
+  return match(offer.cursorTrajectory, cursor) && match(offer.recordingEvents, events);
+}
+
 /** The completed video parent owns the intent before any asynchronous private writer begins. */
 export function createNativeRecordingHistoryStore(
   dependencies: NativeRecordingHistoryDependencies = {
     database: initDB,
     mintGeneration: () => crypto.randomUUID(),
     now: Date.now,
-  }
+  },
+  scope?: NativeSetHistoryScope
 ) {
+  const stores = scope ? [...new Set([...intentStores, ...scope.stores])] : intentStores;
   async function verifiedBodyReceipt(recordingId: string) {
     const db = await dependencies.database();
     const read = async () => {
@@ -226,6 +254,14 @@ export function createNativeRecordingHistoryStore(
     };
   }
   return {
+    async setParentLease() {
+      if (!scope) throw new NativeRecordingHistoryError('missing');
+      const db = await dependencies.database();
+      const raw: unknown = await db.get(NATIVE_TRANSFER_SESSIONS_STORE, scope.offer.recordingId);
+      if (!isNativeRecordingHistoryParent(raw) || !matchesHistoryScope(raw, scope))
+        throw new NativeRecordingHistoryError('missing');
+      return raw.controllerLeaseId;
+    },
     async videoReceipt(recordingId: string) {
       return (await verifiedBodyReceipt(recordingId)).receipt;
     },
@@ -234,6 +270,7 @@ export function createNativeRecordingHistoryStore(
       const raw: unknown = await db.get(NATIVE_TRANSFER_SESSIONS_STORE, recordingId);
       if (raw === undefined) return null;
       if (!isNativeRecordingHistoryParent(raw)) throw new NativeRecordingHistoryError('invalid');
+      if (!matchesHistoryScope(raw, scope)) return null;
       const intent = raw.metadata.history;
       if (intent === undefined) return null;
       if (!isNativeRecordingHistoryIntent(intent) || intent.recordingId !== recordingId)
@@ -245,8 +282,8 @@ export function createNativeRecordingHistoryStore(
         throw new NativeRecordingHistoryError('invalid');
       expected = structuredClone(expected);
       const db = await dependencies.database();
-      const tx = db.transaction(intentStores, 'readonly');
-      const { parent, recording } = await admitRoot(tx, expected);
+      const tx = db.transaction(stores, 'readonly');
+      const { parent, recording } = await admitRoot(tx, expected, false, scope);
       const current = requireCurrentIntent(parent, recording.assetId, expected);
       await tx.done;
       return structuredClone(current);
@@ -262,9 +299,10 @@ export function createNativeRecordingHistoryStore(
       if (update.pull.kind === 'published') throw new NativeRecordingHistoryError('invalid');
       const db = await dependencies.database();
       return runWithPersistenceMutationPermit(async () => {
-        const tx = db.transaction(intentStores, 'readwrite');
+        const tx = db.transaction(stores, 'readwrite');
+        guardHistoryCommit(tx, scope);
         try {
-          const { parent, recording } = await admitRoot(tx, expected);
+          const { parent, recording } = await admitRoot(tx, expected, false, scope);
           const current = requireCurrentIntent(parent, recording.assetId, expected);
           if (current.phase !== 'pending') throw new NativeRecordingHistoryError('conflict');
           let next: NativeRecordingHistoryIntent;
@@ -306,7 +344,8 @@ export function createNativeRecordingHistoryStore(
     async *candidates(controllerLeaseId: string, includePublished = false): AsyncGenerator<string> {
       const db = await dependencies.database();
       for await (const raw of nativeRecordingHistoryParents(db)) {
-        if (raw.controllerLeaseId !== controllerLeaseId) continue;
+        if (raw.kind !== 'recording-complete' || raw.controllerLeaseId !== controllerLeaseId)
+          continue;
         const intent = raw.metadata.history;
         if (intent === undefined) {
           if (
@@ -333,7 +372,10 @@ export function createNativeRecordingHistoryStore(
     ): Promise<NativeRecordingHistoryIntent> {
       const db = await dependencies.database();
       return runWithPersistenceMutationPermit(async () => {
-        const tx = db.transaction(intentStores, 'readwrite');
+        if (scope && scope.offer.controllerLeaseId !== offer.controllerLeaseId)
+          throw new NativeRecordingHistoryError('conflict');
+        const tx = db.transaction(stores, 'readwrite');
+        guardHistoryCommit(tx, scope);
         try {
           const raw: unknown = await tx
             .objectStore(NATIVE_TRANSFER_SESSIONS_STORE)
@@ -359,7 +401,7 @@ export function createNativeRecordingHistoryStore(
             offer.videoSha256 !== previous.videoSha256
           )
             throw new NativeRecordingHistoryError('conflict');
-          const { parent, recording } = await admitRoot(tx, previous);
+          const { parent, recording } = await admitRoot(tx, previous, false, scope);
           requireCurrentIntent(parent, recording.assetId, previous);
           if (offer.totalBytes !== undefined && offer.totalBytes !== recording.size)
             throw new NativeRecordingHistoryError('conflict');
@@ -393,29 +435,28 @@ export function createNativeRecordingHistoryStore(
       previousControllerLeaseId?: string
     ): Promise<NativeRecordingHistoryIntent> {
       if (!isNativeRecordingHistoryOffer(offer)) throw new NativeRecordingHistoryError('invalid');
+      if (
+        scope &&
+        (scope.offer.controllerLeaseId !== offer.controllerLeaseId ||
+          !exactHistoryDescriptors(scope.offer, offer.cursorTrajectory, offer.recordingEvents))
+      )
+        throw new NativeRecordingHistoryError('conflict');
       offer = structuredClone(offer);
       const db = await dependencies.database();
       const source = parseRecordingEntry(await db.get(STORE_NAME, offer.recordingId));
       const ref = source ? parseAssetRef(await db.get(ASSET_REFS_STORE, source.assetId)) : null;
       const verified = ref?.sha256 === null ? await verifiedBodyReceipt(offer.recordingId) : null;
       return runWithPersistenceMutationPermit(async () => {
-        const tx = db.transaction(
-          [
-            STORE_NAME,
-            ASSET_REFS_STORE,
-            ASSET_OWNERS_STORE,
-            NATIVE_TRANSFER_SESSIONS_STORE,
-            RECORDING_EVENTS_STORE,
-          ],
-          'readwrite'
-        );
+        const tx = db.transaction(stores, 'readwrite');
+        guardHistoryCommit(tx, scope);
         try {
           const { parent, recording } = await admitRoot(
             tx,
             previousControllerLeaseId === undefined
               ? offer
               : { ...offer, controllerLeaseId: previousControllerLeaseId },
-            verified !== null
+            verified !== null,
+            scope
           );
           if (
             verified &&
@@ -547,10 +588,13 @@ export function createNativeRecordingHistoryStore(
 /** The selected stream must still own its original video and private writer at publication. */
 export async function admitNativeHistoryPublicationInTransaction(
   tx: IDBPTransaction<unknown, string[], 'readwrite'>,
-  grant: NativeHistoryPublicationGrant
+  grant: NativeHistoryPublicationGrant,
+  scope?: NativeSetHistoryScope
 ) {
   if (!isNativeHistoryPublicationGrant(grant)) throw new NativeRecordingHistoryError('invalid');
-  const { parent, recording } = await admitRoot(tx, grant);
+  if (scope && grant.controllerLeaseId !== scope.offer.controllerLeaseId)
+    throw new NativeRecordingHistoryError('conflict');
+  const { parent, recording } = await admitRoot(tx, grant, false, scope);
   const intent = parent.metadata.history;
   if (
     !isNativeRecordingHistoryIntent(intent) ||

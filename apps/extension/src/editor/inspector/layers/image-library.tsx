@@ -3,6 +3,14 @@ import { Eye, ImageIcon } from 'lucide-react';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { SearchField } from '../../../ui/compact-inspector-controls';
+import { usePickerFolders } from '../../../composition/library-preview/folders';
+import {
+  PickerDirectories,
+  PickerFolderBar,
+  PickerResultPath,
+  useFolderNavigation,
+  type FolderNavigation,
+} from '../../../ui/library-folders';
 import { EditorStartThumbnail } from '../../../ui/editor-start/thumbnail';
 import { ReviewInspectorDetailDrawer } from '../../../ui/preset-drawer/drawer';
 import { translate, useAppLocale } from '../../../platform/i18n';
@@ -77,6 +85,8 @@ function LibrarySearch({ value, onChange }: { value: string; onChange: (value: s
 }
 
 function LibraryRow(props: {
+  navigation: FolderNavigation;
+  restore?: boolean;
   item: ImageLayerLibraryItem;
   selected: boolean;
   disabled: boolean;
@@ -84,9 +94,14 @@ function LibraryRow(props: {
   onPreview: () => void;
 }) {
   const { item } = props;
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (props.restore) button.current?.focus({ preventScroll: true });
+  }, [props.restore]);
   return (
-    <li className="flex items-center gap-1">
+    <li className="flex min-w-0 flex-wrap items-center gap-1">
       <button
+        ref={button}
         type="button"
         aria-pressed={props.selected}
         disabled={props.disabled}
@@ -109,6 +124,9 @@ function LibraryRow(props: {
                   : 'editor.recentImages.file'
               ),
               item.detail,
+              item.unavailable
+                ? translate('shared.libraryPicker.conflict')
+                : item.folderItem && translate('shared.libraryPicker.remote'),
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -124,6 +142,7 @@ function LibraryRow(props: {
       >
         <Eye size={16} aria-hidden="true" />
       </EditorIconButton>
+      <PickerResultPath navigation={props.navigation} item={item} />
     </li>
   );
 }
@@ -136,6 +155,10 @@ export function ImageLayerLibrary(props: {
   const controller = useEditorController();
   const { items, status, retry } = useImageLayerLibraryItems();
   const [query, setQuery] = useState('');
+  const folders = useFolderNavigation(usePickerFolders('image-layer'), items, query, () =>
+    setQuery('')
+  );
+  const [returnId, setReturnId] = useState<string | null>(null);
   const [filter, setFilter] = useState<LibraryFilter>('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -157,10 +180,11 @@ export function ImageLayerLibrary(props: {
     const words = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
     return items.filter(
       (item) =>
-        (filter === 'all' || item.kind === filter) &&
+        folders.accepts(item) &&
+        (folders.enabled || filter === 'all' || item.kind === filter) &&
         words.every((word) => item.searchText.includes(word))
     );
-  }, [filter, items, query]);
+  }, [filter, folders, items, query]);
   const selected =
     preview ?? (status === 'ready' ? matches.find((item) => item.id === selectedId) : undefined);
 
@@ -212,10 +236,15 @@ export function ImageLayerLibrary(props: {
       focusKey={preview?.id ?? 'library'}
       restoreFocus={props.restoreFocus}
       restoreOnRemoval
-      onBack={() => (preview ? setPreview(null) : props.onClose())}
+      onBack={() => {
+        if (!preview) return props.onClose();
+        setReturnId(preview.id);
+        setPreview(null);
+      }}
       chrome={
         preview ? undefined : (
           <div className="grid gap-1.5 p-2">
+            <PickerFolderBar navigation={folders} first="categories" />
             <LibrarySearch
               value={query}
               onChange={(value) => {
@@ -223,19 +252,21 @@ export function ImageLayerLibrary(props: {
                 setLimit(PAGE_SIZE);
               }}
             />
-            <SegmentedSwitch
-              activeId={filter}
-              ariaLabel={label('filter')}
-              density="compact"
-              appearance="neutral"
-              options={LIBRARY_FILTERS.map((id) => ({ id, label: label(id) }))}
-              onChange={(value) => {
-                const next = LIBRARY_FILTERS.find((id) => id === value);
-                if (!next) return;
-                setFilter(next);
-                setLimit(PAGE_SIZE);
-              }}
-            />
+            {!folders.enabled && (
+              <SegmentedSwitch
+                activeId={filter}
+                ariaLabel={label('filter')}
+                density="compact"
+                appearance="neutral"
+                options={LIBRARY_FILTERS.map((id) => ({ id, label: label(id) }))}
+                onChange={(value) => {
+                  const next = LIBRARY_FILTERS.find((id) => id === value);
+                  if (!next) return;
+                  setFilter(next);
+                  setLimit(PAGE_SIZE);
+                }}
+              />
+            )}
           </div>
         )
       }
@@ -275,7 +306,7 @@ export function ImageLayerLibrary(props: {
           onFailure={() => setPreviewReady(false)}
         />
       ) : (
-        <div className="px-2 pb-2">
+        <div ref={folders.listChildRef} className="px-2 pb-2">
           {failed ? (
             <p role="alert" className="py-2">
               {label('insertFailed')}
@@ -294,7 +325,10 @@ export function ImageLayerLibrary(props: {
               </ProductActionButton>
             </div>
           ) : null}
-          {status === 'ready' && matches.length === 0 ? (
+          {status === 'ready' && (
+            <PickerDirectories ownScroll navigation={folders} empty={!matches.length} />
+          )}
+          {status === 'ready' && matches.length === 0 && !folders.directories.length ? (
             <p role="status" className="py-2">
               {label(items.length === 0 ? 'empty' : 'noMatches')}
             </p>
@@ -305,9 +339,12 @@ export function ImageLayerLibrary(props: {
                 <LibraryRow
                   key={item.id}
                   item={item}
+                  navigation={folders}
+                  restore={item.id === returnId}
                   selected={selectedId === item.id}
-                  disabled={busy}
+                  disabled={busy || !!item.unavailable}
                   onSelect={() => {
+                    setReturnId(null);
                     setSelectedId(item.id);
                     setFailed(false);
                   }}

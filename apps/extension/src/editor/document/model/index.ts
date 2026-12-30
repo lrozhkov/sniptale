@@ -1,4 +1,5 @@
 import type { FabricImage, FabricObject } from 'fabric';
+import { isLibraryFont, libraryFontFamily } from '@sniptale/runtime-contracts/validation/text';
 import type { EditorObjectType } from '../../../features/editor/document/types';
 import { translate } from '../../../platform/i18n';
 import { parseRgbColor } from '../../color/parsing';
@@ -67,6 +68,7 @@ export function hexToRgba(color: string, opacity: number): string {
 }
 
 export function fontFamilyToCss(fontFamily: string): string {
+  if (isLibraryFont(fontFamily)) return `${libraryFontFamily(fontFamily)}, "Sniptale Text"`;
   switch (fontFamily) {
     case 'serif':
       return 'Georgia, Cambria, "Times New Roman", Times, serif';
@@ -99,7 +101,11 @@ export function isUserObject(object: FabricObject): boolean {
 }
 
 export function isEditableObject(object: FabricObject): boolean {
-  return isUserObject(object) && !isBrowserFrameObject(object);
+  return (
+    isUserObject(object) &&
+    !isBrowserFrameObject(object) &&
+    (object.sniptaleType !== 'compound-shape' || !!object.sniptaleCompoundShape)
+  );
 }
 
 export function isSourceObject(object: FabricObject): boolean {
@@ -130,6 +136,8 @@ export function getEditorObjectTypeLabel(type: EditorObjectType): string {
       return translate('editor.runtime.richShape');
     case 'vector-element':
       return translate('editor.elements.nameFallback');
+    case 'compound-shape':
+      return translate('editor.runtime.compoundShape');
     case 'group':
       return translate('editor.runtime.group');
     case 'simplify':

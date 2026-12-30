@@ -4,12 +4,17 @@ import { createHash } from 'node:crypto';
 import { openDB, deleteDB, type IDBPDatabase } from 'idb';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { importAnimationArtifactBytes } from '../../../features/video/project/effect-bundle/lottie-profile';
-import { createGlTransitionSelection } from '../../../features/video/project/transition/gl-catalog';
+import {
+  createGlTransitionSelection,
+  GL_TRANSITIONS,
+} from '../../../features/video/project/transition/gl-catalog';
 import type { VisualCatalogPreference } from '../../../features/video/project/effect-bundle/catalog/presets';
 import { createAnimationCatalogEntry } from './catalog-builder';
 import { assertAnimationCatalogIntegrity } from './integrity';
 import {
   parseGlPresetCatalogEntry,
+  setBuiltinGlTransitionEnabled,
+  listBuiltinGlTransitionAvailability,
   importGlPresetCatalogFile,
   saveGlPresetCatalogSource,
   resolveGlPresetCatalogEntry,
@@ -141,14 +146,14 @@ async function animation(label = 'Animation') {
   if (!imported.ok) throw new Error('Invalid renamed animation');
   return createAnimationCatalogEntry(imported, 1);
 }
-function glSource(name = 'Mine', version = '3.2.0') {
+function glSource(name = 'Mine', version?: string) {
   const transition = createGlTransitionSelection('Fade');
   if (!transition) throw new Error('Missing Fade');
   return JSON.stringify({
     format: 'sniptale-gl-preset',
     version: 1,
     name,
-    transition: { ...transition, version },
+    transition: { ...transition, version: version ?? transition.version },
   });
 }
 function glEntry(source = glSource()) {
@@ -183,6 +188,98 @@ function preference(
 }
 const domain = (data: unknown) => ({
   'styles.video-effects': { schemaVersion: 1, data: cloneSettingsTransferJsonValue(data) },
+});
+
+function builtinPreferences(count: number): VisualCatalogPreference {
+  const documents = Object.fromEntries(
+    GL_TRANSITIONS.slice(0, count).map(({ name }) => {
+      const { version, adapter, wgslSha256, glsl3Sha256 } = createGlTransitionSelection(name)!;
+      const identity = JSON.stringify({ name, version, adapter, wgslSha256, glsl3Sha256 });
+      return [
+        name,
+        { sourceSha256: createHash('sha256').update(identity).digest('hex'), enabled: false },
+      ];
+    })
+  );
+  return {
+    format: 'sniptale-visual-preferences',
+    version: 1,
+    kind: 'transition',
+    packId: 'builtin:gl-transitions@3.9.0',
+    documents,
+  };
+}
+
+it('restores 501 transitions and re-enables one after restart without changing older preferences', async () => {
+  const old = preference(
+    'transition',
+    'builtin:gl-transitions',
+    'Fade',
+    '53d0d73073d8045d6f9573ad57953b562e097e09e26c638aa6c122f7ea3664e7'
+  );
+  const current = builtinPreferences(501);
+  const fields = { transitionPreferences: [old, current] };
+  const packet = buildSettingsTransferPackage({
+    appVersion: '1',
+    domains: domain(fields),
+    tree: buildSettingsTransferTree([]),
+    exportKind: 'selective',
+    selectedNodeIds: ['styles.video-effects.transitionPreferences'],
+  });
+  const parsed = parseSettingsTransferPackageText(packet.fileText).domains['styles.video-effects']!
+    .data;
+  expect(parsed).toEqual(fields);
+  await runWithExclusivePersistenceMutationPermit(async (permit) => {
+    const plan = await prepareEffectSettingsMutation(parsed, permit);
+    await plan.commit();
+  });
+  expect(
+    (await listBuiltinGlTransitionAvailability()).filter((item) => !item.enabled)
+  ).toHaveLength(501);
+  state.db!.close();
+  state.db = await openDB(databaseName, 1);
+  await setBuiltinGlTransitionEnabled('Fade', true);
+  const enabled = (await listBuiltinGlTransitionAvailability()).filter((item) => item.enabled);
+  expect(enabled.map(({ transition }) => transition.name)).toEqual(['Fade']);
+  expect(await state.db.get(preferences, ['transition', old.packId])).toEqual(old);
+  current.documents['Fade']!.enabled = true;
+  expect(await state.db.get(preferences, ['transition', current.packId])).toEqual(current);
+});
+
+it('limits imports to 256 and refuses forged builtin names, digests and kinds before writing', async () => {
+  const first = builtinPreferences(1);
+  const exact = builtinPreferences(257);
+  const all = builtinPreferences(501);
+  const fake = { unknown: { sourceSha256: 'a'.repeat(64) } };
+  const legacy = { ...builtinPreferences(256), packId: 'imported' };
+  const wrongDigest = { [GL_TRANSITIONS[0]!.name]: { sourceSha256: '0'.repeat(64) } };
+  await runWithExclusivePersistenceMutationPermit(async (permit) => {
+    const prepare = (row: VisualCatalogPreference) =>
+      prepareEffectSettingsMutation({ transitionPreferences: [row] }, permit);
+    const plan = await prepare(legacy);
+    await plan.commit();
+    for (const bad of [
+      { ...exact, packId: legacy.packId },
+      { ...exact, packId: 'builtin:gl-transitions' },
+      { ...exact, packId: first.packId + '-copy' },
+      { ...all, documents: { ...all.documents, ...fake } },
+      { ...first, documents: fake },
+      { ...first, documents: wrongDigest },
+    ])
+      await expect(prepare(bad)).rejects.toThrow('Invalid visual catalog preferences');
+    await expect(
+      prepareEffectSettingsMutation(
+        {
+          preferences: [{ ...first, kind: 'animation' }],
+        },
+        permit
+      )
+    ).rejects.toThrow('Invalid visual catalog preferences');
+    expect(await readVisualCatalogPreferences(permit)).toEqual([legacy]);
+    const retry = await prepare(exact);
+    await retry.commit();
+    expect(await readVisualCatalogPreferences(permit)).toEqual([exact]);
+  });
 });
 
 it(

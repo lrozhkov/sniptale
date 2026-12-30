@@ -2,7 +2,7 @@ import { getAbsolutePosition } from '../../../../platform/frame';
 import { appendToContentOverlayRoot } from '../../../../platform/dom-host';
 import { applyIsolatedContentRootStyle } from '../../../../platform/dom-host/isolated';
 
-const AI_PICK_HOVER_COLOR = '#c084fc';
+const AI_PICK_HOVER_COLOR = 'var(--sniptale-color-pick-target, #c084fc)';
 
 interface AiPickOverlayControllerDeps {
   addOverlayNode?: <T extends Node>(node: T) => T;

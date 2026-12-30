@@ -1,28 +1,29 @@
 # Development surfaces
 
-## Release UI
+Use `dev:ui` for the installed extension behavior in a temporary Chromium profile. Use `dev:surface` to open a page with browser adapters, load a fixture or collect diagnostics. Run the commands from the repository root.
 
-Run the release UI in Chromium to check the same pages and styles that CI checks.
+## Live components
+
+```sh
+npm run dev:surface -- components
+```
+
+Open the loopback URL that the launcher prints. To select Russian and a specific port, run `npm run dev:surface -- components --locale ru --port 8791`. The [live catalog](../../apps/extension/src/design-system/) shows the components and their examples. Check [parity tests](../../apps/extension/src/design-system/parity/) for the behavior they cover. Then check the interaction on the actual product screen.
+
+## Release UI
 
 ```sh
 npm run qa:e2e:install
 npm run dev:ui -- image-editor
 ```
 
-`dev:ui` builds the extension in release mode, opens the selected page, and rebuilds when extension or shared package source files change. After each successful build it reloads the extension and reopens its tabs at their current URLs. A failed build leaves the last successful version open. The browser profile keeps saved work between reloads. Closing the browser or pressing Ctrl+C ends the session and removes its temporary profile.
+The [watcher](../../tooling/dev-surface/release-watch.ts) accepts one profile. The default is `image-editor`. Other choices are `video-editor`, `scenario-editor`, `gallery-editor`, `library`, `popup` and `settings`.
 
-Run the same browser checks locally that CI runs after its release build.
+The watcher builds in release mode. After a successful rebuild, it reloads the extension and restores open extension tabs at their current URLs. A failed build leaves the last successful version available. Saved work persists across reloads. Closing Chromium or pressing Ctrl+C ends the session and removes the temporary profile.
 
-```sh
-npm run build:release
-npm run qa:ui:release
-```
+For separate release UI checks, run `npm run build:release` followed by `npm run qa:ui:release`. If you set `SNIPTALE_EXTENSION_BUILD_DIR`, point it at `dist/` for the checks. The [release setup](../../tooling/test/e2e/support/require-release-ui-artifact.mjs) rejects harness pages.
 
 ## Fixture and diagnostic surfaces
-
-`dev:surface` runs application entries with browser test adapters. Use it for fixtures and diagnostics. Generated state, browser profiles, logs, and captures stay in `.tmp/dev-surface/`.
-
-## Start and select
 
 ```sh
 npm run dev:surface -- list
@@ -32,26 +33,25 @@ npm run dev:surface -- video-editor --id PROJECT_ID
 npm run dev:surface -- settings --locale ru --theme light
 ```
 
-The launcher prints a localhost URL and the worktree path. Open that URL in your browser. A manual browser needs no Playwright session. Source mode uses port 4188 by default. `--port` selects another port. The server continues after the command returns. `--foreground` keeps a new server attached to the terminal.
+Replace the example paths and IDs with your test data. The [profile list](../../tooling/dev-surface/profiles.mjs) also includes `components`, `image-inspector` and `content-preparation`. The [launcher](../../tooling/dev-surface/cli.mjs) prints the URL and checkout path. It starts a background server on port 4188 by default. To keep a new server in the terminal, add `--foreground`.
 
-The settings sandbox in source mode keeps the settings page HTML and styles. It mounts the settings entrypoint after preparing browser adapters. Use the sidebar or a settings deep link to inspect each section. The voice input page shows the browser speech engine as unavailable. Mock settings reset on reload. Use `--theme light` or `--theme dark` and `--locale ru` or `--locale en` to check the interface in a regular browser tab.
-
-The seven main profiles are `video-editor`, `image-editor`, `gallery-editor`, `popup`, `settings`, `library`, and `scenario-editor`. Additional profiles are `components`, `image-inspector`, and `content-preparation`. The main profiles mount production page entries. Additional profiles reuse existing diagnostic pages.
-
-`--fixture` selects one supported media backup archive for production import. An extension build ZIP is not a media backup. The launcher retains production archive validation. Successful import retains local edits through reload and navigation. An import failure displays an error and prevents page admission. The browser does not substitute a generated project after an archive failure.
-
-`--id` selects the existing image, media, scenario, or video project for that profile. The standalone video editor accepts a Review workspace ID. Without an ID, the browser selects a suitable existing root when one exists. The diagnostic report identifies the selected root. `window.__sniptaleDevSurface` reports preparation status, selected identity, composition dimensions, and errors in a manual browser.
+- Select `--locale en` or `--locale ru` and `--theme light` or `--theme dark`. In source mode, Settings resets mock values on reload. Browser speech input appears unavailable.
+- Use `--fixture` with a supported media backup. An extension ZIP cannot supply project data. An invalid archive blocks entry without a generated substitute. Successful imports retain local edits across reloads.
+- Use `--id` to select an existing item. The standalone video editor accepts a Review workspace ID. Without an ID, the page can select an existing item. Inspect `window.__sniptaleDevSurface` for the selected ID, preparation status, dimensions and errors.
+- Use `--library-demo` only with the source `library` profile and no `--id`.
 
 ## Source and built modes
 
-Source mode serves current source files with HMR or page reload. The annotation sandbox has its own watched build and closes with the server. It does not require a complete extension build after each source change.
+Source mode reloads updated code and maintains a separate build for the annotation sandbox. A manual browser needs no Playwright session.
 
 ```sh
 npm run qa:e2e:build
 npm run dev:surface -- library --mode built --build-dir .tmp/e2e-builds/test
 ```
 
-Built mode serves the test-e2e artifact. Its launcher, mock pages, and bundles are built in a separate pass under `tooling/test/harness/` and `harness-assets/`. The launcher refuses a missing built entry and reports the required build command. Stop a server before changing its mode, artifact directory, or fixture archive. Compatible page URLs can share the authenticated server for this checkout.
+The default built directory contains the test harness. If the launcher reports a missing entry, check the selected directory and build mode.
+
+For a production build, run `npm run build`. Then use `npm run dev:surface -- library --mode built --build-dir dist`. Only `library` and `gallery-editor` support this mode. Import backups through Gallery. For a test video project, you can also specify `--seed-archive` with a nonempty ZIP up to 64 MiB. Open the printed seed URL. The [seed page](../../tooling/dev-surface/prod-seed.ts) checks the digest and reopens or imports the project without overwriting existing items. Production builds refuse `--fixture`.
 
 ## Managed diagnostics
 
@@ -62,20 +62,20 @@ npm run dev:surface -- video-editor --id PROJECT_ID --time 2 --screenshot
 npm run dev:surface -- image-editor --id IMAGE_ID --tool Rectangle --screenshot
 ```
 
-Managed diagnostics require the installed Playwright Chromium browser. The browser context sets its CSS viewport and DPR 1 before navigation. The default is 1920×900. Supported presets also include 1280×560, 1366×600, 1536×700, and 2560×1280. A manual external browser controls its own viewport. CSS viewport dimensions do not change project or media composition dimensions. The report provides both values separately.
+[Diagnostics](../../tooling/dev-surface/diagnostics.mjs) require Playwright Chromium. The browser sets DPR 1 and a [CSS viewport](../../tooling/test/e2e/support/browser-viewport.ts) before navigation. The default is 1920×900. A manual tab controls its own viewport. The viewport and composition can have different dimensions.
 
-`--screenshot`, `--errors`, and `--trace` create requested artifacts under `.tmp/dev-surface/runs/`. Each diagnostic run also writes `summary.json`. Browser profiles retain imported data between managed runs on the same port. Close other managed sessions before another run uses that profile. Managed gallery diagnostics select Advanced editing through the production chooser when it appears. A manual URL retains the production mode choice.
+- `--time` accepts nonnegative seconds within the Review timeline for `gallery-editor` and `video-editor`. The browser clicks the ruler. The allowed difference is the greater of 0.05 seconds and the duration of two timeline pixels.
+- `--tool` and `--inspector` accept exact accessible button names in those profiles, `image-editor` and `image-inspector`. Missing, ambiguous or disabled controls fail the check. Unsupported options fail before the browser starts.
+- Managed Review sessions choose Advanced editing when the chooser appears. Manual sessions retain the choice.
 
-`--time` supports the video and gallery editors. Both profiles use Review. The diagnostic clicks the visible ruler and checks the accepted position within two timeline pixels or 0.05 seconds. These operations use production interactions. They do not write internal project state.
-
-`--tool` supports the image editor, image inspector, gallery editor, and standalone video editor. `--inspector` supports the same profiles. Pass the exact accessible button label in the selected locale. Unavailable, ambiguous, or disabled controls fail explicitly. Other profile combinations refuse these options before browser startup.
+Successful runs write `summary.json` under `.tmp/dev-surface/runs/<run>/`. The capture options add `screenshot.png`, `errors.json` and `trace.zip`. Inspect the error count and the visible result. Profiles persist by port. Close an active managed session before you reuse its profile. Keep test data, traces and profiles private.
 
 ## Inspect and stop
 
 ```sh
 npm run dev:surface -- status
 npm run dev:surface -- stop
-npm run dev:surface -- stop --port 4189
+npm run dev:surface -- stop --port 8791
 ```
 
-Status and stop compare the live loopback server with this checkout's stored process identity and token. A stale PID file cannot authorize a signal to another process. An incompatible or unverified server requires another port or an explicit stop of its actual owner. Stop closes the HTTP server, source watcher, and annotation sandbox watcher.
+Use the server's port for both commands. The launcher checks the stored identity and token against the live server. It refuses to stop an unverified process. Stop the owning server or select another port before changing mode, build directory, demo setting or archive. Shutdown closes the server and its watchers.

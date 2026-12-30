@@ -7,6 +7,8 @@ import type { EditorGradientColorStop } from '../../features/editor/document/gra
 import type { EditorRasterEffect } from '../../features/editor/document/effects';
 import type { EditorRichShapeDocumentObject } from '../../features/editor/document/rich-shape';
 import type { EditorVectorInstance } from '../../features/editor/document/vector-element';
+import type { LayerMask } from '../../features/editor/document/layer-mask';
+import type { CompoundShape } from '../../features/editor/document/compound-shape';
 import type {
   StepBadgeAlphabet,
   StepBadgeSizeLevel,
@@ -102,6 +104,9 @@ declare module 'fabric' {
     sniptaleRichShape?: EditorRichShapeDocumentObject;
     sniptaleRichShapeCatalogId?: string;
     sniptaleVectorElement?: EditorVectorInstance;
+    sniptaleCompoundShape?: CompoundShape;
+    sniptaleLayerMask?: LayerMask;
+    sniptaleFilterMask?: LayerMask;
     sniptaleFrameAnnotationRevision?: number;
     sniptaleFrameAnnotationJson?: string;
     sniptaleDrawingJson?: string;

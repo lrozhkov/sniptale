@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useContext, useState } from 'react';
+import { act, useContext, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnnotation } from '../../features/video/review/types';
@@ -10,6 +10,13 @@ import type {
   ProjectStructure,
   StructureCommand,
 } from '../../features/video/review/montage/structure';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { reviewDraft, type ReviewLedger } from '../../features/video/review/jobs';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
+import { ReviewInspector } from './inspector';
+import { useReviewInspectorNavigation } from './inspector-navigation';
+import { createReviewAgent } from './review-agent';
+import { ReviewInboxContext } from './review-inbox';
 import { structureKeys } from './use-review-shortcuts';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
@@ -149,6 +156,8 @@ function dispatchKey(
 }
 
 type MountOptions = {
+  inspector?: ReactNode;
+  all?: boolean;
   playing?: boolean;
   duration?: number;
   time?: number;
@@ -289,12 +298,15 @@ function mountStructure(options: MountOptions = {}) {
       >
         <Observer />
         <StructureTools />
-        <StructurePanel
-          id="structure-test"
-          heightButton={null}
-          taskName={null}
-          taskActions={null}
-        />
+        {cfg.inspector ?? (
+          <StructurePanel
+            id="structure-test"
+            all={cfg.all ?? false}
+            heightButton={null}
+            taskName={null}
+            taskActions={null}
+          />
+        )}
         <Rails anchors={cfg.anchors} busy={cfg.busy ?? false} dur={dur} />
         <StructureOverview />
         <SceneDragPreview />
@@ -338,6 +350,168 @@ function mountStructure(options: MountOptions = {}) {
     },
   };
 }
+
+it('returns from completed tasks to the inline list and its reports', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const ledger: ReviewLedger = { clock: 0, jobs: [] };
+  const finished = reviewDraft(ledger, 'done');
+  finished.state = 'done';
+  finished.completed = ++ledger.clock;
+  advanced.ui.review = ledger;
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:test',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { width: 640, height: 360, duration: 10, size: 10, mimeType: 'video/webm' },
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      history: [],
+      cursor: 0,
+      advanced,
+    },
+    draft: null,
+  });
+  const agent = createReviewAgent(session);
+  const note: ReviewAnnotation = { id: 'active', text: 'Trim', anchor: { kind: 'project' } };
+  const done = { ...note, id: 'done', text: 'Cut' };
+  const doc = { ...session.getSnapshot().document, annotations: [note, done] };
+  function TaskInspector() {
+    const navigation = useReviewInspectorNavigation({
+      contextKey: 'comments',
+      selectionLabel: 'Task',
+      exportAvailable: false,
+    });
+    return (
+      <ReviewInboxContext.Provider
+        value={{
+          agent,
+          connection: null,
+          session,
+          navigation,
+          document: doc,
+          selection: { kind: 'none' },
+          current: () => ({ kind: 'point', time: 0 }),
+        }}
+      >
+        <ReviewInspector
+          navigation={navigation}
+          filename="clip.webm"
+          annotations={[note]}
+          selectedId={null}
+          busy={false}
+          onBack={vi.fn()}
+          onAdd={vi.fn()}
+          onSelect={vi.fn()}
+          onHover={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onReport={vi.fn()}
+        >
+          {null}
+        </ReviewInspector>
+      </ReviewInboxContext.Provider>
+    );
+  }
+  try {
+    const { host } = mountStructure({ tasksActive: true, inspector: <TaskInspector /> });
+    const panel = host.querySelector('.structure-panel')!;
+    const presentation = panel.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorPresentation"]'
+    )!;
+    if (presentation.getAttribute('aria-pressed') !== 'true') {
+      await act(async () => presentation.click());
+    }
+    const menu = () =>
+      panel.querySelector<HTMLButtonElement>(
+        '.story-scroll [data-ui="gallery.videoReview.inspectorActionMenuTrigger"]'
+      )!;
+    for (const exit of ['back', 'escape']) {
+      expect(panel.querySelector('[data-note-row="active"]')?.textContent).toBe('Trim');
+      act(() => menu().click());
+      const history = panel.querySelector<HTMLButtonElement>(
+        '[aria-label="gallery.reviewTasks.doneTab"]'
+      )!;
+      act(() => history.click());
+      const completed = host.querySelector<HTMLButtonElement>(
+        '.review-inbox [data-note-row="done"]'
+      )!;
+      expect(completed.textContent).toBe('Cut');
+      if (exit === 'back') {
+        act(() => panel.querySelector<HTMLButtonElement>('.story-head button')!.click());
+      } else {
+        act(() => completed.focus());
+        dispatchKey(completed, 'Escape');
+      }
+      expect(panel.querySelector('[data-note-row="active"]')?.textContent).toBe('Trim');
+      expect(panel.querySelector('[data-structure-tasks]')).toBeNull();
+      expect(panel.querySelector('[data-ui="gallery.videoReview.reportActions"]')).not.toBeNull();
+      expect(document.activeElement).toBe(menu());
+    }
+  } finally {
+    await session.dispose();
+  }
+});
+
+it('shows scenes, markers and chapters together, opens tasks and restores the selected tab', () => {
+  const ctx = mountStructure({ all: true, scenes: [scene('a', 'Intro', 0, 4)] });
+  ctx.openPanel();
+  const panel = ctx.host.querySelector('.structure-panel')!;
+  expect(panel.querySelector('[role="tablist"]')).toBeNull();
+  expect(panel.querySelector('.story-item')).not.toBeNull();
+  const marker = panel.querySelector<HTMLButtonElement>(`[aria-label="${P}add"]`)!;
+  expect(marker).not.toBeNull();
+  expect(panel.textContent).toContain(P + 'chapters');
+  act(() => marker.click());
+  expect(ctx.model.panel).toBe('markers');
+  expect(panel.querySelector('[data-structure-marker]')).not.toBeNull();
+  const markerName = () => panel.querySelector<HTMLInputElement>('[data-structure-marker] input')!;
+  expect(document.activeElement).toBe(markerName());
+  ctx.update({ all: false });
+  expect(panel.querySelector('#structure-test-markers-tab')?.getAttribute('aria-selected')).toBe(
+    'true'
+  );
+  expect(document.activeElement).toBe(panel.querySelector('#structure-test-markers-tab'));
+  act(() => panel.querySelector<HTMLButtonElement>(`[aria-label="${P}add"]`)!.click());
+  expect(ctx.model.markers).toHaveLength(1);
+  expect(document.activeElement).toBe(markerName());
+  expect(panel.querySelector('summary h3')?.textContent).toBe(P + 'times');
+  ctx.update({ all: true });
+  act(() => markerName().focus());
+  dispatchKey(markerName(), 'Escape');
+  expect(document.activeElement).toBe(panel.querySelector('[data-structure-marker] > .story-row'));
+  const tasks = panel.querySelector<HTMLButtonElement>('[data-structure-tasks]')!;
+  const disclosure = tasks.closest('details')!;
+  expect(disclosure.open).toBe(false);
+  act(() => disclosure.querySelector('summary')!.click());
+  expect(disclosure.open).toBe(true);
+  act(() => tasks.click());
+  expect(ctx.openTasks).toHaveBeenCalledOnce();
+});
+
+it('renames a scene with F2 from another section and restores the scenes tab', () => {
+  const ctx = mountStructure({ scenes: [scene('a', 'Intro', 0, 4)] });
+  ctx.openPanel();
+  const panel = ctx.host.querySelector('.structure-panel')!;
+  act(() => panel.querySelector<HTMLButtonElement>('#structure-test-markers-tab')!.click());
+  ctx.update({ all: true });
+  const row = () => panel.querySelector<HTMLButtonElement>('.story-list .story-row')!;
+  dispatchKey(row(), 'F2');
+  const name = panel.querySelector<HTMLInputElement>('.story-inline-name input')!;
+  expect(name.value).toBe('Intro');
+  expect(document.activeElement).toBe(name);
+  dispatchKey(name, 'Escape');
+  expect(document.activeElement).toBe(row());
+  expect(row().getAttribute('aria-pressed')).toBe('true');
+  act(() => panel.querySelector<HTMLButtonElement>(`[aria-label="${P}play · Intro"]`)!.click());
+  expect(ctx.select).toHaveBeenCalledWith({ start: 0, end: 4 });
+  ctx.update({ all: false });
+  expect(panel.querySelector('#structure-test-scenes-tab')?.getAttribute('aria-selected')).toBe(
+    'true'
+  );
+  expect(ctx.writes).toHaveLength(0);
+});
 
 it('splits at the playhead from the storyboard and selects the new scene', async () => {
   const ctx = mountStructure({ duration: 8, time: 2, scenes: [scene('a', 'Intro', 0, 8)] });
@@ -514,6 +688,24 @@ it('drives single-scene and multi-scene SceneForm actions, scope, merge, remove 
   );
   expect(ctx.model.scenes[0]!.excluded).toBe(false);
 
+  const beforeDisclosure = ctx.operations.length;
+  const groups = () => [...ctx.host.querySelectorAll<HTMLDetailsElement>('.story-form details')];
+  expect(groups().map((group) => group.querySelector('summary')?.textContent)).toEqual([
+    P + 'scope',
+    P + 'options',
+    P + 'removeGroup',
+  ]);
+  for (const group of groups()) {
+    expect(group.open).toBe(false);
+    act(() => {
+      group.querySelector('summary')!.click();
+      group.dispatchEvent(new Event('toggle'));
+    });
+  }
+  ctx.update({ all: true });
+  expect(groups().map((group) => group.open)).toEqual([true, true, true]);
+  expect(ctx.operations).toHaveLength(beforeDisclosure);
+
   // Scope toggles update scopeLabel.
   const musicGroup = ctx.host.querySelector<HTMLElement>(`[aria-label="${P}music"]`)!;
   const musicMove = [...musicGroup.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -536,8 +728,14 @@ it('drives single-scene and multi-scene SceneForm actions, scope, merge, remove 
   dispatchKey(ctx.host.querySelector('.story-form')!, 'Escape');
   expect(ctx.host.querySelector('.story-form')?.textContent).not.toContain(`${P}confirm`);
 
-  act(() => ctx.host.querySelector<HTMLButtonElement>(`[aria-label="${P}backList"]`)!.click());
+  const back = ctx.host.querySelector<HTMLButtonElement>(`[aria-label="${P}backList"]`)!;
+  expect(back.textContent).toBe(P + 'backList');
+  act(() => back.click());
   expect(ctx.model.details).toBe(false);
+  expect(document.activeElement).toBe(
+    ctx.host.querySelector('.story-item[data-selected=true] .story-row')
+  );
+  ctx.update({ all: false });
 
   // Reopen SceneForm to verify duplicate and confirmed delete operations close details.
   const inspectFirst = () =>
@@ -567,7 +765,9 @@ it('drives single-scene and multi-scene SceneForm actions, scope, merge, remove 
   act(() =>
     rows()[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, shiftKey: true }))
   );
-  act(() => ctx.host.querySelector<HTMLButtonElement>(`[aria-label="${P}editGroup · 2"]`)!.click());
+  const editGroup = ctx.host.querySelector<HTMLButtonElement>(`[aria-label="${P}editGroup · 2"]`)!;
+  expect(editGroup.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  act(() => editGroup.click());
   expect(ctx.host.querySelector('.story-meta')?.textContent).toContain(`${P}scenes · 2`);
   expect(excludeToggleButtons()).toHaveLength(1);
   expect(actionByText(`${P}exclude`)).toBeUndefined();
@@ -621,12 +821,16 @@ it('edits markers in panel and grouped MarkerPopup with save, cancel, blur guard
   // Panel marker editor: IME guard, cancel-button blur guard, blur save, save button, Enter, Escape, link, delete.
   ctx.openPanel();
   act(() => ctx.host.querySelector<HTMLButtonElement>('#structure-test-markers-tab')!.click());
-  const openFirstRow = () =>
-    act(() => ctx.host.querySelectorAll<HTMLButtonElement>('.story-item .story-row')[0]!.click());
+  const firstMarker = () =>
+    ctx.host.querySelector<HTMLButtonElement>('[data-structure-marker] > .story-row')!;
+  const openFirstRow = () => act(() => firstMarker().click());
   const panelInput = () =>
     ctx.host.querySelector<HTMLInputElement>(`.story-form [aria-label="${P}name"]`)!;
 
   openFirstRow();
+  expect(document.activeElement).toBe(panelInput());
+  expect(panelInput().selectionEnd).toBe('First'.length);
+  expect(panelInput().selectionStart).toBe(0);
   act(() => setInputValue(panelInput(), 'Draft'));
   dispatchKey(panelInput(), 'Enter', { isComposing: true });
   expect(ctx.model.markers[0]!.title).toBe('First');
@@ -642,6 +846,7 @@ it('edits markers in panel and grouped MarkerPopup with save, cancel, blur guard
   expect(ctx.model.markers[0]!.title).toBe('First');
   act(() => cancelBtn.click());
   expect(ctx.host.querySelector('.story-form')).toBeNull();
+  expect(document.activeElement).toBe(firstMarker());
 
   // Blur outside cancel saves; Save button saves and closes; Enter saves and closes; Escape reverts.
   openFirstRow();
@@ -659,18 +864,28 @@ it('edits markers in panel and grouped MarkerPopup with save, cancel, blur guard
   );
   expect(ctx.model.markers[0]!.title).toBe('Checked');
   expect(ctx.host.querySelector('.story-form')).toBeNull();
+  expect(document.activeElement).toBe(firstMarker());
 
   openFirstRow();
   act(() => setInputValue(panelInput(), 'Entered'));
   dispatchKey(panelInput(), 'Enter');
   expect(ctx.model.markers[0]!.title).toBe('Entered');
   expect(ctx.host.querySelector('.story-form')).toBeNull();
+  expect(document.activeElement).toBe(firstMarker());
 
   openFirstRow();
   act(() => setInputValue(panelInput(), 'Reverted'));
   dispatchKey(panelInput(), 'Escape');
   expect(ctx.model.markers[0]!.title).toBe('Entered');
   expect(ctx.host.querySelector('.story-form')).toBeNull();
+  expect(document.activeElement).toBe(firstMarker());
+
+  const secondMarker = ctx.host.querySelector<HTMLButtonElement>(
+    '[data-structure-marker="m2"] > .story-row'
+  )!;
+  act(() => secondMarker.click());
+  dispatchKey(panelInput(), 'Escape');
+  expect(document.activeElement).toBe(secondMarker);
 
   // Multi-clip LinkControl chooser attaches and detaches a clip.
   openFirstRow();
@@ -858,7 +1073,7 @@ it('handles closed-panel scene drag stay/move/cancel and StructureOverview Escap
   dispatchPointer(alphaBtn, 'pointerdown', { clientX: 100, clientY: 16 });
   dispatchPointer(alphaBtn, 'pointermove', { clientX: 130, clientY: 16 });
   dispatchPointer(alphaBtn, 'pointerup', { clientX: 130, clientY: 16 });
-  expect(ctx.setNotice).toHaveBeenLastCalledWith({ message: `${P}stay`, info: true });
+  expect(ctx.setNotice).toHaveBeenLastCalledWith({ message: `${P}stay`, tone: 'info' });
   expect(ctx.model.selected).toEqual([]);
 
   // Drag past Beta midpoint drops at end (8) and issues a move operation, then clears drag state.
@@ -940,6 +1155,44 @@ it('navigates markers in both directions with wraparound and respects a busy edi
   ctx.update({ busy: true });
   navigate('ArrowRight');
   expect(ctx.seek).toHaveBeenCalledTimes(4);
+});
+
+it('keeps the chapter source across views and skips an empty chapter picker', async () => {
+  const ctx = mountStructure({ markers: [marker('m1', 1.25, 'Point', { chapter: true })] });
+  ctx.openPanel();
+  const panel = ctx.host.querySelector('.structure-panel')!;
+  const choose = async (source: 'scenes' | 'markers') => {
+    await act(async () =>
+      panel.querySelector<HTMLButtonElement>(`[aria-label="${P}chapterSource"]`)!.click()
+    );
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent === P + source
+    );
+    await act(async () => option!.click());
+  };
+  act(() => panel.querySelector<HTMLButtonElement>('#structure-test-chapters-tab')!.click());
+  await choose('scenes');
+  expect(panel.textContent).not.toContain(P + 'chapterItems');
+  expect(panel.textContent).not.toContain(P + 'chapterHint');
+  expect(panel.querySelector('.story-details p')?.textContent).toBe(P + 'empty');
+  ctx.update({ all: true });
+  expect(panel.textContent).not.toContain(P + 'chapterItems');
+  expect(panel.querySelector(`[aria-label="TXT · ${P}times"]`)).not.toBeNull();
+  expect(panel.querySelector('details details summary h4')?.textContent).toBe(P + 'times');
+  await choose('markers');
+  expect(panel.textContent).toContain(P + 'chapterItems');
+  const nested = [...panel.querySelectorAll('details details summary h4')];
+  expect(nested.map((heading) => heading.textContent)).toEqual([P + 'times', P + 'chapterItems']);
+  for (const action of [P + 'copy', 'TXT · ' + P + 'chapters', 'CSV · ' + P + 'chapters']) {
+    expect(panel.querySelector(`[aria-label="${action}"] svg[aria-hidden="true"]`)).not.toBeNull();
+  }
+  ctx.update({ all: false });
+  expect(panel.querySelector('summary h3')?.textContent).toBe(P + 'chapterItems');
+  expect(panel.querySelector('#structure-test-chapters-tab')?.getAttribute('aria-selected')).toBe(
+    'true'
+  );
+  expect(ctx.model.source).toBe('markers');
+  expect(ctx.operations).toEqual([]);
 });
 
 it('renders chapter count with chapters label and without nested chapter list scroll', () => {

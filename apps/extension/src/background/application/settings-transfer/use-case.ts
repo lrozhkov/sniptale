@@ -14,18 +14,26 @@ import {
   collectSettingsTransferDynamicItems,
   collectSettingsTransferDependencies,
   readSettingsTransferSnapshot,
+  readSettingsTransferImportSnapshot,
 } from '../../../composition/persistence/settings-transfer';
-import { runWithExclusivePersistenceMutationPermit } from '../../../composition/persistence/infrastructure/mutation-barrier';
+import {
+  runWithExclusivePersistenceMutationPermit,
+  type PersistenceMutationPermit,
+} from '../../../composition/persistence/infrastructure/mutation-barrier';
 import {
   assertDurableSettingsTransferCatalogs,
   buildSettingsTransferPackage,
   buildExactRestoreDomainsBySelection,
   buildSettingsTransferTree,
   filterSettingsTransferDomainsBySelection,
+  fingerprintPaletteAcceptance,
   fingerprintSettingsTransferDomains,
+  hasInterfacePalettes,
   isCompleteSettingsTransferBackup,
   parseSettingsTransferDomains,
   planSettingsTransfer,
+  replacesImportedPalettes,
+  reviewImportedPalettes,
 } from '../../../workflows/settings-transfer';
 
 export async function executeSettingsTransferOperation(message: SettingsTransferMessage) {
@@ -33,12 +41,20 @@ export async function executeSettingsTransferOperation(message: SettingsTransfer
     case 'read-export-tree': {
       const snapshot = await readSettingsTransferSnapshot();
       return {
-        tree: buildSettingsTransferTree(snapshot.dynamicItems, snapshot.dependencies),
+        tree: buildSettingsTransferTree(
+          snapshot.dynamicItems,
+          snapshot.dependencies,
+          snapshot.domains
+        ),
       };
     }
     case 'build-export-package': {
       const snapshot = await readSettingsTransferSnapshot();
-      const tree = buildSettingsTransferTree(snapshot.dynamicItems, snapshot.dependencies);
+      const tree = buildSettingsTransferTree(
+        snapshot.dynamicItems,
+        snapshot.dependencies,
+        snapshot.domains
+      );
       const built = buildSettingsTransferPackage({
         appVersion: readAppVersion(),
         domains: snapshot.domains,
@@ -64,14 +80,31 @@ export async function executeSettingsTransferOperation(message: SettingsTransfer
   }
 }
 
+async function importContext(
+  imported: ReturnType<typeof parseSettingsTransferDomains>,
+  permit?: PersistenceMutationPermit
+) {
+  const withPalettes = hasInterfacePalettes(imported);
+  const guarded = withPalettes ? await readSettingsTransferImportSnapshot(permit) : null;
+  if (withPalettes && !guarded) throw new SettingsTransferStalePlanError();
+  const current = guarded?.snapshot ?? (await readSettingsTransferSnapshot(permit));
+  const currentDomains = parseSettingsTransferDomains(current.domains);
+  const fingerprint = await fingerprintSettingsTransferDomains(
+    currentDomains,
+    guarded?.paletteIdentity
+  );
+  if (guarded && !(await guarded.isCurrent())) throw new SettingsTransferStalePlanError();
+  return { currentDomains, fingerprint, locale: current.locale };
+}
+
 async function inspectSettingsTransfer(fileText: string): Promise<SettingsTransferInspection> {
   const transferPackage = parseSettingsTransferPackageText(fileText);
   const imported = parseSettingsTransferDomains(transferPackage.domains);
-  const current = await readSettingsTransferSnapshot();
-  const currentDomains = parseSettingsTransferDomains(current.domains);
+  const { currentDomains, fingerprint, locale } = await importContext(imported);
   const tree = buildSettingsTransferTree(
-    collectSettingsTransferDynamicItems(imported, current.locale),
-    collectSettingsTransferDependencies(imported)
+    collectSettingsTransferDynamicItems(imported, locale),
+    collectSettingsTransferDependencies(imported),
+    imported
   );
   const plan = planSettingsTransfer({
     current: currentDomains,
@@ -86,7 +119,7 @@ async function inspectSettingsTransfer(fileText: string): Promise<SettingsTransf
     isCompleteSettingsTransferBackup({ imported, current: currentDomains });
   if (exactRestoreAvailable) assertDurableSettingsTransferCatalogs(imported);
   return {
-    fingerprint: await fingerprintSettingsTransferDomains(currentDomains),
+    fingerprint,
     package: { ...transferPackage, domains: imported },
     tree,
     conflicts: plan.conflicts,
@@ -109,8 +142,8 @@ async function commitSettingsTransfer(
   await initDB();
   return withSecretProtectionWriter((admissionPermit) =>
     runWithExclusivePersistenceMutationPermit(async (permit) => {
-      const current = await readSettingsTransferSnapshot(permit);
-      const currentDomains = parseSettingsTransferDomains(current.domains);
+      const { currentDomains, fingerprint, locale } = await importContext(imported, permit);
+      if (fingerprint !== message.fingerprint) throw new SettingsTransferStalePlanError();
       if (
         message.strategy === 'exact-restore' &&
         (transferPackage.exportKind !== 'backup' ||
@@ -118,11 +151,10 @@ async function commitSettingsTransfer(
       ) {
         throw new Error('Exact restore requires a complete backup and destructive confirmation');
       }
-      const currentFingerprint = await fingerprintSettingsTransferDomains(currentDomains);
-      if (currentFingerprint !== message.fingerprint) throw new SettingsTransferStalePlanError();
       const tree = buildSettingsTransferTree(
-        collectSettingsTransferDynamicItems(imported, current.locale),
-        collectSettingsTransferDependencies(imported)
+        collectSettingsTransferDynamicItems(imported, locale),
+        collectSettingsTransferDependencies(imported),
+        imported
       );
       const allIds = tree.flatMap(flattenTreeIds);
       const selectedNodeIds = message.selectedNodeIds.length > 0 ? message.selectedNodeIds : allIds;
@@ -150,11 +182,39 @@ async function commitSettingsTransfer(
       );
       assertDurableSettingsTransferCatalogs(affectedDomains);
       const validatedDomains = parseSettingsTransferDomains(affectedDomains);
+      // The merged domain can contain local siblings. Only a reviewed replacement starts a generation.
+      const choice = { selectedNodeIds, strategy: message.strategy, decisions: message.decisions };
+      const replacement = replacesImportedPalettes({ ...choice, conflicts: plan.conflicts })
+        ? reviewImportedPalettes(imported)
+        : null;
+      const preferences = validatedDomains['interface.preferences']?.data;
+      if (
+        !replacement &&
+        preferences &&
+        typeof preferences === 'object' &&
+        !Array.isArray(preferences)
+      )
+        delete preferences['palettes'];
+      const acceptedPalettes = replacement?.warnings.length ? replacement.palettes : null;
+      if (acceptedPalettes) {
+        const expected = await fingerprintPaletteAcceptance({
+          ...choice,
+          package: { ...transferPackage, domains: imported },
+          tree,
+          fingerprint,
+        });
+        if (message.contrastAcceptance !== expected) {
+          throw new Error('Unconfirmed palette replacement');
+        }
+      } else if ('contrastAcceptance' in message) {
+        throw new Error('Unexpected palette acceptance');
+      }
       await applySettingsTransferDomains({
         domains: validatedDomains,
         summary: plan.summary,
         permit,
         admissionPermit,
+        ...(acceptedPalettes ? { acceptedPalettes } : {}),
       });
       return {
         ...plan.summary,

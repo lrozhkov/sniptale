@@ -715,3 +715,105 @@ it('drops queued retries and cancels deferred focus on DB deletion without steal
     await f.unmount();
   }
 });
+
+const profiles = [
+  { version: 1, preset: 'quality', settings: { frameRate: 30 } },
+  { version: 1, preset: 'compact', settings: { frameRate: 24 } },
+] as const;
+const compareRange = { kind: 'range', start: 1, end: 3 } as const;
+function makeComparison() {
+  return { ...makeResult('A.webm'), comparison: { profiles, second: makeResult('B.webm') } };
+}
+it('keeps download callbacks on the chosen variant and releases both URLs on deletion and recreation', async () => {
+  const f = mountHook();
+  const result = makeComparison();
+  f.render.mockResolvedValue(result);
+  vi.stubGlobal('indexedDB', {
+    deleteDatabase: () => {
+      const request = {} as IDBOpenDBRequest;
+      queueMicrotask(() => request.onsuccess?.call(request, new Event('success')));
+      return request;
+    },
+  });
+  try {
+    await f.mount();
+    await act(async () => f.api.open(compareRange, null, undefined, profiles));
+    expect(f.api.state).toMatchObject({
+      status: 'ready',
+      url: 'blob:preview-1',
+      comparison: { active: 'A' },
+    });
+    act(() => f.api.switchSample('B'));
+    act(() => f.api.download());
+    expect(f.download).toHaveBeenCalledWith(
+      result.comparison.second.file,
+      'B.webm',
+      undefined,
+      undefined,
+      expect.any(Function)
+    );
+    act(() => f.api.switchSample('A'));
+    act(() => f.download.mock.calls[0]![4]?.('interrupted'));
+    expect(f.api.state).toMatchObject({
+      downloadState: 'idle',
+      comparison: { other: { downloadState: 'failed' } },
+    });
+    act(() => f.api.switchSample('B'));
+    expect(f.api.state).toMatchObject({ downloadState: 'failed', url: 'blob:preview-2' });
+    await act(async () => {
+      await eraseSniptaleDatabaseForPrivacyErasure();
+    });
+    expect(f.api.state.status).toBe('closed');
+    expect(revokeUrlSpy.mock.calls).toEqual([['blob:preview-1'], ['blob:preview-2']]);
+    await act(async () => f.api.retry());
+    expect(f.render).toHaveBeenCalledOnce();
+    await f.mount(new File(['replacement'], 'source.webm'));
+    await act(async () => f.api.open(compareRange, null, undefined, profiles));
+    act(() => f.download.mock.calls[0]![4]?.('complete'));
+    expect(f.api.state).toMatchObject({
+      status: 'ready',
+      url: 'blob:preview-3',
+      downloadState: 'idle',
+    });
+    await f.mount(new File(['another'], 'source.webm'));
+    expect(revokeUrlSpy).toHaveBeenCalledTimes(4);
+  } finally {
+    await f.unmount();
+  }
+});
+it('rolls back a failed URL pair, retries both profiles and never publishes a cancelled comparison', async () => {
+  const f = mountHook();
+  const pending = deferred<ReviewSelectionPreviewResult>();
+  f.render.mockReturnValueOnce(pending.promise).mockResolvedValue(makeComparison());
+  createUrlSpy.mockReturnValueOnce('blob:first').mockImplementationOnce(() => {
+    throw Error('second');
+  });
+  try {
+    await f.mount();
+    act(() => f.api.open(compareRange, null, undefined, profiles));
+    act(() => f.api.cancel());
+    await act(async () => {
+      pending.resolve(makeComparison());
+      await pending.promise;
+    });
+    expect(createUrlSpy).not.toHaveBeenCalled();
+    await act(async () => f.api.retry());
+    expect(f.api.state.status).toBe('failed');
+    expect(revokeUrlSpy).toHaveBeenCalledExactlyOnceWith('blob:first');
+    await act(async () => f.api.retry());
+    expect(f.render.mock.calls.map((call) => call[1].compare)).toEqual([
+      profiles,
+      profiles,
+      profiles,
+    ]);
+    expect(f.api.state).toMatchObject({ status: 'ready', comparison: { active: 'A' } });
+    act(() => f.api.close());
+    expect(revokeUrlSpy).toHaveBeenCalledTimes(3);
+    f.render.mockResolvedValueOnce(makeResult('simple.webm'));
+    await act(async () => f.api.open(compareRange));
+    expect(f.render.mock.calls.at(-1)![1].compare).toBeUndefined();
+    expect(f.api.state).not.toHaveProperty('comparison');
+  } finally {
+    await f.unmount();
+  }
+});

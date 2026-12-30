@@ -1,6 +1,8 @@
 import { parseCapturedMediaRows } from './guards';
 import { createCleanupWebSnapshotRecord } from '../../../workflows/media-hub/cleanup.test-support';
 import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
+import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
+import { SpeedRamp } from '../../../features/video/review/speed-ramp';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
 import { createPersistedEditorDocumentFixture } from '../document-assets/test-support';
@@ -8,13 +10,17 @@ import { createEditorDocumentFixture } from '../../../editor/document/page-sessi
 import {
   createVideoProjectEntryWithMediaClip,
   createProjectAssetEntry,
+  createProjectExportEntry,
 } from '../projects/index.test-support';
 import { workspace as reviewWorkspace } from '../review-workspaces/backup-restore.test-support';
 import { deferCheckpointInTransaction } from './checkpoints';
 import { createGuideProject } from '../../../features/scenario/project/factories';
 import { createScenarioProjectEntry } from '../scenario/projects/entry';
 import { encodeCapturedScenarioRoot } from '../../../workflows/sync-transfer/captured-scenario';
-import { hashSyncText } from '../../../workflows/sync-transfer/wire-record';
+import { createSyncAttempt, hashSyncText } from '../../../workflows/sync-transfer/wire-record';
+import { encodeCapturedVideoReviewRoot } from '../../../workflows/sync-transfer/captured-review';
+import { encodeCapturedProjectRoot } from '../../../workflows/sync-transfer/captured-project';
+import { commitOutgoingDispatchAttempt, loadOutgoingDispatchAttempt } from './outgoing-attempts';
 import { assetResidencyCopyId, type AssetResidencyCopy } from '../assets/residency-records';
 import type { AssetRef } from '../assets';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
@@ -865,6 +871,78 @@ async function retainedRootFixture(kind: 'image' | 'video-review' | 'video-proje
   return { ...f, capture, copy, ref, metadata, wire, proposed };
 }
 
+it('rechecks every unloaded export part and retains a large project attempt across restart', async () => {
+  const f = await retainedRootFixture('video-project');
+  if (f.capture.change.kind !== 'video-project') throw new Error('Expected project');
+  const rows = f.capture.change.rows;
+  const copies = new Map([[f.ref.assetId, f.copy]]);
+  for (let index = 0; index < 65; index++) {
+    const assetId = `saved-${index}`;
+    const ref: AssetRef = {
+      ...f.ref,
+      assetId,
+      location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+    };
+    const target = { kind: 'opfs' as const, ref };
+    const copy: AssetResidencyCopy = {
+      ...f.copy,
+      id: assetResidencyCopyId(target),
+      target,
+      remote: { ...f.copy.remote, key: f.copy.remote.key.replace('saved-body', assetId) },
+    };
+    rows.exports.push(
+      createProjectExportEntry({
+        id: `export-${index}`,
+        projectId: rows.project.id,
+        assetId,
+        size: ref.size,
+        mimeType: ref.mimeType,
+      })
+    );
+    rows.refs.push(ref);
+    copies.set(assetId, copy);
+    f.table('asset_residency').set(copy.id, copy);
+    f.table('asset_refs').set(assetId, ref);
+  }
+  const capture = createNativeCapture(f.capture);
+  f.table('sync_capture').set(capture.key, capture);
+  const encoded = await encodeCapturedProjectRoot(rows, copies);
+  expect(encoded.objects).toEqual([]);
+  const retained = encoded.retainedObjects!;
+  expect(retained).toHaveLength(66);
+  const operation = {
+    ...f.wire,
+    version: 5,
+    envelope: encoded.envelope,
+    objects: retained.map(({ objectId, sha256 }) => ({ objectId, sha256 })),
+  };
+  const proposed = draft(capture, JSON.stringify(operation));
+  proposed.retainedObjects = retained.map(({ objectId, remoteKey }) => ({ objectId, remoteKey }));
+  const forged = structuredClone(proposed);
+  const last = forged.retainedObjects!.at(-1)!;
+  last.remoteKey = last.remoteKey.replace(/\/saved-\d+\//u, '/foreign/');
+  await expect(commitPreparedOutgoingOperation(capture, forged, f.authorization)).rejects.toThrow();
+  expect(f.table('sync_capture').get(capture.key)).toEqual(capture);
+  const accepted = await commitPreparedOutgoingOperation(capture, proposed, f.authorization);
+  const physical = await createSyncAttempt(
+    accepted.recordText,
+    '00000000-0000-0000-0000-000000000002',
+    accepted.retainedObjects
+  );
+  const { attempt } = await commitOutgoingDispatchAttempt(accepted, {
+    ...physical,
+    version: 1,
+    spaceId: accepted.spaceId,
+    operationId: accepted.operationId,
+    connectionGeneration: accepted.connectionGeneration,
+    preparedSha256: accepted.recordSha256,
+  });
+  expect(attempt.rootKind).toBe('video-project');
+  expect(
+    await loadOutgoingDispatchAttempt(accepted.spaceId, accepted.operationId, attempt.attemptId)
+  ).toEqual(attempt);
+});
+
 it.each(['image', 'video-review', 'video-project'] as const)(
   'admits only an exact frozen %s retained source slot',
   async (kind) => {
@@ -1059,4 +1137,84 @@ it('refuses raw Web Snapshot package authority but admits its unchanged screensh
   expect(await commitPreparedOutgoingOperation(capture, proposed, f.authorization)).toMatchObject({
     retainedObjects: proposed.retainedObjects,
   });
+});
+
+it('retains the linked speed edit’s original and refuses source substitution', async () => {
+  const f = await retainedRootFixture('video-review');
+  if (f.capture.change.kind !== 'video-review') throw new Error('Review capture expected.');
+  const change = structuredClone(f.capture.change);
+  const { rows } = change;
+  const rootId = 'project-asset:quick-project:retained';
+  const base = rows.review.workspace;
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 2, curve: 'smooth', inSeconds: 0.1, outSeconds: 0.3 },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  rows.review.workspace = {
+    ...base,
+    aggregateId: rootId,
+    sourceMediaId: rows.source.media.id,
+    formatVersion: 6,
+    baseline: {
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(base.advanced),
+      edits: [
+        {
+          id: 'speed',
+          kind: 'speed',
+          start: 0,
+          end: 2,
+          requestedStart: 0,
+          requestedEnd: 2,
+          rate: 2,
+          audio: 'speed',
+          ramp,
+        },
+      ],
+    },
+  };
+  const capture = createNativeCapture({
+    ...f.capture,
+    rootId,
+    rootKey: captureRootKey('space', 'video-review', rootId),
+    change,
+  });
+  f.table('sync_capture').set(capture.key, capture);
+  const encoded = await encodeCapturedVideoReviewRoot(rows, new Map([[f.ref.assetId, f.copy]]));
+  expect(encoded.objects).toEqual([]);
+  const retained = encoded.retainedObjects!;
+  expect(retained).toHaveLength(1);
+  const wire = {
+    format: 'sniptale-sync-operation',
+    version: 6,
+    spaceId: 'space',
+    operationId: capture.operationId,
+    rootKind: capture.rootKind,
+    rootId,
+    reviewSourceMediaId: encoded.reviewSourceMediaId,
+    kind: 'edit',
+    parents: [],
+    dependencies: change.mediaDependencies.map(({ mediaId, basis }) => ({ mediaId, basis })),
+    envelope: encoded.envelope,
+    objects: retained.map(({ objectId, sha256 }) => ({ objectId, sha256 })),
+  };
+  const prepare = (value: typeof wire) => ({
+    ...draft(capture, JSON.stringify(value)),
+    retainedObjects: retained.map(({ objectId, remoteKey }) => ({ objectId, remoteKey })),
+  });
+  for (const invalid of [
+    { ...wire, version: 4 },
+    { ...wire, reviewSourceMediaId: rootId },
+  ]) {
+    await expect(
+      commitPreparedOutgoingOperation(capture, prepare(invalid), f.authorization)
+    ).rejects.toThrow();
+    expect(f.table('sync_capture').get(capture.key)).toEqual(capture);
+  }
+  const accepted = await commitPreparedOutgoingOperation(capture, prepare(wire), f.authorization);
+  expect(accepted.retainedObjects).toEqual([
+    { objectId: retained[0]!.objectId, remoteKey: f.copy.remote.key },
+  ]);
+  expect(await loadPreparedOutgoingOperation('space', capture.operationId)).toEqual(accepted);
 });

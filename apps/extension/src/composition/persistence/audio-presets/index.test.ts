@@ -229,3 +229,86 @@ it('refuses an unavailable default without changing retained preset values', asy
   );
   expect(f.raw()).toEqual(before);
 });
+
+it('parallel updates preserve unrelated audio presets and preferences', async () => {
+  const f = fixture();
+  const first = await seed(f);
+  const added = await f.owner.mutate(first, { kind: 'save', id: 'user-2', preset: f.preset });
+  const { catalog } = await f.owner.mutate(added.catalog, { kind: 'default', id: 'user-1' });
+  const next = listBuiltInAudioPresets()[1]!.preset;
+  const results = await Promise.all(
+    ['user-1', 'user-2', 'user-1'].map((id, index) =>
+      f.owner.mutate(catalog, {
+        kind: 'update',
+        id,
+        preset: { ...next, name: String(index) },
+      })
+    )
+  );
+  expect(results.map(({ status }) => status)).toEqual(['applied', 'applied', 'refused']);
+  const current = await f.owner.read();
+  expect(current.preferences).toEqual(catalog.preferences);
+  expect(current.presets).toEqual(
+    catalog.presets.map((entry, index) => ({
+      ...entry,
+      revision: 2,
+      preset: { ...next, name: String(index) },
+    }))
+  );
+  const unavailable = structuredClone(next);
+  unavailable.processing.effects[0]!.processor.sha256 = '0'.repeat(64);
+  expect(
+    (await f.owner.mutate(current, { kind: 'update', id: 'user-1', preset: unavailable })).status
+  ).toBe('refused');
+  expect(await f.owner.read()).toEqual(current);
+});
+
+it('deletion, restore and recreation fence delayed audio updates', async () => {
+  const f = fixture();
+  const initial = await seed(f);
+  const delayed = { kind: 'update' as const, id: 'user-1', preset: { ...f.preset, name: 'Old' } };
+  const create = { kind: 'save' as const, id: 'user-2', preset: f.preset };
+  const added = await f.owner.mutate(initial, create);
+  const removed = await f.owner.mutate(added.catalog, { kind: 'delete', id: 'user-2' });
+  expect((await f.owner.mutate(initial, create)).status).toBe('refused');
+  const deleted = await f.owner.mutate(removed.catalog, { kind: 'delete', id: 'user-1' });
+  expect((await f.owner.mutate(initial, delayed)).status).toBe('refused');
+  const recreated = await f.owner.mutate(deleted.catalog, {
+    kind: 'save',
+    id: 'user-1',
+    preset: f.preset,
+  });
+  expect((await f.owner.mutate(initial, delayed)).status).toBe('refused');
+  expect(await f.owner.read()).toEqual(recreated.catalog);
+  const restored = restoreAudioPresetCatalog(
+    recreated.catalog,
+    { preferences: recreated.catalog.preferences },
+    f.createId
+  );
+  f.set(restored);
+  expect((await f.owner.mutate(recreated.catalog, delayed)).status).toBe('refused');
+  expect(await f.owner.read()).toEqual(restored);
+});
+
+it('audio update retry after failure or refusal', async () => {
+  const f = fixture();
+  const basis = await seed(f);
+  const command = {
+    kind: 'update' as const,
+    id: 'user-1',
+    preset: listBuiltInAudioPresets()[2]!.preset,
+  };
+  expect(
+    (await f.owner.mutate(basis, { ...command, preset: { ...f.preset, media: 'invalid' } })).status
+  ).toBe('refused');
+  f.fail(true);
+  await expect(f.owner.mutate(basis, command)).rejects.toThrow('quota');
+  expect(await f.owner.read()).toEqual(basis);
+  f.fail(false);
+  const accepted = await f.owner.mutate(basis, command);
+  expect(accepted.status).toBe('applied');
+  expect((await f.owner.mutate(basis, command)).status).toBe('refused');
+  expect((await f.owner.mutate(accepted.catalog, command)).status).toBe('unchanged');
+  expect(f.writes()).toBe(2);
+  expect(await f.owner.read()).toEqual(accepted.catalog);
+});

@@ -50,6 +50,7 @@ jobs:
       contents: read
     outputs:
       release-sha: ${{ steps.admission.outputs.release-sha }}
+      deployment-digest: ${{ steps.deployment.outputs.digest }}
     steps:
       - name: Validate inputs
         env:
@@ -59,9 +60,9 @@ jobs:
           ALLOW_NON_LATEST: ${{ inputs.allow_non_latest_provenance }}
           BYPASS_REASON: ${{ inputs.bypass_reason }}
         run: |
-          printf '%s\n' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test -n "$(printf '%s' "$RELEASE_NOTES" | tr -d '[:space:]')"
-          printf '%s\n' "$PROVENANCE_RUN_ID" | grep -Eq '^[1-9][0-9]*$'
+          [[ "$PROVENANCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           if [ "$ALLOW_NON_LATEST" = true ] && [ -z "$BYPASS_REASON" ]; then
             echo 'A non-latest provenance bypass requires an audit note.' >&2
             exit 1
@@ -69,7 +70,8 @@ jobs:
       - name: Check out release tag
         if: github.ref == 'refs/heads/main'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ inputs.release_tag }}', fetch-depth: 0, persist-credentials: false }
+        with:
+          { ref: 'refs/tags/${{ inputs.release_tag }}', fetch-depth: 0, persist-credentials: false }
       - name: Check out diagnostic candidate
         if: github.ref != 'refs/heads/main' && inputs.diagnostic
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,12 +80,18 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ github.sha }}', path: build/release-control, persist-credentials: false }
-      - uses: ./.github/actions/setup-locked-node
-      - name: Install pinned npm
+      - uses: ./build/release-control/.github/actions/setup-locked-node
+        if: github.ref == 'refs/heads/main'
+        with: { repository-root: build/release-control }
+      - name: Verify signed tag
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_POLICY_TOKEN || secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          npm ci --ignore-scripts --prefix tooling/configs/ci/npm
-          node tooling/ci/npm-runtime.mjs tooling/configs/ci/npm tooling/configs/ci/toolchain.lock.json
-          echo "$GITHUB_WORKSPACE/tooling/configs/ci/npm/node_modules/.bin" >> "$GITHUB_PATH"
+          GITHUB_SHA="$(git rev-parse HEAD)" GITHUB_REF_NAME="$RELEASE_TAG" node build/release-control/tooling/ci/release-policy.mjs
+      - uses: ./.github/actions/setup-locked-node
+        if: github.ref != 'refs/heads/main' && inputs.diagnostic
       - name: Install dependencies
         run: |
           npm ci --ignore-scripts
@@ -92,7 +100,6 @@ jobs:
         id: admission
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_POLICY_READ_TOKEN: ${{ secrets.RELEASE_POLICY_TOKEN || secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           PROVENANCE_RUN_ID: ${{ inputs.provenance_run_id }}
           ALLOW_NON_LATEST: ${{ inputs.allow_non_latest_provenance }}
@@ -111,16 +118,14 @@ jobs:
               .path == ".github/workflows/provenance.yml" and
               .display_title == "Release diagnostics"
             ' <<<"$run" >/dev/null
-            jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${PROVENANCE_RUN_ID}/jobs?per_page=100")
-            jq -s -e '
-              [.[].jobs[] | select(.name == "Diagnostic result" and .conclusion == "success")] |
-              length == 1
-            ' <<<"$jobs" >/dev/null
             artifact_prefix="release-provenance-${release_sha}-${PROVENANCE_RUN_ID}-"
             artifact_name=$(node tooling/ci/resolve-run-artifact.mjs "$PROVENANCE_RUN_ID" "$artifact_prefix")
+            source_run_id=$PROVENANCE_RUN_ID
+            source_attempt=${artifact_name##*-}
+            source_number=$(node tooling/ci/release-attempt.mjs diagnostic "$source_run_id" "$source_attempt" "$release_sha" <<<"$run")
             gh run download "$PROVENANCE_RUN_ID" --name "$artifact_name" --dir build/release-proof
             node tooling/ci/verify-main-proof.mjs release build/release-proof "$release_sha"
-            node tooling/ci/prepare-release-assets.mjs build/release-proof "$release_sha"
+            node tooling/ci/prepare-release-assets.mjs build/release-proof "$release_sha" "$source_run_id" "$source_number" "$source_attempt"
             mkdir -p .tmp
             jq -n \
               --arg commit "$release_sha" \
@@ -134,9 +139,7 @@ jobs:
               '{schemaVersion: 1, artifactKind: "sniptale-branch-diagnostic-attestation-disposition", commit: $commit, status: "deferred-to-main"}' \
               > build/release-deployment/attestations.json
           else
-            release_sha=$(git rev-list -n 1 "$RELEASE_TAG")
-            export GITHUB_SHA="$release_sha"
-            GH_TOKEN="$RELEASE_POLICY_READ_TOKEN" GITHUB_REF_NAME="$RELEASE_TAG" node tooling/ci/release-policy.mjs
+            release_sha=$(git rev-parse HEAD)
             run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${PROVENANCE_RUN_ID}")
             control_sha=$(jq -er .head_sha <<<"$run")
             jq -e '
@@ -145,11 +148,9 @@ jobs:
               .path == ".github/workflows/provenance-finalize.yml" and
               .display_title == "Prepare release"
             ' <<<"$run" >/dev/null
-            jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${PROVENANCE_RUN_ID}/jobs?per_page=100")
-            jq -s -e '
-              [.[].jobs[] | select(.name == "Prepare release" and .conclusion == "success")] |
-              length == 1
-            ' <<<"$jobs" >/dev/null
+            finalizer_attempt=$(jq -er .run_attempt <<<"$run")
+            node build/release-control/tooling/ci/release-attempt.mjs finalizer "$PROVENANCE_RUN_ID" "$finalizer_attempt" "$control_sha" <<<"$run"
+            node build/release-control/tooling/ci/post-proof-classifier.mjs "$release_sha" "$control_sha"
             runs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/provenance-finalize.yml/runs?branch=main&event=workflow_dispatch&status=completed&head_sha=${control_sha}&per_page=100")
             latest=$(jq -s -r '[.[].workflow_runs[] | select(.conclusion == "success" and .display_title == "Prepare release")] | sort_by(.run_number) | last | .id // empty' <<<"$runs")
             if [ "$PROVENANCE_RUN_ID" != "$latest" ] && [ "$ALLOW_NON_LATEST" != true ]; then
@@ -157,12 +158,13 @@ jobs:
               exit 1
             fi
             finalized_prefix="release-finalized-assets-${release_sha}-${PROVENANCE_RUN_ID}-"
-            finalized_name=$(node tooling/ci/resolve-run-artifact.mjs "$PROVENANCE_RUN_ID" "$finalized_prefix")
+            finalized_name=$(node build/release-control/tooling/ci/resolve-run-artifact.mjs "$PROVENANCE_RUN_ID" "$finalized_prefix")
+            test "${finalized_name##*-}" = "$finalizer_attempt"
             gh run download "$PROVENANCE_RUN_ID" \
               --name "$finalized_name" \
               --dir build/release-finalized
             finalizer=$(node build/release-control/tooling/ci/verify-finalizer-admission.mjs \
-              build/release-finalized/finalizer-admission.json "$release_sha" "$control_sha" "$PROVENANCE_RUN_ID")
+              build/release-finalized/finalizer-admission.json "$release_sha" "$control_sha" "$PROVENANCE_RUN_ID" "$finalizer_attempt")
             source_run_id=$(jq -er .sourceProofRunId <<<"$finalizer")
             source_attempt=$(jq -er .sourceProofRunAttempt <<<"$finalizer")
             source=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run_id}")
@@ -172,11 +174,15 @@ jobs:
               .path == ".github/workflows/provenance.yml" and
               .display_title == "Release checks"
             ' <<<"$source" >/dev/null
-            source_jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run_id}/jobs?filter=all&per_page=100")
-            jq -s -e '
-              [.[].jobs[] | select(.name == "Checks / Release result" and .conclusion == "success")] |
-              length >= 1
-            ' <<<"$source_jobs" >/dev/null
+            source_number=$(node build/release-control/tooling/ci/release-attempt.mjs source "$source_run_id" "$source_attempt" "$release_sha" <<<"$source")
+            gh run download "$source_run_id" --name "candidate-image-use-${source_run_id}-${source_attempt}" --dir build/image-use
+            tree=$(git rev-parse "${release_sha}^{tree}")
+            images=$(node build/release-control/tooling/ci/finalize-image-receipts.mjs build/image-use "$release_sha" "$tree" "$source_run_id" "$source_attempt")
+            jq -e --argjson images "$images" '.images.qa == $images.qaDigest and .images.controller == $images.controllerDigest' <<<"$finalizer" >/dev/null
+            jq -e --argjson receipt "$finalizer" '
+              .commit == $receipt.releaseCommit and .controlCommit == $receipt.controlCommit and
+              .images.qa.digest == $receipt.images.qa and .images.controller.digest == $receipt.images.controller
+            ' build/release-finalized/attestations.json >/dev/null
             proof_name="release-provenance-${release_sha}-${source_run_id}-${source_attempt}"
             gh run download "$source_run_id" --name "$proof_name" --dir build/release-proof
             node tooling/ci/verify-main-proof.mjs release build/release-proof "$release_sha"
@@ -184,7 +190,7 @@ jobs:
             mkdir -p build/release-deployment
             cp build/release-finalized/attestations.json build/release-deployment/attestations.json
           fi
-          node tooling/ci/verify-release-assets.mjs build/release-proof "$release_sha"
+          node tooling/ci/verify-release-assets.mjs build/release-proof "$release_sha" "$source_run_id" "$source_number" "$source_attempt"
           if [ "$BRANCH_DIAGNOSTIC" != true ]; then
             while IFS= read -r subject; do
               gh attestation verify "build/release-proof/release-assets/$subject" \
@@ -208,16 +214,18 @@ jobs:
             if [ -n "$BYPASS_REASON" ]; then echo "Bypass note: $BYPASS_REASON"; fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare release notes and assets
+        id: deployment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
+          RELEASE_CONTROL: ${{ github.ref == 'refs/heads/main' && 'build/release-control' || '.' }}
         run: |
           asset_root=build/release-proof/release-assets
           deployment_root=build/release-deployment
           mkdir -p "$deployment_root"
-          version=$(jq -er .version package.json)
-          release_name="Sniptale ${version} alpha"
+          version_name=$(jq -er .build.versionName "$asset_root/provenance.json")
+          release_name="Sniptale ${version_name}"
           mapfile -t zip_assets < <(find "$asset_root" -maxdepth 1 -type f -name 'sniptale_*.zip' ! -name '*-qa-evidence.zip' -print)
           test "${#zip_assets[@]}" -eq 1 && test -f "${zip_assets[0]}"
           zip_name=$(basename "${zip_assets[0]}")
@@ -225,15 +233,16 @@ jobs:
           cat > "$notes" <<EOF
           Snip the web. Tell the story.
 
-          Alpha preview of Sniptale — a local-first Chromium MV3 workspace for capturing, annotating, recording, reviewing, editing, and exporting the web.
+          Sniptale ${version_name} is a local-first Chromium MV3 workspace for capture, annotation, recording, review, editing and export.
           EOF
           printf '\n%s\n\n' "$RELEASE_NOTES" >> "$notes"
           cat >> "$notes" <<EOF
           ## Install
 
-          Download **${zip_name}**, unpack it, open **chrome://extensions**, enable Developer mode, choose Load unpacked, and select the unpacked directory.
+          Download **${zip_name}**. Extract the archive into an empty directory.
+          Open **chrome://extensions**. Enable Developer mode. Choose Load unpacked. Select the directory.
 
-          This is an alpha preview (**v${version}-alpha**). Formats, workflows, and browser compatibility may change without backward compatibility; keep separate backups of important data.
+          The release tag is **${RELEASE_TAG}**. Formats, workflows and browser support can change. Keep separate backups of important data.
           EOF
           jq -n --arg tag "$RELEASE_TAG" --arg name "$release_name" --rawfile body "$notes" \
             '{tag_name: $tag, name: $name, body: $body, draft: true, prerelease: false, generate_release_notes: false}' \
@@ -241,7 +250,7 @@ jobs:
           lookup_error=$(mktemp)
           existing_release=$(mktemp)
           if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >"$existing_release" 2>"$lookup_error"; then
-            node tooling/ci/classify-release-state.mjs "$asset_root" "$RELEASE_TAG" "$release_name" \
+            node "$RELEASE_CONTROL/tooling/ci/classify-release-state.mjs" "$asset_root" "$RELEASE_TAG" "$release_name" \
               <"$existing_release" > "$deployment_root/existing-release-state.json"
           elif grep -q '(HTTP 404)' "$lookup_error"; then
             jq -n '{action: "create-release"}' > "$deployment_root/existing-release-state.json"
@@ -262,6 +271,8 @@ jobs:
             echo "Prepared extension archive: $zip_name"
             echo "Existing release action: $(jq -er .action "$deployment_root/existing-release-state.json")"
           } >> "$GITHUB_STEP_SUMMARY"
+          digest=$(sha256sum "$asset_root/SHA256SUMS" "$deployment_root/release-request.json" .tmp/ci-release-admission.json | sha256sum | cut -d ' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Save prepared assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -301,14 +312,19 @@ jobs:
     steps:
       - name: Check out release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ inputs.release_tag }}', fetch-depth: 0, persist-credentials: false }
-      - uses: ./.github/actions/setup-locked-node
-      - name: Install pinned npm
-        run: |
-          npm ci --ignore-scripts --prefix tooling/configs/ci/npm
-          node tooling/ci/npm-runtime.mjs tooling/configs/ci/npm tooling/configs/ci/toolchain.lock.json
-          echo "$GITHUB_WORKSPACE/tooling/configs/ci/npm/node_modules/.bin" >> "$GITHUB_PATH"
+        with:
+          {
+            ref: '${{ needs.admission.outputs.release-sha }}',
+            fetch-depth: 0,
+            persist-credentials: false,
+          }
+      - name: Check out release controls
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: '${{ github.sha }}', path: build/release-control, persist-credentials: false }
+      - uses: ./build/release-control/.github/actions/setup-locked-node
+        with: { repository-root: build/release-control }
       - name: Install dependencies
+        working-directory: build/release-control
         run: |
           npm ci --ignore-scripts
           node tooling/ci/mediabunny/normalize.mjs
@@ -322,22 +338,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_POLICY_READ_TOKEN: ${{ secrets.RELEASE_POLICY_TOKEN || secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ needs.admission.outputs.release-sha }}
+          DEPLOYMENT_DIGEST: ${{ needs.admission.outputs.deployment-digest }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           asset_root=build/release-proof/release-assets
           deployment_root=build/release-deployment
-          GH_TOKEN="$RELEASE_POLICY_READ_TOKEN" GITHUB_SHA="$RELEASE_SHA" GITHUB_REF_NAME="$RELEASE_TAG" node tooling/ci/release-policy.mjs --recheck
+          digest=$(sha256sum "$asset_root/SHA256SUMS" "$deployment_root/release-request.json" .tmp/ci-release-admission.json | sha256sum | cut -d ' ' -f1)
+          test "$digest" = "$DEPLOYMENT_DIGEST"
+          test -z "$(find "$asset_root" -mindepth 1 -maxdepth 1 ! -type f -print -quit)"
+          test "$(find "$asset_root" -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 6
+          (cd "$asset_root" && sha256sum --strict -c SHA256SUMS)
+          GH_TOKEN="$RELEASE_POLICY_READ_TOKEN" GITHUB_SHA="$RELEASE_SHA" GITHUB_REF_NAME="$RELEASE_TAG" node build/release-control/tooling/ci/release-policy.mjs --recheck
           request="$deployment_root/release-request.json"
           release_name=$(jq -er --arg tag "$RELEASE_TAG" 'select(.tag_name == $tag and .draft == true and .prerelease == false and .generate_release_notes == false) | .name' "$request")
           lookup_error=$(mktemp)
           existing_release=$(mktemp)
           already_published=false
           if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >"$existing_release" 2>"$lookup_error"; then
-            state=$(node tooling/ci/classify-release-state.mjs "$asset_root" "$RELEASE_TAG" "$release_name" <"$existing_release")
+            state=$(node build/release-control/tooling/ci/classify-release-state.mjs "$asset_root" "$RELEASE_TAG" "$release_name" <"$existing_release")
             release_id=$(jq -er .releaseId <<<"$state")
             case $(jq -er .action <<<"$state") in
               already-published)
-                node tooling/ci/verify-published-release.mjs "$asset_root" "$release_id"
+                node build/release-control/tooling/ci/verify-published-release.mjs "$asset_root" "$release_id"
                 already_published=true
                 ;;
               recreate-owned-draft)
@@ -367,8 +389,8 @@ jobs:
             release=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" --input "$request")
             release_id=$(jq -er --arg tag "$RELEASE_TAG" 'select(.tag_name == $tag and .draft == true and .immutable != true) | .id | tostring' <<<"$release")
             created_release_id="$release_id"
-            node tooling/ci/upload-release-assets.mjs "$asset_root" "$release_id"
-            node tooling/ci/verify-draft-release.mjs "$asset_root" "$release_id"
+            node build/release-control/tooling/ci/upload-release-assets.mjs "$asset_root" "$release_id"
+            node build/release-control/tooling/ci/verify-draft-release.mjs "$asset_root" "$release_id"
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" -F draft=false -f make_latest=true >/dev/null
-            node tooling/ci/verify-published-release.mjs "$asset_root" "$release_id"
+            node build/release-control/tooling/ci/verify-published-release.mjs "$asset_root" "$release_id"
           fi

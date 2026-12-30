@@ -102,6 +102,7 @@ export async function recoverNativeRecordingHistories(
     for await (const raw of nativeRecordingHistoryParents(db)) {
       if (signal?.aborted) break;
       if (
+        raw.kind !== 'recording-complete' ||
         !isNativeRecordingHistoryIntent(raw.metadata.history) ||
         raw.metadata.history.phase !== 'pending'
       )

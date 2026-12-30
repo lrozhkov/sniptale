@@ -247,7 +247,8 @@ export async function readSyncQueueSummaryInTransaction(
     const preparedOperations = count(phaseCounts[1]!);
     const publishedOperations = count(phaseCounts[2]!);
     const enrollmentComplete =
-      control?.enrollmentProgress?.source === 'complete' &&
+      control?.enrollmentProgress?.scanVersion === 2 &&
+      control.enrollmentProgress.source === 'complete' &&
       sameSyncConnectionIdentity(control.enrollmentProgress.authorization, metadata.identity);
     const waiting =
       pendingRoots > 0 ||

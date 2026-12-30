@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { composeWindowHeaderSvg } from './appearance';
+import { composeFittedWindowHeaderSvg, composeWindowHeaderSvg } from './appearance';
 import {
   DEFAULT_WINDOW_HEADER,
   parseWindowHeader,
 } from '@sniptale/runtime-contracts/window-header';
 
 describe('window artwork', () => {
+  it('uses the compact template for narrow clips with automatic header sizing', () => {
+    for (const kind of ['browser', 'application'] as const) {
+      const header = { ...DEFAULT_WINDOW_HEADER, kind, title: '<Document>' };
+      const height = kind === 'browser' ? 43 : 16;
+      const svg = composeFittedWindowHeaderSvg(header, { width: 110, height });
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      expect(doc.documentElement.getAttribute('viewBox')).toBe(`0 0 220 ${height * 2}`);
+      expect(doc.querySelector('title')?.textContent).toBe(header.title);
+      expect(doc.querySelector('svg svg')?.textContent).toBe(header.title);
+      expect(svg).not.toMatch(/(?:width|height)="-/u);
+    }
+  });
+
   it.each([18, 48, 280, 479, 480, 1920])(
     'renders the original template at %s px without invalid bounds',
     (width) => {

@@ -5,7 +5,6 @@ import {
   parseViewerExportPortRequest,
   parseViewerPreparationPortRequest,
   parseViewerPreparationCommand,
-  type ViewerExportPortRequest,
   type ViewerPopupExportMessage,
   type ViewerPreparationCommand,
   type ViewerPreparationPortRequest,
@@ -14,36 +13,8 @@ import {
 import type { PreparationPopupSendResponse } from '../../../content/public/preparation-surface';
 import { browserRuntime } from '@sniptale/platform/browser/runtime';
 
-function createViewerExportResponseSender(
-  port: chrome.runtime.Port,
-  requestId: string,
-  viewerPortGeneration: string
-): PreparationPopupSendResponse {
-  return (response) => {
-    port.postMessage({
-      type: WEB_SNAPSHOT_VIEWER_EXPORT_RESPONSE,
-      requestId,
-      viewerPortGeneration,
-      response,
-    });
-  };
-}
-
-function handleViewerExportPortRequest(
-  port: chrome.runtime.Port,
-  request: ViewerExportPortRequest,
-  onPopupExportRequest:
-    | ((request: ViewerPopupExportMessage, sendResponse: PreparationPopupSendResponse) => void)
-    | undefined
-): void {
-  onPopupExportRequest?.(
-    request.request,
-    createViewerExportResponseSender(port, request.requestId, request.viewerPortGeneration)
-  );
-}
-
 async function handleViewerPreparationPortRequest(
-  port: chrome.runtime.Port,
+  reply: (response: ViewerPreparationPortResponse) => void,
   request: ViewerPreparationPortRequest,
   onCommand: (command: ViewerPreparationCommand) => void | Promise<void>
 ): Promise<void> {
@@ -60,7 +31,7 @@ async function handleViewerPreparationPortRequest(
     response.error =
       error instanceof Error ? error.message : 'Web snapshot viewer preparation failed.';
   }
-  port.postMessage(response);
+  reply(response);
 }
 
 export function connectViewerPreparationPort(
@@ -71,16 +42,27 @@ export function connectViewerPreparationPort(
   ) => void
 ): () => void {
   const port = browserRuntime.connect({ name: WEB_SNAPSHOT_VIEWER_PORT });
+  let connected = true;
+  const reply = (response: unknown) => {
+    if (connected) port.postMessage(response);
+  };
   const listener = (message: unknown) => {
     const exportRequest = parseViewerExportPortRequest(message);
     if (exportRequest) {
-      handleViewerExportPortRequest(port, exportRequest, onPopupExportRequest);
+      onPopupExportRequest?.(exportRequest.request, (response) => {
+        reply({
+          type: WEB_SNAPSHOT_VIEWER_EXPORT_RESPONSE,
+          requestId: exportRequest.requestId,
+          viewerPortGeneration: exportRequest.viewerPortGeneration,
+          response,
+        });
+      });
       return;
     }
 
     const preparationRequest = parseViewerPreparationPortRequest(message);
     if (preparationRequest) {
-      void handleViewerPreparationPortRequest(port, preparationRequest, onCommand);
+      void handleViewerPreparationPortRequest(reply, preparationRequest, onCommand);
       return;
     }
 
@@ -90,9 +72,16 @@ export function connectViewerPreparationPort(
     }
   };
 
-  port.onMessage.addListener(listener);
-  return () => {
+  const detach = () => {
+    connected = false;
     port.onMessage.removeListener(listener);
+    port.onDisconnect.removeListener(detach);
+  };
+  port.onMessage.addListener(listener);
+  port.onDisconnect.addListener(detach);
+  return () => {
+    if (!connected) return;
+    detach();
     port.disconnect();
   };
 }

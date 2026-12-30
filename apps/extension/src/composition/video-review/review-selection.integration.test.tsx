@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import * as webcamSource from '../../workflows/video-review/webcam-source';
 import * as previewStorage from '../persistence/quick-preview-preferences/storage';
+import * as audioOutput from '../../workflows/video-review/audio-master';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -37,6 +39,9 @@ vi.mock('../../platform/i18n', async (importOriginal) => {
   };
 });
 
+const averageSpeedField =
+  'aside [data-review-ramp] input[aria-label="gallery.videoReview.rampAverage"]';
+
 const integration = vi.hoisted(() => ({
   load: vi.fn(),
   audioAttached: vi.fn<() => void>(),
@@ -49,6 +54,7 @@ const integration = vi.hoisted(() => ({
   snapshot: vi.fn(),
   download: vi.fn(),
   export: vi.fn(),
+  measure: vi.fn(),
   editorRender: vi.fn(),
   inspectorRender: vi.fn(),
   laneRender: vi.fn(),
@@ -153,6 +159,7 @@ vi.mock('./timeline-binding', async (importOriginal) => {
 vi.mock('../../workflows/video-review/export-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workflows/video-review/export-lifecycle')>()),
   exportReviewedVideo: integration.export,
+  measureReviewMix: integration.measure,
 }));
 vi.mock('../../workflows/video-review/media-index', () => ({
   inspectReviewMedia: integration.index,
@@ -240,6 +247,112 @@ async function dragRange(
       ).dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }))
     );
 }
+
+it('opens project audio from the meter and returns to the selected track without editing the lesson', async () => {
+  const fixture = createEditorFixture(integration, { inspectorWidth: 360 });
+  const master = audioOutput.createReviewMaster();
+  const readings = new Set<() => void>();
+  let reading = master.getSnapshot();
+  vi.spyOn(audioOutput, 'createReviewMaster').mockReturnValue({
+    ...master,
+    getSnapshot: () => reading,
+    subscribe(update) {
+      readings.add(update);
+      return () => readings.delete(update);
+    },
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 4],
+    rotation: 0,
+    container: 'webm',
+    videoCodec: 'vp8',
+    audioCodec: 'opus',
+    processedAudioCodec: 'opus',
+  });
+  integration.measure.mockResolvedValue({
+    status: 'measured',
+    loudness: -26,
+    truePeak: -10.9,
+    peakTime: 3.6,
+    peakChannel: 0,
+    overloadTime: null,
+    gainDb: 8,
+    limited: false,
+    normalizedLoudness: -18,
+    normalizedTruePeak: -2.9,
+    mainStart: 0,
+    mainDuration: 4,
+  });
+  const find = (key: string) =>
+    fixture.host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+    const header = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="text"] [data-review-track-select]'
+    )!;
+    await act(async () => header.click());
+    const heading = () => fixture.host.querySelector('aside header h2')?.textContent;
+    const previousHeading = heading();
+    expect(previousHeading).toContain('gallery.videoReview.textTrack');
+    const before = fixture.snapshot.workspace;
+    const video = fixture.host.querySelector('video')!;
+    const time = video.currentTime;
+    expect(find('projectSound')).toBeNull();
+    await act(async () => find('mixMeter')!.click());
+    expect(find('projectSound')?.textContent).toContain('gallery.videoReview.mixNotMeasured');
+    const automatic = find('projectSound')?.querySelector('[role="radiogroup"]');
+    expect(automatic?.querySelectorAll('[role="radio"]')[1]?.getAttribute('aria-checked')).toBe(
+      'false'
+    );
+    expect(fixture.button('mixMeasure').disabled).toBe(false);
+    await fixture.click('mixMeasure');
+    expect(find('projectSound')?.textContent).toContain('gallery.videoReview.mixQuiet');
+    const counters = [
+      integration.editorRender,
+      integration.inspectorRender,
+      integration.laneRender,
+      integration.timelineRender,
+    ];
+    for (const counter of counters) counter.mockClear();
+    for (const value of [0.2, 1.1, 0.3]) {
+      const peak = { channel: 0, time: 1.5, value };
+      reading = {
+        ...reading,
+        levels: [value],
+        holds: [value],
+        ...(value > 1 ? { peak, overload: peak } : {}),
+      };
+      act(() => readings.forEach((update) => update()));
+    }
+    expect(find('mixMeter')?.dataset['overload']).toBe('true');
+    expect(find('projectSound')?.textContent).toContain('gallery.videoReview.mixOverload');
+    for (const counter of counters) expect(counter).not.toHaveBeenCalled();
+    await act(async () => {
+      find('projectSound')!.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(heading()).toBe(previousHeading);
+    expect(document.activeElement).toBe(find('mixMeter'));
+    expect(video.currentTime).toBe(time);
+    expect(fixture.snapshot.workspace.history).toEqual(before.history);
+    await act(async () => find('mixMeter')!.click());
+    expect(find('projectSound')?.textContent).toContain('gallery.videoReview.mixQuiet');
+    expect(integration.measure).toHaveBeenCalledTimes(1);
+  } finally {
+    integration.measure.mockReset();
+    await fixture.cleanup();
+  }
+});
 
 it.each(['ordinary playback', 'a freeze boundary'] as const)(
   'advances the real Gallery playhead across %s without rendering the editor, inspector or lanes per tick',
@@ -482,9 +595,7 @@ it('preserves playhead on inspector list and multi-select while seeking on repea
           .click()
       );
       expect(video.currentTime).toBe(time);
-      expect(
-        fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-      ).not.toBeNull();
+      expect(fixture.host.querySelector(averageSpeedField)).not.toBeNull();
     }
 
     // Repeated primary clicks inside the same selected interval seek to each clicked pointer position.
@@ -684,12 +795,10 @@ it('preserves a selected speed range when toolbar preferences and tools change',
     await fixture.click('advancedEditing');
     await fixture.selectRulerRange(1, 2);
     await fixture.click('speedMode');
-    const speedOptions = fixture.host.querySelector<HTMLElement>(
-      'aside button[aria-label="gallery.videoReview.speedRate"]'
-    )!;
+    const speedOptions = fixture.host.querySelector<HTMLInputElement>(averageSpeedField)!;
     expect(speedOptions).not.toBeNull();
-    const selectedRate = speedOptions.textContent;
-    expect(selectedRate).toBe('2×');
+    const selectedRate = speedOptions.value;
+    expect(selectedRate).toBe('2');
     const historyLength = fixture.snapshot.workspace.history.length;
     expect(
       fixture.host.querySelector(
@@ -708,7 +817,7 @@ it('preserves a selected speed range when toolbar preferences and tools change',
     await act(async () => liveSeek.click());
     expect(fixture.snapshot.workspace.history).toHaveLength(historyLength);
     expect(speedOptions.isConnected).toBe(true);
-    expect(speedOptions.textContent).toBe(selectedRate);
+    expect(speedOptions.value).toBe(selectedRate);
     await fixture.addFocus(2, 3);
     expect(fixture.snapshot.workspace.history).toHaveLength(historyLength + 1);
     expect(fixture.snapshot.workspace.history[historyLength - 1]).toEqual(speed);
@@ -736,12 +845,10 @@ it('resizes a selected speed range on the timeline through the same reversible h
     await fixture.click('advancedEditing');
     await fixture.selectRulerRange(1, 2);
     await fixture.click('speedMode');
-    const speedOptions = fixture.host.querySelector<HTMLElement>(
-      'aside button[aria-label="gallery.videoReview.speedRate"]'
-    )!;
+    const speedOptions = fixture.host.querySelector<HTMLInputElement>(averageSpeedField)!;
     expect(speedOptions).not.toBeNull();
-    const selectedRate = speedOptions.textContent;
-    expect(selectedRate).toBe('2×');
+    const selectedRate = speedOptions.value;
+    expect(selectedRate).toBe('2');
     const historyLength = fixture.snapshot.workspace.history.length;
     const block = fixture.host.querySelector<HTMLElement>(
       '[data-ui="gallery.videoReview.editBlock"]'
@@ -792,9 +899,7 @@ it('resizes a selected speed range on the timeline through the same reversible h
       target: 'edit',
       after: null,
     });
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).toBeNull();
     expect(fixture.host.querySelectorAll('[data-ui="gallery.videoReview.editBlock"]')).toHaveLength(
       0
     );
@@ -1004,9 +1109,7 @@ it('creates edits from recorded actions, selects their properties and recalculat
       target: 'edit',
       after: { kind: 'speed', start: 2, end: 3 },
     });
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).not.toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).not.toBeNull();
     await selectAction();
     expect(fixture.button('actionSpeed').disabled).toBe(true);
     expect(fixture.button('actionCut').disabled).toBe(false);
@@ -2038,10 +2141,20 @@ it('preserves a hidden cut transition when Delete is pressed in Simple mode', as
     container: 'webm',
     rotation: 0,
   });
+  const lookup = vi
+    .spyOn(webcamSource, 'findReviewWebcam')
+    .mockRejectedValueOnce(Error('Camera lookup failed'))
+    .mockResolvedValue(null);
   try {
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
+    expect(fixture.host.querySelector('[data-review-issue="webcam"]')?.textContent).toContain(
+      'gallery.videoReview.webcamFailed'
+    );
+    await fixture.click('retry');
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(fixture.host.querySelector('[data-review-issue="webcam"]')).toBeNull();
     const cut = fixture.host.querySelector<HTMLButtonElement>(
       '[data-review-removal-key="edit:cut-join"] button'
     )!;
@@ -2051,10 +2164,11 @@ it('preserves a hidden cut transition when Delete is pressed in Simple mode', as
     expect(fixture.host.querySelector('[data-ui="gallery.videoReview.cutTransition"]')).toBeNull();
     await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'Delete' })));
     expect(fixture.snapshot.workspace.history).toEqual(retained);
-    expect(fixture.host.textContent).toContain(
-      'gallery.videoReview.simpleConflictHiddenCutTransition'
-    );
+    expect(
+      fixture.host.querySelector('.sniptale-toast-warning[role="status"]')?.textContent
+    ).toContain('gallery.videoReview.simpleConflictHiddenCutTransition');
   } finally {
+    lookup.mockRestore();
     await fixture.cleanup();
   }
 });
@@ -2113,10 +2227,12 @@ it('refuses Simple keyboard and Source track removal when deleting speed clips r
     container: 'webm',
     rotation: 0,
   });
+  const lookup = vi.spyOn(webcamSource, 'findReviewWebcam').mockResolvedValue(null);
   try {
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
+    expect(fixture.host.querySelector('[data-review-issue="webcam"]')).toBeNull();
     const speedBlock = fixture.host.querySelector<HTMLButtonElement>(
       '[data-review-removal-key="edit:speed-half"] button'
     )!;
@@ -2133,9 +2249,9 @@ it('refuses Simple keyboard and Source track removal when deleting speed clips r
     expect(
       fixture.liveSession.getSnapshot().document.advancedContent.audio.music[0]?.duration
     ).toBe(2);
-    expect(fixture.host.textContent).toContain(
-      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
-    );
+    expect(
+      fixture.host.querySelector('.sniptale-toast-warning[role="status"]')?.textContent
+    ).toContain('gallery.videoReview.simpleConflictHiddenAdvancedItem');
 
     // 2. Source track checked Delete refuses before any history write and preserves checked state.
     await act(async () => {
@@ -2166,6 +2282,7 @@ it('refuses Simple keyboard and Source track removal when deleting speed clips r
     ).toBe(2);
     expect(speedRow.getAttribute('data-selected')).toBe('true');
   } finally {
+    lookup.mockRestore();
     await fixture.cleanup();
   }
 });
@@ -2588,9 +2705,7 @@ it('retains timeline pointer across async speech guard for Speed and Freeze with
 
     // 5. Held pointer while speech guard settles: no selection while held, release at 2.5s seeks to 2.5s (not 1s).
     await seekRuler(0);
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).toBeNull();
     speechPending = true;
     await act(async () => {
       speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 5));
@@ -2600,17 +2715,13 @@ it('retains timeline pointer across async speech guard for Speed and Freeze with
       resolveSpeech?.(undefined);
     });
     expect(video.currentTime).toBeCloseTo(0, 2);
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).toBeNull();
     await act(async () => {
       speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 5));
       speedButton.click();
     });
     expect(video.currentTime).toBeCloseTo(2.5, 2);
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).not.toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).not.toBeNull();
 
     // 6. Drag/cancel after guard settles while held drops intent; later keyboard activation seeks to 1s.
     await seekRuler(0);
@@ -3231,7 +3342,6 @@ it('projects transient cut transition preview edits into preview stage inputs in
   let result!: ReturnType<typeof useReviewPreviewInputs>;
   const bytes = new Blob(['asset']);
   const readAnnotationResource = vi.fn(async () => bytes);
-  const dismissOriginalFeedback = vi.fn();
   const setActiveSelection = vi.fn();
   const setSelection = vi.fn();
   const onMediaError = vi.fn();
@@ -3257,7 +3367,6 @@ it('projects transient cut transition preview edits into preview stage inputs in
       time: 0.9,
       playheadClock: { read: () => 0.9, subscribe: () => () => {} },
       seekRevision: 0,
-      message: null,
       setMessage: vi.fn(),
       beforeAction: (fn: () => void) => fn(),
       play,
@@ -3294,7 +3403,6 @@ it('projects transient cut transition preview edits into preview stage inputs in
       },
       composer: { annotation: null, change: vi.fn() },
       snapshot: { document: { edits: [cutEdit], canvasComments: [], annotations: [] } },
-      audio: { originalFeedback: null, dismissOriginalFeedback },
       webcam: {
         failed: false,
         pending: false,
@@ -3371,8 +3479,6 @@ it('projects transient cut transition preview edits into preview stage inputs in
     expect(onMediaError).toHaveBeenCalledOnce();
     commands.onAssetsReady();
     expect(retryAssetAvailability).toHaveBeenCalledOnce();
-    commands.dismissFeedback();
-    expect(dismissOriginalFeedback).toHaveBeenCalledOnce();
     commands.select({ kind: 'none' });
     expect(setActiveSelection).toHaveBeenCalledWith({ kind: 'none' });
     commands.beforeAction(() => commands.seek(2, false));
@@ -3748,7 +3854,7 @@ it('keeps unrelated lanes and preview idle across track, tab, and item switches'
 
     await act(async () => textHeader.click());
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.textTrack'
+      'gallery.videoReview.textTrack/gallery.videoReview.trackText'
     );
     const unrelatedOnTrackSwitch = integration.laneRender.mock.calls
       .map(([rendered]) => rendered)
@@ -3769,7 +3875,7 @@ it('keeps unrelated lanes and preview idle across track, tab, and item switches'
         .click()
     );
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.textTrack'
+      'gallery.videoReview.textTrack/gallery.videoReview.trackText'
     );
     expect(integration.laneRender).not.toHaveBeenCalled();
     expect(integration.previewRender).not.toHaveBeenCalled();
@@ -3807,15 +3913,11 @@ it('keeps unrelated lanes and preview idle across track, tab, and item switches'
     expect(
       fixture.host.querySelector('aside button[aria-label="gallery.videoReview.deleteSelected"]')
     ).not.toBeNull();
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).toBeNull();
 
     integration.laneRender.mockClear();
     await act(async () => speedButton.click());
-    expect(
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
-    ).not.toBeNull();
+    expect(fixture.host.querySelector(averageSpeedField)).not.toBeNull();
     const unrelatedOnItemSwitch = integration.laneRender.mock.calls
       .map(([rendered]) => rendered)
       .filter((rendered) => rendered !== 'source');
@@ -3845,7 +3947,7 @@ it('keeps ReviewTimelineBinding idle across pure inspector navigation when timel
 
     await act(async () => textHeader.click());
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.textTrack'
+      'gallery.videoReview.textTrack/gallery.videoReview.trackText'
     );
 
     // Pure inspector navigation (text -> preview settings -> back to text) leaves all
@@ -3872,7 +3974,7 @@ it('keeps ReviewTimelineBinding idle across pure inspector navigation when timel
         );
     });
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.textTrack'
+      'gallery.videoReview.textTrack/gallery.videoReview.trackText'
     );
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
@@ -3914,7 +4016,7 @@ it('keeps timeline commands fresh after bailout and rerenders ReviewTimelineBind
 
     await act(async () => textHeader.click());
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.textTrack'
+      'gallery.videoReview.textTrack/gallery.videoReview.trackText'
     );
 
     // Open Preview Settings so ReviewTimelineHost bails out while navigation.shown changes.
@@ -3929,7 +4031,7 @@ it('keeps timeline commands fresh after bailout and rerenders ReviewTimelineBind
     // (returning from preview to text instead of seeing stale section === 'text').
     await act(async () => textHeader.click());
     expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
-      'gallery.videoReview.textTrack'
+      'gallery.videoReview.textTrack/gallery.videoReview.trackText'
     );
     expect(
       fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
@@ -4193,13 +4295,16 @@ it('does not rerender ReviewTimelineBinding on a geometry-independent annotation
     ).toBe('0.6');
 
     integration.timelineRender.mockClear();
-    const stateChoice =
-      '[data-section="sdk:appearance"] [data-ui="shared.ui.compact-inspector.state-choice"]';
-    const disableControl = fixture.host.querySelector<HTMLButtonElement>(
-      `${stateChoice} [role="radio"][aria-checked="false"], ${stateChoice} [role="switch"]`
+    const actions = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]'
+    )!;
+    await act(async () => actions.click());
+    expect(actions.getAttribute('aria-expanded')).toBe('true');
+    const hide = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorActionMenu"] [aria-label="gallery.videoReview.hideFromVideo"]'
     );
-    expect(disableControl).not.toBeNull();
-    await act(async () => disableControl!.click());
+    expect(hide).not.toBeNull();
+    await act(async () => hide!.click());
     await act(async () => {
       await fixture.liveSession.drainAutosave(['content']);
     });
@@ -4310,10 +4415,11 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
       fixture.host
         .querySelector<HTMLButtonElement>('[data-ui="autosave-control"] button')
         ?.getAttribute('aria-label');
-    const inspectorRetryButton = () =>
-      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.retry"]');
-    const inspectorStatusBanner = () =>
-      inspectorRetryButton()?.closest<HTMLDivElement>('aside div[role="status"]') ?? null;
+    const saveBanner = () => fixture.host.querySelector('[data-review-issue="save"][role="alert"]');
+    const retrySave = () =>
+      saveBanner()?.querySelector<HTMLButtonElement>(
+        'button[aria-label="gallery.videoReview.retry"]'
+      ) ?? null;
     const clearSurfaceCounters = () => {
       integration.editorRender.mockClear();
       integration.inspectorRender.mockClear();
@@ -4341,8 +4447,8 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     });
     await fixture.flush();
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
 
     // 1. Mounted edit release with controlled local pending gate (pending: 0 -> 1, saving: false):
     // keydown starts the field gesture; keyup stages content and immediately drains via publishFields().
@@ -4372,8 +4478,8 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     expect(integration.laneRender).not.toHaveBeenCalled();
     expect(integration.timelineRender).not.toHaveBeenCalled();
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
 
     await act(async () => {
       editAdmission.release();
@@ -4389,8 +4495,8 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     expect(integration.laneRender).not.toHaveBeenCalled();
     expect(integration.timelineRender).not.toHaveBeenCalled();
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
 
     // 2. Controlled durable publication gate (saving: false -> true -> false):
     // root, inspector, preview, lanes, and timeline must not rerender; toolbar shows saving only on durable save.
@@ -4421,8 +4527,8 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     expect(integration.laneRender).not.toHaveBeenCalled();
     expect(integration.timelineRender).not.toHaveBeenCalled();
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saving');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
 
     await act(async () => {
       releasePublication?.();
@@ -4435,8 +4541,8 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
       error: null,
     });
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
     expect(integration.timelineRender).not.toHaveBeenCalled();
     expect(integration.laneRender).not.toHaveBeenCalled();
 
@@ -4456,8 +4562,8 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     expect(integration.laneRender).not.toHaveBeenCalled();
     expect(integration.timelineRender).not.toHaveBeenCalled();
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
 
     await act(async () => {
       undoAdmission.release();
@@ -4465,10 +4571,10 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     });
     expect(fixture.liveSession.getSnapshot()).toMatchObject({ pending: 0, dirty: true });
     expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
-    expect(inspectorStatusBanner()).toBeNull();
-    expect(inspectorRetryButton()).toBeNull();
+    expect(saveBanner()).toBeNull();
+    expect(retrySave()).toBeNull();
 
-    // 4. Durable save failure remains visible in both toolbar and inspector recovery chrome.
+    // 4. A single recovery action accompanies the persistent autosave indicator.
     fixture.publication.mockRejectedValueOnce(new Error('Quota'));
     await act(async () => {
       await expect(fixture.liveSession.flush()).rejects.toThrow('Quota');
@@ -4482,8 +4588,14 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     expect(autosaveStatus()).toBe(
       'editor.documentActions.autosaveTitle: editor.documentActions.saveErrorTitle'
     );
-    expect(inspectorStatusBanner()?.textContent).toContain('gallery.videoReview.saveFailed');
-    expect(inspectorRetryButton()).not.toBeNull();
+    expect(saveBanner()?.textContent).toContain('gallery.videoReview.saveFailed');
+    expect(retrySave()).not.toBeNull();
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.retry"]')
+    ).toBeNull();
+    await act(async () => retrySave()!.click());
+    await vi.waitFor(() => expect(fixture.liveSession.getSnapshot().error).toBeNull());
+    expect(saveBanner()).toBeNull();
   } finally {
     pendingAdmissionGate = null;
     releaseAdmission?.();
@@ -4491,6 +4603,141 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     await drainPromise?.catch(() => undefined);
     await flushPromise?.catch(() => undefined);
     await undoPromise?.catch(() => undefined);
+    await fixture.cleanup();
+  }
+});
+
+async function groupedTimelineFixture() {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const first = createReviewRectangle(0, 3, 0);
+  const second = createReviewRectangle(1, 3, 1);
+  const title = createReviewAnnotationTextClip('title', 'Caption', 0, 2, 2);
+  const pair = {
+    id: 'pair',
+    name: 'Background',
+    members: [first.id, second.id],
+    x: 0.5,
+    y: 0.5,
+    width: first.width,
+    height: first.height,
+    rotation: 0,
+    scale: 1,
+  };
+  const after = createQuickEditAdvancedContent();
+  after.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [first, second],
+    textClips: [title],
+    graphicGroups: [pair],
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'graphic',
+        at: 1,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after,
+      },
+    ],
+  });
+  const pill = (id: string) =>
+    fixture.host.querySelector<HTMLElement>(`[data-annotation-effect-id="${id}"]`)!;
+  return { fixture, first, second, title, pair, pill };
+}
+
+it('updates timeline group labels and membership but skips redraws for movement alone', async () => {
+  const { fixture, first, second, title, pair, pill } = await groupedTimelineFixture();
+  const edit = async (id: string, group: typeof pair, dx = 0) => {
+    const before = fixture.liveSession.getSnapshot().document.advancedContent;
+    const lane = before.annotationEffects!;
+    const shapeClips = lane.shapeClips!.map((item) => ({ ...item, x: item.x + dx }));
+    await act(async () => {
+      await fixture.liveSession.commit({
+        id,
+        at: Date.now(),
+        target: 'advancedContent',
+        before,
+        after: {
+          ...before,
+          annotationEffects: { ...lane, shapeClips, graphicGroups: [group] },
+        },
+      });
+    });
+    await fixture.flush();
+  };
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+    expect(pill(first.id).getAttribute('aria-label')).toContain('Background');
+    expect(pill(second.id).getAttribute('aria-label')).toContain('Background');
+    expect(pill(title.id).hasAttribute('data-graphic-group')).toBe(false);
+
+    integration.timelineRender.mockClear();
+    integration.laneRender.mockClear();
+    const moved = { ...pair, x: pair.x + 0.1 };
+    await edit('move', moved, 0.1);
+    const lane = fixture.liveSession.getSnapshot().document.advancedContent.annotationEffects!;
+    expect(lane.shapeClips?.[0]?.x).toBe(first.x + 0.1);
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    const renamed = { ...moved, name: 'Heading' };
+    await edit('rename', renamed);
+    expect(integration.timelineRender).toHaveBeenCalled();
+    expect(pill(first.id).getAttribute('aria-label')).toContain('Heading');
+    expect(pill(second.id).getAttribute('aria-label')).toContain('Heading');
+
+    await edit('regroup', { ...renamed, members: [first.id, title.id] });
+    expect(pill(second.id).hasAttribute('data-graphic-group')).toBe(false);
+    expect(pill(second.id).getAttribute('aria-label')).not.toContain('Heading');
+    expect(pill(title.id).getAttribute('data-graphic-group')).toBe(pair.id);
+    expect(pill(title.id).getAttribute('aria-label')).toContain('Caption · Heading');
+    expect(pill(first.id).getAttribute('data-review-snap-end')).toBe('3');
+    expect(pill(title.id).getAttribute('data-review-snap-end')).toBe('2');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('copies the current title after switching away from a grouped shape in the timeline', async () => {
+  const { fixture, first, title, pair, pill } = await groupedTimelineFixture();
+  const select = (id: string) =>
+    act(async () => {
+      pill(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+    await select(first.id);
+    expect(pill(first.id).getAttribute('aria-pressed')).toBe('true');
+    await select(title.id);
+    expect(pill(title.id).getAttribute('aria-pressed')).toBe('true');
+    await fixture.click('clipboardCopy');
+    await select(first.id);
+    await fixture.click('clipboardPaste');
+    await fixture.flush();
+    const lane = fixture.liveSession.getSnapshot().document.advancedContent.annotationEffects!;
+    expect(lane.graphicGroups).toEqual([pair]);
+    expect(lane.shapeClips).toHaveLength(2);
+    expect(lane.textClips?.map((item) => item.text)).toEqual([title.text, title.text]);
+    const copy = lane.textClips![1]!;
+    expect(copy.id).not.toBe(title.id);
+    expect(pill(copy.id).getAttribute('aria-label')).toContain(title.text);
+    expect(pill(copy.id).hasAttribute('data-graphic-group')).toBe(false);
+  } finally {
     await fixture.cleanup();
   }
 });

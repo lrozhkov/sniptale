@@ -1,3 +1,4 @@
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
 import type { VideoWorkspaceSnapshot } from '../../../composition/persistence/review-workspaces/contracts';
 import { createOutputFilename } from '../../file-naming/index';
 import {
@@ -73,6 +74,7 @@ export type MediaHubImportConflictStrategy = ArchiveRestoreStrategy;
 export interface MediaHubBackupSummaryV6 {
   archiveFingerprint: string;
   assetCount: number;
+  folderCount?: number;
   conflicts: string[];
   manifest: {
     [key: string]: unknown;
@@ -101,6 +103,7 @@ export async function inspectLocalMediaHubBackup(
   const prepareRoot = productBackupPreparation(undefined, true);
   const plan = await runWithScenarioResourceRead(() =>
     buildMediaHubBackupExportPlanFromLibraryV6(options, {
+      reader: readSpeedRamps,
       prepareRoot,
       allowPartialLibraryBackup: true,
     })
@@ -128,6 +131,7 @@ export async function inspectLocalMediaHubBackup(
   return {
     approximateSizeBytes: plan.manifest.totals.bytes,
     assetCount: rootsByProfile.libraryItems,
+    folderCount: plan.manifest.libraryFolders?.folders.length ?? 0,
     draftCount: summary.draftCount,
     dataClasses: {
       drafts: summary.draftCount > 0,
@@ -201,6 +205,7 @@ export async function exportMediaHubBackup(
         persistenceTransitionPermit?: PersistenceMutationTransitionPermit
       ): Promise<number> => {
         const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
+          reader: readSpeedRamps,
           ...runtime,
           prepareRoot,
           allowPartialLibraryBackup,
@@ -208,6 +213,7 @@ export async function exportMediaHubBackup(
         let lateOmittedRootCount = 0;
         try {
           await exportMediaHubBackupV6({
+            reviewReader: readSpeedRamps,
             plan,
             sink,
             ...(allowPartialLibraryBackup
@@ -256,6 +262,7 @@ export function exportVideoProjectPackage(
     {
       includeSourceMetadata: true,
       includeDrafts: true,
+      includeFolders: false,
       includeTelemetry: true,
       includeWebSnapshots: true,
       scope: 'selected',
@@ -274,6 +281,7 @@ export function exportScenarioProjectPackage(
     {
       includeSourceMetadata: true,
       includeDrafts: true,
+      includeFolders: false,
       includeTelemetry: true,
       includeWebSnapshots: true,
       scope: 'selected',
@@ -298,7 +306,7 @@ function keyParts(key: string) {
 }
 
 export async function inspectMediaHubBackup(file: Blob): Promise<MediaHubBackupSummaryV6> {
-  const inspection = await inspectMediaHubBackupV6(file);
+  const inspection = await inspectMediaHubBackupV6(file, readSpeedRamps);
   const db = await initDB();
   const conflicts: string[] = [];
   for (const key of inspection.rootKeys) {
@@ -356,6 +364,7 @@ export async function inspectMediaHubBackup(file: Blob): Promise<MediaHubBackupS
   return {
     archiveFingerprint: inspection.fingerprint,
     assetCount: inspection.manifest.totals.rootsByProfile.libraryItems,
+    folderCount: inspection.manifest.libraryFolders?.folders.length ?? 0,
     conflicts,
     manifest: {
       exportedAt: inspection.manifest.exportedAt,
@@ -377,9 +386,14 @@ export async function importMediaHubBackup(
     signal?: AbortSignal;
   } = {}
 ): Promise<MediaHubImportResultV6> {
-  const { session } = await createMediaHubRestoreSession({ file, strategy });
+  const { session } = await createMediaHubRestoreSession({
+    file,
+    strategy,
+    reviewReader: readSpeedRamps,
+  });
   runtime.onSessionCreated?.(session.operationId);
   const completed = await restoreMediaHubBackupV6({
+    reviewReader: readSpeedRamps,
     file,
     operationId: session.operationId,
     publishers: [
@@ -406,6 +420,7 @@ export async function resumeMediaHubBackupImport(args: {
   signal?: AbortSignal;
 }): Promise<MediaHubImportResultV6> {
   const completed = await restoreMediaHubBackupV6({
+    reviewReader: readSpeedRamps,
     file: args.file,
     operationId: args.operationId,
     publishers: [

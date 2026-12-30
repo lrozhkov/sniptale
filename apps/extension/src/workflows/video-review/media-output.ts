@@ -1,4 +1,4 @@
-import { getVideoExportQuantizer } from '../../features/video/project/export/encoding-quality';
+import { reviewExportQuantizer } from '../../features/video/review/output-codecs';
 import type { VideoQuality } from '@sniptale/runtime-contracts/video/types/types';
 import {
   Output,
@@ -16,7 +16,7 @@ import {
   type AudioTrackMetadata,
 } from 'mediabunny';
 import type { SeekableAssetObjectWriter } from '../../composition/persistence/assets';
-import type { ReviewMediaIndex } from './media-index';
+import type { ReviewMediaIndex } from './original-source';
 
 export interface ReviewSampleVideoSettings {
   codec: VideoCodec;
@@ -24,8 +24,8 @@ export interface ReviewSampleVideoSettings {
   frameRate: number;
   /** Preserve authored microsecond durations, including a partial final sequence frame. */
   preserveFrameTiming?: boolean;
-  frameRateMode?: 'constant' | 'adaptive' | undefined;
   bitrate: number;
+  variableOnly?: boolean;
   quality?: VideoQuality;
 }
 
@@ -34,7 +34,9 @@ export function createReviewVideoSampleSource(
   settings: ReviewSampleVideoSettings,
   onPacket?: (packet: EncodedPacket) => void
 ) {
-  const quantizer = getVideoExportQuantizer(settings.codec, settings.quality ?? 'HIGH');
+  const quantizer = settings.variableOnly
+    ? null
+    : reviewExportQuantizer(settings.codec, settings.quality ?? 'HIGH');
   return new VideoSampleSource({
     codec: settings.codec,
     fullCodecString: settings.fullCodecString,
@@ -46,6 +48,11 @@ export function createReviewVideoSampleSource(
     latencyMode: 'quality',
     hardwareAcceleration: 'no-preference',
     keyFrameInterval: 2,
+    ...(settings.codec === 'av1' ? { contentHint: 'text' } : {}),
+    // A mux track rate rounds the last sample. Set only the encoder rate on exact timelines.
+    onEncoderConfig(config) {
+      config.framerate = settings.frameRate;
+    },
     ...(onPacket ? { onEncodedPacket: onPacket } : {}),
   });
 }
@@ -71,7 +78,7 @@ export function createReviewMediaOutput(args: {
   provenance?: string;
   sampleVideo?: ReviewSampleVideoSettings;
   /** Already independently encoded pixels, with identity rotation and authored clocks. */
-  packetVideo?: { codec: VideoCodec; frameRate?: number };
+  packetVideo?: { codec: VideoCodec; frameRate?: number; completeMp4?: boolean };
   onAudioPacket(packet: EncodedPacket): void;
 }) {
   const { index, signal } = args;
@@ -90,7 +97,11 @@ export function createReviewMediaOutput(args: {
     target,
     format:
       (args.container ?? index.container) === 'mp4'
-        ? new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 1 })
+        ? new Mp4OutputFormat(
+            args.packetVideo?.completeMp4
+              ? { fastStart: 'in-memory' }
+              : { fastStart: 'fragmented', minimumFragmentDuration: 1 }
+          )
         : new WebMOutputFormat({ minimumClusterDuration: 1 }),
   });
   if (args.provenance) output.setMetadataTags({ comment: args.provenance });
@@ -104,7 +115,7 @@ export function createReviewMediaOutput(args: {
   output.addVideoTrack(
     video.source,
     args.sampleVideo
-      ? args.sampleVideo.preserveFrameTiming || args.sampleVideo.frameRateMode === 'adaptive'
+      ? args.sampleVideo.preserveFrameTiming
         ? {}
         : { frameRate: args.sampleVideo.frameRate }
       : args.packetVideo

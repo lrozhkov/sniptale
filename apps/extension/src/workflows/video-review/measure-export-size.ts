@@ -17,6 +17,7 @@ interface ProbeProfile {
   fps: number;
   bitrate: number;
   quality: VideoQuality;
+  variableOnly?: boolean;
 }
 
 /** Use the Gallery encoder and independent GOPs. Discard mux bytes instead of publishing a file. */
@@ -73,6 +74,7 @@ export async function measureReviewExportSize(args: {
             fullCodecString: resolveReviewVideoEncoderConfig(profile.codec, profile).codec,
             frameRate: profile.fps,
             bitrate: profile.bitrate,
+            ...(profile.variableOnly ? { variableOnly: true } : {}),
             quality: profile.quality,
           },
           (packet) => {

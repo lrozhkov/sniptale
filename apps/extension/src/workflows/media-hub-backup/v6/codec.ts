@@ -6,6 +6,7 @@ import {
   type ArchiveRootDescriptor,
 } from '../../../composition/archive-transfer';
 import {
+  type ArchiveLibraryFolders,
   MAX_ROOT_METADATA_BYTES,
   MEDIA_HUB_BACKUP_FORMAT,
   MEDIA_HUB_BACKUP_VERSION,
@@ -19,11 +20,20 @@ import {
   assertV6CatalogPath,
   assertV6ObjectPath,
   MEDIA_HUB_BACKUP_LAYOUT,
+  MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT,
   MEDIA_HUB_BACKUP_PAYLOAD_LAYOUT,
   isSharedBackupLayout,
 } from './layout';
 import { parseBackupSharedObjects } from './shared-objects';
 import { parsePortableGallerySavedViews } from '../../../composition/persistence/gallery-saved-views';
+import {
+  emptyFolderSnapshot,
+  indexFolders,
+  MAX_FOLDER_COUNT,
+  MAX_PLACEMENTS,
+  parseFolderNode,
+  parseFolderPlacement,
+} from '../../../features/media-hub/folders/model';
 
 const PORTABLE_URL_PATTERN = /^(?:data|blob):/i;
 const BINARY_BASE64_SIGNATURE_PATTERN =
@@ -243,6 +253,56 @@ function parseCatalogShard(value: unknown): MediaHubBackupCatalogShard {
   return { mediaSubtype, objectCount, path, rootCount, rootKind, totalBytes };
 }
 
+function parseArchiveFolders(value: unknown): ArchiveLibraryFolders {
+  if (!isPlainRecord(value)) throw new Error('Media backup folders are missing.');
+  assertExactKeys(value, ['version', 'scope', 'folders', 'placements']);
+  const folders = value['folders'];
+  const placements = value['placements'];
+  if (
+    value['version'] !== 1 ||
+    (value['scope'] !== 'all' && value['scope'] !== 'selected') ||
+    !Array.isArray(folders) ||
+    !folders.length ||
+    folders.length > MAX_FOLDER_COUNT ||
+    !Array.isArray(placements) ||
+    placements.length > MAX_PLACEMENTS
+  )
+    throw new Error('Media backup folders exceed their resource profile or use an invalid format.');
+  const snapshot = emptyFolderSnapshot();
+  for (const raw of folders) {
+    if (!isPlainRecord(raw)) throw new Error('Media backup folder is invalid.');
+    assertExactKeys(raw, ['id', 'tree', 'name', 'parentId']);
+    const node = parseFolderNode({ ...raw, revision: snapshot.revision });
+    if (!node) throw new Error('Media backup folder is invalid.');
+    snapshot.folders.push(node);
+  }
+  const admitted: ArchiveLibraryFolders['placements'] = [];
+  const exports = new Set<string>();
+  for (const raw of placements) {
+    if (!isPlainRecord(raw) || !isPlainRecord(raw['item']))
+      throw new Error('Media backup placement is invalid.');
+    assertExactKeys(raw, ['item', 'folderId']);
+    assertExactKeys(raw['item'], ['id', 'kind'], ['projectId']);
+    const placement = parseFolderPlacement({ ...raw, revision: snapshot.revision });
+    if (!placement) throw new Error('Media backup placement is invalid.');
+    // The local export store has a global ID key. A second parent cannot own the same child.
+    if (placement.item.kind === 'scenario-export') {
+      if (exports.has(placement.item.id))
+        throw new Error('Media backup export owner is duplicated.');
+      exports.add(placement.item.id);
+    }
+    snapshot.placements.push(placement);
+    admitted.push({ item: placement.item, folderId: placement.folderId });
+  }
+  indexFolders(snapshot);
+  return {
+    version: 1,
+    scope: value['scope'],
+    folders: snapshot.folders.map(({ id, tree, parentId, name }) => ({ id, tree, parentId, name })),
+    placements: admitted,
+  };
+}
+
 export function parseManifestV6(value: unknown): MediaHubBackupManifestV6 {
   if (!isPlainRecord(value)) throw new Error('Media backup manifest is invalid.');
   if (
@@ -257,7 +317,11 @@ export function parseManifestV6(value: unknown): MediaHubBackupManifestV6 {
   assertExactKeys(
     value,
     ['archiveId', 'catalogs', 'exportedAt', 'format', 'layout', 'privacy', 'totals', 'version'],
-    isSharedBackupLayout(value['layout']) ? ['galleryViews', 'sharedObjects'] : ['galleryViews']
+    value['layout'] === MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT
+      ? ['galleryViews', 'sharedObjects', 'libraryFolders']
+      : isSharedBackupLayout(value['layout'])
+        ? ['galleryViews', 'sharedObjects']
+        : ['galleryViews']
   );
   if (
     value['format'] !== MEDIA_HUB_BACKUP_FORMAT ||
@@ -305,6 +369,9 @@ export function parseManifestV6(value: unknown): MediaHubBackupManifestV6 {
       ? {}
       : { galleryViews: parsePortableGallerySavedViews(value['galleryViews']) }),
     layout: value['layout'],
+    ...(value['layout'] === MEDIA_HUB_BACKUP_ORGANIZATION_LAYOUT
+      ? { libraryFolders: parseArchiveFolders(value['libraryFolders']) }
+      : {}),
     ...(isSharedBackupLayout(value['layout'])
       ? { sharedObjects: parseBackupSharedObjects(value['sharedObjects']) }
       : {}),

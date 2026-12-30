@@ -12,7 +12,9 @@ export interface ExtensionHelloMessage {
   capabilities: [
     'desktop-settings-v1',
     'durable-media-ack-v1',
-    ...Array<'cursor-trajectory-v1' | 'recording-events-v1'>,
+    ...Array<
+      'cursor-trajectory-v1' | 'recording-events-v1' | 'render-jobs-v1' | 'recording-set-v1'
+    >,
   ];
   protocolVersion: number;
   settingsSchemaVersion: number;

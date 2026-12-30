@@ -51,6 +51,9 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
     const help = host.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.previewHelp"] button'
     )!;
+    const details = help.closest('details')!;
+    expect(details.open).toBe(false);
+    act(() => details.querySelector('summary')!.click());
     const expanded = (visible: boolean) => {
       expect(help.getAttribute('aria-expanded')).toBe(String(visible));
       const id = help.getAttribute('aria-describedby');
@@ -78,15 +81,29 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
     expanded(true);
     act(() => help.blur());
     expanded(false);
-    expect(host.querySelector('[role="status"].review-inspector-notice')?.textContent).toBe(
-      'editor.scene.previewRendererUnavailable'
+    expect(details.querySelector('summary')?.textContent).toBe(
+      'gallery.videoReview.previewRendererDiagnostics'
     );
+    expect(details.open).toBe(true);
+    const fallback = host.querySelector('[role="status"].review-inspector-notice')!;
+    expect(fallback.textContent).toBe('editor.scene.previewRendererUnavailable');
+    expect(fallback.closest('details')).toBeNull();
     expect(host.textContent).toContain('405 × 720');
     const actual = host.querySelector('[aria-label="gallery.videoReview.previewActualRaster"]')!;
     const resolution = host.querySelector('[aria-label="gallery.videoReview.previewResolution"]')!;
     expect(
       resolution.compareDocumentPosition(actual) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+    const frameRate = host.querySelector('[aria-label="gallery.videoReview.previewFrameRate"]')!;
+    const paused = host.querySelector('[aria-label="gallery.videoReview.previewPaused"]')!;
+    for (const [before, after] of [
+      [actual, frameRate],
+      [frameRate, paused],
+      [paused, details],
+    ] as const) {
+      expect(before.closest('details')).toBeNull();
+      expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
     expect(actual.closest('.sniptale-parameter-row')?.textContent).toContain(
       'gallery.videoReview.previewActualRaster'
     );
@@ -137,14 +154,13 @@ it('shows 30 FPS by default and actual raster, commits local settings and offers
     chooseSegment('gallery.videoReview.previewPaused', 'gallery.videoReview.previewPausedDetailed');
     expect(onChange).toHaveBeenLastCalledWith({ pausedQuality: 'detailed' });
     const showFrameRate = host.querySelector<HTMLButtonElement>(
-      'button[data-ui="gallery.videoReview.previewShowFrameRate"]'
+      '[data-ui="gallery.videoReview.previewShowFrameRate"] button[role="switch"]'
     )!;
     expect(showFrameRate).not.toBeNull();
-    expect(showFrameRate.getAttribute('data-command-surface')).toBe('field');
     expect(showFrameRate.getAttribute('aria-label')).toBe(
       'gallery.videoReview.previewShowFrameRate'
     );
-    expect(showFrameRate.getAttribute('aria-pressed')).toBe('false');
+    expect(showFrameRate.getAttribute('aria-checked')).toBe('false');
     act(() => showFrameRate.click());
     expect(onChange).toHaveBeenLastCalledWith({ showFrameRate: true });
 
@@ -180,7 +196,7 @@ it('shows the raster as frames arrive and resets both preview preferences and wo
   const resetWorkspaceColor = vi.fn();
   let publishRaster: ReturnType<typeof useReviewPreviewInspector>['setRaster'];
 
-  function Preview() {
+  function Preview({ canReset }: { canReset: boolean }) {
     const binding = useReviewPreviewInspector({
       preferences: {
         preferences: DEFAULT_QUICK_PREVIEW_PREFERENCES,
@@ -192,6 +208,7 @@ it('shows the raster as frames arrive and resets both preview preferences and wo
       rendererStatus: null,
       workspaceColor: {
         theme: 'light',
+        canReset,
         value: '#F3F0EC',
         style: {},
         preview: vi.fn(),
@@ -199,15 +216,33 @@ it('shows the raster as frames arrive and resets both preview preferences and wo
         change: vi.fn(),
         reset: resetWorkspaceColor,
       },
-      projectFailed: false,
-      retryProject: vi.fn(async () => {}),
     });
     publishRaster = binding.setRaster;
     return binding.inspector;
   }
 
   try {
-    act(() => root.render(<Preview />));
+    act(() => root.render(<Preview canReset={false} />));
+    const automaticSelector = '[aria-label="gallery.videoReview.workspaceColorAutomatic"]';
+    expect(host.querySelector(automaticSelector)).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.previewActions"]')).toBeNull();
+    const reset = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.previewReset"]'
+    )!;
+    const diagnostics = reset.closest('details')!;
+    expect(diagnostics.open).toBe(false);
+    expect(diagnostics.querySelector('summary')?.textContent).toContain(
+      'gallery.videoReview.previewRendererDiagnostics'
+    );
+    expect(resetWorkspaceColor).not.toHaveBeenCalled();
+    act(() => root.render(<Preview canReset />));
+    const automatic = host.querySelector<HTMLButtonElement>(automaticSelector)!;
+    expect(automatic.closest('[data-ui="shared.ui.compact-inspector.color-field"]')).not.toBeNull();
+    expect(automatic.disabled).toBe(false);
+    act(() => automatic.click());
+    expect(resetWorkspaceColor).toHaveBeenCalledOnce();
+    expect(resetPreferences).not.toHaveBeenCalled();
+    resetWorkspaceColor.mockClear();
     const raster = host.querySelector(
       'output[aria-label="gallery.videoReview.previewActualRaster"]'
     );
@@ -259,7 +294,13 @@ it('starts and stops the same diagnostic recording from the preview inspector af
     async (_report: PreviewDiagnosticReport, onState: (state: 'complete') => void) =>
       onState('complete')
   );
-  const recorder = createReviewPreviewPerformance({ save, autoSample: false });
+  let now = 0;
+  const recorder = createReviewPreviewPerformance({
+    save,
+    autoSample: false,
+    now: () => now,
+    limits: { durationMs: 1000, samples: 2, events: 10 },
+  });
   const onChange = vi.fn();
   const readPosition = vi.fn(() => ({ resultTime: 7.5, sourceTime: 4.2 }));
   const render = () =>
@@ -281,11 +322,23 @@ it('starts and stops the same diagnostic recording from the preview inspector af
     rootNode.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.previewDiagnosticRecordingButton"]'
     )!;
+  const notice = () => rootNode.querySelector('[role="status"].review-inspector-notice');
   try {
     render();
     expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStart');
+    expect(control().closest('.sniptale-parameter-row')).toBeNull();
+    const details = control().closest('details')!;
+    expect(details.open).toBe(false);
+    act(() => details.querySelector('summary')!.click());
+    expect(details.querySelector('[aria-label="editor.scene.previewRenderer"]')).not.toBeNull();
+    const button = control();
     act(() => control().click());
+    expect(control()).toBe(button);
     expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStop');
+    act(() => details.querySelector('summary')!.click());
+    expect(details.open).toBe(false);
+    expect(notice()?.textContent).toBe('gallery.videoReview.previewDiagnosticActive');
+    expect(notice()?.closest('details')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
     expect(readPosition).toHaveBeenCalledOnce();
     act(() => root.render(null));
@@ -295,7 +348,13 @@ it('starts and stops the same diagnostic recording from the preview inspector af
     save.mockRejectedValueOnce(new Error('Failed ZIP'));
     await act(async () => control().click());
     expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticRetry');
+    expect(notice()?.textContent).toBe('gallery.videoReview.previewDiagnosticFailed');
+    expect(notice()?.closest('details')).toBeNull();
+    save.mockResolvedValueOnce(undefined);
     await act(async () => control().click());
+    expect(control().disabled).toBe(true);
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticSaving');
+    expect(notice()?.textContent).toBe('gallery.videoReview.previewDiagnosticSaving');
     expect(save).toHaveBeenCalledTimes(2);
     expect(save.mock.calls[0]![0]).toBe(save.mock.calls[1]![0]);
     expect(save.mock.calls[0]![0].events[0]).toMatchObject({
@@ -303,7 +362,17 @@ it('starts and stops the same diagnostic recording from the preview inspector af
       context: { resultTime: 7.5, sourceTime: 4.2 },
     });
     expect(readPosition).toHaveBeenCalledOnce();
+    act(() => save.mock.calls[1]![1]('complete'));
     expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStart');
+    expect(notice()).toBeNull();
+    act(() => control().click());
+    now = 1000;
+    act(() => recorder.sample());
+    expect(notice()?.textContent).toBe('gallery.videoReview.previewDiagnosticLimit');
+    expect(notice()?.closest('details')).toBeNull();
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStop');
+    await act(async () => control().click());
+    expect(notice()).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());

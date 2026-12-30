@@ -29,7 +29,7 @@
     {
       "id": "persistence-version",
       "authority": "apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION",
-      "consumers": ["persistence contracts", "product maturity guidance"]
+      "consumers": ["storage authority", "product maturity guidance"]
     },
     {
       "id": "runtime-topology",
@@ -101,7 +101,7 @@
     },
     {
       "factId": "persistence-version",
-      "file": "docs/architecture/persistence-contracts.md",
+      "file": "docs/architecture/storage-state-authority.md",
       "mustContain": ["[generated project facts](../engineering/project-facts.md)"],
       "forbiddenKinds": ["persistence-current-version"]
     },

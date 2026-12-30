@@ -10,7 +10,7 @@ import {
 import { ProductGlassColorOption } from '@sniptale/ui/product-glass-controls/primitives';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
-import { useContext, useEffect, useRef, type RefObject } from 'react';
+import { useContext, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { DrawingParameter, ParameterSample, QuickOptionButton } from './parameter';
 import { CompactColorSelector } from '../color-selector';
 import {
@@ -234,7 +234,7 @@ const SHAPE_OPTIONS: readonly {
 ];
 
 const TEXT_FONT_LABELS: Record<
-  DrawingFontFamily,
+  (typeof DRAWING_TEXT_FONT_FAMILIES)[number],
   | 'content.toolbar.drawingTextFontSans'
   | 'content.toolbar.drawingTextFontSerif'
   | 'content.toolbar.drawingTextFontMono'
@@ -552,7 +552,7 @@ export function DrawingTextOptions(props: {
   floatingBoundaryRef: RefObject<HTMLElement | null>;
   floatingPlacement: 'auto' | 'side';
   fontSize: number;
-  fontFamily: DrawingFontFamily;
+  fontFamily: DrawingFontFamily | undefined;
   vertical: boolean;
   onBackgroundColorChange: (color: string | null) => void;
   onColorChange: (color: string) => void;
@@ -562,26 +562,28 @@ export function DrawingTextOptions(props: {
   onBackgroundColorPreviewReset?: (color: string) => void;
   onFontSizeChange: (fontSize: number) => void;
   onFontFamilyChange: (fontFamily: DrawingFontFamily) => void;
+  renderFontField?: (presets: ReactNode) => ReactNode;
 }) {
+  const presets = DRAWING_TEXT_FONT_FAMILIES.map((fontFamily) => (
+    <QuickOptionButton
+      key={fontFamily}
+      active={props.fontFamily === fontFamily}
+      dataUi={`content.toolbar.drawing-options.text.font-${fontFamily}`}
+      label={translate(TEXT_FONT_LABELS[fontFamily])}
+      onClick={() => props.onFontFamilyChange(fontFamily)}
+    >
+      <span
+        aria-hidden
+        className="text-[13px] leading-none"
+        style={{ fontFamily: resolveDrawingTextFontFamily(fontFamily) }}
+      >
+        {TEXT_FONT_PREVIEW}
+      </span>
+    </QuickOptionButton>
+  ));
   return (
     <>
-      {DRAWING_TEXT_FONT_FAMILIES.map((fontFamily) => (
-        <QuickOptionButton
-          key={fontFamily}
-          active={props.fontFamily === fontFamily}
-          dataUi={`content.toolbar.drawing-options.text.font-${fontFamily}`}
-          label={translate(TEXT_FONT_LABELS[fontFamily])}
-          onClick={() => props.onFontFamilyChange(fontFamily)}
-        >
-          <span
-            aria-hidden
-            className="text-[13px] leading-none"
-            style={{ fontFamily: resolveDrawingTextFontFamily(fontFamily) }}
-          >
-            {TEXT_FONT_PREVIEW}
-          </span>
-        </QuickOptionButton>
-      ))}
+      {props.renderFontField ? props.renderFontField(presets) : presets}
       <DrawingOptionsDivider extended vertical={props.vertical} />
       <DrawingParameter
         name="text"

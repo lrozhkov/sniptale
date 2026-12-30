@@ -21,6 +21,7 @@
     "tooling/qa"
   ],
   "configFiles": [
+    "tooling/release/package/axe-static.mjs",
     "tooling/ci/mediabunny/normalize.mjs",
     "tooling/ci/mediabunny/patch-manifest.json",
     "tooling/ci/mediabunny/patch-payload.json.gz",

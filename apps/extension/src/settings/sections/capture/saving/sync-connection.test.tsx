@@ -18,7 +18,7 @@ vi.mock('../../../../workflows/sync-transfer/retained-library', () => ({
       super(code);
     }
   },
-  planRetainedLibrary: local.plan,
+  planLocalOnly: local.plan,
   readRetainedNativePresence: local.presence,
 }));
 vi.mock('../../../../workflows/sync-transfer/local-only', () => ({
@@ -58,6 +58,7 @@ vi.mock('../../../../platform/runtime-messaging/sync-product-client', () => ({
 }));
 vi.mock('../../../../platform/i18n', () => ({
   translate: (key: string) => key,
+  formatDateTime: (value: number) => `formatted-${value}`,
   useAppLocale: () => 'en',
 }));
 import { SyncConnectionSection } from './sync-connection';
@@ -66,19 +67,22 @@ import * as controllerOwner from './sync-connection-controller';
 let container: HTMLDivElement;
 let root: Root;
 const source = { kind: 'join', identity: { incarnation: 'selected', revision: 1 } };
+const localPlan = {
+  binding: {},
+  authorization: { incarnation: '10000000-0000-4000-8000-000000000001', revision: 1 },
+  checkedAt: 100,
+  snapshotDigest: 'a'.repeat(64),
+  missing: [],
+  nativeRootCount: 2,
+  remoteBytesUpperBound: 0,
+};
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.stubGlobal('__SNIPTALE_SECURITY_E2E__', true);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.resetAllMocks();
-  local.plan.mockResolvedValue({
-    binding: {},
-    authorization: { incarnation: 'old', revision: 1 },
-    missing: [],
-    nativeRootCount: 2,
-    remoteBytesUpperBound: 0,
-  });
-  local.switch.mockResolvedValue(undefined);
+  local.plan.mockResolvedValue(structuredClone(localPlan));
+  local.switch.mockResolvedValue({ kind: 'local-only', history: 'delivered', checkedAt: 200 });
   local.presence.mockResolvedValue(false);
   workspaceListeners.clear();
   client.subscribeToWorkspaceSettled.mockImplementation((listener: () => void) => {
@@ -113,12 +117,15 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 function input(name: string) {
-  const label = [...container.querySelectorAll('label')].find((node) =>
+  const label = [...container.querySelectorAll('label, span[id]')].find((node) =>
     node.textContent?.endsWith(`.${name}`)
   );
-  const target = label?.htmlFor
-    ? container.querySelector<HTMLInputElement>(`[id="${label.htmlFor}"]`)
-    : null;
+  const target =
+    label instanceof HTMLLabelElement && label.htmlFor
+      ? container.querySelector<HTMLInputElement>(`[id="${label.htmlFor}"]`)
+      : label?.id
+        ? container.querySelector<HTMLInputElement>(`[aria-labelledby="${label.id}"]`)
+        : null;
   if (!target) throw new Error(`Missing input ${name}`);
   return target;
 }
@@ -714,13 +721,13 @@ it('rejects a status read from before effect cleanup and setup replay', async ()
   expect(vi.getTimerCount()).toBe(0);
 });
 
-async function connectedForLocalOnly() {
+async function connectedForLocalOnly(phase = 'active') {
   client.readStatus.mockResolvedValue({
     kind: 'status',
     status: {
       connection: {
         expected: { incarnation: '10000000-0000-4000-8000-000000000001', revision: 1 },
-        phase: 'active',
+        phase,
         rootUrl: 'https://dav.test/root/',
         accountId: 'user',
       },
@@ -731,12 +738,54 @@ async function connectedForLocalOnly() {
   });
   await act(async () => window.dispatchEvent(new Event('focus')));
 }
+it('keeps a paused connection on hold until the user resumes it', async () => {
+  await connectedForLocalOnly('paused');
+  expect(connectionButton('localOnly').disabled).toBe(true);
+  await act(async () => connectionButton('localOnly').click());
+  expect(local.plan).not.toHaveBeenCalled();
+  expect(client.resumeConnection).not.toHaveBeenCalled();
+});
+it('shows revised counts and waits for consent if the server changed', async () => {
+  local.switch.mockResolvedValueOnce({
+    kind: 'review',
+    plan: {
+      ...localPlan,
+      checkedAt: 150,
+      snapshotDigest: 'b'.repeat(64),
+      missing: [{ rootId: 'new' }],
+      remoteBytesUpperBound: 768,
+    },
+  });
+  await connectedForLocalOnly();
+  await act(async () => connectionButton('localOnly').click());
+  await vi.waitFor(() => expect(container.querySelector('[role="alertdialog"]')).not.toBeNull());
+  await act(async () => connectionButton('localOnlyConfirm').click());
+  await vi.waitFor(() => expect(container.textContent).toContain('formatted-150'));
+  expect(container.textContent).toContain('settings.syncConnection.localOnlyCatalogChanged');
+  expect(container.textContent).toContain('settings.syncConnection.remoteItems: 1');
+  expect(container.textContent).toContain('768 B');
+  expect(container.textContent).not.toContain('settings.syncConnection.localOnlyReady');
+  expect(local.switch).toHaveBeenCalledOnce();
+  expect(connectionButton('localOnlyConfirm').disabled).toBe(false);
+});
+it('reports pending edits without claiming that the active connection was paused', async () => {
+  const { RetainedLibraryNotReadyError } =
+    await import('../../../../workflows/sync-transfer/retained-library');
+  local.plan.mockRejectedValueOnce(new RetainedLibraryNotReadyError('pending-outgoing'));
+  await connectedForLocalOnly();
+  await act(async () => connectionButton('localOnly').click());
+  expect(container.textContent).toContain('settings.syncConnection.localOnlyQueueHint');
+  expect(container.textContent).not.toContain('settings.syncConnection.localOnlyPending');
+  expect(connectionButton('localOnly').disabled).toBe(false);
+  expect(local.switch).not.toHaveBeenCalled();
+});
 it('confirms the full local-only preparation before downloading or retiring a connection', async () => {
   await connectedForLocalOnly();
   await act(async () => connectionButton('localOnly').click());
   await vi.waitFor(() => expect(container.querySelector('[role="alertdialog"]')).not.toBeNull());
   expect(local.switch).not.toHaveBeenCalled();
   expect(container.textContent).toContain('settings.syncConnection.localOnlyQueueHint');
+  expect(container.textContent).toContain('formatted-100');
   client.readStatus.mockResolvedValue({
     kind: 'status',
     status: { connection: null, workspace: null, products: [], workspaceJob: null },
@@ -748,6 +797,7 @@ it('confirms the full local-only preparation before downloading or retiring a co
     expect.any(AbortSignal)
   );
   expect(container.textContent).toContain('settings.syncConnection.localOnlyReady');
+  expect(container.textContent).toContain('formatted-200');
   expect(connectionButton('create').disabled).toBe(false);
 });
 it('cancels confirmation without starting downloads', async () => {
@@ -805,7 +855,7 @@ it('restores focus to the local-only trigger after keyboard cancellation', async
 
 it('reports a completed local-only transition with incomplete earlier history', async () => {
   await connectedForLocalOnly();
-  local.switch.mockResolvedValueOnce('incomplete');
+  local.switch.mockResolvedValueOnce({ kind: 'local-only', history: 'incomplete', checkedAt: 200 });
   await act(async () => connectionButton('localOnly').click());
   await vi.waitFor(() => expect(container.querySelector('[role="alertdialog"]')).not.toBeNull());
   await act(async () => connectionButton('localOnlyConfirm').click());
@@ -1527,4 +1577,492 @@ it('renders framed text-value wrappers for all four WebDAV connection fields', (
     expect(wrapper?.classList.contains('sniptale-text-value')).toBe(true);
     expect(wrapper?.hasAttribute('data-framed')).toBe(true);
   }
+});
+
+const s3Location = {
+  endpoint: 'https://storage.example:9443',
+  region: 'us-east-1',
+  bucket: 'library-data',
+  addressing: 'path',
+};
+const s3Prefix = 'Фото 1/100% + other';
+const s3Root =
+  'https://storage.example:9443/library-data/%D0%A4%D0%BE%D1%82%D0%BE%201/100%25%20%2B%20other/';
+const s3KeyPair = { accessKeyId: 'private-test-id', secretAccessKey: 'private-test-key' };
+const s3Token = 'private-test-token';
+
+async function selectS3Action(name: string) {
+  await act(async () => connectionButton(name).click());
+}
+async function fillS3Keys(temporary = false) {
+  await change('accessKeyId', s3KeyPair.accessKeyId);
+  await change('secretAccessKey', s3KeyPair.secretAccessKey);
+  if (temporary) await change('sessionToken', s3Token);
+}
+async function fillS3(mode: 'join' | 'create' = 'join') {
+  await selectS3Action('s3');
+  if (mode === 'create') await selectS3Action('create');
+  await selectS3Action('compatible');
+  await change('endpoint', s3Location.endpoint);
+  await change('bucket', s3Location.bucket);
+  await change('region', s3Location.region);
+  await change('prefix', s3Prefix);
+  await fillS3Keys();
+}
+function connectedS3(phase = 'active', incarnation = 'installed') {
+  return {
+    kind: 'status',
+    status: {
+      ...emptyStatus.status,
+      connection: {
+        expected: { incarnation, revision: 1 },
+        phase,
+        accountId: 's3',
+        rootUrl: s3Root + 'first/',
+        s3: s3Location,
+      },
+    },
+  };
+}
+
+it('shows the final S3 host and scope before requesting access and keeps the draft after refusal', async () => {
+  await fillS3();
+  await selectS3Action('virtual');
+  expect(input('accessKeyId').value).toBe('');
+  await fillS3Keys(true);
+  for (const field of ['accessKeyId', 'secretAccessKey', 'sessionToken']) {
+    expect(input(field).type).toBe('password');
+    expect(input(field).autocomplete).toBe('off');
+  }
+  const scope = container.querySelector('[data-ui="settings.sync-s3-scope"]');
+  expect(scope?.textContent).toContain('library-data.storage.example:9443');
+  expect(scope?.textContent).toContain(s3Prefix + '/');
+  expect(container.textContent).toContain('settings.syncConnection.onDemandDescription');
+  expect(container.textContent).not.toContain('private-test-');
+  expect(permissions.request).not.toHaveBeenCalled();
+  permissions.request.mockResolvedValueOnce(false);
+  await submit();
+  expect(permissions.request).toHaveBeenCalledExactlyOnceWith({
+    origins: ['https://library-data.storage.example:9443/*'],
+  });
+  expect(input('sessionToken').value).toBe(s3Token);
+  expect(container.textContent).toContain('settings.syncConnection.permissionDenied');
+  expect(client.discoverWorkspace).not.toHaveBeenCalled();
+  client.discoverWorkspace.mockResolvedValueOnce({ kind: 'accepted', requestId: 'discovery' });
+  await submit();
+  expect(client.discoverWorkspace).toHaveBeenCalledExactlyOnceWith({
+    s3: { ...s3Location, addressing: 'virtual' },
+    rootUrl: s3Root.replace(
+      'storage.example:9443/library-data/',
+      'library-data.storage.example:9443/'
+    ),
+    accountId: 's3',
+    previous: null,
+    authentication: { kind: 's3', ...s3KeyPair, sessionToken: s3Token },
+  });
+});
+
+it('derives the Amazon S3 host from the bucket and region and clears keys between providers', async () => {
+  await fill();
+  await selectS3Action('s3');
+  expect(container.textContent).not.toContain('settings.syncConnection.endpoint');
+  await change('bucket', 'library-data');
+  await change('region', 'eu-west-2');
+  await fillS3Keys();
+  expect(container.textContent).toContain('library-data.s3.eu-west-2.amazonaws.com');
+  expect(container.textContent).toContain('settings.syncConnection.bucketRoot');
+  permissions.request.mockResolvedValueOnce(false);
+  await submit();
+  expect(permissions.request).toHaveBeenCalledExactlyOnceWith({
+    origins: ['https://library-data.s3.eu-west-2.amazonaws.com/*'],
+  });
+  await change('bucket', 'library.data');
+  expect(input('secretAccessKey').value).toBe('');
+  expect(container.textContent).not.toContain('library.data.s3.eu-west-2.amazonaws.com');
+  expect(container.textContent).toContain('s3.eu-west-2.amazonaws.com');
+  await fillS3Keys();
+  await selectS3Action('webdav');
+  expect(input('password').value).toBe('');
+  await selectS3Action('s3');
+  expect(input('secretAccessKey').value).toBe('');
+});
+
+it('rejects invalid S3 locations and credentials without requesting access', async () => {
+  await fillS3('create');
+  for (const [field, value, restore] of [
+    ['endpoint', 'https://private@storage.example', s3Location.endpoint],
+    ['endpoint', 'https://storage.example/base/', s3Location.endpoint],
+    ['endpoint', 'http://storage.example', s3Location.endpoint],
+    ['bucket', 'bad..name', s3Location.bucket],
+    ['region', 'eu/other', s3Location.region],
+    ['prefix', '../escape', s3Prefix],
+    ['prefix', 'ж'.repeat(361), s3Prefix],
+  ] as const) {
+    await change(field, value);
+    await fillS3Keys();
+    await submit();
+    expect(connectionButton('s3Connect').disabled).toBe(true);
+    expect(container.textContent).toContain('settings.syncConnection.invalidS3Address');
+    expect(container.querySelector('[data-ui="settings.sync-s3-scope"]')).toBeNull();
+    await change(field, restore);
+  }
+  await selectS3Action('virtual');
+  await change('bucket', 'invalid.virtual');
+  await fillS3Keys();
+  expect(connectionButton('s3Connect').disabled).toBe(true);
+  await change('bucket', s3Location.bucket);
+  await fillS3Keys();
+  for (const [field, value] of Object.entries({ ...s3KeyPair, sessionToken: s3Token })) {
+    await change(field, 'bad key');
+    await submit();
+    expect(input(field).value).toBe('bad key');
+    expect(container.textContent).toContain('settings.syncConnection.invalidS3Keys');
+    expect(connectionButton('s3Connect').disabled).toBe(true);
+    await change(field, value);
+  }
+  expect(permissions.request).not.toHaveBeenCalled();
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+  expect(connectionButton('s3Connect').disabled).toBe(false);
+});
+
+it('fences duplicate S3 requests and an edited destination during permission', async () => {
+  await fillS3('create');
+  let grant!: (approved: boolean) => void;
+  permissions.request.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        grant = resolve;
+      })
+  );
+  await submit();
+  await submit();
+  expect(permissions.request).toHaveBeenCalledOnce();
+  await change('endpoint', 'https://other.example');
+  await act(async () => grant(true));
+  expect(input('accessKeyId').value).toBe('');
+  expect(input('secretAccessKey').value).toBe('');
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+  expect(client.enrollWorkspace).not.toHaveBeenCalled();
+});
+
+it('creates an S3 workspace and enrolls only after review without retaining keys', async () => {
+  await fillS3('create');
+  const rootUrl = s3Root + 'Sniptale-10000000-0000-4000-8000-000000000001/';
+  client.createWorkspace.mockResolvedValueOnce({ kind: 'accepted', requestId: 'create-s3' });
+  client.readStatus.mockResolvedValue({
+    kind: 'status',
+    status: {
+      ...emptyStatus.status,
+      workspace: {
+        source: allocationSource,
+        phase: 'ready',
+        accountId: 's3',
+        rootUrl,
+        s3: s3Location,
+      },
+      workspaceJob: { state: 'ready', failureCode: null },
+    },
+  });
+  await selectS3Action('s3Connect');
+  expect(client.createWorkspace).toHaveBeenCalledExactlyOnceWith({
+    s3: s3Location,
+    parentUrl: s3Root,
+    accountId: 's3',
+    authentication: { kind: 's3', ...s3KeyPair },
+  });
+  expect(container.querySelector('[data-ui="settings.sync-root-url"]')?.textContent).toBe(rootUrl);
+  expect(input('prefix').disabled).toBe(true);
+  expect(connectionButton('webdav').disabled).toBe(true);
+  expect(connectionButton('enroll').disabled).toBe(true);
+  await submit();
+  expect(client.enrollWorkspace).not.toHaveBeenCalled();
+  await act(async () => policyCheckbox().click());
+  await change('sessionToken', s3Token);
+  expect(policyCheckbox().checked).toBe(false);
+  await act(async () => policyCheckbox().click());
+  client.enrollWorkspace.mockResolvedValueOnce({ kind: 'enrolled' });
+  client.refreshCatalog.mockResolvedValueOnce({ kind: 'accepted', requestId: 'refresh' });
+  client.waitForOperation.mockResolvedValueOnce({
+    kind: 'operation',
+    job: { state: 'ready' },
+    completion: { kind: 'catalog' },
+  });
+  const enrolled = connectedS3();
+  enrolled.status.connection.rootUrl = rootUrl;
+  client.readStatus.mockResolvedValue(enrolled);
+  await selectS3Action('enroll');
+  expect(client.enrollWorkspace).toHaveBeenCalledExactlyOnceWith({
+    source: allocationSource,
+    authentication: { kind: 's3', ...s3KeyPair, sessionToken: s3Token },
+    storagePolicy: { version: 1, mode: 'on-demand' },
+  });
+  expect(client.refreshCatalog).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain('settings.syncConnection.wholeLibrary');
+  expect(container.querySelector('[data-ui="settings.sync-root-url"]')?.textContent).toBe(rootUrl);
+  expect(container.textContent).not.toContain('private-test-');
+  expect(container.querySelector('input[type="password"]')).toBeNull();
+});
+
+it('discovers and selects an S3 workspace without creating or enrolling it', async () => {
+  await fillS3();
+  const initial = { kind: 'join', identity: { incarnation: 'before-repeat', revision: 1 } };
+  const workspace = { source, phase: 'checking', accountId: 's3', s3: s3Location, rootUrl: s3Root };
+  client.discoverWorkspace.mockResolvedValue({ kind: 'accepted', requestId: 'discovery' });
+  const partial = discoveredStatus({
+    complete: false,
+    candidates: [],
+    issues: [{ prefix: '', code: 'invalid-workspace' }],
+  }).status.workspaceJob;
+  client.readStatus.mockResolvedValueOnce({
+    kind: 'status',
+    status: {
+      ...emptyStatus.status,
+      workspace: { ...workspace, source: initial },
+      workspaceJob: {
+        ...partial,
+        selectionIncarnation: initial.identity.incarnation,
+        discovery: { ...partial.discovery, source: initial },
+      },
+    },
+  });
+  await selectS3Action('search');
+  const discovery = {
+    rootUrl: s3Root,
+    accountId: 's3',
+    s3: s3Location,
+    authentication: { kind: 's3', ...s3KeyPair },
+  };
+  expect(client.discoverWorkspace).toHaveBeenCalledExactlyOnceWith({
+    ...discovery,
+    previous: null,
+  });
+  expect(container.textContent).toContain('settings.syncConnection.discoveryPartial');
+  expect(container.textContent).toContain('settings.syncConnection.s3WorkspaceInvalid');
+  expect(container.textContent).not.toContain('settings.syncConnection.discoveryEmpty');
+  const checked = { kind: 'status', status: { ...discoveredStatus().status, workspace } };
+  client.readStatus.mockResolvedValue(checked);
+  await selectS3Action('repeatSearch');
+  expect(client.discoverWorkspace).toHaveBeenLastCalledWith({ ...discovery, previous: initial });
+  expect(client.joinWorkspace).not.toHaveBeenCalled();
+  expect(connectionButton('selectWorkspace').disabled).toBe(true);
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="radio"]')?.click());
+  client.readStatus.mockResolvedValue(structuredClone(checked));
+  await notifyWorkspaceSettled();
+  expect(connectionButton('selectWorkspace').disabled).toBe(false);
+  client.joinWorkspace.mockResolvedValueOnce({ kind: 'accepted', requestId: 'selected' });
+  client.readStatus.mockResolvedValue({
+    kind: 'status',
+    status: {
+      ...emptyStatus.status,
+      workspace: {
+        ...workspace,
+        source: { kind: 'join', identity: { incarnation: 'selected-child', revision: 3 } },
+        phase: 'ready',
+        rootUrl: s3Root + 'first/',
+      },
+      workspaceJob: { state: 'ready', failureCode: null },
+    },
+  });
+  await selectS3Action('selectWorkspace');
+  expect(client.joinWorkspace).toHaveBeenCalledExactlyOnceWith({
+    source,
+    expected: markerA,
+    prefix: 'first/',
+    authentication: discovery.authentication,
+  });
+  expect(input('prefix').value).toBe(s3Prefix + '/first/');
+  await act(async () => policyCheckbox().click());
+  expect(connectionButton('enroll').disabled).toBe(false);
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+  expect(client.enrollWorkspace).not.toHaveBeenCalled();
+});
+
+it('retains the allocated S3 workspace across a failed token and explicit retry after restart', async () => {
+  const workspace = {
+    source: allocationSource,
+    phase: 'allocated',
+    rootUrl: s3Root,
+    accountId: 's3',
+    s3: s3Location,
+  };
+  client.readStatus.mockResolvedValue({
+    kind: 'status',
+    status: {
+      ...emptyStatus.status,
+      workspace,
+      workspaceJob: { state: 'failed', failureCode: 'authentication' },
+    },
+  });
+  await act(async () => root.render(<SyncConnectionSection key="restored-s3" />));
+  expect(input('accessKeyId').value).toBe('');
+  expect(input('bucket').disabled).toBe(true);
+  expect(container.textContent).toContain('settings.syncConnection.s3Authentication');
+  await fillS3Keys(true);
+  client.retryWorkspace.mockResolvedValueOnce({ kind: 'accepted', requestId: 'retry' });
+  await selectS3Action('retry');
+  expect(client.retryWorkspace).toHaveBeenCalledExactlyOnceWith({
+    source: allocationSource,
+    authentication: { kind: 's3', ...s3KeyPair, sessionToken: s3Token },
+  });
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+});
+
+it('rotates expired S3 credentials for the selected connection and keeps its pause', async () => {
+  const active = connectedS3();
+  client.readStatus.mockResolvedValue(active);
+  await notifyWorkspaceSettled();
+  client.refreshCatalog.mockResolvedValueOnce({ kind: 'accepted', requestId: 'refresh' });
+  client.waitForOperation.mockResolvedValueOnce({
+    kind: 'operation',
+    job: { state: 'failed', failureCode: 'authentication' },
+    completion: null,
+  });
+  await selectS3Action('refresh');
+  expect(container.textContent).toContain('settings.syncConnection.s3Authentication');
+  const paused = connectedS3('paused');
+  client.readStatus.mockResolvedValue(paused);
+  client.updateConnectionAuthentication.mockResolvedValue(paused);
+  await notifyWorkspaceSettled();
+  await selectS3Action('updateCredentials');
+  expect(input('accessKeyId').value).toBe('');
+  await fillS3Keys(true);
+  await selectS3Action('saveCredentials');
+  expect(client.updateConnectionAuthentication).toHaveBeenCalledExactlyOnceWith({
+    expected: paused.status.connection.expected,
+    authentication: { kind: 's3', ...s3KeyPair, sessionToken: s3Token },
+  });
+  expect(container.querySelector('input[type="password"]')).toBeNull();
+  expect(container.textContent).toContain('settings.syncConnection.paused');
+  expect(container.textContent).toContain('settings.syncConnection.credentialsSaved');
+  expect(container.textContent).not.toContain('settings.syncConnection.s3Authentication');
+  expect(client.resumeConnection).not.toHaveBeenCalled();
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+  expect(client.discoverWorkspace).not.toHaveBeenCalled();
+  expect(permissions.request).not.toHaveBeenCalled();
+  await selectS3Action('grantServerAccess');
+  expect(permissions.request).toHaveBeenCalledExactlyOnceWith({
+    origins: ['https://storage.example:9443/*'],
+  });
+  client.resumeConnection.mockResolvedValueOnce(active);
+  await selectS3Action('resumeConnection');
+  expect(client.resumeConnection).toHaveBeenCalledExactlyOnceWith(
+    paused.status.connection.expected
+  );
+});
+
+it('drops draft keys when an S3 connection is recreated at the same address', async () => {
+  client.readStatus.mockResolvedValue(connectedS3());
+  await notifyWorkspaceSettled();
+  await selectS3Action('updateCredentials');
+  await fillS3Keys(true);
+  client.readStatus.mockResolvedValue(connectedS3('active', 'recreated'));
+  await notifyWorkspaceSettled();
+  expect(container.querySelector('input[type="password"]')).toBeNull();
+  await selectS3Action('updateCredentials');
+  for (const field of ['accessKeyId', 'secretAccessKey', 'sessionToken'])
+    expect(input(field).value).toBe('');
+  expect(connectionButton('saveCredentials').disabled).toBe(true);
+  await submit();
+  expect(client.updateConnectionAuthentication).not.toHaveBeenCalled();
+});
+
+it('identifies S3 in the local-only confirmation and preserves the connection on cancel', async () => {
+  client.readStatus.mockResolvedValue(connectedS3());
+  await notifyWorkspaceSettled();
+  await selectS3Action('localOnly');
+  await vi.waitFor(() => expect(container.querySelector('[role="alertdialog"]')).not.toBeNull());
+  expect(connectionButton('localOnlyConfirmS3').disabled).toBe(false);
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  );
+  expect(local.switch).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(container.textContent).toContain('settings.syncConnection.connected');
+  expect(connectionButton('localOnly').disabled).toBe(false);
+});
+
+it('keeps denied S3 discovery distinct from an empty prefix without offering implicit creation', async () => {
+  await fillS3();
+  const partial = discoveredStatus({
+    complete: false,
+    candidates: [],
+    issues: [{ prefix: '', code: 'access-denied' }],
+  });
+  client.discoverWorkspace.mockResolvedValueOnce({ kind: 'accepted', requestId: 'refused' });
+  client.readStatus.mockResolvedValue({
+    kind: 'status',
+    status: {
+      ...partial.status,
+      workspace: { source, phase: 'checking', accountId: 's3', s3: s3Location, rootUrl: s3Root },
+    },
+  });
+  await selectS3Action('search');
+  expect(container.textContent).toContain('settings.syncConnection.s3AccessDenied');
+  expect(container.textContent).toContain('settings.syncConnection.discoveryPartial');
+  expect(container.textContent).not.toContain('settings.syncConnection.discoveryEmpty');
+  expect(connectionButton('selectWorkspace').disabled).toBe(true);
+  expect(connectionButton('repeatSearch').disabled).toBe(false);
+  expect(client.createWorkspace).not.toHaveBeenCalled();
+  expect(client.enrollWorkspace).not.toHaveBeenCalled();
+});
+
+it('drops draft keys and consent when another setup replaces the same S3 prefix', async () => {
+  const ready = (incarnation: string) => ({
+    kind: 'status',
+    status: {
+      ...emptyStatus.status,
+      workspace: {
+        source: { kind: 'join', identity: { incarnation, revision: 3 } },
+        phase: 'ready',
+        rootUrl: s3Root,
+        accountId: 's3',
+        s3: s3Location,
+      },
+      workspaceJob: { state: 'ready', failureCode: null },
+    },
+  });
+  client.readStatus.mockResolvedValue(ready('initial-setup'));
+  await notifyWorkspaceSettled();
+  await fillS3Keys(true);
+  await act(async () => policyCheckbox().click());
+  client.readStatus.mockResolvedValue(ready('initial-setup'));
+  await notifyWorkspaceSettled();
+  expect(connectionButton('enroll').disabled).toBe(false);
+  client.readStatus.mockResolvedValue(ready('replacement-setup'));
+  await notifyWorkspaceSettled();
+  expect(policyCheckbox().checked).toBe(false);
+  expect(input('accessKeyId').value).toBe('');
+  expect(input('secretAccessKey').value).toBe('');
+  expect(input('sessionToken').value).toBe('');
+  expect(connectionButton('enroll').disabled).toBe(true);
+  expect(client.enrollWorkspace).not.toHaveBeenCalled();
+});
+
+it('rejects a discovered S3 child beyond the prefix limit before another permission request', async () => {
+  await fillS3();
+  const prefix = 'a'.repeat(764) + '/';
+  await change('prefix', prefix);
+  await fillS3Keys();
+  client.discoverWorkspace.mockResolvedValueOnce({ kind: 'accepted', requestId: 'discovery' });
+  client.readStatus.mockResolvedValueOnce({
+    kind: 'status',
+    status: {
+      ...discoveredStatus().status,
+      workspace: {
+        source,
+        phase: 'checking',
+        accountId: 's3',
+        s3: s3Location,
+        rootUrl: `${s3Location.endpoint}/${s3Location.bucket}/${prefix}`,
+      },
+    },
+  });
+  await selectS3Action('search');
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="radio"]')?.click());
+  expect(connectionButton('selectWorkspace').disabled).toBe(true);
+  expect(container.textContent).toContain('settings.syncConnection.invalidS3Address');
+  expect(connectionButton('repeatSearch').disabled).toBe(false);
+  await submit();
+  expect(permissions.request).toHaveBeenCalledOnce();
+  expect(client.joinWorkspace).not.toHaveBeenCalled();
 });

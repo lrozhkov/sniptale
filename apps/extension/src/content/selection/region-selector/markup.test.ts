@@ -22,6 +22,7 @@ it('builds the complete styled region selector surface', () => {
   const region = root.querySelector<HTMLElement>('#sniptale-region');
   const firstHandle = root.querySelector<HTMLElement>('.sniptale-resize');
 
+  document.body.append(fragment);
   expect(root.id).toBe('sniptale-overlay');
   expect(getComputedStyle(root).backgroundColor).toBe('rgba(0, 0, 0, 0)');
   expect(masks).toHaveLength(4);

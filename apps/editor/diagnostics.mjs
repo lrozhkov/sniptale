@@ -10,7 +10,7 @@ const limit = 512;
 const ttl = 14 * 86400000;
 
 // Service lifetime only. Gallery owns durable history and its privacy controls.
-export function createDiagnostics() {
+export function createDiagnostics(build) {
   const recent = [];
   let publish;
   let pending = [];
@@ -105,7 +105,7 @@ export function createDiagnostics() {
       }
     }
   }
-  async function query(raw, read) {
+  async function query(raw, read, includeVersion = false) {
     const tool = diagnosticTools.find((item) => item.name === raw?.type);
     const parsed = tool?.request.safeParse(raw);
     if (!parsed?.success) throw new Error('invalid-request');
@@ -114,7 +114,17 @@ export function createDiagnostics() {
       const session = await snapshot(read, 'health', null)
         .then((value) => editorHealth.parse(value))
         .catch(() => null);
-      return { server: true, browser: session !== null, session };
+      return {
+        server: true,
+        browser: session !== null,
+        session,
+        ...(build && { buildId: build.buildId }),
+        ...(build &&
+          includeVersion && {
+            packageVersion: build.version,
+            editorApiVersion: build.protocol,
+          }),
+      };
     }
     const history = await snapshot(read, 'logs', []);
     const unique = new Map();

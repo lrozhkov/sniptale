@@ -1,3 +1,5 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { isSequenceWorkspace } from '../../composition/persistence/review-workspaces/contracts';
 import { equalAdvancedContentValue as same } from '../../features/video/review/document';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
@@ -52,11 +54,24 @@ function combine(base: unknown, proposed: unknown, current: unknown): unknown {
 export function mergeReviewContent(
   base: QuickEditAdvancedContent,
   proposed: QuickEditAdvancedContent,
-  current: QuickEditAdvancedContent
+  current: QuickEditAdvancedContent,
+  inheritedFontCues?: ReadonlySet<string>
 ) {
   const merged = combine(base, proposed, current);
-  const parsed = loadQuickEditAdvancedContentState(merged);
+  const parsed = loadQuickEditAdvancedContentState(merged, readSpeedRamps);
   if (!parsed || !same(parsed, merged)) conflict();
+  // A first override can copy the old track font, including on a duplicate with a new ID.
+  const inherited = base.captions?.style.font;
+  if (inherited !== current.captions?.style.font && parsed.text) {
+    // A temporary font choice must not mask inheritance in the saved document.
+    const affected = new Set(inheritedFontCues);
+    for (const cue of current.text?.fragments ?? []) {
+      if (!cue.style) affected.add(cue.id);
+    }
+    for (const cue of parsed.text.fragments) {
+      if (cue.style && cue.style.font === inherited && affected.has(cue.id)) conflict();
+    }
+  }
   return parsed;
 }
 
@@ -64,14 +79,15 @@ export function mergeReviewContent(
 export function rebaseReviewContent(
   base: ReviewSessionState,
   proposed: QuickEditAdvancedContent,
-  current: ReviewSessionState
+  current: ReviewSessionState,
+  inheritedFontCues?: ReadonlySet<string>
 ) {
   if (base.snapshot === current.snapshot) return proposed;
   const before = base.snapshot.workspace;
   const after = current.snapshot.workspace;
   if (
     before.aggregateId !== after.aggregateId ||
-    (before.formatVersion === 5) !== (after.formatVersion === 5) ||
+    isSequenceWorkspace(before) !== isSequenceWorkspace(after) ||
     before.generation !== after.generation ||
     before.sourceAssetId !== after.sourceAssetId ||
     before.sourceMediaId !== after.sourceMediaId ||
@@ -91,6 +107,7 @@ export function rebaseReviewContent(
   return mergeReviewContent(
     base.document.advancedContent,
     proposed,
-    current.document.advancedContent
+    current.document.advancedContent,
+    inheritedFontCues
   );
 }

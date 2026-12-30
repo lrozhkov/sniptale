@@ -2,7 +2,6 @@ import { useContext, useLayoutEffect, useMemo, useState } from 'react';
 import {
   AudioLines,
   Captions,
-  ChevronDown,
   Focus,
   Keyboard,
   Layers,
@@ -23,7 +22,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { ClipLinkRow, ClipLinkState } from './inspector-timing-binding-field';
-import { ReviewButton, reviewIconButtonClassName } from './controls';
+import { ReviewButton, ReviewDetails, reviewIconButtonClassName } from './controls';
 import { SequenceDragPreview } from './sequence-drag-preview';
 import { clipTimingItems } from '../../features/video/review/montage/clip-timing';
 import { trackName } from './sequence-position';
@@ -519,37 +518,36 @@ export function LinkedScope({
     kinds.set(row.label, { ...row, count: 1 + (kinds.get(row.label)?.count ?? 0) });
   }
   const summary = [...kinds.values(), ...rows, ...fixed];
-  const Icon = timing.some((item) => item.follow) || rows.length ? Link2 : Unlink2;
   const fixedTitle = translate('gallery.videoReview.scopeFixed');
   return (
-    <details className="sniptale-disclosure" data-level="group" data-variant="structural">
-      <summary>
-        <Icon size={15} aria-hidden />
-        <span className="flex min-w-0 items-center justify-between gap-2">
-          <span className="truncate">
-            {editable || timing.length || rows.length ? title : fixedTitle}
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            {summary.slice(0, 4).map(({ icon: ItemIcon, label, count }) => (
-              <span
-                key={label}
-                title={label + ' · ' + count}
-                className="inline-flex items-center gap-0.5"
-              >
-                <ItemIcon size={14} aria-hidden />
-                <span className="sr-only">
-                  {label} {count}
-                </span>
+    <ReviewDetails
+      preferenceId={
+        range || ripple || compact
+          ? 'gallery.videoReview.scopeFixed'
+          : 'gallery.videoReview.clipLinks'
+      }
+      label={editable || timing.length || rows.length ? title : fixedTitle}
+      summary={
+        <span className="flex items-center justify-end gap-2">
+          {summary.slice(0, 4).map(({ icon: ItemIcon, label, count }) => (
+            <span
+              key={label}
+              title={label + ' · ' + count}
+              className="inline-flex items-center gap-0.5"
+            >
+              <ItemIcon size={14} aria-hidden />
+              <span className="sr-only">
+                {label} {count}
               </span>
-            ))}
-            {summary.length > 4 && (
-              <span className="text-[11px] tabular-nums">+{summary.length - 4}</span>
-            )}
-          </span>
+            </span>
+          ))}
+          {summary.length > 4 && (
+            <span className="text-[11px] tabular-nums">+{summary.length - 4}</span>
+          )}
         </span>
-        <ChevronDown size={14} aria-hidden />
-      </summary>
-      <div className="space-y-2 px-2 py-1">
+      }
+    >
+      <div className="space-y-2">
         {timing.length > 0 && controls && (
           <TimingControls items={timing} controls={controls} clips={clips} />
         )}
@@ -566,6 +564,6 @@ export function LinkedScope({
         )}
         <ScopeList rows={fixed} linked={false} group={clips.length > 1} editable={editable} />
       </div>
-    </details>
+    </ReviewDetails>
   );
 }

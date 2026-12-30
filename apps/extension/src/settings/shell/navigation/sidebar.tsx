@@ -208,6 +208,11 @@ export function SettingsSidebar({
       >
         <p className="text-[11px] leading-4 text-[var(--sniptale-color-text-dim)]">
           {getSettingsSidebarFooterLabel()}
+          {typeof __SNIPTALE_BUILD_LABEL__ === 'string' && (
+            <span className="block select-text break-words tabular-nums">
+              {__SNIPTALE_BUILD_LABEL__}
+            </span>
+          )}
         </p>
       </div>
     </nav>

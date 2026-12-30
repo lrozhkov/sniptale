@@ -1,14 +1,16 @@
+import { InspectorAddIcon } from '../../ui/compact-inspector-controls/list';
 import { HistoryCheckbox } from './action-history-list';
 import { TextDocument } from '../../ui/text-document';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   EyeOff,
   ListChecks,
   LocateFixed,
-  Plus,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
   Volume2,
@@ -45,7 +47,9 @@ import {
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import { reviewTextJumpInterval, type ReviewTextSelection } from './speech-phrase';
 import { useReviewTrackListVisible } from './track-workspace';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
 import {
+  ReviewAddButton,
   ReviewButton,
   reviewDeleteButtonClassName,
   reviewSelectFieldClassName,
@@ -101,8 +105,9 @@ type TextDocumentPanelProps = {
 
 export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
   const locale = useAppLocale();
-  const [view, setView] = useState<'document' | 'list'>('document');
-  const [wide, setWide] = useState(false);
+  const [listView, setListView] = useInspectorDisclosure('track:text:list-view', false);
+  const view = listView ? 'list' : 'document';
+  const [wideAvailable, setWide] = useState(false);
   const [phraseSelection, setPhraseSelection] = useState<{
     fragmentId: string;
     start: number;
@@ -156,13 +161,16 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
     return statuses;
   }, [fragments, props.snapshots]);
 
+  const wide = wideAvailable && fragments.length > 0;
   const openedIndex = list.opened
     ? fragments.findIndex((fragment) => fragment.id === list.opened)
     : -1;
   const openedFragment = fragments[openedIndex];
   const stepList = useMemo(() => {
     if (!openedFragment) return query.found;
-    return query.found.some((item) => item.id === openedFragment.id) ? query.found : fragments;
+    if (query.found.some((item) => item.id === openedFragment.id)) return query.found;
+    const matches = new Set(query.found.map((item) => item.id));
+    return fragments.filter((item) => item.id === openedFragment.id || matches.has(item.id));
   }, [fragments, openedFragment, query.found]);
   const stepIndex = openedFragment
     ? stepList.findIndex((item) => item.id === openedFragment.id)
@@ -336,22 +344,10 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const errorMessage = textDocumentErrorMessage(props.editor.error);
-  const showDocumentBar = view === 'document' && query.eligible.length > 0;
-  const showListBatchBar = view === 'list' && batch;
+  const showDocumentBar = view === 'document' && (query.eligible.length > 0 || query.hidden > 0);
+  const showListBatchBar = view === 'list' && batch && fragments.length > 0;
   const hasSelectionBar = showDocumentBar || showListBatchBar;
-  const splitSelectionSummary =
-    query.eligible.length >= 2
-      ? translate('gallery.videoReview.speechBatchSelected').replace(
-          '{count}',
-          String(query.eligible.length)
-        ) +
-        (query.hidden > 0
-          ? ` · ${translate('gallery.videoReview.textSelectionHiddenCount').replace(
-              '{count}',
-              String(query.hidden)
-            )}`
-          : '')
-      : '';
+  const splitSelectionSummary = query.eligible.length >= 2 ? textSelectionSummary(query) : '';
   const prevShowDocumentBar = useRef(showDocumentBar);
 
   useLayoutEffect(() => {
@@ -376,10 +372,14 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
     }
   }, [showDocumentBar, view, list.selected]);
 
+  const nextFragment = fragments[openedIndex + 1];
   const fragmentEditorProps = openedFragment
     ? ({
         fragment: openedFragment,
-        next: fragments[openedIndex + 1],
+        next:
+          filtered && nextFragment && !query.found.includes(nextFragment)
+            ? 'filtered'
+            : nextFragment,
         editor: props.editor,
         busy: props.busy,
         voice: props.voice,
@@ -414,6 +414,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                 }}
               />
               <ContentToolbarButton
+                type="button"
                 tone="utility"
                 size="compact"
                 active={showFilters}
@@ -423,7 +424,11 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                 }
                 aria-expanded={showFilters}
                 aria-label={translate('gallery.videoReview.textFragmentFilters')}
-                onClick={() => setShowFilters((value) => !value)}
+                title={translate('gallery.videoReview.textFragmentFilters')}
+                onClick={() => {
+                  if (!showFilters && bodyRef.current) bodyRef.current.scrollTop = 0;
+                  setShowFilters(!showFilters);
+                }}
               >
                 <SlidersHorizontal size={16} aria-hidden="true" />
                 {filtered ? (
@@ -448,7 +453,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                 ]}
                 onChange={(value: 'document' | 'list') => {
                   props.editor.endTyping();
-                  setView(value);
+                  setListView(value === 'list');
                 }}
               />
               <span
@@ -482,7 +487,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
           {showFilters && (fragments.length > 0 || filtered) && (
             <TextDocumentFilters
               filters={filters}
-              filtered={filtered}
+              showReset={filtered && query.found.length > 0}
               onChange={setFilters}
               onReset={() => setFilters(emptyTextFilters)}
             />
@@ -504,6 +509,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
               {filtered ? (
                 <ReviewButton
                   label={translate('gallery.videoReview.textFragmentResetFilters')}
+                  leadingIcon={RotateCcw}
                   className={buttonClass}
                   onClick={() => setFilters(emptyTextFilters)}
                 >
@@ -511,16 +517,12 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                 </ReviewButton>
               ) : (
                 props.editor.projection.resultDuration > 0 && (
-                  <ReviewButton
+                  <ReviewAddButton
                     data-text-add-trigger=""
                     label={translate('gallery.videoReview.textFragmentAdd')}
-                    className={buttonClass}
                     disabled={props.busy}
                     onClick={handleAdd}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    <span>{translate('gallery.videoReview.textFragmentAdd')}</span>
-                  </ReviewButton>
+                  />
                 )
               )}
             </div>
@@ -583,6 +585,7 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
           {view === 'list' && query.found.length > limit && (
             <ReviewButton
               label={translate('gallery.videoReview.textFragmentMore')}
+              leadingIcon={ChevronDown}
               className={buttonClass}
               onClick={() => setLimit((current) => current + 50)}
             >
@@ -809,6 +812,17 @@ function ReviewTextListRow({
   const { interval, available } = reviewTextJumpInterval(fragment);
   const jumpDescription = `${index + 1} · ${interval}`;
   const exactText = fragment.text || translate('gallery.videoReview.speechText');
+  const badges: string[] = [];
+  if (!fragment.showInVideo) badges.push(translate('gallery.videoReview.textFragmentHidden'));
+  if (voiceStatus !== 'none') {
+    badges.push(
+      translate(
+        voiceStatus === 'changed'
+          ? 'gallery.videoReview.textFragmentVoiceChanged'
+          : 'gallery.videoReview.textFragmentVoiceCurrent'
+      )
+    );
+  }
   const displayTitle =
     fragment.text.replace(/\s+/gu, ' ').trim() || translate('gallery.videoReview.speechText');
   return (
@@ -821,7 +835,7 @@ function ReviewTextListRow({
     >
       {batch && (
         <HistoryCheckbox
-          label={translate('gallery.videoReview.speechSelectPhrase')}
+          label={`${translate('gallery.videoReview.speechSelectPhrase')} ${index + 1}`}
           checked={selected}
           onChange={onSelect}
           className="review-text-row-check"
@@ -833,7 +847,8 @@ function ReviewTextListRow({
           data-text-open={fragment.id}
           className="review-text-row-open"
           disabled={busy}
-          title={exactText}
+          title={[exactText, ...badges].join('\n')}
+          aria-current={active || undefined}
           aria-describedby={editDescriptionId}
           onClick={onOpen}
         >
@@ -860,7 +875,7 @@ function ReviewTextListRow({
           <ChevronRight size={16} aria-hidden="true" className="review-text-row-chevron" />
         </button>
         <span id={editDescriptionId} className="sr-only">
-          {translate('gallery.videoReview.textPhraseEdit')}
+          {[translate('gallery.videoReview.textPhraseEdit'), ...badges].join(' · ')}
         </span>
         <div className="review-text-row-meta">
           <button
@@ -941,17 +956,20 @@ function textDocumentErrorMessage(error: ReturnType<typeof useReviewText>['error
 /** Filter controls have no selection or audio-job authority. */
 function TextDocumentFilters(props: {
   filters: ReviewTextFilters;
-  filtered: boolean;
+  showReset: boolean;
   onChange: React.Dispatch<React.SetStateAction<ReviewTextFilters>>;
   onReset(): void;
 }) {
   return (
-    <div className="review-text-filters">
-      {props.filtered && (
+    <div className="review-text-filters sniptale-parameter-stack">
+      {props.showReset && (
         <div className="review-text-filters-header">
-          <button type="button" className="review-text-filters-reset" onClick={props.onReset}>
-            {translate('gallery.videoReview.textFragmentResetFilters')}
-          </button>
+          <ReviewButton
+            label={translate('gallery.videoReview.textFragmentResetFilters')}
+            leadingIcon={RotateCcw}
+            className="review-text-filters-reset"
+            onClick={props.onReset}
+          />
         </div>
       )}
       <SelectField
@@ -1000,7 +1018,7 @@ function TextDocumentFilters(props: {
 /** The document alone owns filtering, batch scope, the single open detail editor and paging. */
 function useReviewTextDocumentList(props: TextDocumentPanelProps, view: 'document' | 'list') {
   const [filters, setFilters] = useState<ReviewTextFilters>(emptyTextFilters);
-  const [showFilters, setShowFilters] = useState(false);
+  const [showFilters, setShowFilters] = useInspectorDisclosure('track:text:filters', false);
   const [selected, setSelected] = useState<string[]>([]);
   const [batch, setBatch] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
@@ -1052,6 +1070,7 @@ function useReviewTextDocumentList(props: TextDocumentPanelProps, view: 'documen
       setFocusRequest((current) => ({ id, revision: (current?.revision ?? 0) + 1 }));
     },
     syncOpened: (id: string) => {
+      returnTarget.current = { kind: 'document-phrase', id };
       setOpened(id);
       setFocusRequest(null);
     },
@@ -1084,6 +1103,21 @@ function useReviewTextDocumentList(props: TextDocumentPanelProps, view: 'documen
   };
 }
 
+function textSelectionSummary(
+  query: ReturnType<typeof queryReviewText>,
+  label = translate('gallery.videoReview.speechBatchSelected').replace(
+    '{count}',
+    String(query.eligible.length)
+  )
+) {
+  if (!query.hidden) return label;
+  const hidden = translate('gallery.videoReview.textSelectionHiddenCount').replace(
+    '{count}',
+    String(query.hidden)
+  );
+  return `${label} · ${hidden}`;
+}
+
 /** Bulk actions live in the bottom contextual bar so the list above never shifts. */
 function TextDocumentBatchActions(props: {
   setSelected: React.Dispatch<React.SetStateAction<string[]>>;
@@ -1095,25 +1129,18 @@ function TextDocumentBatchActions(props: {
   onSubtitles(ids: readonly string[]): void;
 }) {
   const { query } = props;
+  const summary = textSelectionSummary(query);
   return (
     <div className="review-text-bar-stack" data-ui="text-document.batch">
       <div className="review-text-bar-meta">
-        <span className="review-text-bar-count" role="status">
-          {translate('gallery.videoReview.speechBatchSelected').replace(
-            '{count}',
-            String(query.eligible.length)
-          )}
-          {query.hidden > 0
-            ? ` · ${translate('gallery.videoReview.textSelectionHiddenCount').replace(
-                '{count}',
-                String(query.hidden)
-              )}`
-            : ''}
+        <span className="review-text-bar-count" role="status" title={summary}>
+          {summary}
         </span>
         <div className="review-text-bar-meta-actions">
           <ReviewButton
             label={translate('gallery.videoReview.textFragmentSelectFound')}
             className="review-text-bar-link"
+            disabled={!query.found.length}
             onClick={() =>
               props.setSelected((current) => [
                 ...new Set([...current, ...query.found.map((fragment) => fragment.id)]),
@@ -1231,7 +1258,7 @@ function TextDocumentCommands({
         disabled={props.busy || props.editor.projection.resultDuration <= 0}
         onClick={onAdd}
       >
-        <Plus size={14} />
+        <InspectorAddIcon />
       </ReviewButton>
     </div>
   );
@@ -1258,37 +1285,34 @@ function TextDocumentContext({
     props.editor.endTyping();
     mode.open(ids, `document:${kind}`, kind);
   };
-  const summary =
+  const summary = textSelectionSummary(
+    list.query,
     ids.length === 1 && active && activeIndex >= 0
       ? `#${activeIndex + 1} · ${reviewTextJumpInterval(active).interval}`
-      : translate('gallery.videoReview.speechBatchSelected').replace(
-          '{count}',
-          String(ids.length)
-        ) +
-        (list.query.hidden > 0
-          ? ` · ${translate('gallery.videoReview.textSelectionHiddenCount').replace(
-              '{count}',
-              String(list.query.hidden)
-            )}`
-          : '');
+      : undefined
+  );
+  const selection = (
+    <div className="review-text-bar-meta">
+      <span className="review-text-bar-count" role="status" title={summary}>
+        {summary}
+      </span>
+      <ReviewButton
+        label={translate('gallery.videoReview.speechDeselectAll')}
+        className={`${reviewTextButtonClassName} !w-7 !h-7 !min-h-7 !px-0`}
+        onClick={() => list.setSelected([])}
+      >
+        <X size={14} aria-hidden="true" />
+      </ReviewButton>
+    </div>
+  );
+  if (!ids.length) return selection;
   return (
     <div
       data-ui="text-document.actions"
       data-selected-count={ids.length}
       className="review-text-bar-stack"
     >
-      <div className="review-text-bar-meta">
-        <span className="review-text-bar-count" role="status">
-          {summary}
-        </span>
-        <ReviewButton
-          label={translate('gallery.videoReview.speechDeselectAll')}
-          className={`${reviewTextButtonClassName} !w-7 !h-7 !min-h-7 !px-0`}
-          onClick={() => list.setSelected([])}
-        >
-          <X size={14} aria-hidden="true" />
-        </ReviewButton>
-      </div>
+      {selection}
       <div className="review-text-bar-actions">
         {ids.length === 1 && !wide && (
           <ReviewButton

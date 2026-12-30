@@ -17,9 +17,13 @@ import {
 import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { promoteReviewSourceLifecycles } from '../review-workspaces/new-reference-admission';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { isSequenceWorkspace } from '../review-workspaces/contracts';
 import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
-import { createVideoWorkspaceStore, readWorkspaceStorage } from '../review-workspaces/storage';
+import {
+  createVideoWorkspaceStore,
+  readWorkspaceStorage,
+  inspectStoredWorkspace,
+} from '../review-workspaces/storage';
 import { promoteReferencedMediaLifecycles } from './promotion';
 import { readReferencePrimaryKeys } from './project-source-retention-candidates';
 
@@ -85,18 +89,16 @@ async function repairReviewWorkspace(
   id: string,
   now: number
 ): Promise<number> {
-  const { logical } = await readWorkspaceStorage(tx, id);
-  const workspace = parseVideoWorkspace(logical);
+  const { workspace } = inspectStoredWorkspace(await readWorkspaceStorage(tx, id));
   if (!workspace) return 0;
 
   const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
   const recordingStore = tx.objectStore(STORE_NAME);
-  const sourceIds =
-    workspace.formatVersion === 5
-      ? retainedSequenceSources(workspace).flatMap((source) =>
-          source.mediaId ? [source.mediaId] : []
-        )
-      : [workspace.sourceMediaId ?? workspace.aggregateId];
+  const sourceIds = isSequenceWorkspace(workspace)
+    ? retainedSequenceSources(workspace).flatMap((source) =>
+        source.mediaId ? [source.mediaId] : []
+      )
+    : [workspace.sourceMediaId ?? workspace.aggregateId];
   const sources = await Promise.all(
     [...new Set(sourceIds)].map(async (id) => parseMediaLibraryEntry(await mediaStore.get(id)))
   );

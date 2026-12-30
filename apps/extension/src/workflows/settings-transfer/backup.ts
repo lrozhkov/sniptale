@@ -14,7 +14,12 @@ export function isCompleteSettingsTransferBackup(args: {
     return (
       importedData !== null &&
       currentData !== null &&
-      Object.keys(currentData).every((key) => Object.hasOwn(importedData, key))
+      // A complete v1 backup from before interface palettes has no such field.
+      Object.keys(currentData).every(
+        (key) =>
+          (domainId === 'interface.preferences' && key === 'palettes') ||
+          Object.hasOwn(importedData, key)
+      )
     );
   });
 }

@@ -241,6 +241,34 @@ it('hides inactive preset actions when empty and keeps import beside the selecto
   expect(fileInput.value).toBe('');
 });
 
+it('names the standalone preset import action and keeps export available without write access', () => {
+  const { host, click, props, update } = render({ filesOnly: true, hasValue: false });
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const chooseFile = vi.spyOn(input, 'click');
+  const importButton = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="audioProcessing.presets.import"]'
+  )!;
+  expect(importButton.textContent).toBe('audioProcessing.presets.import');
+  expect(importButton.hasAttribute('title')).toBe(false);
+  expect(importButton.classList.contains('sniptale-btn-outline')).toBe(false);
+  expect(input.tabIndex).toBe(-1);
+  expect(importButton.closest('[role="group"]')?.getAttribute('aria-label')).toBe(
+    'audioProcessing.presets.title'
+  );
+  expect(host.querySelectorAll('button')).toHaveLength(1);
+  click('import');
+  expect(chooseFile).toHaveBeenCalledOnce();
+  update({ canWrite: false, hasValue: true });
+  expect(importButton.disabled).toBe(true);
+  expect(input.disabled).toBe(true);
+  expect(
+    importButton.parentElement?.querySelector('[aria-label="audioProcessing.presets.export"]')
+  ).not.toBeNull();
+  click('export');
+  expect(props.exportCurrent).toHaveBeenCalledOnce();
+  expect(props.onApply).not.toHaveBeenCalled();
+});
+
 it('shows only save and export alongside import for non-user presets with a value', () => {
   const { host } = render({ hasValue: true, selectedId: 'builtin:speech', error: 'write' });
   expect(host.querySelector('button[aria-label="audioProcessing.presets.import"]')).not.toBeNull();

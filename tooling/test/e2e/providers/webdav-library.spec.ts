@@ -140,9 +140,9 @@ async function connectWorkspace(
   await expect(finish).toBeEnabled({ timeout: 30_000 });
   if (screenshots) {
     const local = page.locator('[data-ui="settings.sync-local-presence"]');
-    await expect(local).toContainText('This device has local projects or files.');
+    await expect(local).toContainText('This device has local folders, projects or files.');
     const review = page.locator('[data-ui="settings.sync-storage-policy"]');
-    await expect(review).toContainText('Existing projects and files stay on this device.');
+    await expect(review).toContainText('Existing folders, projects and files stay on this device.');
     await expect(review).toContainText(
       'synchronization adds them to the selected workspace catalog.'
     );
@@ -1934,3 +1934,299 @@ for (const viewport of [
     }
   });
 }
+
+test('restores all 33 saved exports on a second profile on demand', async ({ lab }, info) => {
+  // Initial enrollment publishes the project, borrowed media and 33 individual Library entries.
+  test.setTimeout(600_000);
+  const viewport = { width: 1280, height: 560 };
+  const source = await openProvider(lab, info, 'many-exports-source', false, build, { viewport });
+  const title = 'WebDAV with 33 saved exports';
+  const seeded = await (async () => {
+    try {
+      const sourceProof = await harnessPage(source);
+      const fixture = await sourceProof.evaluate(async (name) => {
+        const { portable } = window.webdavTransferHarness;
+        const item = await portable.source(undefined, {
+          name,
+          beforeEnrollment: { exportCount: 33 },
+        });
+        return {
+          projectId: item.projectId,
+          expected: await portable.exportFiles(item.projectId),
+          editing: item.editing,
+        };
+      }, title);
+      expect(fixture.expected).toHaveLength(33);
+      expect(new Set(fixture.expected.map((file) => file.sha256)).size).toBe(33);
+      await connectionPage(source, viewport);
+      const rootUrl = await connectWorkspace(source.page, {
+        mode: 'create',
+        url: lab.credentials.rootUrl,
+        ...lab.credentials,
+      });
+      await wakeExistingQueue(sourceProof);
+      await expect
+        .poll(
+          () =>
+            sourceProof.evaluate(async (id) => {
+              const { operations, connection } =
+                await window.webdavTransferHarness.portable.outgoing.queueState();
+              const key = JSON.stringify([connection.spaceId, 'video-project', id]);
+              return {
+                project: operations.some((op) => op.rootKey === key && op.status === 'published'),
+                pending: operations
+                  .filter((op) => op.status !== 'published')
+                  .map((op) => [op.stage, op.status, op.failureCode]),
+              };
+            }, fixture.projectId),
+          { timeout: 420_000 }
+        )
+        .toEqual({ project: true, pending: [] });
+      const files = await sourceProof.evaluate(async () => {
+        const { outgoing } = window.webdavTransferHarness.portable;
+        const { connection } = await outgoing.queueState();
+        return (await outgoing.completed(connection.spaceId, connection.connectionGeneration)).map(
+          ({ remoteKey, sha256 }) => ({ key: remoteKey, sha256 })
+        );
+      });
+      return { ...fixture, rootUrl, files };
+    } finally {
+      await source.context.close();
+    }
+  })();
+  const rootKey = new URL(seeded.rootUrl).pathname.slice(
+    new URL(lab.credentials.rootUrl).pathname.length
+  );
+  const hashes = new Set(seeded.expected.map((file) => file.sha256));
+  const exports = new Set(
+    seeded.files.filter((file) => hashes.has(file.sha256)).map((file) => rootKey + file.key)
+  );
+  expect(exports.size).toBeGreaterThanOrEqual(33);
+  const start = lab.proxy.counts.getKeys.length;
+  const target = await openProvider(lab, info, 'many-exports-target', false, build, { viewport });
+  try {
+    await connectionPage(target, viewport);
+    await connectWorkspace(target.page, { mode: 'join', url: seeded.rootUrl, ...lab.credentials });
+    await openLibrary(target, viewport);
+    await expect(
+      target.page.getByRole('button', { name: 'All materials 35', exact: true })
+    ).toBeVisible();
+    await target.page.getByRole('button', { name: 'Video projects 1', exact: true }).click();
+    const card = target.page.getByRole('group', { name: title, exact: true });
+    await expect(card).toBeVisible();
+    await target.page.screenshot({
+      path: info.outputPath('many-exports-catalog.png'),
+      fullPage: false,
+    });
+    await prepareLegacyReplica(target.page, card, title, seeded.projectId);
+    const native = await harnessPage(target);
+    const project = await native.evaluate(
+      (id) => window.webdavTransferHarness.portable.proof(id),
+      seeded.projectId
+    );
+    expect(project.objects).toEqual(seeded.editing);
+    expect(project.exports.map((item) => item.id).sort()).toEqual(
+      seeded.expected.map((item) => item.id).sort()
+    );
+    expect(lab.proxy.counts.getKeys.slice(start).filter((key) => exports.has(key))).toEqual([]);
+    const root = { rootKind: 'video-project', rootId: seeded.projectId };
+    const request = async (
+      command:
+        | { kind: 'backup-prepare'; root: typeof root }
+        | { kind: 'inspect'; requestId: string }
+    ) => {
+      const response: unknown = await target.page.evaluate(
+        (command) =>
+          chrome.runtime.sendMessage({
+            type: 'SYNC_PRODUCT_COMMAND',
+            requestId: crypto.randomUUID(),
+            command,
+            __sniptaleRuntimeFreshness: { issuedAtEpochMs: Date.now(), nonce: crypto.randomUUID() },
+          }),
+        command
+      );
+      const parsed = parseSyncProductResponse(response);
+      if (!parsed?.success) throw new Error('Gallery refused the export request.');
+      return parsed.result;
+    };
+    const accepted = await request({ kind: 'backup-prepare', root });
+    if (accepted.kind !== 'accepted') throw new Error('The saved export request has no receipt.');
+    await expect
+      .poll(
+        async () => {
+          const result = await request({ kind: 'inspect', requestId: accepted.requestId });
+          if (result.kind !== 'operation') throw new Error('Missing export status.');
+          return { state: result.job?.state, completion: result.completion };
+        },
+        { timeout: 90_000 }
+      )
+      .toEqual({ state: 'ready', completion: { kind: 'native', root } });
+    await target.context.setOffline(true);
+    const files = await native.evaluate(
+      (id) => window.webdavTransferHarness.portable.exportFiles(id),
+      seeded.projectId
+    );
+    expect(files).toEqual(seeded.expected);
+    await saveProof(info, { project: true, verifiedOffline: files.length });
+  } finally {
+    await target.context.close();
+  }
+});
+
+async function flushFolderQueue(settings: Page) {
+  const response: unknown = await settings.evaluate(() =>
+    chrome.runtime.sendMessage({
+      type: 'SYNC_PRODUCT_COMMAND',
+      requestId: crypto.randomUUID(),
+      command: { kind: 'checkpoint-flush' },
+      __sniptaleRuntimeFreshness: { issuedAtEpochMs: Date.now(), nonce: crypto.randomUUID() },
+    })
+  );
+  const parsed = parseSyncProductResponse(response);
+  if (!parsed?.success || parsed.result.kind !== 'checkpoint-flushed')
+    throw new Error('Could not flush the folder queue.');
+}
+
+async function folderForm(page: Page, name?: string) {
+  const dialog = page.getByRole('dialog');
+  if (name) await dialog.getByRole('textbox', { name: 'Folder name' }).fill(name);
+  await dialog.locator('button[type="submit"]').click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test('syncs offline folder moves and empty branches without transferring project bytes', async ({
+  lab,
+}, info) => {
+  test.setTimeout(300_000);
+  const viewport = { width: 1280, height: 560 };
+  const button = (owner: Page | Locator, name: string) =>
+    owner.getByRole('button', { name, exact: true });
+  const title = 'Folder test project';
+  const branch = 'Research';
+  const renamed = 'Экспедиция';
+  const source = await openProvider(lab, info, 'folders-author', false, build, { viewport });
+  let target: Provider | undefined;
+  try {
+    await connectionPage(source, viewport);
+    const rootUrl = await connectWorkspace(source.page, {
+      mode: 'create',
+      url: lab.credentials.rootUrl,
+      ...lab.credentials,
+    });
+    const harness = await harnessPage(source);
+    await harness.evaluate(() => window.webdavTransferHarness.connection.restore());
+    const seeded = await harness.evaluate(
+      (name) =>
+        window.webdavTransferHarness.portable.source(undefined, { useExistingProfile: true, name }),
+      title
+    );
+    await wakeExistingQueue(harness);
+    await expect
+      .poll(
+        () =>
+          harness.evaluate(async (id) => {
+            const { connection, operations } =
+              await window.webdavTransferHarness.portable.outgoing.queueState();
+            return (
+              operations.some(
+                (op) => op.rootKey === JSON.stringify([connection.spaceId, 'video-project', id])
+              ) && operations.every((op) => op.status === 'published')
+            );
+          }, seeded.projectId),
+        { timeout: 120_000 }
+      )
+      .toBe(true);
+    const remoteFiles = await harness.evaluate(async () => {
+      const { outgoing } = window.webdavTransferHarness.portable;
+      const { connection } = await outgoing.queueState();
+      return outgoing.completed(connection.spaceId, connection.connectionGeneration);
+    });
+    const rootKey = new URL(rootUrl).pathname.slice(
+      new URL(lab.credentials.rootUrl).pathname.length
+    );
+    const binaries = new Set(remoteFiles.map(({ remoteKey }) => rootKey + remoteKey));
+    expect(binaries.size).toBeGreaterThan(0);
+    const counts = lab.proxy.counts;
+    const beforeReads = counts.getKeys.length;
+    target = await openProvider(lab, info, 'folders-replica', false, build, { viewport });
+    await connectionPage(target, viewport);
+    await connectWorkspace(target.page, { mode: 'join', url: rootUrl, ...lab.credentials });
+    const settings = target.page;
+    const page = await target.context.newPage();
+    await openLibrary({ ...target, page }, viewport);
+    await button(page, 'Folders').click();
+    const nav = page.getByRole('navigation', { name: 'Folders' });
+    await button(nav, 'Projects').click();
+    const card = page.getByRole('group', { name: title, exact: true });
+    await expect(card).toBeVisible();
+    const beforeWrites = counts.putBodies.length;
+    const beforeMove = {
+      started: Date.now(),
+      puts: counts.puts,
+      propfinds: counts.propfinds,
+      mkcols: counts.mkcols,
+      downloads: counts.getBodies.length,
+    };
+    await target.context.setOffline(true);
+    await button(nav, 'Create a folder in Files').click();
+    await folderForm(page, branch);
+    await button(nav, 'Create a folder in Projects').click();
+    await folderForm(page, branch);
+    await button(nav, 'Projects').click();
+    await button(card, 'Select item').click();
+    await button(page.locator('[data-ui="gallery.selection.toolbar"]'), 'Move…').click();
+    await button(page.getByRole('dialog'), branch).click();
+    await folderForm(page);
+    const level = page.getByRole('group', { name: 'Folders', exact: true });
+    await button(level, branch).click();
+    await expect(card).toBeVisible();
+    const row = nav.locator('button[aria-current="location"]').locator('..');
+    await button(row, 'Folder actions for ' + branch).click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+    await folderForm(page, renamed);
+    await expect(button(nav, renamed)).toBeVisible();
+    await expect(page.getByText('Pending folder changes', { exact: false })).toBeVisible();
+    expect(counts.putBodies.slice(beforeWrites)).toEqual([]);
+    await page.screenshot({ path: info.outputPath('folders-offline.png'), fullPage: false });
+    await target.context.setOffline(false);
+    await flushFolderQueue(settings);
+    await expect(page.getByText('Pending folder changes', { exact: false })).toHaveCount(0, {
+      timeout: 60_000,
+    });
+    const puts = counts.putBodies.slice(beforeWrites);
+    expect(puts.length).toBeGreaterThan(0);
+    for (const put of puts) {
+      expect(put.key).toMatch(/\/folders-v1\/[a-f0-9]{64}\.json$/u);
+      expect(put.complete).toBe(true);
+      expect(put.key).not.toContain(renamed);
+    }
+    await refreshProductCatalog(source.page);
+    await openLibrary(source, viewport);
+    await button(source.page, 'Folders').click();
+    const sourceTree = source.page.getByRole('navigation', { name: 'Folders' });
+    await button(sourceTree, branch).click();
+    await expect(button(sourceTree, branch)).toHaveAttribute('aria-current', 'location');
+    await expect(source.page.locator('[data-gallery-keyboard-id]')).toHaveCount(0);
+    await button(sourceTree, renamed).click();
+    await expect(source.page.getByRole('group', { name: title, exact: true })).toBeVisible();
+    expect(counts.getKeys.slice(beforeReads).filter((key) => binaries.has(key))).toEqual([]);
+    await source.page.screenshot({ path: info.outputPath('folders-author.png'), fullPage: false });
+    const downloads = counts.getBodies.slice(beforeMove.downloads);
+    expect(counts.puts - beforeMove.puts).toBe(puts.length);
+    await saveProof(info, {
+      moveAndRefresh: {
+        elapsedMs: Date.now() - beforeMove.started,
+        propfinds: counts.propfinds - beforeMove.propfinds,
+        mkcols: counts.mkcols - beforeMove.mkcols,
+        gets: downloads.length,
+        getBytes: downloads.reduce((sum, body) => sum + body.forwardedBytes, 0),
+        puts: puts.length,
+        putBytes: puts.reduce((sum, put) => sum + put.bytes, 0),
+        originalGets: downloads.filter((body) => binaries.has(body.key)).length,
+      },
+    });
+  } finally {
+    await target?.context.close();
+    await source.context.close();
+  }
+});

@@ -351,3 +351,68 @@ it('rejects task ids that collide after timeline normalization', async () => {
     )
   ).rejects.toThrow('collide after timeline normalization');
 });
+
+it('waits for peers and releases the failed reservation only after local cleanup', async () => {
+  const started: string[] = [];
+  const cleaned = deferred<void>();
+  const finishPeer = deferred<string>();
+  const peer = vi.fn();
+  const run = runBoundedTasks(
+    [
+      {
+        id: 'local',
+        cpuTokens: 2,
+        memoryMiB: 2048,
+        run: async () => {
+          started.push('local');
+          await cleaned.promise;
+          throw new Error('test failure');
+        },
+        collectFailure: () => ({ status: 'failed' }),
+      },
+      {
+        id: 'peer',
+        cpuTokens: 2,
+        memoryMiB: 2048,
+        run: ({ signal }: { signal: AbortSignal }) => {
+          signal.addEventListener('abort', peer);
+          started.push('peer');
+          return finishPeer.promise;
+        },
+      },
+      {
+        id: 'pending',
+        cpuTokens: 2,
+        memoryMiB: 2048,
+        run: () => {
+          started.push('pending');
+          return 'independent';
+        },
+      },
+    ],
+    { profile }
+  );
+  await vi.waitFor(() => expect(started).toEqual(['local', 'peer']));
+  cleaned.resolve();
+  await vi.waitFor(() => expect(started).toEqual(['local', 'peer', 'pending']));
+  finishPeer.resolve('completed');
+  expect((await run).map(({ value }) => value)).toEqual([
+    { status: 'failed' },
+    'completed',
+    'independent',
+  ]);
+  expect(peer).not.toHaveBeenCalled();
+});
+
+it('stops on missing rejection details and errors in the local failure collector', async () => {
+  const task = { id: 'bad', cpuTokens: 4, memoryMiB: 512, run: () => Promise.reject() };
+  const pending = { id: 'pending', cpuTokens: 1, memoryMiB: 512, run: vi.fn() };
+  await expect(runBoundedTasks([task, pending], { profile })).rejects.toThrow('without a reason');
+  const collectFailure = () => {
+    throw new Error('collector failed');
+  };
+  await expect(
+    runBoundedTasks([{ ...task, collectFailure }, pending], { profile })
+  ).rejects.toThrow('collector failed');
+  expect(pending.run).not.toHaveBeenCalled();
+});

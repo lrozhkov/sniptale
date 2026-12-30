@@ -180,11 +180,25 @@ it('removes repeated ready-to-edit copy while retaining scenario availability re
   expect(host.textContent).toContain('gallery.preview.projectUnavailable');
 });
 
-it.each(['saved-guide.html', 'saved-tour.html'])(
-  'exposes selected HTML file actions for %s separately from the current project',
-  async (filename) => {
+it('does not offer a file download when the HTML body is unavailable', async () => {
+  mocks.snapshot.mockResolvedValue({ project: {} });
+  const item = createScenarioExportItem({ filename: 'missing.html', format: 'html' });
+  const { host } = await render(<PreviewActions {...props(item)} />);
+  expect(host.querySelector('button[aria-label="gallery.preview.download"]')).toBeNull();
+  expect(host.querySelector('a[href*="exportId="]')).toBeNull();
+  expect(host.textContent).toContain('Open current project');
+});
+
+it.each(['guide', 'tour'] as const)(
+  'exposes selected HTML file actions for saved-%s.html separately from the current project',
+  async (mode) => {
     mocks.snapshot.mockResolvedValue({ project: { name: 'Changed after export' } });
-    const item = createScenarioExportItem({ filename, format: 'html' });
+    const filename = 'saved-' + mode + '.html';
+    const base = createScenarioExportItem({ filename, format: 'html' });
+    const item = createScenarioExportItem({
+      filename,
+      exportEntry: { ...base.exportEntry, filename, html: { mode, assetId: 'saved-body' } },
+    });
     const { host } = await render(<PreviewActions {...props(item)} />);
     expect(host.querySelector('button[aria-label="gallery.preview.download"]')).not.toBeNull();
     expect(host.textContent).toContain('View saved HTML');

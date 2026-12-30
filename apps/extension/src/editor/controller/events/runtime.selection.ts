@@ -1,3 +1,4 @@
+import { protectLockedSelection } from '../../document/canvas-surface/layer-mask-transform';
 import { EditorCanvas } from '../../document/canvas-surface/render-region';
 import { ActiveSelection, Point } from 'fabric';
 import { applyEditorActiveSelectionInteractionControls } from '../document/interaction-controls/apply';
@@ -42,6 +43,7 @@ export function createSelectionChangeHandler(
       activeObject.setCoords();
     }
     applyEditorDrawingActiveSelectionChrome(activeObject);
+    protectLockedSelection(activeObject);
     bindings.syncRuntimeState();
   };
 }

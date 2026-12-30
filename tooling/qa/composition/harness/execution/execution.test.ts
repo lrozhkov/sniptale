@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest';
+import * as unitRunner from '../../../proof/unit/verify-unit-tests.mjs';
 
 import {
   collectCompositionIntegrityViolations,
   collectHarnessFormatterStep,
   collectHarnessStaticLane,
+  collectHarnessTestLane,
   collectHarnessStepResults,
   createHarnessUnitTestRequest,
   shouldRunHarnessTypecheck,
@@ -119,6 +121,199 @@ it.each([
   ).toContain(expectedRule);
 });
 
+const browserFile = 'tooling/test/e2e/extension-critical/editor-compound-shapes.spec.ts';
+const unitFile = 'tooling/test/e2e/support/browser-viewport.test.ts';
+
+const lockedAction = '.github/actions/setup-locked-node/action.yml';
+const actionTests = [
+  'tooling/ci/ci-contract.test.ts',
+  'tooling/ci/validate-workflows.test.ts',
+  'tooling/ci/workflow-contract.test.ts',
+  'tooling/ci/dependency-freshness.test.ts',
+  'tooling/ci/local-workflow-validation.test.ts',
+];
+
+it('runs the exact readers of the locked Node action without graph discovery', () => {
+  const request = createHarnessUnitTestRequest({ harnessTargetFiles: [lockedAction] });
+  expect(request).toEqual({
+    directFiles: actionTests,
+    maxWorkers: 1,
+    requireTests: true,
+    suite: 'harness',
+  });
+});
+
+it('keeps the action readers exactly once alongside direct and related inputs', () => {
+  const mixed = [lockedAction, unitFile, actionTests[0], browserFile, lockedAction];
+  const direct = createHarnessUnitTestRequest({ harnessTargetFiles: mixed });
+  expect(direct.directFiles?.slice().sort()).toEqual([...actionTests, unitFile].sort());
+  const source = 'tooling/ci/other-source.mjs';
+  const related = createHarnessUnitTestRequest({ harnessTargetFiles: [...mixed, source] });
+  expect(related.relatedFiles?.slice().sort()).toEqual(
+    [...actionTests, lockedAction, unitFile, source].sort()
+  );
+  expect(
+    createHarnessUnitTestRequest({ harnessTargetFiles: ['.github/actions/other/action.yml'] })
+      .directFiles
+  ).toBeUndefined();
+});
+
+const canonicalProof = '.github/workflows/_canonical-proof.yml';
+const toolchainLock = 'tooling/configs/ci/toolchain.lock.json';
+const workflowTests = [
+  ...actionTests,
+  'tooling/ci/advisory-artifacts.test.ts',
+  'tooling/ci/codeql-proof-contract.test.ts',
+  'tooling/ci/coverage-proof-contract.test.ts',
+  'tooling/ci/mediabunny-integration.test.ts',
+  'tooling/ci/unit-proof-contract.test.ts',
+];
+const toolchainTests = [
+  'tooling/ci/ci-contract.test.ts',
+  'tooling/ci/dependency-freshness.test.ts',
+  'tooling/ci/local-workflow-validation.test.ts',
+  'tooling/ci/candidate-image-cache.test.ts',
+  'tooling/ci/infrastructure-smoke.test.ts',
+  'tooling/ci/npm-runtime.test.ts',
+  'tooling/ci/local-execution-contract.test.ts',
+  'tooling/ci/selectel/sdk-controller.test.ts',
+  'tooling/ci/verify-project-toolchain.test.ts',
+];
+
+it.each([
+  { file: canonicalProof, tests: workflowTests },
+  {
+    file: '.github/workflows/provenance.yml',
+    tests: [
+      ...actionTests,
+      'tooling/ci/advisory-artifacts.test.ts',
+      'tooling/ci/coverage-proof-contract.test.ts',
+    ],
+  },
+  {
+    file: '.github/workflows/_additional-reports.yml',
+    tests: [
+      'tooling/ci/workflow-contract.test.ts',
+      'tooling/ci/ci-contract.test.ts',
+      'tooling/ci/advisory-artifacts.test.ts',
+      'tooling/ci/validate-workflows.test.ts',
+      'tooling/ci/local-workflow-validation.test.ts',
+      'tooling/ci/dependency-freshness.test.ts',
+      'tooling/ci/mediabunny-integration.test.ts',
+    ],
+  },
+  { file: toolchainLock, tests: toolchainTests },
+])('selects the exact CI policy readers for $file', ({ file, tests }) => {
+  const request = createHarnessUnitTestRequest({ harnessTargetFiles: [file] });
+  expect(request.directFiles?.slice().sort()).toEqual([...tests].sort());
+  expect(request.requireTests).toBe(true);
+});
+
+it('combines both CI policies once and keeps direct, owner-local and related tests', () => {
+  const policies = [toolchainLock, canonicalProof, toolchainLock];
+  const readers = [...new Set([...workflowTests, ...toolchainTests])];
+  const both = createHarnessUnitTestRequest({ harnessTargetFiles: policies });
+  expect(both.directFiles?.slice().sort()).toEqual([...readers].sort());
+
+  const mixed = [...policies, lockedAction, unitFile, actionTests[0], browserFile];
+  const direct = createHarnessUnitTestRequest({
+    harnessTargetFiles: [...mixed, 'tooling/ci/runtime-parity.mjs'],
+  });
+  expect(direct.directFiles?.slice().sort()).toEqual(
+    [...readers, unitFile, 'tooling/ci/runtime-parity.test.ts'].sort()
+  );
+
+  const unrelated = '.github/workflows/other.yml';
+  const related = createHarnessUnitTestRequest({ harnessTargetFiles: [...mixed, unrelated] });
+  expect(related.relatedFiles?.slice().sort()).toEqual(
+    [...readers, canonicalProof, toolchainLock, lockedAction, unitFile, unrelated].sort()
+  );
+});
+
+it('routes a lone browser spec away from Vitest without starting an empty suite', () => {
+  const request = createHarnessUnitTestRequest({ harnessTargetFiles: [browserFile] });
+  expect(request).toEqual({
+    relatedFiles: [],
+    requireTests: true,
+    suite: 'harness',
+    maxWorkers: 1,
+  });
+});
+
+it('keeps real e2e unit tests and specs outside the browser profile in a mixed change', () => {
+  const expected = [
+    unitFile,
+    'tooling/test/e2e/live/configuration.test.ts',
+    'tooling/test/e2e/providers/s3/lab-state.test.ts',
+    'tooling/test/e2e/support/view.spec.tsx',
+    'tooling/qa/control.spec.ts',
+  ];
+  const request = createHarnessUnitTestRequest({
+    harnessTargetFiles: [
+      browserFile,
+      ...expected,
+      unitFile,
+      'tooling/test/e2e/live/provider.spec.ts',
+    ],
+  });
+  expect(request).toEqual({
+    directFiles: expected,
+    requireTests: true,
+    suite: 'harness',
+    maxWorkers: 1,
+  });
+});
+
+it('retains the related closure for a source without an exact unit test alongside direct tests', () => {
+  const other = 'tooling/ci/other-source.mjs';
+  const request = createHarnessUnitTestRequest({
+    harnessTargetFiles: [browserFile, unitFile, other, unitFile],
+  });
+  expect(request).toEqual({
+    relatedFiles: [unitFile, other],
+    requireTests: true,
+    suite: 'harness',
+    maxWorkers: 1,
+  });
+});
+
+it('keeps 147 cases in 22 changed specs and preview performance out of harness execution', async () => {
+  const cases = Array.from({ length: 147 }, (_, i) => ({
+    file: 'tooling/test/e2e/extension-critical/view-' + (i % 22) + '.spec.ts',
+    title: 'case ' + i,
+  }));
+  const specs = [
+    ...new Set(cases.map((item) => item.file)),
+    'tooling/test/e2e/preview-performance.spec.ts',
+  ];
+  expect(specs).toHaveLength(23);
+  const browser = vi.fn(() => []);
+  const unit = { label: 'Unit tests', status: 'failed', stderr: 'unit failed' };
+  const schedule = vi.fn((context) => {
+    expect(createHarnessUnitTestRequest(context).directFiles).toEqual([unitFile]);
+    return [unit];
+  });
+  const result = await collectHarnessStepResults({
+    context: { harnessTargetFiles: [...specs, unitFile] },
+    collectors: {
+      collectFormatterStep: () => ({ label: 'Format', status: 'ok' }),
+      collectBrowserSteps: browser,
+    },
+    scheduledStepCollector: schedule,
+  });
+  expect(schedule).toHaveBeenCalledOnce();
+  expect(browser).not.toHaveBeenCalled();
+  expect(result.steps).toEqual([{ label: 'Format', status: 'ok' }, unit]);
+  const { unitTestStep } = await collectHarnessTestLane(
+    { harnessTargetFiles: specs },
+    { maxWorkers: 1 }
+  );
+  expect(unitTestStep).toMatchObject({
+    status: 'skipped',
+    detail: expect.stringContaining('not run'),
+  });
+});
+
 it('runs exact changed and owner-local harness tests without broad sibling or graph fan-out', () => {
   expect(
     createHarnessUnitTestRequest(
@@ -226,6 +421,21 @@ it('awaits the format barrier before scheduling any harness lane', async () => {
   expect(scheduledStepCollector).toHaveBeenCalledOnce();
 });
 
+it('retains the format step without scheduling an empty post-format harness', async () => {
+  const schedule = vi.fn();
+  const format = vi.fn(async () => ({ label: 'Format', status: 'ok' as const }));
+  const result = await collectHarnessStepResults({
+    context: { harnessTargetFiles: ['tooling/example.mjs'] },
+    refreshAfterFormat: () => ({ harnessTargetFiles: [], harnessVerificationTargetFiles: [] }),
+    collectors: { collectFormatterStep: format },
+    scheduledStepCollector: schedule,
+  });
+  expect(format).toHaveBeenCalledOnce();
+  expect(schedule).not.toHaveBeenCalled();
+  expect(result.skipped).toBe(true);
+  expect(result.steps.map(({ label }) => label)).toEqual(['Format', 'QA release harness']);
+});
+
 it('does not schedule harness lanes when the format barrier fails', async () => {
   const scheduledStepCollector = vi.fn();
   const result = await collectHarnessStepResults({
@@ -241,4 +451,56 @@ it('does not schedule harness lanes when the format barrier fails', async () => 
 
   expect(result.steps).toEqual([{ label: 'Format', status: 'failed' }]);
   expect(scheduledStepCollector).not.toHaveBeenCalled();
+});
+
+it('restricts direct and related Vitest at the harness lane and never calls it for specs alone', async ({
+  onTestFinished,
+}) => {
+  const run = vi
+    .spyOn(unitRunner, 'runUnitTests')
+    .mockReturnValue({ status: 0, stdout: '', stderr: '' });
+  onTestFinished(() => run.mockRestore());
+  const performance = 'tooling/test/e2e/preview-performance.spec.ts';
+  const unit = 'tooling/test/e2e/run-e2e.test.ts';
+  const source = 'tooling/ci/other-source.mjs';
+  const lane = (files: string[]) =>
+    collectHarnessTestLane(
+      { harnessTargetFiles: [browserFile, performance, ...files] },
+      { maxWorkers: 1 }
+    );
+  expect((await lane([])).unitTestStep.status).toBe('skipped');
+  expect(run).not.toHaveBeenCalled();
+  expect((await lane([unit])).unitTestStep.status).toBe('ok');
+  expect((await lane([unit, source])).unitTestStep.status).toBe('ok');
+  const required = { suite: 'harness', maxWorkers: 1, requireTests: true, localToolsOnly: true };
+  expect(run.mock.calls).toEqual([
+    [{ ...required, directFiles: [unit] }],
+    [{ ...required, relatedFiles: [unit, source] }],
+  ]);
+});
+
+it('preserves direct CI readers for each independent runtime input and graph discovery for code', () => {
+  const readers = (file: string) => createHarnessUnitTestRequest({ harnessTargetFiles: [file] });
+  for (const name of ['consumers.patch', 'inputs.json', 'init-template.cjs.txt', 'verify.mjs']) {
+    const direct = readers('tooling/ci/npm-adapter/' + name).directFiles;
+    expect(direct).toContain('tooling/ci/npm-runtime.test.ts');
+    expect(direct).toContain('tooling/ci/npm-adapter/verify.test.ts');
+  }
+  const policy = 'tooling/ci/dependency-freshness.test.ts';
+  const docker = readers('tooling/ci/Dockerfile').directFiles;
+  expect(docker).toEqual(expect.arrayContaining([policy, 'tooling/ci/dockerfile-policy.test.ts']));
+  expect(readers('tooling/configs/ci/npm/package-lock.json').directFiles).toContain(policy);
+  expect(readers('tooling/ci/local-toolchain.mjs').directFiles).toContain(
+    'tooling/ci/local-execution-contract.test.ts'
+  );
+  expect(readers('tooling/configs/ci/fast-gate-inputs.json').directFiles).toHaveLength(4);
+  expect(readers('tooling/ci/control-digest.mjs').relatedFiles).toContain(
+    'tooling/ci/control-digest.mjs'
+  );
+  for (const name of ['prepare-version', 'provenance-finalize', 'release']) {
+    const direct = readers('.github/workflows/' + name + '.yml').directFiles;
+    expect(direct).toContain('tooling/ci/mediabunny-integration.test.ts');
+    expect(direct).toContain(policy);
+    if (name === 'release') expect(direct).toContain('tooling/ci/coverage-proof-contract.test.ts');
+  }
 });

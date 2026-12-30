@@ -55,6 +55,24 @@ describe('theme-safe-portal pure helpers', () => {
 });
 
 function registerPortalTargetResolutionTests() {
+  it('uses the nearest opted-in preview while preserving top-layer and shadow targets', () => {
+    const surface = document.createElement('section');
+    surface.setAttribute('data-sniptale-portal-scope', '');
+    const trigger = document.createElement('button');
+    surface.append(trigger);
+    expect(resolveThemeSafePortalTarget(trigger)).toBe(surface);
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    surface.append(dialog);
+    dialog.append(trigger);
+    expect(resolveThemeSafePortalTarget(trigger)).toBe(dialog);
+    const host = document.createElement('div');
+    const root = host.attachShadow({ mode: 'open' });
+    root.append(surface);
+    surface.append(trigger);
+    expect(resolveThemeSafePortalTarget(trigger)).toBe(root);
+  });
+
   it('resolves portal targets and theme owners across DOM and fallback roots', () => {
     const owner = document.createElement('section');
     owner.setAttribute('data-theme', 'dark');

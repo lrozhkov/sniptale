@@ -61,7 +61,7 @@ const FOCUSED_COVERAGE_OWNER_MAP_INVENTORIES = new Set([
   'web-snapshot.mjs',
 ]);
 const SHARED_CONTROL_PATTERNS = [
-  /^\.github\/workflows\//u,
+  /^\.github\/(?:workflows|actions)\//u,
   /^\.husky\//u,
   /^docs\/agent-tooling\//u,
   /^docs\/tooling\//u,
@@ -92,6 +92,11 @@ export function isSharedControlQaFile(file) {
     isTypeScriptConfig ||
     VITE_CONFIG_PATTERN.test(file)
   );
+}
+
+/** Only this Playwright pattern is excluded by Vitest inside the e2e tree. */
+export function isBrowserSpecFile(file) {
+  return file.startsWith('tooling/test/e2e/') && file.endsWith('.spec.ts');
 }
 
 export function isHarnessQaFile(file) {

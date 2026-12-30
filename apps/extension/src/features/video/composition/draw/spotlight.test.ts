@@ -129,6 +129,91 @@ function maskPixels() {
   return ctx;
 }
 
+it('reuses the projected playback opening without reading pixels or freezing the blurred video', () => {
+  const owner = createSceneSpotlightMaterialOwner();
+  const output = context();
+  const surfaces: { role: string; ctx: ReturnType<typeof maskContext>; release: () => void }[] = [];
+  const resources = {
+    canvas(role: string, size: { width: number; height: number }) {
+      const ctx = maskContext();
+      const release = vi.fn();
+      surfaces.push({ role, ctx, release });
+      const canvas = Object.assign(document.createElement('canvas'), size);
+      const paint = Object.assign(ctx.paint, { clip: vi.fn(), drawImage: vi.fn() });
+      paint.fill.mockImplementation(() => {
+        expect(paint.globalCompositeOperation).toBe('destination-out');
+        expect(paint.clip).toHaveBeenCalledOnce();
+      });
+      const target = paint as unknown as CanvasRenderingContext2D;
+      vi.spyOn(canvas, 'getContext').mockReturnValue(target);
+      return { canvas, context: target, release };
+    },
+    bytes: vi.fn(() => ({ release: vi.fn() })),
+  };
+  const draw = (x: number) =>
+    drawSceneSpotlights(
+      output,
+      source,
+      null,
+      [
+        {
+          opening: { ...opening, x },
+          radius: 4,
+          dim: 0.6,
+          blur: 12,
+          projection: [1, 0, 0, 0, 1, 0, 0.001, 0, 1],
+          clip: { rect: { ...opening, x: 25 }, radius: 4 },
+        },
+      ],
+      resources,
+      owner.acquirePlayback
+    );
+  const allocated = (role: string) => surfaces.filter((entry) => entry.role === role);
+  try {
+    draw(20);
+    draw(20);
+    expect(allocated('spotlight.paddedBlur')).toHaveLength(2);
+    expect(output.drawImage).toHaveBeenCalledTimes(4);
+    for (const role of ['spotlight.dim', 'spotlight.blur']) {
+      expect(allocated(role)).toHaveLength(1);
+      const { ctx, release } = allocated(role)[0]!;
+      expect(ctx.paint.fill).toHaveBeenCalledOnce();
+      expect(release).not.toHaveBeenCalled();
+    }
+    draw(21);
+    expect(allocated('spotlight.blur')).toHaveLength(2);
+    expect(allocated('spotlight.blur')[0]!.release).toHaveBeenCalledOnce();
+    for (const { ctx } of surfaces) {
+      expect(ctx.read).not.toHaveBeenCalled();
+      expect(ctx.paint.putImageData).not.toHaveBeenCalled();
+    }
+  } finally {
+    owner.dispose();
+  }
+  for (const { release } of surfaces) expect(release).toHaveBeenCalledOnce();
+});
+
+it('keeps exact coverage separate and reuses an unchanged overlapping playback mask', () => {
+  const { read } = maskPixels();
+  const owner = createSceneSpotlightMaterialOwner();
+  const dim = { opening, radius: 4, dim: 0.6, blur: 0 };
+  const blur = { ...dim, opening: { ...opening, x: 45 }, dim: 0, blur: 12 };
+  try {
+    owner.acquirePlayback(source, [dim]).dispose();
+    expect(read).not.toHaveBeenCalled();
+    owner.acquire(source, [dim]).dispose();
+    expect(read).toHaveBeenCalled();
+    read.mockClear();
+    owner.acquirePlayback(source, [dim, blur]).dispose();
+    expect(read).toHaveBeenCalled();
+    read.mockClear();
+    owner.acquirePlayback(source, [dim, blur]).dispose();
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    owner.dispose();
+  }
+});
+
 it.each([false, true])(
   'prepares blur coverage without reading Canvas tiles (overlapping dim: %s)',
   (overlap) => {

@@ -7,6 +7,7 @@ import { normalizePageLaunchPreferences } from '../../../contracts/page-launch';
 const trusted = vi.hoisted(() => vi.fn(() => false));
 vi.mock('../../platform/trusted-events', () => ({ isTrustedDomEvent: trusted }));
 import { createShimLauncher } from './launcher';
+import { projectShimColors } from './preferences';
 import type { ShimLauncherOptions } from './launcher';
 let launcher: ReturnType<typeof createShimLauncher> | undefined;
 beforeEach(() => {
@@ -21,6 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   launcher?.dispose();
+  vi.useRealTimers();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -38,6 +40,7 @@ function options(): ShimLauncherOptions {
       },
       locale: 'en',
       theme: 'light',
+      colors: projectShimColors(undefined),
       translate: translator('en'),
     },
     actions: [{ id: 'action', status: true, hotkey: null, name: '<script>unsafe</script>' }],
@@ -51,6 +54,11 @@ it('has one named native group, updates accepted corner and disposes without wri
   launcher = createShimLauncher(source);
   const host = document.getElementById('sniptale-page-launcher')!;
   expect(host.getAttribute('data-floating-ui-capture-transient')).toBe('true');
+  expect(host.style.getPropertyValue('--sniptale-action-cursor')).toBe('pointer');
+  source.presentation.hand = false;
+  launcher.update(source);
+  expect(host.style.getPropertyValue('--sniptale-action-cursor')).toBe('default');
+  expect(document.documentElement.style.getPropertyValue('--sniptale-action-cursor')).toBe('');
   const group = host.shadowRoot!.querySelector<HTMLElement>('.group')!;
   expect(group.dataset['hoverOnly']).toBe(String(source.presentation.preferences.hoverOnly));
   source.presentation.preferences.hoverOnly = !source.presentation.preferences.hoverOnly;
@@ -367,4 +375,166 @@ it('retains shim key guards for inherited disable, hidden and inert controls, th
   await flush();
   expect(source.trigger).toHaveBeenCalledTimes(2);
   expect(currentShadow().querySelector('[role="alert"]')).toBeNull();
+});
+
+it('shows only the compact icon label and dismisses it without activating the launcher', () => {
+  vi.useFakeTimers();
+  const source = options();
+  source.presentation.preferences.hoverOnly = false;
+  launcher = createShimLauncher(source);
+  const actions = namedButton('Quick actions');
+  const tip = () => currentShadow().querySelector('[role=tooltip]');
+  actions.dispatchEvent(new MouseEvent('pointerenter'));
+  vi.advanceTimersByTime(599);
+  expect(tip()).toBeNull();
+  vi.advanceTimersByTime(1);
+  expect(tip()?.textContent).toBe('Quick actions');
+  actions.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', composed: true }));
+  expect(tip()).toBeNull();
+  expect(actions.hasAttribute('title')).toBe(false);
+  expect(source.open).not.toHaveBeenCalled();
+});
+
+function launcherPalette(dark: 'nature' | 'warm') {
+  return projectShimColors({
+    palettes: {
+      schemaVersion: 1,
+      light: { selected: 'warm', overrides: {} },
+      dark: { selected: dark, overrides: {} },
+    },
+  });
+}
+
+function mountedLauncherRules() {
+  const style = currentShadow().querySelector('style')!;
+  expect(style.isConnected).toBe(true);
+  // jsdom does not expose a sheet for shadow styles. Parse the mounted rules in its document.
+  const reader = document.createElement('style');
+  reader.textContent = style.textContent;
+  document.head.append(reader);
+  try {
+    return Array.from(reader.sheet!.cssRules).filter(
+      (rule): rule is CSSStyleRule => 'selectorText' in rule
+    );
+  } finally {
+    reader.remove();
+  }
+}
+
+it('binds the mounted group, menu, hint, states and alert to the private surface colors', () => {
+  const source = options();
+  source.failed = true;
+  source.presentation.colors = launcherPalette('nature');
+  launcher = createShimLauncher(source);
+  const shadow = currentShadow();
+  const surface = shadow.querySelector<HTMLElement>('.surface')!;
+  const alert = surface.querySelector('[role=alert]');
+  expect(alert).not.toBeNull();
+  const rules = mountedLauncherRules();
+  for (const [selector, property, role] of [
+    ['.group', 'background', 'panel'],
+    ['.group', 'color', 'text'],
+    ['.group', 'border', 'border'],
+    ['.menu', 'background', 'panel'],
+    ['.menu', 'color', 'text'],
+    ['[role=tooltip]', 'background', 'text'],
+    ['[role=tooltip]', 'color', 'panel'],
+    ['button:enabled:hover', 'background', 'hover'],
+    ['button:focus-visible', 'outline', 'focus'],
+    ['button.actions[aria-expanded=true]', 'background', 'selected'],
+    ['button.actions[aria-expanded=true]::before', 'border-top-color', 'accent'],
+    ['.error', 'background', 'panel'],
+    ['.error', 'color', 'danger'],
+  ] as const) {
+    const rule = rules.findLast(
+      (entry) =>
+        entry.selectorText.split(',').some((item) => item.trim() === selector) &&
+        entry.style.getPropertyValue(property)
+    );
+    const key = '--sniptale-launcher-' + role;
+    expect(rule?.style.getPropertyValue(property)).toContain('var(' + key + ')');
+    expect(surface.style.getPropertyValue(key)).toBe(source.presentation.colors.light[role]);
+  }
+  expect(surface.style.getPropertyValue('--sniptale-launcher-danger')).toBe('#AF1937');
+  launcher.update({
+    ...source,
+    presentation: { ...source.presentation, theme: 'dark' },
+  });
+  expect(surface.querySelector('[role=alert]')).toBe(alert);
+  expect(surface.style.getPropertyValue('--sniptale-launcher-danger')).toBe('#FF9C97');
+  expect(shadow.host.getAttribute('style')).not.toContain('--sniptale-launcher-');
+  expect(document.documentElement.style.getPropertyValue('--sniptale-launcher-panel')).toBe('');
+});
+
+it('switches System and same-mode colors without replacing the open hint or focused menu', () => {
+  vi.useFakeTimers();
+  trusted.mockReturnValue(true);
+  const listeners = new Set<() => void>();
+  const media = {
+    matches: false,
+    addEventListener: vi.fn((_type: string, fn: () => void) => listeners.add(fn)),
+    removeEventListener: vi.fn((_type: string, fn: () => void) => listeners.delete(fn)),
+  };
+  vi.stubGlobal('matchMedia', () => media);
+  const changeSystem = (dark: boolean) => {
+    media.matches = dark;
+    listeners.forEach((listener) => listener());
+  };
+  const source = options();
+  source.presentation.theme = 'system';
+  source.presentation.colors = launcherPalette('nature');
+  launcher = createShimLauncher(source);
+  const shadow = currentShadow();
+  const surface = shadow.querySelector<HTMLElement>('.surface')!;
+  const group = surface.querySelector<HTMLElement>('.group')!;
+  const panel = () => surface.style.getPropertyValue('--sniptale-launcher-panel');
+  const accent = () => surface.style.getPropertyValue('--sniptale-launcher-accent');
+  const corner = group.style.cssText;
+  const actions = namedButton('Quick actions');
+  actions.dispatchEvent(new MouseEvent('pointerenter'));
+  vi.advanceTimersByTime(600);
+  const hint = surface.querySelector('[role=tooltip]');
+  expect(hint).not.toBeNull();
+  expect(panel()).toBe('#FFFFFF');
+  expect(accent()).toBe('#934019');
+  changeSystem(true);
+  expect(surface.querySelector('[role=tooltip]')).toBe(hint);
+  expect(panel()).toBe('#242527');
+  expect(accent()).toBe('#74E2C1');
+  expect(shadow.host.getAttribute('data-theme')).toBe('dark');
+
+  actions.click();
+  const menu = surface.querySelector<HTMLElement>('[role=menu]')!;
+  const focused = menu.querySelector('[role=menuitem]');
+  expect(shadow.activeElement).toBe(focused);
+  menu.scrollTop = 13;
+  const warm = { ...source.presentation, colors: launcherPalette('warm') };
+  launcher.update({ ...source, presentation: warm });
+  expect(media.addEventListener).toHaveBeenCalledOnce();
+  expect(panel()).toBe('#242527');
+  expect(accent()).toBe('#FFB387');
+  expect(shadow.activeElement).toBe(focused);
+  expect(surface.querySelector('[role=menu]')).toBe(menu);
+  expect(menu.scrollTop).toBe(13);
+
+  launcher.update({ ...source, presentation: { ...warm, theme: 'dark' } });
+  expect(listeners.size).toBe(0);
+  changeSystem(false);
+  expect(panel()).toBe('#242527');
+  expect(accent()).toBe('#FFB387');
+  launcher.update({
+    ...source,
+    presentation: { ...warm, colors: projectShimColors(undefined) },
+  });
+  expect(panel()).toBe('#FFFFFF');
+  expect(shadow.host.getAttribute('data-theme')).toBe('light');
+  expect(shadow.activeElement).toBe(focused);
+  expect(group.style.cssText).toBe(corner);
+  expect(source.saveCorner).not.toHaveBeenCalled();
+  expect(listeners.size).toBe(1);
+  launcher.dispose();
+  expect(listeners.size).toBe(0);
+  expect(media.removeEventListener).toHaveBeenCalledTimes(2);
+  changeSystem(true);
+  expect(panel()).toBe('#FFFFFF');
 });

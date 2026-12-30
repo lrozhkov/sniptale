@@ -1,3 +1,5 @@
+import { createReviewExportShadowCache } from './scene-shadow';
+import { PreviewRenderResourceError } from './preview-render-resources';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it, vi } from 'vitest';
 import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
@@ -131,4 +133,138 @@ it('reads no-shadow dimensions from canvas-style inherited accessors', async () 
       background: { enabled: false },
     })
   ).toEqual({ x: 0, y: 0, width: 641, height: 401 });
+});
+
+const size = { width: 640, height: 360 };
+const solid = {
+  enabled: true,
+  type: 'solid',
+  color: '#315f7dff',
+  layout: { padding: 38, cornerRadius: 16, shadow: { color: '#181828cc', intensity: 55 } },
+} as const;
+const geometry = {
+  background: solid,
+  window: { x: 38, y: 38, width: 564, height: 284 },
+  radius: 16,
+  scale: 1,
+  rasterScale: 1,
+};
+
+function shadowContext() {
+  const canvas = Object.assign(new EventTarget(), size) as HTMLCanvasElement;
+  return {
+    canvas,
+    drawImage: vi.fn(),
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    filter: 'none',
+    getTransform: () => ({ isIdentity: true }),
+    isContextLost: vi.fn(() => false),
+  } as unknown as CanvasRenderingContext2D;
+}
+
+function shadowFixture() {
+  const targets: ReturnType<typeof shadowContext>[] = [];
+  const release = vi.fn();
+  const canvas = vi.fn(() => {
+    const context = shadowContext();
+    targets.push(context);
+    return { canvas: context.canvas, context, release };
+  });
+  const resources = { canvas, bytes: vi.fn() };
+  const cache = createReviewExportShadowCache(resources, size, solid)!;
+  return { resources, cache, targets, release, context: shadowContext(), paint: vi.fn() };
+}
+
+it('retains one export base only for repeating geometry within the scene and releases on loss', () => {
+  const { resources, cache, targets, release, context, paint } = shadowFixture();
+  const draw = () => cache.draw(context, geometry, paint);
+  expect(cache.bytes).toBe(640 * 360 * 4);
+  expect(draw()).toBe(false);
+  expect(resources.canvas).not.toHaveBeenCalled();
+  expect(draw()).toBe(true);
+  expect(draw()).toBe(true);
+  expect(resources.canvas).toHaveBeenCalledExactlyOnceWith('export-window-shadow', size);
+  expect(paint).toHaveBeenCalledExactlyOnceWith(targets[0]);
+  expect(context.drawImage).toHaveBeenCalledTimes(2);
+  expect(context.drawImage).toHaveBeenCalledWith(targets[0]!.canvas, 0, 0);
+  targets[0]!.canvas.dispatchEvent(new Event('contextlost'));
+  expect(release).toHaveBeenCalledOnce();
+  expect(draw()).toBe(false);
+  expect(draw()).toBe(true);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(context.drawImage).toHaveBeenLastCalledWith(targets[1]!.canvas, 0, 0);
+  cache.dispose();
+  cache.dispose();
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(draw()).toBe(false);
+  const next = createReviewExportShadowCache(resources, size, solid)!;
+  expect(next.draw(context, geometry, paint)).toBe(false);
+  next.dispose();
+});
+
+it('invalidates the base on paint, window, scale or raster changes and leaves the target untouched', () => {
+  const { cache, release, context, paint } = shadowFixture();
+  const changed: Parameters<typeof cache.draw>[1][] = [
+    { ...geometry, background: { ...solid, color: '#765432ff' } },
+    ...[{ intensity: 10 }, { color: '#ff00ffff' }].map((change) => ({
+      ...geometry,
+      background: {
+        ...solid,
+        layout: { ...solid.layout, shadow: { ...solid.layout.shadow, ...change } },
+      },
+    })),
+    { ...geometry, background: { enabled: false } },
+    { ...geometry, radius: 12 },
+    { ...geometry, scale: 0.5 },
+    { ...geometry, rasterScale: 0.5 },
+    ...[{ x: 30 }, { y: 28 }, { width: 520 }, { height: 240 }].map((change) => ({
+      ...geometry,
+      window: { ...geometry.window, ...change },
+    })),
+  ];
+  for (const [i, other] of changed.entries()) {
+    expect(cache.draw(context, geometry, paint)).toBe(false);
+    expect(cache.draw(context, geometry, paint)).toBe(true);
+    expect(cache.draw(context, other, paint)).toBe(false);
+    expect(release).toHaveBeenCalledTimes(i + 1);
+    expect(context.drawImage).toHaveBeenCalledTimes(i + 1);
+  }
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  expect(cache.draw(context, geometry, paint)).toBe(true);
+  context.canvas.width++;
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  context.canvas.width--;
+  context.globalAlpha = 0.5;
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  cache.dispose();
+});
+
+it('keeps the ordinary draw after optional allocation refusal and releases a failed paint', () => {
+  const { resources, cache, release, context, paint } = shadowFixture();
+  expect(
+    createReviewExportShadowCache(resources, { width: 3840, height: 2160 }, solid)
+  ).toBeUndefined();
+  expect(createReviewExportShadowCache(resources, size, { enabled: false })).toBeUndefined();
+  resources.canvas.mockImplementationOnce(() => {
+    throw new PreviewRenderResourceError();
+  });
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  expect(cache.draw(context, geometry, paint)).toBe(false);
+  expect(resources.canvas).toHaveBeenCalledOnce();
+  expect(paint).not.toHaveBeenCalled();
+  cache.dispose();
+  const next = createReviewExportShadowCache(resources, size, solid)!;
+  const fail = new Error('paint failed');
+  paint.mockImplementationOnce(() => {
+    throw fail;
+  });
+  expect(next.draw(context, geometry, paint)).toBe(false);
+  expect(() => next.draw(context, geometry, paint)).toThrow(fail);
+  expect(release).toHaveBeenCalledOnce();
+  expect(context.drawImage).not.toHaveBeenCalled();
+  next.dispose();
+  expect(release).toHaveBeenCalledOnce();
 });

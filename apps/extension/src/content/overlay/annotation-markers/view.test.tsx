@@ -180,8 +180,12 @@ afterEach(() => {
 
 it('projects numbered accessible markers for HTML, SVG, iframe-inner, and iframe targets', async () => {
   const html = appendVisible(document.createElement('section'));
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  document.body.append(svg);
+  const svg = appendVisible(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), {
+    left: 110,
+    top: 40,
+    width: 100,
+    height: 60,
+  });
   const svgText = appendVisible(
     document.createElementNS('http://www.w3.org/2000/svg', 'text'),
     { left: 120 },

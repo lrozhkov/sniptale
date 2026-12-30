@@ -20,12 +20,25 @@ import {
 import { workspace as reviewWorkspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import { materializeVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-metadata';
-import type { CapturedVideoReviewRows } from '../../composition/persistence/sync-capture/review-snapshot';
+import {
+  freezeVideoReviewInTransaction,
+  type CapturedVideoReviewRows,
+} from '../../composition/persistence/sync-capture/review-snapshot';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { createSequence } from '../../features/video/review/montage/clips';
-import { planSequenceEdit } from '../../features/video/review/montage/history';
-import { replayReviewHistory } from '../../features/video/review/document';
+import {
+  differenceOfSequence,
+  planSequenceEdit,
+} from '../../features/video/review/montage/history';
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { createReviewPrivacy } from '../../features/video/review/annotation-effects/shape';
+import { createReviewWorkspaceStoreFixture } from '../../composition/persistence/review-workspaces/store.test-support';
+import { replaceRampWorkspaceStorage } from '../../composition/persistence/review-workspaces/storage';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+} from '../../features/video/review/document';
 import type { ReviewOperation } from '../../features/video/review/types';
 import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import { buildMediaRootInventory } from '../media-hub-backup/v6/inventory/media';
@@ -36,6 +49,7 @@ import { parseCapturedMediaRows } from '../../composition/persistence/sync-captu
 import {
   preparePortableReplica,
   parsePortableSyncRoot,
+  parseRampSyncRoot,
   portableSyncDependencyIds,
 } from './prepared-root';
 import { nestedMediaReviewFixture } from '../media-hub-backup/v6/root-publication/media.review-assets.test-support';
@@ -970,5 +984,174 @@ it.each([
           ? 'foreign'
           : source.media.id;
   await expect(db.get(store, key)).rejects.toThrow('unsupported');
+  expect(io.liveRead).not.toHaveBeenCalled();
+});
+
+async function frozenProtectedProject() {
+  const { source, assets, media, refs, review, thumbnail } = reviewRows(true);
+  const local = createReviewWorkspaceStoreFixture(() => false);
+  const put = (store: string, key: string, value: unknown) =>
+    local.rows.get(store)!.set(key, value);
+  for (const entry of [source.media, ...media]) put('media_library', entry.id, entry);
+  for (const ref of [source.ref, ...refs]) put('asset_refs', ref.assetId, ref);
+  for (const asset of [source.projectAsset, ...assets]) {
+    put('project_assets', asset.id, asset);
+    put('asset_owners', JSON.stringify(['project-asset', asset.id, 'body']), {
+      ownerKind: 'project-asset',
+      ownerId: asset.id,
+      role: 'body',
+      assetId: asset.assetId,
+    });
+  }
+  const id = review.workspace.aggregateId;
+  put('thumbnails', id, thumbnail);
+  put('video_workspace_drafts', id, review.draft);
+  const ramp = {
+    version: 1,
+    mode: 'speed',
+    curve: 'smooth',
+    sourceStart: 2,
+    sourceEnd: 10,
+    seconds: 2.45,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    windowStart: 0,
+    windowEnd: 0.4,
+  } as const;
+  const visualAnchor = [{ start: 2, end: 3, offset: 0, rate: 4, ramp }];
+  const advanced = {
+    ...review.workspace.advanced,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [{ ...createReviewPrivacy(2, 2.4, 0, 'cover'), visualAnchor }],
+    },
+  };
+  const stores = [...local.rows.keys()];
+  const write = local.database.transaction(stores, 'readwrite');
+  await replaceRampWorkspaceStorage(write, {
+    ...review.workspace,
+    formatVersion: 6,
+    generation: 'local-only-generation',
+    source: { ...review.workspace.source, duration: 12 },
+    advanced,
+    history: [],
+    cursor: 0,
+    baseline: {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+  });
+  await write.done;
+  const read = local.database.transaction(stores, 'readonly') as unknown as Parameters<
+    typeof freezeVideoReviewInTransaction
+  >[0];
+  const rows = await freezeVideoReviewInTransaction(read, id);
+  await read.done;
+  return rows;
+}
+
+it('encodes a detached linked review with a mask and checked supplementary bindings', async () => {
+  const rows = await frozenProtectedProject();
+  expect(rows.thumbnail?.blob.size).toBe(7);
+  const expected = rows.review.workspace.project!.name;
+  await expect(encodeCapturedVideoReviewRoot({ ...rows, refs: [] })).rejects.toThrow();
+  expect(io.read).not.toHaveBeenCalled();
+  const pending = encodeCapturedVideoReviewRoot(rows);
+  rows.review.workspace.project!.name = 'Changed after capture';
+  rows.review.draft!.annotation.text = 'Not submitted';
+  rows.source.ref.assetId = 'different-original';
+  rows.refs[0]!.assetId = 'different-camera';
+  const encoded = await pending;
+  expect(encoded.bindings.map((item) => item.ref.assetId)).toEqual([
+    'source-original',
+    'camera-original',
+  ]);
+  const root = await parseRampSyncRoot(
+    encoded.envelope,
+    encoded.reviewSourceMediaId,
+    readSpeedRamps
+  );
+  expect(portableSyncDependencyIds(root)).toEqual(['project-asset:camera', 'project-asset:source']);
+  const review = root.metadata.videoReview!;
+  expect(review.workspace.history).toEqual([]);
+  expect(review.workspace.project?.name).toBe(expected);
+  expect(review.draft?.annotation.text).toBe('Unfinished comment');
+  expect(
+    review.workspace.advanced.annotationEffects?.shapeClips?.[0]?.visualAnchor?.[0]?.ramp?.windowEnd
+  ).toBe(0.4);
+  expect(root.metadata.thumbnail).toBeUndefined();
+  for (const value of [
+    'source-original',
+    'camera-original',
+    'local-only-generation',
+    'objects/',
+    'different-original',
+  ])
+    expect(JSON.stringify(encoded.envelope)).not.toContain(value);
+  await expect(
+    parsePortableSyncRoot(encoded.envelope, encoded.reviewSourceMediaId)
+  ).resolves.toEqual(root);
+  await expect(parsePortableSyncRoot(encoded.envelope)).rejects.toThrow();
+  expect(io.liveRead).not.toHaveBeenCalled();
+});
+
+it('encodes a frozen ramp sequence with a new carrier and verified retained originals', async () => {
+  const rows = montageRows(4);
+  const { history, source, baseline } = rows.review.workspace;
+  const before = replayReviewHistory(history, 4, source, baseline).sequence!;
+  const track = before.tracks[0]!;
+  const ramp = {
+    version: 1,
+    mode: 'duration',
+    curve: 'linear',
+    sourceStart: 0,
+    sourceEnd: 4,
+    seconds: 2.3,
+    inSeconds: 0.4,
+    outSeconds: 0.8,
+    windowStart: 0,
+    windowEnd: 2.3,
+  } as const;
+  const clip = { ...track.clips[0]!, rate: 2, ramp };
+  const change = differenceOfSequence(before, { ...before, tracks: [{ ...track, clips: [clip] }] });
+  history.push({ id: 'ramp', target: 'sequence', action: 'speed', at: 4, change });
+  const project = {
+    ...rows,
+    review: {
+      workspace: { ...rows.review.workspace, cursor: 5, formatVersion: 7 as const },
+      draft: null,
+    },
+  };
+  const refs = [rows.source.ref, rows.reviewSources![0]!.ref];
+  const copies = new Map(refs.map((ref, index) => [ref.assetId, verifiedDeferredCopy(ref, index)]));
+  const encode = (values: typeof copies) => encodeCapturedVideoReviewRoot(project, values);
+  const wrong = { ...refs[0]!, assetId: 'foreign' };
+  await expect(encode(new Map([[wrong.assetId, verifiedDeferredCopy(wrong)]]))).rejects.toThrow(
+    'Deferred'
+  );
+  const encoded = await encode(copies);
+  expect(encoded.objects).toEqual([]);
+  expect(encoded.retainedObjects).toHaveLength(2);
+  expect(encoded.bindings.map((item) => item.ref.assetId)).toEqual(
+    refs.map((item) => item.assetId)
+  );
+  const root = await parseRampSyncRoot(
+    encoded.envelope,
+    encoded.reviewSourceMediaId,
+    readSpeedRamps
+  );
+  expect(root.sourceMediaId).toBe(rows.source.media.id);
+  expect(root.sourceMediaId).not.toBe(project.review.workspace.sourceMediaId);
+  expect(root.metadata.videoReview?.primaryMediaId).toBe(rows.source.media.id);
+  expect(root.metadata.reviewSources?.[0]?.entry.id).toBe(rows.reviewSources![0]!.media.id);
+  const result = root.metadata.videoReview!.workspace;
+  expect(
+    replayReviewHistory(result.history, result.cursor, result.source, result.baseline).sequence
+      ?.tracks[0]?.clips[0]?.ramp
+  ).toEqual(ramp);
+  expect(io.read).not.toHaveBeenCalled();
   expect(io.liveRead).not.toHaveBeenCalled();
 });

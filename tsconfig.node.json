@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "composite": true,
+    "noEmit": true,
     "skipLibCheck": true,
     "incremental": true,
     "tsBuildInfoFile": ".tsconfig.node.tsbuildinfo",
@@ -11,13 +12,30 @@
     "strict": true,
     "noUncheckedSideEffectImports": true,
     "forceConsistentCasingInFileNames": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "allowJs": true
   },
   "include": [
     "apps/extension/vite.config.ts",
     "apps/extension/build/**/*.ts",
-    "tooling/design-reference/pickers/vite.config.ts",
-    "tooling/design-reference/pickers/shadow-properties.ts",
     "tooling/dev-surface/vite.config.ts"
+  ],
+  "files": [
+    "apps/extension/src/contracts/effect-runtime/animation.ts",
+    "apps/extension/src/contracts/effect-runtime/dimensions.ts",
+    "apps/extension/src/contracts/effect-runtime/gpu-plan.ts",
+    "apps/extension/src/contracts/effect-runtime/identity.ts",
+    "apps/extension/src/contracts/effect-runtime/immutable-refs.ts",
+    "apps/extension/src/contracts/effect-runtime/svg-vector.ts",
+    "apps/extension/src/contracts/effect-runtime/types.ts",
+    "apps/extension/src/features/video/project/effect-bundle/catalog/builtin-index.ts",
+    "apps/extension/src/features/video/project/effect-bundle/catalog/presentation.ts",
+    "apps/extension/src/features/video/project/effect-bundle/limits.ts",
+    "apps/extension/src/features/video/project/effect-bundle/path.ts",
+    "apps/extension/src/features/video/project/effect-bundle/presentation-document.ts",
+    "tooling/ci/mediabunny/normalize.mjs",
+    "tooling/release/package/axe-static.mjs",
+    "tooling/release/package/build-identity.mjs",
+    "tooling/dev-surface/profiles.mjs"
   ]
 }

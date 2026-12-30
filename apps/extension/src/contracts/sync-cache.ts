@@ -1,3 +1,5 @@
+import type { SyncConnectionIdentity } from '../composition/persistence/remote-connection/model';
+
 /** Display-only local cache accounting. These values never authorize byte removal. */
 export interface SyncCacheStatus {
   budgetBytes: number;
@@ -18,6 +20,19 @@ export interface SyncCacheRootStatus {
   pinned: boolean;
   ready: boolean;
   releaseAllowed: boolean;
+  repair?: SyncCacheRepairTarget;
+}
+/** The displayed logical version. The executor verifies current authority independently. */
+export interface SyncCacheRepairTarget {
+  expected: SyncConnectionIdentity;
+  operationId: string;
+}
+/** Missing files use their one-based position in the checked set, without remote paths. */
+export interface SyncCacheRepairResult {
+  checked: number;
+  restored: number;
+  unavailable: number;
+  firstUnavailable: number | null;
 }
 /** Count-only completion preserves no file payloads or native snapshots. */
 export interface SyncCacheReleaseResult {

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AudioLibraryPicker, type AudioLibraryPickerProps } from './picker';
 import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import { emptyFolderSnapshot } from '../../features/media-hub/folders/model';
 
 const io = vi.hoisted(() => ({ media: vi.fn(), views: vi.fn() }));
 vi.mock('../persistence/media-library', () => ({ listMediaLibrary: io.media }));
@@ -87,6 +88,42 @@ function button(label: string) {
   if (!node) throw new Error(`Missing button ${label}`);
   return node;
 }
+
+it('opens a connected folder without admitting audio until preview or insertion', async () => {
+  const folderItem = { kind: 'media', id: 'song' };
+  const prepare = vi.fn(async (_query: { kind: string }) => ({ id: 'song' }));
+  const read = vi.fn(async (query: { kind: string }) => {
+    const { kind } = query;
+    if (kind === 'library-folders')
+      return {
+        snapshot: {
+          ...emptyFolderSnapshot(),
+          folders: [{ id: 'music', name: 'Tracks', parentId: null, tree: 'files', revision: 'v1' }],
+          placements: [{ item: folderItem, folderId: 'music', revision: 'v1' }],
+        },
+        enabled: true,
+      };
+    if (kind === 'audio-library') return [[{ ...item, id: 'opaque', folderItem }], []];
+    if (kind === 'prepare-library-item') return prepare(query);
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  await render();
+  expect(document.querySelector('[title="Long song.wav"]')).toBeNull();
+  const folder = document.querySelector<HTMLButtonElement>(
+    '[data-ui="library-picker.directories"] button'
+  );
+  await act(async () => folder!.click());
+  expect(prepare).not.toHaveBeenCalled();
+  await act(async () => button('gallery.videoReview.musicPlay: Long song.wav').click());
+  expect(props.onPreview).toHaveBeenCalledExactlyOnceWith('song');
+  expect(props.onSelect).not.toHaveBeenCalled();
+  await act(async () => button('gallery.videoReview.musicAdd: Long song.wav').click());
+  expect(props.onSelect).toHaveBeenCalledExactlyOnceWith('song');
+  const request = { kind: 'prepare-library-item', id: 'opaque' };
+  expect(prepare.mock.calls).toEqual([[request], [request]]);
+  expect(io.media).not.toHaveBeenCalled();
+});
 
 it('keeps listening separate from insertion and exposes filename and metadata', async () => {
   await render();

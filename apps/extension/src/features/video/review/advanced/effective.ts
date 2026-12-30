@@ -1,4 +1,7 @@
-import { effectiveSequence, sequenceOutput } from '../montage/output';
+import { planReviewCutTransitions } from '../cuts';
+import { joinWindows } from '../montage/appearance';
+import { previousInstant } from '../montage/clock';
+import { effectiveSequence, sequenceOutput, sequencePacketCuts } from '../montage/output';
 import type { ReviewSequence } from '../montage/model';
 import type { SequenceAudioMix } from '../montage/audio';
 import { reviewFocusTrack } from './focus-layout';
@@ -8,13 +11,17 @@ import {
   type AudioGainPoint,
 } from '../../audio/source-envelope';
 import { placementProcessing } from '../../audio/effects/catalog';
+import {
+  originalSpeechApplied,
+  originalSpeechProcessing,
+  speechProcessing,
+} from '../speech-enhancement';
 import { hasReviewWebcamAnchors } from '../webcam-anchors';
 import {
   projectReviewAnnotationEffect,
   projectReviewAnnotationTextClip,
 } from '../annotation-effects/timing';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
-import { withCursorMotionPath } from '../../project/cursor-motion';
 import {
   usesPreviousGraphicsSwitch,
   reviewTrackEnabled,
@@ -39,10 +46,11 @@ import { projectQuickEditSourceStyles, sequenceCanvasContent } from './source-st
 import {
   projectReviewCursorMotions,
   projectReviewCursorPath,
+  withReviewCursorMotionPath,
   projectReviewWebcam,
 } from '../timeline-placement';
 import { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS } from '../document';
-import { reviewVisibleEditBoundaries } from '../timeline';
+import { hasVisibleSpeedRamp, reviewVisibleEditBoundaries } from '../timeline';
 import type { ReviewDocument, ReviewEdit, ReviewSource } from '../types';
 import type {
   QuickEditAdvancedContent,
@@ -99,11 +107,14 @@ function projectedMix(state: QuickEditAdvancedState) {
   const advanced = state.ui.mode === 'advanced';
   const timeline = state.audioTimeline ?? state.audio.voiceoverSegments;
   const last = state.audio.voiceoverSegments?.at(-1);
+  const authored = state.audio.speechEnhancement?.length
+    ? state.audio.voiceover.map((clip) => ({ ...clip, speechOwner: clip.id }))
+    : state.audio.voiceover;
   const voiceover =
     advanced &&
     reviewTrackEnabled(state.ui, 'voiceover') &&
     reviewTrackOutputVisible(state, 'voiceover')
-      ? projectReviewVoiceover(state.audio.voiceover, timeline).filter((clip) => !clip.dormant)
+      ? projectReviewVoiceover(authored, timeline).filter((clip) => !clip.dormant)
       : [];
   const music =
     advanced && reviewTrackEnabled(state.ui, 'music') && reviewTrackOutputVisible(state, 'music')
@@ -304,12 +315,26 @@ export function resolveQuickEditEffectiveState(
       ? 0
       : (state.audio.laneVolumes?.[role] ?? 1);
   };
-  const applyMix = (clip: QuickEditAudioClip, role: ReviewAudioRole) => {
+  const applyMix = (
+    placement: QuickEditAudioClip & { speechOwner?: string },
+    role: ReviewAudioRole
+  ) => {
+    const { speechOwner, ...clip } = placement;
     const master = roleVolume(role);
-    const audioProcessing = placementProcessing(
-      clip.audioProcessing,
-      state.audio.roleProcessing?.[role]
-    );
+    const manual = placementProcessing(clip.audioProcessing, state.audio.roleProcessing?.[role]);
+    const audioProcessing =
+      role === 'voiceover'
+        ? speechProcessing(
+            manual,
+            state.audio.speechEnhancement,
+            'voiceover',
+            speechOwner ?? clip.id,
+            {
+              start: clip.sourceOffset,
+              end: clip.sourceOffset + clip.duration * (clip.playbackRate ?? 1),
+            }
+          )
+        : manual;
     return {
       ...clip,
       volume: clip.volume * master,
@@ -359,7 +384,10 @@ export function resolveQuickEditEffectiveState(
     sequence && resolveSequenceOriginalAudio(state.audio, features.voiceoverApplied, audioTimeline);
   const originalAudio = {
     ...(sources?.original ??
-      resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline)),
+      originalSpeechProcessing(
+        resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline),
+        state.audio.speechEnhancement
+      )),
     ...(!features.originalAudioApplied || features.hasAudioSolo ? { muted: true } : {}),
   };
   const laneMaster = (role: 'music' | 'voiceover', enabled: boolean) => {
@@ -378,6 +406,9 @@ export function resolveQuickEditEffectiveState(
           sequenceMix: {
             mode: features.mode,
             original: originalAudio,
+            ...(state.audio.speechEnhancement
+              ? { speechEnhancement: state.audio.speechEnhancement }
+              : {}),
             ...(sources?.occurrences?.length ? { occurrences: sources.occurrences } : {}),
             voiceover: laneMaster('voiceover', features.voiceoverApplied),
             music: laneMaster('music', features.musicApplied),
@@ -526,7 +557,7 @@ function createCursorPaths(
       ? projectReviewCursorMotions(manualPathMotions, focusTimeline)
       : manualPathMotions
     : undefined;
-  const cursorPath = withCursorMotionPath(
+  const cursorPath = withReviewCursorMotionPath(
     resultClock ? projectReviewCursorPath(basePath, focusTimeline) : basePath,
     motions
   );
@@ -537,7 +568,7 @@ function createCursorPaths(
   return {
     key,
     cursorPath,
-    observed: withCursorMotionPath(
+    observed: withReviewCursorMotionPath(
       resultClock ? projectReviewCursorPath(observed, focusTimeline) : observed,
       motions
     ),
@@ -645,7 +676,9 @@ export type QuickEditExportReason =
   | 'captions'
   | 'cursor-motion'
   | 'annotation-effects'
+  | 'privacy-disabled'
   | 'caption-layout'
+  | 'font-unavailable'
   | 'camera-follow'
   | 'presentation'
   | 'canvas-size'
@@ -675,6 +708,8 @@ export type QuickEditExportPlan =
       kind: 'ready';
       video: 'copy' | 'render';
       audio: 'copy' | 'process';
+      /** Verified exclusions on the physical file for a sequence packet copy. */
+      packetEdits?: ReviewEdit[];
       reasons: readonly QuickEditExportReason[];
     };
 
@@ -877,6 +912,136 @@ function hasRemovedAuthoredResultItems(
   );
 }
 
+function hasOccurrenceAudioRanges(sequence?: ReviewSequence, mix?: SequenceAudioMix) {
+  if (!sequence || !mix?.occurrences?.length) return false;
+  const affected = new Set(
+    mix.occurrences.filter((item) => item.ranges.length).map((item) => item.occurrenceId)
+  );
+  return sequence.tracks.some((track) =>
+    track.clips.some(
+      (clip) => !clip.cut && !clip.audio?.detached && affected.has(clip.occurrenceId)
+    )
+  );
+}
+
+type PrivacyTimeline = { duration: number; edits: readonly ReviewEdit[] };
+type PrivacyTarget = number | { start: number; end: number };
+
+function privacyIntersects(target: PrivacyTarget, start: number, end: number) {
+  return (
+    start < end &&
+    (typeof target === 'number'
+      ? start <= target && target < end
+      : start < target.end && end > target.start)
+  );
+}
+
+/** A dissolve or GL transition reads the opposite endpoint outside the output interval.
+ * Only material-bound graphics use a sequence clip's time. Slipped and cross-track
+ * items stay on the project clock, as in prepareTrackBindings. */
+function borrowedPrivacyTimes(
+  target: PrivacyTarget,
+  sequence: ReviewSequence | undefined,
+  timeline: PrivacyTimeline | undefined
+) {
+  const shared: number[] = [];
+  const local = new Map<string, number[]>();
+  if (sequence) {
+    for (const track of sequence.tracks) {
+      if (!track.visible || !track.joins.length) continue;
+      for (const { join, left, right, start, end } of joinWindows(track)) {
+        if (join.settings.type === 'fade-black') continue;
+        const seam = right.start;
+        const collect = (clip: typeof left, time: number) => {
+          for (const link of clip.bindings ?? []) {
+            if (
+              link.kind !== 'shape' ||
+              link.time !== 'material' ||
+              link.timingOffset ||
+              (link.positionTrackId && link.positionTrackId !== track.id)
+            )
+              continue;
+            const times = local.get(link.itemId) ?? [];
+            times.push(time);
+            local.set(link.itemId, times);
+          }
+        };
+        if (privacyIntersects(target, start, seam)) collect(right, seam);
+        if (privacyIntersects(target, seam, end)) collect(left, previousInstant(seam));
+      }
+    }
+  } else if (
+    timeline?.edits.some(
+      (edit) => edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition)
+    )
+  ) {
+    for (const plan of planReviewCutTransitions(timeline.duration, timeline.edits)) {
+      if (plan.type === 'fade-black') continue;
+      // createReviewFragment clips physical cuts to its own retained footage. Standalone
+      // transitions retain their full phase and can straddle the requested interval.
+      if (typeof target !== 'number' && plan.sourceSplit === undefined && !plan.standaloneSplice)
+        continue;
+      const { seam, before, after } = plan;
+      if (privacyIntersects(target, seam - before, seam)) shared.push(seam);
+      if (seam > 0 && privacyIntersects(target, seam, seam + after))
+        shared.push(previousInstant(seam));
+    }
+  }
+  return { shared, local };
+}
+
+/** Apply the same visibility rule to packets, decoded exports and sparse frame requests.
+ * A point denotes one actual main-video sample. A span is a half-open result interval. */
+export function reviewPrivacyOutput(
+  {
+    advanced,
+    effective,
+    sequence,
+    timeline,
+  }: {
+    advanced: QuickEditAdvancedState;
+    effective: Pick<QuickEditEffectiveState, 'annotationEffects'>;
+    sequence: ReviewSequence | undefined;
+    timeline?: PrivacyTimeline | undefined;
+  },
+  target?: PrivacyTarget
+): 'clear' | 'protected' | 'disabled' {
+  const areas = advanced.annotationEffects?.shapeClips?.filter((clip) => clip.privacy);
+  if (!areas?.length) return 'clear';
+  const borrowed =
+    target === undefined ? undefined : borrowedPrivacyTimes(target, sequence, timeline);
+  const privacy = areas.filter((clip) =>
+    projectReviewAnnotationTextClip(clip, advanced.focusTimeline).slices.some(({ start, end }) => {
+      if (target === undefined || privacyIntersects(target, start, end)) return true;
+      const includes = (time: number) => start <= time && time < end;
+      return borrowed?.shared.some(includes) || borrowed?.local.get(clip.id)?.some(includes);
+    })
+  );
+  if (privacy.length) {
+    const shown = new Set(
+      effective.annotationEffects?.shapeClips?.filter((clip) => clip.enabled).map((clip) => clip.id)
+    );
+    const tracks = sequence?.tracks;
+    if (tracks) {
+      // The material can move to another track after insertion. Follow the actual position binding.
+      const hidden = new Set(
+        tracks
+          .filter((track) => !track.visible || track.hiddenLanes?.includes('annotationEffects'))
+          .map((track) => track.id)
+      );
+      for (const track of tracks) {
+        for (const owner of [track, ...track.clips])
+          for (const link of owner.bindings ?? [])
+            if (link.kind === 'shape' && hidden.has(link.positionTrackId ?? track.id))
+              shown.delete(link.itemId);
+      }
+    }
+    if (privacy.some((clip) => !shown.has(clip.id))) return 'disabled';
+    return 'protected';
+  }
+  return 'clear';
+}
+
 /**
  * Export decisions follow effective track enablement and stored content. Visual
  * changes route to the frame renderer; audio-only changes require audio encoding.
@@ -884,6 +1049,12 @@ function hasRemovedAuthoredResultItems(
 export function resolveQuickEditExportPlan(args: {
   document: Pick<ReviewDocument, 'edits' | 'canvasComments' | 'sequence'>;
   sequenceCanvasChanged?: boolean;
+  /** True only when the edits were generated by selecting part of a sequence. */
+  sequenceFragment?: boolean;
+  /** Half-open interval on the untrimmed result clock, after any packet snapping. */
+  outputRange?: { start: number; end: number } | undefined;
+  /** Untrimmed transition clock for frames borrowed across a selection boundary. */
+  privacyTimeline?: PrivacyTimeline | undefined;
   advanced: QuickEditAdvancedState;
   /** Capability hint; undefined defers the authoritative check to the exporter. */
   audioProcessingAvailable?: boolean;
@@ -894,12 +1065,15 @@ export function resolveQuickEditExportPlan(args: {
   presentationAudioPresent?: boolean;
   /** Actual retained main-time cues, resolved from immutable normalized telemetry. */
   actionAudioPresent?: boolean;
+  /** The current mix still matches the locally reduced peaks. */
+  peakReductionApplied?: boolean;
   /** True when separable recorded cursor observations are available for track appearance overrides. */
   recordedCursorAvailable?: boolean;
   videoRenderAvailable?: boolean;
   videoCopyBoundaries?: readonly number[];
 }): QuickEditExportPlan {
   const effectiveEdits = resolveQuickEditEffectiveEdits(args.document.edits, args.advanced.ui.mode);
+  const variableSpeed = hasVisibleSpeedRamp(effectiveEdits);
   const preciseEdits =
     args.videoCopyBoundaries !== undefined &&
     reviewVisibleEditBoundaries(effectiveEdits).some(
@@ -909,9 +1083,18 @@ export function resolveQuickEditExportPlan(args: {
     args.document.sequence && effectiveSequence(args.document.sequence, args.advanced.ui.mode);
   const output =
     sequence && sequenceOutput(sequence, args.videoCopyBoundaries, args.advanced.audio);
-  const needsFrames =
-    output && (output.cuts === null || args.sequenceCanvasChanged || effectiveEdits.length > 0);
-  const visual: QuickEditExportReason[] = preciseEdits || needsFrames ? ['precise-edits'] : [];
+  const packetEdits =
+    output &&
+    sequencePacketCuts(
+      output,
+      args.document.edits,
+      args.sequenceFragment && args.videoCopyBoundaries
+        ? { sourceDuration: sequence?.sources[0]?.duration, boundaries: args.videoCopyBoundaries }
+        : undefined
+    );
+  const needsFrames = output && (packetEdits === null || args.sequenceCanvasChanged);
+  const visual: QuickEditExportReason[] =
+    variableSpeed || preciseEdits || needsFrames ? ['precise-edits'] : [];
   if (effectiveEdits.some((edit) => edit.kind === 'cut' && edit.transition))
     visual.push('cut-transition');
   if (effectiveEdits.some((edit) => edit.kind === 'transition')) visual.push('source-transition');
@@ -944,6 +1127,11 @@ export function resolveQuickEditExportPlan(args: {
   if (features.musicApplied && effective.music.length > 0) audio.push('music');
   if (features.actionAudioApplied && args.actionAudioPresent) audio.push('action-audio');
   if (
+    (variableSpeed && args.originalAudioPresent !== false) ||
+    ((args.advanced.audio.normalization === 'tutorial-v1' || args.peakReductionApplied) &&
+      (sequence
+        ? sequence.sources.some((source) => source.hasAudio)
+        : args.originalAudioPresent !== false)) ||
     (args.originalAudioPresent !== false &&
       (args.originalAudioTimelineIndependent ??
         effectiveEdits.some(
@@ -954,6 +1142,11 @@ export function resolveQuickEditExportPlan(args: {
               (cut) => cut.kind === 'cut' && cut.start < edit.start && edit.start < cut.end
             )
         ))) ||
+    originalSpeechApplied(
+      args.advanced.audio.speechEnhancement,
+      sequence,
+      args.originalAudioPresent !== false
+    ) ||
     (effective.originalAudio.audioProcessing !== undefined &&
       !effective.originalAudio.audioProcessing.bypassed &&
       (effective.originalAudio.audioProcessing.denoise?.enabled ||
@@ -963,6 +1156,7 @@ export function resolveQuickEditExportPlan(args: {
           (effect) => effect.enabled && effect.wet > 0
         ))) ||
     effective.originalAudio.muted ||
+    hasOccurrenceAudioRanges(sequence, effective.sequenceMix) ||
     args.advanced.audio.original.volume !== 1 ||
     effective.originalAudio.ranges?.some(
       (range) =>
@@ -1007,7 +1201,20 @@ export function resolveQuickEditExportPlan(args: {
       effective.cursorAppearance.mode !== 'inherit')
   )
     visual.push('cursor-motion');
-  if (effective.annotationEffects) visual.push('annotation-effects');
+  const privacy = reviewPrivacyOutput(
+    { advanced: args.advanced, effective, sequence, timeline: args.privacyTimeline },
+    args.outputRange
+  );
+  if (privacy === 'disabled') return { kind: 'unavailable', reasons: ['privacy-disabled'] };
+  const lane = effective.annotationEffects;
+  if (
+    lane &&
+    (privacy === 'protected' ||
+      lane.instances.some((clip) => clip.enabled) ||
+      lane.textClips?.some((clip) => clip.enabled && clip.text.trim()) ||
+      lane.shapeClips?.some((clip) => clip.enabled && !clip.privacy))
+  )
+    visual.push('annotation-effects');
   if (effective.zoomRegions.length > 0) visual.push('zoom');
   if (features.backgroundApplied) visual.push('background');
   if (
@@ -1031,15 +1238,19 @@ export function resolveQuickEditExportPlan(args: {
       reasons: [...new Set([...visual, ...audio])],
     };
   }
-  if (audio.length) {
-    if (
-      audioEncoderRequired(audio, args.presentationAudioPresent) &&
-      args.audioProcessingAvailable === false
-    )
-      return { kind: 'unavailable', reasons: ['audio-encoder'] };
-    return { kind: 'ready', video: 'copy', audio: 'process', reasons: audio };
-  }
-  return { kind: 'ready', video: 'copy', audio: 'copy', reasons: [] };
+  if (
+    audio.length &&
+    audioEncoderRequired(audio, args.presentationAudioPresent) &&
+    args.audioProcessingAvailable === false
+  )
+    return { kind: 'unavailable', reasons: ['audio-encoder'] };
+  return {
+    kind: 'ready',
+    video: 'copy',
+    audio: audio.length ? 'process' : 'copy',
+    reasons: audio,
+    ...(packetEdits ? { packetEdits } : {}),
+  };
 }
 
 /** Non-empty advanced content worth a "saved and temporarily not applied" hint. */

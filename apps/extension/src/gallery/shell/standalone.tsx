@@ -1,3 +1,5 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
+import { translate } from '../../platform/i18n';
 import { serverJournal } from './server-journal';
 import { useGalleryMaintenance } from '../state/useGalleryLibraryState';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
@@ -13,10 +15,14 @@ import {
   exportLibraryArchive,
 } from './server-backup';
 import { originalTarget } from '../library/preview/original';
+import { canEditVideo } from '../library/review-target';
+import { isNativeEditingRootReady } from '../../workflows/sync-transfer/native-residency';
 import {
   libraryPreviews,
   libraryDetails,
   libraryDownload,
+  applyConnectedFolderChange,
+  readConnectedFolders,
   applyLibraryChange,
   libraryVersions,
 } from './server-library';
@@ -36,16 +42,25 @@ import { createRecordingMediaId } from '../../features/media-hub/media-id';
 import { importMediaHubBackup, inspectMediaHubBackup } from '../../workflows/media-hub-backup';
 import { inspectMediaHubBackupV6 } from '../../workflows/media-hub-backup/v6/inspect';
 import { importMediaFile } from '../library/actions/media-file-import';
+import {
+  createDuplicateProjectAttemptTracker,
+  duplicateReviewProject,
+  resolveDuplicateSourceMediaId,
+} from '../../workflows/video-review/duplicate-project';
 import { ServerReview } from './server-review';
 import { VideoReview } from '../../composition/video-review';
 import { GalleryApp } from './app-shell';
 
 type Target = { aggregateId: string; sourceMediaId?: string };
 
+function localVideo(rootId: string) {
+  return isNativeEditingRootReady({ rootKind: 'media', rootId }, 'original').catch(() => false);
+}
+
 async function restoreProject(file: File): Promise<Target> {
   const summary = await inspectMediaHubBackup(file);
   if (summary.conflicts.length) throw new Error('archive-conflict');
-  const inspection = await inspectMediaHubBackupV6(file);
+  const inspection = await inspectMediaHubBackupV6(file, readSpeedRamps);
   const projects = [...(inspection.linkedProjectKinds ?? [])].filter(
     ([, kind]) => kind === 'video-review'
   );
@@ -136,8 +151,13 @@ export function StandaloneReview() {
     };
     let idleVersion = crypto.randomUUID();
     let catalog = new Map<string, GalleryItem>();
+    let catalogEpoch = 0;
+    let offered = new Map<string, string>();
     const views = serverViews();
     const versions = libraryVersions();
+    const materials = libraryVersions();
+    const duplicateAttempt = createDuplicateProjectAttemptTracker();
+    let createdCopy: { generation: string; version: string; aggregateId: string } | undefined;
     const backup = serverBackup();
     const recovery = archiveRecovery();
     window.addEventListener('sniptale-maintenance-changed', backup.clear);
@@ -151,6 +171,10 @@ export function StandaloneReview() {
       views.clear();
       setLoadedGeneration(undefined);
       versions.publish([]);
+      materials.publish([]);
+      offered.clear();
+      duplicateAttempt.clear();
+      createdCopy = undefined;
       catalog.clear();
       idleVersion = crypto.randomUUID();
     };
@@ -263,7 +287,25 @@ export function StandaloneReview() {
       flushSync(() => setTarget(undefined));
       return active;
     };
-    const library = async (command: EditingRequest) => {
+    const library = async (command: EditingRequest, owner?: string) => {
+      if (command.type === 'project.copy') {
+        const editor = Reflect.get(window, 'sniptaleGalleryCommand') as
+          | { viewVersion(): string }
+          | undefined;
+        if (!editor) throw Error('closed');
+        const active = await duplicate(idleVersion, editor.viewVersion(), {
+          version: command.version,
+          owner,
+        });
+        return { active };
+      }
+      if (command.type === 'project.fromLibrary') {
+        if (!inLibrary.current || Reflect.get(window, 'sniptaleGalleryCommand'))
+          throw Error('library-required');
+        return { active: await create(command.version, command.mediaId, true) };
+      }
+      const generation = idleVersion;
+      const epoch = catalogEpoch;
       const { nextItems } = await loadGalleryLibrarySnapshot({ includeRemote: false });
       const projects = nextItems.flatMap((item) =>
         item.type === 'quick-edit-project' && canOpenGalleryProject(item)
@@ -279,8 +321,29 @@ export function StandaloneReview() {
 
       const inspect = await editor?.({ type: 'project.inspect' });
       const version = inspect?.version ?? idleVersion;
-      if (command.type === 'project.list')
-        return { projects, active: inspect?.projectId ?? null, version };
+      if (command.type === 'project.list') {
+        const current = { projects, active: inspect?.projectId ?? null, version };
+        if (!command.materials) return current;
+        if (editor || !inLibrary.current) throw Error('library-required');
+        const check = () => {
+          checkLibrary(generation);
+          if (epoch !== catalogEpoch || importing) throw Error('busy');
+        };
+        check();
+        const available = [];
+        const listed = new Map<string, string>();
+        // A revision identifies only this offer. Do not expose source IDs or private metadata.
+        for (const item of materials.publish(nextItems.filter(canEditVideo))) {
+          const mediaId = item.entityId ?? item.id;
+          if (await localVideo(mediaId)) {
+            available.push({ id: item.libraryRevision, name: item.filename });
+            listed.set(item.libraryRevision, mediaId);
+          }
+          check();
+        }
+        offered = listed;
+        return { ...current, materials: available };
+      }
       if (importing) throw new Error('busy');
       if (command.type !== 'project.open' && command.type !== 'project.close')
         throw new Error('invalid-request');
@@ -326,16 +389,93 @@ export function StandaloneReview() {
       checkLibrary(generation);
       return result;
     }
-    async function create(generation: string, id: string) {
+    async function duplicate(
+      generation: string,
+      version: string,
+      agent?: { version: string; owner: string | undefined }
+    ) {
+      const editor = Reflect.get(window, 'sniptaleGalleryCommand') as
+        | undefined
+        | {
+            (input: { type: 'project.inspect' }): Promise<{ version: string }>;
+            savedSnapshot(
+              version: string
+            ): import('../../composition/persistence/review-workspaces/contracts').VideoWorkspaceSnapshot;
+            viewVersion(): string;
+            guardCopy(owner?: string): void;
+            depart(version: string): void;
+          };
+      if (importing) throw Error('busy');
+      if (!editor) throw Error('stale');
+      const check = () => {
+        if (
+          generation !== idleVersion ||
+          editor !== Reflect.get(window, 'sniptaleGalleryCommand') ||
+          Reflect.get(window, 'sniptaleLibraryCommand') !== library ||
+          editor.viewVersion() !== version
+        )
+          throw Error('stale');
+        if (agent) editor.guardCopy(agent.owner);
+        assertNavigation(true, true);
+      };
+      check();
+      importing = true;
+      try {
+        const command = agent ?? (await editor({ type: 'project.inspect' }));
+        const depart = () => {
+          check();
+          editor.depart(command.version);
+        };
+        depart();
+        if (createdCopy?.generation !== generation || createdCopy.version !== version) {
+          const snapshot = editor.savedSnapshot(version);
+          const { workspace } = snapshot;
+          const newProjectId = duplicateAttempt.acquire(
+            workspace.aggregateId,
+            workspace.revision,
+            resolveDuplicateSourceMediaId(snapshot)
+          );
+          const result = await duplicateReviewProject({
+            aggregateId: workspace.aggregateId,
+            newProjectId,
+            expectedGeneration: workspace.generation,
+            expectedRevision: workspace.revision,
+            expectedSourceAssetId: workspace.sourceAssetId,
+            copyLabel: translate('gallery.videoReview.projectCopySuffix'),
+          });
+          createdCopy = { generation, version, aggregateId: result.aggregateId };
+        }
+        depart();
+        const { aggregateId } = createdCopy;
+        await switchTarget({ aggregateId }, depart);
+        return aggregateId;
+      } finally {
+        importing = false;
+      }
+    }
+    async function create(generation: string, id: string, listed = false) {
       const check = () => {
         checkLibrary(generation);
+        if (listed && Reflect.get(window, 'sniptaleGalleryCommand')) throw Error('stale');
         assertNavigation(false, true);
       };
       if (importing) throw Error('busy');
       check();
       importing = true;
       try {
-        const target = originalTarget(catalog.get(id));
+        let item = catalog.get(id);
+        if (listed) {
+          const mediaId = offered.get(id);
+          if (!mediaId || !(await localVideo(mediaId))) throw Error('project-unavailable');
+          check();
+          // Recheck identity after the file read. The same row can now hold another original.
+          const { nextItems } = await loadGalleryLibrarySnapshot({ includeRemote: false });
+          check();
+          item = materials
+            .publish(nextItems.filter(canEditVideo))
+            .find((entry) => entry.libraryRevision === id);
+        }
+        const target = originalTarget(item);
         await switchTarget(target, check);
         return target.aggregateId;
       } finally {
@@ -420,7 +560,6 @@ export function StandaloneReview() {
         importing = false;
       }
     }
-    let catalogEpoch = 0;
     async function libraryChange(generation: string, input: unknown) {
       checkLibrary(generation);
       if (importing) throw Error('busy');
@@ -553,14 +692,16 @@ export function StandaloneReview() {
             importing = false;
           }
         },
-        configure(generation: string, raw: unknown) {
-          if (
-            !server ||
-            generation !== idleVersion ||
-            Reflect.get(window, 'sniptaleLibraryCommand') !== library
-          )
-            throw Error('stale');
-          return serverSettings(raw);
+        configure(generation: string, raw: unknown, authorized?: () => Promise<boolean>) {
+          const current = () =>
+            server &&
+            generation === idleVersion &&
+            Reflect.get(window, 'sniptaleLibraryCommand') === library;
+          if (!current()) throw Error('stale');
+          return serverSettings(
+            raw,
+            authorized ? async () => (await authorized()) && current() : undefined
+          );
         },
         async retention(generation: string, input: { patch: unknown; expected: unknown }) {
           checkLibrary(generation);
@@ -599,11 +740,55 @@ export function StandaloneReview() {
           checkLibrary(generation);
           return bytes;
         },
+        async readFolders(generation: string, input: unknown) {
+          const check = () => {
+            if (
+              generation !== idleVersion ||
+              Reflect.get(window, 'sniptaleLibraryCommand') !== library
+            )
+              throw Error('stale');
+          };
+          check();
+          const result = await readConnectedFolders(input, inLibrary.current);
+          check();
+          return result;
+        },
+        async folderChange(generation: string, input: unknown) {
+          checkLibrary(generation);
+          if (importing) throw Error('busy');
+          importing = true;
+          catalogEpoch++;
+          try {
+            backup.clear();
+            const result = await applyConnectedFolderChange(versions, catalog, input);
+            checkLibrary(generation);
+            return result;
+          } finally {
+            importing = false;
+            catalogEpoch++;
+          }
+        },
         async download(generation: string, input: unknown) {
           checkLibrary(generation);
-          const result = await libraryDownload(versions, catalog, input);
-          checkLibrary(generation);
-          return result;
+          if (importing || exporting) throw Error('busy');
+          const ticket =
+            input &&
+            typeof input === 'object' &&
+            'ticket' in input &&
+            typeof input.ticket === 'string'
+              ? input.ticket
+              : crypto.randomUUID();
+          const controller = new AbortController();
+          importing = true;
+          exporting = { controller, ticket };
+          try {
+            const result = await libraryDownload(versions, catalog, input, controller.signal);
+            checkLibrary(generation);
+            return result;
+          } finally {
+            exporting = undefined;
+            importing = false;
+          }
         },
         snapshot,
         libraryChange,
@@ -611,6 +796,7 @@ export function StandaloneReview() {
         thumbnail,
         media,
         create,
+        duplicate,
         details,
         restore,
         restoreStatus,

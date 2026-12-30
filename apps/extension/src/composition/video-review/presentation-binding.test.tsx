@@ -13,6 +13,11 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 
 beforeAll(() => prepareCompositionTranslations('gallery', 'en'));
+import { useReviewPresentation } from './use-review-presentation';
+import * as selection from './presentation-selection';
+import * as attachment from '../../workflows/video-review/presentation-attachment';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import type { ReviewOperation } from '../../features/video/review/types';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
 
@@ -22,6 +27,7 @@ vi.mock('../../workflows/video-review/asset-bytes', () => ({
 
 vi.mock('./presentation-library', () => ({
   ReviewPresentationLibrary: (props: {
+    busy: boolean;
     onSelect(id: string): void;
     onClose(): void;
     notice?: import('react').ReactNode;
@@ -32,7 +38,9 @@ vi.mock('./presentation-library', () => ({
         {props.notice}
         <button onClick={() => props.onUpload(new File(['media'], 'movie.webm'))}>Upload</button>
       </aside>
-      <button onClick={() => props.onSelect('library-video')}>Choose Library media</button>
+      <button disabled={props.busy} onClick={() => props.onSelect('library-video')}>
+        Choose Library media
+      </button>
       <button onClick={props.onClose}>Close Library</button>
     </div>
   ),
@@ -245,6 +253,84 @@ it('keeps upload and retry actions available in the active library', async () =>
   expect(editor.selectComputer).toHaveBeenCalledWith(request, expect.any(File));
 });
 
+it('keeps retained publication recovery available across tabs after closing the library', async () => {
+  const file = new File(['image'], 'still.png', { type: 'image/png' });
+  vi.spyOn(selection, 'admitPresentationSelection').mockResolvedValue({
+    acquisition: { kind: 'private-frozen-image', file, originMediaId: 'library-video' },
+    media: { kind: 'image', width: 100, height: 50 },
+  });
+  const publish = vi.fn().mockRejectedValueOnce(new Error('publication refused'));
+  const create = vi
+    .spyOn(attachment, 'createReviewPresentationAttachment')
+    .mockImplementation(({ attach }) => {
+      let attached = false;
+      const assetId = 'project-asset:attached';
+      return {
+        hasRetainedAsset: () => attached,
+        run: async () => {
+          if (!attached) await attach(assetId);
+          attached = true;
+          await publish();
+          return { assetId };
+        },
+      };
+    });
+  let content = createQuickEditAdvancedContent();
+  content.presentation = {
+    ...editor.settings,
+    introControl: { mode: 'media', plain: editor.settings.fadeIn, media: editor.settings.fadeIn },
+  };
+  const session = {
+    getSnapshot: () => ({
+      document: { advancedContent: content },
+      snapshot: { workspace: { aggregateId: 'workspace' } },
+    }),
+    commitDurable: vi.fn(async (operation: ReviewOperation) => {
+      if (operation.target === 'advancedContent') content = operation.after;
+    }),
+    reload: vi.fn(),
+  };
+  function Inspector() {
+    const controller = useReviewPresentation({
+      session,
+      settings: content.presentation,
+      allowed: () => true,
+      flushAdvanced: async () => undefined,
+      stageSettings: vi.fn(),
+      pause: vi.fn(),
+    });
+    return <ReviewPresentationBinding editor={controller} />;
+  }
+  await act(async () => root.render(<Inspector />));
+  act(() => button('From Library').click());
+  await act(async () => button('Choose Library media').click());
+  expect(publish).toHaveBeenCalledOnce();
+  expect(button('Choose Library media').disabled).toBe(true);
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(host.querySelector('aside [role="alert"]')?.textContent).toContain('Beginning');
+  act(() => button('Close Library').click());
+  act(() => button('Ending').click());
+  expect(button('Ending').getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  const alert = host.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain('Beginning');
+  expect(alert.textContent).toContain('Could not save changes');
+  expect(alert.contains(button('Retry'))).toBe(true);
+  expect(host.querySelector('[role="tabpanel"]')?.getAttribute('aria-describedby')).toBe(alert.id);
+  expect(button('Media').matches(':disabled')).toBe(true);
+  act(() => button('Beginning').click());
+  expect(button('From computer').matches(':disabled')).toBe(true);
+  expect(button('Reset beginning').matches(':disabled')).toBe(true);
+  act(() => button('Ending').click());
+  await act(async () => button('Retry').click());
+  expect(create).toHaveBeenCalledOnce();
+  expect(session.commitDurable).toHaveBeenCalledOnce();
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(button('Media').matches(':disabled')).toBe(false);
+  expect(button('Ending').getAttribute('aria-selected')).toBe('true');
+});
+
 it('keeps error recovery actions inside the local file alert next to source buttons', async () => {
   editor.settings.introControl = {
     mode: 'media',
@@ -253,15 +339,24 @@ it('keeps error recovery actions inside the local file alert next to source butt
   };
   editor = {
     ...editor,
+    errorSlot: 'intro',
     error: 'Audio codec unavailable',
     canRetry: true,
     audioUnsupported: true,
   };
   await render();
-  const alert = host.querySelector<HTMLElement>('[role="alert"]')!;
+  let alert = host.querySelector<HTMLElement>('[role="alert"]')!;
   const bookendCard = button('From computer').closest('[data-ui="gallery.videoReview.disclosure"]');
   expect(bookendCard?.contains(alert)).toBe(true);
   expect(alert.textContent).toContain('Audio codec unavailable');
+  const tab = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`[role="tab"][aria-label="${name}"]`)!;
+  act(() => tab('Ending').click());
+  expect(host.textContent).not.toContain('Audio codec unavailable');
+  expect(host.textContent).not.toContain('Add without sound');
+  act(() => tab('Beginning').click());
+  expect(host.textContent).toContain('Audio codec unavailable');
+  alert = host.querySelector<HTMLElement>('[role="alert"]')!;
   const retry = [...alert.querySelectorAll<HTMLButtonElement>('button')].find(
     (node) => node.textContent === 'Retry'
   )!;

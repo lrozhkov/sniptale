@@ -1,7 +1,8 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { packageBoundaryErrors, runPackageBoundaryCheck } from './check.mjs';
 
@@ -201,4 +202,76 @@ it('uses parsed import edges instead of comments and reports undeclared workspac
     'undeclared workspace dependency: packages/platform/src/index.ts -> @sniptale/runtime-contracts'
   );
   expect(packageBoundaryErrors(root).join('\n')).not.toContain('@sniptale/ui/private');
+});
+
+it('checks lifecycle globals and imports from one read of each source and manifest', () => {
+  const root = fixture();
+  const file = 'packages/foundation/src/index.ts';
+  write(root, file, "import '@sniptale/ui';\nexport const href = window.location.href;\n");
+  const read = vi.spyOn(fs, 'readFileSync');
+  try {
+    syncBuiltinESMExports();
+    expect(packageBoundaryErrors(root)).toEqual([
+      'contract package uses lifecycle global: packages/foundation/src/index.ts -> window',
+      'undeclared workspace dependency: packages/foundation/src/index.ts -> @sniptale/ui',
+    ]);
+    for (const path of [file, 'apps/extension/src/index.ts', 'packages/ui/package.json']) {
+      expect(read.mock.calls.filter(([name]) => name === join(root, path))).toHaveLength(1);
+    }
+  } finally {
+    read.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+it('checks current manifests, resources and globals on warm package syntax', () => {
+  const root = fixture();
+  const file = 'packages/foundation/src/index.ts';
+  write(
+    root,
+    file,
+    [
+      "export type { Value } from '@sniptale/ui';",
+      "const lazy = import('@sniptale/ui');",
+      "vi.mock('@sniptale/ui');",
+      "const icon = require('./theme.css?raw');",
+      'export const page = window.location.href;',
+    ].join('\n')
+  );
+  write(root, 'packages/foundation/src/theme.css', '.host {}');
+  const scan = () => {
+    const result = runPackageBoundaryCheck({ root, reuseSyntax: true });
+    expect(result.violations).toEqual(packageBoundaryErrors(root));
+    return result;
+  };
+  const globals = 'contract package uses lifecycle global: ' + file + ' -> window';
+  expect(scan().violations).toContain(
+    'undeclared workspace dependency: ' + file + ' -> @sniptale/ui'
+  );
+  write(
+    root,
+    'packages/foundation/package.json',
+    JSON.stringify({
+      name: '@sniptale/foundation',
+      private: true,
+      exports: { '.': './src/index.ts' },
+      dependencies: { '@sniptale/ui': '*' },
+    })
+  );
+  expect(scan()).toEqual({ ownerSyntax: { parsed: 0, reused: 5 }, violations: [globals] });
+  write(root, 'packages/foundation/src/theme.css', "@import '@sniptale/platform';");
+  expect(scan().violations).toContain(
+    'undeclared workspace dependency: packages/foundation/src/theme.css -> @sniptale/platform'
+  );
+  write(root, 'apps/extension/src/view.tsx', "import '@sniptale/ui/missing';");
+  expect(scan()).toMatchObject({
+    ownerSyntax: { parsed: 1, reused: 5 },
+    violations: expect.arrayContaining([
+      'package deep import is not exported: apps/extension/src/view.tsx -> @sniptale/ui/missing',
+    ]),
+  });
+  write(root, file, 'export const broken = ;');
+  expect(() => runPackageBoundaryCheck({ root, reuseSyntax: true })).toThrow(
+    'Cannot analyze malformed source'
+  );
 });

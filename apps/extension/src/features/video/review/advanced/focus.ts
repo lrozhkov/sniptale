@@ -1,3 +1,4 @@
+import { reviewSegmentSourceTime } from '../time-segment';
 import {
   applySpotlightEnvelope,
   resolveSceneSpotlightTarget,
@@ -186,6 +187,6 @@ function reviewLensAtTime(
     (part) => part.kind !== 'cut' && time >= part.resultStart && time < part.resultEnd
   );
   if (context.timeMap && !run) return spotlight;
-  const sourceTime = run ? run.sourceStart + (time - run.resultStart) * run.rate : time;
+  const sourceTime = run ? reviewSegmentSourceTime(run, time) : time;
   return placeQuickEditLens(spotlight, evaluateReviewCursorFocus(context.path, sourceTime));
 }

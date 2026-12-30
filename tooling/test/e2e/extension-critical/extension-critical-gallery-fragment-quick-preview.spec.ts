@@ -1,11 +1,14 @@
+import { openPreviewDiagnostics } from '../support/inspector-utilities';
+import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   ALL_FORMATS,
-  BlobSource,
+  BufferSource,
   BufferTarget,
   EncodedAudioPacketSource,
   EncodedPacket,
+  EncodedPacketSink,
   EncodedVideoPacketSource,
   Input,
   Output,
@@ -13,15 +16,13 @@ import {
 } from 'mediabunny';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
+import { installGalleryPublicationObserver } from '../support/gallery-preview-publication';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { translate } from '../support/catalog-fixture';
 import { closeExtensionBrowser, launchExtensionBrowser } from '../support/extension-browser-launch';
 import { startHostServer } from '../support/host-server';
-import {
-  clickReviewExport,
-  recordingCount,
-  seedReviewVideo,
-} from '../support/quick-editor-media-fixture';
+import { webcamVideoPixels } from '../support/quick-editor-webcam-proof';
+import { recordingCount, seedReviewVideo } from '../support/quick-editor-media-fixture';
 
 const modalSelector = 'dialog[data-ui="gallery.videoReview.quickPreview"]';
 const parentSelector = '[data-ui="gallery.videoReview.dialog"]';
@@ -38,7 +39,13 @@ const GEOMETRY_TOLERANCE = 1;
 const SYNTHETIC_FPS = 4;
 const SYNTHETIC_DURATION = 12;
 
-async function openReview(page: Page, origin: string, locale: 'ru' | 'en', synthetic?: Size) {
+async function openReview(
+  page: Page,
+  origin: string,
+  locale: 'ru' | 'en',
+  synthetic?: Size,
+  fields = false
+) {
   const theme = locale === 'ru' ? 'dark' : 'light';
   await applyHarnessBootstrap(page, {
     preserveMediaLibrary: true,
@@ -48,7 +55,10 @@ async function openReview(page: Page, origin: string, locale: 'ru' | 'en', synth
   await page.locator('[data-ui="gallery.page.root"]').waitFor();
   const size = synthetic ?? FIXTURE_SIZE;
   const source = synthetic
-    ? { bytes: await createSyntheticReviewVideo(page, synthetic), mimeType: 'video/webm' as const }
+    ? {
+        bytes: await createSyntheticReviewVideo(page, synthetic, fields),
+        mimeType: 'video/webm' as const,
+      }
     : undefined;
   await seedReviewVideo(
     page,
@@ -68,9 +78,13 @@ async function openReview(page: Page, origin: string, locale: 'ru' | 'en', synth
  * Encodes a synthetic VP8/Opus recording of any size with the browser's WebCodecs encoders,
  * then muxes it in Node. Keyframes every second keep keyframe-snapped fragments deterministic.
  */
-async function createSyntheticReviewVideo(page: Page, size: Size): Promise<Uint8Array> {
+async function createSyntheticReviewVideo(
+  page: Page,
+  size: Size,
+  fields: boolean
+): Promise<Uint8Array> {
   const encoded = await page.evaluate(
-    async ({ width, height, fps, duration }) => {
+    async ({ width, height, fps, duration, fields }) => {
       const toBase64 = (bytes: Uint8Array) => {
         let text = '';
         for (let offset = 0; offset < bytes.length; offset += 0x8000)
@@ -120,6 +134,16 @@ async function createSyntheticReviewVideo(page: Page, size: Size): Promise<Uint8
         context.fillRect(0, 0, width, height);
         context.fillStyle = '#ffffff';
         context.fillRect(Math.round((index * width) / (fps * duration)), 0, 8, height);
+        if (fields) {
+          for (const y of [114, 180]) {
+            context.fillStyle = '#fff';
+            context.fillRect(196, y - 10, 248, 20);
+            context.fillStyle = '#111';
+            context.font = '14px sans-serif';
+            context.fillText('PIN ' + (4310 + index), 204, y + 5);
+            for (let x = 278 + (index % 8); x < 368; x += 8) context.fillRect(x, y - 9, 4, 18);
+          }
+        }
         const frame = new VideoFrame(canvas, {
           timestamp: index * frameDuration,
           duration: frameDuration,
@@ -167,7 +191,7 @@ async function createSyntheticReviewVideo(page: Page, size: Size): Promise<Uint8
       if (failure) throw failure;
       return { video, audio, videoCodec, audioConfig };
     },
-    { ...size, fps: SYNTHETIC_FPS, duration: SYNTHETIC_DURATION }
+    { ...size, fps: SYNTHETIC_FPS, duration: SYNTHETIC_DURATION, fields }
   );
   const target = new BufferTarget();
   const output = new Output({ target, format: new WebMOutputFormat() });
@@ -224,12 +248,46 @@ async function selectFragment(page: Page, review: Locator, start: number, end: n
   await page.mouse.up();
 }
 
-async function decodeArtifact(data: Uint8Array<ArrayBuffer>) {
-  const input = new Input({ source: new BlobSource(new Blob([data])), formats: ALL_FORMATS });
+async function readFragmentPackets(data: Uint8Array, startMs: number) {
+  const input = new Input({ source: new BufferSource(data), formats: ALL_FORMATS });
   try {
-    expect(await input.getDurationFromMetadata()).toBeCloseTo(2, 1);
-    expect(await input.getPrimaryVideoTrack()).not.toBeNull();
-    expect(await input.getPrimaryAudioTrack()).not.toBeNull();
+    const durationMs = Math.round(((await input.getDurationFromMetadata()) ?? 0) * 1000);
+    if (startMs) expect(durationMs).toBeCloseTo(12000, -2);
+    else expect(Math.abs(durationMs - 2000)).toBeLessThanOrEqual(1);
+    const video = await input.getPrimaryVideoTrack();
+    const audio = await input.getPrimaryAudioTrack();
+    expect(video).not.toBeNull();
+    expect(audio).not.toBeNull();
+    const pictures = [];
+    const sound: string[] = [];
+    for await (const packet of new EncodedPacketSink(video!).packets()) {
+      // The WebM fixture uses millisecond ticks. Only the original needs trimming.
+      const timeMs = Math.round(packet.timestamp * 1000) - startMs;
+      if (startMs && (timeMs < 0 || timeMs >= 2000)) continue;
+      pictures.push({
+        timeMs,
+        durationMs: Math.round(packet.duration * 1000),
+        type: packet.type,
+        hash: createHash('sha256').update(packet.data).digest('hex'),
+      });
+    }
+    // A final WebM SimpleBlock may omit duration. The segment end bounds its visible tail,
+    // with up to one extra millisecond for this fixture's trailing Opus packet.
+    const last = pictures.at(-1);
+    if (!startMs && last?.durationMs === 0)
+      last.durationMs = Math.min(2000, durationMs) - last.timeMs;
+    for await (const packet of new EncodedPacketSink(audio!).packets()) {
+      const timeMs = Math.round(packet.timestamp * 1000) - startMs;
+      // This fixture's 20 ms Opus packets straddle both cuts. Select the originals by
+      // midpoint (1994 through 3974 ms by start time) and inspect every output packet.
+      if (startMs) {
+        const midpointMs = timeMs + 10;
+        if (midpointMs < 0 || midpointMs >= 2000) continue;
+        expect(timeMs).toBe(sound.length * 20 - 6);
+      } else expect(Math.abs(timeMs - sound.length * 20)).toBeLessThan(20);
+      sound.push(createHash('sha256').update(packet.data).digest('hex'));
+    }
+    return { pictures, sound };
   } finally {
     input.dispose();
   }
@@ -400,14 +458,15 @@ for (const variant of PRIMARY_BROWSER_VIEWPORTS) {
         name: label('gallery.videoReview.quickPreviewSelection'),
         exact: true,
       });
-      await expect(trigger).toBeDisabled();
+      await expect(trigger).toHaveCount(0);
       await expect(
         toolbar.getByRole('button', {
           name: label('gallery.videoReview.downloadSelection'),
           exact: true,
         })
       ).toHaveCount(0);
-      await selectFragment(page, review, 2, 5);
+      // Keep the pointer away from the midpoint of the 4s and 6s keyframes.
+      await selectFragment(page, review, 2, 4.5);
       await expect(trigger).toBeEnabled();
 
       const downloads: string[] = [];
@@ -510,17 +569,26 @@ for (const variant of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(preview).toHaveCount(0);
       await expect(review).toBeVisible();
       await expect(trigger).toBeFocused();
-      const bytes = Uint8Array.from(await readFile(await download.path()));
+      const bytes = await readFile(await download.path());
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(renderedHash);
-      await decodeArtifact(bytes);
+      // The 2–4.5 s selection snaps to [2, 4) on this 10 fps fixture's keyframes.
+      const source = await readFile(new URL('../fixtures/review-vp8-opus.webm', import.meta.url));
+      const expected = await readFragmentPackets(source, 2000);
+      expect(expected.pictures).toHaveLength(20);
+      expect(expected.pictures[0]?.type).toBe('key');
+      expect(expected.sound).toHaveLength(100);
+      expect(await readFragmentPackets(bytes, 0)).toEqual(expected);
       expect(downloads).toHaveLength(1);
 
       const direct = page.waitForEvent('download');
-      await clickReviewExport(
-        (key) => review.getByRole('button', { name: label(key), exact: true }),
-        'gallery.videoReview.exportSelection'
-      );
-      expect((await direct).suggestedFilename()).toMatch(/_fragment-2\.000-4\.000\.webm$/);
+      await review.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page.locator('[data-ui="gallery.videoReview.openExport"]').click();
+      await review
+        .getByRole('button', { name: label('gallery.videoReview.exportSelection'), exact: true })
+        .click();
+      const exported = await direct;
+      expect(exported.suggestedFilename()).toMatch(/_fragment-2\.000-4\.000\.webm$/);
+      expect(await readFragmentPackets(await readFile(await exported.path()), 0)).toEqual(expected);
       await expect(preview).toHaveCount(0);
       expect(downloads).toHaveLength(2);
       expect(await recordingCount(page)).toBe(1);
@@ -991,5 +1059,443 @@ test('preview finishing in a visible window does not start maintenance during er
     expect(advisory).toBeNull();
   } finally {
     await closeExtensionBrowser(launched, { removeUserDataDir: true });
+  }
+});
+
+/** Check every encoded picture, including the first and last. Use each packet's own clock. */
+async function checkPrivacyVideo(page: Page, bytes: Buffer, start?: number) {
+  const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+  const samples: Array<{ time: number; x: number; y: number }> = [];
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    for await (const packet of new EncodedPacketSink(track!).packets()) {
+      samples.push({
+        time: packet.timestamp + Math.min(packet.duration / 2, 0.001),
+        x: 0.5,
+        y: 0.5,
+      });
+    }
+  } finally {
+    input.dispose();
+  }
+  expect(samples.length).toBeGreaterThan(1);
+  const decoded = await webcamVideoPixels(page, bytes.toString('base64'), samples);
+  let covered = 0;
+  let visible = 0;
+  for (const [index, sample] of samples.entries()) {
+    const pixel = decoded.pixels[index]!;
+    // The sample is well inside the region. Allow 16 levels for RGB/YUV conversion and VP8 quantization.
+    const delta = Math.max(...[23, 25, 31].map((c, i) => Math.abs(c - pixel[i]!)));
+    if (start === undefined || (sample.time >= start && sample.time < start + 3)) {
+      expect(delta, JSON.stringify({ sample, pixel })).toBeLessThanOrEqual(16);
+      covered++;
+    } else {
+      expect(delta, JSON.stringify({ sample, pixel })).toBeGreaterThan(16);
+      visible++;
+    }
+  }
+  expect(covered).toBeGreaterThan(1);
+  if (start !== undefined) expect(visible).toBeGreaterThan(1);
+}
+
+test('protects a changing field in Gallery preview, downloaded fragment and full video', async ({
+  page,
+}, info) => {
+  test.setTimeout(150000);
+  for (const { size, name } of PRIMARY_BROWSER_VIEWPORTS) {
+    await page.setViewportSize(size);
+    const locale = size.width === 1280 ? 'ru' : 'en';
+    const label = (key: LabelKey) => translate(key, locale);
+    const host = await startHostServer();
+    try {
+      const review = await openReview(page, host.origin, locale, { width: 640, height: 360 }, true);
+      const button = (key: LabelKey) =>
+        review.getByRole('button', { name: label(key), exact: true });
+      await button('gallery.videoReview.advancedEditing').click();
+      await review
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      const plane = review.locator('[data-ui="gallery.videoReview.timePlane"]');
+      const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+      const duration = Number(await plane.getAttribute('aria-valuemax'));
+      await ruler.click({
+        position: { x: ((await ruler.boundingBox())!.width * 1.12) / duration, y: 8 },
+      });
+      await expect
+        .poll(async () => Number(await plane.getAttribute('aria-valuenow')))
+        .toBeCloseTo(1.12, 1);
+      const start = Number(await plane.getAttribute('aria-valuenow'));
+      await button('gallery.videoReview.shapeAdd').click();
+      await page.locator('button[data-preset-value="blur"]').dblclick();
+      const panel = review.locator('[data-ui="gallery.videoReview.shapeInspector"]');
+      const strength = panel.locator(
+        'input[aria-label="' + label('gallery.videoReview.privacyStrength') + '"]'
+      );
+      await expect(strength).toHaveValue('12');
+      await strength.fill('21');
+      await strength.press('Enter');
+      await expect(strength).toHaveValue('21');
+      const shape = review.locator('[data-shape-id][aria-pressed=true]');
+      await expect(shape).toHaveAccessibleName(label('gallery.videoReview.privacyBlur'));
+      const id = await shape.getAttribute('data-shape-id');
+      const front = review.locator('canvas[data-preview-front="true"]');
+      const pixels = () =>
+        front.evaluate((canvas: HTMLCanvasElement) => {
+          const read = document.createElement('canvas');
+          read.width = 640;
+          read.height = 360;
+          const ctx = read.getContext('2d')!;
+          ctx.drawImage(canvas, 0, 0, 640, 360);
+          const row = (y: number) => {
+            const values = Array.from(ctx.getImageData(284, y, 72, 1).data).filter(
+              (_, i) => i % 4 === 0
+            );
+            return Math.max(...values) - Math.min(...values);
+          };
+          return {
+            center: Array.from(ctx.getImageData(320, 180, 1, 1).data),
+            field: row(180),
+            control: row(114),
+          };
+        });
+      await expect.poll(async () => (await pixels()).control).toBeGreaterThan(120);
+      await expect.poll(async () => (await pixels()).field).toBeLessThan(45);
+      await page.screenshot({ path: info.outputPath('blur-' + name + '.png'), fullPage: false });
+      await panel
+        .locator('button[aria-label="' + label('gallery.videoReview.privacyModeCover') + '"]')
+        .click();
+      await expect(shape).toHaveAttribute('data-shape-id', id!);
+      await expect(shape).toHaveAccessibleName(label('gallery.videoReview.privacyCover'));
+      const checkCover = async () =>
+        expect.poll(async () => (await pixels()).center).toEqual([23, 25, 31, 255]);
+      await checkCover();
+      const box = (await shape.boundingBox())!;
+      const point = { x: box.x + box.width * 0.3, y: box.y + box.height / 2 };
+      await page.mouse.move(point.x, point.y);
+      await installGalleryPublicationObserver(page);
+      const dragProbe = await shape.evaluateHandle((target) => {
+        const owner = document.querySelector('[data-ui="gallery.videoReview.manualPreview"]')!;
+        const samples: Array<{ ms: number; x: number; geometry?: number; image?: number }> = [];
+        const move = (event: PointerEvent) => {
+          if (!event.buttons) return;
+          const previous = target.getBoundingClientRect().x;
+          samples.push({ ms: performance.now(), x: event.clientX });
+          const sample = samples.at(-1)!;
+          requestAnimationFrame(() => {
+            if (target.getBoundingClientRect().x !== previous)
+              sample.geometry = performance.now() - sample.ms;
+          });
+        };
+        document.addEventListener('pointermove', move, true);
+        const stop = window.sniptaleTestWatchGalleryPublications!(owner, () => {
+          const sample = samples.at(-1);
+          if (sample && sample.image === undefined) sample.image = performance.now() - sample.ms;
+        });
+        return () => {
+          stop();
+          document.removeEventListener('pointermove', move, true);
+          return samples;
+        };
+      });
+      const dragStart = await page.evaluate(() => performance.now());
+      await page.mouse.down();
+      await page.mouse.move(point.x + 24, point.y, { steps: 6 });
+      await page.mouse.up();
+      await expect.poll(async () => (await shape.boundingBox())!.x).toBeGreaterThan(box.x + 15);
+      const dragMs = (await page.evaluate(() => performance.now())) - dragStart;
+      const drag = await dragProbe.evaluate((finish) => finish());
+      await dragProbe.dispose();
+      await button('gallery.videoReview.undo').click();
+      await expect
+        .poll(async () => Math.abs((await shape.boundingBox())!.x - box.x))
+        .toBeLessThan(2);
+      await button('gallery.videoReview.undo').click();
+      await expect(strength).toHaveValue('21');
+      await button('gallery.videoReview.redo').click();
+      await checkCover();
+      await page.screenshot({ path: info.outputPath('cover-' + name + '.png'), fullPage: false });
+      if (locale === 'ru') {
+        await button('gallery.videoReview.shapeAdd').click();
+        await page.locator('button[data-preset-value="blur"]').dblclick();
+        await expect(review.locator('[data-shape-id]')).toHaveCount(2);
+        await checkCover();
+      }
+      const position = async (time: number) => ({
+        x: ((await ruler.boundingBox())!.width * time) / duration,
+        y: 8,
+      });
+      const settings = review.locator('[data-ui="gallery.videoReview.previewSettings"]');
+      const record = review.locator(
+        '[data-ui="gallery.videoReview.previewDiagnosticRecordingButton"]'
+      );
+      await settings.click();
+      await openPreviewDiagnostics(review);
+      await record.click();
+      // The slider reports the last seek. During Play only the presented clock subscribes to ticks.
+      const now = async () =>
+        parseFloat((await review.getByRole('timer').getAttribute('aria-label'))!.slice(2));
+      for (const run of ['first', 'repeat']) {
+        await ruler.click({ position: await position(0.65) });
+        await expect.poll(now).toBeCloseTo(0.65, 1);
+        await expect.poll(async () => (await pixels()).field).toBeGreaterThan(120);
+        if (run === 'repeat') {
+          await ruler.hover({ position: await position(2) });
+          // Hover owns a separate advisory surface above the paused front. Sample the visible screen.
+          const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle') as {
+            PNG: { sync: { read(bytes: Buffer): { data: Buffer; width: number } } };
+          };
+          const area = (await front.boundingBox())!;
+          await expect
+            .poll(async () => {
+              const screen = PNG.sync.read(
+                await page.screenshot({
+                  path: info.outputPath('hover-' + name + '.png'),
+                  fullPage: false,
+                })
+              );
+              const mid =
+                Math.floor(area.x + area.width / 2) +
+                Math.floor(area.y + area.height / 2) * screen.width;
+              return Array.from(screen.data.subarray(4 * mid, 4 * mid + 4));
+            })
+            .toEqual([23, 25, 31, 255]);
+          await button('gallery.videoReview.play').hover();
+          await expect.poll(async () => (await pixels()).field).toBeGreaterThan(120);
+        }
+        const probe = await page.evaluateHandle(() => {
+          const owner = document.querySelector('[data-ui="gallery.videoReview.manualPreview"]')!;
+          const clock = document.querySelector('[role="timer"]')!;
+          const start = performance.now();
+          const frames: Array<{ ms: number; time: number; size: string; coalesced: number }> = [];
+          const stop = window.sniptaleTestWatchGalleryPublications!(owner, (canvas, coalesced) => {
+            frames.push({
+              ms: performance.now() - start,
+              time: parseFloat(clock.getAttribute('aria-label')!.slice(2)),
+              size: canvas.width + 'x' + canvas.height,
+              coalesced,
+            });
+          });
+          return () => {
+            stop();
+            return frames;
+          };
+        });
+        await button('gallery.videoReview.play').click();
+        await expect.poll(now, { intervals: [50, 100] }).toBeGreaterThan(1.7);
+        await checkCover();
+        await expect.poll(now, { intervals: [50, 100] }).toBeGreaterThan(4.5);
+        await button('gallery.videoReview.pause').click();
+        const frames = await probe.evaluate((finish) => finish());
+        await probe.dispose();
+        expect(frames.length).toBeGreaterThan(2);
+        const gaps = frames
+          .slice(1)
+          .map((sample, i) => sample.ms - frames[i]!.ms)
+          .sort((a, b) => a - b);
+        const metrics = {
+          run,
+          name,
+          dragMs,
+          areas: locale === 'ru' ? 2 : 1,
+          firstMs: frames[0]!.ms,
+          fps: ((frames.length - 1) * 1000) / (frames.at(-1)!.ms - frames[0]!.ms),
+          p95: gaps[Math.ceil(gaps.length * 0.95) - 1],
+          maximum: gaps.at(-1),
+        };
+        console.log('privacy playback', JSON.stringify(metrics));
+        await info.attach('privacy-' + name + '-' + run, {
+          body: JSON.stringify({ metrics, frames, drag, start }),
+          contentType: 'application/json',
+        });
+        await expect.poll(async () => (await pixels()).field).toBeGreaterThan(120);
+      }
+      if (!(await record.isVisible())) await settings.click();
+      const diagnostic = page.waitForEvent('download');
+      await record.click();
+      await (await diagnostic).saveAs(info.outputPath('privacy-' + name + '.zip'));
+      if (locale === 'ru') continue;
+      await selectFragment(page, review, 1.5, 3.5);
+      await button('gallery.videoReview.quickPreviewSelection').click();
+      const preview = page.locator(modalSelector);
+      const ready = preview.locator('[data-ui="gallery.videoReview.quickPreviewDownload"]');
+      await expect(ready).toBeEnabled({ timeout: 30000 });
+      const download = page.waitForEvent('download');
+      await ready.click();
+      await checkPrivacyVideo(page, await readFile(await (await download).path()));
+      await preview.locator('.sniptale-modal-close').click();
+      await review.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page.locator('[data-ui="gallery.videoReview.openExport"]').click();
+      const full = page.waitForEvent('download', { timeout: 45000 });
+      await button('gallery.videoReview.downloadVideo').click();
+      await checkPrivacyVideo(page, await readFile(await (await full).path()), start);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  }
+});
+
+test('compares two encoded profiles on one selected interval and downloads the active sample', async ({
+  page,
+}, info) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const host = await startHostServer();
+  const locale = 'ru';
+  const label = (key: LabelKey) => translate(key, locale);
+  const save = async (name: string) => {
+    await page.mouse.move(0, 0);
+    await page.screenshot({
+      path: info.outputPath(name + '.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+  };
+  try {
+    const review = await openReview(page, host.origin, locale, { width: 640, height: 360 }, true);
+    const button = (key: LabelKey) => review.getByRole('button', { name: label(key), exact: true });
+    const fps = button('gallery.videoReview.exportFrameRate');
+    const pin = button('gallery.videoReview.renderProfile.pin');
+    const compare = button('gallery.videoReview.renderProfile.compare');
+    const setRate = async (rate: string) => {
+      await fps.click();
+      await page.getByRole('option', { name: rate, exact: true }).click();
+      await expect(fps).toContainText(rate);
+    };
+    const count = await recordingCount(page);
+    await button('gallery.videoReview.advancedEditing').click();
+    await selectFragment(page, review, 2, 4);
+    await review.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+    await page.locator('[data-ui="gallery.videoReview.openExport"]').click();
+    await setRate('24');
+    await expect(pin).toBeEnabled();
+    await pin.click();
+    await expect(compare).toBeDisabled();
+    await setRate('30');
+    await expect(compare).toBeEnabled();
+    await compare.scrollIntoViewIfNeeded();
+    await save('settings');
+    await compare.click();
+    const modal = page.locator(modalSelector);
+    const choices = modal.locator('[data-ui="gallery.videoReview.comparison"]');
+    const a = choices.getByRole('button', { name: /^A/ });
+    const b = choices.getByRole('button', { name: /^B/ });
+    const video = modal.locator('[data-ui="gallery.videoReview.quickPreviewVideo"]');
+    const viewport = modal.locator('[data-ui="gallery.preview.player.viewport"]');
+    const download = modal.locator('[data-ui="gallery.videoReview.quickPreviewDownload"]');
+    const read = async (side: string, rate: number) => {
+      await expect(viewport).toHaveAttribute('data-scale', 'original');
+      await expect
+        .poll(() => video.evaluate((node: HTMLVideoElement) => node.videoWidth))
+        .toBe(640);
+      await expect
+        .poll(() => video.evaluate((node) => node.getBoundingClientRect().width))
+        .toBeCloseTo(640, 0);
+      await expect(download).toBeInViewport();
+      await expect(modal.locator('[data-ui="gallery.preview.player.controls"]')).toBeInViewport({
+        ratio: 0.99,
+      });
+      await expect
+        .poll(() =>
+          modal
+            .locator('[data-ui="gallery.videoReview.quickPreviewBody"]')
+            .evaluate((node) => node.scrollHeight - node.clientHeight)
+        )
+        .toBeLessThanOrEqual(1);
+      await checkPreviewWidth(page, modal);
+      await save(side);
+      const event = page.waitForEvent('download');
+      await download.click();
+      const path = info.outputPath(side + '.webm');
+      await (await event).saveAs(path);
+      const bytes = await readFile(path);
+      const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+      try {
+        const track = await input.getPrimaryVideoTrack();
+        const audio = await input.getPrimaryAudioTrack();
+        expect(audio?.codec).toBe('opus');
+        const times: number[] = [];
+        for await (const packet of new EncodedPacketSink(track!).packets())
+          times.push(packet.timestamp);
+        const sound: number[] = [];
+        for await (const packet of new EncodedPacketSink(audio!).packets())
+          sound.push(packet.timestamp);
+        expect(sound.length).toBeGreaterThan(80);
+        // Millisecond WebM timestamps can differ by one tick between adjacent frames.
+        expect(Math.abs(times[1]! - times[0]! - 1 / rate)).toBeLessThan(0.0011);
+        expect(times.length).toBeGreaterThan(rate * 1.7);
+        expect(times.length).toBeLessThan(rate * 2.3);
+        return {
+          hash: createHash('sha256').update(bytes).digest('hex'),
+          duration: times.at(-1)! + 1 / rate,
+        };
+      } finally {
+        input.dispose();
+      }
+    };
+    await expect(a).toHaveAttribute('aria-pressed', 'true', { timeout: 45000 });
+    const first = await read('A', 24);
+    await video.evaluate((node: HTMLVideoElement) => {
+      node.currentTime = 0.8;
+      node.muted = true;
+    });
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.seeking)).toBe(false);
+    await viewport.evaluate((node) => {
+      node.scrollTop = 24;
+    });
+    const scrollTop = await viewport.evaluate((node) => node.scrollTop);
+    expect(scrollTop).toBeGreaterThan(0);
+    await b.click();
+    await expect(b).toHaveAttribute('aria-pressed', 'true');
+    const atPoint = async () => {
+      await expect
+        .poll(() => video.evaluate((node: HTMLVideoElement) => Math.abs(node.currentTime - 0.8)))
+        .toBeLessThan(1 / 24);
+      await expect
+        .poll(() => video.evaluate((node: HTMLVideoElement) => node.muted && node.paused))
+        .toBe(true);
+    };
+    await atPoint();
+    await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeCloseTo(scrollTop, 0);
+    const second = await read('B', 30);
+    expect(second.hash).not.toBe(first.hash);
+    expect(Math.abs(second.duration - first.duration)).toBeLessThanOrEqual(1 / 24 + 0.001);
+    await page.setViewportSize({ width: 1200, height: 560 });
+    await checkPreviewWidth(page, modal);
+    await save('narrow');
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await a.click();
+    await expect(a).toHaveAttribute('aria-pressed', 'true');
+    await atPoint();
+    await save('large');
+    await modal.locator('.sniptale-modal-close').click();
+    await expect(modal).toHaveCount(0);
+    await expect(compare).toBeFocused();
+    expect(await recordingCount(page)).toBe(count);
+    const field = review.locator('[data-ui="gallery.videoReview.exportSettings"] fieldset');
+    const separator = page.getByRole('separator', {
+      name: label('videoEditor.sidebar.resizeInspector'),
+    });
+    for (const width of [523, 524, 525]) {
+      const current = (await field.boundingBox())!.width;
+      const handle = (await separator.boundingBox())!;
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(handle.x + handle.width / 2 + current - width, handle.y + 10);
+      await page.mouse.up();
+      await expect.poll(async () => Math.round((await field.boundingBox())!.width)).toBe(width);
+      await compare.scrollIntoViewIfNeeded();
+      await expect(compare).toBeInViewport();
+      await save('width-' + width);
+    }
+    await button('gallery.videoReview.renderProfile.unpin').click();
+    await expect(pin).toBeEnabled();
+    await expect(fps).toContainText('30');
+  } finally {
+    host.server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
   }
 });

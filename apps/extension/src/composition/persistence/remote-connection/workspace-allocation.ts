@@ -1,6 +1,6 @@
 import { withSecretProtectionWriter } from '../secret-protection/service';
 import { assertSecretProtectionStableInTransaction } from '../secret-protection/transition.store';
-import { connectionText, connectionExact as exact } from './model';
+import { s3Prefix } from '../../../contracts/sync-s3';
 import type { IDBPTransaction } from 'idb';
 import {
   encodeSyncWorkspaceMarker,
@@ -17,33 +17,33 @@ import {
 import { runWithPersistenceMutationPermit } from '../infrastructure/mutation-barrier';
 import { withSyncConnectionAdmissionLock } from './coordination';
 import {
+  connectionExact as exact,
   connectionUuid,
+  parseConnectionAddress,
   parseConnectionRootUrl,
   parseSyncConnectionIdentity,
   sameSyncConnectionIdentity,
+  type SyncConnectionAddress,
   type SyncConnectionIdentity,
 } from './model';
 
 /** Durable allocation evidence only; an allocated root does not install a capture profile. */
-interface AllocationFields {
+type AllocationFields = SyncConnectionAddress & {
   kind: 'sync-workspace-allocation';
   key: 'workspace-allocation';
-  provider: 'webdav';
   parentUrl: string;
-  rootUrl: string;
-  accountId: string;
   spaceId: string;
   bootstrapId: string;
   createdAt: number;
   identity: SyncConnectionIdentity;
-}
+};
 type InitialPhase = 'planned' | 'allocating' | 'allocated' | 'abandoned';
 /** Native journal evidence; marker bytes become immutable before remote publication. */
-export interface SyncWorkspaceAllocation extends AllocationFields {
+export type SyncWorkspaceAllocation = AllocationFields & {
   version: 2;
   phase: InitialPhase | 'preparing-marker' | 'publishing-marker' | 'ready';
   marker: { text: string; fingerprint: string } | null;
-}
+};
 type AllocationTransaction = IDBPTransaction<unknown, string[], 'readonly' | 'readwrite'>;
 function refused(): never {
   throw new Error('Sync workspace allocation admission refused.');
@@ -56,6 +56,7 @@ function parseAllocation(value: unknown): SyncWorkspaceAllocation | null {
       'kind',
       'key',
       'provider',
+      ...(value['provider'] === 's3' ? ['s3'] : []),
       'parentUrl',
       'rootUrl',
       'accountId',
@@ -69,8 +70,7 @@ function parseAllocation(value: unknown): SyncWorkspaceAllocation | null {
     (value['version'] !== 1 && value['version'] !== 2) ||
     value['kind'] !== 'sync-workspace-allocation' ||
     value['key'] !== 'workspace-allocation' ||
-    value['provider'] !== 'webdav' ||
-    !connectionText(value['accountId'], 1024) ||
+    (value['version'] === 1 && value['provider'] !== 'webdav') ||
     !connectionUuid(value['spaceId']) ||
     !connectionUuid(value['bootstrapId']) ||
     typeof value['createdAt'] !== 'number' ||
@@ -79,14 +79,16 @@ function parseAllocation(value: unknown): SyncWorkspaceAllocation | null {
   )
     return null;
   const parentUrl = parseConnectionRootUrl(value['parentUrl']);
-  const rootUrl = parseConnectionRootUrl(value['rootUrl']);
+  const address = parseConnectionAddress(value);
   const identity = parseSyncConnectionIdentity(value['identity']);
   const phase = value['phase'];
   if (
     !parentUrl ||
-    !rootUrl ||
+    !address ||
     !identity ||
-    rootUrl !== `${parentUrl}Sniptale-${value['bootstrapId']}/` ||
+    (address.provider === 's3' &&
+      (phase === 'allocating' || s3Prefix(address.s3, parentUrl) === null)) ||
+    address.rootUrl !== `${parentUrl}Sniptale-${value['bootstrapId']}/` ||
     (phase !== 'planned' &&
       phase !== 'allocating' &&
       phase !== 'allocated' &&
@@ -100,10 +102,8 @@ function parseAllocation(value: unknown): SyncWorkspaceAllocation | null {
   const fields: AllocationFields = {
     kind: 'sync-workspace-allocation',
     key: 'workspace-allocation',
-    provider: 'webdav',
+    ...address,
     parentUrl,
-    rootUrl,
-    accountId: value['accountId'],
     spaceId: value['spaceId'],
     bootstrapId: value['bootstrapId'],
     createdAt: value['createdAt'],
@@ -231,14 +231,17 @@ export async function createSyncWorkspaceAllocation(
     expectedInput === null ? null : parseSyncConnectionIdentity(structuredClone(expectedInput));
   if (
     !isRecord(detached) ||
-    !exact(detached, ['parentUrl', 'accountId']) ||
-    !connectionText(detached['accountId'], 1024) ||
+    !exact(detached, [
+      'parentUrl',
+      'accountId',
+      ...(Object.hasOwn(detached, 's3') ? ['s3'] : []),
+    ]) ||
     (expectedInput !== null && !expected)
   )
     return refused();
-  const parentUrl = parseConnectionRootUrl(detached['parentUrl']);
-  if (!parentUrl) return refused();
-  const accountId = detached['accountId'];
+  const provider = Object.hasOwn(detached, 's3') ? 's3' : 'webdav';
+  const address = parseConnectionAddress({ ...detached, provider, rootUrl: detached['parentUrl'] });
+  if (!address) return refused();
   return mutate(async (tx) => {
     const current = await readSyncWorkspaceAllocation(tx);
     if (
@@ -255,10 +258,9 @@ export async function createSyncWorkspaceAllocation(
       marker: null,
       kind: 'sync-workspace-allocation',
       key: 'workspace-allocation',
-      provider: 'webdav',
-      parentUrl,
-      rootUrl: `${parentUrl}Sniptale-${bootstrapId}/`,
-      accountId,
+      ...address,
+      parentUrl: address.rootUrl,
+      rootUrl: `${address.rootUrl}Sniptale-${bootstrapId}/`,
       spaceId: crypto.randomUUID(),
       bootstrapId,
       createdAt: Date.now(),
@@ -317,6 +319,7 @@ export async function recordSyncWorkspaceAllocationRefusal(
     const current = await readSyncWorkspaceAllocation(tx);
     if (
       !current ||
+      current.provider !== 'webdav' ||
       current.phase !== 'allocating' ||
       current.marker !== null ||
       !sameSyncConnectionIdentity(current.identity, identity)
@@ -353,7 +356,8 @@ export async function commandSyncWorkspaceAllocation(
       !Number.isSafeInteger(identity.revision + 1) ||
       current.phase === 'abandoned' ||
       (actionInput === 'allocate' && current.phase !== 'planned') ||
-      (actionInput === 'confirm' && current.phase !== 'allocating') ||
+      (actionInput === 'confirm' &&
+        (current.provider !== 'webdav' || current.phase !== 'allocating')) ||
       (actionInput === 'publish-marker' &&
         current.phase !== 'preparing-marker' &&
         current.phase !== 'publishing-marker')
@@ -364,10 +368,11 @@ export async function commandSyncWorkspaceAllocation(
       version: 2,
       marker: current.marker ?? null,
       identity: { incarnation: identity.incarnation, revision: identity.revision + 1 },
+      // S3 has no collection to reserve. Check the prefix before preparing the marker.
       phase:
-        actionInput === 'allocate'
+        actionInput === 'allocate' && current.provider === 'webdav'
           ? 'allocating'
-          : actionInput === 'confirm'
+          : actionInput === 'allocate' || actionInput === 'confirm'
             ? 'allocated'
             : actionInput === 'publish-marker'
               ? 'publishing-marker'
@@ -379,7 +384,7 @@ export async function commandSyncWorkspaceAllocation(
   });
 }
 
-/** Freeze canonical marker bytes once, after positive root allocation evidence. */
+/** Freeze canonical marker bytes once the provider has checked the selected root. */
 export async function prepareSyncWorkspaceMarker(
   expectedInput: unknown
 ): Promise<SyncWorkspaceAllocation> {

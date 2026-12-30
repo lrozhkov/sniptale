@@ -1,8 +1,9 @@
+import type { ReviewPeakDip } from '../../features/video/audio/peak-reduction';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { planPresentationPreview } from '../../features/video/review/presentation-preview';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { buildReviewExportClipPlan } from './export-lifecycle';
 import { writeReviewPresentationFrames } from './render-presentation-export';
 import { resolveReviewOutputProfile } from './render-settings';
@@ -17,7 +18,12 @@ export type PresentationPreviewInput = Omit<
   | 'frameProbe'
   | 'onProgress'
   | 'onTimeEstimate'
->;
+> & {
+  /** Read the active full-project correction at preview time, independently of the excerpt. */
+  readMasterGain?: () => number;
+  /** Accepted main-track corrections on the same timeline as the project clips. */
+  readPeakDips?: () => readonly ReviewPeakDip[] | undefined;
+};
 
 /** Plans disposable windows from the same full sequence and output lattice as export. */
 export function preparePresentationPreview(
@@ -107,9 +113,18 @@ export async function renderPresentationPreview(
       window.audioEnd,
       main.audioStart + Math.round(main.contentDuration * 48000)
     );
+    const sourceMap = buildReviewTimeMap(input.index.duration, input.edits);
+    const audioMap =
+      !input.montage &&
+      input.index.audioCodec &&
+      buildReviewAudioTimeMap(input.index.duration, input.edits, sourceMap);
+    const { readPeakDips, readMasterGain, ...render } = input;
     exportAudio = await deps.audio({
       advanced: input.advanced,
+      peakDips: readPeakDips?.(),
       ...(input.montage ? { sequenceAudio: input.montage } : {}),
+      sourceMap,
+      ...(audioMap ? { originalTimeline: { segments: audioMap, edits: input.edits } } : {}),
       fragmentOffset: input.fragmentOffset,
       signal,
       readProjectAsset: input.readProjectAsset,
@@ -119,8 +134,10 @@ export async function renderPresentationPreview(
           : null,
     });
     signal.throwIfAborted();
+    if (render.advanced.audio.normalization && readMasterGain)
+      exportAudio = { ...exportAudio, masterGain: readMasterGain() };
     await deps.write(
-      { ...input, writer, signal, exportAudio },
+      { ...render, writer, signal, exportAudio },
       { window, backing: { width: plan.width, height: plan.height }, renderer: plan.renderer }
     );
     const profile = resolveReviewOutputProfile(input.index, input.advanced, input.renderSettings);

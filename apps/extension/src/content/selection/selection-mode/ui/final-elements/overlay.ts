@@ -52,7 +52,9 @@ export function createSelectionModeFinalOverlay(
   return finalOverlay;
 }
 
-export function createSelectionModeDragOverlay(overlayBackground: string): HTMLCanvasElement {
+export function createSelectionModeDragOverlay(
+  overlayBackground = DEFAULT_DRAG_MASK_BACKGROUND
+): HTMLCanvasElement {
   const dragOverlay = document.createElement('canvas');
   dragOverlay.className = 'sniptale-selection-drag-overlay';
   dragOverlay.dataset['overlayBackground'] = overlayBackground;

@@ -1,3 +1,4 @@
+import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { readAudioRuntimeAsset } from '../../features/video/audio/effects/browser-assets';
 import {
   prepareAudioProcessing,
@@ -11,16 +12,34 @@ import {
   createCanonicalAudioSource,
   CANONICAL_AUDIO_RATE,
 } from '../../features/video/audio/effects/source';
-import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
+import {
+  audioTempoClock,
+  type QuickEditAudioPlanEntry,
+} from '../../features/video/review/advanced/audio-plan';
 import { readReviewAudioClipRange, type ReviewAudioClipInput } from './audio-clip-source';
 
-export { hasAudioProcessing as hasReviewAudioProcessing } from '../../features/video/audio/effects/catalog';
+import { hasAudioProcessing } from '../../features/video/audio/effects/catalog';
+import type { ReviewSpeechProcessing } from '../../features/video/review/speech-enhancement';
+import { enhanceSpeechPlane } from '../../features/video/audio/speech-levels';
+
+export const dryProcessing: AudioProcessing = { version: 1, bypassed: true, effects: [] };
+
+export function hasReviewAudioProcessing(processing: ReviewSpeechProcessing | undefined) {
+  return !!processing?.speechLevels?.length || hasAudioProcessing(processing);
+}
+
+/** Speech windows are consumed by the file reader. Never send them to the Worklet. */
+export function reviewDspConfiguration(processing: ReviewSpeechProcessing) {
+  if (!processing.speechLevels) return processing;
+  const { speechLevels: _levels, ...configuration } = processing;
+  return configuration;
+}
 
 /** Owns the processed placement; the caller retains decoder and project ownership. */
 export async function createReviewProcessedClip(
   entry: Pick<
     QuickEditAudioPlanEntry,
-    'audioProcessing' | 'sourceOffset' | 'duration' | 'playbackRate'
+    'audioProcessing' | 'sourceOffset' | 'duration' | 'playbackRate' | 'ramp'
   >,
   input: ReviewAudioClipInput,
   signal: AbortSignal,
@@ -33,7 +52,7 @@ export async function createReviewProcessedClip(
     throw new Error('Audio processing supports mono and stereo sources only.');
   const rate = entry.playbackRate ?? 1;
   const checkCancelled = () => signal.throwIfAborted();
-  const processors = await prepareAudioProcessing(entry.audioProcessing, {
+  const processors = await prepareAudioProcessing(reviewDspConfiguration(entry.audioProcessing), {
     readAsset,
     checkCancelled,
   });
@@ -44,6 +63,7 @@ export async function createReviewProcessedClip(
     source,
     processors,
     rate,
+    sourceSeconds: audioTempoClock(entry.ramp),
     durationFrames: Math.round(entry.duration * CANONICAL_AUDIO_RATE),
     checkCancelled,
     async cooperate() {
@@ -66,14 +86,21 @@ export async function createReviewProcessedClip(
 
 /** Shares source bounds, native PCM interpretation and SRC with preview and offline consumers. */
 export function createReviewAudioClipCanonicalSource(
-  entry: Pick<QuickEditAudioPlanEntry, 'sourceOffset' | 'duration' | 'playbackRate'>,
+  entry: Pick<
+    QuickEditAudioPlanEntry,
+    'sourceOffset' | 'duration' | 'playbackRate' | 'audioProcessing' | 'ramp'
+  >,
   input: ReviewAudioClipInput,
   signal: AbortSignal
 ) {
   const channels = input.numberOfChannels;
   if (channels !== 1 && channels !== 2)
     throw new Error('Audio processing supports mono and stereo sources only.');
-  const rate = entry.playbackRate ?? 1;
+  const sourceEnd =
+    entry.ramp?.sourceEnd ?? entry.sourceOffset + entry.duration * (entry.playbackRate ?? 1);
+  const processing: ReviewSpeechProcessing | undefined = entry.audioProcessing;
+  const levels = processing?.speechLevels;
+  const radius = Math.max(1, Math.round(input.sampleRate * 0.00018));
   const checkCancelled = () => signal.throwIfAborted();
   return createCanonicalAudioSource(
     {
@@ -81,13 +108,26 @@ export function createReviewAudioClipCanonicalSource(
       sampleRate: input.sampleRate,
       lengthFrames: input.length,
       async read(start, end) {
-        const read = await readReviewAudioClipRange(input, start, end, signal);
-        return Array.from({ length: channels }, (_, channel) =>
-          Float32Array.from({ length: end - start }, (_, index) => read(channel, start + index))
-        );
+        const left = levels?.length
+          ? Math.max(Math.ceil(entry.sourceOffset * input.sampleRate), start - radius)
+          : start;
+        const right = levels?.length
+          ? Math.min(input.length, Math.ceil(sourceEnd * input.sampleRate), end + radius)
+          : end;
+        const read = await readReviewAudioClipRange(input, left, right, signal);
+        return Array.from({ length: channels }, (_, channel) => {
+          const plane = Float32Array.from({ length: right - left }, (_, index) =>
+            read(channel, left + index)
+          );
+          if (!levels?.length) return plane;
+          return enhanceSpeechPlane(plane, left, input.sampleRate, levels, radius).subarray(
+            start - left,
+            end - left
+          );
+        });
       },
     },
-    { start: entry.sourceOffset, end: entry.sourceOffset + entry.duration * rate },
+    { start: entry.sourceOffset, end: sourceEnd },
     checkCancelled
   );
 }

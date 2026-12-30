@@ -1,3 +1,6 @@
+import { SpeedRamp } from '../speed-ramp';
+import { setJoin } from './appearance';
+import { editSequence } from './commands';
 import { speedLayout } from './speed-layout';
 import { closingSteps, syncImpact } from './sequence-sync';
 import { expect, it } from 'vitest';
@@ -5,6 +8,9 @@ import { sequenceFixture } from './test-support';
 import { clipEnd, trackClock } from './clock';
 import {
   changeSpeed,
+  previewRangeSpeed,
+  rangeSpeedMotion,
+  planStretch,
   cutMaterial,
   divideClip,
   insertMaterial,
@@ -189,4 +195,139 @@ it('refuses closing occupied time on a synchronized row and skips the primary ro
   const skipped = syncImpact(sequence, undefined, keys, new Set([track.id]), steps);
   expect(skipped.tracks).toEqual([]);
   expect(skipped.blocked).toBeUndefined();
+});
+
+it('keeps the click and dissolve together only when a shorter edit closes the seam', () => {
+  const split = divideClip(track, first.id, 10, ids);
+  const joined = setJoin(split, first.id, split.clips[1]!.id, {
+    type: 'dissolve',
+    before: 0.4,
+    after: 0.4,
+  });
+  const before = { ...sequence, tracks: [joined] };
+  const speed = {
+    kind: 'speed' as const,
+    trackIds: [track.id],
+    range: { start: 2, end: 10 },
+    rate: 4,
+  };
+  const continuous = editSequence(before, speed, ids).tracks[0]!;
+  expect(continuous.joins).toHaveLength(1);
+  expect(trackClock(continuous.clips)(4.2)?.address.sourceTime).toBeCloseTo(10.2);
+  for (const spacing of ['shift', 'free', 'overwrite'] as const) {
+    const placed = editSequence(before, { ...speed, spacing }, ids).tracks[0]!;
+    expect(placed.joins).toEqual([]);
+    const at = trackClock(placed.clips);
+    expect(at(4.2)).toBeUndefined();
+    expect(at(10.2)?.address.sourceTime).toBeCloseTo(10.2);
+  }
+});
+
+it('distinguishes displacement from erasure when extending an accelerated typing interval', () => {
+  const fast = changeSpeed(track, { start: 2, end: 10 }, 4, ids);
+  const range = { start: 2, end: 4 };
+  const rate = 8 / 2.45;
+  expect(() => changeSpeed(fast, range, rate, ids, undefined, false, 'free')).toThrow(
+    'occupied-clip'
+  );
+  const moved = changeSpeed(fast, range, rate, ids, undefined, false, 'shift');
+  expect(trackClock(moved.clips)(4.65)?.address.sourceTime).toBeCloseTo(10.2);
+  const overwritten = changeSpeed(fast, range, rate, ids, undefined, false, 'overwrite');
+  expect(overwritten.clips.at(-1)?.sourceStart).toBeCloseTo(10.45);
+  expect(fast.clips.at(-1)?.sourceStart).toBe(10);
+});
+
+const shape = {
+  sourceStart: 2,
+  sourceEnd: 10,
+  inSeconds: 0.4,
+  outSeconds: 0.8,
+  curve: 'smooth',
+} as const;
+
+it('plans one continuous ramp across cuts in the same take and preserves both lock modes', () => {
+  const range = { start: 2, end: 10 };
+  const divided = divideClip(track, first.id, 2.3125, identities());
+  const clock = rangeSpeedMotion(divided, range)!;
+  expect(clock).toMatchObject({ sourceStart: 2, sourceEnd: 10, holdSeconds: 0, duration: 8 });
+  expect(rangeSpeedMotion(montage, range)).toBeUndefined();
+  const gap = {
+    ...divided,
+    clips: divided.clips.map((clip, i) => ({ ...clip, start: clip.start + i })),
+  };
+  expect(rangeSpeedMotion(gap, range)).toBeUndefined();
+  const smooth = SpeedRamp.create(shape, { mode: 'speed', rate: 4 });
+  expect(() => previewRangeSpeed(gap, range, 4, 'ripple', smooth.store())).toThrow(
+    'discontinuous-motion'
+  );
+  const fixed = SpeedRamp.create(shape, { mode: 'duration', duration: 2 });
+  expect(fixed.profile.rate).toBeCloseTo(37 / 7, 12);
+  for (const ramp of [smooth, fixed]) {
+    const { rate, seconds } = ramp.profile;
+    const planned = previewRangeSpeed(divided, range, rate, 'ripple', ramp.store());
+    const row = changeSpeed(divided, range, rate, ids, undefined, false, 'ripple', ramp.store());
+    expect(row.clips.map(({ id: _id, ...rest }) => rest)).toEqual(
+      planned.layout.clips.map(({ id: _id, ...rest }) => rest)
+    );
+    expect(row.clips[1]?.ramp?.windowEnd).toBe(row.clips[2]?.ramp?.windowStart);
+    const at = trackClock(row.clips);
+    expect(at(2.2 + seconds)?.address.sourceTime).toBeCloseTo(10.2, 12);
+    if (ramp === smooth) {
+      expect(seconds).toBeCloseTo(2.45, 12);
+      expect(at(2.2)?.address.sourceTime).toBeCloseTo(2.3125, 12);
+      const linear = ramp.withCurve('linear');
+      expect(linear.requested).toEqual(ramp.requested);
+      expect(linear.profile.seconds).toBe(ramp.profile.seconds);
+      const selection = { start: 2, end: 2 + seconds };
+      const revised = changeSpeed(
+        row,
+        selection,
+        rate,
+        ids,
+        undefined,
+        false,
+        'ripple',
+        linear.store()
+      );
+      expect(trackClock(revised.clips)(2.2)?.address.sourceTime).toBeCloseTo(2.35, 12);
+      const flat = changeSpeed(row, selection, rate, ids);
+      expect(flat.clips.some((clip) => !!clip.ramp)).toBe(false);
+      expect(trackClock(flat.clips)(4.2)?.address.sourceTime).toBeCloseTo(10.2, 12);
+    }
+  }
+});
+
+it('reports real overwrite losses and preserves the gap when a slower ramp shortens', () => {
+  const initial = { start: 2, end: 10 };
+  const fast = changeSpeed(track, initial, 4, ids);
+  const range = { start: 2, end: 4 };
+  const ramp = SpeedRamp.create(shape, { mode: 'speed', rate: 4 }).store();
+  expect(() => previewRangeSpeed(fast, range, 4, 'free', ramp)).toThrow('occupied-clip');
+  const preview = previewRangeSpeed(fast, range, 4, 'overwrite', ramp);
+  expect(preview.layout.removed).toMatchObject([{ start: 4, end: 4.45 }]);
+  const erased = changeSpeed(fast, range, 4, ids, undefined, false, 'overwrite', ramp);
+  expect(erased.clips.at(-1)?.sourceStart).toBeCloseTo(10.45, 12);
+  const moved = changeSpeed(fast, range, 4, ids, undefined, false, 'shift', ramp);
+  expect(trackClock(moved.clips)(4.65)?.address.sourceTime).toBeCloseTo(10.2, 12);
+  const stretched = planStretch(moved, moved.clips[1]!, 'end', -0.45, 'ripple')!;
+  expect(stretched.clip.rate).toBeCloseTo(37 / 7, 12);
+  expect(stretched.clip.ramp).toMatchObject({ mode: 'speed', inSeconds: 0.4, outSeconds: 0.8 });
+  expect(stretched.layout.clips[2]!.start).toBeCloseTo(4, 12);
+  const slow = changeSpeed(track, initial, 0.5, ids);
+  const slowdown = SpeedRamp.create(shape, { mode: 'speed', rate: 0.5 }).store();
+  for (const spacing of ['ripple', 'shift'] as const) {
+    const result = changeSpeed(
+      slow,
+      { start: 2, end: 18 },
+      0.5,
+      ids,
+      undefined,
+      false,
+      spacing,
+      slowdown
+    );
+    const at = trackClock(result.clips);
+    expect(at(spacing === 'ripple' ? 17.6 : 18.2)?.address.sourceTime).toBeCloseTo(10.2, 12);
+    if (spacing === 'shift') expect(at(17.6)).toBeUndefined();
+  }
 });

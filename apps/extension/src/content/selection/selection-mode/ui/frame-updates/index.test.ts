@@ -285,7 +285,12 @@ describe('selection-mode ui frame updates', () => {
     expect(cancelButton.isConnected).toBe(true);
     expect(cancelButton.style.display).toBe('');
 
+    const unsubscribe = vi.fn();
+    dom.disposeTheme = unsubscribe;
     cleanupSelectionModeDom(dom);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(dom.disposeTheme).toBeUndefined();
+    expect(dom.paintedDragRect).toBeUndefined();
 
     expect(closeSelectionCaptureActionMenuMock).toHaveBeenCalledTimes(2);
 

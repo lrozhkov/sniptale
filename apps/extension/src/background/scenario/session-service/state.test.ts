@@ -30,7 +30,10 @@ import {
   getMutableScenarioSurface,
   hydrateScenarioSessionState,
   persistScenarioSessionState,
+  recoverPendingScenarioAssets,
 } from './state';
+import { createScenarioSessionServiceRuntime } from './runtime';
+import { ScenarioSessionService } from './service/index';
 import { createDefaultScenarioSessionState, createDefaultScenarioSurfaceState } from './helpers';
 import { createStoredPendingScenarioCapture, createStoredScenarioTabState } from './test-support';
 
@@ -63,71 +66,149 @@ beforeEach(() => {
   deletePendingScenarioAssetMock.mockResolvedValue(undefined);
 });
 
-it('deletes pending capture assets that have no persisted owner after hydrate', async () => {
+it('hydrates without listing or deleting pending assets', async () => {
   listPendingScenarioAssetsMock.mockResolvedValue([createPendingAsset('orphaned-asset', 7)]);
-
-  await hydrateScenarioSessionState(createState());
-
-  expect(deletePendingScenarioAssetMock).toHaveBeenCalledWith('orphaned-asset');
-});
-
-it('keeps only pending capture assets whose id and tab match persisted state', async () => {
-  const pendingCapture = createStoredPendingScenarioCapture();
-  readStoredScenarioSessionsMock.mockResolvedValue(
-    new Map([
-      [
-        12,
-        createStoredScenarioTabState({
-          captureMode: 'manual',
-          pendingCapture,
-          projectId: null,
-          projectName: null,
-        }),
-      ],
-    ])
-  );
-  listPendingScenarioAssetsMock.mockResolvedValue([
-    createPendingAsset(pendingCapture.pendingAssetId, 12),
-    createPendingAsset('wrong-tab-asset', 99),
-  ]);
-
   const state = createState();
   await hydrateScenarioSessionState(state);
-
-  expect(state.pendingCaptures.get(12)).toEqual(pendingCapture);
-  expect(deletePendingScenarioAssetMock).toHaveBeenCalledTimes(1);
-  expect(deletePendingScenarioAssetMock).toHaveBeenCalledWith('wrong-tab-asset');
+  const runtime = createScenarioSessionServiceRuntime();
+  await runtime.getSession(7);
+  await runtime.getSurface(8);
+  await runtime.getRestoreSnapshot(9, 0);
+  expect(runtime.sessions.size).toBe(0);
+  expect(runtime.surfaces.size).toBe(0);
+  expect(listPendingScenarioAssetsMock).not.toHaveBeenCalled();
+  expect(deletePendingScenarioAssetMock).not.toHaveBeenCalled();
+  expect(writeStoredScenarioSessionsMock).not.toHaveBeenCalled();
 });
 
-it('keeps hydrated state usable when pending-asset inventory cannot be read', async () => {
+it('skips ownership checks for empty inventory', async () => {
+  await new ScenarioSessionService().recoverPendingAssets();
+  expect(readStoredScenarioSessionsMock).not.toHaveBeenCalled();
+  expect(deletePendingScenarioAssetMock).not.toHaveBeenCalled();
+});
+
+it('deletes only assets without a persisted or active owner on explicit recovery', async () => {
+  const pendingCapture = createStoredPendingScenarioCapture();
   const stored = createStoredScenarioTabState({
     captureMode: 'manual',
     projectId: null,
     projectName: null,
+    pendingCapture,
   });
   readStoredScenarioSessionsMock.mockResolvedValue(new Map([[12, stored]]));
-  listPendingScenarioAssetsMock.mockRejectedValue(new Error('inventory failed'));
-  const state = createState();
+  listPendingScenarioAssetsMock.mockResolvedValue([
+    createPendingAsset(pendingCapture.pendingAssetId, 99),
+    createPendingAsset('live', 7),
+    createPendingAsset('orphan', 12),
+  ]);
+  const runtime = createScenarioSessionServiceRuntime();
+  runtime.pendingCaptures.set(7, { ...pendingCapture, pendingAssetId: 'live' });
+  await recoverPendingScenarioAssets(runtime);
+  expect(readStoredScenarioSessionsMock).toHaveBeenCalledWith({ requireCompleteOwnership: true });
+  expect(deletePendingScenarioAssetMock).toHaveBeenCalledExactlyOnceWith('orphan');
+  expect(writeStoredScenarioSessionsMock).not.toHaveBeenCalled();
+});
 
-  await expect(hydrateScenarioSessionState(state)).resolves.toBeUndefined();
+it('rechecks owners after inventory and keeps reads independent of pending deletion', async () => {
+  const service = new ScenarioSessionService();
+  const pendingCapture = createStoredPendingScenarioCapture();
+  const inventory = Promise.withResolvers<ReturnType<typeof createPendingAsset>[]>();
+  const started = Promise.withResolvers<void>();
+  const deletion = Promise.withResolvers<void>();
+  listPendingScenarioAssetsMock.mockReturnValueOnce(inventory.promise);
+  deletePendingScenarioAssetMock.mockImplementationOnce(() => {
+    started.resolve();
+    return deletion.promise;
+  });
+  const recovery = service.recoverPendingAssets();
+  expect(listPendingScenarioAssetsMock).toHaveBeenCalledOnce();
+  const stored = createStoredScenarioTabState({
+    captureMode: 'manual',
+    projectId: null,
+    projectName: null,
+    pendingCapture,
+  });
+  readStoredScenarioSessionsMock.mockResolvedValue(new Map([[12, stored]]));
+  inventory.resolve([
+    createPendingAsset(pendingCapture.pendingAssetId, 12),
+    createPendingAsset('orphan', 7),
+  ]);
+  await started.promise;
+  try {
+    expect(await service.getSession(12)).toEqual(stored.session);
+    expect(await service.getSurface(12)).toEqual(stored.surface);
+    expect((await service.getRestoreSnapshot(7, 0)).session.enabled).toBe(false);
+    expect(deletePendingScenarioAssetMock).toHaveBeenCalledExactlyOnceWith('orphan');
+    expect(writeStoredScenarioSessionsMock).not.toHaveBeenCalled();
+  } finally {
+    deletion.resolve();
+    await recovery;
+  }
+});
 
-  expect(state.sessions.has(12)).toBe(true);
+it('waits for a staged capture to finish before checking its ownership', async () => {
+  const runtime = createScenarioSessionServiceRuntime();
+  const capture = createStoredPendingScenarioCapture();
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const publishing = runtime.runPersistedWrite(async () => {
+    started.resolve();
+    await resume.promise;
+    runtime.pendingCaptures.set(7, capture);
+  });
+  await started.promise;
+  listPendingScenarioAssetsMock.mockResolvedValue([createPendingAsset(capture.pendingAssetId, 7)]);
+  const recovery = recoverPendingScenarioAssets(runtime);
+  await Promise.resolve();
+  expect(readStoredScenarioSessionsMock).not.toHaveBeenCalled();
+  resume.resolve();
+  await Promise.all([publishing, recovery]);
   expect(deletePendingScenarioAssetMock).not.toHaveBeenCalled();
 });
 
-it('continues orphan cleanup when one pending-asset deletion fails', async () => {
-  listPendingScenarioAssetsMock.mockResolvedValue([
-    createPendingAsset('failed-asset', 7),
-    createPendingAsset('deleted-asset', 8),
-  ]);
+it('defers cleanup when listing or ownership fails and allows a later retry', async () => {
+  const service = new ScenarioSessionService();
+  listPendingScenarioAssetsMock
+    .mockRejectedValueOnce(new Error('inventory failed'))
+    .mockResolvedValue([createPendingAsset('orphan', 7)]);
+  readStoredScenarioSessionsMock.mockRejectedValueOnce(new Error('incomplete'));
+  await expect(service.recoverPendingAssets()).rejects.toThrow('inventory failed');
+  await expect(service.recoverPendingAssets()).rejects.toThrow('incomplete');
+  expect(deletePendingScenarioAssetMock).not.toHaveBeenCalled();
+  await service.recoverPendingAssets();
+  expect(deletePendingScenarioAssetMock).toHaveBeenCalledExactlyOnceWith('orphan');
+});
+
+it('retries failed cleanup without deleting an adopted asset', async () => {
+  const capture = createStoredPendingScenarioCapture();
+  const adopted = createPendingAsset(capture.pendingAssetId, 7);
+  const retry = createPendingAsset('retry', 8);
+  listPendingScenarioAssetsMock
+    .mockResolvedValueOnce([adopted, retry, createPendingAsset('removed', 9)])
+    .mockResolvedValueOnce([adopted, retry]);
   deletePendingScenarioAssetMock
     .mockRejectedValueOnce(new Error('delete failed'))
-    .mockResolvedValueOnce(undefined);
-
-  await expect(hydrateScenarioSessionState(createState())).resolves.toBeUndefined();
-
-  expect(deletePendingScenarioAssetMock).toHaveBeenCalledTimes(2);
-  expect(deletePendingScenarioAssetMock).toHaveBeenCalledWith('deleted-asset');
+    .mockRejectedValueOnce(new Error('delete failed'));
+  const service = new ScenarioSessionService();
+  await service.recoverPendingAssets();
+  expect(deletePendingScenarioAssetMock).toHaveBeenCalledTimes(3);
+  expect(deletePendingScenarioAssetMock).toHaveBeenCalledWith('removed');
+  readStoredScenarioSessionsMock.mockResolvedValue(
+    new Map([
+      [
+        7,
+        createStoredScenarioTabState({
+          captureMode: 'manual',
+          projectId: null,
+          projectName: null,
+          pendingCapture: capture,
+        }),
+      ],
+    ])
+  );
+  await service.recoverPendingAssets();
+  expect(deletePendingScenarioAssetMock).toHaveBeenCalledTimes(4);
+  expect(deletePendingScenarioAssetMock).toHaveBeenLastCalledWith('retry');
 });
 
 it('serializes persisted state and owns mutable session and surface creation', async () => {

@@ -92,6 +92,9 @@ it('admits v5 through the manifest and shared envelope reader while refusing his
     })
   ).toThrow('require library-folders-v5');
   expect(() => parseManifestV6({ ...manifest, layout: 'library-folders-v8' })).toThrow(
+    'folders are missing'
+  );
+  expect(() => parseManifestV6({ ...manifest, layout: 'library-folders-v9' })).toThrow(
     'Unsupported'
   );
 });

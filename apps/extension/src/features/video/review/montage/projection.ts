@@ -5,6 +5,7 @@ import {
   changesBackground,
   defaultBackgroundTransition,
   compositionBounds,
+  compositionPadding,
   compositionItem,
   compositionAutomatic,
   compositionSolo,
@@ -181,12 +182,7 @@ export function createSequenceProjection(
       }
     const solo = composition && scene && compositionSolo(composition, scene);
     const grouped = !!composition && placements.some((cell) => cell.ownerId !== cell.trackId);
-    const padding =
-      scene?.edges ??
-      scene?.padding ??
-      composition?.initial.edges ??
-      composition?.initial.padding ??
-      0;
+    const padding = compositionPadding(composition, scene);
     const gap = scene?.gap ?? composition?.initial.gap ?? 0;
     return placements.map((placement) => {
       const { trackId } = placement;
@@ -350,7 +346,7 @@ export function createSequenceProjection(
         // Interpolate the actual painted windows when fit changes, not their empty letterboxes.
         const window = (entry: typeof cell) => {
           const box = entry.placement;
-          if (fit === toFit || fitOf(entry) === 'cover') return box;
+          if (value.clip.framing?.fit || fit === toFit || fitOf(entry) === 'cover') return box;
           const source = value.source;
           const rect = resolveDecoratedMediaFrame({
             frame: {
@@ -377,7 +373,7 @@ export function createSequenceProjection(
           };
         };
         const panel = interpolateCameraScreen(window(cell), window(target), eased);
-        if (fit !== toFit) fit = 'cover';
+        if (!value.clip.framing?.fit && fit !== toFit) fit = 'cover';
         pose.placement =
           incoming.transition.type === 'shrink' &&
           (!sameReviewValue(cell.placement, target.placement) ||
@@ -400,7 +396,10 @@ export function createSequenceProjection(
       const element: CompositionItem | undefined = presenter
         ? { id: track.id }
         : (item ??
-          (value.appearance.windowHeader ||
+          (value.clip.framing ||
+          left?.clip.framing ||
+          right?.clip.framing ||
+          value.appearance.windowHeader ||
           value.transition?.from.windowHeader ||
           value.transition?.to.windowHeader ||
           left?.appearance.windowHeader ||

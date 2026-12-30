@@ -1,4 +1,9 @@
-import { workspaceStorageHead, workspaceStorageRows } from '../review-workspaces/storage-format';
+import { readSpeedRamps } from '../../../features/video/review/speed-ramp-storage';
+import {
+  prepareRampWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../review-workspaces/storage-format';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +16,7 @@ import { createGuideProject } from '../../../features/scenario/project/public';
 import { createScenarioProjectEntry } from '../scenario/projects/entry';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import {
+  reviewWorkspaceUsageKeys,
   withReviewWorkspaceUsage,
   withVideoProjectUsage,
   usageReferenceKey,
@@ -215,5 +221,39 @@ it('shows the Montage project that retains an original only in history', async (
   expect(await readIndexedProjectUsage(media.id)).toEqual([
     { id: video.id, kind: 'video', name: video.project.name, primary: false },
   ]);
+  expect(getAll).not.toHaveBeenCalled();
+});
+
+it('uses complete ramp snapshots for active and retained placements', async () => {
+  const id = 'recording:one';
+  rows['media_library'] = [{ ...media, id, source: { kind: 'recording', recordingId: 'one' } }];
+  const show = (cursor: 1 | 2) => {
+    const snapshot = prepareRampWorkspaceStorage(
+      { ...sequenceBackupWorkspace(cursor), formatVersion: 7 },
+      reviewWorkspaceUsageKeys
+    );
+    if (!snapshot) throw new Error('Invalid ramp fixture');
+    rows['video_workspaces'] = [
+      withRowReferenceMetadata(snapshot.head, [rowReferenceKey('media', id)]),
+    ];
+    rows['video_workspace_history'] = snapshot.rows;
+  };
+  show(2);
+  expect(await readIndexedProjectUsage(id, true)).toMatchObject([
+    { kind: 'review', primary: false, historyOnly: true },
+  ]);
+  expect(await readIndexedProjectUsage(id, false, readSpeedRamps)).toEqual([]);
+  expect(await readIndexedProjectUsage(id, true, readSpeedRamps)).toMatchObject([
+    { kind: 'review', primary: false, historyOnly: true },
+  ]);
+  show(1);
+  expect(await readIndexedProjectUsage(id, true, readSpeedRamps)).toMatchObject([
+    { kind: 'review', primary: true },
+  ]);
+  rows['video_workspace_history']!.pop();
+  await expect(readIndexedProjectUsage(id, true)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(readIndexedProjectUsage(id, true, readSpeedRamps)).rejects.toMatchObject({
+    code: 'invalid',
+  });
   expect(getAll).not.toHaveBeenCalled();
 });

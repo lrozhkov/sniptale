@@ -299,6 +299,34 @@ it('refuses nonfinite source geometry without changing the source layers', () =>
   expect(layer).toEqual(before);
 });
 
+it('retains the transformed arrowhead outside the shaft and canvas', () => {
+  const clip = createShapeClip();
+  clip.shapeType = 'ARROW';
+  clip.style.strokeWidth = 2;
+  clip.rectangle = { id: 'arrow', fullFrame: false, duration: 1, enabled: true, headSize: 48 };
+  const layer: VideoCompositionVisualLayer = {
+    clip,
+    clipId: clip.id,
+    kind: 'shape',
+    x: 5,
+    y: 1,
+    width: 10,
+    height: 2,
+    rotation: 0,
+    opacity: 1,
+    zIndex: 0,
+    renderState: IDENTITY_TRANSITION_VISUAL_STATE,
+  };
+  const bounds = resolveCompositionPaintBounds({
+    context: context(),
+    layers: [layer],
+    output,
+    rasterScale: 1,
+  });
+  expect(bounds.x).toBeLessThanOrEqual(15 - 48);
+  expect(bounds.y).toBeLessThanOrEqual(2 - 24);
+});
+
 it('paints a fading arrow with the same alpha on the shaft, overlap and head', () => {
   const canvas = document.createElement('canvas');
   canvas.width = 120;
@@ -496,7 +524,8 @@ it('retains the physical camera shadow vector through Fit raster scaling and ful
     const ctx = canvas.getContext('2d')!;
     ctx.scale(rasterScale, rasterScale);
     const physical: { x: number; y: number }[] = [];
-    const prototype = Object.getPrototypeOf(ctx);
+    const prototype: CanvasRenderingContext2D = Object.getPrototypeOf(ctx);
+    const shadowY = vi.spyOn(prototype, 'shadowOffsetY', 'set');
     const fill = prototype.fill;
     const capture = vi.spyOn(prototype, 'fill').mockImplementation(function (
       this: CanvasRenderingContext2D,
@@ -538,14 +567,23 @@ it('retains the physical camera shadow vector through Fit raster scaling and ful
           ],
         ])
       );
+      // The 90 degree turn maps local Y to negative X with a twofold scale.
+      expect(shadowY).toHaveBeenCalledWith((-7 * scale) / 2);
     } finally {
+      shadowY.mockRestore();
       capture.mockRestore();
     }
     expect(physical).toHaveLength(1);
     return physical[0]!;
   };
-  for (const vector of [draw(0.3, 10 / 3), draw(1, 1)]) {
-    expect(vector.x).toBeCloseTo(7, 8);
+  for (const [scale, rasterScale] of [
+    [0.3, 10 / 3],
+    [1, 1],
+  ] as const) {
+    const vector = draw(scale, rasterScale);
+    // Canvas stores the matrix and local offset separately in single precision.
+    const x = Math.fround(2 * rasterScale) * Math.fround((7 * scale) / 2);
+    expect(vector.x).toBeCloseTo(x, 8);
     expect(vector.y).toBeCloseTo(0, 8);
   }
 });

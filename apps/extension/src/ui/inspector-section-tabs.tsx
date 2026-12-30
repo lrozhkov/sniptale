@@ -94,6 +94,7 @@ function measureTrackActiveLabelClipped(
 /** Horizontal section navigation shared by track and scenario inspectors. */
 export function InspectorSectionTabs({
   Button,
+  disabled,
   dataUi,
   id,
   value,
@@ -106,6 +107,7 @@ export function InspectorSectionTabs({
 }: {
   Button: ComponentType<ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>;
   dataUi?: string;
+  disabled?: boolean | undefined;
   id: string;
   value: string;
   items: readonly { id: string; label: string; icon: ComponentType<{ size?: number }> }[];
@@ -403,7 +405,7 @@ export function InspectorSectionTabs({
         currentItems,
         trackLayoutRef.current,
         trackFitClipped.current,
-        false
+        committedValue.current !== value
       )
     );
   }, [isTrack, trackWorkspaceVisible, trackLayout, value, itemsKey, labelsKey, id]);
@@ -529,7 +531,7 @@ export function InspectorSectionTabs({
         data-expanded-labels={isDefault && expandedLabels ? 'true' : undefined}
         data-multirow={isDefault && items.length > 8 ? 'true' : undefined}
         onKeyDown={(event) => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          if (disabled || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
           event.stopPropagation();
           const index = items.findIndex((item) => item.id === value);
@@ -564,6 +566,7 @@ export function InspectorSectionTabs({
               <Button
                 id={`${id}-${sectionId}-tab`}
                 role="tab"
+                disabled={disabled}
                 aria-selected={value === sectionId}
                 aria-controls={`${id}-${sectionId}`}
                 tabIndex={value === sectionId ? 0 : -1}

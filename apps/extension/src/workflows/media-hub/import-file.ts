@@ -118,26 +118,51 @@ function loadVideoFileMetadata(file: File, signal: AbortSignal): Promise<VideoFi
   });
 }
 
+const COMPLETED_ATTEMPTS_LIMIT = 200;
+const completedImportAttempts = new Map<string, string>();
+
+function recordCompletedAttempt(attemptId: string | undefined, id: string): string {
+  if (!attemptId) return id;
+  if (completedImportAttempts.size >= COMPLETED_ATTEMPTS_LIMIT) {
+    const oldest = completedImportAttempts.keys().next().value;
+    if (oldest !== undefined) completedImportAttempts.delete(oldest);
+  }
+  completedImportAttempts.set(attemptId, id);
+  return id;
+}
+
+interface ImportLocalMediaOptions {
+  /** Stable attempt key so retrying after a lost response reuses the already-saved ID. */
+  attemptId?: string | undefined;
+  /** Recheck the caller's access before publication or disclosure of a saved ID. */
+  assertCurrent?: () => void;
+}
+
 export async function importLocalMediaFile(
   file: File,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: ImportLocalMediaOptions
 ): Promise<string | undefined> {
+  if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
+  const existing = options?.attemptId ? completedImportAttempts.get(options.attemptId) : undefined;
+  if (existing) {
+    options?.assertCurrent?.();
+    return existing;
+  }
   const mimeType = requireMediaImportMimeType(file);
   const createdAt = resolveMediaImportCreatedAt(file);
   const typedBlob = file.type === mimeType ? file : file.slice(0, file.size, mimeType);
-  if (mimeType.startsWith('image/')) {
+  if (mimeType.startsWith('image/') || mimeType.startsWith('audio/')) {
     if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
-    await saveProjectAssetSafely(crypto.randomUUID(), typedBlob, mimeType, file.name, createdAt);
-    return;
-  }
-  if (mimeType.startsWith('audio/')) {
-    if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
-    await saveProjectAssetSafely(crypto.randomUUID(), typedBlob, mimeType, file.name, createdAt);
-    return;
+    const id = crypto.randomUUID();
+    options?.assertCurrent?.();
+    await saveProjectAssetSafely(id, typedBlob, mimeType, file.name, createdAt);
+    return recordCompletedAttempt(options?.attemptId, id);
   }
   const metadata = await loadVideoFileMetadata(file, signal);
   if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
   const id = crypto.randomUUID();
+  options?.assertCurrent?.();
   await saveRecordingsBatchSafely([
     {
       blob: typedBlob,
@@ -148,5 +173,5 @@ export async function importLocalMediaFile(
       mimeType,
     },
   ]);
-  return id;
+  return recordCompletedAttempt(options?.attemptId, id);
 }

@@ -66,13 +66,20 @@ it('negotiates cursor and event formats independently', () => {
   expect(supportsNativeRecordingHistory(eventsOnly, 'cursor')).toBe(false);
 });
 
-it('offers both durable history formats to Native peers', () => {
-  expect(
-    createNativeHelloMessage({ extensionId: 'test', extensionVersion: '1.0.0' }).capabilities
-  ).toEqual([
-    'desktop-settings-v1',
-    'durable-media-ack-v1',
-    'cursor-trajectory-v1',
-    'recording-events-v1',
-  ]);
+it('advertises recording sets alongside render jobs and both history formats', () => {
+  for (const connectionIntent of ['automatic', 'user-requested'] as const) {
+    const hello = createNativeHelloMessage({
+      extensionId: 'test',
+      extensionVersion: '1.0.0',
+      connectionIntent,
+    });
+    expect(hello.capabilities).toEqual([
+      'desktop-settings-v1',
+      'durable-media-ack-v1',
+      'cursor-trajectory-v1',
+      'recording-events-v1',
+      'render-jobs-v1',
+      'recording-set-v1',
+    ]);
+  }
 });

@@ -1,7 +1,9 @@
+import { lstatSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { dirname, join, resolve as resolvePath } from 'node:path';
+import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
 
+import { transformAxeSource } from '../../../tooling/release/package/axe-static.mjs';
 import type { Plugin as EsbuildPlugin } from 'esbuild';
 import postcss from 'postcss';
 import type { Plugin } from 'vite';
@@ -38,6 +40,50 @@ export function createZodRuntimeFallbackPlugin(): Plugin {
     name: 'sniptale:zod-runtime-fallback',
     enforce: 'pre',
     transform: transformZodCompiler,
+  };
+}
+
+/** Use a separate extension output graph for each Vite worker. */
+export function extensionWorkerOptions(repositoryRoot: string) {
+  return {
+    format: 'iife' as const,
+    rollupOptions: { cwd: repositoryRoot },
+    plugins: () => [createZodRuntimeFallbackPlugin()],
+  };
+}
+
+function isAxeInput(repositoryRoot: string, id: string): boolean {
+  const file = resolvePath(repositoryRoot, 'node_modules/axe-core/axe.js');
+  if (file.replaceAll('\\', '/') !== id.replaceAll('\\', '/')) return false;
+  if (realpathSync(file) !== file || !lstatSync(file).isFile()) {
+    throw new Error('Expected the regular axe-core file from the workspace installation.');
+  }
+  return true;
+}
+
+/** Adapt the original CommonJS module before Vite wraps it. Keep the notice in minified chunks. */
+export function createStaticAxePlugin(repositoryRoot: string): Plugin {
+  let notice = '';
+  let axeId = '';
+  return {
+    name: 'sniptale:static-axe',
+    apply: 'build',
+    enforce: 'pre',
+    transform(source, id) {
+      if (!id.endsWith('axe.js') || !isAxeInput(repositoryRoot, id)) return null;
+      const code = transformAxeSource(source);
+      axeId = id;
+      notice = source.slice(0, source.indexOf('*/') + 2);
+      return { code, map: { mappings: '' } };
+    },
+    generateBundle(_options, bundle) {
+      if (!notice) return;
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !chunk.moduleIds.includes(axeId)) continue;
+        // Oxc removes comments in release mode. Appending leaves source mappings intact.
+        if (!chunk.code.includes(notice)) chunk.code += '\n' + notice + '\n';
+      }
+    },
   };
 }
 
@@ -94,6 +140,10 @@ export function createReleaseSafeDependencyAliasPlugin(repositoryRoot: string): 
   return {
     name: 'sniptale:release-safe-dependency-aliases',
     setup(build) {
+      build.onLoad({ filter: /[\\/]axe-core[\\/]axe\.js$/ }, async ({ path }) => {
+        if (!isAxeInput(repositoryRoot, path)) return;
+        return { contents: transformAxeSource(await readFile(path, 'utf8')), loader: 'js' };
+      });
       build.onLoad(
         { filter: /[\\/]zod[\\/]v4[\\/]core[\\/](?:compile|doc)\.js$/ },
         async (args) => ({
@@ -208,12 +258,21 @@ export function createInlineCssTextPlugin(appRoot: string): EsbuildPlugin {
           resolveDir: args.resolveDir || appRoot,
         });
         if (resolved.errors.length > 0) return { errors: resolved.errors };
-        return { namespace: 'sniptale-inline-css', path: resolved.path };
+        // esbuild emits the namespace and path into both JavaScript and source maps.
+        return {
+          namespace: 'sniptale-inline-css',
+          path: relative(appRoot, resolved.path).split(sep).join('/'),
+          pluginData: resolved.path,
+        };
       });
-      build.onLoad({ filter: /\.css$/, namespace: 'sniptale-inline-css' }, async (args) => ({
-        contents: `export default ${JSON.stringify(await buildInlineCssText(args.path))};`,
-        loader: 'js',
-      }));
+      build.onLoad({ filter: /\.css$/, namespace: 'sniptale-inline-css' }, async (args) => {
+        const source: unknown = args.pluginData;
+        if (typeof source !== 'string') throw new Error('Missing resolved inline CSS source');
+        return {
+          contents: `export default ${JSON.stringify(await buildInlineCssText(source))};`,
+          loader: 'js',
+        };
+      });
     },
   };
 }

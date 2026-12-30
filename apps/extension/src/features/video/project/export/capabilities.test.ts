@@ -103,13 +103,13 @@ it('drops MP4 codec state when MP4 is unavailable or not selected', () => {
   });
 });
 
-it('preserves adaptive mode through codec normalization and container switching', () => {
-  const adaptive = { ...createSettings(), fps: 60, frameRateMode: 'adaptive' as const };
-  expect(normalizeVideoProjectExportSettings(adaptive)).toMatchObject({
+it('preserves legacy mode through codec normalization and container switching', () => {
+  const legacy = { ...createSettings(), fps: 60, frameRateMode: 'constant' as const };
+  expect(normalizeVideoProjectExportSettings(legacy)).toMatchObject({
     fps: 60,
-    frameRateMode: 'adaptive',
+    frameRateMode: 'constant',
   });
-  expect(
-    mergeVideoProjectExportSettings(adaptive, { format: VideoExportFormat.WEBM })
-  ).toMatchObject({ fps: 60, frameRateMode: 'adaptive', webmVideoCodec: VideoWebmCodec.VP9 });
+  expect(mergeVideoProjectExportSettings(legacy, { format: VideoExportFormat.WEBM })).toMatchObject(
+    { fps: 60, frameRateMode: 'constant', webmVideoCodec: VideoWebmCodec.VP9 }
+  );
 });

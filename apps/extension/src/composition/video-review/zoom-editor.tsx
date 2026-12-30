@@ -1,5 +1,4 @@
-import { createGraphicSelection } from './annotation-effects-editor';
-import type { SpeedInterval } from '../../ui/key-speed';
+import { reviewSegmentSourceTime } from '../../features/video/review/time-segment';
 import { useReviewRemoval } from './review-removal';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
@@ -473,7 +472,11 @@ function addZoomAt(
     (segment) => segment.kind !== 'cut' && at >= segment.resultStart && at < segment.resultEnd
   );
   if (args.timeMap && !part) return null;
-  const sourceAt = part ? part.sourceStart + (at - part.resultStart) * part.rate : at;
+  const sourceAt = part
+    ? part.kind === 'freeze'
+      ? part.sourceStart
+      : reviewSegmentSourceTime(part, at)
+    : at;
   const sourceRegions = args.timeMap
     ? args.zoom.regions.map((region) => ({
         ...region,
@@ -581,7 +584,6 @@ export function useReviewZoomPreview<
 /** One zoom-editing workflow owner: region selection, updates, and the stage focus overlay. */
 export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const [previewChanges] = useState(createFocusPreview);
-  const [speedGraph] = useState(createGraphicSelection<SpeedInterval>);
   const setDraft = previewChanges.write;
   const [insertionType, setInsertionType] = useState<ReviewFocusType>('zoom');
   const [drawing, setDrawing] = useState(false);
@@ -974,7 +976,6 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     return true;
   };
   return {
-    speedGraph,
     insertionType,
     setInsertionType,
     drawing,

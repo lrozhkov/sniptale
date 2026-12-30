@@ -95,7 +95,9 @@ it.each(['segmented', 'toggle'] as const)(
   }
 );
 
-it('does not dispatch changes through a disabled toggle', () => {
+it('keeps the clipped toggle value readable without enabling a disabled toggle', () => {
+  vi.stubGlobal('ResizeObserver', undefined);
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(120);
   const change = vi.fn();
   act(() =>
     root.render(
@@ -110,6 +112,9 @@ it('does not dispatch changes through a disabled toggle', () => {
   );
   const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]');
   if (!toggle) throw new Error('Missing toggle');
+  const value = document.getElementById(toggle.getAttribute('aria-describedby')!);
+  expect(value?.textContent).toBe('Off');
+  expect(value?.title).toBe('Off');
   act(() => toggle.click());
   expect(change).not.toHaveBeenCalled();
 });

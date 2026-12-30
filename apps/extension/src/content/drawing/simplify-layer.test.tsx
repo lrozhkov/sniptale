@@ -309,6 +309,7 @@ it.each([false, true])(
       const mask = host.querySelector<HTMLElement>('[data-ui="content.drawing.simplify-private"]');
       expect(mask).not.toBeNull();
       expect(mask?.style.backdropFilter).toBe('blur(2px)');
+      expect(mask?.style.borderColor).toBe('rgb(37, 99, 235)');
       expect(host.querySelector('[data-ui="content.drawing.simplify-pending"]') === null).toBe(
         suppressed
       );

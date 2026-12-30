@@ -1,3 +1,4 @@
+import { chooseInspectorValue, openPreviewDiagnostics } from '../support/inspector-utilities';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -547,12 +548,13 @@ for (const declined of [false, true]) {
         .toBeGreaterThan(4);
       await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
       const panel = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
-      await panel
-        .getByRole('button', { name: label('editor.scene.previewRenderer'), exact: true })
-        .click();
-      await page
-        .getByRole('option', { name: label('editor.scene.previewRendererLegacy'), exact: true })
-        .click();
+      await openPreviewDiagnostics(panel);
+      await chooseInspectorValue(
+        page,
+        panel,
+        label('editor.scene.previewRenderer'),
+        label('editor.scene.previewRendererLegacy')
+      );
       await seek(1.02);
       await expect.poll(clock).toBeGreaterThan(1);
       await expect.poll(clock).toBeLessThan(1.1);
@@ -801,13 +803,14 @@ test('Declined focus source keeps paused and live pixels', async ({ page }, info
     expect(await persistedFocus(page)).toEqual(selected);
     const restored = await snapshot();
     await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
-    await dialog
-      .locator('[data-ui="gallery.videoReview.previewInspector"]')
-      .getByRole('button', { name: label('editor.scene.previewRenderer'), exact: true })
-      .click();
-    await page
-      .getByRole('option', { name: label('editor.scene.previewRendererLegacy'), exact: true })
-      .click();
+    const panel = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
+    await openPreviewDiagnostics(panel);
+    await chooseInspectorValue(
+      page,
+      panel,
+      label('editor.scene.previewRenderer'),
+      label('editor.scene.previewRendererLegacy')
+    );
     await dialog
       .locator('[data-ui="gallery.videoReview.zoomLane"] [role="button"]')
       .first()
@@ -941,13 +944,14 @@ test('Standard focus waits for the selected native frame after remount', async (
     const interval = sourceReferenceInterval(fixture, target);
     expect(interval.timestamp).toBe(1.8);
     await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
-    await dialog
-      .locator('[data-ui="gallery.videoReview.previewInspector"]')
-      .getByRole('button', { name: label('editor.scene.previewRenderer'), exact: true })
-      .click();
-    await page
-      .getByRole('option', { name: label('editor.scene.previewRendererLegacy'), exact: true })
-      .click();
+    const panel = dialog.locator('[data-ui="gallery.videoReview.previewInspector"]');
+    await openPreviewDiagnostics(panel);
+    await chooseInspectorValue(
+      page,
+      panel,
+      label('editor.scene.previewRenderer'),
+      label('editor.scene.previewRendererLegacy')
+    );
     await page.evaluate(() => {
       const arm: unknown = Reflect.get(window, 'sniptaleArmStaleFocusFrame');
       if (typeof arm !== 'function') throw new Error('Stale-frame injection is unavailable.');

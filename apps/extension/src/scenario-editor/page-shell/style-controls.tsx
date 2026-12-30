@@ -5,17 +5,14 @@ import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { RotateCcw, Palette, LayoutTemplate, ScanLine } from 'lucide-react';
 import { GuideInspectorGroup } from './inspector';
 import type { Translate } from '../../platform/i18n';
-import { guideDocumentStyle } from './document-appearance';
+import { guideDocumentStyle, type GuideFontSample } from './document-appearance';
+import { ScenarioFontField } from './fonts';
 
 const choices = {
   theme: [
     ['paper', 'appearancePaper'],
     ['warm', 'appearanceWarm'],
     ['graphite', 'appearanceGraphite'],
-  ],
-  font: [
-    ['sans', 'appearanceSans'],
-    ['serif', 'appearanceSerif'],
   ],
   density: [
     ['compact', 'appearanceCompact'],
@@ -81,12 +78,14 @@ function StyleChoice<T extends string>({
 /** Compact fields emit only the edited key, so unmodified values keep inheriting. */
 export function GuideStyleFields({
   style,
+  sample = { text: '' },
   nested = false,
   disabled,
   onChange,
   t,
 }: {
   style: GuideStyle;
+  sample?: GuideFontSample | undefined;
   nested?: boolean;
   disabled: boolean;
   onChange: (patch: Partial<GuideStyle>) => void;
@@ -108,13 +107,13 @@ export function GuideStyleFields({
           t={t}
           segmented
         />
-        <StyleChoice
-          label={t('scenario.editor.appearanceFont')}
+        <ScenarioFontField
+          editor="guide"
+          {...sample}
+          disabled={disabled}
           value={style.font}
-          options={choices.font}
           onChange={(font) => onChange({ font })}
           t={t}
-          segmented
         />
         <div className="guide-style-accent" title={t('scenario.editor.appearanceAccentHint')}>
           <WorkspaceColorField

@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { createTempRoot, importFresh, initGitRepo, withCwd } from '../test-support/test-helpers';
 import { createObservabilityRun } from '../runtime/observability/run.mjs';
 import { createCloseoutBuildHandoffEnv, parseCloseoutOptions } from './closeout.mjs';
+
+import { PRODUCT_DIAGNOSTIC_LABELS } from '../composition/catalog/contract.mjs';
 
 const ignoreExecutionContract = () => {};
 
@@ -219,6 +221,7 @@ it('skips checkpoint before build when the current diff has fresh green checkpoi
     ['QA checkpoint', 'skipped'],
     ['Full build', 'ok'],
   ]);
+  expect(result.steps[0]?.skipReasonId).toBe('fresh-proof-reused');
   expect(calls).toEqual(['checkpoint-state', 'handoff', 'build:--commit -m Closeout commit']);
 });
 
@@ -244,6 +247,62 @@ it('runs a fresh commit build even when a legacy local build state would match',
 
   expect(result.buildArgs).toEqual(['--commit', '-m', 'Closeout commit']);
   expect(calls).toEqual(['checkpoint-state', 'handoff', 'build:--commit -m Closeout commit']);
+});
+
+it('passes the current run to an embedded checkpoint and refuses to build after input drift', async () => {
+  const { runCloseout } = await import('./closeout.mjs');
+  const refreshRepositoryContext = vi.fn();
+  const buildStepCollector = vi.fn();
+  const result = await runCloseout({
+    argv: ['-m', 'Changing input'],
+    producerRunId: 'closeout-current-attempt',
+    contextCollector: closeoutContext,
+    checkpointStateAsserter: () => {
+      throw new Error('no prior checkpoint');
+    },
+    refreshRepositoryContext,
+    checkpointRunner: async (request) => {
+      expect(request.producerRunId).toBe('closeout-current-attempt');
+      expect(request.refreshRepositoryContext).toBe(refreshRepositoryContext);
+      return {
+        ...checkpointResult(false),
+        executionMode: 'harness-only',
+        steps: [
+          okStep('Format'),
+          okStep('Harness QA'),
+          { label: 'Wrapper lifecycle', status: 'blocked' as const, detail: 'QA inputs changed' },
+        ],
+      };
+    },
+    buildStepCollector,
+  });
+  expect(result.executionMode).toBe('executed-harness-only-checkpoint-only');
+  expect(buildStepCollector).not.toHaveBeenCalled();
+});
+
+it('keeps embedded product diagnostics separate from approval and build', async () => {
+  const { runCloseout } = await import('./closeout.mjs');
+  const buildStepCollector = vi.fn();
+  const result = await runCloseout({
+    argv: ['-m', 'No proof'],
+    contextCollector: closeoutContext,
+    checkpointStateAsserter: () => {
+      throw new Error('no prior checkpoint');
+    },
+    checkpointRunner: async () => ({
+      ...checkpointResult(false),
+      executionMode: 'product-diagnostics',
+      steps: [
+        okStep('Format'),
+        { label: 'Harness QA', status: 'failed' as const },
+        ...PRODUCT_DIAGNOSTIC_LABELS.map(okStep),
+      ],
+    }),
+    buildStepCollector,
+  });
+  expect(result.executionMode).toBe('executed-product-diagnostics-checkpoint-only');
+  expect(result.readyForBuild).toBe(false);
+  expect(buildStepCollector).not.toHaveBeenCalled();
 });
 
 it('does not run build when checkpoint fails', async () => {

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import * as htmlSource from '../../workflows/video/preview-html-source';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createManualPresentationOwner } from './preview-presentation-session';
 import {
@@ -1658,4 +1660,103 @@ it('arms cadence experiment in test-e2e direct builds, honors query overrides, a
     directPresentation: true,
     buildOptIn: false,
   });
+});
+
+it('uses a private HTML decoder at the mapped ramp sample without a VideoDecoder', async () => {
+  const { host, video } = createCameraWindowGpuFixture();
+  vi.stubGlobal('VideoDecoder', undefined);
+  const acquire = vi.fn(async () => ({
+    bindings: new Map([
+      [
+        'source',
+        {
+          source: { sourceWidth: 2, sourceHeight: 2, draw: vi.fn() },
+          target: 0.59375,
+          timestamp: 0.58,
+          url: 'src',
+          membership: 'packet-floor' as const,
+        },
+      ],
+    ]),
+    release: vi.fn(),
+  }));
+  const dispose = vi.fn();
+  vi.spyOn(htmlSource, 'createPreviewHtmlSourceProvider').mockReturnValue({
+    acquire,
+    dispose,
+    retainSources: vi.fn(),
+  });
+  const scene = createCameraWindowScene({ pastX: 0.4, activeEndX: 0.8, futureX: 0.6 });
+  const description = makeDescription(scene, { playing: true });
+  const ramp = SpeedRamp.create(
+    { sourceStart: 0, sourceEnd: 3, curve: 'smooth', inSeconds: 1, outSeconds: 0 },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  const input = {
+    host: { current: host },
+    video: { current: video },
+    sourceIdentity: 'src',
+    playing: true,
+    scene,
+    preferences: { renderer: 'gpu', frameRate: '30', pausedQuality: 'same' },
+    cut: {
+      file: new File([], 'clip.webm'),
+      duration: 3,
+      time: 0.5,
+      edits: [
+        {
+          id: 'speed',
+          kind: 'speed',
+          start: 0,
+          end: 3,
+          requestedStart: 0,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+          ramp,
+        },
+      ],
+    },
+    readPosition: () => ({
+      epoch: 1,
+      mapRevision: 1,
+      resultTime: 0.5,
+      source: { kind: 'video', sourceTime: 0.59375, mediaTime: 0.59375, segmentId: 'video:0' },
+      media: { sourceId: 'src', time: 0 },
+    }),
+    sourceToResult: (value: number) => value,
+  };
+  const cut = { read: vi.fn(() => null), retry: vi.fn(), current: null, plans: [] };
+  const owner = createManualPresentationOwner(
+    (() => ({ input, cut, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  try {
+    owner.update(description, 1, false);
+    const hooks = io.presentation.mock.lastCall![0];
+    const request = {
+      scene: description,
+      time: 0.5,
+      generation: '1',
+      quality: 'selected' as const,
+    };
+    const signal = new AbortController().signal;
+    const prep = await hooks.prepare(request, signal);
+    const frame = await hooks.capture(prep.value, hooks.sampleTime(request), signal, request);
+    expect(acquire).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ time: 0.59375, sourceTimeGrid: { start: 0, end: 3 } })],
+      signal
+    );
+    expect(video.currentTime).toBe(0);
+    frame.release();
+    prep.release();
+  } finally {
+    owner.dispose();
+    host.remove();
+  }
+  expect(dispose).toHaveBeenCalledOnce();
 });

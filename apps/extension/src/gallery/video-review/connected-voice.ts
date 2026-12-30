@@ -91,7 +91,9 @@ export function connectedVoice(
       return (await read()).proposal;
     },
     cancel() {
-      if (current) void call({ action: 'cancel', job: current }).catch(() => undefined);
+      if (!current) return false;
+      void call({ action: 'cancel', job: current }).catch(() => undefined);
+      return true;
     },
     discard(ids: string[]) {
       return call({ action: 'discard', ids });
@@ -102,7 +104,8 @@ export function connectedVoice(
       ids: readonly string[],
       remember: (take: RemoteTake) => void,
       progress: (value: number) => void,
-      file?: File
+      file?: File,
+      direct = false
     ) {
       signal.throwIfAborted();
       let status: VoiceJob | undefined;
@@ -124,7 +127,8 @@ export function connectedVoice(
       }
       signal.throwIfAborted();
       for (const take of state.previews)
-        if (ids.includes(take.textSnapshot.textId)) remember({ ...take, remote: true });
+        if (!!take.direct === direct && ids.includes(take.textSnapshot.textId))
+          remember({ ...take, remote: true });
       if (status?.reason && status.code)
         throw new AudioJobProviderError(status.reason, status.code);
       if (status?.error && status.error !== 'cancelled') throw Error(status.error);

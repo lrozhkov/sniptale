@@ -10,7 +10,7 @@
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   transition: all 0.2s ease;
   font-family: inherit;
   height: 28px;

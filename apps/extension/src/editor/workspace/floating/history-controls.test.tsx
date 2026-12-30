@@ -3,6 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { translate } from '../../../platform/i18n';
 import { EditorFloatingToolHistoryControls } from './history-controls';
 
 const mocks = vi.hoisted(() => ({
@@ -83,6 +84,22 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it('shows platform commands only for available history actions', () => {
+  render();
+  const undo = query(HISTORY + '.undo');
+  const redo = query(HISTORY + '.redo');
+  expect(undo.getAttribute('aria-keyshortcuts')).toBe('Control+Z');
+  expect(redo.getAttribute('aria-keyshortcuts')).toBe('Control+Shift+Z');
+  expect(undo.dataset['hintDescription']).toBeUndefined();
+
+  render({ history: { canUndo: false, canRedo: false, index: 0 } });
+  expect(undo.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(redo.hasAttribute('aria-keyshortcuts')).toBe(false);
+  expect(undo.title).toBe(translate('editor.toolbar.undo'));
+  expect(undo.dataset['hintDescription']).toBe(translate('editor.toolbar.undoUnavailableReason'));
+  expect(redo.dataset['hintDescription']).toBe(translate('editor.toolbar.redoUnavailableReason'));
 });
 
 it('projects the measured docking decisions without remounting the history or autosave controls', () => {

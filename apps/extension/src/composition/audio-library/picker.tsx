@@ -8,7 +8,13 @@ import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
-import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import type { PickerMedia } from '../library-preview/catalog';
+import {
+  PickerDirectories,
+  PickerFolderTree,
+  PickerResultPath,
+  type FolderNavigation,
+} from '../../ui/library-folders';
 import { formatDurationLabel } from '../audio-recording/format';
 import { translate, useAppLocale } from '../../platform/i18n';
 import { useAudioLibraryState } from './state';
@@ -27,7 +33,7 @@ export interface AudioLibraryPickerProps {
   playingId: string | null;
   loadingId: string | null;
   error?: string | null;
-  unavailable(item: MediaLibraryItem): string | null;
+  unavailable(item: PickerMedia): string | null;
 }
 
 /** Native modal traps focus; its children use the existing product drawer and theme owners. */
@@ -84,6 +90,7 @@ function MusicLibraryContent(props: AudioLibraryPickerProps) {
     pending.current = true;
     setBusy(id);
     setFailure(null);
+    state.cancel();
     props.onStopPreview();
     try {
       await action();
@@ -121,50 +128,67 @@ function MusicLibraryContent(props: AudioLibraryPickerProps) {
           )}
         </div>
       )}
-      <div
-        className="min-h-0 flex-1 overflow-y-auto p-4"
-        aria-busy={busy !== null || state.status === 'loading'}
-        data-ui="music.library.list"
-      >
-        {state.status === 'loading' && (
-          <p role="status">{translate('gallery.videoReview.musicLoading')}</p>
-        )}
-        {state.status === 'failed' && (
-          <div role="alert">
-            <p>{translate('gallery.videoReview.musicListFailed')}</p>
-            <ContentToolbarButton tone="outline" className="shrink-0" onClick={state.retry}>
-              {translate('gallery.videoReview.musicRetry')}
-            </ContentToolbarButton>
+      <div className="flex min-h-0 flex-1">
+        {state.folders.enabled && (
+          <div className="w-48 overflow-auto p-2">
+            <PickerFolderTree navigation={state.folders} />
           </div>
         )}
-        {state.status === 'ready' && state.visible.length === 0 && (
-          <p>{translate('gallery.videoReview.musicEmpty')}</p>
-        )}
-        {state.status === 'ready' && (
-          <ul className="space-y-2" aria-label={translate('gallery.videoReview.musicAll')}>
-            {state.visible.map((item) => (
-              <MusicLibraryRow
-                key={item.id}
-                item={item}
-                reason={props.unavailable(item)}
-                playing={props.playingId === item.id}
-                loading={props.loadingId === item.id}
-                busy={busy !== null}
-                adding={busy === item.id}
-                onListen={() => {
-                  if (props.playingId === item.id) props.onStopPreview();
-                  else {
-                    setFailure(null);
-                    void props
-                      .onPreview(item.id)
-                      .catch(() => setFailure(translate('gallery.videoReview.musicFailed')));
+        <div
+          className="min-h-0 flex-1 overflow-y-auto p-4"
+          aria-busy={busy !== null || state.status === 'loading'}
+          data-ui="music.library.list"
+        >
+          {state.status === 'loading' && (
+            <p role="status">{translate('gallery.videoReview.musicLoading')}</p>
+          )}
+          {state.status === 'failed' && (
+            <div role="alert">
+              <p>{translate('gallery.videoReview.musicListFailed')}</p>
+              <ContentToolbarButton tone="outline" className="shrink-0" onClick={state.retry}>
+                {translate('gallery.videoReview.musicRetry')}
+              </ContentToolbarButton>
+            </div>
+          )}
+          {state.status === 'ready' && (
+            <PickerDirectories navigation={state.folders} empty={!state.visible.length} />
+          )}
+          {state.status === 'ready' &&
+            state.visible.length === 0 &&
+            !state.folders.directories.length && (
+              <p>{translate('gallery.videoReview.musicEmpty')}</p>
+            )}
+          {state.status === 'ready' && (
+            <ul className="space-y-2" aria-label={translate('gallery.videoReview.musicAll')}>
+              {state.visible.map((item) => (
+                <MusicLibraryRow
+                  key={item.id}
+                  item={item}
+                  navigation={state.folders}
+                  reason={
+                    item.remote?.conflict
+                      ? translate('shared.libraryPicker.conflict')
+                      : props.unavailable(item)
                   }
-                }}
-                onAdd={() => void run(item.id, () => props.onSelect(item.id))}
-              />
-            ))}
-          </ul>
-        )}
+                  playing={props.playingId === (item.folderItem?.id ?? item.id)}
+                  loading={props.loadingId === (item.folderItem?.id ?? item.id)}
+                  busy={busy !== null}
+                  adding={busy === item.id}
+                  onListen={() => {
+                    if (props.playingId === (item.folderItem?.id ?? item.id)) props.onStopPreview();
+                    else {
+                      setFailure(null);
+                      void state
+                        .withAudio(item.id, props.onPreview)
+                        .catch(() => setFailure(translate('gallery.videoReview.musicFailed')));
+                    }
+                  }}
+                  onAdd={() => void run(item.id, () => state.withAudio(item.id, props.onSelect))}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -174,7 +198,14 @@ function MusicLibraryHeader(props: {
   label: string;
   state: Pick<
     ReturnType<typeof useAudioLibraryState>,
-    'views' | 'viewId' | 'setViewId' | 'query' | 'setQuery' | 'setComposing' | 'applyQuery'
+    | 'views'
+    | 'viewId'
+    | 'setViewId'
+    | 'query'
+    | 'setQuery'
+    | 'setComposing'
+    | 'applyQuery'
+    | 'folders'
   >;
   busy: string | null;
   onClose(): void;
@@ -185,6 +216,7 @@ function MusicLibraryHeader(props: {
   return (
     <>
       <MediaLibraryHeader
+        navigation={state.folders}
         title={props.label}
         dataUi="music.library"
         menuClassName="sniptale-parameter-menu"
@@ -240,6 +272,7 @@ function MusicLibraryHeader(props: {
 }
 
 function MusicLibraryRow({
+  navigation,
   item,
   reason,
   playing,
@@ -249,7 +282,8 @@ function MusicLibraryRow({
   onListen,
   onAdd,
 }: {
-  item: MediaLibraryItem;
+  item: PickerMedia;
+  navigation: FolderNavigation;
   reason: string | null;
   playing: boolean;
   loading: boolean;
@@ -276,6 +310,7 @@ function MusicLibraryRow({
         <p className="truncate text-sm" title={item.filename}>
           {item.filename}
         </p>
+        <PickerResultPath item={item} navigation={navigation} />
         {reason && <p className="text-xs text-[var(--sniptale-color-text-secondary)]">{reason}</p>}
       </div>
       <span className="shrink-0 text-xs text-[var(--sniptale-color-text-secondary)]">

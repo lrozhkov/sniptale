@@ -133,13 +133,20 @@ export function collectHarnessFreshnessStep(
   }
 
   try {
-    harnessStateAsserter(context, consumerLabel);
-    return createOkStep(
+    const receipt = harnessStateAsserter(context, consumerLabel);
+    const step = createOkStep(
       'Harness QA',
       (context.harnessInventoryTargetFiles ?? []).length > 0
         ? 'fresh qa:release-harness stamp; inventory owner validators passed'
         : 'fresh qa:release-harness stamp'
     );
+    if (!receipt) return step;
+    const { producerRunId, targetCount } = receipt;
+    const scope = targetCount === 1 ? '1 harness target' : `${targetCount} harness targets`;
+    return {
+      ...step,
+      summary: `Reused qa:release-harness run ${producerRunId} (passed, ${scope})`,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {

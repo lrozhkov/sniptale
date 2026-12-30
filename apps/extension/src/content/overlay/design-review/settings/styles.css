@@ -174,7 +174,7 @@
   background: var(--sniptale-color-field);
   color: var(--sniptale-color-text-secondary);
   font: var(--sniptale-font-weight-interface, 400) 12px / 18px var(--sniptale-font-interface);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
 }
 
 [data-ui='content.design-review.settings']

@@ -1,57 +1,43 @@
 # WSL setup and recovery
 
-This document owns the supported WSL environment and recovery procedure. QA commands belong in the [operator handbook](operator-handbook.md), and wrapper behavior belongs in [wrapper-summary.md](wrapper-summary.md).
+Use a Linux checkout and the repository toolchain for development. Add Chromium for browser checks. Real window capture also needs a window manager. See the [operator handbook](operator-handbook.md) for QA commands.
 
 ## Required state
 
-Keep the repository, `node_modules`, temporary files, and Playwright browsers on the WSL Linux filesystem. Node, npm, and npx must resolve to Linux binaries from one pinned runtime. Remove Windows Node paths and Windows profile variables from the repository shell.
+Keep the checkout, `node_modules`, temporary files and Playwright browsers on the WSL Linux filesystem. Avoid Windows mounts such as `/mnt/c`. Preserve uncommitted changes before moving a checkout. Install dependencies again on Linux. Do not copy `node_modules` from Windows.
 
-Use `/tmp` for `TMPDIR`, `TMP`, and `TEMP`. A repository-dedicated distribution may disable Windows interop in `/etc/wsl.conf`.
-
-Check the environment:
-
-```bash
-which python3 node npm npx
-node -p "process.platform + ' ' + process.arch"
-npm config list
-```
-
-The repository path must not be under `/mnt/c`. `process.platform` must be `linux`.
+Use a Linux shell without Windows Node paths or Windows profile variables. Set `TMPDIR`, `TMP` and `TEMP` to `/tmp`. A dedicated WSL distribution can disable Windows interop in `/etc/wsl.conf`.
 
 ## Install
 
-Install base tools:
+On an Ubuntu distribution, install the base tools. Use a shell with `nvm` available. Run the remaining commands from the repository root.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential curl git python3 python3-pip xvfb
-```
-
-Install the Node version from [`.nvmrc`](../../.nvmrc). Install the locked npm package and normalize its reviewed dependency replacements:
-
-```bash
+sudo apt-get install -y build-essential curl git python3 python3-pip
+export TMPDIR=/tmp TMP=/tmp TEMP=/tmp
 nvm install
 nvm use
+node -p "process.platform + ' ' + process.arch"
+```
+
+The locked environment uses `linux x64`. [`.nvmrc`](../../.nvmrc) selects Node. [package.json](../../package.json) declares the npm version. Both must match [toolchain.lock.json](../../tooling/configs/ci/toolchain.lock.json).
+
+Install the dedicated npm toolchain before the root dependencies. The normalization step checks the lock, applies the npm adapter and checks the installed packages. Use the system npm for the first command. If the process stops before completion, repeat all steps with the system npm.
+
+```bash
 npm ci --ignore-scripts --prefix tooling/configs/ci/npm
 node tooling/ci/npm-runtime.mjs tooling/configs/ci/npm tooling/configs/ci/toolchain.lock.json
-mkdir -p ~/.local/bin
-SNIPTALE_NODE_BIN="$(dirname "$(nvm which)")"
-SNIPTALE_NPM_BIN="$PWD/tooling/configs/ci/npm/node_modules/.bin"
-ln -sf "$SNIPTALE_NODE_BIN/node" ~/.local/bin/node
-ln -sf "$SNIPTALE_NPM_BIN/npm" ~/.local/bin/npm
-ln -sf "$SNIPTALE_NPM_BIN/npx" ~/.local/bin/npx
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$PWD/tooling/configs/ci/npm/node_modules/.bin:$PATH"
 hash -r
+which python3 node npm npx
+node tooling/ci/npm-runtime.mjs tooling/configs/ci/npm tooling/configs/ci/toolchain.lock.json --check-environment
 node tooling/ci/runtime-parity.mjs
 ```
 
-The runtime-parity command checks Node, npm, npx, executable paths, and their shared npm root against [`toolchain.lock.json`](../../tooling/configs/ci/toolchain.lock.json).
+Check the Linux paths and versions in the parity report. The `node` command must resolve to the active runtime. Both `npm` and `npx` must resolve to the same npm package. In a new shell, select the same Node runtime and restore the checkout's npm path before use.
 
-Add `~/.local/bin` to the login-shell `PATH`. Update all three links together when the runtime or repository path changes.
-
-Clone or copy the repository into the Linux filesystem. Preserve uncommitted work before migration. Do not copy `node_modules` between operating systems.
-
-Install repository dependencies:
+Install root dependencies from the existing lockfile.
 
 ```bash
 npm ci --ignore-scripts
@@ -61,59 +47,67 @@ node node_modules/@ast-grep/cli/postinstall.js
 npm run prepare
 ```
 
-The root manifest permits the install script for the exact locked canvas version. Other dependency scripts remain disabled.
+The [bootstrap code](../../tooling/ci/local-project-bootstrap.mjs) checks the modified Mediabunny files and native tools. The root manifest permits the install script for the locked canvas version. Keep other dependency scripts disabled. Do not regenerate `package-lock.json` during setup.
 
-Do not remove or regenerate `package-lock.json` during setup. Install optional local agent files separately with `npm run agents:install`. Maintainers refresh their archive with `npm run agents:pack`.
-
-The repository npm policy owns release-age admission. For an evidenced urgent security fix younger than the configured window, exclude only the exact package for one install command. Do not commit an exclusion to `.npmrc`.
+[Repository npm policy](../../.npmrc) sets a minimum release age. For a documented urgent security fix inside that window, restrict the exclusion to one package and one install command. Substitute the exact package and version. Keep exclusions out of `.npmrc`.
 
 ```bash
 npm install '<package>@<exact-version>' --min-release-age-exclude='<package>'
 ```
 
+## Repository agent setup
+
+Git excludes the local instructions and skills. Set up each new clone or authorized worktree before an agent starts work there.
+
+1. [Install dependencies](#install) in the new checkout.
+2. Run `npm run agents:install` from its root. The [installer](../../tooling/agent-tooling/install.mjs) reads the [archive](../agent-tooling/agent-tooling.zip) from this revision.
+3. Read `AGENTS.md`. Check that `DESIGN.md`, `.agents/README.md` and the skills under `.agents/skills/` are present.
+
+You can repeat the command when the files match. If local files differ, the installer reports the conflicts before it writes any files. Preserve local changes and compare the copies. Do not force replacement during setup.
+
+Maintainers use `npm run agents:pack` to update the archive after intentional changes to the kit. Keep the local files out of Git.
+
 ## Browser smoke prerequisites
 
 ```bash
+sudo apt-get install -y xvfb
 npm run qa:e2e:install
 npm run qa:e2e:install:deps
 ```
 
-`xvfb` supplies a display when WSL has none. The package scripts install Playwright browsers under `.playwright-browsers/`.
+The browser scripts use `.playwright-browsers/`. Xvfb provides a virtual display when WSL has none. For tools that start Chromium directly, set `export PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"`.
 
 ## Native window recording acceptance
 
-The discard acceptance spec requires a window manager for real X11 window capture. Bare Xvfb does not supply the window state that Chromium requires. Install `twm` and `x11-utils` if the display has no window manager. Use this command after `npm run qa:e2e:build`:
+The [recording discard scenario](../../tooling/test/e2e/extension-critical/extension-critical-recording-discard.spec.ts) checks real X11 windows. Xvfb alone provides no window manager. The [native probe](../../tooling/test/e2e/support/recording-native-probe.ts) uses `xwininfo` to check window titles before selection. Camera cases use a separate browser profile with test devices.
+
+For a virtual display without a window manager, install `twm` and `x11-utils`. Build the harness once for unchanged inputs. Use this command for the window capture check.
 
 ```bash
-printf '%s\n' 'RandomPlacement' 'NoGrabServer' 'NoTitle' 'TitleFont "fixed"' 'MenuFont "fixed"' 'IconFont "fixed"' 'ResizeFont "fixed"' 'IconManagerFont "fixed"' > /tmp/sniptale-twmrc
+sudo apt-get install -y twm x11-utils
+npm run qa:e2e:build
 PLAYWRIGHT_BROWSERS_PATH=.playwright-browsers SNIPTALE_EXTENSION_BUILD_DIR=.tmp/e2e-builds/test PLAYWRIGHT_HEADLESS=0 xvfb-run -a sh -c '
-  LC_ALL=C twm -f /tmp/sniptale-twmrc &
+  config=$(mktemp) || exit 1
+  printf "%s\n" "RandomPlacement" "NoGrabServer" "NoTitle" "TitleFont \"fixed\"" "MenuFont \"fixed\"" "IconFont \"fixed\"" "ResizeFont \"fixed\"" "IconManagerFont \"fixed\"" > "$config"
+  LC_ALL=C twm -f "$config" &
   wm_pid=$!
-  trap "kill $wm_pid 2>/dev/null || true" EXIT
+  trap "kill $wm_pid 2>/dev/null || true
+        unlink \"$config\"" EXIT
   npm exec playwright test -- tooling/test/e2e/extension-critical/extension-critical-recording-discard.spec.ts --workers=1
 '
 ```
 
-The spec checks the actual capture surface and distinct window identities. It waits for native X11 titles before Chromium selects the next window. Camera cases use a separate browser profile with test devices.
-
 ## Resource overrides
 
-Inspect available resources with `nproc`, `lscpu`, and `free -h`. Use the [operator resource overrides](operator-handbook.md#commands) only after you measure contention. Machine policy checks and clamps the values.
+Check `nproc`, `lscpu` and `free -h` before using [resource flags](operator-handbook.md#commands). Set overrides only for measured contention. Scheduling policy limits the effective values.
 
 ## Recovery
 
-If Windows npm appears in WSL, fix shell configuration until `which node npm npx` returns Linux paths. Then remove `node_modules`. Run the dependency installation procedure again.
-
-If only interactive shells find Node, compare login-shell resolution:
-
-```bash
-bash -lc 'which node npm npx && readlink -f "$(which node)" "$(which npm)" "$(which npx)"'
-```
-
-Fix all three `~/.local/bin` links and the login-shell `PATH` when this command fails.
-
-If a command cannot create temporary files, retry it with `TMPDIR=/tmp TMP=/tmp TEMP=/tmp`.
-
-If Chromium cannot launch, rerun `npm run qa:e2e:install:deps`. For that failure, check `.playwright-browsers/`. Use a normal WSL terminal that permits browser processes and CDP sockets for that recovery.
-
-If a registry-backed audit cannot reach its source, diagnose with `npm ping` and the audit output. Network or tool bootstrap failure is not passing proof and is not a product defect.
+| Symptom | Action |
+| --- | --- |
+| Windows npm or incompatible versions | Fix the shell search path. Repeat the runtime setup and dependency installation. |
+| Commands work only in an interactive shell | Compare the login shell with `bash -lc 'which node npm npx'`. Check the actual executables and npm package root. |
+| Mixed or incomplete Mediabunny files | Repeat the clean root installation and normalization before rebuilding native tools. |
+| Temporary file errors | Check access to `/tmp` and the three temporary directory variables. |
+| Chromium cannot start | Check `.playwright-browsers/` and display access. Repeat `npm run qa:e2e:install:deps` if libraries are missing. Use a terminal that permits browser processes and CDP sockets. |
+| A registry audit cannot connect | Inspect the audit log and `npm ping`. Record the missing check separately from product results. |

@@ -1,6 +1,9 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { DEFAULT_VIDEO_SETTINGS } from '@sniptale/runtime-contracts/video/types/defaults';
-import { VideoResolutionPreset } from '@sniptale/runtime-contracts/video/types/types';
+import {
+  DEFAULT_VIDEO_CURSOR_EFFECT_COLOR,
+  VideoResolutionPreset,
+} from '@sniptale/runtime-contracts/video/types/types';
 import { RECORDING_TOOLBAR_CONTROLS } from '../../../../apps/extension/src/contracts/settings';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { closeExtensionBrowser, launchExtensionBrowser } from '../support/extension-browser-launch';
@@ -1365,13 +1368,12 @@ async function expectCursorSettings(page: Page, popup: Page, info: TestInfo) {
     await open();
     await panel.locator('nav button').nth(choice.section).click();
     const colorField = panel.locator('[data-ui="shared.ui.compact-inspector.color-field"]');
-    if (choice.section === 1) {
-      const accent = await panel.evaluate((element) =>
-        getComputedStyle(element).getPropertyValue('--sniptale-color-accent').trim().toUpperCase()
-      );
+    if (choice.colorKey !== 'dimmingColor') {
       await expect(
         colorField.locator('[data-ui="shared.ui.color-selector.value-trigger"]')
-      ).toHaveAttribute('title', accent);
+      ).toHaveAttribute('title', DEFAULT_VIDEO_CURSOR_EFFECT_COLOR);
+    }
+    if (choice.section === 1) {
       await colorField.locator('[data-ui="shared.ui.color-selector.picker-trigger"]').click();
       const picker = page.locator('[data-ui="shared.ui.color-selector.picker-layer"]');
       await expect(picker).toBeVisible();
@@ -1390,12 +1392,12 @@ async function expectCursorSettings(page: Page, popup: Page, info: TestInfo) {
       await expect(panel).toBeVisible();
       await expect(
         colorField.locator('[data-ui="shared.ui.color-selector.value-trigger"]')
-      ).toHaveAttribute('title', accent);
+      ).toHaveAttribute('title', DEFAULT_VIDEO_CURSOR_EFFECT_COLOR);
       await colorField.locator('[data-ui="shared.ui.color-selector.picker-trigger"]').click();
       await picker.getByRole('textbox', { name: 'HEX', exact: true }).fill(choice.color);
       const alpha = picker
         .locator('[data-ui="shared.ui.color-selector.opacity"]')
-        .getByRole('textbox');
+        .getByRole('spinbutton');
       await alpha.fill('70');
       await alpha.press('Enter');
       await picker.getByRole('button', { name: /^(Apply|Применить)$/u }).click();
@@ -1405,7 +1407,7 @@ async function expectCursorSettings(page: Page, popup: Page, info: TestInfo) {
       await picker.getByRole('textbox', { name: 'HEX', exact: true }).fill(choice.color);
       const alpha = picker
         .locator('[data-ui="shared.ui.color-selector.opacity"]')
-        .getByRole('textbox');
+        .getByRole('spinbutton');
       await alpha.fill('40');
       await alpha.press('Enter');
       await picker.getByRole('button', { name: /^(Apply|Применить)$/u }).click();

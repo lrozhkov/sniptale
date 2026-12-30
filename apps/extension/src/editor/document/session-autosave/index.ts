@@ -69,8 +69,11 @@ export interface EditorSessionAutosaveService {
     getDocument: () => EditorDocument,
     options?: { background?: boolean }
   ) => Promise<void>;
-  /** Prepare a transient native receipt and a guard for an awaited normal-exit intent. */
-  prepareCheckpointExit?: (getDocument: () => EditorDocument) => Promise<EditorCheckpointExit>;
+  /** Save-and-return also saves confirmed manual edits and waits for the Library thumbnail. */
+  prepareCheckpointExit?: (
+    getDocument: () => EditorDocument,
+    intent?: 'save-and-return'
+  ) => Promise<EditorCheckpointExit>;
   persistSnapshot: (getDocument: () => EditorDocument) => Promise<void>;
   saveNow: (getDocument: () => EditorDocument) => Promise<void>;
   isEnabled: () => boolean;
@@ -193,7 +196,8 @@ function createEditorSessionAutosaveActions(
       }
     },
     flushAutosave: (getDocument, options) => flushPendingAutosave(state, getDocument, options),
-    prepareCheckpointExit: (getDocument) => prepareEditorCheckpointExit(state, getDocument),
+    prepareCheckpointExit: (getDocument, intent) =>
+      prepareEditorCheckpointExit(state, getDocument, intent),
     persistSnapshot: (getDocument) => persistAutosaveSnapshot(state, getDocument),
     saveNow: (getDocument) => saveEditorSessionSnapshot(state, getDocument),
     isEnabled: () => state.enabled,

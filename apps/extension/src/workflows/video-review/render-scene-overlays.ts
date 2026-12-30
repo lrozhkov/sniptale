@@ -1,3 +1,4 @@
+import { drawStyledLayer } from '../../features/video/composition/draw/layer-mask';
 import { drawReviewGraphic } from '../../features/video/composition/draw/annotation-graphics';
 import { projectCursorArtwork } from '../../features/video/project/cursor-motion/paint';
 import {
@@ -56,6 +57,8 @@ export function drawReviewSceneOverlays(args: {
   context: CanvasRenderingContext2D;
   canvas: HTMLCanvasElement;
   spotlightScratch: HTMLCanvasElement | null;
+  acquirePlaybackMasks?: Parameters<typeof drawSceneSpotlights>[5];
+  acquireStockMasks?: Parameters<typeof drawSceneSpotlights>[6];
   regions: readonly QuickEditZoomRegion[];
   globalResultTime: number;
   cameraScale: number;
@@ -130,7 +133,9 @@ export function drawReviewSceneOverlays(args: {
         ? quickEditPlaneProjection(spotlightWindow, spotlightWindow, layout.spatial)
         : undefined,
     })),
-    scene.resources
+    scene.resources,
+    args.acquirePlaybackMasks,
+    args.acquireStockMasks
   );
   const borders = evaluateQuickEditBordersAtTime({
     regions: args.regions,
@@ -179,25 +184,48 @@ export function drawReviewSceneOverlays(args: {
     text?.segments
   );
   const projectViewport = spatial && args.projectTrackGraphics && viewportLayers.length > 0;
-  const paintViewport = (target: CanvasRenderingContext2D) => {
+  const paintViewport = (
+    target: CanvasRenderingContext2D,
+    project?: (blend: GlobalCompositeOperation | undefined) => void
+  ) => {
     for (const layer of viewportLayers) {
-      if (layer.kind === 'package')
-        drawReviewAnnotationFrame(target, layer.frame, {
-          x: 0,
-          y: 0,
-          width: canvas.width,
-          height: canvas.height,
-        });
-      else if (text)
-        drawReviewGraphic(
-          target,
-          layer.clip,
-          text.resultTime,
-          text.viewport,
-          canvas,
-          text.segments,
-          text.live
-        );
+      const clip = layer.kind === 'package' ? undefined : layer.clip;
+      const style =
+        layer.kind === 'package' ? layer.frame.instance.layerStyle : layer.clip.layerStyle;
+      project?.(style?.blend);
+      let paintStyle = style;
+      if (project && style?.blend) {
+        paintStyle = style.mask || style.combine ? { ...style } : undefined;
+        if (paintStyle) delete paintStyle.blend;
+      }
+      drawStyledLayer(
+        target,
+        scene.resources,
+        paintStyle,
+        layer.matte,
+        text?.viewport ?? canvas,
+        canvas,
+        (paint) => {
+          if (layer.kind === 'package')
+            drawReviewAnnotationFrame(paint, layer.frame, {
+              x: 0,
+              y: 0,
+              width: canvas.width,
+              height: canvas.height,
+            });
+          else if (text)
+            drawReviewGraphic(
+              paint,
+              layer.clip,
+              text.resultTime,
+              text.viewport,
+              canvas,
+              text.segments,
+              text.live
+            );
+        },
+        clip && 'kind' in clip ? clip : undefined
+      );
     }
   };
   if (
@@ -234,6 +262,39 @@ export function drawReviewSceneOverlays(args: {
     : null;
   const overlayContext = overlay?.context ?? context;
   const overlayCanvas = canvas;
+  let projectionBlend: GlobalCompositeOperation | undefined;
+  const projectOverlay = () => {
+    if (!overlay || !spatialRenderer || !layout.spatial) return;
+    if (projectionBlend) {
+      context.save();
+      context.globalCompositeOperation = projectionBlend;
+    }
+    try {
+      spatialRenderer.draw(context, {
+        source: overlay.canvas,
+        sourceRect: overlayBounds,
+        output: canvas,
+        base: layout.windowRect,
+        target: computeQuickEditSpatialWindow(layout, background),
+        frame: layout.spatial,
+        sharp: true,
+      });
+    } finally {
+      if (projectionBlend) context.restore();
+    }
+  };
+  const flushOverlay = () => {
+    if (!overlay) return;
+    projectOverlay();
+    projectionBlend = undefined;
+    overlayContext.save();
+    try {
+      overlayContext.resetTransform();
+      overlayContext.clearRect(0, 0, overlay.canvas.width, overlay.canvas.height);
+    } finally {
+      overlayContext.restore();
+    }
+  };
   overlayContext.save();
   try {
     if (overlay) {
@@ -313,11 +374,24 @@ export function drawReviewSceneOverlays(args: {
         overlayContext.restore();
       }
     }
+    let pending = !!(borders.length || clicks.length || cursor);
+    const beginProjection = (blend: GlobalCompositeOperation | undefined) => {
+      // A blended layer must see the video and every preceding projected layer.
+      if (pending && (blend || projectionBlend)) flushOverlay();
+      projectionBlend = blend;
+      pending = true;
+    };
     if (contentLayers.length) {
-      overlayContext.save();
-      try {
-        clipReviewSceneContent(overlayContext, overlayLayout, overlayBackground);
-        for (const layer of contentLayers) {
+      for (const layer of contentLayers) {
+        const blend =
+          layer.kind === 'package'
+            ? layer.frame.instance.layerStyle?.blend
+            : layer.clip.layerStyle?.blend;
+        if (overlay) beginProjection(blend);
+        overlayContext.save();
+        try {
+          clipReviewSceneContent(overlayContext, overlayLayout, overlayBackground);
+          if (!overlay && blend) overlayContext.globalCompositeOperation = blend;
           if (layer.kind === 'package')
             drawReviewAnnotationFrame(overlayContext, layer.frame, overlayLayout.videoTransform);
           else if (text)
@@ -329,12 +403,13 @@ export function drawReviewSceneOverlays(args: {
               overlayLayout.videoTransform,
               text.segments
             );
+        } finally {
+          overlayContext.restore();
         }
-      } finally {
-        overlayContext.restore();
       }
     }
-    if (projectViewport) paintViewport(overlayContext);
+    if (projectViewport) paintViewport(overlayContext, beginProjection);
+    if (projectionBlend && hasContentComment) flushOverlay();
     drawReviewSceneComments(overlayContext, {
       ...scene,
       canvas: overlayCanvas,
@@ -348,15 +423,7 @@ export function drawReviewSceneOverlays(args: {
     overlayContext.restore();
   }
   if (overlay && spatialRenderer && layout.spatial) {
-    spatialRenderer.draw(context, {
-      source: overlay.canvas,
-      sourceRect: overlayBounds,
-      output: canvas,
-      base: layout.windowRect,
-      target: computeQuickEditSpatialWindow(layout, background),
-      frame: layout.spatial,
-      sharp: true,
-    });
+    projectOverlay();
     drawReviewSceneComments(context, {
       ...scene,
       canvas,

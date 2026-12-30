@@ -1,3 +1,4 @@
+import { SpeedRamp } from '../speed-ramp';
 import { expect, it } from 'vitest';
 import { editSequence } from './commands';
 import {
@@ -170,4 +171,60 @@ it('uses exact independent packet keys after fractional ripple edits', () => {
   ]);
   keys[6] = 2.400002;
   expect(sequenceOutput(sequence, keys).cuts).toBeNull();
+});
+
+it('preserves the physical sample timestamp through a neutral fractional split', () => {
+  const split = editSequence(
+    sequenceFixture(),
+    { kind: 'split', trackId: 'screen', clipId: 'a1', time: 0.3 },
+    id
+  );
+  expect(sequenceBoundaries(split, 'A', [0, 0.9, 12])).toEqual([0, 0.9, 12]);
+});
+
+it('requires a rendered picture in both modes even with no other changes to the packets', () => {
+  const source = sequenceFixture();
+  const sequence = editSequence(
+    source,
+    {
+      kind: 'clip-framing',
+      changes: [{ clipId: 'a1', value: { crop: { x: 0, y: 0, width: 1, height: 0.2 } } }],
+    },
+    id
+  );
+  for (const mode of ['advanced', 'basic'] as const) {
+    expect(sequenceOutput(effectiveSequence(sequence, mode), [0, 12])).toMatchObject({
+      native: false,
+      cuts: null,
+      mix: false,
+    });
+  }
+});
+
+it('places shifted keyframes on both sides of a hold inside a ramp', () => {
+  const sequence = sequenceFixture();
+  const clip = sequence.tracks[0]!.clips[0]!;
+  clip.sourceStart = 1;
+  clip.sourceEnd = 4;
+  clip.syncOffset = 1;
+  clip.rate = 2;
+  clip.ramp = SpeedRamp.create(
+    { sourceStart: 1, sourceEnd: 4, inSeconds: 1, outSeconds: 0, curve: 'smooth' },
+    { mode: 'speed', rate: 2 }
+  ).store();
+  clip.holds = [
+    {
+      id: 'hold',
+      at: 2.5,
+      frameTime: 2.5,
+      frameDuration: 1 / 30,
+      duration: 1,
+      shiftCamera: false,
+      shiftAudio: true,
+    },
+  ];
+  expect(sequenceBoundaries(sequence, 'A', [0, 0.59375, 1.5, 2, 3])).toEqual([
+    0, 0.5, 1, 2.25, 2.75,
+  ]);
+  expect(sequenceOutput(sequence)).toMatchObject({ native: false, cuts: null, duration: 2.75 });
 });

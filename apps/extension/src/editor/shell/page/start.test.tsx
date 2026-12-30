@@ -184,18 +184,21 @@ it('uses the current full-resolution presentation rather than an obsolete acquis
   expect(vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]).toBe(current);
 });
 
-it('keeps source pixels as a fallback while the current edited presentation is unavailable', async () => {
+it('shows a placeholder without reading originals when edited previews are unavailable', async () => {
   recentImage(0);
   const original = new Blob(['original']);
   mocks.blob.mockResolvedValue(original);
   await render();
-  expect(vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]).toBe(original);
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
   recentImage(3);
   mocks.presentation.mockResolvedValue({ presentationRevision: 2, thumbnailBlob: original });
   vi.mocked(URL.createObjectURL).mockClear();
   await act(async () => window.dispatchEvent(new Event('focus')));
-  expect(vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]).toBe(original);
-  expect(container.querySelector('section img')?.getAttribute('src')).toBe('blob:preview');
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(container.querySelector('section img')).toBeNull();
+  expect(container.querySelector('header [data-application-mark="image-editor"]')).not.toBeNull();
+  expect(container.querySelector('section [data-application-mark="image-editor"]')).not.toBeNull();
+  expect(mocks.blob).not.toHaveBeenCalled();
 });
 
 it('rejects a preview when the root revision changes during its read', async () => {

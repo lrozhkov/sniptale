@@ -12,6 +12,7 @@ import { translate } from '../../platform/i18n';
 import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
 
 export function BeatFields({
+  selection,
   analyze,
   markers = [],
   position,
@@ -20,6 +21,7 @@ export function BeatFields({
   disabled,
   onChange,
 }: {
+  selection?: readonly [number, (index: number) => void];
   analyze?: Analyzer | undefined;
   markers?: readonly number[] | undefined;
   position: number | undefined;
@@ -28,7 +30,8 @@ export function BeatFields({
   disabled: boolean;
   onChange(markers: number[]): void;
 }) {
-  const [selected, select] = useState(0);
+  const localSelection = useState(0);
+  const [selected, select] = selection ?? localSelection;
   const index = Math.max(0, Math.min(selected, markers.length - 1));
   const marker = markers[index];
   const lower = markers[index - 1],
@@ -46,7 +49,6 @@ export function BeatFields({
   return (
     <div data-ui="audio.beat-markers" className="min-w-0 space-y-1">
       <div className="flex items-center gap-1">
-        <span className="mr-auto text-xs">{translate('gallery.videoReview.beats')}</span>
         {marker !== undefined && (
           <>
             <EditorIconButton
@@ -74,6 +76,7 @@ export function BeatFields({
           variant="utility"
           disabled={disabled || !canAdd}
           title={translate('gallery.videoReview.beatAdd')}
+          className={marker === undefined ? '!w-auto gap-1 px-2' : ''}
           onClick={() => {
             if (!canAdd || at === undefined) return;
             const next = [...markers, at].sort((a, b) => a - b);
@@ -82,6 +85,7 @@ export function BeatFields({
           }}
         >
           <Plus size={15} />
+          {marker === undefined && <span>{translate('gallery.videoReview.beatAdd')}</span>}
         </EditorIconButton>
         {marker !== undefined && (
           <EditorIconButton

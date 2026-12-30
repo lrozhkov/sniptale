@@ -1,5 +1,8 @@
-import { expandAudioProcessing } from '../../audio/effects/catalog';
-import { sequenceFixture } from '../montage/test-support';
+import { SpeedRamp } from '../speed-ramp';
+import { createReviewPrivacy } from '../annotation-effects/shape';
+import { createAudioEffectInstance, expandAudioProcessing } from '../../audio/effects/catalog';
+import { joinedPrivacySequence, sequenceFixture } from '../montage/test-support';
+import { speechLevelsInRange, type ReviewSpeechProcessing } from '../speech-enhancement';
 import { createSequenceAudioPlan, detachSequenceSound } from '../montage/audio';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createQuickEditWatermark } from '../../project/scene/watermark';
@@ -36,6 +39,91 @@ import {
   anchorReviewVisualSource,
   type ReviewVisualPlacement,
 } from '../visual-anchor';
+
+it.each(['basic', 'advanced'] as const)(
+  'normalizes source audio without forcing video rendering or adding a silent track in %s mode',
+  (mode) => {
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = mode;
+    advanced.audio.normalization = 'tutorial-v1';
+    const plan = (originalAudioPresent: boolean, audioProcessingAvailable: boolean) =>
+      resolveQuickEditExportPlan({
+        document: { edits: [], canvasComments: [] },
+        advanced,
+        originalAudioPresent,
+        audioProcessingAvailable,
+        videoRenderAvailable: false,
+      });
+    expect(plan(true, true)).toMatchObject({ kind: 'ready', video: 'copy', audio: 'process' });
+    expect(plan(true, false)).toEqual({ kind: 'unavailable', reasons: ['audio-encoder'] });
+    expect(plan(false, false)).toMatchObject({ kind: 'ready', video: 'copy', audio: 'copy' });
+    delete advanced.audio.normalization;
+    expect(plan(true, false)).toMatchObject({ kind: 'ready', video: 'copy', audio: 'copy' });
+  }
+);
+
+it('shares speech data across separated anchors, preserving attack and release under EQ', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  state.audio.voiceoverSegments = buildReviewTimeMap(6, []);
+  state.audio.voiceover = [
+    {
+      id: 'take',
+      assetId: 'voice',
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      duration: 3,
+      timelineStart: 0,
+      sourceOffset: 4,
+      sourceAnchor: [0, 2, 4].map((start, offset) => ({
+        start,
+        end: start + 1,
+        offset,
+        duration: 1,
+      })),
+      audioProcessing: {
+        version: 1,
+        bypassed: false,
+        effects: [createAudioEffectInstance('eq', 'ba954931-898c-4707-be69-f67ac9995fa4')],
+      },
+    },
+  ];
+  const phrases = [
+    [3, 4],
+    [4, 4.5],
+    [4.8, 5.2],
+    [6, 7],
+    [7, 8],
+  ].map(([start, end]) => ({
+    start: start!,
+    end: end!,
+    gain: 1.1,
+    clarity: true,
+  }));
+  state.audio.speechEnhancement = [{ kind: 'voiceover', id: 'take', denoise: false, phrases }];
+  const effective = resolveQuickEditEffectiveState(state);
+  const levels = phrases.map((phrase) => ({ ...phrase, clarity: false }));
+  for (const clips of [effective.voiceover, buildQuickEditAudioPlan(effective)]) {
+    expect(clips.map((clip) => clip.sourceOffset)).toEqual([4, 5, 6]);
+    const sources = clips.map(
+      (clip) => (clip.audioProcessing as ReviewSpeechProcessing).speechLevels!
+    );
+    expect(new Set(sources).size).toBe(1);
+    expect(
+      clips.map(({ sourceOffset, duration, playbackRate }, index) =>
+        speechLevelsInRange(
+          sources[index]!,
+          sourceOffset,
+          sourceOffset + duration * (playbackRate ?? 1)
+        )
+      )
+    ).toEqual([[levels[1], levels[2]], [levels[2]], [levels[3]]]);
+  }
+  expect(phrases.every((phrase) => phrase.clarity)).toBe(true);
+});
 
 it('mixes an independent voice using its own master and applies a linked take only on the result clock', () => {
   const state = createQuickEditAdvancedState();
@@ -1263,8 +1351,7 @@ it.each(['basic', 'advanced'] as const)(
   }
 );
 
-it('requires audio encoding for active original processing and preserves packet-copy for explicit bypass', async () => {
-  const { createAudioEffectInstance } = await import('../../audio/effects/catalog');
+it('requires audio encoding for active original processing and preserves packet-copy for explicit bypass', () => {
   const advanced = createQuickEditAdvancedState();
   advanced.audio.original.audioProcessing = {
     version: 1,
@@ -2573,3 +2660,159 @@ it(
     ]);
   }
 );
+
+it.each(['basic', 'advanced'] as const)(
+  'applies speech only to the original signal and selects processing for export in %s mode',
+  (mode) => {
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = mode;
+    const phrases = [{ start: 0.1, end: 0.9, gain: 1.5, clarity: false }];
+    advanced.audio.speechEnhancement = [
+      { kind: 'original', id: 'original', denoise: false, phrases },
+    ];
+    const effective = resolveQuickEditEffectiveState(advanced);
+    expect(effective.originalAudio.audioProcessing).toMatchObject({ speechLevels: phrases });
+    expect(advanced.audio.original.audioProcessing).toBeUndefined();
+    expect(
+      resolveQuickEditExportPlan({
+        document: { edits: [], canvasComments: [] },
+        advanced,
+        originalAudioPresent: true,
+        audioProcessingAvailable: true,
+        videoRenderAvailable: false,
+      })
+    ).toMatchObject({ kind: 'ready', video: 'copy', audio: 'process' });
+  }
+);
+
+it('includes the borrowed material only on the matching side of a sequence join', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const area = createReviewPrivacy(2, 3, 0, 'cover');
+  advanced.annotationEffects = { enabled: true, instances: [], shapeClips: [area] };
+  const plan = (start: number, end: number, sequence = joinedPrivacySequence(area)) =>
+    resolveQuickEditExportPlan({
+      document: { sequence, edits: [], canvasComments: [] },
+      advanced,
+      outputRange: { start, end },
+    });
+  const disabled = { kind: 'unavailable', reasons: ['privacy-disabled'] };
+  expect(plan(1.5, 2)).toMatchObject({ kind: 'ready', video: 'render' });
+  area.enabled = false;
+  expect(plan(1.5, 2)).toEqual(disabled);
+  expect(plan(1, 1.5)).toMatchObject({ kind: 'ready' });
+  expect(plan(1.5, 2, joinedPrivacySequence(area, 'fade-black'))).toMatchObject({ kind: 'ready' });
+  area.start = 1;
+  area.end = 2;
+  expect(plan(2, 2.5)).toEqual(disabled);
+  expect(plan(2.5, 3)).toMatchObject({ kind: 'ready' });
+  const other = joinedPrivacySequence(area);
+  const track = other.tracks[0]!;
+  const separate = {
+    ...track,
+    id: 'other',
+    clips: track.clips.map((clip) => ({ ...clip, id: 'other-' + clip.id })),
+    joins: [],
+  };
+  const unbound = { ...track, clips: track.clips.map(({ bindings: _links, ...clip }) => clip) };
+  expect(plan(2, 2.5, { ...other, tracks: [unbound, separate] })).toMatchObject({ kind: 'ready' });
+});
+
+it('includes borrowed split frames in fragment admission on the full result clock', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const area = createReviewPrivacy(2, 3, 0, 'blur');
+  area.enabled = false;
+  advanced.annotationEffects = { enabled: true, instances: [], shapeClips: [area] };
+  const edits = [
+    {
+      id: 'split',
+      kind: 'transition' as const,
+      start: 1.5,
+      end: 2.5,
+      split: 2,
+      requestedStart: 1.5,
+      requestedEnd: 2.5,
+      effect: { type: 'dissolve' as const },
+    },
+  ];
+  const plan = (start: number, end: number) =>
+    resolveQuickEditExportPlan({
+      advanced,
+      document: { edits, canvasComments: [] },
+      outputRange: { start, end },
+      privacyTimeline: { edits, duration: 4 },
+    });
+  expect(plan(1, 1.5)).toMatchObject({ kind: 'ready' });
+  expect(plan(1, 2)).toMatchObject({ kind: 'unavailable', reasons: ['privacy-disabled'] });
+  area.start = 1;
+  area.end = 2;
+  expect(plan(2, 2.5)).toMatchObject({ kind: 'unavailable', reasons: ['privacy-disabled'] });
+  expect(plan(2.5, 3)).toMatchObject({ kind: 'ready' });
+});
+
+it('renders every protected interval, refuses suppressed privacy and leaves adjacent fragments copyable', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const region = createReviewPrivacy(1, 2, 0, 'cover');
+  advanced.annotationEffects = { enabled: true, instances: [], shapeClips: [region] };
+  const plan = (start = 1, end = 2) =>
+    resolveQuickEditExportPlan({
+      document: { edits: [], canvasComments: [] },
+      advanced,
+      outputRange: { start, end },
+    });
+  expect(plan()).toMatchObject({ kind: 'ready', video: 'render' });
+  expect(plan(0, 1)).toMatchObject({ kind: 'ready', video: 'copy' });
+  expect(plan(2, 3)).toMatchObject({ kind: 'ready', video: 'copy' });
+  const disabled = { kind: 'unavailable', reasons: ['privacy-disabled'] };
+  region.enabled = false;
+  expect(plan()).toEqual(disabled);
+  expect(plan(0, 1)).toMatchObject({ kind: 'ready', video: 'copy' });
+  region.enabled = true;
+  advanced.ui.tracks.annotationEffects = false;
+  expect(plan()).toEqual(disabled);
+  advanced.ui.tracks.annotationEffects = true;
+  advanced.ui.mode = 'basic';
+  expect(plan()).toEqual(disabled);
+});
+
+it('keeps constant plateau windows and zero-duration ramps eligible for packet copy', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const plan = (edge: number, start: number, end: number) => {
+    const ramp = SpeedRamp.create(
+      { sourceStart: 0, sourceEnd: 8, curve: 'smooth', inSeconds: edge, outSeconds: edge },
+      { mode: 'speed', rate: 2 }
+    ).store(start, end);
+    return resolveQuickEditExportPlan({
+      document: {
+        edits: [
+          {
+            id: 'speed',
+            kind: 'speed',
+            start,
+            end,
+            requestedStart: start,
+            requestedEnd: end,
+            rate: 2,
+            audio: 'speed',
+            ramp,
+          },
+        ],
+        canvasComments: [],
+      },
+      advanced,
+      videoCopyBoundaries: [0, 2, 6, 8],
+      originalAudioPresent: false,
+      videoRenderAvailable: false,
+    });
+  };
+  expect(plan(0, 0, 8)).toMatchObject({ video: 'copy' });
+  expect(plan(1, 2, 6)).toMatchObject({ video: 'copy' });
+  for (const [start, end] of [
+    [0, 6],
+    [2, 8],
+  ] as const)
+    expect(plan(1, start, end)).toEqual({ kind: 'unavailable', reasons: ['video-encoder'] });
+});

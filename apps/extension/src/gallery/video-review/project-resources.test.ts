@@ -108,10 +108,25 @@ const library = vi.hoisted(() => ({
   metadata: vi.fn(),
   thumbnail: vi.fn(),
   items: vi.fn(),
+  remote: vi.fn((): unknown[] => []),
+  prepare: vi.fn(),
   boundNames: vi.fn(async (): Promise<(readonly [string, { filename: string }])[]> => []),
   catalog: vi.fn(),
   get: vi.fn(),
 }));
+vi.mock('../../composition/library-preview/catalog', async (original) => {
+  const { pickerMediaRows, pickerRemoteId } =
+    await original<typeof import('../../composition/library-preview/catalog')>();
+  return {
+    pickerRemoteId,
+    preparePickerMedia: library.prepare,
+    listPickerMedia: async () =>
+      pickerMediaRows(
+        await library.items(),
+        library.remote() as Parameters<typeof pickerMediaRows>[1]
+      ),
+  };
+});
 vi.mock('../library/items/thumbnails', () => ({ ensureGalleryItemThumbnail: library.thumbnail }));
 vi.mock('../../composition/persistence/media-library', () => ({
   listMediaLibrary: library.items,
@@ -142,14 +157,14 @@ vi.mock('../../composition/background-resources/catalog', () => ({
 it('filters audio views, expires previews and keeps only project references', async () => {
   const session = open();
   const resources = projectResources(session);
-  const item = { kind: 'audio', source: { kind: 'recording' } };
+  const item = { id: 'm', kind: 'audio', source: { kind: 'recording' } };
   library.items.mockResolvedValue([
     item,
     { ...item, lifecycle: { trashedAt: 5 } },
     { kind: 'image', source: { kind: 'project-asset' } },
   ]);
   expect(await resources.read({ kind: 'audio-library' })).toEqual({
-    value: [[item], [{ folderFilter: 'audio' }]],
+    value: [[{ id: 'm', kind: 'audio', sourceUrl: null }], [{ folderFilter: 'audio' }]],
   });
   expect(await resources.read({ kind: 'audio-assets' })).toEqual({ value: [] });
   const load = () => resources.read({ kind: 'audio-preview', id: 'm' });
@@ -233,6 +248,138 @@ it('offers only live presentation entries and refuses hidden or changed thumbnai
   library.thumbnail.mockResolvedValue({ blob: new Blob(['ok'], { type: 'image/png' }) });
   expect(await read()).toEqual({ value: null });
   resources.dispose();
+  await session.dispose();
+});
+
+it('retains a verified local recording when the catalog is incomplete and prepares it only on demand', async () => {
+  const session = open();
+  const resources = projectResources(session);
+  const local = {
+    id: 'existing',
+    kind: 'video',
+    filename: 'local.webm',
+    mimeType: 'video/webm',
+    updatedAt: 4,
+  };
+  const remote = {
+    kind: 'video',
+    label: local.filename,
+    mimeType: local.mimeType,
+    tags: [],
+    size: 12,
+    createdAt: 1,
+    updatedAt: 4,
+    source: 'remote',
+    conflict: false,
+    unavailable: true,
+    materialized: true,
+    deleted: false,
+    selection: {
+      rootKind: 'media',
+      rootId: local.id,
+      operationId: 'v',
+      sourceDigest: 'a'.repeat(64),
+    },
+  };
+  library.items.mockResolvedValueOnce([local]);
+  library.remote.mockReturnValueOnce([remote]);
+  const result = await resources.read({ kind: 'presentation-library' });
+  if (!result || !('value' in result) || !Array.isArray(result.value)) throw Error('catalog');
+  const [row] = result.value[0] as { id: string }[];
+  expect(row).toMatchObject({
+    filename: local.filename,
+    folderItem: { kind: 'media', id: local.id },
+  });
+  expect(row!.id).not.toBe(local.id);
+  const initial = library.prepare.mock.calls.length;
+  await expect(resources.read({ kind: 'presentation-thumbnail', id: row!.id })).resolves.toEqual({
+    value: null,
+  });
+  expect(library.prepare.mock.calls).toHaveLength(initial);
+  library.prepare.mockResolvedValueOnce(local.id);
+  await expect(resources.read({ kind: 'prepare-library-item', id: row!.id })).resolves.toEqual({
+    value: { id: local.id },
+  });
+  resources.dispose();
+  await session.dispose();
+});
+
+it('prepares an offered native row once chosen and forgets a row no longer in the library', async () => {
+  const session = open();
+  const resources = projectResources(session);
+  const local = {
+    id: 'existing',
+    kind: 'video',
+    filename: 'local.webm',
+    mimeType: 'video/webm',
+    updatedAt: 4,
+    prepareNative: true,
+  };
+  library.items.mockResolvedValueOnce([local]).mockResolvedValueOnce([]);
+  const query = { kind: 'prepare-library-item', id: local.id };
+  const initial = library.prepare.mock.calls.length;
+  await expect(resources.read(query)).rejects.toThrow('stale');
+  await expect(resources.read({ kind: 'presentation-library' })).resolves.toMatchObject({
+    value: [[{ id: local.id, folderItem: { kind: 'media', id: local.id } }], expect.any(Array)],
+  });
+  expect(library.prepare.mock.calls).toHaveLength(initial);
+  library.prepare.mockResolvedValueOnce(local.id);
+  await expect(resources.read(query)).resolves.toEqual({ value: { id: local.id } });
+  await resources.read({ kind: 'presentation-library' });
+  await expect(resources.read(query)).rejects.toThrow('stale');
+  expect(library.prepare.mock.calls).toHaveLength(initial + 1);
+  resources.dispose();
+  await session.dispose();
+});
+
+it('admits only an offered library version and discards late preparation after disposal', async () => {
+  const session = open();
+  const resources = projectResources(session);
+  const remote = {
+    kind: 'video',
+    label: 'Recording',
+    mimeType: 'video/webm',
+    tags: [],
+    size: 12,
+    createdAt: 1,
+    updatedAt: 2,
+    source: 'remote',
+    conflict: false,
+    unavailable: false,
+    deleted: false,
+    selection: {
+      rootKind: 'media',
+      rootId: 'original',
+      operationId: 'captured',
+      sourceDigest: 'a'.repeat(64),
+    },
+  };
+  library.items.mockResolvedValue([]);
+  library.remote.mockReturnValueOnce([remote]);
+  const prepare = (id: string) => resources.read({ kind: 'prepare-library-item', id });
+  await expect(prepare('original')).rejects.toThrow('stale');
+  const result = await resources.read({ kind: 'presentation-library' });
+  if (!result || !('value' in result) || !Array.isArray(result.value)) throw Error('catalog');
+  const [row] = result.value[0] as { id: string }[];
+  expect(row).toMatchObject({
+    filename: 'Recording',
+    folderItem: { kind: 'media', id: 'original' },
+  });
+  expect(row).not.toHaveProperty('remote');
+  expect(row).not.toHaveProperty('source');
+  const before = library.thumbnail.mock.calls.length;
+  await expect(resources.read({ kind: 'presentation-thumbnail', id: row!.id })).resolves.toEqual({
+    value: null,
+  });
+  expect(library.thumbnail.mock.calls).toHaveLength(before);
+  library.prepare.mockResolvedValueOnce('original');
+  await expect(prepare(row!.id)).resolves.toEqual({ value: { id: 'original' } });
+  const pending = Promise.withResolvers<string>();
+  library.prepare.mockReturnValueOnce(pending.promise);
+  const work = prepare(row!.id);
+  resources.dispose();
+  pending.resolve('original');
+  await expect(work).rejects.toMatchObject({ name: 'AbortError' });
   await session.dispose();
 });
 

@@ -181,7 +181,7 @@ function shouldKeepCanonicalGeometryAndStrokeWhilePreservingCustomDecoration(): 
   expect(overlay?.style.borderRadius).toBe('8px');
   expect(overlay?.style.backgroundColor).toBe('red');
   expect(overlay?.style.backgroundImage).toBe('linear-gradient(red, blue)');
-  expect(overlay?.style.boxShadow).toBe('0 0 4px red');
+  expect(overlay?.style.boxShadow).toBe('red 0px 0px 4px');
   expect(overlay?.style.outline).toBe('4px solid red');
   expect(overlay?.style.outlineOffset).toBe('7px');
   expect(overlay?.style.clipPath).toBe('none');
@@ -204,7 +204,9 @@ function shouldKeepCanonicalGeometryAndStrokeWhilePreservingCustomDecoration(): 
   });
 
   expect(state.hoverOverlay).toBe(overlay);
-  expect(overlay?.style.outline).toBe('none');
+  expect(overlay?.style.outlineStyle).toBe('none');
+  expect(overlay?.style.outlineWidth).toBe('medium');
+  expect(overlay?.style.outlineColor).toBe('auto');
   expect(overlay?.style.outlineOffset).toBe('');
   expect(overlay?.style.clipPath).toBe('none');
   expect(overlay?.style.transition).toContain('opacity 0.2s');

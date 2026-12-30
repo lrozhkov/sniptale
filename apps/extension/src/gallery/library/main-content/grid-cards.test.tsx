@@ -50,8 +50,17 @@ vi.mock('../ui', async (importOriginal) => ({
   getKindIcon: () => (props: { className?: string }) => <svg data-ui="test.icon" {...props} />,
 }));
 
+import { GalleryFolderContext } from '../folders/navigation';
+import { useGalleryFolders, type GalleryFolders } from '../../state/useGalleryFolders';
+import { emptyFolderSnapshot } from '../../../features/media-hub/folders/model';
 import { buildGalleryListLayout } from './recording-units';
 import { GalleryGridCanvas, GalleryMediaList } from './grid-cards';
+
+vi.mock('../folders/connection', () => ({
+  readGalleryFolders: async () => ({ snapshot: emptyFolderSnapshot(), enabled: true }),
+  saveGalleryFolderMode: vi.fn(),
+  writeGalleryFolders: vi.fn(),
+}));
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -848,4 +857,91 @@ it('aligns compact-grid project and recording-group footers to 58px and keeps th
   expect(listThumbButton?.className).toContain(
     'focus-visible:outline-[var(--sniptale-color-focus-ring)]'
   );
+});
+
+it('moves all sources of the chosen recording group including members outside the current result', async () => {
+  const display = createMediaItem({
+    id: 'display',
+    kind: 'recording',
+    filename: 'display.webm',
+    recordingGroupView: {
+      groupId: 'session',
+      memberCount: 2,
+      order: 0,
+      role: 'display',
+      sourceLabel: 'Screen',
+      projectId: 'project',
+    },
+  });
+  const camera = createMediaItem({
+    id: 'camera',
+    kind: 'recording',
+    filename: 'webcam.webm',
+    recordingGroupView: {
+      groupId: 'session',
+      memberCount: 2,
+      order: 1,
+      role: 'webcam',
+      sourceLabel: 'Camera',
+      projectId: 'project',
+    },
+  });
+  let folders: GalleryFolders;
+  function Probe({ list = false }: { list?: boolean }) {
+    folders = useGalleryFolders();
+    return (
+      <GalleryFolderContext.Provider
+        value={{
+          folders,
+          allItems: [display, camera, createVideoProjectItem(), createMediaItem()],
+          query: 'display',
+          busy: false,
+          backup: vi.fn(),
+          open: folders.open,
+        }}
+      >
+        {list ? (
+          <GalleryMediaList
+            filteredItems={[display]}
+            onPreviewOpen={vi.fn()}
+            onRecordingGroupOpen={vi.fn()}
+            onToggleSelection={vi.fn()}
+            selectedIds={new Set()}
+          />
+        ) : (
+          <GalleryGridCanvas
+            filteredItems={[display]}
+            gridMetrics={metrics([display], 800, 'compact-grid', 2)}
+            gridWidth={800}
+            onPreviewOpen={vi.fn()}
+            onRecordingGroupOpen={vi.fn()}
+            onToggleSelection={vi.fn()}
+            selectedIds={new Set()}
+            viewMode="compact-grid"
+            visibleItems={[display]}
+          />
+        )}
+      </GalleryFolderContext.Provider>
+    );
+  }
+  await act(async () => root?.render(<Probe />));
+  const card = container!.querySelector('[data-ui="gallery.recording-group.card"]')!;
+  expect(card.querySelectorAll('[data-review-member]')).toHaveLength(1);
+  const move = card.querySelector<HTMLButtonElement>(
+    'button[title="' + translate('gallery.folders.move') + '"]'
+  );
+  act(() => move!.click());
+  expect(folders!.dialog).toEqual({ kind: 'place', items: [display, camera] });
+  act(() => folders.setDialog(null));
+  await act(async () => root?.render(<Probe list />));
+  const moveGroup = container!.querySelector<HTMLButtonElement>(
+    '[role="rowgroup"] [role="row"] button[title="' + translate('gallery.folders.move') + '"]'
+  );
+  act(() => moveGroup!.click());
+  expect(folders!.dialog).toEqual({ kind: 'place', items: [display, camera] });
+  const moveOne = container!.querySelector<HTMLButtonElement>(
+    '[data-gallery-keyboard-id] button[title="' + translate('gallery.folders.move') + '"]'
+  );
+  act(() => moveOne!.click());
+  expect(folders!.dialog).toEqual({ kind: 'place', items: [display] });
 });

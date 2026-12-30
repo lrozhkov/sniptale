@@ -148,7 +148,7 @@ export function SourceImageFilterFields(props: FilterProps & { revealId?: string
       data-ui="shared.ui.source-image-filter-fields"
     >
       <SourceImageFilterPicker {...props} />
-      {filters.length === 0 ? (
+      {filters.length === 0 && !props.renderAdd ? (
         <p className="m-0 text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('videoEditor.sidebar.sourceFiltersEmpty')}
         </p>

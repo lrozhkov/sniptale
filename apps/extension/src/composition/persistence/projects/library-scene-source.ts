@@ -13,7 +13,11 @@ import type { MediaAssetSource, MediaLibraryEntry } from '../media-library/contr
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
 import type { StoredProjectAssetEntry } from './contracts';
-import { parseProjectAssetEntry, parseProjectExportEntry } from './read-guards';
+import {
+  parseProjectAssetEntry,
+  parseProjectExportEntry,
+  withProjectExportMimeType,
+} from './read-guards';
 
 /** A selected immutable object and its logical Library identity, before byte decoding. */
 export interface LibrarySceneSource {
@@ -66,7 +70,7 @@ async function sceneLocator(
       !exported ||
       exported.id !== media.source.exportId ||
       exported.projectId !== media.source.projectId ||
-      exported.mimeType !== media.mimeType ||
+      withProjectExportMimeType(exported).mimeType !== media.mimeType ||
       exported.size !== media.size
     )
       throw new LibrarySceneBindingError('unavailable');

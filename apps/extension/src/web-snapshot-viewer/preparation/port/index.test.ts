@@ -12,12 +12,14 @@ import { PREPARATION_SURFACE_RESIZE } from '../../../workflows/page-preparation'
 import { connectViewerPreparationPort } from '.';
 
 let portMessageListener: ((message: unknown) => void) | null = null;
+let portDisconnectListener: (() => void) | null = null;
 const postMessage = vi.fn();
 const disconnect = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
   portMessageListener = null;
+  portDisconnectListener = null;
   Object.defineProperty(globalThis, 'chrome', {
     configurable: true,
     value: {
@@ -25,6 +27,12 @@ beforeEach(() => {
         connect: vi.fn(() => ({
           disconnect,
           name: WEB_SNAPSHOT_VIEWER_PORT,
+          onDisconnect: {
+            addListener: (listener: () => void) => {
+              portDisconnectListener = listener;
+            },
+            removeListener: vi.fn(),
+          },
           onMessage: {
             addListener: (listener: (message: unknown) => void) => {
               portMessageListener = listener;
@@ -96,6 +104,39 @@ it('routes viewer preparation requests and posts command success', async () => {
   );
 });
 
+it.each(['unmount', 'disconnect'])('drops pending viewer responses after %s', async (event) => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  let respond!: () => void;
+  const close = connectViewerPreparationPort(
+    () => pending,
+    (_request, sendResponse) => {
+      respond = () => sendResponse({ success: true });
+    }
+  );
+  portMessageListener?.({
+    type: WEB_SNAPSHOT_VIEWER_PREPARATION_REQUEST,
+    command: { type: MessageType.DISABLE_SCREENSHOT_MODE },
+    requestId: 'preparation',
+    viewerPortGeneration: 'old',
+  });
+  portMessageListener?.({
+    type: WEB_SNAPSHOT_VIEWER_EXPORT_REQUEST,
+    requestId: 'export',
+    viewerPortGeneration: 'old',
+    request: { exportRunId: 'export-run-1', type: MessageType.EXPORT_POPUP_CANCEL },
+  });
+  if (event === 'disconnect') portDisconnectListener?.();
+  close();
+  complete();
+  respond();
+  await pending;
+  expect(postMessage).not.toHaveBeenCalled();
+  expect(disconnect).toHaveBeenCalledTimes(event === 'disconnect' ? 0 : 1);
+});
+
 it('reports viewer preparation request handler failures', () => {
   const onCommand = vi.fn(() => {
     throw new Error('command failed');
@@ -116,6 +157,31 @@ it('reports viewer preparation request handler failures', () => {
     success: false,
     viewerPortGeneration: 'viewer-generation-1',
   });
+});
+
+it('refuses page presets before the viewer can confirm the responsive layout', async () => {
+  const onCommand = vi.fn();
+  const close = connectViewerPreparationPort(onCommand);
+  const viewport = { target: 'page', presetId: 'hd', width: 1280, height: 720 };
+  for (const type of [PREPARATION_SURFACE_RESIZE, MessageType.ENABLE_SCREENSHOT_MODE]) {
+    const command = { type, viewport };
+    portMessageListener?.(command);
+    portMessageListener?.({
+      type: WEB_SNAPSHOT_VIEWER_PREPARATION_REQUEST,
+      command,
+      requestId: 'page-preset',
+      viewerPortGeneration: 'viewer-generation-1',
+    });
+  }
+  await Promise.resolve();
+  expect(onCommand).not.toHaveBeenCalled();
+  expect(postMessage).not.toHaveBeenCalled();
+  portMessageListener?.({ type: PREPARATION_SURFACE_RESIZE, viewport: null });
+  expect(onCommand).toHaveBeenCalledExactlyOnceWith({
+    type: PREPARATION_SURFACE_RESIZE,
+    viewport: null,
+  });
+  close();
 });
 
 it('ignores malformed viewer preparation port payloads', () => {

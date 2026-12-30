@@ -1,116 +1,77 @@
-# Canonical CI/CD
+# CI and release checks
 
-This document owns external execution, candidate admission, proof transport, Selectel cleanup, and release admission. Operator procedures belong in [operator-handbook.md](operator-handbook.md). Wrapper behavior belongs in [wrapper-summary.md](wrapper-summary.md).
+Use this page to trace a candidate through hosted checks. The [operator handbook](operator-handbook.md) gives commands and recovery steps. The [release procedure](../oss/release.md) covers publication.
 
 ## Authorities
 
-Workflow graphs live in [`.github/workflows`](../../.github/workflows). Machine policy lives under [`tooling/configs/ci`](../../tooling/configs/ci), and QA reuse inputs live under [`tooling/configs/qa`](../../tooling/configs/qa). Generated [project facts](../engineering/project-facts.md) owns changing values. Do not copy those inventories or values into authored documentation.
+The [workflows](../../.github/workflows/) select jobs and permissions. [CI policy](../../tooling/configs/ci/) defines inputs, runners and trusted checks. [QA policy](../../tooling/configs/qa/) defines proof inputs. Consult [generated project facts](../engineering/project-facts.md) for current repository settings.
 
-Dependency freshness covers every identity registered by machine policy. The check runs in read-only mode.
+The dependency freshness check reads registered dependencies without changing them. For an npm or bundled `tar` finding, check the exact [npm lock](../../tooling/configs/ci/npm/package-lock.json). Use `.tmp/osv/results.json` from the same candidate to determine the [OSV result](../../tooling/qa/audits/osv/check.mjs). High and critical findings block the check. A missing report cannot establish a fix. Update npm and its lock through the toolchain process. Do not waive findings or change their classification.
 
-The canonical npm installation uses the dedicated lock under `tooling/configs/ci/npm`. Upstream npm tarballs restore bundled dependencies during `npm ci`. The installation completes only after `tooling/ci/npm-runtime.mjs` normalizes the reviewed dependencies to their locked replacements and checks resolution from npm and their actual consumers. Local and container provisioning run this step with lifecycle scripts disabled. Local cache reuse checks the bound lock, replacement versions, and runtime resolution before publishing its PATH.
+## Installation
 
-OSV reports high-severity vulnerabilities in the version of `tar` bundled with canonical npm. This is an external toolchain issue. Do not change npm independently for this dependency. Do not suppress OSV findings, waive the gate, or change report classification. Wait until an official npm release uses a supported patched `tar` or an official compatible fix. When that release is available, update the pinned npm and its lock through the existing toolchain process. Check the canonical npm installation. Run OSV again. Remove this note after that update resolves the issue.
+The toolchain and the product require separate installations with lifecycle scripts disabled.
+
+- [npm setup](../../tooling/ci/npm-runtime.mjs) checks the dedicated lock, replaces reviewed bundled dependencies and checks resolution from their consumers. Cache reuse requires matching inputs and versions.
+- The [npm adapter](../../tooling/ci/npm-adapter/) checks the source and output hashes for each changed file. It updates archive operations for `tar` 8 and replaces the bundled `promzard` loader. It checks the installed packages against the lock. If setup fails, start with a clean installation.
+- The [Node action](../../.github/actions/setup-locked-node/action.yml) prepares a private directory from the control checkout. It checks both command paths before it adds the directory to the search path. The image uses the same adapter files and package locks.
+- After root `npm ci --ignore-scripts`, run `npm run dependencies:normalize`. The [Mediabunny installer](../../tooling/ci/mediabunny/normalize.mjs) checks package identity, paths, license, payload and file hashes. It accepts a complete original or modified installation. Unknown bytes, symlinks, concurrent writes or mixed files stop installation.
+- Use `node tooling/ci/mediabunny/normalize.mjs --check` for a read-only check. After an interrupted installation, repeat the clean root installation and normalization. See [WSL setup](wsl-setup.md#install).
+
+CI prepares the candidate without credentials. Build, unit, coverage, CodeQL and typecheck inputs include the patch artifacts. Direct build and test tools check the installed bytes. See [modified dependency source](../oss/provenance.md#modified-dependency-source) for reconstruction.
 
 ## Proof graph
 
-Ready pull requests run the Pull request checks through the trusted reusable Checks workflow.
+[Pull request checks](../../.github/workflows/pr.yml) run for ready pull requests to `main` unless the authorized local bypass applies. A push to `main` alone does not repeat this workflow. The reusable [Checks workflow](../../.github/workflows/_canonical-proof.yml) calls the [QA implementation](../../tooling/ci/qa-composition.mjs).
 
-Fast proof first runs product static controls, harness tests, and the production build. It waits for all started prerequisites. A failed or blocked prerequisite stops execution before audits, including full product coverage. CI retains prerequisite diagnostics and fails the gate.
+A successful local checkpoint covers the selected diff. Fast proof and release checks cover additional risks. The [product control policy](../../tooling/ci/product-control-policy.mjs) and [audit profiles](../../tooling/configs/qa/audit-profiles.data.json) define the required evidence.
 
-After successful prerequisites, CI runs the PR audit profile. Full product coverage supplies the shared unit-test result. This order preserves mandatory controls and proof admission. It prevents expensive coverage execution after a prerequisite failure.
+| Stage | Required result |
+| --- | --- |
+| Fast prerequisites | Pass repository checks, including readability, lint, type safety, dependencies, cycles and dead exports. Pass the selected harness tests. Build the production extension and pass `qa:ui:release` against `dist/`. |
+| Fast audit | Run the full product suite with coverage. Pass npm audit, OSV, Gitleaks on the working tree, license inventory, ast-grep, Knip and jscpd. |
+| Release | Supply matching Fast proof. Pass the release build and archive checks. Pass npm audit, OSV, license inventory, Gitleaks on the working tree and Git history, and CodeQL. |
 
-Use focused checks during defect correction. Start full CI after the candidate passes its prerequisites. After a failure, diagnose the failed stage before another full run. Use the existing proof owner to determine evidence validity.
+Fast waits for each prerequisite that it starts. The [release UI tests](../../tooling/test/e2e/release-ui.config.ts) use tags to identify the required cases. They check editor startup, project reopening, the Gallery storage menu and the image filter catalog. The video cases cancel the selection and then open a local video. The reporter checks each required variant and its final result.
 
-Never change receipts to retain a previous result. A timeout alone does not establish a product regression. Check the same test in isolation before changing resource budgets or deadlines. Preserve its assertions during diagnosis.
+The coverage run supplies the product unit result. CI uses repository readability and full product coverage in place of changed-line checks and [local file thresholds](code-quality.md#coverage-and-assurance). For example, an unreviewed duplicate can pass checkpoint and then fail jscpd in Fast.
 
-Release provenance admits an exact Fast proof before release execution. [Wrapper summary](wrapper-summary.md#freshness-and-reuse) owns proof composition and reuse behavior.
+If lint, type checks, harness tests or the production build fail, Fast proof reports independent audit and product test failures. This diagnostic run cannot grant Fast proof. Missing prerequisites or an interruption can prevent the audit.
 
-Repository-audit, topology, and mutation evidence run after proof sealing in a separate non-blocking job. These artifacts neither satisfy nor block the canonical gate.
+The [release policy](../../tooling/ci/release-inheritance-policy.mjs) carries forward the Fast production build result, product coverage, ast-grep, Knip and jscpd. Release also requires its own build and archive results. Trusted code checks the evidence and required jobs for the selected runner. A successful **Tests and build** job alone cannot establish success.
 
-Release checks accepts `runner_backend=selectel` or `runner_backend=github`. Existing callers and schedules default to Selectel. Unknown selectors fail before resource acquisition. Both modes execute the same pinned QA image and require full canonical checks plus trusted admission.
+The [Additional reports workflow](../../.github/workflows/_additional-reports.yml) starts after the required result if the candidate passed the test and build job. It collects advisory audit, topology and mutation reports. These reports cannot satisfy a required check. The required result can appear while the reports are pending. Wait for the full release run to finish before finalization.
 
-GitHub mode uses a standard Ubuntu runner with the bounded profile in the canonical workflow. It skips Selectel provisioning and cleanup and does not enter the controller environment. Selectel mode still requires successful provisioning and exact-attempt cleanup. The final gate admits only the complete graph for the selected mode. Candidate credential isolation, proof identity, release signatures, and publication admission remain mandatory.
-
-Selectel connectivity checks controller admission without provisioning. Infrastructure smoke provisions one disposable runner and must prove cleanup. Selectel maintenance performs recovery and scheduled cleanup without entering the QA graph.
-
-Publish release accepts an admitted provenance finalizer result. It does not provision Selectel or rerun QA.
-
-Product installation also explicitly normalizes the pinned Mediabunny 1.61.6 artifacts through `tooling/ci/mediabunny/normalize.mjs` after `npm ci --ignore-scripts`. This named product-dependency step is separate from npm runtime normalization and adds no lifecycle hook. Local bootstrap fingerprints the patch inputs and checks installed bytes on reuse. Build, unit, coverage, CodeQL and typecheck proof inputs bind the same patch artifacts. Direct Vite, Vitest and typecheck execution performs a read-only installed-byte check and fails if setup is missing or differs from the required state.
-
-Run `npm run dependencies:normalize` after a clean root installation. Use `node tooling/ci/mediabunny/normalize.mjs --check` for read-only checking.
-
-Candidate proof/release wrappers perform this explicit setup inside the existing credential-free candidate phase, so an unmerged candidate also works under the previous trusted phase graph. The trusted phase graph and its receipt schema remain unchanged. CI preparation installs normalize their own checkout, including the checked proof-source checkout. This setup excludes isolated npm and mutation toolchains. No runtime code repairs installed packages.
-
-### Modified Mediabunny distribution
-
-`patch-manifest.json` binds registry identity, upstream package metadata, preserved MPL license, source patch, compressed payload, and every original/result file hash. `patch-payload.json.gz` contains a bounded JSON map of complete replacement UTF-8 files. The installer accepts only all-original or all-patched files. It checks every path, package identity and replacement before writing, preserves file modes, then checks completion. Unknown bytes, symlinks, concurrent ownership, and interrupted mixed installations fail closed.
-
-Recovery is a fresh `npm ci --ignore-scripts` followed by normalization. A process killed during writes can leave the package-local normalization lock. Fresh installation removes that stale state.
-
-`source.patch` is the reviewable five-file upstream TypeScript delta. The payload includes those complete modified source files and regenerated distribution entrypoints. Keep upstream MPL headers and this LICENSE. Supply the upstream corresponding source together with the modifications and reconstruction instructions in release source distribution. Upstream registry tarball integrity identifies the starting artifact, not the modified result.
-
-Live audio capture sets `MediaStreamTrackProcessor.maxBufferSize` to 128 native packets. This bounded buffer retains samples during short document stalls.
-
-Native admission permits one second of pending PCM plus 128 additional packets. The additional packets cover a native backlog while earlier PCM awaits encoder or writer progress. Each packet admitted above one second occupies an additional slot until processing finishes. The fallback keeps the one-second limit. A separate limit always bounds admitted PCM to 4 MiB. PCM size uses four bytes per sample per channel. Queue overflow rejects `errorPromise`.
-
-Capture continues to discard paused samples independently of the writer. Resume replaces the native reader on the same track to discard its paused buffer. Timestamp, codec, pause, and finalization contracts remain unchanged.
-
-Reconstruction uses Node 24.21.0, TypeScript 6.0.3 and esbuild 0.28.2. Compile the five modified TS modules as ES2022/ESNext, preserving explicit `.js` relative imports. Emit their declarations/maps through a full TypeScript program using shipped shared declarations for the tarball's omitted shared TS source. Rebuild the package's five browser/Node CJS/ESM bundles from the resulting ESM index. Browser builds retain upstream's Node/fs exclusion.
-
-Add the same inline metadata union to the aggregate declaration. The manifest pins the resulting distribution bytes so install never depends on an available compiler version. The generated `LICENSES/dependencies/mediabunny-1.61.6-modified/README.md` describes exact package reconstruction from the integrity-checked upstream tarball and supplied replacement payload. That release directory contains the manifest, complete modified sources and distributions in the payload, reviewable source patch, and license. Task-local compiler/proof scripts are development evidence.
-
-Reconstructing the exact supplied package does not depend on those scripts.
-
-The optional public audio window admits only AAC fragmented MP4 and Opus WebM, 48 kHz, integer positive frame counts through 26 hours, and EncodedAudioPacketSource. Opus pre-skip comes from the initial decoder configuration, not caller-authored metadata. Without the option, existing output behavior remains unchanged. Consumers own native encoder setup, bounded tail, cancellation, and sequence duration. This patch does not implement that orchestration.
-
+If actionlint reports a workflow error, the workflow check fails. The dispatcher blocks all later proof phases. After a successful installation and toolchain check, it can run separate diagnostics for lint, types and tests. The diagnostics require an isolated Linux process with Bubblewrap or the locked container. They have no network access and cannot supply proof. If the validator fails a control case, check the tool before you rerun CI.
 
 ## Candidate admission
 
-Candidate code receives no GitHub token, Selectel credential, OIDC authority, or write access to the trusted checkout. Trusted-base code checks candidate identity, mandatory phases, receipt schemas and hashes, execution compatibility, artifact closure, and the final job graph.
+The candidate receives no GitHub token, Selectel credentials, OIDC authority or write access to the trusted checkout. [Trusted admission](../../tooling/ci/admit-candidate-proof.mjs) checks candidate identity, required phases, receipt formats and hashes, environment and artifact inventory.
 
-A control-digest change is reported as `candidate-controls`. It does not cause the previous implementation to run. Changed QA becomes trusted after merge to `main`.
-
-Shallow PR checkouts can lack merge-base ancestry. Compare their exact base and candidate trees. Full-history checkouts retain merge-base comparison. Neither mode reduces repository-wide Fast proof or harness selection. Missing or unreadable trees fail proof.
-
-Docs-only proof reuse requires an exact successful base proof, equal semantic and control digests, and changed paths classified by machine policy as non-gate inputs. Unknown paths require candidate execution.
+A change to the control digest selects `candidate-controls`. The candidate runs its changed controls. They become trusted after merge to `main`. For shallow history without a merge base, CI compares the exact base and candidate trees. Full history retains the merge-base comparison. Missing or unreadable trees fail the check.
 
 ## Proof identity and reuse
 
-External proof runs `npm ci` against the candidate lock. Download caches never replace installation or a control result.
+[Fast proof reuse](../../tooling/ci/classify-fast-gate.mjs) requires successful base evidence, equal input and control digests and only paths outside the gate. An unknown path requires candidate execution. Download caches cannot replace installation or a test result.
 
-Proof and reuse receipts bind the inputs registered by their machine owner, the control digest, environment identity, and output hashes. Resource allocation is execution metadata. Cross-control-digest reuse is forbidden.
-
-Local WSL proof is diagnostic. External release proof requires the locked runner environment. Container proof reproduces that environment locally. Container release requires an unchanged sealed container proof.
-
-Fast proof owns unit and coverage receipts but not archive proof. Release accepts those receipts through exact admission and creates the archive receipt. `ci:build` cannot create reusable or provenance evidence.
+Receipts bind the candidate tree, inputs, controls, environment and output hashes. Resource budgets affect scheduling. Never edit a receipt to obtain reuse. Local WSL proof supports diagnosis. Hosted release checks require the locked environment. Local container release requires the matching sealed container proof. See [wrapper freshness](wrapper-summary.md#freshness-and-reuse).
 
 ## Selectel lifecycle
 
-Each provisioning attempt owns its runner registration, network resources, VM, and boot volume. Provisioning writes an identity-bound receipt before resource acquisition proceeds.
+[Release checks](../../.github/workflows/provenance.yml) default to `runner_backend=selectel`. The `github` option uses a GitHub-hosted Ubuntu runner without Selectel provisioning or controller access. Both modes use the same pinned QA image and require trusted admission. Unknown selectors fail before resource allocation.
 
-The controller attempts server creation once. After an uncertain response, the controller may reconcile only resources with the exact attempt identity.
+Each Selectel attempt owns its runner registration, network resources, VM and boot volume. The controller records the attempt identity before allocation. It requests server creation once. After an uncertain response, it can reconcile only resources for that attempt.
 
-Cleanup runs independently of QA success and removes the attempt-owned resources. Recovery targets one run and attempt. The daily TTL sweep is a fallback, not normal cleanup.
+Cleanup runs even if QA fails. A successful Selectel result requires cleanup evidence for the attempt. Use [maintenance](../../.github/workflows/selectel-maintenance.yml) to recover a specific run and attempt. The scheduled sweep provides a fallback. [Connectivity](../../.github/workflows/selectel-smoke.yml) checks controller access without provisioning. Smoke mode creates one disposable runner and must prove cleanup.
 
-Artifacts and logs exclude credentials, raw project identifiers, JIT configuration, cloud-init, and registry tokens. Retention and artifact allowlists are machine policy.
+Keep credentials, raw project identifiers, runner registration data, cloud-init and registry tokens out of logs and artifacts.
 
 ## Release admission
 
-The provenance finalizer requires a later control commit with at least one path classified as `post-proof-only`. After the source proof succeeds, land that control-only change through the normal pull-request path before dispatching the finalizer. The source proof commit itself is not a valid finalizer control commit. Unknown paths and changes to product, build, QA, container, or proof composition require a new provenance run.
+Commit the [product version](../architecture/versioning.md#extension) before you dispatch **Release checks** on `main`. A scheduled or diagnostic run cannot supply this release input. Require successful **Checks / Release result** and **Release result** jobs in the attempt that produced the ZIP and both image receipts.
 
-Before `Prepare release`, require a completed source run. Both `Checks / Release result` and `Release result` must succeed. The successful `Tests and build` job alone does not satisfy this requirement. Let additional reports finish before preparation. Diagnose a failed consumer before repeating successful canonical execution.
+[Prepare release](../../.github/workflows/provenance-finalize.yml) accepts the same source commit. For a later commit on `main`, the full difference must pass the [post-proof-only classifier](../../tooling/ci/post-proof-classifier.mjs). An empty difference between distinct commits fails. Changes to the product, build or execution of the required checks require new proof.
 
-Use this order for a release:
+A later report attempt can use the original complete evidence. If a new ZIP or image receipt lacks the other matching results, repeat all **Release checks**. Use the successful **Prepare release** run ID for publication. The selected artifact must match its latest successful attempt. The source proof and image receipts for a manual release expire after 30 days.
 
-1. Complete **Release checks** on the source commit.
-2. Create a signed, annotated version tag for the source commit. Push the tag. Check that GitHub verifies its signature.
-3. Merge the permitted control-only correction through a pull request.
-4. Dispatch **Prepare release** from that later `main` commit with the successful source run ID.
-5. Dispatch **Publish release** with the version tag and successful finalizer run ID.
-
-Keep the tag on the proven source commit. The finalizer uses the later control commit. **Prepare release** rejects the source commit as its control commit, even after successful source proof.
-
-Publication is restricted to `main`. It requires a GitHub-verifiable annotated version tag, the matching finalizer result, checked release assets, and attestations for every published subject. Diagnostic mode remains read-only and cannot enter the publisher environment.
-
-The local PR bypass requires a clean exact candidate, container proof, and an operator reason. It posts evidence and never merges. Use it only for an external-capacity failure or incident.
+Keep the version tag on the proven source commit. [Publish release](../../.github/workflows/release.yml) checks the tag, finalizer result, source attempt, assets and attestations. Admission and publication use the same policy from the publication workflow commit on `main`. Only the publisher job on `main` can publish. It uses the prepared files without rebuilding or provisioning another runner. Diagnostic mode cannot enter that job.

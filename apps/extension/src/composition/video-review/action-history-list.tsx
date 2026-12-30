@@ -1,8 +1,9 @@
 import { isReviewKey } from '../../features/video/review/key-animation';
-import { historySelectableKey } from './action-history-filters';
+import { historySelectableKey, isVisibleHistoryMarker } from './action-history-filters';
 import type { ReviewKeyAnimation } from '../../features/video/project/action-feedback/key-animation';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import {
+  SlidersHorizontal,
   ChevronRight,
   Clock3,
   Keyboard,
@@ -50,7 +51,7 @@ export function HistoryCheckbox(props: {
 }
 
 function historyRowIcon(marker: ReviewTelemetryMarker) {
-  if (isReviewKey(marker) || marker.eventType === 'typing') return Keyboard;
+  if (isVisibleHistoryMarker(marker, 'keyboard')) return Keyboard;
   if (marker.eventType === 'WHEEL' || marker.eventType === 'SCROLL') return Mouse;
   if (
     marker.eventType === 'CLICK' ||
@@ -102,6 +103,7 @@ export function ReviewHistoryRow(props: {
       <button
         type="button"
         className="review-history-open"
+        aria-current={props.active || undefined}
         onClick={(event) => props.onSelect(event.currentTarget, event.detail === 0)}
       >
         <span className="review-history-body">
@@ -167,6 +169,19 @@ export function ReviewHistoryRow(props: {
   );
 }
 
+/** Keep the full batch scope visible when a filter hides selected rows. */
+export function HistorySelectionSummary({ count, hidden }: { count: number; hidden: number }) {
+  const locale = useAppLocale();
+  return (
+    <span className="min-w-0 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]">
+      {translate('gallery.videoReview.historySelected')}: {formatNumber(count, {}, locale)}
+      {hidden
+        ? ` · ${translate('gallery.videoReview.historyHiddenSelected')}: ${formatNumber(hidden, {}, locale)}`
+        : ''}
+    </span>
+  );
+}
+
 /** Matching-click selection commands stay visually separate from both event rows and settings. */
 export function HistorySelection(props: {
   count: number;
@@ -178,15 +193,9 @@ export function HistorySelection(props: {
   onClear(): void;
   onConfigure(): void;
 }) {
-  const locale = useAppLocale();
   return (
     <div className="review-history-selection" data-empty={!props.count || undefined}>
-      <div
-        className={[
-          'flex min-w-0 flex-1 items-center gap-2 text-xs leading-4 tabular-nums',
-          'text-[var(--sniptale-color-text-secondary)]',
-        ].join(' ')}
-      >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <HistoryCheckbox
           label={translate('gallery.videoReview.historySelectAll')}
           checked={props.matching > 0 && props.checked === props.matching}
@@ -194,13 +203,7 @@ export function HistorySelection(props: {
           disabled={!props.matching}
           onChange={props.onToggle}
         />
-        <span className="min-w-0">
-          {translate('gallery.videoReview.historySelected')}:{' '}
-          {formatNumber(props.count, {}, locale)}
-          {props.hidden
-            ? ` · ${translate('gallery.videoReview.historyHiddenSelected')}: ${formatNumber(props.hidden, {}, locale)}`
-            : ''}
-        </span>
+        <HistorySelectionSummary count={props.count} hidden={props.hidden} />
         {props.count ? (
           <ContentToolbarButton
             type="button"
@@ -217,6 +220,7 @@ export function HistorySelection(props: {
       </div>
       <div ref={props.navigationRef}>
         <ReviewButton
+          leadingIcon={SlidersHorizontal}
           label={translate('gallery.videoReview.historyConfigure')}
           className={reviewTextButtonClassName}
           disabled={!props.count}

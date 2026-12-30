@@ -1,6 +1,11 @@
-import { useLayoutEffect, useRef } from 'react';
+import { EditorBackButton } from '@sniptale/ui/editor-chrome';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { ReviewInteractionProperties, type ReviewInteractionEditor } from './interaction-editor';
-import { reviewInspectorActions, ReviewInspectorSections } from './inspector-sections';
+import {
+  reviewInformationSections,
+  reviewInspectorActions,
+  ReviewInspectorSections,
+} from './inspector-sections';
 import { ActionAudioFields } from '../../ui/action-audio/fields';
 import { reviewActionAudioSection } from './action-audio-section';
 import { reviewActionAudioTarget } from '../../features/video/review/action-audio';
@@ -24,8 +29,9 @@ import {
   type ReviewClickStyle,
 } from '../../features/video/review/advanced/click-animation';
 import { ReviewClickFields } from './click-animation-fields';
+import { ReviewIntervalHintContext } from './interval-timing';
 import { reviewTimeLabel, reviewEventLabel } from './controls';
-import { ArrowLeft, Focus, Gauge, Scissors, Info } from 'lucide-react';
+import { Focus, Gauge, Scissors } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { planReviewActionEdits } from '../../features/video/review/action-edits';
@@ -141,6 +147,8 @@ export function ReviewActionProperties(props: {
     focusCommittedKeyTarget(root);
   }, [pendingKey, markerId, committedKeyId]);
   if (!marker || !plan) return null;
+  const click = isReviewClick(marker);
+  const information = <RecordedInformation marker={marker} />;
   const gestureFeedback =
     !!marker.gesture &&
     (marker.gesture.type !== 'click' || marker.gesture.completion !== 'released');
@@ -163,14 +171,12 @@ export function ReviewActionProperties(props: {
   return (
     <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.actionProperties">
       {props.onOpenHistory ? (
-        <ReviewButton
-          className={`${reviewTextButtonClassName} mx-2 justify-start`}
+        <EditorBackButton
+          className="mx-2"
           label={translate('gallery.videoReview.historyBack')}
-          onClick={props.onOpenHistory}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          {translate('gallery.videoReview.historyBack')}
-        </ReviewButton>
+          showLabel
+          onBack={props.onOpenHistory}
+        />
       ) : null}
       {props.interactionEditor ? (
         <ReviewInteractionProperties
@@ -179,8 +185,7 @@ export function ReviewActionProperties(props: {
           marker={marker}
         />
       ) : null}
-      {isReviewClick(marker) &&
-      (marker.focusPoint || (gestureFeedback && marker.gesture?.path?.length)) ? (
+      {click && (marker.focusPoint || (gestureFeedback && marker.gesture?.path?.length)) ? (
         <ReviewClickFields
           content={
             props.interactionEditor ? (
@@ -193,7 +198,7 @@ export function ReviewActionProperties(props: {
           }
           gesture={gestureFeedback}
           extraSections={audioSections}
-          information={<RecordedInformation marker={marker} />}
+          information={information}
           values={[
             props.animations?.find((item) => item.id === marker.ref.id) ?? REVIEW_CLICK_DEFAULT,
           ]}
@@ -219,7 +224,7 @@ export function ReviewActionProperties(props: {
               ) : null
             }
             extraSections={audioSections}
-            information={<RecordedInformation marker={marker} />}
+            information={information}
             values={[
               pendingKey
                 ? { ...REVIEW_KEY_DEFAULT, enabled: false }
@@ -233,29 +238,26 @@ export function ReviewActionProperties(props: {
         </KeyboardShortcutSampleContext.Provider>
       ) : (
         <ReviewInspectorSections
+          beforeContent={
+            plan.removed || click ? (
+              <>
+                {plan.removed ? (
+                  <p role="status" className="review-inspector-notice">
+                    {translate('gallery.videoReview.actionRemoved')}
+                  </p>
+                ) : null}
+                {click ? (
+                  <p role="status" className="review-inspector-notice">
+                    {translate('gallery.videoReview.clickNoPoint')}
+                  </p>
+                ) : null}
+              </>
+            ) : null
+          }
           sections={[
             ...audioSections,
-            {
-              id: 'information',
-              label: translate('gallery.videoReview.actionInformation'),
-              icon: Info,
-              content: (
-                <>
-                  <RecordedInformation marker={marker} />
-                  {plan.removed ? (
-                    <p role="status" className="review-inspector-notice">
-                      {translate('gallery.videoReview.actionRemoved')}
-                    </p>
-                  ) : null}
-                  {isReviewClick(marker) ? (
-                    <p role="status" className="review-inspector-notice">
-                      {translate('gallery.videoReview.clickNoPoint')}
-                    </p>
-                  ) : null}
-                </>
-              ),
-            },
-            ...(!isReviewClick(marker) && marker.end > marker.start && !plan.removed
+            ...reviewInformationSections(information),
+            ...(!click && marker.end > marker.start && !plan.removed
               ? [
                   reviewInspectorActions(
                     <ReviewActionShortcuts
@@ -345,14 +347,17 @@ function ReviewActionShortcuts(props: {
   onFocus(): void;
 }) {
   const { plan } = props;
+  const reasonId = useId();
   return (
     <div className="sniptale-parameter-stack">
       {plan.contextual ? (
-        <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
-          {translate('gallery.videoReview.actionContextInterval')}
-        </p>
+        <ReviewIntervalHintContext value={null}>
+          <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+            {translate('gallery.videoReview.actionContextInterval')}
+          </p>
+          <ReviewInterval start={plan.range.start} end={plan.range.end} />
+        </ReviewIntervalHintContext>
       ) : null}
-      {plan.contextual ? <ReviewInterval start={plan.range.start} end={plan.range.end} /> : null}
       {(
         [
           {
@@ -380,19 +385,23 @@ function ReviewActionShortcuts(props: {
             run: props.onFocus,
           },
         ] as const
-      ).map(({ kind, label, icon: Icon, ready, reason, run }) => (
+      ).map(({ kind, label, icon: Icon, ready, reason, run }, _, commands) => (
         <div key={kind}>
           <ReviewButton
             label={translate(label)}
             disabled={props.busy || !ready}
+            aria-describedby={ready ? undefined : `${reasonId}-${reason}`}
             className={`${reviewTextButtonClassName} !w-full justify-start`}
             onClick={run}
           >
             <Icon size={15} aria-hidden="true" />
             <span>{translate(label)}</span>
           </ReviewButton>
-          {!ready ? (
-            <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+          {commands.findLast((item) => !item.ready && item.reason === reason)?.kind === kind ? (
+            <p
+              id={`${reasonId}-${reason}`}
+              className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+            >
               {translate(reasonKeys[reason])}
             </p>
           ) : null}

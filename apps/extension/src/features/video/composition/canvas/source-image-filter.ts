@@ -1,43 +1,32 @@
-import { compileSourceImageFilters } from '../../../image-filters/plan';
-import { applySourceImageFilters } from '../../../image-filters/reference';
+import { prepareSourceImageFilterReadback } from '../../../image-filters/reference';
 import {
   SourceImageFilterError,
-  parseSourceImageFilterStack,
   type SourceImageFilterSize,
 } from '../../../image-filters/contract';
 import type { RenderCanvasLease, RenderResources } from './render-resources';
 
-/** Synchronous Canvas fallback only. GPU callers use the compositor's source-plane passes. */
-export function withSourceImageFilterCanvas(
-  args: {
-    stack: unknown;
-    logical: SourceImageFilterSize;
-    projectTime?: number | undefined;
-    raster: SourceImageFilterSize;
-    paint(context: CanvasRenderingContext2D, size: SourceImageFilterSize): void;
-    resources?: RenderResources | undefined;
-    ownerDocument?: Document | null | undefined;
-  },
-  consume: (canvas: HTMLCanvasElement) => void
-): void {
-  const stack = parseSourceImageFilterStack(args.stack);
-  if (!stack) throw new SourceImageFilterError();
-  const projectTime = args.projectTime ?? 0;
-  const program = compileSourceImageFilters(stack, args.logical, projectTime);
+type SourceImageFilterCanvasArgs = {
+  stack: unknown;
+  logical: SourceImageFilterSize;
+  projectTime?: number | undefined;
+  raster: SourceImageFilterSize;
+  paint(context: CanvasRenderingContext2D, size: SourceImageFilterSize): void;
+  resources?: RenderResources | undefined;
+  ownerDocument?: Document | null | undefined;
+};
+
+/** Canvas fallback. The caller releases this filtered source after the last dependent draw. */
+export function acquireSourceImageFilterCanvas(
+  args: SourceImageFilterCanvasArgs
+): Pick<RenderCanvasLease, 'canvas' | 'release'> {
   const { width, height } = args.raster;
-  const pixels = width * height * 4;
-  // Source and scratch Float32 RGBA plus input and output Uint8Clamped RGBA.
-  const bytes = pixels * (4 * (program.scratchCount + 1) + 2);
-  if (
-    !Number.isSafeInteger(width) ||
-    !Number.isSafeInteger(height) ||
-    width <= 0 ||
-    height <= 0 ||
-    !Number.isSafeInteger(bytes) ||
-    bytes > 640 * 1024 * 1024
-  )
-    throw new SourceImageFilterError();
-  const reservation = args.resources?.bytes('source-image-filter-working', bytes);
+  const readback = prepareSourceImageFilterReadback(
+    args.stack,
+    args.raster,
+    args.logical,
+    args.projectTime ?? 0
+  );
+  const reservation = args.resources?.bytes('source-image-filter-working', readback.bytes);
   let lease: RenderCanvasLease | undefined;
   try {
     if (args.resources)
@@ -69,7 +58,7 @@ export function withSourceImageFilterCanvas(
         },
       };
     }
-    const { canvas, context } = lease;
+    const { context } = lease;
     context.reset?.();
     context.save();
     try {
@@ -83,19 +72,26 @@ export function withSourceImageFilterCanvas(
       context.restore();
     }
     const input = context.getImageData(0, 0, width, height);
-    const filtered = applySourceImageFilters(
-      input.data,
-      width,
-      height,
-      stack,
-      program.logical,
-      projectTime
-    );
-    input.data.set(filtered);
+    input.data.set(readback.apply(input.data));
     context.putImageData(input, 0, 0);
-    consume(canvas);
-  } finally {
+    return lease;
+  } catch (error) {
     lease?.release();
+    throw error;
+  } finally {
     reservation?.release();
+  }
+}
+
+/** Release the temporary source immediately after a synchronous consumer returns. */
+export function withSourceImageFilterCanvas(
+  args: SourceImageFilterCanvasArgs,
+  consume: (canvas: HTMLCanvasElement) => void
+): void {
+  const lease = acquireSourceImageFilterCanvas(args);
+  try {
+    consume(lease.canvas);
+  } finally {
+    lease.release();
   }
 }

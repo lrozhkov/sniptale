@@ -1,20 +1,13 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.repository-readability",
-  "findingCount": 11,
-  "findingDigest": "sha256:d198d99218effd801e03f7c4ec258bdaeccf7415fceb2f4e90cb1251adbb78e7",
+  "findingCount": 10,
+  "findingDigest": "sha256:2cd93dd8181e0289490d1c18deeda471508f24837ee83218b7d3092637c08002",
   "findings": [
     {
       "file": "tooling/ci/candidate-image-maintenance.mjs",
       "line": 78,
       "message": "has 124 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/audits/jscpd/jscpd-baseline-contract.mjs",
-      "line": 245,
-      "message": "has 178 characters on a changed line (limit 120)",
       "rule": "max-line-length",
       "noiseId": "noise.repository-readability.reviewed-exact-lines"
     },

@@ -1,5 +1,7 @@
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProjectMaterials } from './project-materials';
 import { canEditVideo, canOpenReview } from '../review-target';
+import { useGalleryFavicon } from '../use-gallery-favicon';
 import { originalTarget } from './original';
 import { ReviewProjectActions } from './review-actions';
 import { useStandaloneNavigationBlock } from '../../../composition/video-review/standalone-navigation';
@@ -291,7 +293,7 @@ function PreviewFilenameField(
           ) : (
             <PreviewFloatingControl
               ariaLabel={translate('gallery.preview.renameItem')}
-              title={translate('gallery.preview.renameItem') + ' (F2)'}
+              aria-keyshortcuts="F2"
               onClick={() => selectName(inputRef.current)}
             >
               <Pencil size={16} aria-hidden="true" />
@@ -367,13 +369,29 @@ function PreviewPanelSidebar(
               )}
             </p>
           </div>
-          <RemoteProjectActions
-            key={JSON.stringify(props.item.remote.selection)}
-            request={props.trashMode ? undefined : props.reviewRequest?.id}
-            onRequested={props.onReviewRequested}
-            onVideo={(source, id) => props.onReview?.(id, source)}
-            item={props.item}
-          />
+          {props.item.remote.scenarioExport && !props.trashMode && !props.item.remote.conflict ? (
+            props.item.remote.unavailable ? (
+              <p role="status">{translate('gallery.folders.missing')}</p>
+            ) : (
+              <ProductActionButton
+                type="button"
+                compact
+                tone="primary"
+                disabled={props.pending}
+                onClick={() => void props.onDownload()}
+              >
+                {translate('gallery.preview.downloadOriginal')}
+              </ProductActionButton>
+            )
+          ) : (
+            <RemoteProjectActions
+              key={JSON.stringify(props.item.remote.selection)}
+              request={props.trashMode ? undefined : props.reviewRequest?.id}
+              onRequested={props.onReviewRequested}
+              onVideo={(source, id) => props.onReview?.(id, source)}
+              item={props.item}
+            />
+          )}
           <PreviewPropertiesDisclosure key={`metadata:${props.item.id}`} item={props.item} />
         </div>
       </aside>
@@ -392,6 +410,9 @@ function PreviewPanelSidebar(
       >
         <div inert={props.pending} aria-busy={props.pending} className="space-y-3">
           <PreviewReadFailure {...props} />
+          {isGalleryScenarioExportItem(props.item) && !props.item.exportEntry.html && (
+            <p role="status">{translate('gallery.folders.missing')}</p>
+          )}
           <UnavailableProjectNotice
             item={props.item}
             trashMode={Boolean(props.trashMode)}
@@ -583,12 +604,15 @@ export function PreviewPanel(props: PreviewPanelProps) {
   // The pending filename and tags belong to Gallery even while VideoReview replaces its preview.
   useStandaloneNavigationBlock(!!props.hasChanges || !!props.tagDraft.trim());
 
-  if (review && !props.trashMode) {
+  const visibleReview = props.trashMode ? null : review;
+  useGalleryFavicon(visibleReview ? 'video-editor' : null);
+
+  if (visibleReview) {
     // The managed viewer requires the exact query string to reconnect after reload.
     const managed = import.meta.env.MODE === 'standalone' && location.search === '?managed';
     return (
       <VideoReview
-        {...review}
+        {...visibleReview}
         {...(managed ? {} : { route: reviewRoute })}
         onClose={onClose}
         onBack={() => setReviewState({ itemId: item.id, target: null, returning: true })}

@@ -307,3 +307,27 @@ it('aligns the replacement ruler after switching sources in a mounted timeline',
   });
   expect(ruler().style.translate).toBe('-64px');
 });
+
+it('reserves the ruler once without adding padding to the sticky header scrollport', () => {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(
+        0,
+        0,
+        800,
+        this.querySelector('[data-ui="gallery.videoReview.ruler"]') ? 36 : 0
+      );
+    });
+  try {
+    const { host } = renderTimeline();
+    const viewport = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.trackListViewport"]'
+    )!;
+    const pinned = viewport.querySelector<HTMLElement>('[data-review-track-group="pinned"]')!;
+    expect(viewport.style.paddingTop).toBe('');
+    expect(pinned.style.marginTop).toBe('36px');
+  } finally {
+    rect.mockRestore();
+  }
+});

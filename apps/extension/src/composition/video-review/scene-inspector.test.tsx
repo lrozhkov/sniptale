@@ -3,7 +3,11 @@ import { canNavigateStandalone } from './standalone-navigation';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Info, Scan } from 'lucide-react';
 import { expect, it, vi } from 'vitest';
+import { createReviewInspectorTrackView } from './inspector-navigation';
+import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewTrackWorkspace } from './track-workspace';
 import {
   ReviewCanvasSettings,
   ReviewSceneAudio,
@@ -15,7 +19,9 @@ import type {
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
-import { ReviewSequenceContext } from './use-sequence';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { SequenceControlsContext, type Controls } from './use-sequence-controls';
+import { ReviewSequenceContext, ReviewSequencePaint } from './use-sequence';
 const acquisition = vi.hoisted(() => ({ acquire: vi.fn() }));
 vi.mock('../../workflows/browser-frame/favicon', () => ({
   acquireWindowHeaderFavicon: acquisition.acquire,
@@ -329,8 +335,10 @@ it('returns focus to crop editing after Escape, Cancel and Apply', async () => {
       )
     );
     for (const action of ['escape', 'cancel', 'apply']) {
-      await act(async () => button('gallery.videoReview.sourceCropEdit').click());
-      host.querySelector('canvas')!.focus();
+      const edit = button('gallery.videoReview.sourceCropEdit');
+      edit.focus();
+      await act(async () => edit.click());
+      expect(document.activeElement).toBe(host.querySelector('canvas'));
       expect(canNavigateStandalone()).toBe(false);
       await act(async () => {
         if (action === 'escape')
@@ -493,6 +501,212 @@ it('scopes ReviewSceneAudio roles by lane while keeping all roles in the general
     audio.music = [];
     await renderLane('music');
     expect(labels()).toEqual([translate('gallery.videoReview.audioMusic')]);
+
+    audio.laneVolumes = { voiceover: 1, music: 1, sfx: 0 };
+    audio.roleModes = { ambience: 'mute' };
+    await renderLane('music');
+    const sfx = translate('gallery.videoReview.audioSfx');
+    const ambience = translate('gallery.videoReview.audioAmbience');
+    expect(labels()).toEqual([translate('gallery.videoReview.audioMusic'), sfx, ambience]);
+    expect(host.querySelector<HTMLInputElement>(`input[aria-label="${sfx}"]`)?.value).toBe('0');
+    const group = host.querySelector(`[role="group"][aria-label="${ambience}"]`)!;
+    const mode = (label: string) =>
+      group.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    const mute = mode(translate('gallery.videoReview.audioMixMute'));
+    expect(mute.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => mode(translate('gallery.videoReview.audioMixNormal')).click());
+    expect(onRoleMode).toHaveBeenLastCalledWith('ambience', 'mix');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps canvas drafts across project views and never widens a missing transfer target', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const view = createReviewInspectorTrackView(undefined, true);
+  const apply = vi.fn<(command: unknown, after: () => void) => void>();
+  const onChange = vi.fn();
+  const sequence = sequenceFixture();
+  const first = sequence.tracks[0]!;
+  const second = {
+    ...first,
+    id: 'camera',
+    name: 'Camera track',
+    clips: [{ ...first.clips[0]!, id: 'a2', occurrenceId: 'second' }],
+  };
+  sequence.tracks = [first, second];
+  sequence.defaultFit = 'cover';
+  const source = { width: 1920, height: 1080 };
+  const crop = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+  const file = new File(['video'], 'source.webm');
+  const named = (key: Parameters<typeof translate>[0]) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${translate(key)}"]`)!;
+  const render = (all = false) =>
+    act(async () =>
+      root.render(
+        <SequenceControlsContext.Provider
+          value={{ sequence, focus: {}, apply } as unknown as Controls}
+        >
+          <ReviewInspectorPresentation section="preview" value={all ? 'all' : 'sections'}>
+            <ReviewTrackWorkspace
+              id="project"
+              track="source"
+              view={view}
+              list={null}
+              sections={[
+                { id: 'preview', label: 'Preview', icon: Info, content: null },
+                {
+                  id: 'canvas',
+                  label: 'Canvas',
+                  icon: Scan,
+                  disclosureActions: <span />,
+                  content: (
+                    <ReviewCanvasSettings
+                      source={source}
+                      canvas={{ ...source, crop }}
+                      cropPreview={{ file, time: 2 }}
+                      onChange={onChange}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </ReviewInspectorPresentation>
+        </SequenceControlsContext.Provider>
+      )
+    );
+  const tab = (section: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(`#project-${section}-tab`)!.click());
+  const target = () => named('gallery.videoReview.framingTargets');
+  const transfer = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.framingTransferApply"]')!;
+  try {
+    await render();
+    await tab('canvas');
+    await act(async () => named('gallery.videoReview.framingExisting').click());
+    await act(async () => target().click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (node) => node.textContent === second.name
+    )!;
+    await act(async () => option.click());
+    await render(true);
+    expect(target().textContent).toBe(second.name);
+    await render();
+    await tab('preview');
+    expect(transfer()).toBeNull();
+    await tab('canvas');
+    expect(target().textContent).toBe(second.name);
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => transfer().click());
+    expect(apply.mock.calls[0]?.[0]).toEqual({
+      kind: 'clip-framing',
+      changes: [{ clipId: 'a2', value: { fit: 'cover' } }],
+    });
+    await tab('preview');
+    sequence.tracks = [first];
+    await tab('canvas');
+    expect(transfer().disabled).toBe(true);
+    expect(target().textContent).toBe(translate('shared.ui.selectPlaceholder'));
+    await act(async () => named('gallery.videoReview.framingExisting').click());
+    await act(async () => apply.mock.calls[0]![1]());
+    expect(target().textContent).toBe(translate('shared.ui.selectPlaceholder'));
+    await act(async () => named('gallery.videoReview.sourceCropEdit').click());
+    await act(async () =>
+      host
+        .querySelector('canvas')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    );
+    await tab('preview');
+    expect(host.querySelector('canvas')).toBeNull();
+    await tab('canvas');
+    await render(true);
+    const canvasGroup = host.querySelector<HTMLDetailsElement>(
+      '.sniptale-disclosure-shell details'
+    )!;
+    const toggle = () =>
+      act(async () => {
+        canvasGroup.querySelector('summary')!.click();
+        canvasGroup.dispatchEvent(new Event('toggle'));
+      });
+    await toggle();
+    expect(host.querySelector('canvas')).toBeNull();
+    await toggle();
+    expect(document.activeElement).not.toBe(host.querySelector('canvas'));
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => named('gallery.videoReview.sourceCropApply').click());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      ...source,
+      crop: { ...crop, x: 0.25 + 1 / source.width },
+    });
+    await render();
+    expect(host.querySelector('canvas')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('separates insertion defaults, applying fit to existing clips and previewing a legacy layout', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const apply = vi.fn();
+  const changeCanvas = vi.fn();
+  const paint = vi.fn();
+  const source = { width: 1920, height: 1080 };
+  const crop = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const sequence = sequenceFixture();
+  sequence.tracks[0]!.clips[0]!.framing = { scale: 0.5, crop };
+  const show = (canvas?: QuickEditCanvasSize) =>
+    act(async () =>
+      root.render(
+        <SequenceControlsContext.Provider
+          value={{ sequence, focus: {}, apply } as unknown as Controls}
+        >
+          <ReviewSequencePaint.Provider value={paint}>
+            <ReviewCanvasSettings source={source} canvas={canvas} onChange={changeCanvas} />
+          </ReviewSequencePaint.Provider>
+        </SequenceControlsContext.Provider>
+      )
+    );
+  const named = (key: Parameters<typeof translate>[0]) =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="${translate(key)}"]`);
+  try {
+    await show();
+    expect(named('gallery.videoReview.sourceCropMode')).toBeNull();
+    expect(named('gallery.videoReview.framingPreviewLayout')).toBeNull();
+    await act(async () => named('gallery.videoReview.sequenceFill')!.click());
+    expect(apply).toHaveBeenCalledWith({ kind: 'framing-default', fit: 'cover' });
+    expect(changeCanvas).not.toHaveBeenCalled();
+    sequence.defaultFit = 'cover';
+    await show();
+    await act(async () => named('gallery.videoReview.framingExisting')!.click());
+    await act(async () => named('gallery.videoReview.sourceCropApply')!.click());
+    expect(apply.mock.calls[1]?.[0]).toEqual({
+      kind: 'clip-framing',
+      changes: [{ clipId: 'a1', value: { fit: 'cover', scale: 0.5, crop } }],
+    });
+    await act(async () => named('gallery.videoReview.framingExisting')!.click());
+    delete sequence.canvasLayout;
+    await show({ ...source, crop });
+    expect(named('gallery.videoReview.framingCanvasCrop')).not.toBeNull();
+    expect(named('gallery.videoReview.framingPreviewLayout')).toBeNull();
+    await show();
+    await act(async () => named('gallery.videoReview.framingPreviewLayout')!.click());
+    expect(paint).toHaveBeenCalledWith({ basis: sequence, canvasLayout: true });
+    await act(async () => named('common.actions.cancel')!.click());
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(changeCanvas).not.toHaveBeenCalled();
+    await act(async () => named('gallery.videoReview.framingPreviewLayout')!.click());
+    await act(async () => named('gallery.videoReview.sourceCropApply')!.click());
+    expect(apply).toHaveBeenLastCalledWith({ kind: 'canvas-layout', enabled: true });
   } finally {
     await act(async () => root.unmount());
     host.remove();

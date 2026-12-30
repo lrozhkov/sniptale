@@ -191,6 +191,80 @@ describe('compact inspector controls live catalog previews', () => {
     });
   });
 
+  it('keeps the curve, accessible value and exact input in sync', async () => {
+    await mountPreview(previewByVariant.get('curve'), (host) => {
+      const slider = host.querySelector<HTMLElement>('[role="slider"]')!;
+      const curve = host.querySelector('.sniptale-inspector-curve path')!;
+      const before = curve.getAttribute('d');
+      expect(slider.getAttribute('aria-valuenow')).toBe('25');
+      act(() => {
+        slider.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight', shiftKey: true })
+        );
+      });
+      expect(slider.getAttribute('aria-valuetext')).toBe('35%');
+      expect(curve.getAttribute('d')).not.toBe(before);
+      expect(host.querySelector<HTMLInputElement>('input')?.value).toBe('35');
+    });
+  });
+
+  it('moves the curve only for the captured pointer and clamps it to the track', async () => {
+    await mountPreview(previewByVariant.get('curve'), (host) => {
+      const handle = host.querySelector<HTMLElement>('[role="slider"]')!;
+      const input = host.querySelector<HTMLInputElement>('input')!;
+      let captured: number | undefined;
+      handle.setPointerCapture = (id) => {
+        captured = id;
+      };
+      handle.hasPointerCapture = (id) => captured === id;
+      const track = handle.parentElement!;
+      const pointer = (type: string, clientX: number, pointerId = 1, button = 0) =>
+        act(() => {
+          handle.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, clientX, pointerId, button })
+          );
+        });
+      pointer('pointerdown', 150, 1, 2);
+      expect(captured).toBeUndefined();
+      pointer('pointerdown', 150);
+      pointer('pointermove', 220);
+      expect(input.value).toBe('25');
+      track.getBoundingClientRect = () => new DOMRect(100, 0, 200, 32);
+      pointer('pointermove', 220, 2);
+      expect(input.value).toBe('25');
+      pointer('pointermove', 220);
+      expect(input.value).toBe('60');
+      expect(handle.getAttribute('aria-valuetext')).toBe('60%');
+      pointer('pointermove', 45);
+      expect(input.value).toBe('0');
+      pointer('pointermove', 350);
+      expect(input.value).toBe('100');
+    });
+  });
+
+  it('restores the curve to the typed value when a step is cancelled', async () => {
+    await mountPreview(previewByVariant.get('curve'), (host) => {
+      const input = host.querySelector<HTMLInputElement>('input')!;
+      const slider = host.querySelector('[role="slider"]')!;
+      act(() => input.focus());
+      setInputValue(input, '42');
+      act(() => input.blur());
+      expect(slider.getAttribute('aria-valuetext')).toBe('42%');
+      const increase = host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="shared.ui.compact-inspector.numeric-stepper"] button'
+      )[1]!;
+      act(() => {
+        increase.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7 }));
+      });
+      expect(slider.getAttribute('aria-valuetext')).toBe('43%');
+      act(() => {
+        window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 7 }));
+      });
+      expect(slider.getAttribute('aria-valuetext')).toBe('42%');
+      expect(input.value).toBe('42');
+    });
+  });
+
   it('updates reference-panel numeric dial preview interactively', async () => {
     await mountPreview(previewByVariant.get('reference-panel'), (host) => {
       const dialRanges = host.querySelectorAll<HTMLInputElement>(

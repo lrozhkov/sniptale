@@ -235,6 +235,8 @@ function overlayExactSelection(args: {
   selected: ReadonlySet<string>;
   nodes: readonly SettingsTransferTreeNode[];
 }): SettingsTransferDomainPayload['data'] {
+  if (args.domainId === 'interface.preferences' && args.path[0] === 'palettes')
+    return args.projected;
   if (Array.isArray(args.current) && Array.isArray(args.projected)) {
     return overlayExactArray(args);
   }

@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
-import { List, PanelLeft } from 'lucide-react';
+import { LayoutList, AppWindow } from 'lucide-react';
 import { ContentToolbarButton, type ContentToolbarButtonProps } from '@sniptale/ui/content-toolbar';
 import './workspace-panel-header.css';
 
@@ -36,11 +36,14 @@ export function WorkspaceInspectorPresentationButton({
   all,
   label,
   ...props
-}: Pick<ContentToolbarButtonProps, 'dataUi' | 'onClick'> & { all: boolean; label: string }) {
-  const Icon = all ? List : PanelLeft;
+}: Pick<ContentToolbarButtonProps, 'dataUi' | 'onClick' | 'disabled'> & {
+  all: boolean;
+  label: string;
+}) {
+  const Icon = all ? AppWindow : LayoutList;
   return (
     <WorkspacePanelButton title={label} aria-label={label} aria-pressed={all} {...props}>
-      <Icon size={14} aria-hidden="true" />
+      <Icon size={16} aria-hidden="true" />
     </WorkspacePanelButton>
   );
 }

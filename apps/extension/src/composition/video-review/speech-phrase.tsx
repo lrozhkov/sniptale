@@ -1,6 +1,16 @@
 import { HistoryCheckbox } from './action-history-list';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, LocateFixed, Merge, Palette, Scissors, Trash2, Type } from 'lucide-react';
+import {
+  ChevronDown,
+  Eye,
+  EyeOff,
+  LocateFixed,
+  Merge,
+  Palette,
+  Scissors,
+  Trash2,
+  Type,
+} from 'lucide-react';
 import { TextareaField } from '../../ui/compact-inspector-controls';
 import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import type { ReviewSpeechPhrase } from '../../features/video/review/speech-transcript';
@@ -20,6 +30,7 @@ import type { useReviewText } from './use-review-text';
 import { formatSpeechTime } from './speech-audition';
 import { translate } from '../../platform/i18n';
 import { ReviewFragmentCaptionControls } from './caption-controls';
+import { ClipOwnerField } from './clip-owner-field';
 import { ReviewInspectorSections } from './inspector-sections';
 
 /** Navigation uses result intervals. The timing fields still edit the original word clock. */
@@ -152,79 +163,37 @@ export type ReviewTextSelection = {
   end: number;
 };
 
-/** Standalone text uses the same phrase row and form controls without an audio controller. */
-export function ReviewTextPhrase(props: {
-  fragment: ReviewTextFragment;
-  documentView?: boolean;
-  /** Selected inspector uses categories; document and speech cards retain their default layout. */
-  inspector?: boolean;
-  visible?: boolean;
-  next?: ReviewTextFragment | undefined;
-  editor: Pick<
-    ReturnType<typeof useReviewText>,
-    | 'change'
-    | 'split'
-    | 'splitAtPlayhead'
-    | 'merge'
-    | 'remove'
-    | 'playhead'
-    | 'captions'
-    | 'endTyping'
-  >;
-  expanded: boolean;
-  selected?: boolean;
-  batch?: boolean;
-  index?: number;
-  busy: boolean;
-  limit: number;
-  focus?: boolean | undefined;
-  focusRevision?: number | undefined;
-  textSelection?: ReviewTextSelection | undefined;
-  onTextSelectionChange?: ((selection: ReviewTextSelection) => void) | undefined;
-  onToggle?(): void;
-  onSelect?(): void;
-  onJump(): void;
-  actions?: React.ReactNode;
-  operations?: React.ReactNode;
+// Stepping keeps the focused field mounted. Only the same phrase can restore a split position.
+function PhraseTextarea({
+  fragmentId,
+  textarea,
+  selection,
+  documentView,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof TextareaField> & {
+  fragmentId: string;
+  textarea: React.RefObject<HTMLTextAreaElement | null>;
+  selection: ReviewTextSelection | undefined;
+  documentView: boolean;
 }) {
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  const [localCaret, setLocalCaret] = useState(0);
-  const fragment = props.fragment;
-  const controlledSelection = props.onTextSelectionChange !== undefined;
-  useEffect(() => {
-    if (!controlledSelection) setLocalCaret(0);
-  }, [controlledSelection, fragment.id]);
-  const rawCaret = controlledSelection ? (props.textSelection?.start ?? 0) : localCaret;
-  const caret = Math.min(Math.max(0, rawCaret), fragment.text.length);
-  const initialSelection = useRef(props.textSelection);
+  const previousFragment = useRef<string | null>(null);
   useLayoutEffect(() => {
     const field = textarea.current;
-    const saved = initialSelection.current;
-    if (!field || !saved || !props.expanded) return;
-    initialSelection.current = undefined;
+    if (!field || previousFragment.current === fragmentId) return;
+    const first = previousFragment.current === null;
+    previousFragment.current = fragmentId;
+    if (first && !selection) return;
     const max = field.value.length;
-    const start = Math.min(Math.max(0, saved.start), max);
-    const end = Math.min(Math.max(start, saved.end), max);
+    const start = Math.min(Math.max(0, selection?.start ?? 0), max);
+    const end = Math.min(Math.max(start, selection?.end ?? start), max);
     if (field.selectionStart !== start || field.selectionEnd !== end) {
       field.setSelectionRange(start, end);
     }
-  }, [props.expanded]);
-  const playhead = props.editor.playhead(fragment);
-  const boundary = reviewTextSplitBoundary(fragment, caret);
-  const canSplit =
-    caret > 0 &&
-    caret < fragment.text.length &&
-    (!!boundary || (playhead > fragment.start && playhead < fragment.end));
-  useEffect(() => {
-    if (props.focus && props.expanded) {
-      textarea.current?.focus({ preventScroll: true });
-      textarea.current?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [props.focus, props.expanded, props.focusRevision]);
+  }, [fragmentId, selection, textarea]);
   useLayoutEffect(() => {
     const field = textarea.current;
     const scroll = field?.closest<HTMLElement>('.review-inspector-scroll');
-    if (!field || !scroll || !props.expanded || props.documentView) return;
+    if (!field || !scroll || documentView) return;
     // Chromium sizes the field from its own content. Only its external height budget
     // depends on inspector geometry, not the current keystroke or scrollHeight.
     let frame = 0;
@@ -258,14 +227,78 @@ export function ReviewTextPhrase(props: {
       field.style.removeProperty('max-height');
       field.style.removeProperty('overflow-y');
     };
-  }, [props.expanded, props.documentView, fragment.id]);
+  }, [documentView, textarea]);
+  return <TextareaField {...props} ref={textarea} />;
+}
+
+/** Standalone text uses the same phrase row and form controls without an audio controller. */
+export function ReviewTextPhrase(props: {
+  fragment: ReviewTextFragment;
+  documentView?: boolean;
+  /** Selected inspector uses categories; document and speech cards retain their default layout. */
+  inspector?: boolean;
+  visible?: boolean;
+  next?: ReviewTextFragment | 'filtered' | undefined;
+  editor: Pick<
+    ReturnType<typeof useReviewText>,
+    | 'change'
+    | 'split'
+    | 'splitAtPlayhead'
+    | 'merge'
+    | 'remove'
+    | 'playhead'
+    | 'captions'
+    | 'endTyping'
+  > & { error?: ReturnType<typeof useReviewText>['error'] };
+  expanded: boolean;
+  selected?: boolean;
+  batch?: boolean;
+  index?: number;
+  busy: boolean;
+  limit: number;
+  focus?: boolean | undefined;
+  focusRevision?: number | undefined;
+  textSelection?: ReviewTextSelection | undefined;
+  onTextSelectionChange?: ((selection: ReviewTextSelection) => void) | undefined;
+  onToggle?(): void;
+  onSelect?(): void;
+  onJump(): void;
+  actions?: React.ReactNode;
+  operations?: React.ReactNode;
+}) {
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [localSelection, setLocalSelection] = useState<ReviewTextSelection & { id: string }>();
+  const fragment = props.fragment;
+  const mergeTarget = props.next === 'filtered' ? undefined : props.next;
+  const selection = props.onTextSelectionChange
+    ? props.textSelection
+    : localSelection?.id === fragment.id
+      ? localSelection
+      : undefined;
+  const caret = Math.min(Math.max(0, selection?.start ?? 0), fragment.text.length);
+  const playhead = props.editor.playhead(fragment);
+  const boundary = reviewTextSplitBoundary(fragment, caret);
+  const canSplit =
+    caret > 0 &&
+    caret < fragment.text.length &&
+    (!!boundary || (playhead > fragment.start && playhead < fragment.end));
+  useEffect(() => {
+    if (props.focus && props.expanded) {
+      textarea.current?.focus({ preventScroll: true });
+      textarea.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [props.focus, props.expanded, props.focusRevision]);
   if (props.visible === false && !props.expanded) return null;
   const jump = reviewTextJumpInterval(fragment);
   const { interval } = jump;
+  const Visibility = fragment.showInVideo ? Eye : EyeOff;
   const text = (
     <>
-      <TextareaField
-        ref={textarea}
+      <PhraseTextarea
+        fragmentId={fragment.id}
+        textarea={textarea}
+        selection={selection}
+        documentView={!!props.documentView}
         rows={6}
         maxLength={16000}
         label={translate('gallery.videoReview.speechText')}
@@ -282,7 +315,7 @@ export function ReviewTextPhrase(props: {
           if (props.onTextSelectionChange) {
             props.onTextSelectionChange({ start, end });
           } else {
-            setLocalCaret(start);
+            setLocalSelection({ id: fragment.id, start, end });
           }
         }}
       />
@@ -308,9 +341,9 @@ export function ReviewTextPhrase(props: {
           <ReviewButton
             label={translate('gallery.videoReview.textFragmentMerge')}
             className={`${reviewTextButtonClassName} !w-8 !px-0`}
-            disabled={props.busy}
+            disabled={props.busy || !mergeTarget}
             onClick={() => {
-              if (props.next) props.editor.merge(fragment.id, props.next.id);
+              if (mergeTarget) props.editor.merge(fragment.id, mergeTarget.id);
             }}
           >
             <Merge size={14} />
@@ -331,6 +364,18 @@ export function ReviewTextPhrase(props: {
         )}
         {props.actions}
         <ReviewButton
+          label={translate(
+            fragment.showInVideo
+              ? 'gallery.videoReview.hideFromVideo'
+              : 'gallery.videoReview.showInVideo'
+          )}
+          className={`${reviewTextButtonClassName} !w-8 !px-0`}
+          disabled={props.busy}
+          onClick={() => props.editor.change(fragment.id, { showInVideo: !fragment.showInVideo })}
+        >
+          <Visibility size={14} aria-hidden="true" />
+        </ReviewButton>
+        <ReviewButton
           label={translate('gallery.videoReview.textFragmentDelete')}
           className={`${reviewDeleteButtonClassName} ml-auto !w-8 !px-0`}
           disabled={props.busy}
@@ -339,17 +384,36 @@ export function ReviewTextPhrase(props: {
           <Trash2 size={14} />
         </ReviewButton>
       </div>
+      {props.inspector && (
+        <ClipOwnerField kind="caption" itemId={fragment.id} disabled={props.busy} />
+      )}
+      {props.next === 'filtered' && (
+        <p role="status" className="review-text-form-note">
+          {translate('gallery.videoReview.textFragmentMergeFiltered')}
+        </p>
+      )}
       {props.operations}
     </>
   );
+  const trackHidden =
+    (props.documentView || props.inspector) &&
+    fragment.showInVideo &&
+    !props.editor.captions.enabled;
   const appearance = (
-    <ReviewFragmentCaptionControls
-      presentation={props.inspector ? 'inline' : 'disclosure'}
-      fragment={fragment}
-      settings={props.editor.captions}
-      disabled={props.busy}
-      onChange={(patch) => props.editor.change(fragment.id, patch)}
-    />
+    <>
+      {trackHidden && (
+        <p role="status" className="review-text-form-note">
+          {translate('gallery.videoReview.textFragmentCaptionsOff')}
+        </p>
+      )}
+      <ReviewFragmentCaptionControls
+        presentation={props.inspector ? 'inline' : 'disclosure'}
+        fragment={fragment}
+        settings={props.editor.captions}
+        disabled={props.busy}
+        onChange={(patch) => props.editor.change(fragment.id, patch)}
+      />
+    </>
   );
   return (
     <article
@@ -377,6 +441,15 @@ export function ReviewTextPhrase(props: {
       )}
       {props.expanded && (
         <>
+          {props.inspector && props.editor.error && (
+            <p role="alert" className="review-text-form-alert">
+              {translate(
+                props.editor.error === 'alignment'
+                  ? 'gallery.videoReview.textFragmentSplitHint'
+                  : 'gallery.videoReview.textFragmentInvalid'
+              )}
+            </p>
+          )}
           {props.inspector ? (
             <ReviewInspectorSections
               sections={[

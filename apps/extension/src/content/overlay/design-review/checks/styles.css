@@ -26,7 +26,7 @@
     display: flex;
     height: 34px;
     min-width: 0;
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     align-items: center;
     gap: 7px;
     padding: 0 6px;
@@ -103,7 +103,7 @@
     text-align: left;
     font-size: 11px;
     line-height: 15px;
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     transition:
       background-color 110ms ease,
       border-color 110ms ease;
@@ -244,7 +244,7 @@
     gap: 6px;
     padding: 2px 3px;
     list-style: none;
-    cursor: pointer;
+    cursor: var(--sniptale-action-cursor, pointer);
     color: var(--sniptale-color-text-secondary);
     font-size: 11px;
     line-height: 16px;

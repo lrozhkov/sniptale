@@ -346,6 +346,19 @@ function processTargetCandidates(name, argumentsList, sourceFile) {
   ) {
     return [args.elements[3]];
   }
+  if (
+    name === 'execFile' &&
+    argumentsList[0] &&
+    literalText(argumentsList[0]) === '/usr/bin/flock' &&
+    args &&
+    ts.isArrayLiteralExpression(args) &&
+    args.elements.length >= 5 &&
+    literalText(args.elements[0]) === '-x' &&
+    literalText(args.elements[1]) === '-o' &&
+    args.elements[3].getText(sourceFile) === 'process.execPath'
+  ) {
+    return [args.elements[4]];
+  }
   const interpreter = /^(?:["'](?:node|tsx|bash|sh|python3?)["']|process\.execPath)$/u.test(
     command
   );
@@ -402,7 +415,11 @@ function recordUnresolvedInvocation(context, node) {
 }
 
 function collectProcessCall(context, node, name, isExecutableDynamicImport) {
-  if (!PROCESS_CALLS.has(name) && !isExecutableDynamicImport) return;
+  const isBenchEntry =
+    context.authority === 'tooling/test/e2e/bench/transport.mjs' &&
+    name === 'runBenchNodeEntry' &&
+    node.arguments.length > 0;
+  if (!PROCESS_CALLS.has(name) && !isExecutableDynamicImport && !isBenchEntry) return;
   context.ordinal += 1;
   const candidates = PROCESS_CALLS.has(name)
     ? processTargetCandidates(name, node.arguments, context.sourceFile)

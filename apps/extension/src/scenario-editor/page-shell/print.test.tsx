@@ -23,6 +23,8 @@ import {
 import { createTranslator } from '../../platform/i18n';
 import { GuidePrint } from './print';
 import { GuideReader } from './reader';
+const prepare = vi.hoisted(() => vi.fn());
+vi.mock('../../workflows/fonts/prepare', () => ({ prepareLibraryFonts: prepare }));
 
 const t = createTranslator('en');
 afterEach(() => {
@@ -67,6 +69,42 @@ function button(host: HTMLElement, label: string) {
   if (!node) throw new Error(`Missing button ${label}`);
   return node;
 }
+it('waits for document and local fonts, refuses failed preparation and lets the author retry', async () => {
+  const s = setup();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  s.project.style.font = 'face-literata';
+  const step = createGuideStep('Local step', 'local');
+  step.styleOverrides.font = 'face-jetbrains';
+  s.project.items = [step, createGuideStep('Default', 'other')];
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  prepare
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockReturnValueOnce(wait);
+  try {
+    await act(async () =>
+      s.root.render(<GuidePrint project={s.project} images={{}} t={t} onClose={vi.fn()} />)
+    );
+    await act(async () => button(s.host, 'Print / PDF').click());
+    expect(prepare).toHaveBeenLastCalledWith(['face-literata', 'face-jetbrains'], {
+      strict: true,
+      portable: true,
+    });
+    expect(print).not.toHaveBeenCalled();
+    expect(s.host.querySelector('[role=alert]')).not.toBeNull();
+    await act(async () => button(s.host, 'Print / PDF').click());
+    expect(print).not.toHaveBeenCalled();
+    await act(async () => release());
+    expect(print).toHaveBeenCalledTimes(1);
+  } finally {
+    await s.close();
+  }
+});
+
 it('waits for decoded images, prevents duplicate printing and leaves canonical defaults unchanged', async () => {
   const s = setup();
   const original = structuredClone(s.project);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as processing from './audio-clip-processing';
 import { createReviewAudioClipRenderer } from './audio-clip-render';
 import { renderTempoBuffer } from '../../features/video/audio/tempo-buffer';
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
@@ -24,6 +25,56 @@ function entry(rate: number, duration = 1.3): QuickEditAudioPlanEntry {
     fadeOut: 0,
   };
 }
+
+it('retains a processor across windows and releases it after the last sample of each repeat', async () => {
+  const buffer = new AudioBuffer({ length: 48000, sampleRate: 48000, numberOfChannels: 2 });
+  const signal = new AbortController().signal;
+  const audioProcessing = {
+    version: 1 as const,
+    bypassed: false,
+    effects: [],
+    speechLevels: [{ start: 0.37, end: 0.57, gain: 1.5, clarity: false }],
+  };
+  let live = 0;
+  const create = vi.spyOn(processing, 'createReviewProcessedClip').mockImplementation(async () => {
+    live++;
+    let pass = 0;
+    return {
+      render: async (start, end) => [new Float32Array(end - start).fill(++pass)],
+      dispose: () => {
+        live--;
+      },
+    };
+  });
+  const job = createReviewAudioClipRenderer();
+  try {
+    for (let i = 0; i < 12; i++) {
+      // Half a 48 kHz sample rounds down after subtracting the clip origin at 64s.
+      const clip = {
+        ...entry(1, i < 6 ? 0.2 : 9601 / 96000),
+        clipId: String(i),
+        timelineStart: i < 6 ? i * 0.2 : 64 + (i - 6) / 8,
+        audioProcessing,
+      };
+      const first = await job.render(clip, buffer, 0, 0.05, signal);
+      expect(live).toBe(1);
+      const end = clip.timelineStart + clip.duration - clip.timelineStart;
+      if (i >= 6) {
+        expect(Math.round(end * 48000)).toBe(4800);
+        expect(Math.round(clip.duration * 48000)).toBe(4801);
+      }
+      const last = await job.render(clip, buffer, 0.05, end, signal);
+      expect(live).toBe(0);
+      expect(first.getChannelData(0)[960]).toBe(1);
+      expect(last.getChannelData(0)[960]).toBe(2);
+    }
+    expect(create).toHaveBeenCalledTimes(12);
+  } finally {
+    job.dispose?.();
+    create.mockRestore();
+  }
+  expect(live).toBe(0);
+});
 
 it('matches full preview and streamed PCM across short native-rate windows, overlap and seek', async () => {
   const sampleRate = 44100;

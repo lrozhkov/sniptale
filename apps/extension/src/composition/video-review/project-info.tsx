@@ -1,7 +1,9 @@
 import { createCurrentFrameThumbnail } from '../../platform/media-utils/video-thumbnails';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { ImagePlus } from 'lucide-react';
+import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { useEffect, useState } from 'react';
 import { translate } from '../../platform/i18n';
+import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import { formatBytes } from '../../platform/i18n/format-bytes';
 import type { ReviewSource } from '../../features/video/review/types';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
@@ -10,7 +12,7 @@ import type { QuickEditWebcam } from '../../features/video/review/advanced/webca
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import { readReviewWebcamInformation } from '../../workflows/video-review/webcam-source';
 import { ReviewProjectTitle } from './project-controls';
-import { reviewTimeLabel } from './controls';
+import { formatPreciseTime } from '../library-preview/time-format';
 import type { LoadedReview } from './use-session';
 
 /** Project information reuses the session rename command and reads camera metadata on demand. */
@@ -52,69 +54,73 @@ export function ReviewProjectInfo(props: {
     return () => controller.abort();
   }, [assetId, props.active, props.cameraPending, props.cameraAttempt]);
   return (
-    <section className="review-project-info" data-ui="gallery.videoReview.projectInfo">
-      <div className="sniptale-inspector-columns">
-        <div className="grid min-w-0 grid-cols-1 gap-3">
-          <div className="space-y-1">
-            <h3>{translate('videoEditor.app.projectNameLabel')}</h3>
-            {props.onRename ? (
-              <ReviewProjectTitle name={props.name} busy={props.busy} onRename={props.onRename} />
-            ) : (
-              <p className="break-words text-sm">{props.name}</p>
-            )}
-          </div>
-          {props.active && props.readCover && props.onSetCover && (
-            <ProjectCover
-              key={props.projectId}
-              read={props.readCover}
-              save={props.onSetCover}
-              busy={props.busy}
+    <section className="sniptale-inspector-columns" data-ui="gallery.videoReview.projectInfo">
+      <div className="sniptale-parameter-stack">
+        <InspectorParameterRow label={translate('videoEditor.app.projectNameLabel')}>
+          {props.onRename ? (
+            <ReviewProjectTitle name={props.name} busy={props.busy} onRename={props.onRename} />
+          ) : (
+            <p className="text-right text-[13px] [overflow-wrap:anywhere]">{props.name}</p>
+          )}
+        </InspectorParameterRow>
+        {props.active && props.readCover && props.onSetCover && (
+          <ProjectCover
+            key={props.projectId}
+            read={props.readCover}
+            save={props.onSetCover}
+            busy={props.busy}
+          />
+        )}
+      </div>
+      <div className="sniptale-parameter-stack">
+        <div className="space-y-1">
+          <h3>{translate('gallery.preview.source')}</h3>
+          {props.sequence ? (
+            <SequenceProperties
+              sequence={props.sequence}
+              resource={props.resource}
+              index={props.index}
             />
+          ) : (
+            <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
+              <ProjectProperty
+                label={translate('gallery.preview.filename')}
+                value={props.resource.file.name}
+              />
+              <SourceProperties source={props.resource.source} />
+              {props.index && <CodecProperties index={props.index} />}
+            </dl>
           )}
         </div>
-        <div className="grid min-w-0 grid-cols-1 gap-3">
-          <div className="space-y-1">
-            <h3>{translate('gallery.preview.source')}</h3>
-            {props.sequence ? (
-              <SequenceProperties
-                sequence={props.sequence}
-                resource={props.resource}
-                index={props.index}
-              />
-            ) : (
+        {assetId ? (
+          <div className="space-y-1" data-ui="gallery.videoReview.projectCameraInfo">
+            <h3>{translate('gallery.videoReview.webcam')}</h3>
+            {cameraSource ? (
               <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
-                <ProjectProperty
-                  label={translate('gallery.preview.filename')}
-                  value={props.resource.file.name}
-                />
-                <SourceProperties source={props.resource.source} />
-                {props.index && <CodecProperties index={props.index} />}
+                {cameraFilename ? (
+                  <ProjectProperty
+                    label={translate('gallery.preview.filename')}
+                    value={cameraFilename}
+                  />
+                ) : null}
+                <SourceProperties source={cameraSource} />
               </dl>
+            ) : (
+              <p
+                role={cameraFailed ? 'alert' : 'status'}
+                className={
+                  cameraFailed
+                    ? 'text-xs text-[var(--sniptale-color-danger)]'
+                    : 'text-xs text-[var(--sniptale-color-text-muted)]'
+                }
+              >
+                {translate(
+                  cameraFailed ? 'gallery.preview.sourceMissing' : 'common.states.loading'
+                )}
+              </p>
             )}
           </div>
-          {assetId ? (
-            <div className="space-y-1" data-ui="gallery.videoReview.projectCameraInfo">
-              <h3>{translate('gallery.videoReview.webcam')}</h3>
-              {cameraSource ? (
-                <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
-                  {cameraFilename ? (
-                    <ProjectProperty
-                      label={translate('gallery.preview.filename')}
-                      value={cameraFilename}
-                    />
-                  ) : null}
-                  <SourceProperties source={cameraSource} />
-                </dl>
-              ) : (
-                <p className="text-xs text-[var(--sniptale-color-text-muted)]">
-                  {translate(
-                    cameraFailed ? 'gallery.preview.sourceMissing' : 'common.states.loading'
-                  )}
-                </p>
-              )}
-            </div>
-          ) : null}
-        </div>
+        ) : null}
       </div>
     </section>
   );
@@ -175,7 +181,7 @@ function SourceProperties({ source }: { source: ReviewSource }) {
       )}
       <ProjectProperty
         label={translate('gallery.preview.duration')}
-        value={reviewTimeLabel(source.duration)}
+        value={formatPreciseTime(source.duration)}
       />
     </>
   );
@@ -183,13 +189,11 @@ function SourceProperties({ source }: { source: ReviewSource }) {
 
 function ProjectProperty({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid min-h-7 grid-cols-[minmax(6.5rem,1fr)_minmax(0,2fr)] items-baseline gap-2">
-      <dt className="text-[var(--sniptale-color-text-secondary)]">{label}</dt>
+    <div className="sniptale-parameter-row" data-layout="inline">
+      <dt className="sniptale-parameter-name">{label}</dt>
       <dd
-        className={[
-          'min-w-0 break-words text-right tabular-nums [overflow-wrap:anywhere]',
-          'text-[var(--sniptale-color-text-primary)]',
-        ].join(' ')}
+        className="sniptale-parameter-value text-right tabular-nums [overflow-wrap:anywhere]
+        text-[var(--sniptale-color-text-primary)]"
       >
         {value}
       </dd>
@@ -257,7 +261,7 @@ function ProjectCover({
     }
   };
   return (
-    <div className="space-y-2" data-ui="gallery.videoReview.projectCover">
+    <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.projectCover">
       <h3>{translate('videoEditor.app.projectCover')}</h3>
       <div
         className="grid aspect-video w-full place-items-center overflow-hidden
@@ -274,18 +278,26 @@ function ProjectCover({
           translate(cover === null ? 'videoEditor.app.projectCoverEmpty' : 'common.states.loading')
         )}
       </div>
-      <ProductActionButton
-        compact
-        tone="secondary"
+      <ReviewButton
+        leadingIcon={ImagePlus}
+        className={
+          reviewTextButtonClassName + ' review-inspector-parameter-command justify-self-start'
+        }
         disabled={busy || status === 'saving'}
         onClick={replace}
-      >
-        {translate(
+        label={translate(
           status === 'saving' ? 'common.states.loading' : 'videoEditor.app.projectCoverAction'
         )}
-      </ProductActionButton>
+      />
       {status === 'failed' || status === 'saved' ? (
-        <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+        <p
+          role={status === 'failed' ? 'alert' : 'status'}
+          className={
+            status === 'failed'
+              ? 'text-xs text-[var(--sniptale-color-danger)]'
+              : 'text-xs text-[var(--sniptale-color-success)]'
+          }
+        >
           {translate(
             status === 'failed'
               ? 'videoEditor.app.projectCoverFailed'

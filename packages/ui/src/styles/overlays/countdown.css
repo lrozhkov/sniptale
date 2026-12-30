@@ -101,7 +101,7 @@
   border: 1px solid var(--sniptale-control-edge);
   background: var(--sniptale-color-field);
   color: var(--sniptale-color-text-secondary);
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   display: inline-flex;
   align-items: center;
   justify-content: center;

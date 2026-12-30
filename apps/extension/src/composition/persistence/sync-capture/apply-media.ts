@@ -23,7 +23,13 @@ import {
   linkCursorTrajectorySnapshotInTransaction,
 } from '../recordings/cursor-trajectory/publication';
 import { retireRecordingCursorTrajectoriesInTransaction } from '../recordings/cursor-trajectory/retirement';
-import { isCaptureReplicaPredecessor } from './guards';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import {
+  ROW_REFERENCE_INDEX,
+  rowReferenceKey,
+} from '../infrastructure/indexed-db/row-index-contract';
+import { digestCapturedVideoReviewRows, freezeVideoReviewInTransaction } from './review-snapshot';
+import { isCaptureReplicaPredecessor, readCaptureRootState } from './guards';
 import { readAppliedCaptureReceipt } from './guards';
 import {
   parseSyncConnectionIdentity,
@@ -38,7 +44,11 @@ import {
   readWebSnapshotPackageScreenshotBytes,
 } from '../../../features/web-snapshot/provenance';
 import { validateRetainedWebSnapshotScreenshot } from '../../../features/web-snapshot/screenshot-validation';
-import { readAssetFile } from '../assets';
+import {
+  buildPhysicalDeleteOperation,
+  completePhysicalDeleteOperation,
+  readAssetFile,
+} from '../assets';
 import { isImageCaptureSource } from './image-snapshot';
 import { readCompatibleImageReplicaPredecessorInTransaction } from './freeze';
 import type { IDBPTransaction } from 'idb';
@@ -46,8 +56,8 @@ import type { AssetRef } from '../assets/contracts';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { initDB } from '../infrastructure/indexed-db/core';
 import type { DurableAssetLifecyclePermit } from '../infrastructure/mutation-barrier';
-import { buildPhysicalDeleteOperation, completePhysicalDeleteOperation } from '../assets';
 import { assertStandaloneMediaSourceReplaceable } from '../projects/source-admission';
+import { recordingHistoryBinding } from '../recordings/history-snapshot-ref';
 import { releaseMediaSource } from '../media-library/delete-cascade.sources';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
@@ -87,7 +97,12 @@ import {
 } from '../media-library/source-publication';
 import { createAggregatePresentationKey } from '../aggregate-presentations/contracts';
 import { parseAssetRef, parseAssetOwner } from '../assets/guards';
-import { parseProjectExportEntry } from '../projects/read-guards';
+import {
+  parseProjectAssetEntry,
+  parseProjectExportEntry,
+  withProjectExportMimeType,
+} from '../projects/read-guards';
+import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
 import { readAssetResidencyCopyInTransaction } from '../assets/residency';
 import { assetResidencyCopyId } from '../assets/residency-records';
 import {
@@ -104,6 +119,7 @@ type ApplyTransaction = IDBPTransaction<unknown, string[], 'readwrite'>;
 
 export interface ApplyPreparedMediaReplicaInput {
   rows: CapturedMediaRows;
+  requiresSourceReplacement?: true;
   operationId: string;
   sourceDigest: string;
   authorization?: SyncConnectionIdentity;
@@ -128,6 +144,7 @@ function preparedInput(input: ApplyPreparedMediaReplicaInput): ApplyPreparedMedi
   if (
     (input.authorization !== undefined && !parseSyncConnectionIdentity(input.authorization)) ||
     !rows ||
+    (input.requiresSourceReplacement !== undefined && input.requiresSourceReplacement !== true) ||
     !input.operationId ||
     input.operationId.length > 256 ||
     !/^[a-f0-9]{64}$/u.test(input.sourceDigest) ||
@@ -141,6 +158,8 @@ function preparedInput(input: ApplyPreparedMediaReplicaInput): ApplyPreparedMedi
     ('projectAsset' in rows && rows.projectAsset.originMediaId)
   )
     throw new MediaReplicaConflictError('invalid-input');
+  // Old ready journals can precede the portable reader that filled in the WebM default.
+  if ('projectExport' in rows) rows.projectExport = withProjectExportMimeType(rows.projectExport);
   return structuredClone({ ...input, rows });
 }
 
@@ -284,6 +303,43 @@ async function readMediaPredecessorState(
   return state;
 }
 
+function recordingStreams(rows: Extract<CapturedMediaRows, { recording: unknown }>): string {
+  const { recording, telemetry } = rows;
+  return JSON.stringify([
+    recordingHistoryBinding(
+      recording.id,
+      telemetry?.cursorTrajectory,
+      telemetry?.cursorTrajectorySnapshot
+    ),
+    recordingHistoryBinding(
+      recording.id,
+      telemetry?.recordingEvents,
+      telemetry?.recordingEventsSnapshot
+    ),
+  ]);
+}
+
+function originalCreatedAt(rows: CapturedMediaRows) {
+  if ('recording' in rows) return rows.recording.createdAt;
+  if ('projectAsset' in rows) return rows.projectAsset.createdAt;
+  if ('projectExport' in rows) return rows.projectExport.createdAt;
+  return rows.media.createdAt;
+}
+
+function sameOriginalLifetime(previous: CapturedMediaRows, input: ApplyPreparedMediaReplicaInput) {
+  return (
+    !input.requiresSourceReplacement &&
+    previous.media.createdAt === input.rows.media.createdAt &&
+    originalCreatedAt(previous) === originalCreatedAt(input.rows) &&
+    (!('projectExport' in previous) ||
+      ('projectExport' in input.rows &&
+        JSON.stringify({
+          ...withProjectExportMimeType(previous.projectExport),
+          filename: input.rows.projectExport.filename,
+        }) === JSON.stringify(input.rows.projectExport)))
+  );
+}
+
 async function assertExistingSource(
   tx: ApplyTransaction,
   input: ApplyPreparedMediaReplicaInput,
@@ -304,7 +360,15 @@ async function assertExistingSource(
       JSON.stringify(previous.media.source) !== JSON.stringify(input.rows.media.source))
   )
     throw new MediaReplicaConflictError('source-changed');
-  if (previous.ref.assetId !== input.rows.ref.assetId)
+  const streamsChanged =
+    'recording' in previous &&
+    'recording' in input.rows &&
+    recordingStreams(previous) !== recordingStreams(input.rows);
+  if (
+    !sameOriginalLifetime(previous, input) ||
+    streamsChanged ||
+    previous.ref.assetId !== input.rows.ref.assetId
+  )
     await assertStandaloneMediaSourceReplaceable(previous.media, tx);
   const ref: unknown = await tx.objectStore(ASSET_REFS_STORE).get(input.rows.ref.assetId);
   if (ref !== undefined && JSON.stringify(parseAssetRef(ref)) !== JSON.stringify(input.rows.ref))
@@ -323,7 +387,7 @@ async function readUnenrolledProjectExport(
     connectionGeneration: number;
     authorization?: SyncConnectionIdentity;
     mediaId: string;
-    exportSource?: { projectId: string; sha256: string };
+    exportSource?: { projectId: string; createdAt: number; sha256: string };
   }
 ): Promise<AssetRef | null> {
   if (!input.exportSource || !input.mediaId.startsWith('export:')) return null;
@@ -340,9 +404,12 @@ async function readUnenrolledProjectExport(
     entry.projectId !== input.exportSource.projectId ||
     !ref ||
     entry.size !== ref.size ||
-    entry.mimeType !== ref.mimeType
+    withProjectExportMimeType(entry).mimeType !== ref.mimeType
   )
     throw new MediaReplicaConflictError('source-changed');
+  // No standalone basis exists yet. The project already owns this export and any attached Review.
+  if (entry.createdAt !== input.exportSource.createdAt)
+    throw new MediaAssetDeletionBlockedError('source-unavailable');
   const rootKey = captureRootKey(input.spaceId, 'media', input.mediaId);
   if (
     (await tx.objectStore(SYNC_CAPTURE_STORE).get(JSON.stringify(['root-state', rootKey]))) !==
@@ -387,7 +454,7 @@ export async function loadMediaReplicaPredecessorRef(input: {
   connectionGeneration: number;
   mediaId: string;
   authorization?: SyncConnectionIdentity;
-  exportSource?: { projectId: string; sha256: string };
+  exportSource?: { projectId: string; createdAt: number; sha256: string };
   expectedLocalGeneration: number;
   expectedBasis: readonly string[];
 }): Promise<AssetRef | null> {
@@ -477,13 +544,54 @@ export async function loadMediaReplicaPredecessorRef(input: {
   return structuredClone(previous.ref);
 }
 
+/** Find Review dependencies, including private attachments and retained sequence sources. */
+async function exportReviewIds(tx: ApplyTransaction, mediaId: string): Promise<Set<string>> {
+  const mediaKey = rowReferenceKey('media', mediaId);
+  const keys = new Set([mediaKey]);
+  const assets: unknown[] = await tx
+    .objectStore(PROJECT_ASSETS_STORE)
+    .index(ROW_REFERENCE_INDEX)
+    .getAll(mediaKey);
+  for (const raw of assets) {
+    const asset = parseProjectAssetEntry(raw);
+    if (asset?.originMediaId === mediaId) keys.add(rowReferenceKey('project-asset', asset.id));
+  }
+  const index = tx.objectStore(VIDEO_WORKSPACES_STORE).index(ROW_REFERENCE_INDEX);
+  const ids = new Set<string>();
+  for (const key of keys) {
+    const heads: unknown[] = await index.getAll(key);
+    for (const head of heads) {
+      if (!isRecord(head) || typeof head['aggregateId'] !== 'string')
+        throw new MediaReplicaConflictError('source-changed');
+      const id = head['aggregateId'];
+      ids.add(id);
+      // A private Review can itself be attached to a parent. Sets terminate cycles.
+      if (id.startsWith('project-asset:'))
+        keys.add(rowReferenceKey('project-asset', id.slice('project-asset:'.length)));
+    }
+  }
+  return ids;
+}
+
+/** Never turn an uncaptured local edit into an accepted Review by renaming its original. */
+async function acceptedExportReviews(tx: ApplyTransaction, spaceId: string, mediaId: string) {
+  const states: SyncCaptureRootState[] = [];
+  for (const id of await exportReviewIds(tx, mediaId)) {
+    const key = captureRootKey(spaceId, 'video-review', id);
+    const state = await readCaptureRootState(tx, key, undefined);
+    if (!state?.nativeDigest) continue;
+    const frozen = await freezeVideoReviewInTransaction(tx, id);
+    if (state.nativeDigest === digestCapturedVideoReviewRows(frozen)) states.push(state);
+  }
+  return states;
+}
+
 async function publishReplica(
   tx: ApplyTransaction,
   input: ApplyPreparedMediaReplicaInput,
   identity: ReplicaIdentity,
   previous: CapturedMediaRows | null
 ): Promise<void> {
-  const { rows } = input;
   const stores = {
     media: tx.objectStore(MEDIA_LIBRARY_STORE),
     refs: tx.objectStore(ASSET_REFS_STORE),
@@ -492,9 +600,18 @@ async function publishReplica(
     projectExports: tx.objectStore(PROJECT_EXPORTS_STORE),
   };
   const native =
-    previous?.ref.assetId === rows.ref.assetId && previous.media.createdAt === rows.media.createdAt
-      ? parseMediaLibraryEntry(await stores.media.get(rows.media.id))
+    previous?.ref.assetId === input.rows.ref.assetId && sameOriginalLifetime(previous, input)
+      ? parseMediaLibraryEntry(await stores.media.get(input.rows.media.id))
       : null;
+  const { rows } = input;
+  let reviews: SyncCaptureRootState[] = [];
+  if (native && previous && 'projectExport' in previous && 'projectExport' in rows) {
+    // The prepared input is a private copy. Review hashes the original WebM field presence.
+    const { filename } = rows.projectExport;
+    rows.projectExport = { ...previous.projectExport, filename };
+    if (previous.projectExport.filename !== filename)
+      reviews = await acceptedExportReviews(tx, identity.spaceId, rows.media.id);
+  }
   const prepared = {
     media: {
       ...rows.media,
@@ -542,6 +659,12 @@ async function publishReplica(
     await fenceVideoReviewIdentity(tx, 'original', rows.media.id);
   await publishPreparedMediaSourceInTransaction(prepared, stores);
   await publishPreparedMediaProjectChildInTransaction(prepared, stores);
+  for (const review of reviews) {
+    const frozen = await freezeVideoReviewInTransaction(tx, review.rootId);
+    const nativeDigest = digestCapturedVideoReviewRows(frozen);
+    if (review.nativeDigest !== nativeDigest)
+      await tx.objectStore(SYNC_CAPTURE_STORE).put({ ...review, nativeDigest });
+  }
   if ('webSnapshot' in rows)
     await putWebSnapshotBackupRestore({
       record: rows.webSnapshot,
@@ -744,6 +867,7 @@ export async function applyPreparedMediaReplica(
                   mediaId: candidate.rows.media.id,
                   exportSource: {
                     projectId: candidate.rows.projectExport.projectId,
+                    createdAt: candidate.rows.projectExport.createdAt,
                     sha256: candidate.rows.ref.sha256,
                   },
                 })

@@ -16,6 +16,11 @@ function getRegisteredCleanup(): GuardedCleanup | undefined {
   return (globalThis as RuntimeGlobal)[CONTENT_RUNTIME_CLEANUP_KEY];
 }
 
+/** The page can mask the host marker while the full runtime still owns key events. */
+export function hasRegisteredContentRuntimeCleanup(): boolean {
+  return typeof getRegisteredCleanup() === 'function';
+}
+
 /** Attach the App owner's committed-state decision to the existing cleanup owner. */
 export function installContentRuntimeReleaseGuard(guard: () => Promise<boolean>): () => void {
   const cleanup = getRegisteredCleanup();

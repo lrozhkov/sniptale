@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Copy, Library } from 'lucide-react';
+import { Copy } from 'lucide-react';
+import { IrisGuidesTours, IrisImageEditor, IrisLibrary } from '../../../../../ui/application-icons';
 import { expect, it } from 'vitest';
 
 import {
@@ -10,19 +11,22 @@ import {
   createSelectionPaddingIcon,
 } from './icons';
 
-it('uses Lucide Library geometry for the DOM selection action', () => {
-  const icon = createSelectionCaptureActionIcon('save_to_library');
+it.each([
+  ['save_to_library', 'library', IrisLibrary],
+  ['edit', 'pencil', IrisImageEditor],
+  ['scenario', 'file-stack', IrisGuidesTours],
+] as const)('matches the React %s icon in the selection button and menu', (action, name, Icon) => {
   const reference = document.createElement('div');
-  reference.innerHTML = renderToStaticMarkup(<Library size={16} />);
-  const expectedPaths = Array.from(reference.querySelectorAll('path'), (path) =>
-    path.getAttribute('d')
-  );
-  const actualPaths = Array.from(icon.querySelectorAll('path'), (path) => path.getAttribute('d'));
-
-  expect(actualPaths).toEqual(expectedPaths);
-  expect(icon.dataset['selectionIcon']).toBe('library');
-  expect(icon.getAttribute('width')).toBe('16');
-  expect(icon.getAttribute('aria-hidden')).toBe('true');
+  reference.innerHTML = renderToStaticMarkup(<Icon />);
+  const button = createSelectionCaptureActionIcon(action);
+  const menu = createSelectionCaptureActionIcon(action, 18);
+  expect(button.innerHTML).toBe(reference.querySelector('svg')?.innerHTML);
+  expect(menu.innerHTML).toBe(button.innerHTML);
+  expect(menu.firstChild).not.toBe(button.firstChild);
+  expect(button.dataset['selectionIcon']).toBe(name);
+  expect(button.getAttribute('width')).toBe('16');
+  expect(menu.getAttribute('width')).toBe('18');
+  expect(button.getAttribute('aria-hidden')).toBe('true');
 });
 
 it('renders independent Copy icons with the capture button and menu dimensions', () => {

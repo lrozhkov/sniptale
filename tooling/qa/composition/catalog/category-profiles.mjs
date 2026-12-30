@@ -47,6 +47,7 @@ const CATEGORY_BY_LABEL = new Map([
   ['Release archive', 'behavioral-proof'],
   ['E2E build', 'behavioral-proof'],
   ['Playwright', 'behavioral-proof'],
+  ['Selected browser cases', 'scope-and-admission'],
   ['npm audit', 'supply-chain-network'],
   ['npm audit signatures', 'supply-chain-network'],
   ['OSV-Scanner', 'supply-chain-network'],

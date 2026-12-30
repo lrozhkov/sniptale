@@ -134,7 +134,7 @@ export function getStepBadgeStyle(props: {
     transformOrigin: 'top left',
     zIndex: props.zIndex,
     pointerEvents: 'auto',
-    cursor: props.clickable ? 'pointer' : 'default',
+    cursor: props.clickable ? 'var(--sniptale-action-cursor, pointer)' : 'default',
     boxShadow: shadow?.stepBadgeBoxShadow,
     border: `${visual.outlineWidth}px solid ${visual.outlineColor}`,
     userSelect: 'none',

@@ -598,9 +598,10 @@ it('computes visible grid rows and resolves storage pressure classes', () => {
     visibleItems: filteredItems,
   });
 
-  expect(getActiveStorageBarClass('critical')).toBe('bg-rose-500');
-  expect(getActiveStorageBarClass('warning')).toBe('bg-amber-400');
-  expect(getActiveStorageBarClass(undefined)).toBe('bg-emerald-400');
+  expect(getActiveStorageBarClass('critical')).toBe('bg-[var(--sniptale-color-text-danger)]');
+  expect(getActiveStorageBarClass('warning')).toBe('bg-[var(--sniptale-color-text-warning)]');
+  expect(getActiveStorageBarClass('normal')).toBe('bg-status-success');
+  expect(getActiveStorageBarClass(undefined)).toBe(getActiveStorageBarClass('normal'));
 });
 
 it('keeps equal-height project and ordinary rows visible and clamps stale scroll', () => {

@@ -120,3 +120,22 @@ it('stops internal image drags at their source without blocking text or external
   dispatchDrag(image, 'drop', [file]);
   expect(onFilesDrop).toHaveBeenCalledWith([file]);
 });
+
+it('does not double-import OS files dropped inside an active video editor drop scope', () => {
+  const onFilesDrop = vi.fn();
+  const target = renderTarget({ onFilesDrop });
+  const editorScope = document.createElement('div');
+  editorScope.setAttribute('data-review-drop-scope', '');
+  const lane = document.createElement('div');
+  editorScope.appendChild(lane);
+  target.appendChild(editorScope);
+
+  const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
+  const enter = dispatchDrag(lane, 'dragenter', [file]);
+  expect(enter.event.defaultPrevented).toBe(true);
+  expect(container?.querySelector('[data-ui="gallery.import-drop-target"]')).toBeNull();
+
+  const drop = dispatchDrag(lane, 'drop', [file]);
+  expect(drop.event.defaultPrevented).toBe(true);
+  expect(onFilesDrop).not.toHaveBeenCalled();
+});

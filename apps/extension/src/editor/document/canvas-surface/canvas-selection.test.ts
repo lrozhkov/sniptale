@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// Loading the selection base first must not pull in the renderer that extends it.
+import { EditorSelectionCanvas } from './canvas-selection';
 
 import {
   ActiveSelection,
@@ -36,6 +38,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { EditorCanvas } from './render-region';
 import type { EditorObjectType } from '../../../features/editor/document/types';
 import { selectEditorLayerById } from '../../controller/public-actions/selection/layers/select';
+
+it('loads the selection base before the region renderer', () => {
+  expect(EditorCanvas.prototype).toBeInstanceOf(EditorSelectionCanvas);
+});
 
 it('targets a selected lower layer through overlapping artwork until selection clears', () => {
   const canvas = new EditorCanvas(document.createElement('canvas'), {

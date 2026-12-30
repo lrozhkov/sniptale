@@ -300,31 +300,37 @@ export function createRemoteRootGalleryItem(remote: SyncRemoteCatalogCard): Gall
   return {
     type: 'remote-root',
     remote,
+    ...(remote.lifecycle ? { lifecycle: remote.lifecycle } : {}),
     id: JSON.stringify([
       'remote',
       remote.selection.rootKind,
       remote.selection.rootId,
       remote.selection.operationId,
       remote.selection.sourceDigest,
+      ...(remote.scenarioExport ? [remote.scenarioExport.id] : []),
     ]),
-    kind:
-      remote.kind === 'video-review'
-        ? 'video-project'
-        : remote.kind === 'image-project'
-          ? 'image'
-          : remote.kind,
+    kind: remote.scenarioExport
+      ? 'scenario-export'
+      : (remote.mediaKind ??
+        (remote.kind === 'video-review'
+          ? 'video-project'
+          : remote.kind === 'image-project'
+            ? 'image'
+            : remote.kind)),
     filename: remote.label,
     createdAt: remote.createdAt,
     updatedAt: remote.updatedAt,
-    hasThumbnail: !remote.deleted && !remote.unavailable,
+    hasThumbnail: !remote.scenarioExport && !remote.deleted && !remote.unavailable,
     size: remote.size,
     sourceFavicon: null,
-    sourceTitle: null,
-    sourceUrl: null,
+    sourceTitle: remote.sourceTitle ?? null,
+    sourceUrl: remote.sourceUrl ?? null,
     tags: [...remote.tags],
-    duration: null,
-    width: null,
-    height: null,
+    ...(remote.recordingGroup ? { recordingGroup: remote.recordingGroup } : {}),
+    ...(remote.originalFilename ? { originalFilename: remote.originalFilename } : {}),
+    duration: remote.duration ?? null,
+    width: remote.width ?? null,
+    height: remote.height ?? null,
     mimeType: remote.mimeType ?? 'application/x-sniptale-project',
   };
 }

@@ -1,8 +1,9 @@
 import { sequenceCanvasContent } from '../advanced/source-style';
+import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { projectSpeech } from './material-time';
 import type { QuickEditAdvancedContent } from '../advanced/types';
 
-import { VISUAL_EDGE_TOLERANCE, type ReviewVisualPlacement } from '../visual-anchor';
+import { VISUAL_EDGE_TOLERANCE, visualPhaseAt, type ReviewVisualPlacement } from '../visual-anchor';
 import { bindingKey, indexSequenceOwners, projectBinding } from './anchors';
 import { spanSegments } from './clock';
 import {
@@ -12,7 +13,13 @@ import {
   type VisualItem,
   type VisualKind,
 } from './links';
-import type { ReviewSequence, SequenceBinding, SequenceRange } from './model';
+import type {
+  AppearanceOverride,
+  ReviewSequence,
+  SequenceBinding,
+  SequenceRange,
+  SequenceClip,
+} from './model';
 
 type Spans = NonNullable<ReviewVisualPlacement['visualAnchor']>;
 
@@ -20,7 +27,8 @@ type Spans = NonNullable<ReviewVisualPlacement['visualAnchor']>;
 function projectedSpans(
   tracks: ReviewSequence['tracks'],
   find: ReturnType<typeof indexSequenceOwners>,
-  unplaced: ReviewSequence['unplaced'] = []
+  unplaced: ReviewSequence['unplaced'] = [],
+  curved?: Set<string>
 ) {
   const clocks = new Map<string, Spans>();
   for (const target of unplaced) clocks.set(bindingKey(target.kind, target.itemId), []);
@@ -39,13 +47,17 @@ function projectedSpans(
         const owner = find(link);
         if (clip.cut || !owner) continue;
         const projected = projectBinding(link, owner, clip, segments);
-        for (const slice of projected.slices)
+        if (projected.phase && projected.slices.length) curved?.add(key);
+        for (const slice of projected.slices) {
+          // Lanes use endpoints only. The layer renderer samples the actual curve via projectBinding.
+          const phase = projected.phase ? visualPhaseAt(slice, slice.end) - slice.offset : 0;
           spans.push({
             start: slice.start,
             end: slice.end,
-            rate: 1 / slice.rate,
+            rate: phase > 0 ? (slice.end - slice.start) / phase : 1 / slice.rate,
             offset: slice.offset,
           });
+        }
       }
     }
   }
@@ -106,7 +118,8 @@ export function preserveGapVisuals(
   const track = sequence.tracks.find((entry) => entry.id === trackId);
   if (!track?.clips.some((clip) => clip.bindings?.length)) return sequence;
   const find = indexSequenceOwners(content);
-  const clocks = projectedSpans([track], find);
+  const curved = new Set<string>();
+  const clocks = projectedSpans([track], find, [], curved);
   const shared = new Map<string, SequenceBinding>();
   for (const clip of track.clips) {
     for (const link of clip.bindings ?? []) {
@@ -122,7 +135,7 @@ export function preserveGapVisuals(
       if (!item || item.binding === 'recording' || shared.has(key)) continue;
       if (!ranges.some((range) => item.start < range.end && item.end > range.start)) continue;
       const spans = clocks.get(key);
-      if (!spans?.length || !matchesProjectClock(spans, item)) continue;
+      if (curved.has(key) || !spans?.length || !matchesProjectClock(spans, item)) continue;
       const { id, kind, itemId } = link;
       shared.set(key, { id, kind, itemId, time: 'project', position: 'layer' });
     }
@@ -325,6 +338,41 @@ function hasCameraAndGraphics(track: ReviewSequence['tracks'][number]) {
   return false;
 }
 
+function hasDecoration(
+  value: AppearanceOverride | ReviewSequence['tracks'][number]['appearance'] | undefined
+) {
+  return !!(
+    value?.background?.enabled ||
+    value?.windowHeader ||
+    (value?.sourceFilters && hasSourceImageFilters(value.sourceFilters))
+  );
+}
+
+// A raw read cannot prove a common safe rectangle across edits, aliases and fragment loops.
+export function hasRestrictedClipSource(sequence: ReviewSequence, assetId: string): boolean {
+  const sources = new Set(sequence.sources.filter((s) => s.assetId === assetId).map((s) => s.id));
+  const restricted = ({ sourceId, framing }: Pick<SequenceClip, 'sourceId' | 'framing'>) =>
+    sources.has(sourceId) &&
+    !!framing &&
+    !!(
+      framing.crop ||
+      framing.basis ||
+      framing.fit === 'cover' ||
+      (framing.scale ?? 1) > 1 ||
+      framing.offsetX ||
+      framing.offsetY ||
+      framing.anchor
+    );
+  if (sequence.tracks.some((track) => track.clips.some(restricted))) return true;
+  const composition = sequence.composition;
+  return (
+    !!composition &&
+    [composition.initial, ...composition.points].some((scene) =>
+      scene.items.some((item) => item.fragment?.montage?.clips.some(restricted))
+    )
+  );
+}
+
 /** Preserve the usual interactive renderer while the source fills the project without a transform. */
 export function requiresLayerComposition(sequence: ReviewSequence) {
   const track = sequence.tracks[0];
@@ -335,22 +383,29 @@ export function requiresLayerComposition(sequence: ReviewSequence) {
     !track.clips.length ||
     sequence.sources.length > 1 ||
     track.webcam?.enabled ||
+    track.layerStyle ||
     !track.visible ||
     track.hidden.length ||
     track.hiddenLanes?.length ||
     track.joins.length ||
-    track.styles.length ||
+    (!track.styleHidden &&
+      (hasDecoration(track.appearance) ||
+        track.styles.some(
+          (style) => style.enter || style.exit || hasDecoration(style.appearance)
+        ))) ||
     track.positions.length ||
     track.position.layout.kind !== 'full' ||
     track.position.crop ||
     track.decoration ||
-    track.appearance.background.enabled ||
-    track.appearance.windowHeader ||
-    track.appearance.sourceFilters ||
     hasCameraAndGraphics(track) ||
     track.clips.some(
       (clip) =>
-        clip.appearance ||
+        clip.framing ||
+        clip.bindings?.some(
+          (link) =>
+            link.time === 'material' && (clip.ramp || link.anchor?.some((span) => span.ramp))
+        ) ||
+        (!track.styleHidden && hasDecoration(clip.appearance)) ||
         clip.syncOffset ||
         clip.fadeIn ||
         clip.fadeOut ||

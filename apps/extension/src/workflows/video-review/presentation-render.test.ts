@@ -881,7 +881,7 @@ it('uses gpu-surface only for plain main ticks and keeps bookends, fades, and jo
   for (const tick of [0, 1, 8, 9]) expect(results.get(tick)?.hasContext).toBe(true);
 });
 
-it.each(['adaptive', 'legacy', 'exportEnhancer'] as const)(
+it.each(['disabled', 'legacy', 'exportEnhancer'] as const)(
   'keeps ordinary main ticks on canvas2d when direct gpu output is ineligible: %s',
   async (mode) => {
     const args = fixture(false, false) as Stage2RendererInput;
@@ -897,7 +897,7 @@ it.each(['adaptive', 'legacy', 'exportEnhancer'] as const)(
     if (!planned.ok) throw new Error('Invalid fixture');
     args.plan = planned.plan;
     args.renderer = mode === 'legacy' ? 'legacy' : 'gpu';
-    args.allowDirectGpuOutput = mode !== 'adaptive';
+    args.allowDirectGpuOutput = mode !== 'disabled';
     if (mode === 'exportEnhancer')
       args.main.exportEnhancer = {
         withEnhancedRegion: vi.fn(),

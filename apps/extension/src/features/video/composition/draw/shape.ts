@@ -14,7 +14,9 @@ export function drawShapeCompositionLayer(
   drawShapeEmbeddedAsset(context, clip, x, y, width, height, loadedImages);
 }
 
-type ShapeBody = Pick<VideoProjectShapeClip, 'shapeType' | 'style'>;
+type ShapeBody = Pick<VideoProjectShapeClip, 'shapeType' | 'style'> & {
+  rectangle?: { headSize?: number };
+};
 
 export function drawShapeBody(
   context: CanvasRenderingContext2D,
@@ -104,7 +106,7 @@ function drawConnectorShapeCompositionLayer(
 
   // Both subpaths wind clockwise. A single nonzero fill applies alpha once, even
   // where the round cap overlaps the head or the shaft shrinks to a dot.
-  const size = arrowHeadSize(strokeWidth);
+  const size = clip.rectangle?.headSize ?? arrowHeadSize(strokeWidth);
   const tip = x + width;
   const end = Math.max(x, tip - size * 0.65);
   const radius = strokeWidth / 2;

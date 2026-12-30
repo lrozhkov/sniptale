@@ -1,4 +1,8 @@
 import { expect, it, vi } from 'vitest';
+import {
+  runWithPersistentDataErasureBarrier,
+  isActivePersistenceMutationPermit,
+} from '../infrastructure/mutation-barrier';
 import { createInspectorDisclosureStore } from './store';
 
 it('restores choices across store lifetimes without losing unrelated type/group keys', async () => {
@@ -55,6 +59,44 @@ it('does not let a late load override the user and serializes rapid clicks', asy
   await Promise.all([load, first, second]);
   expect(store.read('key')).toBe(true);
   expect(stored).toEqual([false, true]);
+});
+
+it('drains queued inspector writes and refuses a late write during erasure', async () => {
+  const order: string[] = [];
+  const admitted: boolean[] = [];
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const waiting = new Promise<void>((done) => {
+    entered = done;
+  });
+  const store = createInspectorDisclosureStore({
+    get: async () => ({}),
+    set: async (items, permit?: unknown) => {
+      admitted.push(isActivePersistenceMutationPermit(permit));
+      if (admitted.length === 1) {
+        entered();
+        await gate;
+      }
+      order.push(String(Object.values(items)[0]));
+    },
+  });
+  const first = store.set('view', false);
+  const second = store.set('view', true);
+  await waiting;
+  const erase = runWithPersistentDataErasureBarrier(async () => {
+    order.push('erase');
+    await store.set('late', false);
+  });
+  release();
+  await Promise.all([first, second, erase]);
+  expect(order).toEqual(['false', 'true', 'erase']);
+  expect(admitted).toEqual([true, true]);
+  expect(store.read('late')).toBe(false);
+  await store.set('late', true);
+  expect(order).toEqual(['false', 'true', 'erase', 'true']);
 });
 
 it('keeps advisory choices editable after read/write failure and unsubscribes', async () => {

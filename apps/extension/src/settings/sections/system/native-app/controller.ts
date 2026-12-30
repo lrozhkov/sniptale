@@ -20,6 +20,7 @@ import { normalizeNativeAppError } from './connection/error-copy';
 
 type NativeAppSectionState = {
   error: string | null;
+  observationError?: string | null;
   loading: boolean;
   permissionGranted: boolean | null;
   status: NativeAppRuntimeStatus | null;
@@ -29,8 +30,6 @@ type RequestGuard = {
   isCurrent(): boolean;
 };
 
-const nativeStatusRefreshAttempts = 3;
-const nativeStatusRefreshDelayMs = 250;
 const nativeAppRuntimeClient = createNativeAppRuntimeClient(settingsRuntimeMessagingTransport);
 
 function createInitialState(): NativeAppSectionState {
@@ -70,14 +69,23 @@ async function loadSectionState(): Promise<NativeAppSectionState> {
       status: null,
     };
   }
-  const runtime = await nativeAppRuntimeClient.query();
+  const runtime = await nativeAppRuntimeClient.query().catch(() => ({ success: false }) as const);
+  return observeStatus(
+    { ...createInitialState(), loading: false, permissionGranted: true },
+    runtime
+  );
+}
+
+function observeStatus(
+  state: NativeAppSectionState,
+  runtime: NativeAppRuntimeResponse
+): NativeAppSectionState {
   return {
-    error: runtime.success
+    ...state,
+    observationError: runtime.success
       ? null
       : normalizeNativeAppError(runtime.error ?? null, 'settings.nativeApp.loadError'),
-    loading: false,
-    permissionGranted: true,
-    status: runtime.status ?? null,
+    status: runtime.status ?? state.status,
   };
 }
 
@@ -86,8 +94,9 @@ async function requestNativeAppPermission(args: {
   setState: SetNativeAppSectionState;
 }): Promise<void> {
   args.setState((current) => ({ ...current, error: null, loading: true }));
+  let granted = false;
   try {
-    const granted = await browserPermissions.request({ permissions: ['nativeMessaging'] });
+    granted = await browserPermissions.request({ permissions: ['nativeMessaging'] });
     if (!args.guard.isCurrent()) return;
     if (!granted) {
       args.setState((current) => ({
@@ -107,9 +116,12 @@ async function requestNativeAppPermission(args: {
     if (!args.guard.isCurrent()) return;
     args.setState((current) => ({
       ...current,
-      error: getErrorMessage(error, 'settings.nativeApp.permissionRequestError'),
+      error: getErrorMessage(
+        error,
+        granted ? 'settings.nativeApp.actionError' : 'settings.nativeApp.permissionRequestError'
+      ),
       loading: false,
-      permissionGranted: false,
+      permissionGranted: granted,
     }));
   }
 }
@@ -122,7 +134,7 @@ async function refreshSectionState(args: {
   guard: RequestGuard;
   setState: SetNativeAppSectionState;
 }): Promise<void> {
-  args.setState((current) => ({ ...current, error: null, loading: true }));
+  args.setState(createInitialState());
   try {
     const next = await loadSectionState();
     if (!args.guard.isCurrent()) {
@@ -141,48 +153,26 @@ async function refreshSectionState(args: {
   }
 }
 
-function waitForNativeStatusRefresh(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, nativeStatusRefreshDelayMs);
-  });
-}
-
-async function refreshTransientReconnectStatus(
-  response: NativeAppRuntimeResponse
-): Promise<NativeAppRuntimeResponse> {
-  let current = response;
-  for (
-    let attempt = 0;
-    current.status?.connectionState === 'connecting' && attempt < nativeStatusRefreshAttempts;
-    attempt += 1
-  ) {
-    await waitForNativeStatusRefresh();
-    current = await nativeAppRuntimeClient.query();
-  }
-  return current;
-}
-
 async function runRuntimeAction(args: {
   guard: RequestGuard;
   operation: NativeRuntimeOperation;
   clientId?: string;
   setState: SetNativeAppSectionState;
 }): Promise<void> {
-  args.setState((current) => ({ ...current, error: null }));
+  args.setState((current) => ({ ...current, loading: true, error: null, observationError: null }));
   try {
     const response = await nativeAppRuntimeClient.mutate(args.operation, args.clientId);
-    const resolved =
-      args.operation === 'reconnect' ? await refreshTransientReconnectStatus(response) : response;
     if (!args.guard.isCurrent()) {
       return;
     }
-    args.setState((current) => applyRuntimeResponse(current, resolved));
+    args.setState((current) => applyRuntimeResponse(current, response));
   } catch (error) {
     if (!args.guard.isCurrent()) {
       return;
     }
     args.setState((current) => ({
       ...current,
+      loading: false,
       error: getErrorMessage(error, 'settings.nativeApp.actionError'),
     }));
   }
@@ -220,21 +210,29 @@ export function useNativeAppSectionController() {
     };
   }, [createRequestGuard]);
 
+  // A slow status query must not extend the selected profile's visible lifetime.
+  const expiresAt = state.status?.controllerLease?.expiresAtEpochMs;
   useEffect(() => {
+    if (expiresAt === undefined) return;
+    const timer = setTimeout(
+      () => setState((current) => ({ ...current })),
+      Math.min(2_147_483_647, Math.max(0, expiresAt - Date.now()))
+    );
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+
+  useEffect(() => {
+    if (state.permissionGranted !== true || state.loading) return;
     let disposed = false;
     let polling = false;
     const timer = setInterval(async () => {
-      if (polling || state.permissionGranted !== true) return;
+      if (polling) return;
       polling = true;
       const generation = requestGenerationRef.current;
       try {
         const response = await nativeAppRuntimeClient.query();
         if (!disposed && generation === requestGenerationRef.current) {
-          setState((current) =>
-            response.success
-              ? { ...current, status: response.status ?? current.status }
-              : applyRuntimeResponse(current, response)
-          );
+          setState((current) => observeStatus(current, response));
         }
       } catch {
         // The next status request can recover from a transient runtime disconnect.
@@ -246,10 +244,11 @@ export function useNativeAppSectionController() {
       disposed = true;
       clearInterval(timer);
     };
-  }, [state.permissionGranted]);
+  }, [state.permissionGranted, state.loading]);
 
   return {
-    error: state.error,
+    error: state.error ?? state.observationError ?? null,
+    retryLoad: () => refreshSectionState({ guard: createRequestGuard(), setState }),
     handleRuntimeAction: (operation: NativeRuntimeOperation, clientId?: string) =>
       runRuntimeAction({
         guard: createRequestGuard(),

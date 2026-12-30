@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Minus } from 'lucide-react';
 import { useGlTransitionCatalog } from '../gl-transition-presets/catalog';
+import { useInspectorDisclosure } from '../inspector-disclosures/state';
+import { formatPreciseTime } from '../library-preview/time-format';
 import {
   GL_TRANSITIONS,
   type GlTransitionSelection,
@@ -12,18 +14,14 @@ import {
 import type { QuickEditSourceStyleTransition } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
 import { ColorField, NumericRow } from '../../ui/compact-inspector-controls';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import {
   glTransitionChoiceValue,
   resolveGlTransitionChoice,
   sceneJoinTransitionChoices,
 } from '../../ui/gl-transition-choices';
 import { GlTransitionFields } from '../../ui/gl-transition-fields';
-import {
-  ReviewButton,
-  ReviewDetails,
-  reviewIconButtonClassName,
-  reviewSelectFieldClassName,
-} from './controls';
+import { ReviewButton, reviewIconButtonClassName, reviewSelectFieldClassName } from './controls';
 import { ReviewPresetField } from './preset-drawer';
 import {
   ReviewMediaPresetPreview,
@@ -137,23 +135,25 @@ export function ReviewTransitionPresetField(props: {
       }}
     />
   );
-  if (!allowNone || !current) return field;
+  if (!allowNone) return field;
   const clearLabel = translate('videoEditor.sidebar.transitionNone');
   return (
     <div className="flex min-w-0 items-center gap-1.5">
       <div className="min-w-0 flex-1">{field}</div>
-      <ReviewButton
-        label={clearLabel}
-        title={clearLabel}
-        className={[
-          reviewIconButtonClassName,
-          'shrink-0 !px-[0px] enabled:hover:!bg-[var(--sniptale-color-surface-hover)]',
-        ].join(' ')}
-        disabled={props.disabled}
-        onClick={() => props.onChange(null)}
-      >
-        <Minus size={16} aria-hidden />
-      </ReviewButton>
+      {current && (
+        <ReviewButton
+          label={clearLabel}
+          title={clearLabel}
+          className={[
+            reviewIconButtonClassName,
+            'shrink-0 !px-[0px] enabled:hover:!bg-[var(--sniptale-color-surface-hover)]',
+          ].join(' ')}
+          disabled={props.disabled}
+          onClick={() => props.onChange(null)}
+        >
+          <Minus size={16} aria-hidden />
+        </ReviewButton>
+      )}
     </div>
   );
 }
@@ -233,6 +233,7 @@ export function ReviewSourceStyleTransitionEdge(props: {
 }) {
   const { edge, value, onChange } = props;
   const disabled = Boolean(props.disabled);
+  const [open, setOpen] = useInspectorDisclosure(`sourceStyle.${edge}`, true);
   const validDuration = hasValidStyleTransitionDuration(value);
   const [durationDraft, setDurationDraft] = useState(
     validDuration ? value.duration : DEFAULT_STYLE_TRANSITION_DURATION
@@ -251,7 +252,14 @@ export function ReviewSourceStyleTransitionEdge(props: {
 
   return (
     <section aria-label={heading}>
-      <ReviewDetails label={heading} preferenceId={`sourceStyle.${edge}`} initiallyOpen>
+      <InspectorDisclosureView
+        dataUi="gallery.videoReview.disclosure"
+        label={heading}
+        summary={!open && validDuration ? formatPreciseTime(value.duration) : undefined}
+        open={open}
+        onOpenChange={setOpen}
+        bodyClassName="review-inspector-section-body"
+      >
         <fieldset
           disabled={disabled}
           className="min-w-0 sniptale-parameter-stack"
@@ -312,7 +320,7 @@ export function ReviewSourceStyleTransitionEdge(props: {
             />
           ) : null}
         </fieldset>
-      </ReviewDetails>
+      </InspectorDisclosureView>
     </section>
   );
 }

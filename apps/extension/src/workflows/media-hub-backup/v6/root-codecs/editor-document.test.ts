@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createPersistedEditorDocumentFixture } from '../../../../composition/persistence/document-assets/test-support';
+import {
+  createPersistedEditorDocumentFixture,
+  createCompoundObjectFixture,
+} from '../../../../composition/persistence/document-assets/test-support';
 import { createEditorDocumentFixture } from '../../../../editor/document/page-session/document.test-support';
 import {
   assertPortableEditorDocument,
@@ -21,6 +24,50 @@ const document = {
 };
 
 describe('portable editor document codec', () => {
+  it('moves contours and neighboring vector pointers together and rejects a bad shape before restore', () => {
+    const shape = createCompoundObjectFixture();
+    const id = 'a'.repeat(64);
+    const vector = {
+      type: 'Group',
+      sniptaleType: 'vector-element',
+      objects: [],
+      sniptaleVectorElement: {
+        version: 1,
+        definitionId: id,
+        overrides: { colors: {}, strokeScale: 1 },
+      },
+    };
+    const stored = {
+      ...baseDocument,
+      version: 6 as const,
+      vectorDefinitions: { [id]: { assetId: 'vector-local' } },
+      assets: [...baseDocument.assets, { assetId: 'vector-local', role: 'vector:' + id }],
+      canvasJson: JSON.stringify({ objects: [shape, vector] }),
+    };
+    const portable = encodePortableEditorDocument({
+      document: stored,
+      objectsByAssetId: new Map([
+        ['source-local', 'original'],
+        ['vector-local', 'drawing'],
+      ]),
+    });
+    expect(portable.vectorDefinitions).toEqual({ [id]: { objectId: 'drawing' } });
+    expect(
+      decodePortableEditorDocument({
+        document: portable,
+        assetsByObjectId: new Map([
+          ['original', 'source-local'],
+          ['drawing', 'vector-local'],
+        ]),
+      })
+    ).toEqual(stored);
+    expect(() =>
+      assertPortableEditorDocument({
+        ...portable,
+        canvasJson: stored.canvasJson.replace('"union"', '"future"'),
+      })
+    ).toThrow();
+  });
   it('replaces pointers and schema-owned canvas URLs without embedded local IDs', () => {
     const portable = encodePortableEditorDocument({
       document,

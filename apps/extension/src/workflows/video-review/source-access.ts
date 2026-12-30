@@ -6,7 +6,11 @@ import {
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
-import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import {
+  reviewSegmentResultTime,
+  shiftSpeedWindow,
+  type ReviewTimeSegment,
+} from '../../features/video/review/time-segment';
 type Span = { start: number; end: number };
 
 // Absorb round-off from timestamp + duration at an adjacent half-open frame boundary.
@@ -62,6 +66,14 @@ export function checkSourceAccess(
   // frame requests still require admission against the entire visible scene.
   if (trackingId) return;
   if (masks.some(intersects)) refuse('mask');
+  // A temporary visibility change must not release a raw sample from a protected interval.
+  if (
+    content.annotationEffects?.shapeClips?.some(
+      (clip) =>
+        clip.privacy && projectReviewAnnotationTextClip(clip, segments).slices.some(intersects)
+    )
+  )
+    refuse('overlay');
   // During a switch, protect a lifted source in either the old or the new visible state.
   const lane = visibleReviewGraphics(
     content.annotationEffects,
@@ -84,6 +96,18 @@ export function checkSourceAccess(
   }
 }
 
+/** Translate the motion and frame bounds together, in the decoder's subtraction order. */
+export function physicalSegment(segment: ReviewTimeSegment, offset = 0): ReviewTimeSegment {
+  if (!offset) return segment;
+  return {
+    ...segment,
+    sourceStart: segment.sourceStart - offset,
+    sourceEnd: segment.sourceEnd - offset,
+    ...(segment.frameTime === undefined ? {} : { frameTime: segment.frameTime - offset }),
+    ...(segment.ramp && { ramp: shiftSpeedWindow(segment.ramp, -offset) }),
+  };
+}
+
 export function sourceFrameSlices(
   segments: readonly ReviewTimeSegment[],
   frameTime: number,
@@ -102,8 +126,8 @@ export function sourceFrameSlices(
     return earlier(start, end)
       ? [
           {
-            start: part.resultStart + (start - part.sourceStart) / part.rate,
-            end: part.resultStart + (end - part.sourceStart) / part.rate,
+            start: reviewSegmentResultTime(part, start),
+            end: reviewSegmentResultTime(part, end),
           },
         ]
       : [];

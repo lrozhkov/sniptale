@@ -1,8 +1,11 @@
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createPngHeader } from '../../features/video/composition/effect-runtime/media/raster-header.test-support';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
-import { editingLease, projectCommands } from './project-commands';
+import { applyProjectControl, editingLease, projectCommands } from './project-commands';
 import { projectEvents } from './project-events';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
@@ -99,6 +102,107 @@ const insertion = {
     expected: { id: second.id, duration: second.duration },
   },
 };
+
+it('rejects malformed or mixed scene changes and stale or locked scene operations', async () => {
+  const { session, apply, events, close } = open(
+    (owner) => owner === 'editor',
+    async () => second
+  );
+  const edit = (command: unknown, owner = 'editor') =>
+    apply(events.version(), { kind: 'sequence', command }, owner);
+  const marker = { id: 'm', time: 0.5, title: 'A', color: 'blue', chapter: true, clipId: 'a1' };
+  const scene = { id: 's', start: 0, end: 1, title: 'A', excluded: false, chapter: true };
+  const value = { scenes: [scene], markers: [marker] };
+  const operation = { start: 0, end: 1, mode: 'move', at: 2, graphics: true, music: false };
+  try {
+    const version = events.version();
+    for (const fields of [
+      {},
+      { value, operation },
+      { value: { ...value, extra: true } },
+      { value: { ...value, scenes: [scene, { ...scene, id: 'overlap' }] } },
+      { value: { ...value, markers: [marker, marker] } },
+      { value: { ...value, markers: [{ ...marker, color: 'black' }] } },
+      { value: { ...value, markers: [{ ...marker, clipId: 'missing' }] } },
+      { operation: { ...operation, mode: 'cut' } },
+      { operation: { ...operation, graphics: 1 } },
+      { operation: { ...operation, start: 1 } },
+      { operation: { ...operation, source: second } },
+    ])
+      await expect(edit({ kind: 'structure', ...fields })).rejects.toThrow();
+    await expect(edit({ kind: 'structure', value }, 'other')).rejects.toThrow('stale');
+    expect(events.version()).toBe(version);
+    await edit({ kind: 'structure', value });
+    const command = { kind: 'structure', operation };
+    await expect(apply(version, { kind: 'sequence', command }, 'editor')).rejects.toThrow('stale');
+    await edit({ kind: 'lock', trackId: 'screen', locked: true });
+    await expect(edit(command)).rejects.toThrow('track-locked');
+    expect(session.getSnapshot().document.sequence?.structure).toEqual(value);
+    await edit({ kind: 'lock', trackId: 'screen', locked: false });
+    await edit(command);
+    expect(session.getSnapshot().document.sequence?.structure?.markers[0]?.time).toBe(1.5);
+    await edit({ kind: 'structure', operation: { ...operation, mode: 'delete' } });
+    expect(session.getSnapshot().document.sequence?.structure?.markers[0]?.time).toBe(0.5);
+  } finally {
+    await close();
+  }
+});
+
+it('admits only project mattes, video lanes and valid content targets', async () => {
+  const { session, apply, events, close } = open(
+    (owner) => owner === 'editor',
+    async () => second
+  );
+  const edit = (command: unknown, owner = 'editor') =>
+    apply(events.version(), { kind: 'sequence', command }, owner);
+  const trackId = 'screen';
+  const shape = { ...createReviewRectangle(0, 1, 0), graphicTrack: null };
+  const change = {
+    kind: 'content',
+    content: {
+      ...session.getSnapshot().document.advancedContent,
+      annotationEffects: { enabled: true, instances: [], shapeClips: [shape] },
+    },
+  };
+  const mask = { sourceId: shape.id, inverted: false, feather: 8 };
+  const style = { kind: 'layer-style', trackId, value: { mask } };
+  const visibility = { kind: 'visibility', lane: 'zoom', trackId, visible: false };
+  try {
+    const version = events.version();
+    for (const videoTrackId of ['', 123, 'missing', 'x'.repeat(513)])
+      await expect(apply(version, { ...change, videoTrackId }, 'editor')).rejects.toThrow();
+    await expect(apply(version, { ...change, videoTrackId: trackId }, 'other')).rejects.toThrow(
+      'stale'
+    );
+    await expect(edit(style)).rejects.toThrow('invalid');
+    expect(events.version()).toBe(version);
+    await apply(version, { ...change, videoTrackId: trackId }, 'editor');
+    for (const command of [
+      { ...style, value: { combine: { sourceId: shape.id, operation: 'union' } } },
+      { ...style, value: { mask: { ...mask, feather: 65 } } },
+      { ...style, value: { mask: { ...mask, assetId: 'foreign' } } },
+      { ...visibility, lane: 'music' },
+      { ...visibility, lane: '__proto__' },
+      { ...visibility, kind: 'style-visibility' },
+      { kind: 'style-visibility', trackId, visible: 1 },
+    ])
+      await expect(edit(command)).rejects.toThrow();
+    await expect(edit(visibility, 'other')).rejects.toThrow('stale');
+    await edit({ kind: 'lock', trackId, locked: true });
+    await expect(edit(style)).rejects.toThrow('track-locked');
+    await expect(edit(visibility)).rejects.toThrow('track-locked');
+    await edit({ kind: 'lock', trackId, locked: false });
+    await edit(style);
+    await edit(visibility);
+    expect(session.getSnapshot().document.sequence?.tracks[0]).toMatchObject({
+      layerStyle: { mask },
+      hiddenLanes: ['zoom'],
+      visible: true,
+    });
+  } finally {
+    await close();
+  }
+});
 
 it('rejects a video insert if its owner changes during preparation', async () => {
   const ready = Promise.withResolvers<SequenceSource>();
@@ -428,6 +532,98 @@ it('refuses stale reset and invalid project names', async () => {
     await close();
   }
 });
+
+it('uses the editor owner for project controls and checks the version inside history admission', async () => {
+  const { session, apply, events, close } = open();
+  const manage = (edit: Parameters<typeof applyProjectControl>[1], version = events.version()) =>
+    applyProjectControl(session, edit, () => events.version() === version);
+  const rename = vi
+    .spyOn(session, 'rename')
+    .mockImplementation(async () => session.getSnapshot().snapshot);
+  try {
+    await expect(manage({ kind: 'rename', name: '   ' })).rejects.toThrow();
+    expect(rename).not.toHaveBeenCalled();
+    await manage({ kind: 'rename', name: '  My project  ' });
+    expect(rename).toHaveBeenCalledWith('My project');
+    const old = events.version();
+    await manage({ kind: 'autosave', enabled: true });
+    expect(session.getSnapshot().autosaveEnabled).toBe(true);
+    await apply(events.version(), { kind: 'autosave', enabled: false });
+    const first = await apply(events.version(), comment('first'));
+    await apply(first.version, comment('second'));
+    await expect(manage({ kind: 'reset' }, old)).rejects.toThrow('stale');
+    const queued = manage({ kind: 'history', direction: 'start' });
+    session.setAutosaveEnabled(true);
+    session.setAutosaveEnabled(false);
+    await expect(queued).rejects.toThrow('stale');
+    expect(session.getSnapshot().document.annotations).toHaveLength(2);
+    await manage({ kind: 'history', direction: 'start' });
+    expect(session.getSnapshot().document.annotations).toHaveLength(0);
+    await manage({ kind: 'history', direction: { entryId: first.checkpoint! } });
+    expect(session.getSnapshot().document.annotations.map((item) => item.text)).toEqual(['first']);
+    await apply(events.version(), { kind: 'history', direction: 'redo' });
+    expect(session.getSnapshot().document.annotations).toHaveLength(2);
+    await manage({ kind: 'reset' });
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});
+
+it('admits only matching PNG or WebP covers and releases the bitmap on stale or invalid results', async () => {
+  const { session, apply, events, close } = open();
+  const save = vi
+    .spyOn(session, 'setProjectCover')
+    .mockImplementation(async () => session.getSnapshot().snapshot);
+  const bitmap = { width: 320, height: 180, close: vi.fn() };
+  const decode = vi.fn(async () => bitmap);
+  vi.stubGlobal('createImageBitmap', decode);
+  const png = (width = 320) =>
+    'data:image/png;base64,' + btoa(String.fromCharCode(...createPngHeader(width, 180)));
+  const webp = new Uint8Array(30);
+  webp.set(new TextEncoder().encode('RIFF'));
+  webp[4] = 22;
+  webp.set(new TextEncoder().encode('WEBPVP8X'), 8);
+  webp.set([63, 1, 0, 179], 24);
+  const edit = (url: string) => ({ kind: 'project-cover' as const, url });
+  const manage = (url: string) => {
+    const version = events.version();
+    return applyProjectControl(session, edit(url), () => events.version() === version);
+  };
+  try {
+    for (const url of [
+      'https://example.invalid/cover.png',
+      'data:image/svg+xml;base64,AAAA',
+      'data:image/png;base64,' + 'A'.repeat(512 * 1024),
+      png().replace('png', 'webp'),
+      png(321),
+    ]) {
+      await expect(manage(url)).rejects.toThrow();
+      await expect(apply(events.version(), edit(url))).rejects.toThrow();
+    }
+    expect(decode).not.toHaveBeenCalled();
+    decode.mockResolvedValueOnce({ ...bitmap, height: 181 });
+    await expect(manage(png())).rejects.toThrow('invalid');
+    decode.mockImplementationOnce(async () => {
+      session.setAutosaveEnabled(true);
+      return bitmap;
+    });
+    await expect(apply(events.version(), edit(png()))).rejects.toThrow('stale');
+    expect(bitmap.close).toHaveBeenCalledTimes(2);
+    expect(save).not.toHaveBeenCalled();
+    await manage(png());
+    await apply(
+      events.version(),
+      edit('data:image/webp;base64,' + btoa(String.fromCharCode(...webp)))
+    );
+    expect(save.mock.calls.map(([cover]) => cover.type)).toEqual(['image/png', 'image/webp']);
+    expect(bitmap.close).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.unstubAllGlobals();
+    await close();
+  }
+});
+
 const assets = vi.hoisted(() => ({ get: vi.fn(), apply: vi.fn() }));
 vi.mock('../../composition/persistence/effect-bundles', () => ({ getEffectBundle: assets.get }));
 vi.mock('../../workflows/video-review/annotation-acquisition', () => ({
@@ -736,6 +932,37 @@ it('admits a single source per import without changing the sequence before confi
     );
     await expect(command({ libraryId: 'movie' })).rejects.toThrow('invalid');
     expect(session.getSnapshot().document.sequence).toEqual(sequence);
+  } finally {
+    await close();
+  }
+});
+
+it('checks the connected speed window against the revision and the full physical source', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown) =>
+    apply(events.version(), { kind: 'sequence', command }, 'editor');
+  const input = { kind: 'speed', trackIds: ['screen'], rate: 2, range: { start: 0, end: 2 } };
+  const motion = (sourceEnd: number) =>
+    SpeedRamp.create(
+      {
+        sourceStart: 0,
+        sourceEnd,
+        inSeconds: 0.5,
+        outSeconds: 0.5,
+        curve: 'smooth',
+      },
+      { mode: 'speed', rate: 2 }
+    ).store(0, 2);
+  try {
+    await expect(edit({ ...input, ramp: motion(3) })).rejects.toThrow('invalid-speed-ramp');
+    await expect(edit({ ...input, ramp: { ...motion(2), windowStart: 0.2 } })).rejects.toThrow(
+      'invalid-speed-ramp'
+    );
+    await expect(edit({ ...input, ramp: motion(2), microphoneSourceIds: ['A'] })).rejects.toThrow();
+    expect(session.getSnapshot().snapshot.workspace.cursor).toBe(0);
+    await edit({ ...input, ramp: motion(2) });
+    expect(session.getSnapshot().document.sequence!.tracks[0]!.clips[0]!.ramp).toEqual(motion(2));
+    expect(session.getSnapshot().snapshot.workspace.cursor).toBe(1);
   } finally {
     await close();
   }

@@ -12,7 +12,7 @@ import {
   getTabCapabilities,
   getVideoCaptureModeCapability,
 } from './capabilities';
-import { classifyTabRuntimeCapability } from './runtime';
+import { classifyTabRuntimeCapability, getPreparationTarget } from './runtime';
 import { TabRuntimeCapability } from '@sniptale/runtime-contracts/tab-capabilities/types';
 import { describeRestrictedPage, isOwnedSnapshotViewerPage, isRestrictedBrowserPage } from './url';
 
@@ -27,6 +27,10 @@ const SNAPSHOT_VIEWER_OWNERSHIP_CASES = [
   [SNAPSHOT_VIEWER_INDEX_URL, false],
   [`${SNAPSHOT_VIEWER_INDEX_URL}?snapshotId=`, false],
   [`${SNAPSHOT_VIEWER_INDEX_URL}.evil?snapshotId=s1`, false],
+  [
+    `chrome-extension://foreign/${EXTENSION_SOURCE_ROOT}/web-snapshot-viewer/index.html?snapshotId=s1`,
+    false,
+  ],
   ['chrome-extension://test/src/%77eb-snapshot-viewer/index.html?snapshotId=s1', false],
 ] as const;
 
@@ -185,6 +189,27 @@ describe('tab-capabilities missing tab handling', () => {
 });
 
 describe('tab-capabilities supported paths', () => {
+  it('projects only an admitted viewer child of the Library for preparation', () => {
+    const gallery = createTab({
+      url: `chrome-extension://test/${EXTENSION_SOURCE_ROOT}/gallery/index.html`,
+    });
+    const frame = {
+      documentId: 'snapshot-document',
+      frameId: 7,
+      url: `${SNAPSHOT_VIEWER_INDEX_URL}?snapshotId=s1`,
+    };
+    const target = getPreparationTarget(gallery, frame);
+    expect(classifyTabRuntimeCapability(target)).toBe(TabRuntimeCapability.OwnedSnapshotViewer);
+    expect(getTabCapabilities(target).videoByMode[CaptureMode.TAB].supported).toBe(false);
+    expect(classifyTabRuntimeCapability(gallery)).toBe(TabRuntimeCapability.Restricted);
+    expect(getPreparationTarget(gallery, null)).toBe(gallery);
+    expect(getPreparationTarget(gallery, { ...frame, frameId: 0 })).toBe(gallery);
+    expect(getPreparationTarget(gallery, { ...frame, documentId: '' })).toBe(gallery);
+    expect(getPreparationTarget(gallery, { ...frame, url: POPUP_PAGE_URL })).toBe(gallery);
+    const other = createTab({ url: POPUP_PAGE_URL });
+    expect(getPreparationTarget(other, frame)).toBe(other);
+  });
+
   it('returns supported capabilities for regular pages and allows screen capture on restricted pages', () => {
     const regularTab = createTab();
     const restrictedTab = createTab({ url: 'chrome://extensions' });

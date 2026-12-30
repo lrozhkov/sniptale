@@ -1,8 +1,12 @@
-import { graphicName } from './graphic-kind';
+import { KeySpeedGraph } from '../../ui/key-speed';
+import { graphicGroupFor } from '../../features/video/review/annotation-effects/graphic-groups';
+import { isLayerSource, LayerBlend, LayerMask } from './layer-style';
+import { graphicIcons, graphicName } from './graphic-kind';
 import {
   isLiveField,
   isConnector,
   graphicKinds,
+  privacyBlurRadius,
   connectorWidth,
 } from '@sniptale/runtime-contracts/video/rectangle';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
@@ -17,11 +21,13 @@ import type { QuickEditAdvancedState } from '../../features/video/review/advance
 import { reviewBeatGuides } from '../../features/video/review/advanced/effective';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import {
-  Square,
-  Circle,
-  Minus,
-  ArrowRight,
-  ChartSpline,
+  Blend,
+  Eraser,
+  Magnet,
+  Move,
+  RotateCcw,
+  Scan,
+  Diamond,
   Copy,
   Files,
   Trash2,
@@ -43,11 +49,12 @@ import {
 } from '../../features/video/review/annotation-effects/timing';
 import {
   isRectangleProperty,
-  sampleRectangle,
+  sampleLocalRectangle,
   rectangleProperties,
   type RectangleValues,
 } from '../../features/video/project/motion/rectangle';
 import { translate } from '../../platform/i18n';
+import { formatPreciseTime } from '../library-preview/time-format';
 import { FocusKeyCurve } from '../../ui/focus-appearance/spatial';
 import {
   applyLiveArea,
@@ -71,7 +78,6 @@ import { AnnotationNumeric } from './annotation-effects-numeric';
 import {
   ReviewButton,
   ReviewDetails,
-  reviewTimeLabel,
   reviewSelectFieldClassName,
   reviewTextButtonClassName,
   reviewDeleteButtonClassName,
@@ -100,6 +106,7 @@ const ALL_PROPERTIES_SCOPE = 'all' as const;
 type KeyframeScope = typeof ALL_PROPERTIES_SCOPE | Field;
 type Props = {
   trackField?: ReactNode;
+  alignment?: ReactNode;
   layout?: LiveLayout;
   resource?: Pick<LoadedReview, 'file' | 'session' | 'sequenceMedia'>;
   clip: ReviewShapeClip;
@@ -163,8 +170,12 @@ function CopyGroup({
   segments,
   seek,
   busy,
-}: Pick<Props, 'clip' | 'editor' | 'segments' | 'seek' | 'busy'>) {
-  const [start, setStart] = useState<number>();
+  start,
+  onStartChange,
+}: Pick<Props, 'clip' | 'editor' | 'segments' | 'seek' | 'busy'> & {
+  start: number | undefined;
+  onStartChange(value: number): void;
+}) {
   const at =
     start ?? projectReviewAnnotationTextClip(clip, segments).slices.at(-1)?.end ?? clip.end;
   return (
@@ -186,16 +197,15 @@ function CopyGroup({
         disabled={busy}
         value={at}
         onPreviewValue={() => undefined}
-        onCommitValue={setStart}
+        onCommitValue={onStartChange}
       />
       <ReviewButton
         className={reviewTextButtonClassName}
         label={translate('gallery.videoReview.shapeGroupInsert')}
+        leadingIcon={Copy}
         disabled={busy}
         onClick={() => editor.copyGroup(clip.id, at, seek)}
-      >
-        {translate('gallery.videoReview.shapeGroupInsert')}
-      </ReviewButton>
+      />
     </ReviewDetails>
   );
 }
@@ -227,6 +237,7 @@ function connectorOpacity(clip: ReviewShapeClip): ReviewShapeClip {
 export function ReviewShapeInspector({
   clip: authored,
   trackField,
+  alignment,
   editor,
   busy,
   time,
@@ -237,12 +248,15 @@ export function ReviewShapeInspector({
   layout = liveLayout({}),
 }: Props) {
   const clip = useMemo(() => connectorOpacity(authored), [authored]);
+  const [copyStart, setCopyStart] = useState<number>();
   const [chosen, setActive] = useState<KeyframeScope>(
     () => Object.keys(clip.keys ?? {}).find(isRectangleProperty) ?? 'opacity'
   );
   const draft = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id);
   const visible = draft ? connectorOpacity(draft) : clip;
   const connector = isConnector(visible.kind);
+  const privacy = visible.privacy;
+  const isPrivacy = !!privacy;
   const labels = resolveReviewShapePropertyLabels(visible.kind);
   const live = visible.sourceX !== undefined;
   const modeGroup = useRef<HTMLDivElement>(null);
@@ -251,7 +265,8 @@ export function ReviewShapeInspector({
   const picking = !mode.place;
   const locked = (name: Field) =>
     visible.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity';
-  const availableFields = useMemo(() => {
+  const availableFields = useMemo<Field[]>(() => {
+    if (isPrivacy) return ['x', 'y', 'width', 'height', 'rotation'];
     const order: Field[] = live
       ? picking
         ? ['sourceX', 'sourceY', 'sourceWidth', 'sourceHeight']
@@ -262,7 +277,7 @@ export function ReviewShapeInspector({
         !(name === 'radius' && visible.kind !== 'rectangle') &&
         !(visible.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity')
     );
-  }, [visible.kind, visible.fullFrame, live, picking]);
+  }, [visible.kind, visible.fullFrame, live, picking, isPrivacy]);
   const keyedFields = useMemo(() => {
     const keys = visible.keys;
     if (!keys) return [] as Field[];
@@ -283,11 +298,12 @@ export function ReviewShapeInspector({
   const clock = resolveReviewAnnotationTextTime(clip, time, segments);
   const duration = clip.end - clip.start;
   const at = clock?.elapsed ?? (time < clip.start ? 0 : duration);
-  const frame = sampleRectangle(visible, visible, at);
+  const frame = sampleLocalRectangle(visible, visible, at);
   const change = (edit: (shape: ReviewShapeClip) => ReviewShapeClip) => {
     void editor.changeShape(clip.id, (current) => edit(connectorOpacity(current)));
   };
-  const keyAt = (name: Field) => editablePropertyKey(visible.keys?.[name], at);
+  const keyAt = (name: Field) =>
+    clock ? editablePropertyKey(visible.keys?.[name], at) : undefined;
   function setValue(
     current: ReviewShapeClip,
     property: Field,
@@ -305,7 +321,7 @@ export function ReviewShapeInspector({
         !source && !mode.free && (axis === 'width' || axis === 'height')
           ? fitLiveBox(area, ratio, axis === 'width' ? value : value * ratio)
           : { ...area, [axis]: value };
-      return applyLiveArea(current, at, next, source, layout, !mode.free);
+      return applyLiveArea(current, at, next, source, layout, !mode.free, 'local');
     }
     if (!current.keys?.[property] && !force) return { ...current, [property]: value };
     if (!clock) return current;
@@ -317,7 +333,8 @@ export function ReviewShapeInspector({
     const curve = visible.keys?.[name];
     const blocked =
       disabled || (live && !!liveAxis(name) && !clock) || locked(name) || (!!curve && !clock);
-    const label = labels[name];
+    const label =
+      name === 'fill' && privacy ? translate('gallery.videoReview.shapeInk') : labels[name];
     return (
       <div
         key={name}
@@ -332,14 +349,18 @@ export function ReviewShapeInspector({
             label={label}
             title={label}
             disabled={blocked}
-            allowAlpha={!connector}
-            allowTransparent={!connector}
+            allowAlpha={!connector && !privacy}
+            allowTransparent={!connector && !privacy}
             value={connector ? frame.fill.slice(0, 7) + 'ff' : frame.fill}
             onChange={(value) => {
               const color = normalizePaintColor(value);
               if (!color) return;
               // Retain independently animated alpha from older color keys.
-              const next = connector ? color.slice(0, 7) + frame.fill.slice(7) : color;
+              const next = privacy
+                ? color.slice(0, 7) + 'ff'
+                : connector
+                  ? color.slice(0, 7) + frame.fill.slice(7)
+                  : color;
               change((current) => setValue(current, name, next));
             }}
           />
@@ -398,7 +419,6 @@ export function ReviewShapeInspector({
   useLayoutEffect(() => {
     curveActions.current = { editor, seek };
   });
-  const [graphOpen, openGraph] = useState(false);
   const points = useMemo(() => {
     if (!active || !channel?.length) return [];
     const activeField = active;
@@ -491,7 +511,6 @@ export function ReviewShapeInspector({
       label: bucket.label,
       activate() {
         if (!active) return;
-        openGraph(false);
         setActive(bucket.firstField);
         setExpanded(true);
       },
@@ -499,7 +518,7 @@ export function ReviewShapeInspector({
   }, [allOverviewBuckets, active, points]);
   const activeClock = !!clock;
   const speed = useMemo(() => {
-    if (!active || !graphOpen || !selected || disabled || !activeClock || !channel) return;
+    if (!active || !selected || disabled || !activeClock || !channel) return;
     const outgoing = channel.find((k) => k.at > selected.at);
     const value = keySpeed(selected);
     if (!value || !outgoing) return;
@@ -508,7 +527,6 @@ export function ReviewShapeInspector({
       from: selected.at,
       to: outgoing.at,
       speed: value,
-      close: () => openGraph(false),
       commit(speed: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed) {
         void curveActions.current.editor.changeShape(clip.id, (current) =>
           JSON.stringify(current) === JSON.stringify(authored)
@@ -519,7 +537,7 @@ export function ReviewShapeInspector({
         );
       },
     };
-  }, [graphOpen, selected, disabled, activeClock, channel, authored, clip, active, curveLabel]);
+  }, [selected, disabled, activeClock, channel, authored, clip, active, curveLabel]);
   const show =
     expanded && (!active || !locked(active)) && (points.length > 0 || overviewPoints.length > 0);
   const addKeyAtResultTimeRef = useRef<(resultTime: number) => void>(() => {});
@@ -537,13 +555,12 @@ export function ReviewShapeInspector({
           if (existing || (current.keys?.[targetProperty]?.length ?? 0) >= MAX_PROPERTY_KEYS) {
             return current;
           }
-          const sampled = sampleRectangle(current, current, targetAt);
+          const sampled = sampleLocalRectangle(current, current, targetAt);
           const value = sampled[targetProperty];
           if (value === undefined) return current;
           return editRectangleKeys(current, [{ property: targetProperty, at: targetAt, value }]);
         },
         () => {
-          if (targetProperty !== active) openGraph(false);
           setActive(targetProperty);
           setExpanded(true);
           seek(resultTime);
@@ -567,7 +584,6 @@ export function ReviewShapeInspector({
         ...(overviewPoints.length > 0 ? { overviewPoints } : {}),
         seek,
         selectedId: selected?.id,
-        speed,
       });
   }, [
     show,
@@ -579,7 +595,6 @@ export function ReviewShapeInspector({
     seek,
     editor.curveSelection,
     selected?.id,
-    speed,
   ]);
   const recordedAtTime = keyedFields.filter((name) => Boolean(keyAt(name)));
   const currentOverviewPoint =
@@ -595,8 +610,8 @@ export function ReviewShapeInspector({
       : undefined;
   const navPoints: readonly { at: number; target: number }[] = active ? points : allOverviewBuckets;
   const navAnchor = active ? (selected?.at ?? at) : (currentOverviewPoint?.at ?? at);
-  const prev = navPoints.findLast((p) => p.at < navAnchor);
-  const next = navPoints.find((p) => p.at > navAnchor);
+  const prev = navPoints.findLast((p) => (clock ? p.at < navAnchor : p.target < time));
+  const next = navPoints.find((p) => (clock ? p.at > navAnchor : p.target > time));
   const guides = useMemo(
     () => (advanced && !busy ? reviewBeatGuides(advanced) : []),
     [advanced, busy]
@@ -634,7 +649,6 @@ export function ReviewShapeInspector({
           active: false,
           dataShapeField: name,
           onSelect: () => {
-            openGraph(false);
             setActive(name);
             setExpanded(true);
           },
@@ -642,15 +656,18 @@ export function ReviewShapeInspector({
       });
   const contentsEmptyText = active
     ? curve?.length
-      ? translate('gallery.videoReview.shapeBetween')
+      ? clock && prev && next
+        ? translate('gallery.videoReview.shapeBetween')
+        : translate('gallery.videoReview.keyframeNoneAtTime')
       : translate('gallery.videoReview.keyframeNoKeys')
     : allOverviewBuckets.length > 0
       ? translate('gallery.videoReview.keyframeNoneAtTime')
       : translate('gallery.videoReview.keyframeNoKeys');
+  const clearTarget = `${curveLabel} (${curve?.length ?? 0})`;
   const keyframePanel = (
     <InspectorKeyframePanel
       embedded
-      timeText={reviewTimeLabel(at)}
+      timeText={formatPreciseTime(at)}
       primaryDescription={isOverview ? overviewHint : undefined}
       onKey={active ? Boolean(selected) : recordedAtTime.length > 0}
       hasKeys={active ? Boolean(curve?.length) : allOverviewBuckets.length > 0}
@@ -696,13 +713,11 @@ export function ReviewShapeInspector({
         ],
         onChange: (nextScope) => {
           if (nextScope === ALL_PROPERTIES_SCOPE) {
-            openGraph(false);
             setActive(ALL_PROPERTIES_SCOPE);
             setExpanded(true);
             return;
           }
           if (!isRectangleProperty(nextScope)) return;
-          if (nextScope !== active) openGraph(false);
           setActive(nextScope);
           setExpanded(true);
         },
@@ -726,6 +741,7 @@ export function ReviewShapeInspector({
                   ?.commit()
               }
             >
+              <Magnet size={16} aria-hidden="true" />
               {translate('gallery.videoReview.snapBeat')} · {snap.result.toFixed(1)}
             </ReviewButton>
           )}
@@ -744,36 +760,15 @@ export function ReviewShapeInspector({
                   )
                 }
               />
-              {selected.transition !== 'hold' && (
-                <ReviewButton
-                  className={[
-                    reviewTextButtonClassName,
-                    'aria-expanded:!bg-[var(--sniptale-color-surface-hover)]',
-                    'aria-expanded:!text-[var(--sniptale-color-accent)]',
-                  ].join(' ')}
-                  label={translate('gallery.videoReview.keySpeedGraph')}
-                  aria-expanded={!!speed && show}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && speed) {
-                      e.stopPropagation();
-                      openGraph(false);
-                    }
-                  }}
-                  disabled={!clock}
-                  onClick={() => {
-                    setExpanded(true);
-                    openGraph(!(speed && show));
-                  }}
-                >
-                  <ChartSpline size={14} aria-hidden="true" />
-                  {translate('gallery.videoReview.keySpeedGraph')}
-                </ReviewButton>
-              )}
+              {speed && <KeySpeedGraph key={selected.id} interval={speed} />}
             </fieldset>
           )}
           <ReviewButton
             label={translate('gallery.videoReview.shapeClear')}
-            className={reviewTextButtonClassName}
+            leadingIcon={Eraser}
+            title={`${translate('gallery.videoReview.shapeClear')} · ${clearTarget}`}
+            aria-description={clearTarget}
+            className={reviewDeleteButtonClassName}
             disabled={disabled || !clock}
             onClick={() => {
               const fallback = keyedFields.find((name) => name !== active);
@@ -801,12 +796,14 @@ export function ReviewShapeInspector({
     setActive('opacity');
     setExpanded(true);
   };
+  const grouped = !!graphicGroupFor(editor.lane, clip.id);
   const full = (
     <ToggleField
       presentation="segments"
       allowSwitchFallback={false}
       label={translate('gallery.videoReview.shapeFull')}
-      disabled={disabled}
+      disabled={disabled || grouped}
+      description={grouped ? translate('gallery.videoReview.graphicGroupFullFrame') : undefined}
       value={visible.fullFrame}
       onChange={(fullFrame) => change((current) => ({ ...current, fullFrame }))}
     />
@@ -815,6 +812,7 @@ export function ReviewShapeInspector({
     <ReviewButton
       className={reviewTextButtonClassName}
       label={translate('gallery.videoReview.shapeFade')}
+      leadingIcon={Blend}
       disabled={disabled}
       onClick={fade}
     />
@@ -841,278 +839,378 @@ export function ReviewShapeInspector({
       onChange={(enabled) => change((current) => ({ ...current, enabled }))}
     />
   );
-  const content = (
-    <>
-      <ReviewInspectorColumns>
-        <ReviewInspectorColumn>
-          {sample ? (
+  const lane = editor.previewLane;
+  const usedAsSource =
+    (visible.graphicTrack === null &&
+      !!resource?.session
+        .getSnapshot()
+        .document.sequence?.tracks.some(
+          (track) => track.layerStyle?.mask?.sourceId === visible.id
+        )) ||
+    isLayerSource(lane, visible.id);
+  const layerProps = {
+    usedAsSource,
+    target: visible,
+    disabled,
+    onChange: (layerStyle: NonNullable<ReviewShapeClip['layerStyle']>) =>
+      change((current) => ({ ...current, layerStyle })),
+  };
+  const geometry = (
+    <ReviewDetails
+      preferenceId="annotation.shape.geometry"
+      label={translate('gallery.videoReview.annotationGeometry')}
+      initiallyOpen
+    >
+      <div className="sniptale-parameter-stack sniptale-icon-palette">
+        {!privacy && !visible.fullFrame && (
+          <SegmentedRow
+            ariaLabel={translate('gallery.videoReview.shapeType')}
+            label={translate('gallery.videoReview.shapeType')}
+            columns={4}
+            value={visible.kind}
+            options={graphicKinds.map((kind) => {
+              const Icon = graphicIcons[kind];
+              return {
+                value: kind,
+                icon: <Icon size={16} />,
+                label: graphicName(kind),
+                disabled:
+                  disabled ||
+                  ((usedAsSource || !!visible.layerStyle?.combine) && isConnector(kind)),
+              };
+            })}
+            onChange={(kind) => change((current) => switchReviewShape(current, kind))}
+          />
+        )}
+        {!privacy && visible.kind === 'rectangle' && full}
+        {!visible.fullFrame && (
+          <>
+            {field('width')}
+            {field('height')}
+            {!privacy && visible.kind === 'rectangle' && field('radius')}
+          </>
+        )}
+      </div>
+    </ReviewDetails>
+  );
+  const appearance = (
+    <ReviewDetails
+      preferenceId="annotation.shape.style"
+      label={translate('gallery.videoReview.liveStyle')}
+      initiallyOpen
+    >
+      {privacy ? (
+        <>
+          <SegmentedRow<typeof privacy.mode>
+            label={translate('gallery.videoReview.privacyMode')}
+            ariaLabel={translate('gallery.videoReview.privacyMode')}
+            columns={2}
+            value={privacy.mode}
+            options={[
+              {
+                value: 'blur',
+                label: translate('gallery.videoReview.privacyModeBlur'),
+                disabled,
+              },
+              {
+                value: 'cover',
+                label: translate('gallery.videoReview.privacyModeCover'),
+                disabled,
+              },
+            ]}
+            onChange={(mode) =>
+              change((current) =>
+                current.privacy && current.privacy.mode !== mode
+                  ? { ...current, privacy: { ...current.privacy, mode } }
+                  : current
+              )
+            }
+          />
+          {privacy.mode === 'blur' ? (
             <>
-              <div
-                ref={modeGroup}
-                role="group"
-                tabIndex={-1}
-                className="min-w-0"
-                aria-label={translate('gallery.videoReview.liftRegion')}
-              >
-                <SegmentedRow<'pick' | 'place'>
-                  columns={2}
-                  ariaLabel={translate('gallery.videoReview.liftRegion')}
-                  value={picking ? 'pick' : 'place'}
-                  options={[
-                    {
-                      value: 'pick',
-                      label: translate('gallery.videoReview.sourceRegion'),
-                      disabled,
-                    },
-                    { value: 'place', label: translate('gallery.videoReview.regionBox'), disabled },
-                  ]}
-                  onChange={(value) =>
-                    editor.liveTool.update(clip.id, { place: value === 'place' })
-                  }
-                />
-              </div>
-              {picking ? (
-                <>
-                  {(fitted && liveAxes.some((axis) => fitted[axis] !== sample[axis])) ||
-                  resource ? (
-                    <ReviewDetails
-                      preferenceId="annotation.live.tracking"
-                      label={translate('gallery.videoReview.liveMotion')}
-                      initiallyOpen
-                    >
-                      {fitted && liveAxes.some((axis) => fitted[axis] !== sample[axis]) && (
-                        <ReviewButton
-                          label={translate('gallery.videoReview.liveFit')}
-                          disabled={disabled || !clock}
-                          className={reviewTextButtonClassName}
-                          onClick={() => {
-                            modeGroup.current?.focus({ preventScroll: true });
-                            change((current) =>
-                              applyLiveArea(current, at, fitted, true, layout, !mode.free)
-                            );
-                          }}
-                        />
-                      )}
-                      {resource && (
-                        <FollowRegion
-                          {...{ clip, editor, time, segments, seek, resource }}
-                          busy={busy || !clock || editor.placementGestureActive}
-                        />
-                      )}
-                    </ReviewDetails>
-                  ) : null}
-                </>
-              ) : (
-                <ReviewDetails
-                  preferenceId="annotation.live.box"
-                  label={translate('gallery.videoReview.annotationGeometry')}
-                  initiallyOpen
-                >
-                  {full}
-                  {!visible.fullFrame && (
-                    <>
-                      <AnnotationNumeric
-                        editor={editor}
-                        id={clip.id}
-                        label={translate('gallery.videoReview.liveSize')}
-                        disabled={disabled || !clock}
-                        value={frame.width * 100}
-                        unit="%"
-                        min={rectangleProperties.width.min * 100}
-                        max={rectangleProperties.width.max * 100}
-                        step={1}
-                        rangePresentation="field"
-                        scrub={{
-                          min: rectangleProperties.width.min * 100,
-                          max: rectangleProperties.width.max * 100,
-                          step: 1,
-                        }}
-                        patch={(value) => setValue(clip, 'width', value / 100)}
-                      />
-                      <div
-                        ref={ratioGroup}
-                        role="group"
-                        tabIndex={-1}
-                        className="min-w-0"
-                        aria-label={translate('gallery.videoReview.liveRatio')}
-                      >
-                        <ToggleField
-                          presentation="segments"
-                          allowSwitchFallback={false}
-                          label={translate('gallery.videoReview.liveRatio')}
-                          disabled={disabled || !clock}
-                          value={!mode.free}
-                          onChange={(locked) => editor.liveTool.update(clip.id, { free: !locked })}
-                        />
-                      </div>
-                      {(mode.free || Math.abs(frame.height - frame.width / ratio) > 1e-6) && (
-                        <ReviewButton
-                          className={reviewTextButtonClassName}
-                          label={translate('gallery.videoReview.liveReset')}
-                          disabled={disabled || !clock}
-                          onClick={() => {
-                            // Reset disappears on success. Keep shortcuts inside the editor.
-                            ratioGroup.current?.focus({ preventScroll: true });
-                            editor.liveTool.update(clip.id, { free: false });
-                            change((current) =>
-                              applyLiveArea(
-                                current,
-                                at,
-                                fitLiveBox(frame, ratio),
-                                false,
-                                layout,
-                                true
-                              )
-                            );
-                          }}
-                        />
-                      )}
-                    </>
-                  )}
-                </ReviewDetails>
-              )}
-              {(picking || !visible.fullFrame) && (
-                <ReviewDetails
-                  key={String(picking)}
-                  preferenceId={picking ? 'annotation.live.source' : 'annotation.live.output'}
-                  label={translate('gallery.videoReview.liveAdjust')}
-                  initiallyOpen={picking}
-                >
-                  {picking ? (
-                    <>
-                      {field('sourceX')}
-                      {field('sourceY')}
-                      {field('sourceWidth')}
-                      {field('sourceHeight')}
-                    </>
-                  ) : (
-                    <>
-                      {field('x')}
-                      {field('y')}
-                      {field('width')}
-                      {field('height')}
-                      {field('rotation')}
-                    </>
-                  )}
-                </ReviewDetails>
-              )}
-              {!picking && (
-                <ReviewDetails
-                  preferenceId="annotation.live.style"
-                  label={translate('gallery.videoReview.liveStyle')}
-                  initiallyOpen
-                >
-                  {field('opacity')}
-                  {!visible.fullFrame && (
-                    <>
-                      {field('radius')}
-                      {field('shadow')}
-                    </>
-                  )}
-                  {fadeButton}
-                </ReviewDetails>
-              )}
+              <AnnotationNumeric
+                editor={editor}
+                id={clip.id}
+                label={translate('gallery.videoReview.privacyStrength')}
+                value={privacy.blurRadius}
+                min={privacyBlurRadius.min}
+                max={privacyBlurRadius.max}
+                step={privacyBlurRadius.step}
+                precision={0}
+                unit="px"
+                rangePresentation="field"
+                scrub={privacyBlurRadius}
+                disabled={disabled}
+                patch={(value) => ({
+                  ...visible,
+                  privacy: { ...privacy, blurRadius: Math.round(value) },
+                })}
+              />
+              <p className="m-0 text-xs text-[var(--sniptale-color-text-secondary)]">
+                {translate('gallery.videoReview.privacyHint')}
+              </p>
             </>
           ) : (
-            <>
-              <ReviewDetails
-                preferenceId="annotation.shape.geometry"
-                label={translate('gallery.videoReview.annotationGeometry')}
-                initiallyOpen
-              >
-                <SegmentedRow
-                  ariaLabel={translate('gallery.videoReview.shapeType')}
-                  columns={4}
-                  value={visible.kind}
-                  options={graphicKinds.map((kind) => {
-                    const Icon = {
-                      rectangle: Square,
-                      ellipse: Circle,
-                      line: Minus,
-                      arrow: ArrowRight,
-                    }[kind];
-                    return {
-                      value: kind,
-                      icon: <Icon size={16} />,
-                      label: graphicName(kind),
-                      disabled: disabled || visible.fullFrame,
-                    };
-                  })}
-                  onChange={(kind) => change((current) => switchReviewShape(current, kind))}
-                />
-                {visible.kind === 'rectangle' && full}
-                {!visible.fullFrame && (
-                  <>
-                    {field('width')}
-                    {field('height')}
-                    {visible.kind === 'rectangle' && field('radius')}
-                  </>
-                )}
-              </ReviewDetails>
-              <ReviewDetails
-                preferenceId="annotation.shape.style"
-                label={translate('gallery.videoReview.liveStyle')}
-                initiallyOpen
-              >
-                {field('fill')}
-                {connector && (
-                  <AnnotationNumeric
-                    editor={editor}
-                    id={clip.id}
-                    label={translate('videoEditor.sidebar.strokeWidthLabel')}
-                    value={visible.strokeWidth ?? connectorWidth.initial}
-                    min={connectorWidth.min}
-                    max={connectorWidth.max}
-                    step={1}
-                    unit="px"
-                    stepperPlacement="sides"
-                    disabled={disabled}
-                    patch={(strokeWidth) => ({ ...visible, strokeWidth })}
-                  />
-                )}
-                {field('opacity')}
-                {fadeButton}
-              </ReviewDetails>
-            </>
+            field('fill')
           )}
-        </ReviewInspectorColumn>
-        <ReviewInspectorColumn>
-          <ReviewDetails
-            preferenceId={sample ? 'annotation.live.placement' : 'annotation.shape.placement'}
-            label={translate('gallery.videoReview.annotationPlacement')}
-            initiallyOpen={!!sample || !!trackField}
-          >
-            {trackField}
-            {bindingField}
-            {visibleToggle}
-            {!sample && !visible.fullFrame && (
-              <>
-                {field('x')}
-                {field('y')}
-                {field('rotation')}
-              </>
-            )}
-          </ReviewDetails>
-          <ReviewDetails
-            preferenceId={sample ? 'annotation.live.keys' : 'annotation.shape.keys'}
-            label={translate('gallery.videoReview.focusPoints')}
-            initiallyOpen
-          >
-            {keyframePanel}
-          </ReviewDetails>
-        </ReviewInspectorColumn>
-      </ReviewInspectorColumns>
-      {editor.previewLane?.textClips?.some((title) => title.parent?.id === clip.id) && (
-        <CopyGroup
-          key={clip.id}
-          clip={clip}
+        </>
+      ) : (
+        <>
+          {field('fill')}
+          {connector && (
+            <AnnotationNumeric
+              editor={editor}
+              id={clip.id}
+              label={translate('videoEditor.sidebar.strokeWidthLabel')}
+              value={visible.strokeWidth ?? connectorWidth.initial}
+              min={connectorWidth.min}
+              max={connectorWidth.max}
+              step={connectorWidth.step}
+              unit="px"
+              rangePresentation="field"
+              scrub={connectorWidth}
+              disabled={disabled}
+              patch={(strokeWidth) => {
+                const { headSize: _head, ...rest } = visible;
+                return { ...rest, strokeWidth };
+              }}
+            />
+          )}
+          {field('opacity')}
+          <LayerBlend {...layerProps} />
+          {fadeButton}
+        </>
+      )}
+    </ReviewDetails>
+  );
+  const mask = (
+    <>
+      {' '}
+      {!privacy && (!sample || !picking) && (
+        <LayerMask
+          {...layerProps}
           editor={editor}
-          segments={segments}
-          seek={seek}
-          busy={disabled}
+          lane={editor.previewLane}
+          combine={!connector && !sample}
         />
       )}
     </>
+  );
+  const content = (
+    <ReviewInspectorColumns>
+      {sample ? (
+        <>
+          <div
+            ref={modeGroup}
+            role="group"
+            tabIndex={-1}
+            className="min-w-0"
+            aria-label={translate('gallery.videoReview.liftRegion')}
+          >
+            <SegmentedRow<'pick' | 'place'>
+              columns={2}
+              label={translate('gallery.videoReview.styleFamilyMode')}
+              ariaLabel={translate('gallery.videoReview.liftRegion')}
+              value={picking ? 'pick' : 'place'}
+              options={[
+                {
+                  value: 'pick',
+                  label: translate('gallery.videoReview.sourceRegion'),
+                  disabled,
+                },
+                { value: 'place', label: translate('gallery.videoReview.regionBox'), disabled },
+              ]}
+              onChange={(value) => editor.liveTool.update(clip.id, { place: value === 'place' })}
+            />
+          </div>
+          {picking ? (
+            <>
+              {(fitted && liveAxes.some((axis) => fitted[axis] !== sample[axis])) || resource ? (
+                <ReviewDetails
+                  preferenceId="annotation.live.tracking"
+                  label={translate('gallery.videoReview.liveMotion')}
+                  initiallyOpen
+                >
+                  {fitted && liveAxes.some((axis) => fitted[axis] !== sample[axis]) && (
+                    <ReviewButton
+                      label={translate('gallery.videoReview.liveFit')}
+                      leadingIcon={Scan}
+                      disabled={disabled || !clock}
+                      className={reviewTextButtonClassName}
+                      onClick={() => {
+                        modeGroup.current?.focus({ preventScroll: true });
+                        change((current) =>
+                          applyLiveArea(current, at, fitted, true, layout, !mode.free)
+                        );
+                      }}
+                    />
+                  )}
+                  {resource && (
+                    <FollowRegion
+                      {...{ clip, editor, time, segments, seek, resource }}
+                      busy={busy || !clock || editor.placementGestureActive}
+                    />
+                  )}
+                </ReviewDetails>
+              ) : null}
+            </>
+          ) : (
+            <ReviewDetails
+              preferenceId="annotation.live.box"
+              label={translate('gallery.videoReview.annotationGeometry')}
+              initiallyOpen
+            >
+              {full}
+              {!visible.fullFrame && (
+                <>
+                  <AnnotationNumeric
+                    editor={editor}
+                    id={clip.id}
+                    label={translate('gallery.videoReview.liveSize')}
+                    disabled={disabled || !clock}
+                    value={frame.width * 100}
+                    unit="%"
+                    min={rectangleProperties.width.min * 100}
+                    max={rectangleProperties.width.max * 100}
+                    step={1}
+                    rangePresentation="field"
+                    scrub={{
+                      min: rectangleProperties.width.min * 100,
+                      max: rectangleProperties.width.max * 100,
+                      step: 1,
+                    }}
+                    patch={(value) => setValue(clip, 'width', value / 100)}
+                  />
+                  <div
+                    ref={ratioGroup}
+                    role="group"
+                    tabIndex={-1}
+                    className="min-w-0"
+                    aria-label={translate('gallery.videoReview.liveRatio')}
+                  >
+                    <ToggleField
+                      presentation="segments"
+                      allowSwitchFallback={false}
+                      label={translate('gallery.videoReview.liveRatio')}
+                      disabled={disabled || !clock}
+                      value={!mode.free}
+                      onChange={(locked) => editor.liveTool.update(clip.id, { free: !locked })}
+                    />
+                  </div>
+                  {(mode.free || Math.abs(frame.height - frame.width / ratio) > 1e-6) && (
+                    <ReviewButton
+                      className={reviewTextButtonClassName}
+                      label={translate('gallery.videoReview.liveReset')}
+                      leadingIcon={RotateCcw}
+                      disabled={disabled || !clock}
+                      onClick={() => {
+                        // Reset disappears on success. Keep shortcuts inside the editor.
+                        ratioGroup.current?.focus({ preventScroll: true });
+                        editor.liveTool.update(clip.id, { free: false });
+                        change((current) =>
+                          applyLiveArea(
+                            current,
+                            at,
+                            fitLiveBox(frame, ratio),
+                            false,
+                            layout,
+                            true,
+                            'local'
+                          )
+                        );
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </ReviewDetails>
+          )}
+          {(picking || !visible.fullFrame) && (
+            <ReviewDetails
+              key={String(picking)}
+              preferenceId={picking ? 'annotation.live.source' : 'annotation.live.output'}
+              label={translate('gallery.videoReview.liveAdjust')}
+              initiallyOpen={picking && keyedFields.length > 0}
+            >
+              {picking ? (
+                <>
+                  {field('sourceX')}
+                  {field('sourceY')}
+                  {field('sourceWidth')}
+                  {field('sourceHeight')}
+                </>
+              ) : (
+                <>
+                  {field('x')}
+                  {field('y')}
+                  {field('width')}
+                  {field('height')}
+                  {field('rotation')}
+                </>
+              )}
+            </ReviewDetails>
+          )}
+          {!picking && (
+            <ReviewDetails
+              preferenceId="annotation.live.style"
+              label={translate('gallery.videoReview.liveStyle')}
+              initiallyOpen
+            >
+              {field('opacity')}
+              <LayerBlend {...layerProps} />
+              {!visible.fullFrame && (
+                <>
+                  {field('radius')}
+                  {field('shadow')}
+                </>
+              )}
+              {fadeButton}
+            </ReviewDetails>
+          )}
+          {mask}
+        </>
+      ) : privacy ? (
+        <>
+          {appearance}
+          {geometry}
+        </>
+      ) : (
+        <>
+          {geometry}
+          <ReviewInspectorColumn>
+            {appearance}
+            {mask}
+          </ReviewInspectorColumn>
+        </>
+      )}
+    </ReviewInspectorColumns>
+  );
+  const placement = (
+    <ReviewInspectorColumns>
+      <ReviewInspectorColumn>
+        <ReviewDetails
+          preferenceId={sample ? 'annotation.live.placement' : 'annotation.shape.placement'}
+          label={translate('gallery.videoReview.clipLinks')}
+          initiallyOpen
+        >
+          {trackField}
+          {bindingField}
+          {visibleToggle}
+        </ReviewDetails>
+        {alignment}
+      </ReviewInspectorColumn>
+      {!sample && !visible.fullFrame && (
+        <ReviewDetails
+          preferenceId="annotation.shape.position"
+          label={translate('gallery.videoReview.annotationPlacement')}
+          initiallyOpen
+        >
+          {field('x')}
+          {field('y')}
+          {field('rotation')}
+        </ReviewDetails>
+      )}
+    </ReviewInspectorColumns>
   );
   const actions = reviewInspectorActions(
     <>
@@ -1167,33 +1265,53 @@ export function ReviewShapeInspector({
   );
   return (
     <div data-ui="gallery.videoReview.shapeInspector">
-      {editor.failure && (
-        <div className="review-inspector-notice" role="alert">
-          {editor.failure === 'groupRange'
-            ? translate('gallery.videoReview.shapeGroupRange')
-            : editor.failure === 'groupOverlap'
-              ? translate('gallery.videoReview.shapeGroupOverlap')
-              : translate('gallery.videoReview.annotationEditFailed')}
-          {editor.failure !== 'groupRange' && editor.failure !== 'groupOverlap' && (
-            <ReviewButton
-              label={translate('gallery.videoReview.retry')}
-              className={reviewTextButtonClassName}
-              disabled={editor.pending}
-              onClick={editor.retry}
-            />
-          )}
-        </div>
-      )}
       <ReviewInspectorSections
+        sectionsOwnDisclosures
+        secondColumnFrom="placement"
         sections={[
           {
-            id: 'rectangle',
-            label:
-              clip.sourceX !== undefined
-                ? translate('gallery.videoReview.liftRegion')
-                : graphicName(clip.kind),
-            icon: { rectangle: Square, ellipse: Circle, line: Minus, arrow: ArrowRight }[clip.kind],
+            id: 'appearance',
+            label: sample
+              ? translate('gallery.videoReview.liftRegion')
+              : translate('gallery.videoReview.liveStyle'),
+            icon: graphicIcons[privacy?.mode ?? visible.kind],
             content,
+          },
+          {
+            id: 'placement',
+            label: translate('gallery.videoReview.annotationPlacement'),
+            icon: Move,
+            content: (
+              <>
+                {placement}
+                {editor.previewLane?.textClips?.some((title) => title.parent?.id === clip.id) && (
+                  <CopyGroup
+                    clip={clip}
+                    editor={editor}
+                    segments={segments}
+                    seek={seek}
+                    busy={disabled}
+                    start={copyStart}
+                    onStartChange={setCopyStart}
+                  />
+                )}
+              </>
+            ),
+          },
+          {
+            id: 'keys',
+            label: translate('gallery.videoReview.focusPoints'),
+            icon: Diamond,
+            content: keyframePanel,
+            allContent: (
+              <ReviewDetails
+                preferenceId={sample ? 'annotation.live.keys' : 'annotation.shape.keys'}
+                label={translate('gallery.videoReview.focusPoints')}
+                initiallyOpen={keyedFields.length > 0}
+              >
+                {keyframePanel}
+              </ReviewDetails>
+            ),
           },
           actions,
         ]}

@@ -1,10 +1,20 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import fs, {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { targetOnlyPathErrors } from './verify-target-only-paths.mjs';
+import { currentLegacyReferenceRecords } from './target-only-path-inventory.mjs';
+import { runTargetOnlyPathCheck, targetOnlyPathErrors } from './verify-target-only-paths.mjs';
 import { targetOnlyReferenceRecords } from './target-only-path-references.mjs';
 import { readTargetOnlyPathPolicy } from './target-only-path-policy.mjs';
 
@@ -413,22 +423,124 @@ it('accepts argument-free file handle reads without treating them as path litera
   expect(targetOnlyPathErrors(root)).toEqual([]);
 });
 
-it('recognizes a registered qualified reference config while blocking retired root and unknown configs', () => {
+it('recognizes a registered development surface config while blocking retired root and unknown configs', () => {
   const policy = readTargetOnlyPathPolicy(fixture());
   expect(
     targetOnlyReferenceRecords(
-      'tooling/design-reference/server.mjs',
-      "const file = resolve(root, 'tooling/design-reference/pickers/vite.config.ts');",
+      'tooling/dev-surface/server.mjs',
+      "const file = resolve(root, 'tooling/dev-surface/vite.config.ts');",
       policy
     )
   ).toEqual([]);
   for (const reference of ['vite.config.ts', './vite.config.ts', 'unknown/vite.config.ts']) {
     expect(
       targetOnlyReferenceRecords(
-        'tooling/design-reference/server.mjs',
+        'tooling/dev-surface/server.mjs',
         `const file = '${reference}';`,
         policy
       )
     ).toEqual([expect.objectContaining({ reference: 'vite.config.ts', disposition: 'rewrite' })]);
   }
+});
+
+it('reads the path inventory once and rechecks edited source on the next pass', () => {
+  const root = fixture();
+  const file = 'tooling/qa/core/edited.test.ts';
+  write(root, file, 'export {};');
+  const list = vi.spyOn(childProcess, 'execFileSync').mockImplementation(() => {
+    throw new Error('Git unavailable');
+  });
+  const read = vi.spyOn(fs, 'readFileSync');
+  try {
+    syncBuiltinESMExports();
+    expect(targetOnlyPathErrors(root)).toEqual([]);
+    write(
+      root,
+      file,
+      String.raw`export * from '../../../\u0073rc/editor/old';
+new URL('../../../\u0073rc/content/old', import.meta.url);`
+    );
+    expect(targetOnlyPathErrors(root)).toEqual([
+      'stale module path: ' + file + ':1 -> ../../../src/editor/old',
+      'stale source-reading path: ' + file + ':2 -> ../../../src/content/old',
+    ]);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls.filter(([name]) => name === join(root, file))).toHaveLength(2);
+  } finally {
+    read.mockRestore();
+    list.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+it('skips vanished paths without hiding errors raised by a module check', () => {
+  const root = fixture();
+  const file = 'apps/extension/src/background/index.ts';
+  const failure = Object.assign(new Error('missing input inside the collector'), {
+    code: 'ENOENT',
+  });
+  const onModule = vi.fn(() => {
+    throw failure;
+  });
+
+  expect(() =>
+    currentLegacyReferenceRecords(root, {
+      paths: ['removed.ts', file],
+      onModule,
+    })
+  ).toThrow(failure);
+  expect(onModule).toHaveBeenCalledExactlyOnceWith(file, 'export {};\n');
+});
+
+it('reports a directory disguised as code even when text references ignore directories', () => {
+  const root = fixture();
+  symlinkSync(join(root, 'docs'), join(root, 'directory.ts'), 'junction');
+  expect(currentLegacyReferenceRecords(root, { paths: ['directory.ts'] })).toEqual([]);
+  expect(() => targetOnlyPathErrors(root)).toThrow(expect.objectContaining({ code: 'EISDIR' }));
+});
+
+it('reapplies live target policy to cached modules and readers while preserving escapes', () => {
+  const root = fixture();
+  const file = 'tooling/qa/core/paths.test.ts';
+  const subject = '../../../tooling/qa/old-entry.ts';
+  const rule = 'tooling/configs/qa/target-only-paths.data.json';
+  write(
+    root,
+    file,
+    [
+      "type Example = import('" + subject + "').Example;",
+      "new URL('" + subject + "', import.meta.url);",
+      "vi.doMock('" + subject + "');",
+      "fs.readFileSync('" + subject + "');",
+    ].join('\n')
+  );
+  const scan = () => {
+    const result = runTargetOnlyPathCheck({ root, reuseSyntax: true });
+    expect(result.violations).toEqual(targetOnlyPathErrors(root));
+    return result;
+  };
+  expect(scan().violations).toEqual([]);
+  const policy = JSON.parse(readFileSync(join(root, rule), 'utf8'));
+  policy.retiredControls.push({ path: 'tooling/qa/old-entry.ts', action: 'remove' });
+  write(root, rule, JSON.stringify(policy));
+  expect(scan()).toMatchObject({
+    ownerSyntax: { parsed: 0, reused: 2 },
+    violations: expect.arrayContaining([
+      'stale module path: ' + file + ':1 -> ' + subject,
+      'stale source-reading path: ' + file + ':2 -> ' + subject,
+      'stale module path: ' + file + ':3 -> ' + subject,
+      'stale source-reading path: ' + file + ':4 -> ' + subject,
+    ]),
+  });
+  const escaped = "export * from '../../../\\u0073rc/editor/old';";
+  write(root, file, escaped);
+  for (const result of [scan(), scan()]) {
+    expect(result.ownerSyntax).toEqual({ parsed: 1, reused: 1 });
+    expect(result.violations).toContain(
+      'stale module path: ' + file + ':1 -> ../../../src/editor/old'
+    );
+  }
+  rmSync(join(root, file));
+  write(root, 'docs/deprecated/old.md', '# Gone');
+  expect(scan().violations).toContainEqual(expect.stringContaining('docs/deprecated/'));
 });

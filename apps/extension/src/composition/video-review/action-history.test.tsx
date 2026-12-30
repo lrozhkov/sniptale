@@ -3,6 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewActionHistory } from './action-history';
+import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewClickOverlay } from './click-animation-overlay';
 import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
@@ -110,6 +111,7 @@ it('filters recorded mouse buttons and gesture duration while keeping wheel dist
     {
       ref: { kind: 'action', id: 'right-click' },
       eventType: 'CLICK',
+      target: 'Save',
       start: 2,
       end: 2.1,
       mouseButton: 2,
@@ -130,6 +132,49 @@ it('filters recorded mouse buttons and gesture duration while keeping wheel dist
   expect(query({ type: 'WHEEL' })).toEqual(['wheel']);
   expect(query({ type: 'SCROLL' })).toEqual(['scroll']);
   expect(query({ type: 'keyboard', button: '0' })).toEqual(['key']);
+
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <ReviewActionHistory
+          family="mouse"
+          markers={markers}
+          animations={[]}
+          busy={false}
+          onChange={vi.fn()}
+          onSelect={vi.fn()}
+        />
+      )
+    );
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.historyFilters"]')!
+        .click()
+    );
+    const type = host.querySelector<HTMLSelectElement>(
+      '[aria-label="gallery.videoReview.historyType"]'
+    )!;
+    const select = (value: string) =>
+      act(() => {
+        type.value = value;
+        type.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    select('HOLD');
+    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelector('li')?.getAttribute('data-history-item')).toBe('action:left-hold');
+    expect(host.querySelector('[aria-label="gallery.videoReview.historyLonger"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="gallery.videoReview.historyElement"]')).toBeNull();
+    select('clicks');
+    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelector('li')?.getAttribute('data-history-item')).toBe('action:right-click');
+    expect(host.querySelector('[aria-label="gallery.videoReview.historyElement"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });
 
 it('selects point-free clicks and typing independently when their opaque IDs match', async () => {
@@ -248,6 +293,7 @@ vi.mock('../../ui/compact-inspector-controls', () => ({
 it('keeps batch edits explicit across filters, mixed fields and event navigation', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
+  document.body.append(host);
   const root = createRoot(host);
   const onChange = vi.fn();
   const onSelect = vi.fn();
@@ -314,6 +360,9 @@ it('keeps batch edits explicit across filters, mixed fields and event navigation
     });
   try {
     render();
+    expect(host.querySelector('ol')?.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.telemetry'
+    );
     expect(host.querySelectorAll('li')).toHaveLength(50);
     click('historyMore');
     expect(host.querySelectorAll('li')).toHaveLength(57);
@@ -327,10 +376,17 @@ it('keeps batch edits explicit across filters, mixed fields and event navigation
     expect(host.textContent).toContain('gallery.videoReview.historyHiddenSelected');
     click('historySelectAll');
     click('historyConfigure');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.historyBack'
+    );
+    expect(host.textContent).toContain('gallery.videoReview.historyHiddenSelected: 1');
     expect(host.querySelector('[data-section="click:animation"]')).not.toBeNull();
     change('clickEffect', 'ripple');
     expect(onChange).toHaveBeenLastCalledWith(['c0'], { effect: 'ripple' });
     click('historyBack');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.historyConfigure'
+    );
     click('historySearchClear');
     expect(
       host.querySelector<HTMLInputElement>('[aria-label="gallery.videoReview.historySelectAll"]')!
@@ -415,6 +471,7 @@ it('keeps batch edits explicit across filters, mixed fields and event navigation
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ eventType: 'typing' }));
   } finally {
     act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });
@@ -578,41 +635,211 @@ it('refreshes a paused lens when its target frame finishes decoding without a Re
   }
 });
 
+it('preserves the filtered keyboard selection and shortcut sample across inspector views', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const markers: ReviewTelemetryMarker[] = [
+    {
+      ref: { kind: 'signal', id: 'key' },
+      eventType: 'KEY_HOLD',
+      keyboardHold: true,
+      start: 1,
+      end: 3,
+    },
+    { ref: { kind: 'action', id: 'key' }, eventType: 'KEY', target: 'Ctrl+S', start: 2, end: 2 },
+  ];
+  const render = (view: 'all' | 'sections') =>
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation section="track" value={view}>
+          <ReviewActionHistory
+            family="keyboard"
+            markers={markers}
+            activeRef={markers[1]!.ref}
+            animations={[]}
+            keyAnimations={[{ ...REVIEW_KEY_DEFAULT, id: 'key', enabled: true }]}
+            busy={false}
+            onChange={vi.fn()}
+            onSelect={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+  const click = (key: string) =>
+    act(() =>
+      host.querySelector<HTMLElement>(`[aria-label="gallery.videoReview.${key}"]`)!.click()
+    );
+  const display = () => host.querySelector('[data-section="key:display"]')!.closest('details')!;
+  const toggle = () =>
+    act(() => {
+      display().querySelector('summary')!.click();
+      display().dispatchEvent(new Event('toggle'));
+    });
+  try {
+    render('all');
+    expect(host.querySelectorAll('li .lucide-keyboard')).toHaveLength(2);
+    expect(host.querySelectorAll('li [aria-current="true"]')).toHaveLength(1);
+    expect(host.querySelector('li [aria-current="true"]')?.textContent).toContain('Ctrl+S');
+    click('historyFilters');
+    const type = host.querySelector<HTMLSelectElement>(
+      '[aria-label="gallery.videoReview.historyType"]'
+    )!;
+    act(() => {
+      type.value = 'KEY';
+      type.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(host.querySelector('[aria-label="gallery.videoReview.historyLonger"]')).toBeNull();
+    click('historySelectAll');
+    click('historyConfigure');
+    expect(display().querySelector('kbd')?.textContent).toBe('Ctrl+S');
+    toggle();
+    render('sections');
+    expect(host.querySelector('[data-section="key:display"] kbd')?.textContent).toBe('Ctrl+S');
+    render('all');
+    expect(display().open).toBe(false);
+    toggle();
+    expect(display().open).toBe(true);
+    click('historyBack');
+    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelector<HTMLInputElement>('li input')!.checked).toBe(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.historyConfigure'
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('scopes lens and gesture edits separately while retaining one shared sound selection', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onChange = vi.fn();
+  const onAudioChange = vi.fn();
+  const point = { x: 0.4, y: 0.6 };
+  const markers: ReviewTelemetryMarker[] = [
+    {
+      ref: { kind: 'action', id: 'click' },
+      eventType: 'CLICK',
+      start: 1,
+      end: 1.1,
+      focusPoint: point,
+      gesture: {
+        id: 'c',
+        type: 'click',
+        button: 0,
+        downTime: 1,
+        upTime: 1.1,
+        completion: 'released',
+      },
+    },
+    ...['drag', 'path-only'].map((id, index) => ({
+      ref: { kind: 'action' as const, id },
+      eventType: 'DRAG',
+      start: 2 + index,
+      end: 3 + index,
+      ...(index ? {} : { focusPoint: point }),
+      gesture: {
+        id,
+        type: 'drag',
+        button: 0,
+        downTime: 2 + index,
+        upTime: 3 + index,
+        completion: 'released',
+        path: [{ ...point, time: 2 + index }],
+      },
+    })),
+  ];
+  const click = (key: string) =>
+    act(() =>
+      host.querySelector<HTMLElement>(`[aria-label="gallery.videoReview.${key}"]`)!.click()
+    );
+  try {
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation section="history" value="all">
+          <ReviewActionHistory
+            markers={markers}
+            animations={[]}
+            busy={false}
+            onChange={onChange}
+            onAudioChange={onAudioChange}
+            onSelect={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+    click('historySelectAll');
+    click('historyConfigure');
+    const lens = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'gallery.videoReview.click_magnify'
+    )!;
+    act(() => lens.click());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      ['click'],
+      expect.objectContaining({ effect: 'magnify' })
+    );
+    click('gestureFeedback');
+    expect(onChange).toHaveBeenLastCalledWith(['drag', 'path-only'], { effect: 'press' });
+    expect(host.querySelectorAll('[data-section="action-audio"]')).toHaveLength(1);
+    click('actionAudioReset');
+    expect(onAudioChange).toHaveBeenCalledExactlyOnceWith(
+      markers.map(({ ref }) => ({ ref, family: 'mouse', recorded: true })),
+      null
+    );
+    click('selectionReset');
+    expect(onChange).toHaveBeenLastCalledWith(['click', 'drag', 'path-only'], null);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('configures recorded keys without pointer locations, separately from selected clicks', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'),
     root = createRoot(host);
   const onChange = vi.fn(),
     onKeyChange = vi.fn();
-  try {
+  const render = (view: 'sections' | 'all', clicksEnabled = true) =>
     act(() =>
       root.render(
-        <ReviewActionHistory
-          markers={[
-            {
-              ref: { kind: 'action', id: 'key' },
-              eventType: 'KEY',
-              target: 'Ctrl+C',
-              start: 1,
-              end: 1.55,
-            },
-            {
-              ref: { kind: 'action', id: 'click' },
-              eventType: 'CLICK',
-              start: 2,
-              end: 2,
-              focusPoint: { x: 0.5, y: 0.5 },
-            },
-          ]}
-          animations={[{ ...REVIEW_CLICK_DEFAULT, id: 'click', effect: 'ripple' }]}
-          keyAnimations={[{ ...REVIEW_KEY_DEFAULT, id: 'key', enabled: true }]}
-          busy={false}
-          onChange={onChange}
-          onKeyChange={onKeyChange}
-          onSelect={() => undefined}
-        />
+        <ReviewInspectorPresentation section="history" value={view}>
+          <ReviewActionHistory
+            markers={[
+              {
+                ref: { kind: 'action', id: 'key' },
+                eventType: 'KEY',
+                target: 'Ctrl+C',
+                start: 1,
+                end: 1.55,
+              },
+              {
+                ref: { kind: 'action', id: 'click' },
+                eventType: 'CLICK',
+                start: 2,
+                end: 2,
+                focusPoint: { x: 0.5, y: 0.5 },
+              },
+            ]}
+            animations={
+              clicksEnabled ? [{ ...REVIEW_CLICK_DEFAULT, id: 'click', effect: 'ripple' }] : []
+            }
+            keyAnimations={[{ ...REVIEW_KEY_DEFAULT, id: 'key', enabled: true }]}
+            busy={false}
+            onChange={onChange}
+            onKeyChange={onKeyChange}
+            onSelect={() => undefined}
+          />
+        </ReviewInspectorPresentation>
       )
     );
+  try {
+    render('sections');
     expect(host.querySelectorAll('li input')).toHaveLength(2);
     act(() =>
       host
@@ -646,6 +873,16 @@ it('configures recorded keys without pointer locations, separately from selected
     expect(sectionTab('key:actions')).toBeNull();
     expect(host.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
     act(() => sectionTab('key:display').click());
+    render('all', false);
+    const columns = host.querySelectorAll('.review-inspector-section-column');
+    expect(columns[0]?.querySelectorAll('[data-section]')).toHaveLength(1);
+    const keyboard = columns[1]?.querySelector('[data-section="key:display"]');
+    expect(keyboard?.querySelector('kbd')?.textContent).toBe('Ctrl+C');
+    render('all');
+    expect(columns[0]?.querySelector('[data-section="click:position"]')).not.toBeNull();
+    expect(host.querySelector('[data-section="key:display"]')).toBe(keyboard);
+    render('sections');
+    expect(sectionTab('key:display').getAttribute('aria-selected')).toBe('true');
     const display = host.querySelector(
       '[role="radiogroup"][aria-label="gallery.videoReview.keyDisplay"]'
     )!;
@@ -958,9 +1195,9 @@ it('shows archive loading, error, retry and manual add actions on single tracks 
     );
     expect(host.querySelector('[data-ui="gallery.videoReview.addKeyPress"]')).toBeNull();
     render({ historyStatus: { failed: true, retry } });
-    expect(host.querySelector('[role="alert"][data-history-state="failed"]')?.textContent).toBe(
-      'gallery.videoReview.recordingHistoryFailed'
-    );
+    expect(
+      host.querySelector('[role="alert"][data-review-issue="history"]')?.textContent
+    ).toContain('gallery.videoReview.recordingHistoryFailed');
     act(() =>
       host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.retry"]')!.click()
     );
@@ -970,7 +1207,7 @@ it('shows archive loading, error, retry and manual add actions on single tracks 
     );
     expect(onAdd).toHaveBeenCalledOnce();
     render({ family: 'mouse', canAdd: false, historyStatus: { incomplete: true, retry } });
-    expect(host.querySelector('[data-history-state="incomplete"]')?.textContent).toBe(
+    expect(host.querySelector('[data-history-state="incomplete"]')?.textContent).toContain(
       'gallery.videoReview.recordingHistoryIncomplete'
     );
     expect(
@@ -981,11 +1218,23 @@ it('shows archive loading, error, retry and manual add actions on single tracks 
       family: 'mouse',
       markers: [{ ref: { kind: 'action', id: 'm1' }, eventType: 'CLICK', start: 1, end: 1 }],
       historyStatus: { failed: true, retry },
+      onAudioChange: vi.fn(),
     });
     expect(host.querySelectorAll('li')).toHaveLength(1);
     expect(
-      host.querySelector('.review-history-notice [aria-label="gallery.videoReview.retry"]')
+      host.querySelector('[data-review-issue="history"] [aria-label="gallery.videoReview.retry"]')
     ).not.toBeNull();
+    for (const key of ['historySelectAll', 'historyConfigure', 'retry']) {
+      act(() =>
+        host.querySelector<HTMLElement>(`[aria-label="gallery.videoReview.${key}"]`)!.click()
+      );
+    }
+    expect(retry).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('.review-inspector-notice[role="status"]')?.textContent).toBe(
+      'gallery.videoReview.clickNoPoint'
+    );
+    expect(host.querySelector('[data-section="action-audio"]')).not.toBeNull();
+    expect(host.querySelector('[role="tab"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

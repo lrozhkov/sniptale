@@ -43,6 +43,18 @@ test('rejects forged routes, expired grants, wrong socket, replacement and repla
   assert.ok(
     needsSettings({ type: 'edit', change: { kind: 'configure', input: { action: 'patch' } } })
   );
+  for (const action of ['palette-prepare', 'palette-change', 'palette-read'])
+    assert.ok(
+      needsSettings({
+        type: 'edit',
+        change: { kind: 'configure', input: { action, settings: false } },
+      })
+    );
+  for (const action of ['apply', 'undo', 'reset']) {
+    const change = { action, contrastAcceptance: true };
+    const input = { action: 'palette-change', schemaVersion: 2, settings: false, change };
+    assert.ok(needsSettings({ type: 'edit', change: { kind: 'configure', input } }));
+  }
   assert.ok(needsSettings({ type: 'edit', change: { kind: 'effect' } }));
   assert.equal(
     needsSettings({

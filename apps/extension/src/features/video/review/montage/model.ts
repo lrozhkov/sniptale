@@ -1,3 +1,5 @@
+import type { StoredSpeedRamp } from '../speed-ramp';
+import type { MediaSourceCrop } from '../../project/media-crop';
 import type {
   QuickEditBackgroundSettings,
   QuickEditOriginalAudio,
@@ -105,6 +107,7 @@ export interface SequenceMediaSpan {
   sourceStart: number;
   sourceEnd: number;
   rate: number;
+  ramp?: StoredSpeedRamp;
   holds: readonly SequenceHold[];
 }
 
@@ -117,7 +120,19 @@ export type ClipFollower = {
   at: number;
 };
 
+/** Source fractions for crop and fit basis, window fractions for offsets and anchor targets. */
+export interface ClipFraming {
+  fit?: 'contain' | 'cover';
+  crop?: MediaSourceCrop;
+  basis?: MediaSourceCrop;
+  scale?: number;
+  offsetX?: number;
+  offsetY?: number;
+  anchor?: { x: number; y: number; atX: number; atY: number };
+}
+
 export interface SequenceClip extends SequenceMediaSpan {
+  framing?: ClipFraming;
   followers?: readonly ClipFollower[];
   /** A static image is held for its entire result interval, including in basic mode. */
   still?: true;
@@ -217,6 +232,7 @@ export interface WebcamLayout {
 }
 
 export interface SequenceTrack {
+  layerStyle?: Pick<import('../annotation-effects/layer-style').LayerStyle, 'blend' | 'mask'>;
   webcam?: WebcamLayout;
   name?: string;
   id: string;
@@ -241,7 +257,8 @@ export interface SequenceTrack {
 
 /** Items are keyed by video identity, independent of lane order. */
 export interface FragmentMontage {
-  clips: readonly (SequenceMediaSpan & Pick<SequenceClip, 'id' | 'occurrenceId' | 'syncOffset'>)[];
+  clips: readonly (SequenceMediaSpan &
+    Pick<SequenceClip, 'id' | 'occurrenceId' | 'syncOffset' | 'framing'>)[];
   joins: readonly SequenceJoin[];
 }
 
@@ -310,6 +327,10 @@ export interface SequenceComposition {
 
 /** Authored output clock. Tracks paint in array order, independent of editor row order. */
 export interface ReviewSequence {
+  /** Absent on legacy sequences whose layout follows the original recording. */
+  canvasLayout?: true;
+  /** Copied on insertion only. Absence preserves automatic composition framing. */
+  defaultFit?: 'contain' | 'cover';
   structure?: ProjectStructure;
   composition?: SequenceComposition;
   /** Removing the last target does not turn its annotations into global overlays. */
@@ -365,7 +386,11 @@ export const sequenceActions = [
   'remove-gain',
   'sync',
   'clip-fade',
+  'clip-framing',
+  'framing-default',
+  'canvas-layout',
   'hidden',
+  'layer-style',
   'decoration',
 ] as const;
 export type SequenceAction = (typeof sequenceActions)[number];

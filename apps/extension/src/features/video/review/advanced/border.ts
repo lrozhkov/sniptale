@@ -1,3 +1,4 @@
+import { visualPhaseAt } from '../visual-anchor';
 import { sampleSceneBorderShapes, sceneBorderRasterFrame } from '../../composition/scene-border';
 import { evaluateQuickEditBorderKeyAtPhase, evaluateQuickEditFocusPhase } from './focus-keyframes';
 import { fitQuickEditZoomTransitions } from './zoom';
@@ -33,7 +34,7 @@ export function evaluateQuickEditBorderShapesAtTime(args: {
         border,
         clock: {
           time: clock
-            ? clock.offset + (args.time - region.start) * clock.rate
+            ? visualPhaseAt({ start: region.start, end: region.end, ...clock }, args.time)
             : args.time - region.start,
           duration: clock?.duration ?? region.end - region.start,
           enter: clock?.enter ?? fitted.enter,

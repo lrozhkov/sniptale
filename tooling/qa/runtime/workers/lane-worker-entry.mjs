@@ -29,14 +29,34 @@ function sendWorkerResult(message) {
   });
 }
 
-export async function postQaLaneWorkerResult(run) {
+// Only an admitted collector can report one of these local failures. Input,
+// transport, cancellation and environment errors use the fatal envelope.
+async function collectWorkerResult(run, input) {
+  try {
+    return { ok: true, value: await run(input) };
+  } catch (error) {
+    if (error instanceof Error && !error.signal && !error.cause && error.name !== 'AbortError') {
+      if (error.code === 'ETIMEDOUT') return 'lane-timeout';
+      if (error.code === 'ERR_ASSERTION') return 'lane-assertion';
+    }
+    throw error;
+  }
+}
+
+export async function postQaLaneWorkerResult(run, parseInput) {
   if (!isQaLaneProcess()) return;
   try {
-    const input = await readWorkerInput();
-    await sendWorkerResult({ ok: true, value: await run(input) });
+    const input = parseInput(await readWorkerInput());
+    await sendWorkerResult('lane-running');
+    await sendWorkerResult(await collectWorkerResult(run, input));
   } catch (error) {
-    await sendWorkerResult({ ok: false, error: serializeError(error) });
+    try {
+      await sendWorkerResult({ ok: false, error: serializeError(error) });
+    } catch {
+      // The parent must distinguish a broken transport from a collector exit.
+      process.exit(2);
+    }
   } finally {
-    process.disconnect();
+    if (process.connected) process.disconnect();
   }
 }

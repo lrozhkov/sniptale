@@ -19,7 +19,7 @@ import {
   isScenarioTargetDescriptor,
 } from '../validators/index';
 import type { PartialRuntimeRegistry } from '../../contracts/runtime-message.registry.ts';
-import { createScenarioRuntimeResponseParser } from './helpers';
+import { createScenarioRuntimeResponseParser, parseScenarioProjectPickerResponse } from './helpers';
 import { runtimeActionScenarioStepMessageContracts } from './step-actions';
 
 export const runtimeActionScenarioMessageContracts = {
@@ -117,9 +117,10 @@ export const runtimeActionScenarioMessageContracts = {
       'runtime SCENARIO_LIST_PROJECTS message',
       createMessageGuard({
         type: MessageType.SCENARIO_LIST_PROJECTS,
+        optional: { folderMode: isBoolean },
       })
     ),
-    parseResponse: createScenarioRuntimeResponseParser(MessageType.SCENARIO_LIST_PROJECTS),
+    parseResponse: parseScenarioProjectPickerResponse,
   },
   [MessageType.SCENARIO_CREATE_PROJECT]: {
     parseRequest: createGuardParser(

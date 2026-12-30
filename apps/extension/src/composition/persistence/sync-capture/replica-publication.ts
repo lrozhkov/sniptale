@@ -27,6 +27,7 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   createAssetPublicationJournal,
   cancelAssetPublication,
+  SupersededAssetPublicationError,
   parseAssetRef,
   type AssetPublicationAdapter,
   type AssetReadyJournal,
@@ -34,6 +35,7 @@ import {
 } from '../assets';
 import type { DurableAssetLifecyclePermit } from '../infrastructure/mutation-barrier';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
 import { applyPreparedMediaReplica, type ApplyPreparedMediaReplicaInput } from './apply-media';
 import {
   applyPreparedVideoProjectRevision,
@@ -204,8 +206,17 @@ function parsePayload(value: unknown): PreparedReplicaPayload {
   }
   if (value['kind'] !== 'media') throw new Error('Unsupported replica kind.');
   const rows = parseCapturedMediaRows(input['rows']);
-  if (!rows) throw new Error('Invalid media replica.');
-  return { kind: 'media', input: { ...parseIdentity(input), rows } };
+  const replacement = input['requiresSourceReplacement'];
+  if (!rows || (replacement !== undefined && replacement !== true))
+    throw new Error('Invalid media replica.');
+  return {
+    kind: 'media',
+    input: {
+      ...parseIdentity(input),
+      rows,
+      ...(replacement ? { requiresSourceReplacement: true } : {}),
+    },
+  };
 }
 
 function protectedRefs(payload: PreparedReplicaPayload): AssetRef[] {
@@ -307,12 +318,18 @@ export async function publishPreparedReplicaJournal(
   } else if (payload.kind === 'video-review') {
     await applyPreparedVideoReviewReplica(payload.input, lifecyclePermit);
     await cancelAssetPublication(journal, lifecyclePermit);
-  } else if (payload.kind === 'image') {
-    await applyPreparedImageReplica(payload.input, lifecyclePermit);
-    await cancelAssetPublication(journal, lifecyclePermit);
-  } else if (payload.kind === 'media')
-    await applyPreparedMediaReplica(payload.input, lifecyclePermit, journal.journalId);
-  else await applyPreparedVideoProjectRevision(payload.input, lifecyclePermit);
+  } else if (payload.kind === 'image' || payload.kind === 'media') {
+    try {
+      if (payload.kind === 'image') await applyPreparedImageReplica(payload.input, lifecyclePermit);
+      else await applyPreparedMediaReplica(payload.input, lifecyclePermit, journal.journalId);
+    } catch (error) {
+      // A linked consumer can appear after staging. Discard this attempt, including on replay.
+      if (error instanceof MediaAssetDeletionBlockedError && error.reason === 'source-unavailable')
+        throw new SupersededAssetPublicationError();
+      throw error;
+    }
+    if (payload.kind === 'image') await cancelAssetPublication(journal, lifecyclePermit);
+  } else await applyPreparedVideoProjectRevision(payload.input, lifecyclePermit);
 }
 
 export const syncReplicaPublicationAdapter: AssetPublicationAdapter = {
@@ -320,7 +337,8 @@ export const syncReplicaPublicationAdapter: AssetPublicationAdapter = {
   async publish(journal, permit) {
     try {
       await publishPreparedReplicaJournal(journal, permit);
-    } catch {
+    } catch (error) {
+      if (error instanceof SupersededAssetPublicationError) throw error;
       logger.warn('Prepared replica publication was deferred; its durable journal remains.');
       return 'defer';
     }

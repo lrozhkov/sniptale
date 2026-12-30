@@ -1,16 +1,22 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
+import { createCleanupWebSnapshotRecord } from '../../../workflows/media-hub/cleanup.test-support';
 import { capturePreparedDatabase } from '../infrastructure/indexed-db/core';
+import { installPersistenceLockManagerForTests } from '../infrastructure/mutation-barrier';
+import * as captureOwner from './capture';
 import { betaV1Fixture } from '../infrastructure/indexed-db/fixtures/beta-v1';
 import {
   createVideoProjectEntry,
   createMediaLibraryEntry,
   createProjectAssetEntry,
+  createProjectExportEntry,
 } from '../projects/index.test-support';
+import { buildProjectExportMediaEntry } from '../media-library/entry-mapping';
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
 import { createPersistedEditorDocumentFixture } from '../document-assets/test-support';
 import { deferCheckpointInTransaction } from './checkpoints';
-import { captureMediaInTransaction } from './capture';
-import { captureRootKey } from './contracts';
+import { materializeDueSyncCheckpoints } from './checkpoint-schedule';
+import { captureRootKey, type SyncPendingCheckpoint } from './contracts';
 import { discoverInitialSyncRoots } from './enrollment';
 import { parseSyncCaptureRecord } from './guards';
 import { parseSyncQueueConnection, queueConnectionKey } from './queue-model';
@@ -75,7 +81,7 @@ async function captureNative(f: Fixture, id: string) {
   const db = capturePreparedDatabase();
   if (!db) throw new Error('Missing prepared fixture database');
   const tx = db.transaction([...f.rows.keys()], 'readwrite');
-  const result = await captureMediaInTransaction(tx, id);
+  const result = await captureOwner.captureMediaInTransaction(tx, id);
   await tx.done;
   return result;
 }
@@ -109,6 +115,16 @@ function holdDiscovery(f: Fixture) {
 beforeEach(() => {
   vi.clearAllMocks();
   installReconciliationKeyRanges();
+  vi.stubGlobal('navigator', {});
+  vi.stubGlobal('IDBKeyRange', {
+    ...globalThis.IDBKeyRange,
+    bound: (lower: string, upper: string, lowerOpen = false, upperOpen = false) => ({
+      lower,
+      upper,
+      lowerOpen,
+      upperOpen,
+    }),
+  });
   vi.stubGlobal(
     'fetch',
     vi.fn(() => {
@@ -117,6 +133,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  installPersistenceLockManagerForTests(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -185,6 +202,7 @@ it('resumes bounded native pages after a worker restart and completes empty sour
     remaining: true,
   });
   expect(progress(f)).toEqual({
+    scanVersion: 2,
     authorization,
     revision: 1,
     source: 'media',
@@ -347,6 +365,7 @@ it.each([
   { authorization, revision: Number.MAX_SAFE_INTEGER + 1, source: 'media', afterKey: null },
   { authorization: {}, revision: 1, source: 'media', afterKey: null },
   { authorization, revision: 1, source: 'unknown', afterKey: null },
+  { authorization, scanVersion: 3, revision: 1, source: 'complete', afterKey: null },
   { authorization, revision: 1, source: 'media', afterKey: {} },
   { authorization, revision: 1, source: 'media', afterKey: NaN },
   { authorization, revision: 1, source: 'complete', afterKey: 'must-be-null' },
@@ -585,4 +604,309 @@ it('enrolls a linked image project with a hidden original and no extra native me
     },
   });
   expect([...f.table('media_library').keys()]).toEqual([source.id]);
+});
+
+function pendingRoots(f: Fixture): SyncPendingCheckpoint[] {
+  return [...f.table('sync_capture').values()].flatMap((raw) => {
+    const row = parseSyncCaptureRecord(raw);
+    return row?.kind === 'pending-checkpoint' ? [row] : [];
+  });
+}
+
+function brokenProject(f: Fixture) {
+  const entry = createVideoProjectEntry({
+    id: 'refused',
+    name: 'My recording',
+    baseRecordingId: 'missing-recording',
+    source: { kind: 'recording', recordingId: 'missing-recording' },
+  });
+  f.table('video_projects').set(entry.id, entry);
+  return entry;
+}
+
+async function startProjectEnrollment() {
+  const f = setup();
+  f.table('media_library').clear();
+  f.table('sync_capture').set('profile', { ...f.profile, checkpointIntervalMs: 300000 });
+  const entry = brokenProject(f);
+  await discoverInitialSyncRoots(scope, authorization);
+  return { f, entry };
+}
+
+it('resumes after refusal at a page boundary', async () => {
+  const f = setup();
+  f.table('media_library').clear();
+  for (let index = 0; index < 65; index++)
+    seedRecording(f, `batch-${String(index).padStart(2, '0')}`);
+  const recording = f.table('recordings').get('batch-63');
+  f.table('recordings').delete('batch-63');
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({
+    captured: 63,
+    refused: 1,
+    remaining: true,
+    advanced: true,
+  });
+  expect(progress(f)).toMatchObject({ source: 'media', afterKey: 'recording:batch-63' });
+  expect(pendingRoots(f)).toMatchObject([
+    {
+      ...scope,
+      rootKind: 'media',
+      rootId: 'recording:batch-63',
+      enrollmentFailure: { reason: 'unsupported-root' },
+      flushRequested: true,
+    },
+  ]);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({
+    captured: 1,
+    refused: 0,
+  });
+  expect(captures(f).some((item) => item.rootId === 'recording:batch-64')).toBe(true);
+  for (let index = 0; index < 4; index++) await discoverInitialSyncRoots(scope, authorization);
+  expect(progress(f)).toMatchObject({ source: 'complete', scanVersion: 2 });
+  const restarted = setup();
+  for (const [name, rows] of structuredClone(f.rows)) restarted.rows.set(name, rows);
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({ refused: 1 });
+  expect(pendingRoots(restarted)).toEqual(pendingRoots(f));
+  restarted.table('recordings').set('batch-63', recording);
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({ captured: 1 });
+  expect(pendingRoots(restarted)).toEqual([]);
+  expect(captures(restarted)).toHaveLength(65);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({ remaining: false });
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({ captured: 0 });
+  expect(captures(restarted)).toHaveLength(65);
+});
+
+it('rolls back the refusal and the cursor together before an explicit retry', async () => {
+  const { f, entry } = await startProjectEnrollment();
+  const before = structuredClone(progress(f));
+  f.failNextProgressWrite();
+  await expect(discoverInitialSyncRoots(scope, authorization)).rejects.toMatchObject({
+    name: 'QuotaExceededError',
+  });
+  expect(progress(f)).toEqual(before);
+  expect(pendingRoots(f)).toEqual([]);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({ refused: 1 });
+  expect(pendingRoots(f)).toMatchObject([
+    {
+      rootKind: 'video-project',
+      rootId: entry.id,
+      enrollmentFailure: { reason: 'unsupported-root', label: entry.project.name },
+    },
+  ]);
+  expect(f.table('video_projects').get(entry.id)).toEqual(entry);
+  expect(captures(f)).toEqual([]);
+});
+
+it('parallel discovery preserves one pending target', async () => {
+  installPersistenceLockManagerForTests({
+    request: async (_name, _options, operation) => operation({}),
+  });
+  const f = setup();
+  f.table('recordings').clear();
+  const held = holdDiscovery(f);
+  const old = discoverInitialSyncRoots(scope, authorization);
+  await held.reached.promise;
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({ refused: 1 });
+  const pending = structuredClone(pendingRoots(f));
+  expect(pending).toHaveLength(1);
+  held.release.resolve();
+  await old;
+  expect(pendingRoots(f)).toEqual(pending);
+  expect(progress(f)?.revision).toBe(1);
+});
+
+it('retries a refused root without reviving deleted data', async () => {
+  const { f, entry } = await startProjectEnrollment();
+  await discoverInitialSyncRoots(scope, authorization);
+  const pending = pendingRoots(f)[0]!;
+  const db = capturePreparedDatabase()!;
+  const tx = db.transaction([...f.rows.keys()], 'readwrite');
+  await tx.objectStore('video_projects').delete(entry.id);
+  await captureOwner.captureDeletionInTransaction(tx, 'video-project', entry.id);
+  await tx.done;
+  const late = db.transaction([...f.rows.keys()], 'readwrite');
+  expect(await captureOwner.captureRootCheckpointInTransaction(late, pending)).toBeNull();
+  await late.done;
+  expect(pendingRoots(f)).toEqual([]);
+  expect(captures(f)).toMatchObject([{ change: { kind: 'tombstone' } }]);
+  expect(f.table('video_projects').has(entry.id)).toBe(false);
+});
+
+it('rechecks the recreated root before retry', async () => {
+  const { f, entry } = await startProjectEnrollment();
+  await discoverInitialSyncRoots(scope, authorization);
+  const pending = pendingRoots(f)[0]!;
+  const db = capturePreparedDatabase()!;
+  const replacement = createVideoProjectEntry({ id: entry.id, createdAt: 200, name: 'New' });
+  const write = db.transaction([...f.rows.keys()], 'readwrite');
+  await write.objectStore('video_projects').delete(entry.id);
+  await write.objectStore('video_projects').put(replacement);
+  await captureOwner.captureVideoProjectInTransaction(write, entry.id);
+  await write.done;
+  const next = pendingRoots(f)[0]!;
+  expect(next.revision).not.toBe(pending.revision);
+  expect(next.enrollmentFailure).toBeUndefined();
+  const late = db.transaction([...f.rows.keys()], 'readwrite');
+  expect(await captureOwner.captureRootCheckpointInTransaction(late, pending)).toBeNull();
+  await late.done;
+  expect(pendingRoots(f)).toEqual([next]);
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({ captured: 1 });
+  expect(captures(f)).toMatchObject([{ change: { rows: { project: replacement } } }]);
+});
+
+it('repairs legacy complete enrollment once without recapturing an established root', async () => {
+  const f = setup();
+  await discoverInitialSyncRoots(scope, authorization);
+  const accepted = structuredClone(captures(f));
+  const row = parseSyncQueueConnection(f.table('sync_outbox').get(queueConnectionKey(scope)))!;
+  f.table('sync_outbox').set(row.key, {
+    ...row,
+    enrollmentProgress: { authorization, revision: 7, source: 'complete', afterKey: null },
+  });
+  const project = createVideoProjectEntry({ id: 'newly-supported' });
+  f.table('video_projects').set(project.id, project);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({
+    captured: 0,
+    existing: 1,
+    remaining: true,
+  });
+  expect(progress(f)).toMatchObject({ scanVersion: 2, revision: 8 });
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({ captured: 1 });
+  for (let index = 0; index < 3; index++) await discoverInitialSyncRoots(scope, authorization);
+  const before = structuredClone(f.rows);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({ remaining: false });
+  expect(f.rows).toEqual(before);
+  expect(captures(f)).toHaveLength(2);
+  expect(captures(f)).toContainEqual(accepted[0]);
+});
+
+it.each([32, 33])(
+  'captures a preexisting project with all %i saved export references',
+  async (count) => {
+    const f = setup();
+    f.table('media_library').clear();
+    const project = createVideoProjectEntry({ id: 'existing-montage' });
+    f.table('video_projects').set(project.id, project);
+    const exports = Array.from({ length: count }, (_, index) => {
+      const id = `result-${index}`;
+      const assetId = `bytes-${id}`;
+      const entry = createProjectExportEntry({ id, assetId, projectId: project.id });
+      const media = buildProjectExportMediaEntry(entry);
+      f.table('project_exports').set(id, entry);
+      f.table('media_library').set(media.id, media);
+      f.table('asset_refs').set(assetId, {
+        assetId,
+        createdAt: 1,
+        location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+        mimeType: entry.mimeType,
+        size: entry.size,
+        sha256: null,
+      });
+      f.table('asset_owners').set(JSON.stringify(['project-export', id, 'body']), {
+        assetId,
+        ownerId: id,
+        ownerKind: 'project-export',
+        role: 'body',
+      });
+      return entry;
+    });
+    expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({
+      captured: count,
+      refused: 0,
+    });
+    expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({
+      captured: 1,
+      refused: 0,
+    });
+    const capture = captures(f).find((row) => row.rootId === project.id);
+    if (capture?.phase !== 'native' || capture.change.kind !== 'video-project')
+      throw new Error('Missing enrolled project');
+    const rows = capture.change.rows;
+    expect(new Set(rows.exports)).toEqual(new Set(exports));
+    expect(new Set(rows.refs.map((ref) => ref.assetId))).toEqual(
+      new Set(exports.map((item) => item.assetId))
+    );
+    expect(new Set(rows.media.map((item) => item.id))).toEqual(
+      new Set(exports.map((item) => `export:${item.id}`))
+    );
+    expect(pendingRoots(f)).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  }
+);
+
+it('retries a saved web snapshot after its native package metadata becomes available', async () => {
+  const f = setup();
+  f.table('media_library').clear();
+  const snapshot = createCleanupWebSnapshotRecord('snapshot');
+  const media = createMediaLibraryEntry({
+    id: snapshot.id,
+    kind: 'web-archive',
+    source: { kind: 'web-snapshot', snapshotId: snapshot.id },
+    size: snapshot.size,
+    mimeType: PAGE_PACKAGE_ARCHIVE_MIME_TYPE,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+  });
+  f.table('media_library').set(media.id, media);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({ refused: 1 });
+  f.table('web_snapshots').set(snapshot.id, snapshot);
+  for (const [assetId, role, size, mimeType] of [
+    [snapshot.packageAssetId, 'package', snapshot.size, PAGE_PACKAGE_ARCHIVE_MIME_TYPE],
+    [
+      snapshot.screenshotAssetId,
+      'screenshot',
+      snapshot.screenshotSize,
+      snapshot.screenshotMimeType,
+    ],
+  ] as const) {
+    f.table('asset_refs').set(assetId, {
+      assetId,
+      createdAt: 1,
+      location: { kind: 'opfs', objectKey: `objects/${assetId}` },
+      mimeType,
+      size,
+      sha256: null,
+    });
+    f.table('asset_owners').set(JSON.stringify(['web-snapshot', snapshot.id, role]), {
+      assetId,
+      ownerId: snapshot.id,
+      ownerKind: 'web-snapshot',
+      role,
+    });
+  }
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({ captured: 1 });
+  expect(captures(f)).toMatchObject([
+    { rootId: media.id, change: { kind: 'media', rows: { webSnapshot: snapshot } } },
+  ]);
+  expect(pendingRoots(f)).toEqual([]);
+});
+
+it('retains a saved root when capture returns no operation and no coverage', async () => {
+  const f = setup();
+  vi.spyOn(captureOwner, 'captureMediaInTransaction').mockResolvedValueOnce(null);
+  expect(await discoverInitialSyncRoots(scope, authorization)).toMatchObject({
+    captured: 0,
+    existing: 0,
+    refused: 1,
+  });
+  expect(pendingRoots(f)).toMatchObject([
+    { rootId: mediaId, enrollmentFailure: { reason: 'capture-failed' } },
+  ]);
+  expect(await materializeDueSyncCheckpoints(scope, authorization)).toMatchObject({ captured: 1 });
+  expect(captures(f)).toMatchObject([{ rootId: mediaId }]);
+});
+
+it('does not enqueue deleted data between the aborted freeze and the cursor commit', async () => {
+  const f = setup();
+  f.table('recordings').clear();
+  const transaction = f.database.transaction.bind(f.database);
+  let writes = 0;
+  vi.spyOn(f.database, 'transaction').mockImplementation((stores, mode) => {
+    if (mode === 'readwrite' && ++writes === 2) f.table('media_library').delete(mediaId);
+    return transaction(stores, mode);
+  });
+  await discoverInitialSyncRoots(scope, authorization);
+  expect(writes).toBe(2);
+  expect(pendingRoots(f)).toEqual([]);
+  expect(f.table('media_library').has(mediaId)).toBe(false);
+  expect(progress(f)?.source).toBe('video-project');
 });

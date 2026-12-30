@@ -42,6 +42,20 @@ it.each(['data: описание URL', 'blob: пример ссылки', 'Qk or
   }
 );
 
+it('preserves older image blends and rejects malformed composition on persisted images', () => {
+  const document = createPersistedDocument();
+  const read = (globalCompositeOperation: unknown) => {
+    const image = { type: 'Image', sniptaleType: 'image', globalCompositeOperation };
+    const canvasJson = JSON.stringify({ objects: [{ objects: [image] }] });
+    return parsePersistedEditorDocument({ ...document, canvasJson });
+  };
+  for (const mode of ['screen', 'difference', 'color-burn', 'destination-out']) {
+    expect(read(mode)?.canvasJson).toContain(mode);
+  }
+  expect(read('unsupported')).toBeNull();
+  expect(read({})).toBeNull();
+});
+
 it('constructs a fresh exact projection and strips unknown nested keys', () => {
   const expected = createPersistedDocument();
   const candidate = {

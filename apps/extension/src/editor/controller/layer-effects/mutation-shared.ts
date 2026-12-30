@@ -1,4 +1,6 @@
-import type { Canvas, FabricImage, FabricObject } from 'fabric';
+import { Group, type Canvas, type FabricImage, type FabricObject } from 'fabric';
+import { showToast } from '@sniptale/ui/product-feedback/toast-service';
+import { translate } from '../../../platform/i18n';
 import type { EditorRasterEffect } from '../../../features/editor/document/effects';
 import { findObjectById, findRasterContentObject } from '../document/layers';
 import { isSourceObject } from '../../document/model';
@@ -15,6 +17,7 @@ import {
   createRasterEffectProjectionBudget,
   hasSharedEditorRasterFilters,
   publishPreparedRasterEffects,
+  reserveRasterProjections,
 } from './raster-effects';
 import { prepareSharedSourceFilters } from './shared-source-filter';
 import { getRasterEffectOrder } from './registry';
@@ -67,6 +70,28 @@ export function moveObjectToIndex(canvas: Canvas, object: FabricObject, index: n
   canvas.moveObjectTo(object, boundedIndex);
 }
 
+function usesImageBackdrop(object: FabricObject): boolean {
+  if (object instanceof Group) return object.getObjects().some(usesImageBackdrop);
+  return (
+    isEditorRasterLayerType(object.sniptaleType) &&
+    object.sniptaleRole !== 'background' &&
+    Boolean(object.globalCompositeOperation && object.globalCompositeOperation !== 'source-over')
+  );
+}
+
+/** A transparent selection bitmap cannot represent a blend against omitted layers. */
+export function canFlattenEditorLayers(canvas: Canvas, objects: FabricObject[]): boolean {
+  if (!objects.some(usesImageBackdrop)) return true;
+  const stack = canvas.getObjects();
+  const completeBase =
+    !canvas.backgroundImage &&
+    !canvas.backgroundColor &&
+    objects.every((object, index) => stack[index] === object);
+  if (completeBase) return true;
+  showToast(translate('editor.layerEffects.mergeBlendUnavailable'), 'warning', 5_000);
+  return false;
+}
+
 async function replaceObjectWithRasterizedImage(
   context: LayerMutationContext,
   object: FabricObject,
@@ -74,7 +99,7 @@ async function replaceObjectWithRasterizedImage(
   prepareReplacement?: (replacement: FabricImage) => Promise<void>
 ): Promise<FabricObject | null> {
   const { canvas } = context;
-  if (!canvas) {
+  if (!canvas || !canFlattenEditorLayers(canvas, [object])) {
     return null;
   }
 
@@ -183,13 +208,20 @@ export async function applyRasterEffectsToObject(
 ): Promise<void> {
   if (!isEditorRasterObject(object)) return;
   if (hasPendingEditorDocumentTransition(canvas)) throw new RasterComputeError('cancelled');
+  const reserve = () =>
+    reserveRasterProjections(
+      object,
+      effects,
+      object.sniptaleFilterMask,
+      createRasterEffectProjectionBudget(canvas.getObjects(), object)
+    );
   if (hasSharedEditorRasterFilters(effects)) {
-    const reserve = () => createRasterEffectProjectionBudget(canvas.getObjects(), object)(object);
     reserve();
     const id = object.sniptaleId;
     const revision = getEditorDocumentTransitionRevision(canvas);
     const token = context.createLayerMutationToken();
     const accepted = object.sniptaleEffects;
+    const mask = object.sniptaleFilterMask;
     const original = object._originalElement;
     const output = await prepareSharedSourceFilters(object, effects);
     if (
@@ -199,12 +231,14 @@ export async function applyRasterEffectsToObject(
       getEditorDocumentTransitionRevision(canvas) !== revision ||
       getRasterEffectObject(canvas, id) !== object ||
       object.sniptaleEffects !== accepted ||
+      object.sniptaleFilterMask !== mask ||
       object._originalElement !== original
     )
       throw new RasterComputeError('cancelled');
     reserve();
     publishPreparedRasterEffects(object, effects, output);
   } else {
+    if (object.sniptaleFilterMask?.enabled) reserve();
     applyEditorRasterEffects(object, effects);
   }
   if (isSourceObject(object)) syncSourceFromObject(context, object);

@@ -6,8 +6,9 @@ import {
 } from '../../../features/editor/document/vector-element';
 import { isImageDataUrl } from '@sniptale/runtime-contracts/validation/data-url';
 import { parsePersistedEditorDocument } from './parser';
+import { acceptsCanvasVersion } from '../../../features/editor/document/canvas-content';
 import {
-  EDITOR_RASTER_BINARY_FIELDS,
+  EDITOR_CANVAS_RASTER_RESOURCES,
   inspectEditorRasterCanvas,
 } from '../../../features/editor/document/raster-state';
 // policyStateIds: [] - canvas binary field names are an immutable extraction allowlist;
@@ -49,7 +50,7 @@ const CANVAS_BINARY_FIELDS = new Set([
   'sniptaleBackgroundImageData',
   'sniptaleSimplifySourceData',
   'sniptaleBlurSourceData',
-  ...EDITOR_RASTER_BINARY_FIELDS,
+  ...EDITOR_CANVAS_RASTER_RESOURCES,
 ]);
 
 function pointer(assetId: string): PersistedEditorAssetPointer {
@@ -164,13 +165,17 @@ export async function preparePersistedEditorDocument(
     reusableAssetsByVectorDefinitionId?: ReadonlyMap<string, AssetRef>;
   } = {}
 ): Promise<PreparedEditorDocument> {
+  const { version } = document;
   const parsedCanvas: unknown = JSON.parse(document.canvasJson);
+  if (!acceptsCanvasVersion(parsedCanvas, version)) {
+    throw new Error('Invalid editor document version or compound shape.');
+  }
   const raster = inspectEditorRasterCanvas(
     parsedCanvas,
     (resource, kind): resource is string =>
       isImageDataUrl(resource) && (kind === 'image' || resource.startsWith('data:image/png;'))
   );
-  if (!raster.valid || (document.version === 2 && raster.hasRaster)) {
+  if (!raster.valid || (version === 2 && raster.hasRaster)) {
     throw new Error('Editor raster metadata is invalid for document preparation.');
   }
   const assets: PersistedEditorDocumentAsset[] = [];
@@ -223,7 +228,9 @@ export async function preparePersistedEditorDocument(
     });
     const vectorDefinitions: Record<string, PersistedEditorAssetPointer> = {};
     for (const [id, definition] of Object.entries(
-      document.version === 4 ? (document.vectorDefinitions ?? {}) : {}
+      version === 4 || version === 5 || version === 6 || version === 7 || version === 8
+        ? (document.vectorDefinitions ?? {})
+        : {}
     )) {
       if (id !== definition.id || !(await validateEditorVectorDefinitionDigest(definition))) {
         throw new Error('Editor vector definition identity is invalid.');
@@ -255,9 +262,12 @@ export async function preparePersistedEditorDocument(
       : undefined;
     return {
       document: {
-        ...(document.version === 4
-          ? { version: 5 as const, vectorDefinitions }
-          : { version: document.version === 3 ? (4 as const) : (3 as const) }),
+        ...(version === 8 || version === 7 || version === 6 || version === 5 || version === 4
+          ? {
+              version: ({ 4: 5, 5: 6, 6: 7, 7: 8, 8: 9 } as const)[version],
+              vectorDefinitions,
+            }
+          : { version: version === 3 ? (4 as const) : (3 as const) }),
         sourceImage,
         ...projectEditorImageMetadata(document),
         frame: { ...frame, backgroundImage },
@@ -324,7 +334,7 @@ export async function hydratePersistedEditorDocument(args: {
   const assetsByRuntimeUrl = new Map<string, AssetRef>();
   const assetsByVectorDefinitionId = new Map<string, AssetRef>();
   const vectorDefinitions: Record<string, EditorVectorDefinition> = {};
-  if (args.document.version === 5) {
+  if ('vectorDefinitions' in args.document) {
     for (const [id, pointer] of Object.entries(args.document.vectorDefinitions)) {
       const ref = refsById.get(pointer.assetId);
       if (!ref) throw new MissingEditorDocumentAssetError(pointer.assetId);
@@ -442,8 +452,13 @@ function projectEditorDocument(
   }
 ): EditorDocument {
   return {
-    ...(document.version === 5
-      ? { version: 4 as const, vectorDefinitions: hydrated.vectorDefinitions }
+    ...('vectorDefinitions' in document
+      ? {
+          version: ({ 5: 4, 6: 5, 7: 6, 8: 7, 9: 8 } as const)[document.version],
+          ...(document.version === 5 || Object.keys(hydrated.vectorDefinitions).length
+            ? { vectorDefinitions: hydrated.vectorDefinitions }
+            : {}),
+        }
       : { version: document.version === 4 ? (3 as const) : (2 as const) }),
     sourceImageData: hydrated.sourceImageData,
     ...projectEditorImageMetadata(document),

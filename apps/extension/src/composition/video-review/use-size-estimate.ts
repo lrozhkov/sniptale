@@ -1,3 +1,5 @@
+import type { RenderIntent } from '@sniptale/runtime-contracts/video/render-jobs';
+import { includedDocument } from '../../features/video/review/montage/scene-edit';
 import { layerContent } from '../../features/video/review/montage/layer-content';
 import { effectiveSequence } from '../../features/video/review/montage/output';
 import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
@@ -22,12 +24,14 @@ export function useReviewSizeEstimate({
   resource,
   index,
   renderSettings,
+  request,
   context,
   enabled,
 }: {
   resource: LoadedReview;
   index: ReviewMediaIndex | null;
   renderSettings: ReviewRenderSettings;
+  request?: { render: RenderIntent; settings: ReviewRenderSettings };
   context: string;
   enabled: boolean;
 }) {
@@ -42,8 +46,7 @@ export function useReviewSizeEstimate({
       (resource.video || !('url' in resource.file)) &&
       index &&
       enabled &&
-      estimateAdvanced.ui.mode === 'advanced' &&
-      renderSettings.frameRateMode !== 'adaptive'
+      estimateAdvanced.ui.mode === 'advanced'
       ? JSON.stringify([
           context,
           state.document,
@@ -51,6 +54,7 @@ export function useReviewSizeEstimate({
           state.snapshot.workspace.effectSnapshots,
           resource.telemetry?.updatedAt,
           renderSettings,
+          request,
         ])
       : null,
     async (signal) => {
@@ -58,7 +62,7 @@ export function useReviewSizeEstimate({
       if (resource.video)
         return resource.video.call<Awaited<ReturnType<typeof estimateReviewExportSize>>>({
           kind: 'video-query',
-          input: { action: 'estimate', settings: renderSettings },
+          input: { action: 'estimate', ...(request ?? { settings: renderSettings }) },
         });
       return withReviewProbe(
         resource,
@@ -66,7 +70,7 @@ export function useReviewSizeEstimate({
         renderSettings,
         signal,
         estimateReviewExportSize,
-        state
+        request ? { ...state, document: includedDocument(state.document) } : state
       );
     }
   );
@@ -83,17 +87,10 @@ export async function withReviewProbe<T>(
   state = resource.session.getSnapshot()
 ) {
   if ('url' in resource.file) throw new Error('server-export-required');
-  const estimateAdvanced = {
-    ui: state.snapshot.workspace.advanced.ui,
-    ...state.document.advancedContent,
-  };
-  const { advanced, fullMap, effectiveEdits } = reviewExportTimeline(
-    state.document,
-    estimateAdvanced.ui,
-    index.duration
-  );
-  const sequence =
-    state.document.sequence && effectiveSequence(state.document.sequence, estimateAdvanced.ui.mode);
+  const ui = state.snapshot.workspace.advanced.ui;
+  const { document } = state;
+  const { advanced, fullMap, effectiveEdits } = reviewExportTimeline(document, ui, index.duration);
+  const sequence = document.sequence && effectiveSequence(document.sequence, ui.mode);
   const view = sequence && resource.sequenceMedia?.bind(sequence, signal);
   let recordingHistory: ReturnType<typeof createReviewRecordingRenderSource> | undefined;
   try {
@@ -105,7 +102,7 @@ export async function withReviewProbe<T>(
         sequence,
         state.snapshot.workspace.source,
         view,
-        layerContent(state.document.advancedContent, advanced.ui),
+        layerContent(document.advancedContent, advanced.ui),
         state.snapshot.workspace.effectSnapshots,
         advanced.ui
       );

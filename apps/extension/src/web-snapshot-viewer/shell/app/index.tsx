@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate, useAppLocale, type AppLocale } from '../../../platform/i18n';
+import { LibraryPageNavigation } from '../../../ui/library-page-navigation';
 import { readSnapshotIdFromLocation } from './route';
 import { SnapshotPreparationHost } from '../../preparation/host';
 import { blockSnapshotFrameNavigation } from '../../viewer/frame-navigation';
@@ -202,6 +204,7 @@ function SnapshotFrameSurface(props: {
     >
       <div
         data-testid="snapshot-frame-viewport"
+        data-viewer-layout={props.responsiveLayout ? 'responsive' : 'fixed'}
         style={{
           height: `${logicalHeight}px`,
           transform: `scale(${props.zoom})`,
@@ -499,6 +502,7 @@ function WebSnapshotViewerSurface(props: { loaded: LoadedWebSnapshotPackage; loc
 function useLoadedWebSnapshotPackage() {
   const [loaded, setLoaded] = useState<LoadedWebSnapshotPackage | null>(null);
   const [error, setError] = useState<ViewerError | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let disposed = false;
@@ -529,31 +533,48 @@ function useLoadedWebSnapshotPackage() {
       disposed = true;
       revokeWebSnapshotObjectUrls(objectUrls);
     };
-  }, []);
+  }, [attempt]);
 
-  return { error, loaded };
+  function retry() {
+    setError(null);
+    setAttempt((previous) => previous + 1);
+  }
+
+  return { error, loaded, retry };
 }
 
 export function WebSnapshotViewerApp() {
-  const { error, loaded } = useLoadedWebSnapshotPackage();
+  const { error, loaded, retry } = useLoadedWebSnapshotPackage();
   const locale = useViewerDocumentTitle(loaded);
 
-  const content = error ? (
-    <div
-      className="select-text p-4 text-[14px] leading-5 font-normal text-[var(--sniptale-color-danger)]"
-      role="alert"
-    >
-      {getViewerErrorMessage(error, locale)}
-    </div>
-  ) : !loaded ? (
-    <div
-      className="p-4 text-[14px] leading-5 font-normal text-[var(--sniptale-color-text-secondary)]"
-      role="status"
-    >
-      {translate('webSnapshotViewer.app.loading', locale)}
-    </div>
-  ) : (
+  const content = loaded ? (
     <WebSnapshotViewerSurface loaded={loaded} locale={locale} />
+  ) : (
+    <div className="flex items-start gap-2 p-4 text-[14px] leading-5 font-normal">
+      <div className="min-w-0 flex-1">
+        {error ? (
+          <div className="select-text text-[var(--sniptale-color-danger)]" role="alert">
+            {getViewerErrorMessage(error, locale)}
+          </div>
+        ) : (
+          <div className="text-[var(--sniptale-color-text-secondary)]" role="status">
+            {translate('webSnapshotViewer.app.loading', locale)}
+          </div>
+        )}
+        {error?.kind === 'load-error' ? (
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            className="mt-2"
+            onClick={retry}
+          >
+            {translate('common.actions.retry', locale)}
+          </ProductActionButton>
+        ) : null}
+      </div>
+      <LibraryPageNavigation />
+    </div>
   );
 
   return (

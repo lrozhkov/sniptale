@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
+import { authoredStyle, withViewer } from './web-snapshot-viewer-design.spec.fixture';
 import { expect, test } from '../support/extension-fixture';
+import { restartExtensionServiceWorker } from '../support/security-helpers';
+import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extension-browser-launch';
 
 import { translate } from '../support/catalog-fixture';
 import {
@@ -318,6 +321,17 @@ async function assertFit(page: Page) {
   }
 }
 
+async function roleColor(target: Locator, role: string) {
+  return target.evaluate((node, variable) => {
+    const probe = document.createElement('span');
+    probe.style.color = `var(--sniptale-${variable})`;
+    node.parentElement!.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, role);
+}
+
 async function interfaceRowRhythm(page: Page, info: TestInfo) {
   const rows = ui(page, 'settings.page.content-scroll').locator('.sniptale-parameter-row');
   const geometry = await rows.evaluateAll((nodes) =>
@@ -329,13 +343,13 @@ async function interfaceRowRhythm(page: Page, info: TestInfo) {
   expect(geometry).toHaveLength(3);
   for (const row of geometry)
     expect
-      .soft(Math.abs(row.height - 40), 'One-line Interface row height must be 40px')
+      .soft(Math.abs(row.height - 36), 'One-line Interface row height must be 36px')
       .toBeLessThanOrEqual(1);
   for (let index = 1; index < geometry.length; index++) {
     expect
       .soft(
-        Math.abs(geometry[index]!.labelTop - geometry[index - 1]!.labelTop - 44),
-        'Interface label pitch must be 44px'
+        Math.abs(geometry[index]!.labelTop - geometry[index - 1]!.labelTop - 42),
+        'Interface label pitch must be 42px'
       )
       .toBeLessThanOrEqual(1);
   }
@@ -355,7 +369,7 @@ async function interfaceRowRhythm(page: Page, info: TestInfo) {
     return { fontSize: style.fontSize, radius: style.borderRadius };
   });
   expect.soft(menuStyle.fontSize).toBe('13px');
-  expect.soft(menuStyle.radius).toBe('4px');
+  expect.soft(menuStyle.radius).toBe('6px');
   const options = await menu.getByRole('option').evaluateAll((nodes) =>
     nodes.map((node) => ({
       height: node.getBoundingClientRect().height,
@@ -403,12 +417,12 @@ async function neutralThemeChoice(page: Page, locale: Locale, info: TestInfo) {
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(selected).toBeFocused();
-  const focus = await selected.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) };
-  });
-  expect(focus.style).not.toBe('none');
-  expect(focus.width).toBeGreaterThanOrEqual(2);
+  await expect(selected).toHaveCSS('outline-style', 'solid');
+  await expect(selected).toHaveCSS('outline-width', '1px');
+  await expect(selected).toHaveCSS(
+    'outline-color',
+    await roleColor(selected, 'color-border-strong')
+  );
   await screenshot(page, info, 'theme-keyboard-focus');
 }
 
@@ -616,14 +630,20 @@ async function paletteFlow(page: Page, locale: Locale, info: TestInfo) {
   await anchor.focus();
   await page.keyboard.press('Control+k');
   const palette = ui(page, 'settings.command-palette');
-  const query = palette.getByRole('textbox');
+  const searchLabel = t('shared.ui.commandPalettePlaceholder');
+  const query = palette.getByRole('searchbox', { name: searchLabel, exact: true });
   await expect(query).toBeFocused();
   await query.fill('unlikely-setting-no-match');
   await expect(palette.getByRole('option')).toHaveCount(0);
-  await palette.locator('.sniptale-field-clear').click();
+  await palette
+    .getByRole('button', {
+      name: t('shared.ui.clearField').replace('{field}', searchLabel),
+      exact: true,
+    })
+    .click();
   await expect(query).toHaveValue('');
   await expect(query).toBeFocused();
-  await expect(palette.getByRole('option')).toHaveCount(16);
+  await expect(palette.getByRole('option')).toHaveCount(SETTINGS_SECTION_IDS.length);
   await query.fill(t('settings.navigation.aiConnections'));
   await expect(palette.getByRole('option')).toHaveCount(1);
   await screenshot(page, info, 'palette-search');
@@ -660,12 +680,19 @@ async function providerAndModelFlow(
   await dialog.locator('input').nth(0).fill(name);
   await dialog.locator('input').nth(1).fill(`${hostOrigin}/v1`);
   await dialog.locator('input[type="password"]').fill('synthetic-design-proof-no-network');
-  const cancel = dialog.getByRole('button', { name: t('common.actions.cancel'), exact: true });
-  await cancel.scrollIntoViewIfNeeded();
-  await expect(cancel).toBeInViewport({ ratio: 1 });
-  await screenshot(page, info, 'provider-draft');
-  await cancel.click();
-  await expect(dialog).toHaveCount(0);
+  const discardDraft = async (label: string) => {
+    const cancel = dialog.getByRole('button', { name: t('common.actions.cancel'), exact: true });
+    await cancel.scrollIntoViewIfNeeded();
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await screenshot(page, info, label);
+    await cancel.click();
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: t('settings.editorDialog.discardAction'), exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await discardDraft('provider-draft');
   await expect(providers).not.toContainText(name);
   await addProvider.click();
   await expect(dialog.locator('input').first()).toHaveValue('');
@@ -686,14 +713,15 @@ async function providerAndModelFlow(
   await models.getByRole('button', { name: t('common.actions.add'), exact: true }).click();
   await submit.scrollIntoViewIfNeeded();
   await submit.click();
-  await expect(dialog.getByRole('alert')).toHaveText(
+  const warning = dialog.getByRole('alert');
+  await expect(warning.locator(':scope > span')).toHaveText(
     t('settings.aiProviders.modelProviderChanged')
   );
-  await dialog
+  await warning
     .getByRole('button', { name: t('settings.aiProviders.modelRefreshConnections'), exact: true })
     .click();
   await dialog
-    .getByRole('button', { name: t('settings.aiProviders.modelProviderPlaceholder'), exact: true })
+    .getByRole('button', { name: t('settings.aiProviders.modelProviderLabel'), exact: true })
     .click();
   await page.getByRole('option', { name, exact: true }).click();
   await dialog
@@ -706,11 +734,7 @@ async function providerAndModelFlow(
   await dialog
     .getByPlaceholder(t('settings.aiProviders.modelCodePlaceholder'), { exact: true })
     .fill('synthetic-model');
-  await cancel.scrollIntoViewIfNeeded();
-  await expect(cancel).toBeInViewport({ ratio: 1 });
-  await screenshot(page, info, 'model-draft');
-  await cancel.click();
-  await expect(dialog).toHaveCount(0);
+  await discardDraft('model-draft');
   await expect(models).not.toContainText('Cancelled model draft');
 }
 
@@ -811,12 +835,12 @@ async function voiceTestField(page: Page, locale: Locale, info: TestInfo) {
     exact: true,
   });
   await field.scrollIntoViewIfNeeded();
-  await expect.soft(heading).toHaveCSS('font-size', '14px', { timeout: 100 });
-  await expect.soft(heading).toHaveCSS('font-weight', '500', { timeout: 100 });
+  await expect.soft(heading).toHaveCSS('font-size', '13px', { timeout: 100 });
+  await expect.soft(heading).toHaveCSS('font-weight', '600', { timeout: 100 });
   await expect(page.getByText(t('settings.voiceInput.textareaLabel'), { exact: true })).toHaveCount(
     0
   );
-  await expect.soft(field).toHaveCSS('border-radius', '4px', { timeout: 100 });
+  await expect.soft(field).toHaveCSS('border-radius', '6px', { timeout: 100 });
   await expect.soft(field).toHaveCSS('line-height', '20px', { timeout: 100 });
   await expect.soft(field).toHaveCSS('font-weight', '400', { timeout: 100 });
   await expect(field).toHaveCSS('font-family', /Sniptale Text/);
@@ -825,16 +849,9 @@ async function voiceTestField(page: Page, locale: Locale, info: TestInfo) {
       const style = getComputedStyle(node, '::placeholder');
       return { color: style.color, opacity: style.opacity };
     });
-  const color = await field.evaluate((node) => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--sniptale-color-text-dim)';
-    node.parentElement!.append(probe);
-    const result = getComputedStyle(probe).color;
-    probe.remove();
-    return result;
-  });
+  const color = await roleColor(field, 'color-text-muted-strong');
   await field.hover();
-  expect.soft(await placeholder()).toEqual({ color, opacity: '0.72' });
+  expect.soft(await placeholder()).toEqual({ color, opacity: '0.85' });
   await field.click();
   expect((await placeholder()).opacity).toBe('0');
   await field.fill('Текст проверки микрофона');
@@ -901,21 +918,13 @@ async function voiceTestField(page: Page, locale: Locale, info: TestInfo) {
   await field.focus();
   await field.press('Tab');
   await expect(clear).toBeFocused();
-  const neutralFocus = await clear.evaluate((node) => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--sniptale-color-text-muted-strong)';
-    node.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
-  await expect(clear).toHaveCSS('outline-color', neutralFocus);
+  await expect(clear).toHaveCSS('outline-color', await roleColor(clear, 'color-focus-ring'));
   await screenshot(page, info, 'voice-test-scroll');
   await clear.press('Enter');
   await expect(field).toHaveValue('');
   await expect(field).toBeFocused();
   await field.blur();
-  expect.soft(await placeholder()).toEqual({ color, opacity: '0.72' });
+  expect.soft(await placeholder()).toEqual({ color, opacity: '0.85' });
   await screenshot(page, info, 'voice-test-field');
 }
 
@@ -964,7 +973,7 @@ for (const locale of ['ru', 'en'] as const)
         await expect(ui(page, 'settings.page.root')).toHaveCSS('font-weight', '400');
         await interfaceChoice(page, locale);
         const nav = ui(page, 'settings.sidebar.nav-list');
-        await expect(nav.getByRole('button')).toHaveCount(16);
+        await expect(nav.getByRole('button')).toHaveCount(SETTINGS_SECTION_IDS.length);
         for (const [index, section] of SETTINGS_SECTION_IDS.entries()) {
           const button = nav.getByRole('button').nth(index);
           await button.scrollIntoViewIfNeeded();
@@ -1018,11 +1027,35 @@ test('native settings subpages retain content scroll and browser navigation', as
       }
       continue;
     }
-    for (const [index, view] of views.entries()) {
-      const button = tabs.getByRole('button').nth(index);
+    // The legacy saving/settings URL opens Files. It has no separate tab.
+    const tabViews =
+      section === 'saving'
+        ? ['files', 'templates', 'drafts', 'storage', 'connection', 'queue']
+        : views;
+    if (section === 'saving') {
+      expect([...tabViews, 'settings'].sort()).toEqual([...views].sort());
+      await expect(page).toHaveURL(/view=settings/);
+      await expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName(
+        translate('settings.navigation.views.files', 'ru')
+      );
+      await assertFit(page);
+      await screenshot(page, info, 'subpage-saving-settings');
+      // Reselecting the current Files tab keeps the alias until a real navigation.
+      await tabs
+        .getByRole('tab', {
+          name: translate('settings.navigation.views.folderTemplates', 'ru'),
+          exact: true,
+        })
+        .click();
+      await expect(page).toHaveURL(/view=templates/);
+    }
+    await expect(tabs.getByRole('tab')).toHaveCount(tabViews.length);
+    for (const [index, view] of tabViews.entries()) {
+      const button = tabs.getByRole('tab').nth(index);
       await button.scrollIntoViewIfNeeded();
       await button.click();
       await expect(button).toHaveAttribute('aria-current', 'page');
+      await expect(button).toHaveAttribute('aria-selected', 'true');
       await expect(page).toHaveURL((url) => url.searchParams.get('view') === view);
       await contentReady(page);
       await assertFit(page);
@@ -1031,13 +1064,26 @@ test('native settings subpages retain content scroll and browser navigation', as
   }
   await route(page, extensionId, 'interface-browser', 'interface');
   const tabs = ui(page, 'settings.subpage-tabs');
-  await tabs.getByRole('button').nth(1).click();
+  await tabs.getByRole('tab').nth(1).click();
   await expect(page).toHaveURL(/view=context-menu/);
   await page.goBack();
   await expect(page).toHaveURL(/view=interface/);
   await page.goForward();
   await expect(page).toHaveURL(/view=context-menu/);
 });
+
+async function assertViewportBounds(page: Page) {
+  const bounds = await page.locator('.sniptale-settings-viewport').evaluate((node) => {
+    node.scrollLeft = node.scrollWidth;
+    return {
+      overflow: getComputedStyle(node).overflowX,
+      extra: node.scrollWidth - node.clientWidth,
+      offset: node.scrollLeft,
+    };
+  });
+  expect(bounds).toEqual({ overflow: 'hidden', extra: 0, offset: 0 });
+  await expect(ui(page, 'settings.sidebar.footer').locator('span')).toBeInViewport({ ratio: 1 });
+}
 
 test('native settings responsive layouts retain scroll controls and horizontal bounds', async ({
   page,
@@ -1050,20 +1096,7 @@ test('native settings responsive layouts retain scroll controls and horizontal b
     await page.setViewportSize({ width, height: 560 });
     await settle(page);
     await assertFit(page);
-    const viewport = page.locator('.sniptale-settings-viewport');
-    if (width < 1280) {
-      expect(
-        await viewport.evaluate((node) => node.scrollWidth - node.clientWidth)
-      ).toBeGreaterThan(0);
-      await viewport.evaluate((node) => {
-        node.scrollLeft = node.scrollWidth;
-      });
-      expect(await viewport.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-      await screenshot(page, info, `responsive-${width}-scrolled-right`);
-      await viewport.evaluate((node) => {
-        node.scrollLeft = 0;
-      });
-    }
+    await assertViewportBounds(page);
     geometry.push(
       await ui(page, 'settings.page.layout').evaluate((node) => ({
         viewport: innerWidth,
@@ -1194,6 +1227,580 @@ for (const [width, height, theme] of [
   });
 }
 
+async function openDrawingPicker(page: Page, base: string) {
+  await page.goto(base + '/editor/index.html');
+  await expect(ui(page, 'editor.start')).toBeVisible();
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 270;
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  });
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: 'controls.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(bytes, 'base64'),
+    });
+  await ui(page, 'editor.floating.tool-rail.pencil').click();
+  await ui(page, 'editor.floating.tool-properties')
+    .locator('[data-ui="shared.ui.color-selector.picker-trigger"]')
+    .first()
+    .click();
+  const picker = ui(page, 'shared.ui.color-selector.picker');
+  await expect(picker).toBeVisible();
+  return picker;
+}
+
+function paletteControls(page: Page) {
+  const part = (id: string) => ui(page, 'settings.palette.' + id);
+  const family = (id: string) =>
+    page.locator(`[data-ui="settings.palette.family"][data-family="${id}"]`);
+  const open = (mode: Theme) =>
+    page.locator(`[data-ui="settings.palette.open"][data-mode="${mode}"]`);
+  const accent = page.locator('[data-ui="settings.palette.field"][data-field="accent"]');
+  const value = accent.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
+  const picker = ui(page, 'shared.ui.color-selector.picker');
+  const swatch = accent.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
+  const apply = part('apply');
+  return { part, family, open, accent, value, picker, swatch, apply };
+}
+
+test('saves versioned interface palettes after a private preview and a two-window conflict', async ({}, info) => {
+  const instance = await launchExtensionBrowser({ viewport: { width: 1280, height: 560 } });
+  try {
+    const { context, extensionId } = instance;
+    const base = `chrome-extension://${extensionId}/apps/extension/src`;
+    const page = await context.newPage();
+    await configure(page, extensionId, 'ru', 'dark');
+    const t = (key: Parameters<typeof translate>[0]) => translate(key, 'ru');
+    const palette = 'sniptale-interface-palettes';
+    const recent = 'sniptale_editor_recent_colors';
+    const read = () =>
+      page.evaluate(async (key) => (await chrome.storage.local.get(key))[key], palette);
+    const preferences = () =>
+      page.evaluate(
+        (keys) => chrome.storage.local.get(keys),
+        [recent, 'sniptale_picker_catalog', 'sniptale_picker_compact']
+      );
+    expect(await read()).toBeUndefined();
+    await page.evaluate((key) => chrome.storage.local.set({ [key]: ['#564321'] }), recent);
+    const drawing = await context.newPage();
+    await drawing.setViewportSize({ width: 1920, height: 900 });
+    const ordinary = await openDrawingPicker(drawing, base);
+    const recentColor = ordinary.getByRole('button', { name: /564321/i });
+    await expect(recentColor).toBeVisible();
+    const initial = await preferences();
+    const other = await context.newPage();
+    await openSettings(other, extensionId);
+    const a = paletteControls(page);
+    const b = paletteControls(other);
+    // Keep clipboard data in the isolated browser page.
+    const paste = (input: ReturnType<Page['locator']>, raw: string) =>
+      input.evaluate((node, value) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', value);
+        return node.dispatchEvent(
+          new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+        );
+      }, raw);
+    const accent = (target: Page) =>
+      target
+        .locator('html')
+        .evaluate((node) =>
+          getComputedStyle(node).getPropertyValue('--sniptale-color-accent').trim().toUpperCase()
+        );
+    const verifyPrivate = async () => {
+      expect(await preferences()).toEqual(initial);
+      await expect(recentColor).toBeVisible();
+    };
+    const mode = (id: 'system' | Theme) =>
+      page
+        .getByRole('group', {
+          name: t('settings.appearance.themeModeLabel'),
+          exact: true,
+        })
+        .getByRole('button', { name: t(`settings.appearance.${id}Option`), exact: true });
+    await page.bringToFront();
+    const tabs = ui(page, 'settings.subpage-tabs').getByRole('tab');
+    await tabs.nth(1).click();
+    await expect(page).toHaveURL(/view=context-menu/);
+    await tabs.first().click();
+    await expect(a.open('dark')).toBeEnabled();
+    const openingUrl = page.url();
+    // A settings write during startup must not turn the first click into a busy error.
+    const barrier = 'sniptale:persistence:privacy-erasure';
+    const startup = other.evaluate(
+      (key) =>
+        navigator.locks.request(key, async () => {
+          document.documentElement.dataset['startupLock'] = 'held';
+          await new Promise<void>((resolve) =>
+            window.addEventListener('release-startup', () => resolve(), { once: true })
+          );
+        }),
+      barrier
+    );
+    await expect(other.locator('html')).toHaveAttribute('data-startup-lock', 'held');
+    try {
+      await a.open('dark').click();
+      await expect(a.part('editor')).toHaveAttribute('aria-busy', 'true');
+      await expect
+        .poll(() =>
+          page.evaluate(async (key) => {
+            const { pending } = await navigator.locks.query();
+            return pending?.some((lock) => lock.name === key && lock.mode === 'shared');
+          }, barrier)
+        )
+        .toBe(true);
+      expect(await read()).toBeUndefined();
+    } finally {
+      await other.evaluate(() => window.dispatchEvent(new Event('release-startup')));
+      await startup;
+    }
+    await expect(a.family('sniptale')).toHaveAttribute('aria-checked', 'true');
+    await expect(a.swatch).toHaveAccessibleDescription('#B4B2FF');
+    const prepared: unknown = await read();
+    await a.family('sniptale').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(a.family('neutral')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(a.family('nature')).toHaveAttribute('aria-checked', 'true');
+    await expect(ui(page, 'settings.sidebar.nav-list').locator('button').last()).toBeDisabled();
+    await page.goBack();
+    await expect(page).toHaveURL(openingUrl);
+    await expect(a.family('nature')).toHaveAttribute('aria-checked', 'true');
+    await screenshot(page, info, 'palette-local-dark');
+    const disclosure = a.part('additional');
+    const additional = disclosure.locator('summary');
+    const inspectDisclosure = async () => {
+      await settle(page);
+      return disclosure.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        const fields = [...node.querySelectorAll('[data-ui="settings.palette.field"]')];
+        return {
+          background: getComputedStyle(node).backgroundColor,
+          header: getComputedStyle(node.querySelector('summary')!).backgroundColor,
+          body: getComputedStyle(node.querySelector('div')!).backgroundColor,
+          closed: !node.hasAttribute('open'),
+          fields: fields.length,
+          inside: fields.every((field) => {
+            const box = field.getBoundingClientRect();
+            return box.height > 0 && box.top >= rect.top && box.bottom <= rect.bottom;
+          }),
+        };
+      });
+    };
+    const collapsed = await inspectDisclosure();
+    await additional.hover();
+    await screenshot(page, info, 'palette-hover-dark');
+    const hovered = await inspectDisclosure();
+    await page.mouse.move(10, 10);
+    const border = page.locator('[data-ui="settings.palette.field"][data-field="border"]');
+    await expect(border).toBeHidden();
+    await additional.focus();
+    await page.keyboard.press('Enter');
+    await expect(border).toBeVisible();
+    await screenshot(page, info, 'palette-additional-dark');
+    const expanded = await inspectDisclosure();
+    await disclosure.screenshot({ path: info.outputPath('additional-expanded.png') });
+    await writeFile(
+      info.outputPath('disclosure.json'),
+      JSON.stringify({ collapsed, hovered, expanded }, null, 2)
+    );
+    await page.keyboard.press('Enter');
+    await expect(border).toBeHidden();
+    await expect(a.family('nature')).toHaveAttribute('aria-checked', 'true');
+    await a.value.click();
+    const field = a.accent.locator('input');
+    const invalid = ['#11223380', '#1234', 'transparent', '#Z4ZZ27'];
+    for (const raw of invalid) {
+      expect(await paste(field, raw)).toBe(false);
+      await expect(field).toHaveValue(raw);
+      await field.fill('');
+      await field.pressSequentially(raw);
+      await field.press('Enter');
+      await expect(field).toHaveValue(raw);
+      await expect(a.apply).toBeDisabled();
+    }
+    expect(await paste(field, '#8deec2')).toBe(false);
+    await expect
+      .poll(() =>
+        a
+          .part('preview')
+          .evaluate((node) =>
+            getComputedStyle(node)
+              .getPropertyValue('--sniptale-palette-dark-accent')
+              .trim()
+              .toUpperCase()
+          )
+      )
+      .toBe('#8DEEC2');
+    await a.swatch.click();
+    const pickerInput = a.picker.locator('input[type="text"]').first();
+    const confirmPicker = a.picker.getByRole('button', {
+      name: t('shared.ui.colorSelectorApply'),
+      exact: true,
+    });
+    for (const raw of invalid) {
+      expect(await paste(pickerInput, raw)).toBe(false);
+      await expect(confirmPicker).toBeDisabled();
+      await pickerInput.fill('');
+      await pickerInput.pressSequentially(raw);
+      await expect(confirmPicker).toBeDisabled();
+    }
+    expect(await paste(pickerInput, '#112233')).toBe(false);
+    await expect(confirmPicker).toBeEnabled();
+    await pickerInput.press('Escape');
+    await expect(a.picker).toHaveCount(0);
+    await expect(a.swatch).toBeFocused();
+    await expect
+      .poll(() =>
+        a
+          .part('preview')
+          .evaluate((node) =>
+            getComputedStyle(node)
+              .getPropertyValue('--sniptale-palette-dark-accent')
+              .trim()
+              .toUpperCase()
+          )
+      )
+      .toBe('#8DEEC2');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(a.swatch).toBeFocused();
+    await a.part('cancel').click();
+    await page.getByRole('alertdialog').getByRole('button').last().click();
+    await expect(a.open('dark')).toBeFocused();
+    expect(await read()).toEqual(prepared);
+    await tabs.nth(1).click();
+    await expect(page).toHaveURL(/view=context-menu/);
+    await page.goBack();
+    await expect(page).toHaveURL(openingUrl);
+    await verifyPrivate();
+
+    await other.bringToFront();
+    await b.open('dark').click();
+    await b.family('warm').click();
+    await page.bringToFront();
+    await a.open('dark').click();
+    await a.family('nature').click();
+    await a.swatch.click();
+    await a.picker
+      .getByRole('button', { name: t('shared.ui.colorSelectorCompactMode'), exact: true })
+      .click();
+    await expect(pickerInput).toHaveCount(0);
+    await verifyPrivate();
+    await a.picker
+      .getByRole('button', { name: t('shared.ui.colorSelectorFullMode'), exact: true })
+      .click();
+    await pickerInput.fill('#8DEEC2');
+    await confirmPicker.click();
+    await expect(a.picker).toHaveCount(0);
+    expect(await read()).toEqual(prepared);
+    expect(await accent(other)).toBe('#B4B2FF');
+    await verifyPrivate();
+    const refusedWrite = other.evaluate(() =>
+      navigator.locks.request(
+        'sniptale:persistence:privacy-erasure:interface-palette-import',
+        async () => {
+          document.documentElement.dataset['paletteLock'] = 'held';
+          await new Promise<void>((resolve) =>
+            window.addEventListener('release-palette-lock', () => resolve(), { once: true })
+          );
+        }
+      )
+    );
+    try {
+      await expect(other.locator('html')).toHaveAttribute('data-palette-lock', 'held');
+      await a.apply.click();
+      await expect(a.part('editor').getByRole('alert')).toHaveText(
+        t('settings.appearance.palette.busy')
+      );
+      expect(await read()).toEqual(prepared);
+      await verifyPrivate();
+    } finally {
+      await other.evaluate(() => window.dispatchEvent(new Event('release-palette-lock')));
+      await refusedWrite;
+    }
+    await a.apply.click();
+    await expect(a.part('editor')).toHaveCount(0);
+    await expect.poll(() => accent(other)).toBe('#8DEEC2');
+    const committed: unknown = await read();
+    expect(committed).toMatchObject({
+      revision: 1,
+      palettes: { dark: { selected: 'nature', overrides: { nature: { accent: '#8DEEC2' } } } },
+    });
+    await verifyPrivate();
+    await other.bringToFront();
+    await b.apply.click();
+    await expect(b.part('conflict')).toBeVisible();
+    await screenshot(other, info, 'palette-conflict');
+    expect(await read()).toEqual(committed);
+    await b.part('review').click();
+    await expect(b.family('warm')).toHaveAttribute('aria-checked', 'true');
+    await b.part('cancel').click();
+    await other.getByRole('alertdialog').getByRole('button').last().click();
+    await verifyPrivate();
+    await page.bringToFront();
+    await page.reload();
+    await expect(a.open('dark')).toHaveAttribute('data-family', 'nature');
+    await expect.poll(() => accent(page)).toBe('#8DEEC2');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await mode('system').click();
+    await a.open('light').click();
+    await a.family('warm').click();
+    await a.value.click();
+    await field.fill('#8F3');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(field).toHaveValue('#8F3');
+    await field.fill('8F381A');
+    await field.press('Enter');
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await screenshot(page, info, 'palette-local-light');
+    await a.apply.click();
+    await expect.poll(() => accent(page)).toBe('#8F381A');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(() => accent(page)).toBe('#8DEEC2');
+    await mode('dark').click();
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(a.open('dark')).toHaveAttribute('data-family', 'nature');
+    await verifyPrivate();
+
+    const popup = await context.newPage();
+    await popup.setViewportSize({ width: 392, height: 560 });
+    await popup.goto(base + '/popup/index.html');
+    const toggle = popup.locator('button[data-theme-preference]');
+    await expect(toggle).toHaveAttribute('data-theme-preference', 'dark');
+    await expect.poll(() => accent(popup)).toBe('#8DEEC2');
+    await screenshot(popup, info, 'palette-popup');
+    const welcome = await context.newPage();
+    await welcome.goto(base + '/settings/index.html?welcome=1');
+    await expect(ui(welcome, 'welcome.theme')).toBeVisible();
+    await expect.poll(() => accent(welcome)).toBe('#8DEEC2');
+    await screenshot(welcome, info, 'palette-welcome');
+    await welcome.locator('[data-theme-preview="light"]').click();
+    await expect(toggle).toHaveAttribute('data-theme-preference', 'light');
+    await expect.poll(() => accent(popup)).toBe('#8F381A');
+    await expect.poll(() => accent(page)).toBe('#8F381A');
+    await page.bringToFront();
+    await a.open('light').click();
+    await a.part('reset-all').click();
+    await a.part('confirm-reset').click();
+    await expect(a.part('editor')).toHaveCount(0);
+    await expect.poll(() => accent(popup)).toBe('#4D49C5');
+    await expect(a.open('light')).toHaveAttribute('data-family', 'sniptale');
+    await verifyPrivate();
+
+    await drawing.bringToFront();
+    await ordinary.locator('input[type="text"]').first().fill('#284863');
+    await ordinary
+      .getByRole('button', { name: t('shared.ui.colorSelectorApply'), exact: true })
+      .click();
+    await expect.poll(async () => (await preferences())[recent]).toContain('#284863');
+
+    await page.bringToFront();
+    await configure(page, extensionId, 'en', 'dark');
+    await a.open('dark').click();
+    await a.family('neutral').click();
+    await a.apply.click();
+    await expect(a.part('editor')).toHaveCount(0);
+    await page.reload();
+    await expect(a.open('dark')).toHaveAttribute('data-family', 'neutral');
+    const language = page.locator('#settings-interface-language');
+    await language.click();
+    const list = page.getByRole('listbox');
+    await expect(list).toBeVisible();
+    const original = await list.evaluate((node) => getComputedStyle(node).backgroundColor);
+    await other.evaluate(() => chrome.storage.local.set({ 'sniptale-theme-preference': 'light' }));
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(list).toBeVisible();
+    await expect(list).not.toHaveCSS('background-color', original);
+    await page.keyboard.press('Escape');
+    await expect(language).toBeFocused();
+    await a.open('light').click();
+    await a.family('nature').click();
+    await screenshot(page, info, 'palette-local-en');
+    expect(collapsed.background).toBe('rgba(0, 0, 0, 0)');
+    expect(hovered.background).not.toBe(collapsed.background);
+    expect(expanded).toMatchObject({
+      background: hovered.background,
+      closed: false,
+      fields: 6,
+      inside: true,
+    });
+    await a.part('cancel').click();
+    await page.getByRole('alertdialog').getByRole('button').last().click();
+  } catch (error) {
+    for (const [index, window] of instance.context.pages().entries()) {
+      if (window.url().startsWith('chrome-extension://' + instance.extensionId + '/')) {
+        await window
+          .screenshot({ path: info.outputPath('failure-' + index + '.png') })
+          .catch(() => undefined);
+      }
+    }
+    throw error;
+  } finally {
+    await closeExtensionBrowser(instance, { removeUserDataDir: true });
+  }
+});
+
+test('roundtrips interface palettes and rejects stale import after erasure', async ({}, info) => {
+  // Erasure needs a fresh profile even when other settings tests share a worker.
+  const instance = await launchExtensionBrowser({ viewport: { width: 1280, height: 560 } });
+  try {
+    const { context, extensionId } = instance;
+    const page = await context.newPage();
+    await configure(page, extensionId, 'ru', 'light');
+    const t = (key: Parameters<typeof translate>[0]) => translate(key, 'ru');
+    const button = (target: Page, name: string) =>
+      target.getByRole('button', { name, exact: true });
+    const paletteKey = 'sniptale-interface-palettes';
+    const markerKey = 'sniptale-interface-palettes-import-session';
+    const readPalette = () =>
+      page.evaluate(async (key) => (await chrome.storage.local.get(key))[key], paletteKey);
+    const readMarker = () =>
+      page.evaluate(async (key) => (await chrome.storage.session.get(key))[key], markerKey);
+    const original = {
+      schemaVersion: 1,
+      light: { selected: 'warm', overrides: { warm: { accent: '#8F381A' } } },
+      dark: { selected: 'nature', overrides: { nature: { accent: '#8DEEC2' } } },
+    };
+    const palettes = {
+      schemaVersion: 2,
+      light: { selected: 'warm', overrides: { warm: { accent: '#8F381A', legacy: true } } },
+      dark: { selected: 'nature', overrides: { nature: { accent: '#8DEEC2', legacy: true } } },
+    };
+    const domains = { 'interface.preferences': { schemaVersion: 1, data: { palettes } } };
+    const file = {
+      name: 'colors.sniptale-settings.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          format: 'sniptale-settings',
+          formatVersion: 1,
+          exportKind: 'selective',
+          exportedAt: '2026-08-16T12:00:00.000Z',
+          source: { appVersion: '1.0.0' },
+          domains: { 'interface.preferences': { schemaVersion: 1, data: { palettes: original } } },
+        })
+      ),
+    };
+    const field = t('settings.settingsTransfer.fields.palettes');
+    const apply = button(page, t('settings.settingsTransfer.apply'));
+    const inspect = async () => {
+      await page.locator('input[type="file"]').setInputFiles(file);
+      await expect(apply).toBeEnabled();
+      await expect(page.getByRole('tree').getByText(field, { exact: true })).toBeVisible();
+    };
+    const erase = async (keep: boolean) => {
+      const other = await context.newPage();
+      await route(other, extensionId, 'access-data', 'privacy');
+      await button(
+        other,
+        t(keep ? 'settings.privacy.startDelete' : 'settings.privacy.startFactoryReset')
+      ).click();
+      await button(
+        other,
+        t(keep ? 'settings.privacy.confirmDelete' : 'settings.privacy.confirmFactoryReset')
+      ).click();
+      const message = other.getByText(t('settings.privacy.success'), { exact: true });
+      const resetMessage = other.getByText(translate('settings.privacy.success', 'en'), {
+        exact: true,
+      });
+      await expect(keep ? message : message.or(resetMessage)).toBeVisible();
+      await other.close();
+    };
+    await route(page, extensionId, 'settings-transfer');
+    await button(page, t('settings.settingsTransfer.selectivePackage')).click();
+    await expect(page.getByRole('tree').getByText(field, { exact: true })).toBeVisible();
+    await page
+      .getByRole('tab', { name: t('settings.settingsTransfer.importTab'), exact: true })
+      .click();
+    await expect(page.locator('input[type="file"]')).toBeEnabled();
+    expect(await readPalette()).toBeUndefined();
+    await inspect();
+    const marker = await readMarker();
+    expect(marker).toEqual(expect.any(String));
+    expect(await readPalette()).toBeUndefined();
+    await screenshot(page, info, 'palette-review');
+    await erase(true);
+    expect(await readMarker()).toBeUndefined();
+    await apply.click();
+    const stale = page.getByText(t('settings.settingsTransfer.staleError'), { exact: true });
+    await expect(stale).toBeVisible();
+    expect(await readPalette()).toBeUndefined();
+    await expect(stale).toBeInViewport({ ratio: 1 });
+    await screenshot(page, info, 'palette-stale');
+    await apply.click();
+    await expect(stale).toBeVisible();
+    expect(await readPalette()).toBeUndefined();
+    await inspect();
+    await expect(stale).toHaveCount(0);
+    const nextMarker = await readMarker();
+    expect(nextMarker).toEqual(expect.any(String));
+    expect(nextMarker).not.toBe(marker);
+    await restartExtensionServiceWorker(context, page);
+    expect(await readMarker()).toBe(nextMarker);
+    await apply.click();
+    await expect(
+      page.getByText(t('settings.settingsTransfer.reportTitle'), { exact: true })
+    ).toBeVisible();
+    await screenshot(page, info, 'palette-committed');
+    const saved = await readPalette();
+    expect(saved).toEqual({ generation: expect.any(String), revision: 0, palettes });
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const style = getComputedStyle(document.documentElement);
+          return ['light', 'dark'].map((mode) =>
+            style
+              .getPropertyValue('--sniptale-palette-' + mode + '-panel')
+              .trim()
+              .toUpperCase()
+          );
+        })
+      )
+      .toEqual(['#FFFCF8', '#1C2526']);
+    expect(await readPalette()).toEqual(saved);
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await route(page, extensionId, 'settings-transfer', 'export');
+    const download = async () => {
+      const pending = page.waitForEvent('download');
+      await button(page, t('settings.settingsTransfer.download')).click();
+      const download = await pending;
+      expect(await download.failure()).toBeNull();
+      const content = await readFile(await download.path(), 'utf8');
+      expect(content).not.toContain(saved.generation);
+      expect(content).not.toContain(marker);
+      expect(content).not.toContain(nextMarker);
+      return JSON.parse(content);
+    };
+    const backup = await download();
+    expect(backup).toMatchObject({ exportKind: 'backup', formatVersion: 1, domains });
+    expect(backup.domains['interface.preferences'].data.palettes).toEqual(palettes);
+    await button(page, t('settings.settingsTransfer.selectivePackage')).click();
+    await button(page, t('settings.settingsTransfer.clearAll')).click();
+    await page.getByLabel(t('settings.settingsTransfer.searchLabel'), { exact: true }).fill(field);
+    await button(page, t('settings.settingsTransfer.selectFound')).click();
+    await screenshot(page, info, 'palette-export');
+    expect((await download()).domains).toEqual(domains);
+    await erase(true);
+    expect(await readPalette()).toEqual(saved);
+    expect(await readMarker()).toBeUndefined();
+    await erase(false);
+    expect(await readPalette()).toBeUndefined();
+  } finally {
+    await closeExtensionBrowser(instance, { removeUserDataDir: true });
+  }
+});
+
 async function clearPresetName(page: Page, fieldLabel: string, value: string) {
   const dialog = page.getByRole('dialog');
   const input = dialog.getByRole('textbox', { name: fieldLabel, exact: true });
@@ -1214,8 +1821,10 @@ async function clearPresetName(page: Page, fieldLabel: string, value: string) {
 async function cancelPreset(page: Page, info: TestInfo, name: string) {
   const dialog = page.getByRole('dialog');
   const surfaces = ui(page, 'shared.highlighter-manual-inspector-surface');
-  for (const surface of await surfaces.all())
-    await expect(surface).toHaveCSS('border-radius', '4px');
+  for (const surface of await surfaces.all()) {
+    const badge = surface.locator('[data-ui="shared.step-badge-preset-editor.inspector"]');
+    await expect(surface).toHaveCSS('border-radius', (await badge.count()) ? '0px' : '4px');
+  }
   for (const label of await dialog.locator('.sniptale-parameter-name:visible').all()) {
     await expect(label).toHaveCSS('font-family', /Sniptale Interface/);
     await expect(label).toHaveCSS('font-size', '13px');
@@ -1233,10 +1842,27 @@ async function cancelPreset(page: Page, info: TestInfo, name: string) {
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
   await screenshot(page, info, name);
   await cancel.click();
+  const confirm = page.getByRole('alertdialog');
+  await expect
+    .poll(async () => (await confirm.isVisible()) || !(await dialog.isVisible()))
+    .toBe(true);
+  if (await confirm.isVisible()) {
+    await confirm
+      .getByRole('button', {
+        name: translate('settings.editorDialog.discardAction', 'en'),
+        exact: true,
+      })
+      .click();
+    await expect(confirm).toHaveCount(0);
+  }
   await expect(dialog).toHaveCount(0);
 }
 
 async function alignmentProperty(page: Page, info: TestInfo) {
+  await page
+    .getByRole('dialog')
+    .getByRole('tab', { name: translate('content.callout.manualText', 'en'), exact: true })
+    .click();
   const group = ui(page, 'shared.callout-alignment');
   const selected = group.locator('.sniptale-glass-bold-button--active');
   await expect(selected).toHaveCount(1);
@@ -1335,13 +1961,21 @@ test('native settings preset drafts clear names and cancel without changing thei
     await editedName.fill(`Cancelled edit draft ${preset.view}`);
     if (preset.view === 'callouts') {
       await dialog
-        .getByRole('navigation')
-        .getByRole('button', { name: t('content.callout.manualTitle'), exact: true })
+        .getByRole('tab', { name: t('content.callout.manualElements'), exact: true })
         .click();
+      const title = ui(page, 'shared.callout-inspector.title-disclosure');
+      const toggle = title.getByRole('switch', {
+        name: t('content.callout.manualTitle'),
+        exact: true,
+      });
+      if (!(await toggle.isChecked())) await toggle.click();
+      const configureTitle = title.getByRole('button', {
+        name: `${t('content.callout.switchToManual')}: ${t('content.callout.manualTitle')}`,
+        exact: true,
+      });
+      if ((await configureTitle.getAttribute('aria-expanded')) === 'false')
+        await configureTitle.click();
       const titleLabel = t('content.callout.titleTextLabel');
-      const titleInput = dialog.getByRole('textbox', { name: titleLabel, exact: true });
-      if ((await titleInput.count()) === 0)
-        await dialog.getByLabel(t('content.callout.titleToggle'), { exact: true }).click();
       await clearPresetName(page, titleLabel, 'Cancelled callout title draft');
     }
     await cancelPreset(page, info, `preset-${preset.view}-edit-footer`);
@@ -1377,19 +2011,23 @@ for (const [viewport, theme] of [
         exact: true,
       });
     const dialog = page.getByRole('dialog');
-    const geometry = dialog.getByRole('navigation').getByRole('button', {
-      name: t('highlighter.editor.geometrySection'),
+    const appearance = dialog.getByRole('tab', {
+      name: t('highlighter.editor.appearanceSection'),
       exact: true,
     });
     await edit.click();
-    await geometry.click();
+    await appearance.click();
     const label = t('highlighter.editor.radiusLabel');
     const radius = dialog.getByRole('textbox', { name: label, exact: true });
-    const row = dialog.locator('[data-ui="shared.ui.compact-inspector.numeric-row"]').filter({
-      has: page.getByRole('textbox', { name: label, exact: true }),
-    });
+    const row = dialog
+      .locator('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')
+      .filter({
+        has: page.getByRole('textbox', { name: label, exact: true }),
+      });
     const original = await radius.inputValue();
-    await expect(row).not.toHaveAttribute('data-has-scrub', 'true');
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole('slider')).toHaveCount(0);
+    await expect(radius.locator('xpath=ancestor::*[@data-has-scrub="true"]')).toHaveCount(0);
     await radius.fill('24');
     await radius.press('Enter');
     await radius.focus();
@@ -1399,21 +2037,13 @@ for (const [viewport, theme] of [
     await row.getByRole('button', { name: `${label} decrease` }).click();
     await expect(radius).toHaveValue('24');
     await screenshot(page, info, 'preset-frame-radius');
-    await dialog
-      .getByRole('navigation')
-      .getByRole('button', {
-        name: t('highlighter.editor.shadowSection'),
-        exact: true,
-      })
-      .click();
-    const shadowRow = dialog.locator('[data-ui="shared.ui.compact-inspector.numeric-row"]').filter({
-      has: page.getByRole('textbox', { name: t('highlighter.editor.shadowLabel'), exact: true }),
-    });
+    const shadowRow = ui(page, 'highlighter.editor.shadow-spoiler');
+    await shadowRow.locator('summary').click();
     await shadowRow.hover();
     await expect(shadowRow.getByRole('slider')).toBeVisible();
     await cancelPreset(page, info, 'preset-frame-radius-cancel');
     await edit.click();
-    await geometry.click();
+    await appearance.click();
     await expect(radius).toHaveValue(original);
     await cancelPreset(page, info, 'preset-frame-radius-reopened');
   });
@@ -1449,10 +2079,7 @@ for (const [viewport, theme] of [
       const dialog = page.getByRole('dialog');
       const openStyles = async () => {
         await edit.click();
-        await dialog
-          .getByRole('navigation')
-          .getByRole('button', { name: t(variant.tab), exact: true })
-          .click();
+        await dialog.getByRole('tab', { name: t(variant.tab), exact: true }).click();
       };
       await openStyles();
       const field = dialog.getByRole('textbox', { name: t(variant.label), exact: true });
@@ -1540,9 +2167,12 @@ test('native settings resource create forms clear names and cancel without catal
     const name = await clearPresetName(page, t(resource.name), `Cancelled ${resource.view} draft`);
     const dialog = page.getByRole('dialog');
     for (const field of await dialog.locator('.sniptale-input, .sniptale-textarea').all()) {
-      await expect(field, 'Ordinary fields retain the shared control radius in portals').toHaveCSS(
+      const compact =
+        resource.view === 'gradients' &&
+        (await field.getAttribute('aria-label')) === t(resource.name);
+      await expect(field, 'Portal fields retain their standard or compact radius').toHaveCSS(
         'border-radius',
-        '4px'
+        compact ? '4px' : '6px'
       );
     }
     const save = dialog.getByRole('button', { name: t(resource.save), exact: true });
@@ -1577,17 +2207,15 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 1280, height: 560 });
     await configure(page, extensionId, 'en', theme);
     const tabs = ui(page, 'settings.subpage-tabs').first();
-    const active = tabs.locator('button[aria-current="page"]');
-    const marker = await active.evaluate((node) => {
-      const style = getComputedStyle(node, '::after');
-      return { content: style.content, display: style.display, height: style.height };
-    });
-    expect.soft(marker.display, 'The selected route line must be painted').not.toBe('none');
-    expect.soft(marker.content).not.toBe('none');
-    expect.soft(marker.height).toBe('2px');
-    await expect.soft(active).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)', { timeout: 500 });
+    const active = tabs.getByRole('tab', { selected: true });
+    await expect(active).toHaveAttribute('aria-current', 'page');
+    const tint = await roleColor(active, 'control-tint');
+    const accent = await roleColor(active, 'color-accent');
+    await expect(active).toHaveCSS('background-color', tint);
+    await expect(active).toHaveCSS('color', accent);
     await active.hover();
-    await expect.soft(active).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)', { timeout: 500 });
+    await expect(active).toHaveCSS('background-color', tint);
+    await expect(active).toHaveCSS('color', accent);
     await route(page, extensionId, 'screen-sizes');
     const row = page.locator('[data-settings-collection-item]').first();
     const title = row.locator(':scope > div.min-w-0 > div').first();
@@ -1595,15 +2223,23 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(metadata).toBeVisible();
     await expect.soft(title).toHaveCSS('font-weight', '400', { timeout: 500 });
     const contrast = await metadata.evaluate((node) => {
-      const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).map(Number);
-      const foreground = rgb(getComputedStyle(node).color);
-      let owner: Element | null = node;
-      let background: number[] = [];
-      while (owner) {
-        background = rgb(getComputedStyle(owner).backgroundColor);
-        if (background.length === 3 || background[3] === 1) break;
-        owner = owner.parentElement;
+      // Resolve color-mix(), alpha and CSS color spaces in the browser's sRGB canvas.
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      const paint = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      };
+      const layers = [];
+      for (let owner: Element | null = node; owner; owner = owner.parentElement) {
+        layers.push(getComputedStyle(owner).backgroundColor);
       }
+      layers.reverse().forEach(paint);
+      const pixel = () => Array.from(context.getImageData(0, 0, 1, 1).data);
+      const background = pixel();
+      paint(getComputedStyle(node).color);
+      const foreground = pixel();
       const luminance = (channels: number[]) =>
         channels.slice(0, 3).reduce((sum, channel, index) => {
           const value = channel / 255;
@@ -1612,10 +2248,12 @@ for (const theme of ['light', 'dark'] as const) {
         }, 0);
       const a = luminance(foreground);
       const b = luminance(background);
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      return { background, foreground, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
     });
+    await writeFile(info.outputPath('collection-contrast.json'), JSON.stringify(contrast));
+    expect(contrast.background[3]).toBe(255);
     expect
-      .soft(contrast, 'Meaningful row metadata must remain readable')
+      .soft(contrast.ratio, 'Meaningful row metadata must remain readable')
       .toBeGreaterThanOrEqual(4.5);
     await screenshot(page, info, 'collection-title-and-metadata');
   });
@@ -1623,10 +2261,12 @@ for (const theme of ['light', 'dark'] as const) {
 
 async function journalFilterLabels(page: Page) {
   const filters = ui(page, 'settings.events-log.filters');
-  const labels = await filters.evaluate((node) =>
-    Array.from(node.children).map((field) => {
+  const fields = filters.locator(':scope > div > .sniptale-parameter-name');
+  await expect(fields).toHaveCount(4);
+  const labels = await fields.evaluateAll((nodes) =>
+    nodes.map((field) => {
       const range = document.createRange();
-      range.selectNodeContents(field.firstChild!);
+      range.selectNodeContents(field);
       const rect = range.getBoundingClientRect();
       return { top: rect.top, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     })
@@ -1651,13 +2291,7 @@ async function journalResizeBounds(page: Page, info: TestInfo) {
     }));
     expect(bounds.table).toBeLessThanOrEqual(Math.max(880, bounds.owner) + 1);
     expect(bounds.scroll).toBeLessThanOrEqual(Math.max(880, bounds.owner) + 1);
-    const viewport = page.locator('.sniptale-settings-viewport');
-    if (width < 1280) {
-      await viewport.evaluate((node) => {
-        node.scrollLeft = node.scrollWidth;
-      });
-      expect(await viewport.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-    }
+    await assertViewportBounds(page);
     await screenshot(page, info, `journal-responsive-${width}`);
   }
 }
@@ -1740,9 +2374,10 @@ for (const locale of ['ru', 'en'] as const)
         await search.fill('LongDiagnosticValue');
         await expect(table.locator('tbody tr')).toHaveCount(1);
         await expect(longRow).toBeVisible();
-        const pendingDownload = page.waitForEvent('download');
-        await page.getByRole('button', { name: /JSONL/u }).click();
-        const download = await pendingDownload;
+        const recent = ui(page, 'settings.events-log.export-recent');
+        await expect(recent).toHaveAccessibleName(translate('settings.eventsLogs.export', locale));
+        const [download] = await Promise.all([page.waitForEvent('download'), recent.click()]);
+        expect(download.suggestedFilename()).toMatch(/\.jsonl$/u);
         const exported: unknown = JSON.parse(await readFile((await download.path())!, 'utf8'));
         expect(exported).toMatchObject({
           source: 'diagnostic-source-'.repeat(6),
@@ -1769,3 +2404,509 @@ for (const locale of ['ru', 'en'] as const)
         if (locale === 'en' && theme === 'light' && size.width === 1280)
           await journalResizeBounds(page, info);
       });
+
+test('keeps content selections, page menus and saved documents intact across palette changes', async ({
+  hostOrigin,
+}, info) => {
+  test.setTimeout(150_000);
+  const viewport = { width: 1280, height: 560 };
+  const instance = await launchExtensionBrowser({ viewport });
+  try {
+    const { context, extensionId } = instance;
+    const settings = await context.newPage();
+    await configure(settings, extensionId, 'en', 'dark');
+    const edit = paletteControls(settings);
+    const key = 'sniptale-interface-palettes';
+    const choose = async (family: 'nature' | 'sniptale') => {
+      await edit.open('dark').click();
+      await edit.family(family).click();
+      await edit.apply.click();
+      await expect(edit.part('editor')).toHaveCount(0);
+      await expect(edit.open('dark')).toHaveAttribute('data-family', family);
+      return settings.evaluate(async (name) => {
+        const record = (await chrome.storage.local.get(name))[name];
+        return record.palettes.dark;
+      }, key);
+    };
+    const nature = await choose('nature');
+    const sniptale = await choose('sniptale');
+    const appearances = [
+      { theme: 'light', dark: sniptale, panel: '#ffffff' },
+      { theme: 'dark', dark: sniptale, panel: '#20222c' },
+      { theme: 'dark', dark: nature, panel: '#242527' },
+    ] as const;
+    // Replay the saved choices without moving focus out of the open menu or ending a drag.
+    const publish = (choice: (typeof appearances)[number]) =>
+      settings.evaluate(
+        async ({ key, theme, dark }) => {
+          const record = (await chrome.storage.local.get(key))[key];
+          const change: Record<string, unknown> = { 'sniptale-theme-preference': theme };
+          if (record.palettes.dark.selected !== dark.selected) {
+            change[key] = {
+              ...record,
+              revision: record.revision + 1,
+              palettes: { ...record.palettes, dark },
+            };
+          }
+          await chrome.storage.local.set(change);
+        },
+        { key, theme: choice.theme, dark: choice.dark }
+      );
+
+    // The size toolbar and callout use relative rgb(). Compare the rendered colors in sRGB.
+    const panelColor = (panel: Locator) =>
+      panel.evaluate((node) => {
+        const canvas = document.createElement('canvas');
+        const brush = canvas.getContext('2d')!;
+        brush.fillStyle = getComputedStyle(node).backgroundColor;
+        brush.fillRect(0, 0, 1, 1);
+        const pixel = brush.getImageData(0, 0, 1, 1).data;
+        return '#' + Array.from(pixel, (byte) => byte.toString(16).padStart(2, '0')).join('');
+      });
+    const checkPanel = async (panel: Locator, choice: (typeof appearances)[number]) => {
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveCSS('color-scheme', choice.theme);
+      await expect.poll(() => panelColor(panel)).toBe(choice.panel + 'ff');
+    };
+    const exercise = async (surface: {
+      name: string;
+      panel: Locator;
+      focus: Locator;
+      text: Locator;
+      anchor: Locator;
+      content: () => Promise<unknown>;
+      shell?: Locator;
+      mask?: Locator;
+      corner?: Locator;
+    }) => {
+      const { name, panel, anchor, focus, text, shell, mask, corner } = surface;
+      const page = panel.page();
+      await expect(panel).toBeVisible();
+      await expect(focus).toBeVisible();
+      await focus.focus();
+      await expect(focus).toBeFocused();
+      await settle(page);
+      await panel.evaluate(async (node) => {
+        await Promise.all(
+          node
+            .getAnimations({ subtree: true })
+            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+            .map((animation) => animation.finished.catch(() => undefined))
+        );
+      });
+      const original = await focus.elementHandle();
+      const bounds = async () => ({
+        panel: await panel.boundingBox(),
+        anchor: await anchor.boundingBox(),
+      });
+      const position = await bounds();
+      expect(position.anchor).not.toBeNull();
+      const content = await surface.content();
+      const samples = [];
+      for (const choice of appearances) {
+        await publish(choice);
+        await checkPanel(panel, choice);
+        if (shell) await checkPanel(shell, choice);
+        await settle(page);
+        await expect(focus).toBeFocused();
+        expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+        expect(await bounds()).toEqual(position);
+        expect(await surface.content()).toEqual(content);
+        const sample = {
+          theme: choice.theme,
+          family: choice.dark.selected,
+          background: await panelColor(panel),
+          text: await text.evaluate((node) => getComputedStyle(node).color),
+          border: await (shell ?? panel).evaluate(
+            (node) => getComputedStyle(node).borderBottomColor
+          ),
+          mask: await mask?.evaluate((node) => getComputedStyle(node).backgroundColor),
+          corner: await corner?.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return [style.backgroundColor, style.borderTopColor];
+          }),
+        };
+        samples.push(sample);
+        await screenshot(
+          page,
+          info,
+          'palette-' + name + '-' + choice.theme + '-' + choice.dark.selected
+        );
+      }
+      expect(new Set(samples.map((sample) => sample.text)).size, name + ' text').toBe(3);
+      expect(new Set(samples.map((sample) => sample.border)).size, name + ' edge').toBe(3);
+      if (corner) {
+        expect(
+          new Set(samples.map((sample) => sample.corner?.join('/'))).size,
+          name + ' handle'
+        ).toBe(3);
+      }
+      if (mask) {
+        expect(samples[1]!.mask).not.toBe(samples[0]!.mask);
+        expect(samples[2]!.mask).toBe(samples[1]!.mask);
+      }
+      await original.dispose();
+      await writeFile(
+        info.outputPath('palette-' + name + '.json'),
+        JSON.stringify({ position, samples })
+      );
+    };
+
+    // The saved-document fixture registers only this temporary site's origin in this profile.
+    await withViewer(
+      context,
+      extensionId,
+      hostOrigin,
+      { viewport, locale: 'en', theme: 'light' },
+      info,
+      async ({ viewer }) => {
+        const panel = ui(viewer, 'web-snapshot-viewer.toolbar');
+        const text = viewer.frameLocator('iframe').first().locator('#authored-text');
+        await exercise({
+          name: 'snapshot',
+          panel,
+          focus: ui(viewer, 'web-snapshot-viewer.mode-tabs').getByRole('tab', { selected: true }),
+          text: panel.locator('[data-testid="snapshot-metadata"]'),
+          anchor: text,
+          content: async () => ({
+            source: await authoredStyle(text),
+            colors: await text.evaluate((node) => {
+              const style = getComputedStyle(node);
+              return [style.color, style.backgroundColor, style.colorScheme];
+            }),
+          }),
+        });
+      }
+    );
+
+    await publish(appearances[0]);
+    await settings.evaluate(async () => {
+      const { sniptale_settings: previous } = await chrome.storage.sync.get('sniptale_settings');
+      await chrome.storage.sync.set({
+        sniptale_settings: {
+          ...previous,
+          contentToolbar: {
+            ...previous?.contentToolbar,
+            pageControls: {
+              ...previous?.contentToolbar?.pageControls,
+              'capture-delay': true,
+              'capture-size': true,
+              'quick-actions': true,
+            },
+          },
+          pageLaunch: {
+            enabled: true,
+            hoverOnly: false,
+            corner: 'bottom-right',
+            quickActionsCorner: true,
+            quickActionsPopup: true,
+            quickActionsToolbar: true,
+          },
+        },
+      });
+    });
+    const page = await context.newPage();
+    await page.goto(hostOrigin);
+    await page.bringToFront();
+    await page.evaluate(() => {
+      const styles = document.createElement('style');
+      styles.textContent = [
+        'html[data-theme] { --sniptale-color-surface-panel: #ff00ff; --sniptale-color-overlay: lime;',
+        '--sniptale-launcher-panel: #ff00ff; --sniptale-color-text-primary: lime;',
+        '--sniptale-palette-dark-panel: #ff00ff; --sniptale-palette-light-panel: #ff00ff; }',
+        'html[data-theme=dark] body { color-scheme: dark; background: #101015; color: white; }',
+        'html[data-theme=light] body { color-scheme: light; background: white; color: #101015; }',
+        'button, input, [role=menu], .sniptale-toolbar { color: lime !important;',
+        'background: #ff00ff !important; border: 5px solid red !important; }',
+        '#annotation-target { position: absolute; left: 140px; top: 310px;',
+        'width: 160px; height: 50px; z-index: 5; }',
+      ].join('\n');
+      document.head.append(styles);
+      const target = document.createElement('button');
+      target.id = 'annotation-target';
+      target.textContent = 'Host target';
+      document.body.append(target);
+      document.documentElement.dataset['theme'] = 'dark';
+      localStorage.setItem('sniptale-theme-preference', 'host');
+      localStorage.setItem('sniptale-interface-palettes', 'host-palettes');
+      localStorage.setItem('sniptale-palette-paint-hint', 'host-paint');
+    });
+    const site = () =>
+      page.evaluate(() => {
+        const target = document.getElementById('annotation-target')!;
+        const style = getComputedStyle(target);
+        return {
+          theme: document.documentElement.dataset['theme'],
+          body: getComputedStyle(document.body).backgroundColor,
+          storage: Object.entries(localStorage).sort(),
+          source: document.querySelector('main')!.innerHTML,
+          target: [target.textContent, style.backgroundColor, style.color, style.borderTopColor],
+          scroll: [scrollX, scrollY],
+        };
+      });
+    const tabId = await settings.evaluate(async (url) => {
+      const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+      if (tab?.id === undefined) throw new Error('Registered content tab unavailable');
+      return tab.id;
+    }, page.url());
+    const launcher = page.locator('#sniptale-page-launcher');
+    const actions = launcher.getByRole('button', { name: 'Quick actions' });
+    const runtime = page.locator('#sniptale-extension-root');
+    await actions.click();
+    const menu = launcher.getByRole('menu');
+    const item = menu.getByRole('menuitem').first();
+    await expect(runtime).toHaveCount(0);
+    await exercise({
+      name: 'launcher',
+      panel: menu,
+      focus: item,
+      text: item,
+      shell: launcher.locator('.group'),
+      anchor: actions,
+      content: site,
+    });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await settings.evaluate(() =>
+      chrome.storage.local.set({ 'sniptale-theme-preference': 'system' })
+    );
+    await checkPanel(menu, appearances[0]);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await checkPanel(menu, appearances[2]);
+    await expect(item).toBeFocused();
+    await expect(runtime).toHaveCount(0);
+    await publish(appearances[2]);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await actions.click();
+    await checkPanel(menu, appearances[2]);
+    await page.keyboard.press('Escape');
+    await launcher.getByRole('button', { name: 'Open page toolbar' }).click();
+    const toolbar = ui(page, 'content.toolbar.root');
+    await expect(toolbar).toBeVisible();
+    await expect(launcher).toHaveCount(0);
+    const quick = ui(page, 'content.quick-actions.trigger');
+    await quick.click();
+    const dropdown = ui(page, 'content.quick-actions.dropdown').locator('.sniptale-popover-menu');
+    const action = dropdown.locator('.sniptale-toolbar-menu-item').first();
+    await exercise({
+      name: 'toolbar',
+      panel: dropdown,
+      shell: toolbar,
+      focus: action,
+      text: action,
+      anchor: quick,
+      content: site,
+    });
+    await page.keyboard.press('Escape');
+    await expect(dropdown).toHaveCount(0);
+    await quick.click();
+    await checkPanel(dropdown, appearances[2]);
+    await page.keyboard.press('Escape');
+
+    const mode = async (id: 'cursor' | 'highlighter') => {
+      await ui(page, 'content.toolbar.mode-selector-button').click();
+      await ui(page, 'content.toolbar.mode-option.' + id).click();
+    };
+    await mode('cursor');
+    await ui(page, 'content.toolbar.timer-button').click();
+    const timer = ui(page, 'content.toolbar.timer-menu');
+    await timer.getByRole('menuitemradio', { name: /^No delay(?:\s|$)/u }).click();
+    await expect(timer).toBeHidden();
+
+    // Show an editable recording region without authorizing or starting a recording.
+    const regionVisibility = (show: boolean) =>
+      settings.evaluate(
+        ({ tabId, show }) =>
+          chrome.tabs.sendMessage(
+            tabId,
+            show
+              ? {
+                  type: 'SHOW_REGION_SELECTOR',
+                  regionSelectionCapabilityToken: crypto.randomUUID(),
+                  regionSelectionRequestGeneration: crypto.randomUUID(),
+                  regionSelectionRequestId: crypto.randomUUID(),
+                }
+              : { type: 'HIDE_REGION_SELECTOR' }
+          ),
+        { tabId, show }
+      );
+    const dimensions = (panel: Locator, frame: Locator) => async () => ({
+      site: await site(),
+      width: await panel.locator('#sniptale-width-input').inputValue(),
+      height: await panel.locator('#sniptale-height-input').inputValue(),
+      line: await frame.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return style.outlineStyle === 'none' ? style.borderTopColor : style.outlineColor;
+      }),
+    });
+    const region = page.locator('#sniptale-region');
+    const size = page.locator('#sniptale-region-selector-root .sniptale-content-size-tooltip');
+    await regionVisibility(true);
+    await expect(region).toHaveCSS('border-top-style', 'dashed');
+    const input = size.locator('#sniptale-width-input');
+    await input.fill('400');
+    await input.press('Enter');
+    await expect(region).toHaveCSS('width', '400px');
+    await exercise({
+      name: 'region',
+      panel: size,
+      anchor: region,
+      focus: input,
+      text: input,
+      mask: ui(page, 'content.region-mask').first(),
+      corner: region.locator('[data-corner="se"]'),
+      content: dimensions(size, region),
+    });
+    await regionVisibility(false);
+    await expect(size).toHaveCount(0);
+    await regionVisibility(true);
+    await checkPanel(size, appearances[2]);
+    await regionVisibility(false);
+    await expect(size).toHaveCount(0);
+
+    await page.evaluate(() => {
+      document.documentElement.dataset['theme'] = 'light';
+    });
+    const selection = page.locator('.sniptale-selection-container');
+    const crop = selection.locator('.sniptale-selection-toolbar');
+    const frame = selection.locator('.sniptale-selection-final-frame');
+    const startCrop = async (inspectDrag: boolean) => {
+      await ui(page, 'content.toolbar.capture-selection-button').click();
+      await expect(selection).toBeVisible();
+      await page.mouse.move(350, 180);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(710, 370, { steps: 5 });
+        if (inspectDrag) {
+          const canvas = selection.locator('.sniptale-selection-drag-overlay');
+          await expect(canvas).toBeVisible();
+          const pixels = () =>
+            canvas.evaluate((node: HTMLCanvasElement) => {
+              const brush = node.getContext('2d')!;
+              const pixel = (x: number, y: number) =>
+                Array.from(brush.getImageData(x, y, 1, 1).data);
+              return { outside: pixel(5, 5), inside: pixel(500, 240) };
+            });
+          const before = await site();
+          const samples = [];
+          for (const choice of appearances) {
+            await publish(choice);
+            await expect(canvas).toHaveCSS('color-scheme', choice.theme);
+            await expect
+              .poll(() =>
+                canvas.evaluate((node) =>
+                  getComputedStyle(node)
+                    .getPropertyValue('--sniptale-color-surface-panel')
+                    .trim()
+                    .toLowerCase()
+                )
+              )
+              .toBe(choice.panel);
+            await expect.poll(async () => (await pixels()).outside[3]).toBeGreaterThan(0);
+            const sample = await pixels();
+            expect(sample.inside[3]).toBe(0);
+            expect(sample.outside[3]).toBeGreaterThan(0);
+            expect(await site()).toEqual(before);
+            samples.push(sample);
+          }
+          expect(samples[1]).not.toEqual(samples[0]);
+          expect(samples[2]).toEqual(samples[1]);
+          await writeFile(info.outputPath('palette-drag.json'), JSON.stringify(samples));
+        }
+      } finally {
+        await page.mouse.up();
+      }
+      await expect(crop).toBeVisible();
+      await ui(page, 'content.crop.mode.resize').click();
+      await expect(frame).toBeVisible();
+      expect(await frame.boundingBox()).toEqual({ x: 350, y: 180, width: 360, height: 190 });
+    };
+    const closeCrop = async () => {
+      await crop.locator('.sniptale-selection-size-cancel-button').click();
+      await expect(selection).toHaveCount(0);
+    };
+    await startCrop(true);
+    const width = crop.locator('#sniptale-width-input');
+    await exercise({
+      name: 'selection',
+      panel: crop,
+      anchor: frame,
+      focus: width,
+      text: width,
+      mask: selection.locator('.sniptale-shade-top'),
+      corner: frame.locator('[data-direction="se"]'),
+      content: dimensions(crop, frame),
+    });
+    await closeCrop();
+    await startCrop(false);
+    await checkPanel(crop, appearances[2]);
+    await closeCrop();
+
+    await mode('highlighter');
+    const target = (await page.locator('#annotation-target').boundingBox())!;
+    await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+    await expect(page.locator('.sniptale-frame-container')).toHaveCount(1);
+    const trigger = page.locator('.sniptale-frame-toolbar-trigger');
+    await expect
+      .poll(async () => {
+        await page.mouse.move(target.x - 3, target.y + 10);
+        return trigger.isVisible();
+      })
+      .toBe(true);
+    await trigger.click();
+    await page
+      .locator('.sniptale-action-toolbar:visible')
+      .getByRole('button', {
+        name: translate('content.callout.settingsTitle', 'en'),
+        exact: true,
+      })
+      .click();
+    await ui(page, 'content.interactive-frame.add-callout').click();
+    const card = page.locator('.sniptale-callout').last();
+    const comment = card.locator('[contenteditable="true"]').last();
+    await comment.fill('Authored annotation');
+    await comment.press('Escape');
+    await expect(card).toContainText('Authored annotation');
+    const panel = ui(page, 'content.callout-settings.popover');
+    const open = async () => {
+      await card.hover();
+      await page.locator('.sniptale-callout-settings-handle').last().click();
+      await expect(panel).toBeVisible();
+    };
+    const close = panel.getByRole('button', {
+      name: translate('content.callout.closeSettings', 'en'),
+      exact: true,
+    });
+    await open();
+    await exercise({
+      name: 'callout',
+      panel,
+      focus: close,
+      text: panel.locator('.sniptale-settings-popover-heading'),
+      anchor: card,
+      content: async () => ({
+        site: await site(),
+        comment: await card
+          .locator('[contenteditable]')
+          .last()
+          .evaluate((node) => {
+            const style = getComputedStyle(node);
+            return [
+              node.textContent,
+              style.fontFamily,
+              style.fontSize,
+              style.color,
+              style.backgroundColor,
+            ];
+          }),
+      }),
+    });
+    await close.click();
+    await expect(panel).toHaveCount(0);
+    await open();
+    await checkPanel(panel, appearances[2]);
+    await expect(card).toContainText('Authored annotation');
+  } finally {
+    await closeExtensionBrowser(instance);
+  }
+});

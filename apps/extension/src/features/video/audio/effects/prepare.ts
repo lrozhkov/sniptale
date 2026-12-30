@@ -15,6 +15,7 @@ interface RenderOptions {
   source: CanonicalAudioSource;
   processors: PreparedAudioProcessing;
   rate: number;
+  sourceSeconds?: ((outputSeconds: number) => number) | undefined;
   durationFrames: number;
   checkCancelled(): void;
   /** Scheduling differs by runtime. This callback does not change sample clocks or DSP values. */
@@ -74,7 +75,9 @@ function createRenderer(
     outputRing = sourceRing.map(() => new Float32Array(capacity));
   const sourceOutput = sourceRing.map(() => new Float32Array(AUDIO_DSP_QUANTUM)),
     placementOutput = sourceOutput.map(() => new Float32Array(AUDIO_DSP_QUANTUM));
-  let tempo = createTempoProcessor(CANONICAL_AUDIO_RATE, channels, options.rate);
+  const createTempo = () =>
+    createTempoProcessor(CANONICAL_AUDIO_RATE, channels, options.rate, options.sourceSeconds);
+  let tempo = createTempo();
   let sourceInputFrame = 0,
     placementInputFrame = 0,
     outputEnd = 0,
@@ -104,7 +107,7 @@ function createRenderer(
   function reset() {
     sourceKernel.reset();
     placementKernel.reset();
-    tempo = createTempoProcessor(CANONICAL_AUDIO_RATE, channels, options.rate);
+    tempo = createTempo();
     sourceInputFrame = 0;
     placementInputFrame = 0;
     outputEnd = 0;

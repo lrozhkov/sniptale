@@ -40,7 +40,8 @@ type ReviewInspectorListOpen = {
 };
 
 const TRACK_WORKSPACE_LIST_PANEL_SELECTOR =
-  '[data-ui="gallery.videoReview.trackWorkspace"] > [role="tabpanel"]';
+  '[data-ui="gallery.videoReview.trackWorkspace"] > [role="tabpanel"], ' +
+  '[data-ui="gallery.videoReview.trackWorkspace"] [data-track-panel]';
 
 function findListScrollContainer(trigger: HTMLElement): HTMLElement | null {
   return trigger.closest<HTMLElement>(
@@ -82,14 +83,17 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     context: typeof context;
     trigger?: HTMLElement;
   } | null>(null);
-  const openPreview = (trigger?: HTMLElement) => {
+  const [projectTab, setProjectTab] = useState<'preview' | 'sound'>('preview');
+  const openPreview = (trigger?: HTMLElement, tab: 'preview' | 'sound' = 'preview') => {
     (props.beforeAction ?? ((action) => action()))(() => {
       if (!previewReturn.current)
         previewReturn.current = { section, context, ...(trigger ? { trigger } : {}) };
+      setProjectTab(tab);
       explicitSection.current = 'preview';
       updateSection('preview');
     });
   };
+  const restoreTrigger = useRef<HTMLElement | undefined>(undefined);
   const closePreview = () => {
     const previous = previewReturn.current;
     if (!previous) return;
@@ -97,7 +101,7 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     explicitSection.current = previous.section;
     updateSection(previous.section);
     updateContext(previous.context);
-    if (previous.trigger?.isConnected) previous.trigger.focus({ preventScroll: true });
+    restoreTrigger.current = previous.trigger;
   };
   const shown =
     section === 'selected' && !props.selectionLabel
@@ -174,6 +178,12 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     if (scroll.current && (sectionChanged || section !== 'comments')) {
       scroll.current.scrollTop = 0;
     }
+    const trigger = restoreTrigger.current;
+    restoreTrigger.current = undefined;
+    if (trigger?.isConnected) {
+      trigger.focus({ preventScroll: true });
+      if (scroll.current?.contains(trigger)) trigger.scrollIntoView?.({ block: 'nearest' });
+    }
   }, [contextKey, section]);
   const previousSettings = useRef(props.settingsAvailable);
   const previousContextKey = useRef(contextKey);
@@ -247,6 +257,7 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     setSection,
     openFromList,
     consumeListOpen,
+    projectTab,
     openPreview,
     closePreview,
     scroll,
@@ -257,13 +268,19 @@ export type ReviewInspectorNavigation = ReturnType<typeof useReviewInspectorNavi
 
 type TrackViewSnapshot = Readonly<{ tab: 'list' | 'settings'; section?: string }>;
 
+/** Both video appearance tabs address the same track style and template target. */
+export function isSourceAppearanceSection(section: string | undefined) {
+  return section === 'header' || section === 'filter';
+}
+
 /** Mounted inspector preferences publish only to their local consumers, never to the editor root. */
 export function createReviewInspectorTrackView(
   beforeAction: ReviewBeforeAction = (action) => action(),
-  project = false
+  project = false,
+  projectTab: 'preview' | 'sound' = 'preview'
 ) {
   const initial: TrackViewSnapshot = project
-    ? { tab: 'settings', section: 'preview' }
+    ? { tab: 'settings', section: projectTab }
     : { tab: 'list' };
   const lanes = new Map<QuickEditTrack, TrackViewSnapshot>();
   const listeners = new Set<() => void>();
@@ -299,7 +316,12 @@ export function createReviewInspectorTrackView(
     sourceSettings: {
       read: () => {
         const { tab, section } = read('source');
-        return tab === 'settings' && section !== 'track-timing' && section !== 'preview';
+        return (
+          tab === 'settings' &&
+          section !== 'track-timing' &&
+          section !== 'preview' &&
+          section !== 'sound'
+        );
       },
       subscribe,
     },
@@ -353,7 +375,8 @@ export function reviewTimelineInspectorCommands(args: {
 /** Tracks the lane root used by Back; editor commands retain mutation and admission authority. */
 export function useReviewInspectorTrackNavigation(props: {
   styleLane?: boolean;
-  navigation: Pick<ReviewInspectorNavigation, 'shown' | 'setSection'>;
+  navigation: Pick<ReviewInspectorNavigation, 'shown' | 'setSection'> &
+    Partial<Pick<ReviewInspectorNavigation, 'projectTab'>>;
   selection: ReviewSelection;
   beforeAction: ReviewBeforeAction;
   cancelAnnotation: RefObject<(() => void) | null>;
@@ -374,9 +397,13 @@ export function useReviewInspectorTrackNavigation(props: {
   const project = useMemo(
     () =>
       settingsOpen
-        ? createReviewInspectorTrackView((action) => admission.current(action), true)
+        ? createReviewInspectorTrackView(
+            (action) => admission.current(action),
+            true,
+            navigation.projectTab
+          )
         : null,
-    [settingsOpen]
+    [settingsOpen, navigation.projectTab]
   );
   const styleLane = inspectorTrack === 'source' && props.styleLane;
   const view = styleLane ? styles : tracks;

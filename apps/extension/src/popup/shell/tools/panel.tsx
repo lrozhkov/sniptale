@@ -93,6 +93,8 @@ function ToolButton(props: {
       data-ui={props.tool.dataUi}
       disabled={Boolean(props.disabledReason)}
       data-popup-hint={props.disabledReason ?? hint}
+      data-hint-label={label}
+      data-hint-description={props.disabledReason ?? hint}
       onClick={() => props.onOpen(props.tool.mode)}
     >
       <span className={TOOL_ICON_CLASS_NAME}>
@@ -107,7 +109,10 @@ function ToolButton(props: {
         >
           {label}
         </span>
-        <span className="mt-0.5 line-clamp-2 block text-[10px] leading-3 text-[var(--sniptale-color-text-muted)]">
+        <span
+          data-hint-label={props.disabledReason ? undefined : hint}
+          className="mt-0.5 line-clamp-2 block text-[10px] leading-3 text-[var(--sniptale-color-text-muted)]"
+        >
           {hint}
         </span>
       </span>

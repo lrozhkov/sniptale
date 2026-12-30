@@ -311,14 +311,15 @@ it('distinguishes a pending model catalog from an empty catalog before requestin
   await open();
   const dialog = document.querySelector(inspectorSelector);
   const modelField = dialog?.querySelector<HTMLButtonElement>('button[data-state="loading"]');
+  const t = createTranslator('en');
   expect(modelField?.disabled).toBe(true);
-  expect(dialog?.textContent).not.toContain('Add a provider model');
-  expect(dialog?.textContent).not.toContain('Could not load models.');
+  expect(dialog?.textContent).not.toContain(t('scenario.editor.guideAiConfigure'));
+  expect(dialog?.textContent).not.toContain(t('scenario.editor.guideAiConfigurationFailed'));
 
   await act(async () => finishCatalog(emptyCatalog));
   expect(modelField?.getAttribute('data-state')).toBe('empty');
-  expect(modelField?.textContent).toContain('No available models');
-  expect(dialog?.textContent).toContain('Add a provider model');
+  expect(modelField?.textContent).toBe(t('aiModal.modelsNotAvailable'));
+  expect(dialog?.textContent).toContain(t('scenario.editor.guideAiConfigure'));
   expect(button('Get suggestions').disabled).toBe(true);
   expect(io.request).not.toHaveBeenCalled();
   expect(io.remember).not.toHaveBeenCalled();

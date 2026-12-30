@@ -15,6 +15,9 @@ afterEach(() => {
 });
 function fixture(canvasZIndex = 0) {
   const canvas = new Canvas(document.createElement('canvas'), { width: 200, height: 100 });
+  const host = document.createElement('div');
+  host.append(canvas.wrapperEl);
+  document.body.append(host);
   canvas.upperCanvasEl.style.zIndex = String(canvasZIndex);
   const disposed = vi.fn();
   const presentation = pendingPresentation(
@@ -29,6 +32,7 @@ function fixture(canvasZIndex = 0) {
   );
   cleanups.push(() => {
     presentation.cleanup();
+    host.remove();
     void canvas.dispose();
   });
   const overlay = canvas.wrapperEl.querySelector<HTMLElement>(
@@ -132,6 +136,8 @@ it('keeps pending feedback in viewport coordinates during offscreen source captu
 });
 
 it('shows pending feedback above the main canvas paint layer', () => {
-  const { overlay } = fixture(10);
+  const { canvas, overlay } = fixture(10);
+  expect(getComputedStyle(canvas.upperCanvasEl).zIndex).toBe('10');
   expect(Number(overlay.style.zIndex)).toBeGreaterThanOrEqual(10);
+  expect(canvas.wrapperEl.lastElementChild).toBe(overlay);
 });

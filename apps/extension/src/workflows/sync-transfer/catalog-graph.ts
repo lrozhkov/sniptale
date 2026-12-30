@@ -1,18 +1,28 @@
 import { parseMediaLibraryEntry } from '../../composition/persistence/media-library/read-guards';
+import { recordingHistoryBinding } from '../../composition/persistence/recordings/history-snapshot-ref';
 import { parsePortableMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
 import { parsePortableScenarioProjectMetadata } from '../media-hub-backup/v6/root-codecs/projects';
 import { parseScenarioAssetEntry } from '../../composition/persistence/scenario/read-guards';
-import type { parseSyncOperationText } from './wire-record';
+import { hashSyncText, type parseSyncOperationText } from './wire-record';
 
 type SyncOperation = Awaited<ReturnType<typeof parseSyncOperationText>>;
 
-/** A checked immutable physical attempt and its exact logical bytes. */
+interface CompactCatalogOperation {
+  operationSha256: string;
+  objects: { objectId: string; size: number; filename: string; mimeType: string }[];
+  mediaVersion?: string;
+  scenarioChildren?: [id: string, version: string][];
+}
+
+/** Checked physical attempt. A compact ancestor retains its exact bytes only in body. */
 export interface CatalogAttempt {
   operationText: string;
   operation: SyncOperation;
   recordKey: string;
   attemptId: string;
   objects: { objectId: string; remoteKey: string }[];
+  compact?: CompactCatalogOperation;
+  body?: Blob;
 }
 
 /** Physical alternatives belong to one exact logical operation. */
@@ -20,6 +30,7 @@ export interface CatalogOperation {
   operation: SyncOperation;
   operationText: string;
   attempts: CatalogAttempt[];
+  compact?: CompactCatalogOperation;
 }
 
 /** Blocked roots retain inspectable metadata but cannot authorize native admission. */
@@ -51,6 +62,25 @@ function operationRootKey(operation: SyncOperation): string {
   return syncCatalogRootKey(operation.rootKind, operation.rootId);
 }
 
+function consistentAttempts(first: CatalogAttempt, group: CatalogAttempt[]) {
+  if (group.length === 1) return true;
+  // Full records still require identical canonical text. Compare mixed records by the verified
+  // logical digest and the complete dependency and object projection, never by the empty text.
+  let summary: string | undefined;
+  let header: string | undefined;
+  for (const attempt of group) {
+    if (!attempt.compact) {
+      if (attempt.operationText !== first.operationText) return false;
+      continue;
+    }
+    summary ??= JSON.stringify(first.compact ?? summarizeCatalogOperation(first));
+    header ??= JSON.stringify({ ...first.operation, envelope: null });
+    if (JSON.stringify(attempt.compact) !== summary || JSON.stringify(attempt.operation) !== header)
+      return false;
+  }
+  return true;
+}
+
 function collectOperations(attempts: readonly CatalogAttempt[]) {
   const groups = new Map<string, CatalogAttempt[]>();
   for (const attempt of attempts) {
@@ -63,8 +93,8 @@ function collectOperations(attempts: readonly CatalogAttempt[]) {
   const quarantined: string[] = [];
   for (const id of [...groups.keys()].sort()) {
     const group = groups.get(id)!;
-    const first = group[0]!;
-    if (group.some((attempt) => attempt.operationText !== first.operationText)) {
+    const first = group.find((attempt) => !attempt.compact) ?? group[0]!;
+    if (!consistentAttempts(first, group)) {
       quarantined.push(id);
       continue;
     }
@@ -72,11 +102,19 @@ function collectOperations(attempts: readonly CatalogAttempt[]) {
     unique.set(id, {
       operation: first.operation,
       operationText: first.operationText,
-      attempts: [...physical.keys()].sort().map((key) => ({
-        ...physical.get(key)!,
-        operation: first.operation,
-        operationText: first.operationText,
-      })),
+      ...(first.compact ? { compact: first.compact } : {}),
+      attempts: [...physical.keys()].sort().map((key) => {
+        const row = physical.get(key)!;
+        return {
+          recordKey: row.recordKey,
+          attemptId: row.attemptId,
+          objects: row.objects,
+          operation: first.operation,
+          operationText: first.operationText,
+          ...(first.compact ? { compact: first.compact } : {}),
+          ...(first.compact && row.body ? { body: row.body } : {}),
+        };
+      }),
     });
   }
   return { unique, quarantined };
@@ -142,9 +180,23 @@ function relatedOperations(start: string, links: Map<string, string[]>): Set<str
 
 function hasUnresolvedDeletion(
   ids: readonly string[],
+  heads: readonly string[],
   operations: Map<string, CatalogOperation>
 ): boolean {
   const tombstones = ids.filter((id) => operations.get(id)!.operation.kind === 'delete');
+  if (!tombstones.length) return false;
+  // A single chain has no concurrent tombstones. Only the last explicit delete
+  // or restore matters. A merge still needs the branch-aware check below.
+  if (heads.length === 1 && ids.every((id) => operations.get(id)!.operation.parents.length <= 1)) {
+    let current = heads[0];
+    while (current !== undefined) {
+      const operation = operations.get(current)!.operation;
+      if (operation.kind === 'delete') return true;
+      if (operation.kind === 'restore') return false;
+      current = operation.parents[0];
+    }
+    return false;
+  }
   const restores = ids.filter((id) => operations.get(id)!.operation.kind === 'restore');
   const unresolved = new Set(tombstones);
   const parents = new Map<string, string[]>();
@@ -234,6 +286,84 @@ function immutableImageVersion(
   });
 }
 
+function immutableRecordingStreams(
+  operation: SyncOperation,
+  metadata: ReturnType<typeof parsePortableMediaMetadata>
+) {
+  const ids = new Set([metadata.originalObjectId]);
+  const streams = [];
+  for (const attachment of [
+    metadata.recording?.cursorAttachment,
+    metadata.recording?.eventsAttachment,
+  ]) {
+    if (!attachment) continue;
+    const { objectId, recordingId, descriptor } = attachment;
+    const object = operation.envelope?.objects.find((item) => item.objectId === objectId);
+    const digest = operation.objects.find((item) => item.objectId === objectId);
+    if (
+      ids.has(objectId) ||
+      object?.mimeType !== 'application/octet-stream' ||
+      object.size !== descriptor.totalBytes + 4 * descriptor.totalBlocks ||
+      digest?.sha256 !== descriptor.streamSha256
+    )
+      return null;
+    ids.add(objectId);
+    streams.push(recordingHistoryBinding(recordingId, descriptor, attachment));
+  }
+  if (operation.envelope?.objects.length !== ids.size || operation.objects.length !== ids.size)
+    return null;
+  return streams;
+}
+
+function originalMediaOwner(
+  entry: NonNullable<ReturnType<typeof parseMediaLibraryEntry>>,
+  metadata: ReturnType<typeof parsePortableMediaMetadata>
+) {
+  const { source } = entry;
+  switch (source.kind) {
+    case 'recording': {
+      const recording = metadata.recording?.entry;
+      return recording &&
+        source.recordingId === recording.id &&
+        entry.id === `recording:${recording.id}`
+        ? recording
+        : null;
+    }
+    case 'project-asset': {
+      const asset = metadata.projectAsset;
+      return asset &&
+        !asset.originMediaId &&
+        entry.id === `project-asset:${asset.id}` &&
+        source.projectAssetId === asset.id
+        ? asset
+        : null;
+    }
+    case 'project-export': {
+      const exported = metadata.projectExport;
+      if (
+        !exported ||
+        entry.kind !== 'export' ||
+        entry.id !== `export:${exported.id}` ||
+        source.exportId !== exported.id ||
+        source.projectId !== exported.projectId ||
+        entry.recordingGroup ||
+        JSON.stringify(entry.recordingMetadata) !== JSON.stringify(exported.recordingMetadata)
+      )
+        return null;
+      return { ...exported, mimeType: exported.mimeType ?? 'video/webm' };
+    }
+    case 'stored-asset':
+      return (entry.kind === 'video' || entry.kind === 'audio') &&
+        !entry.recordingMetadata &&
+        !entry.recordingGroup
+        ? entry
+        : null;
+    case 'screenshot':
+    case 'web-snapshot':
+      return null;
+  }
+}
+
 function immutableMediaVersion(operation: SyncOperation): string | null {
   if (operation.rootKind !== 'media' || operation.kind === 'delete' || !operation.envelope)
     return null;
@@ -255,23 +385,11 @@ function immutableMediaVersion(operation: SyncOperation): string | null {
     )
       return immutableImageVersion(operation, metadata, entry);
     const recording = metadata.recording?.entry;
-    const asset = metadata.projectAsset;
-    const sourceMatches =
-      entry?.source.kind === 'recording'
-        ? recording &&
-          entry.source.recordingId === recording.id &&
-          entry.id === `recording:${recording.id}`
-        : entry?.source.kind === 'project-asset' &&
-          asset &&
-          !asset.originMediaId &&
-          entry.id === `project-asset:${asset.id}` &&
-          entry.source.projectAssetId === asset.id;
-    const child = recording ?? asset;
+    const owner = entry && originalMediaOwner(entry, metadata);
     if (
       !entry ||
       entry.blob ||
-      !child ||
-      !sourceMatches ||
+      !owner ||
       entry.id !== operation.rootId ||
       entry.workspaceRevision !== 0 ||
       entry.imageContentState === 'edited' ||
@@ -281,6 +399,7 @@ function immutableMediaVersion(operation: SyncOperation): string | null {
           ![
             'entry',
             'projectAsset',
+            'projectExport',
             'recording',
             'originalObjectId',
             'savedIndependently',
@@ -292,15 +411,15 @@ function immutableMediaVersion(operation: SyncOperation): string | null {
       (item) => item.objectId === metadata.originalObjectId
     );
     const digest = operation.objects.find((item) => item.objectId === metadata.originalObjectId);
+    const streams = immutableRecordingStreams(operation, metadata);
     if (
       !object ||
       !digest ||
-      operation.envelope.objects.length !== 1 ||
-      operation.objects.length !== 1 ||
+      streams === null ||
       object.size !== entry.size ||
       object.mimeType !== entry.mimeType.split(';', 1)[0]!.trim().toLowerCase() ||
-      child.size !== entry.size ||
-      child.mimeType !== entry.mimeType
+      owner.size !== entry.size ||
+      owner.mimeType !== entry.mimeType
     )
       return null;
     const {
@@ -321,22 +440,32 @@ function immutableMediaVersion(operation: SyncOperation): string | null {
         ? immutable
         : {
             ...immutable,
-            source: { kind: 'project-asset', projectAssetId: asset!.id },
+            source: entry.source.kind === 'stored-asset' ? { kind: 'stored-asset' } : entry.source,
             ...(entry.recordingMetadata ? { recordingMetadata: entry.recordingMetadata } : {}),
             ...(entry.recordingGroup ? { recordingGroup: entry.recordingGroup } : {}),
           },
       asset: {
-        id: child.id,
-        createdAt: child.createdAt,
-        mimeType: child.mimeType,
-        size: child.size,
+        id: owner.id,
+        createdAt: owner.createdAt,
+        mimeType: owner.mimeType,
+        size: owner.size,
         ...(recording?.mediaMetadata ? { mediaMetadata: recording.mediaMetadata } : {}),
       },
       object: { sha256: digest.sha256, size: object.size, mimeType: object.mimeType },
+      ...(streams.length ? { streams } : {}),
     });
   } catch {
     return null;
   }
+}
+
+function mediaDigest(operation: SyncOperation): string | null {
+  const identity = immutableMediaVersion(operation);
+  return identity === null ? null : hashSyncText(identity);
+}
+
+function mediaVersion(entry: CatalogOperation) {
+  return entry.compact ? (entry.compact.mediaVersion ?? null) : mediaDigest(entry.operation);
 }
 
 /** Checked causal media heads can advance only while the original and its native lifetime remain unchanged. */
@@ -349,10 +478,11 @@ export function resolveSyncMediaDependency(
   if (requiredBasis.length !== 1 || admittedBasis.length !== 1) return false;
   const requiredId = requiredBasis[0]!;
   const admittedId = admittedBasis[0]!;
-  const required = operations.get(requiredId)?.operation;
+  const requiredEntry = operations.get(requiredId);
+  if (!requiredEntry) return false;
+  const required = requiredEntry.operation;
   const admitted = operations.get(admittedId)?.operation;
   if (
-    !required ||
     !admitted ||
     required.rootKind !== 'media' ||
     admitted.rootKind !== 'media' ||
@@ -364,66 +494,105 @@ export function resolveSyncMediaDependency(
   )
     return false;
   if (requiredId === admittedId) return true;
-  const version = immutableMediaVersion(required);
+  const version = mediaVersion(requiredEntry);
   if (version === null) return false;
   return compatibleDependencyAncestry(
     operations,
     admittedId,
     requiredId,
-    (operation) =>
-      operation.rootKind === 'media' &&
-      operation.rootId === mediaId &&
-      operation.spaceId === required.spaceId &&
-      immutableMediaVersion(operation) === version,
+    (entry) =>
+      entry.operation.rootKind === 'media' &&
+      entry.operation.rootId === mediaId &&
+      entry.operation.spaceId === required.spaceId &&
+      mediaVersion(entry) === version,
     false
   );
 }
 
-function immutableScenarioChildren(
-  operation: SyncOperation,
-  rootId: string,
-  childIds: readonly string[]
-): string | null {
+function scenarioChildVersions(
+  operation: SyncOperation
+): CompactCatalogOperation['scenarioChildren'] {
   if (
     operation.rootKind !== 'scenario-project' ||
-    operation.rootId !== rootId ||
     operation.kind === 'delete' ||
     !operation.envelope
   )
-    return null;
+    return undefined;
   try {
     const metadata = parsePortableScenarioProjectMetadata(operation.envelope.metadata);
-    if (metadata.entry.id !== rootId) return null;
-    const children = childIds.map((id) => {
-      const child = metadata.assets.find((asset) => asset.entry.id === id);
-      const entry = child && parseScenarioAssetEntry({ ...child.entry, assetId: 'portable' });
-      const object = operation.envelope?.objects.find((item) => item.objectId === child?.objectId);
-      const hash = operation.objects.find((item) => item.objectId === child?.objectId);
+    if (metadata.entry.id !== operation.rootId) return undefined;
+    const objects = new Map(operation.envelope.objects.map((item) => [item.objectId, item]));
+    const hashes = new Map(operation.objects.map((item) => [item.objectId, item.sha256]));
+    const children: [string, string][] = [];
+    for (const child of metadata.assets) {
+      const entry = parseScenarioAssetEntry({ ...child.entry, assetId: 'portable' });
+      const object = objects.get(child.objectId);
+      const sha256 = hashes.get(child.objectId);
       if (
-        !child ||
         !entry ||
-        entry.projectId !== rootId ||
+        entry.projectId !== operation.rootId ||
         !object ||
-        !hash ||
+        !sha256 ||
         entry.size !== object.size ||
         entry.mimeType.split(';', 1)[0]!.trim().toLowerCase() !== object.mimeType
       )
-        throw new Error('Required Scenario child is unavailable.');
+        continue;
       const {
         assetId: _physicalAssetId,
         galleryAssetId: _galleryAssetId,
         borrowedMediaId: _borrowedMediaId,
         ...identity
       } = entry;
-      return {
+      const version = JSON.stringify({
         entry: identity,
-        object: { sha256: hash.sha256, size: object.size, mimeType: object.mimeType },
-      };
-    });
-    return JSON.stringify(children);
+        object: { sha256, size: object.size, mimeType: object.mimeType },
+      });
+      children.push([entry.id, hashSyncText(version)]);
+    }
+    return children;
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+/** Project only graph comparison facts and the copy descriptors of a checked operation. */
+export function summarizeCatalogOperation(
+  attempt: CatalogAttempt,
+  operationSha256 = hashSyncText(attempt.operationText)
+): CompactCatalogOperation {
+  const { operation } = attempt;
+  const mediaVersion = mediaDigest(operation);
+  const scenarioChildren = scenarioChildVersions(operation);
+  return {
+    operationSha256,
+    objects: (operation.envelope?.objects ?? []).map(({ objectId, size, filename, mimeType }) => ({
+      objectId,
+      size,
+      filename,
+      mimeType,
+    })),
+    ...(mediaVersion ? { mediaVersion } : {}),
+    ...(scenarioChildren ? { scenarioChildren } : {}),
+  };
+}
+
+function immutableScenarioChildren(
+  entry: CatalogOperation,
+  rootId: string,
+  childIds: readonly string[]
+): string | null {
+  const { operation, compact } = entry;
+  if (
+    operation.rootKind !== 'scenario-project' ||
+    operation.rootId !== rootId ||
+    operation.kind === 'delete'
+  )
+    return null;
+  const versions = compact ? compact.scenarioChildren : scenarioChildVersions(operation);
+  if (!versions) return null;
+  const byId = new Map(versions);
+  if (!childIds.every((id) => byId.has(id))) return null;
+  return JSON.stringify(childIds.map((id) => byId.get(id)));
 }
 
 /** A causal Scenario successor is compatible only while every required child's identity and bytes remain unchanged. */
@@ -441,7 +610,7 @@ export function resolveSyncScenarioDependency(
   )
     return false;
   const requiredId = requiredBasis[0]!;
-  const required = operations.get(requiredId)?.operation;
+  const required = operations.get(requiredId);
   if (!required) return false;
   const version = immutableScenarioChildren(required, rootId, childIds);
   if (version === null) return false;
@@ -449,9 +618,9 @@ export function resolveSyncScenarioDependency(
     operations,
     admittedBasis[0]!,
     requiredId,
-    (operation) =>
-      operation.spaceId === required.spaceId &&
-      immutableScenarioChildren(operation, rootId, childIds) === version,
+    (entry) =>
+      entry.operation.spaceId === required.operation.spaceId &&
+      immutableScenarioChildren(entry, rootId, childIds) === version,
     true
   );
 }
@@ -461,7 +630,7 @@ function compatibleDependencyAncestry(
   operations: ReadonlyMap<string, CatalogOperation>,
   admittedId: string,
   requiredId: string,
-  compatible: (operation: SyncOperation) => boolean,
+  compatible: (entry: CatalogOperation) => boolean,
   refuseUnrelatedRoot: boolean
 ): boolean {
   const pending = [admittedId];
@@ -471,8 +640,9 @@ function compatibleDependencyAncestry(
     const id = pending.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    const operation = operations.get(id)?.operation;
-    if (!operation || !compatible(operation)) return false;
+    const entry = operations.get(id);
+    if (!entry || !compatible(entry)) return false;
+    const { operation } = entry;
     if (id === requiredId) reachesRequired = true;
     else {
       if (refuseUnrelatedRoot && operation.parents.length === 0) return false;
@@ -496,7 +666,7 @@ function fillRootState(roots: Map<string, CatalogRoot>, operations: Map<string, 
     const root = roots.get(key)!;
     root.heads = ids.filter((id) => !superseded.has(id)).sort();
     root.conflict = root.heads.length > 1;
-    root.deleted = hasUnresolvedDeletion(ids, operations);
+    root.deleted = hasUnresolvedDeletion(ids, root.heads, operations);
   }
   for (const root of roots.values()) {
     const unavailable = new Set<string>();

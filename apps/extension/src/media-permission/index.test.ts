@@ -8,8 +8,18 @@ const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   acquire: vi.fn(),
   stop: vi.fn(),
+  disposeTheme: vi.fn(),
+  theme: vi.fn((theme: string, root: HTMLElement) => {
+    root.dataset['theme'] = theme;
+  }),
   query: vi.fn(),
   openSettings: vi.fn(),
+}));
+vi.mock('../ui/theme', () => ({
+  initializeAppTheme: (theme: string, root: HTMLElement) => {
+    mocks.theme(theme, root);
+    return mocks.disposeTheme;
+  },
 }));
 vi.mock('../platform/navigation/extension-pages', () => ({
   openMediaPermissionSettingsPage: mocks.openSettings,
@@ -128,6 +138,7 @@ it.each(['audioinput', 'videoinput'] as const)(
       audio: deviceKind === 'audioinput',
       video: deviceKind === 'videoinput',
     });
+    expect(mocks.theme).toHaveBeenCalledExactlyOnceWith('dark', document.documentElement);
     expect(document.documentElement.dataset['theme']).toBe('dark');
     expect(document.querySelector('main')!.hidden).toBe(false);
     expect(document.querySelector('h1')!.textContent).toContain(
@@ -142,6 +153,8 @@ it.each(['audioinput', 'videoinput'] as const)(
     expect(mocks.stop).toHaveBeenCalledOnce();
     expect(port.postMessage).toHaveBeenLastCalledWith({ status: 'cancelled' });
     window.dispatchEvent(new Event('unload'));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(mocks.disposeTheme).toHaveBeenCalledOnce();
     expect(port.close).toHaveBeenCalledOnce();
   }
 );
@@ -150,6 +163,7 @@ it('ignores foreign, malformed, and portless bootstrap messages', () => {
   deliver(bootstrap, null);
   deliver({ ...bootstrap, theme: 'invalid' });
   window.dispatchEvent(new MessageEvent('message', { data: bootstrap, source: window }));
+  expect(mocks.theme).not.toHaveBeenCalled();
   expect(mocks.send).not.toHaveBeenCalled();
 });
 

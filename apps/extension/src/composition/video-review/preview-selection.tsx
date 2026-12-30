@@ -165,7 +165,7 @@ export function PreviewGrip({
           width={width}
           height={height}
           rx={kind === 'point' ? width / 2 : kind === 'corner' ? 1.5 : 3}
-          fill={active ? selectionColor : '#fff'}
+          fill={active ? selectionColor : 'var(--sniptale-color-marker-ink)'}
           stroke={selectionColor}
           strokeWidth={metrics.border}
         />

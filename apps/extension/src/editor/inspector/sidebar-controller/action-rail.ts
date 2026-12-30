@@ -20,7 +20,7 @@ import type { EditorDocumentOpenPort } from '../../document/file-actions/ports';
 
 type EditorActionRailController = Pick<
   ImageEditorController,
-  'exportDocument' | 'insertImage' | 'loadDocument' | 'openImage' | 'renderToDataUrl'
+  'exportDocument' | 'insertImage' | 'loadDocument' | 'openImage' | 'renderForExport'
 > &
   EditorDocumentOpenPort;
 
@@ -42,7 +42,7 @@ async function saveRenderedEditorImage(
     loadSettings(),
     loadEditorExportSettings(),
   ]);
-  const dataUrl = controller.renderToDataUrl({
+  const dataUrl = await controller.renderForExport({
     format: exportSettings.imageFormat,
     quality: exportSettings.imageQuality,
   });

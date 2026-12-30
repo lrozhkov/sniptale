@@ -327,6 +327,7 @@ export function ReviewInspectorDetailDrawer(props: {
   onRelease?: (() => void) | undefined;
   previous?: (() => void) | undefined;
   next?: (() => void) | undefined;
+  titleActions?: ReactNode;
   chrome?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
@@ -466,9 +467,10 @@ export function ReviewInspectorDetailDrawer(props: {
           disabled={backDisabled}
           onBack={close}
         />
-        <div className="min-w-0 flex-1">
+        <div className="review-detail-heading min-w-0 flex-1">
           <h2
             id={titleId}
+            aria-label={fullTitle}
             className="review-detail-title"
             data-has-parent={parentTitle ? 'true' : undefined}
             data-popup-hint={fullTitle}
@@ -524,6 +526,7 @@ export function ReviewInspectorDetailDrawer(props: {
             </ContentToolbarButton>
           </div>
         ) : null}
+        {props.titleActions}
         <PresetDrawerHeaderActions hasSections={props.hasSections} />
       </header>
       <div className="review-preset-chrome" ref={setChromeNode}>

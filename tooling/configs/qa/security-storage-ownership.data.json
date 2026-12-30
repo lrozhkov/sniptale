@@ -2,6 +2,20 @@
   "$comment": "Sensitive storage ownership policy. Add entries only for committed security-reviewed storage owners.",
   "secretStorageOwners": [
     {
+      "file": "apps/extension/src/composition/persistence/recordings/render-trust.ts",
+      "owner": "render-server-trust",
+      "justification": "The extension stores the non-extractable installation key and public pairing record for recovery after a browser restart.",
+      "reviewNote": "Allow only the render-server-trust installation record. Check the current revision before approval. Revoke with a new revision and no key. Exclude derived keys, comparison codes, tickets and media.",
+      "storageWrites": [
+        {
+          "sink": "tx.objectStore(STATE_MANAGER_STORE).put",
+          "keys": [
+            "STATE_MANAGER_STORE"
+          ]
+        }
+      ]
+    },
+    {
       "file": "apps/extension/src/composition/persistence/ai-settings/core.ts",
       "owner": "shared-ai-storage",
       "justification": "The public AI settings persistence owner coordinates graph deletion that rewrites the encrypted provider-secret map.",
@@ -114,8 +128,8 @@
     {
       "file": "apps/extension/src/composition/persistence/remote-connection/store.ts",
       "owner": "remote-connection",
-      "justification": "The native connection owner stores exact lifecycle metadata and context-bound encrypted WebDAV credentials.",
-      "reviewNote": "Persist exact metadata and either a transparent non-exportable random CryptoKey with context-bound envelope or a protected profile-bound envelope without a local key. No plaintext, exported WebDAV key or derived key persists. Native gate and checked writer admission apply to credential writes. Preserve AAD, identity CAS, erasure and export exclusions.",
+      "justification": "The native connection owner stores exact lifecycle metadata and context-bound encrypted WebDAV or S3 credentials.",
+      "reviewNote": "Persist exact metadata and either a transparent non-exportable random CryptoKey with context-bound envelope or a protected profile-bound envelope without a local key. No plaintext, exported provider key or derived key persists. Native gate and checked writer admission apply to credential writes. Preserve AAD, identity CAS, erasure and export exclusions.",
       "storageWrites": [
         {
           "sink": "tx.objectStore(SYNC_CONNECTION_STORE).put",
@@ -552,7 +566,7 @@
     {
       "file": "apps/extension/src/composition/persistence/remote-connection/store.ts",
       "owner": "remote-connection",
-      "justification": "The native connection owner stores exact lifecycle metadata and context-bound encrypted WebDAV credentials.",
+      "justification": "The native connection owner stores exact lifecycle metadata and context-bound encrypted WebDAV or S3 credentials.",
       "reviewNote": "Persist only validated connection metadata, a non-exportable random AES-GCM CryptoKey and its version 2 encrypted envelope. Never persist plaintext credentials, exported key material or derived headers. Exclude all connection rows from backup, Settings transfer, sync, logs and diagnostics. Verified local-data erasure removes this store even when preferences remain. Transparent local encryption does not protect a compromised browser profile.",
       "storageWrites": [
         {

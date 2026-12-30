@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isHarnessInventoryOnlyFile } from '../qa/composition/scope/qa-scope.mjs';
 
 const CONTROL_ROOTS = Object.freeze([
+  '.github/actions',
   '.github/workflows',
   '.husky',
   'tooling/ci',

@@ -15,7 +15,7 @@ import { SaveBeforeClosing } from './project-controls';
 import { ReviewUnavailableSources } from './project-sources';
 import { translate } from '../../platform/i18n';
 import { ReviewButton, reviewIconButtonClassName } from './controls';
-import { reviewErrorMessage, ReviewFeedback } from './feedback';
+import { reviewErrorMessage, ReviewFeedbackHost, ReviewIssue } from './feedback';
 import { prepareReviewCheckpointExit } from './inspector-binding';
 import { reviewDocumentCommand, reviewKeyboardTarget, reviewOwnsKeys } from './keyboard-context';
 import { ReviewSequenceInsertButton } from './sequence-controls';
@@ -250,7 +250,8 @@ function EmptyProject({
     try {
       await command();
     } catch {
-      if (isCurrent()) setFailure(reviewErrorMessage(session.getSnapshot().error));
+      // The session already presents a storage or conflict issue with its recovery actions.
+      if (isCurrent() && !session.getSnapshot().error) setFailure(reviewErrorMessage(null));
     } finally {
       if (isCurrent()) {
         running.current = false;
@@ -345,6 +346,7 @@ function EmptyProject({
             saving: !!saving,
             busy,
             onChange: session.setAutosaveEnabled,
+            onRetry: () => void run(session.saveBuffered),
             onReload: () => run(session.reload),
           }}
         />
@@ -376,12 +378,13 @@ function EmptyProject({
           }}
         />
       )}
-      <ReviewFeedback
-        message={failure}
-        originalFeedback={null}
-        onDismiss={() => setFailure(null)}
-      />
-      <div className="flex min-h-0 flex-1 overflow-y-auto p-6">
+      {failure && (
+        <ReviewIssue id="empty" tone="error" priority="save" onDismiss={() => setFailure(null)}>
+          {failure}
+        </ReviewIssue>
+      )}
+      <div className="@container/player relative flex min-h-0 flex-1 overflow-y-auto p-6">
+        <ReviewFeedbackHost />
         <div className="m-auto flex flex-col items-center gap-4 py-4">
           {current.sequence &&
             current.sequence.sources.length > 0 &&

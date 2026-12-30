@@ -172,11 +172,22 @@ export function parseUnitAttemptReport(value, expectedFiles = null) {
   return value;
 }
 
+function hasTimeoutStack(error, expectedName) {
+  if (typeof error.stack !== 'string' || error.stack.length === 0) return false;
+  // Sealed schemaVersion 1 records from Vitest 5.0.x use Error; 5.1+ uses dedicated classes.
+  if (error.name === 'Error') return true;
+  const header = `${expectedName}: ${error.message}`;
+  return error.stack === header || error.stack.startsWith(`${header}\n`);
+}
+
 function exactTimeout(error, testTimeout) {
-  if (error.name !== 'Error' || error.assertion) return false;
+  if (error.assertion) return false;
   const match = TIMEOUT.exec(error.message) ?? WAITING_TIMEOUT.exec(error.message);
   if (!match) return false;
   const hook = match[1] === 'Hook';
+  const expectedName = hook ? 'HookTimeoutError' : 'TestTimeoutError';
+  if (error.name !== expectedName && error.name !== 'Error') return false;
+  if (!hasTimeoutStack(error, expectedName)) return false;
   return (
     match[3] === (hook ? 'hook' : 'test') &&
     match[4] === (hook ? 'hookTimeout' : 'testTimeout') &&
@@ -188,8 +199,14 @@ function exactTimeout(error, testTimeout) {
 export function isTimeoutOnlyFile(file) {
   if (file.state !== 'failed') return false;
   const suites = [...file.errors, ...file.suiteErrors];
+  const testErrorCount = file.tests.reduce((count, test) => count + test.errors.length, 0);
+  if (suites.length + testErrorCount === 0) return false;
   return (
     suites.every((error) => exactTimeout(error, null)) &&
-    file.tests.every((test) => test.errors.every((error) => exactTimeout(error, test.timeout)))
+    file.tests.every(
+      (test) =>
+        (test.state !== 'failed' || test.errors.length > 0) &&
+        test.errors.every((error) => exactTimeout(error, test.timeout))
+    )
   );
 }

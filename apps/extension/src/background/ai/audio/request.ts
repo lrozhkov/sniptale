@@ -13,6 +13,7 @@ import {
   type AudioTranscriptResult,
   AUDIO_OUTPUT_MAX_BYTES,
   isAudioSourceJobScope,
+  isAudioDraftJobScope,
   isProjectAudioJobScope,
   type AudioJobStart,
 } from '../../../contracts/ai/audio';
@@ -229,7 +230,10 @@ export async function requestTranscription(
 
 /** Editor callers retain their real source scope and existing coordinator admission. */
 export async function requestAudio(args: AudioRequest) {
-  if (isProjectAudioJobScope(args.request.scope) && !args.beforeSend)
+  if (
+    !args.beforeSend &&
+    (isProjectAudioJobScope(args.request.scope) || isAudioDraftJobScope(args.request.scope))
+  )
     throw new Error('unauthorized');
   if (args.request.operation === 'transcription') {
     return {

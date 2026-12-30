@@ -17,7 +17,10 @@ import {
   setAnchoredReviewWebcamTransition,
   setReviewWebcamDisplayHiddenRange,
 } from '../../features/video/review/webcam-anchors';
-import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import {
+  reviewSegmentResultTime,
+  type ReviewTimeSegment,
+} from '../../features/video/review/time-segment';
 import { reviewInsertionRange, reviewInsertionTarget } from './range-placement';
 import {
   reviewCommandInsertion,
@@ -262,7 +265,7 @@ function resolveWebcamPositionResultTime(
       (position.time < part.sourceEnd || (part === last && position.time <= part.sourceEnd))
   );
   if (!segment || segment.kind === 'cut') return null;
-  return segment.resultStart + (position.time - segment.sourceStart) / segment.rate;
+  return reviewSegmentResultTime(segment, position.time);
 }
 
 /** Pure domain move shared between drag draft preview and committed webcam position moves. */
@@ -771,7 +774,9 @@ function useReviewWebcamAcquisition(
   // A grouped camera belongs to a sequence track. Reopening or removing it must not
   // also create a private webcam attachment through the earlier single-video path.
   const discover =
-    formatVersion !== 5 && (!args.previewSource || !('url' in args.previewSource.file));
+    formatVersion !== 5 &&
+    formatVersion !== 7 &&
+    (!args.previewSource || !('url' in args.previewSource.file));
   useEffect(() => {
     const abort = new AbortController();
     setFailed(false);

@@ -42,6 +42,10 @@ vi.mock('@sniptale/platform/browser/tabs', async (importOriginal) => ({
     get: (...args: unknown[]) => browserTabsGetMock(...args),
   },
 }));
+vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sniptale/platform/browser/runtime')>()),
+  runtimeInfo: { getURL: (path: string) => `chrome-extension://test/${path}` },
+}));
 
 vi.mock('../../../../features/tab-capabilities/url', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../features/tab-capabilities/url')>()),
@@ -184,6 +188,37 @@ it('rejects quick actions without page access before handler side effects', asyn
     error: 'Page access is required.',
     success: false,
   });
+});
+
+it('uses a registered Library viewer without requesting content page access', async () => {
+  const args = createRouteArgs();
+  const url =
+    'chrome-extension://test/apps/extension/src/web-snapshot-viewer/index.html?snapshotId=one';
+  isOwnedSnapshotViewerPageMock.mockImplementation((candidate) => candidate === url);
+  browserTabsGetMock.mockResolvedValue({
+    id: 42,
+    url: 'chrome-extension://test/apps/extension/src/gallery/index.html',
+  });
+  args.webSnapshotViewerPorts.set(42, {
+    port: { sender: { documentId: 'snapshot', frameId: 3, url } },
+  });
+  const message = { type: 'TRIGGER_QUICK_ACTION', actionId: 'viewer-action' } as const;
+  routeCaptureMessage({ ...args, message });
+  await flushRouteAsync();
+  expect(handleTriggerQuickActionMock).toHaveBeenCalledOnce();
+  routeCaptureMessage({ ...args, message });
+  args.webSnapshotViewerPorts.set(42, {
+    port: { sender: { documentId: 'replacement', frameId: 7, url } },
+  });
+  await flushRouteAsync();
+  args.webSnapshotViewerPorts.clear();
+  routeCaptureMessage({ ...args, message });
+  await flushRouteAsync();
+  expect(handleTriggerQuickActionMock).toHaveBeenCalledOnce();
+  expect(args.sendResponse).toHaveBeenCalledTimes(2);
+  expect(args.sendResponse).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+  expect(ensureActivePageAccessRuntimeMock).not.toHaveBeenCalled();
+  expect(waitForContentToolbarReadyMock).not.toHaveBeenCalled();
 });
 
 it('waits for the toolbar bridge before dispatching a tab quick action', async () => {

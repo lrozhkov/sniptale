@@ -10,7 +10,7 @@
   margin-block-start: var(--sniptale-disclosure-gap, 8px);
 }
 /* Layout containers own the gap. Sibling margins would offset the second column. */
-:is(.sniptale-inspector-columns, .sniptale-parameter-stack)
+:is(.sniptale-inspector-columns, .sniptale-inspector-column, .sniptale-parameter-stack)
   > .sniptale-disclosure
   + .sniptale-disclosure {
   margin-block-start: 0;
@@ -36,11 +36,15 @@ details.sniptale-disclosure > summary,
   border-radius: var(--sniptale-control-radius, 6px);
   background: transparent;
   list-style: none;
-  cursor: pointer;
+  cursor: var(--sniptale-action-cursor, pointer);
   font: 600 13px / 20px var(--sniptale-control-font-family);
   letter-spacing: -0.01em;
-  color: var(--sniptale-color-text-primary);
+  color: var(--sniptale-color-text-secondary);
   user-select: none;
+}
+details.sniptale-disclosure:not([open]) > summary:not(:hover, :focus-visible),
+.sniptale-disclosure-trigger[aria-expanded='false']:not(:hover, :focus-visible) {
+  color: var(--sniptale-color-text-muted);
 }
 .sniptale-disclosure > summary::-webkit-details-marker {
   display: none;
@@ -58,7 +62,7 @@ details.sniptale-disclosure > summary,
 .sniptale-disclosure > summary > svg,
 .sniptale-disclosure-trigger > svg {
   flex: none;
-  color: var(--sniptale-color-text-secondary);
+  color: inherit;
 }
 .sniptale-disclosure > summary > svg:last-child,
 .sniptale-disclosure-trigger > svg:last-child {
@@ -73,7 +77,9 @@ details.sniptale-disclosure > summary,
   color: var(--sniptale-color-accent);
 }
 details.sniptale-disclosure > summary:hover,
-.sniptale-disclosure-trigger:hover {
+.sniptale-disclosure-trigger:hover,
+details.sniptale-disclosure > summary:focus-visible,
+.sniptale-disclosure-trigger:focus-visible {
   background: transparent;
   color: var(--sniptale-color-accent);
 }
@@ -111,7 +117,6 @@ details.sniptale-disclosure > summary:hover,
 .sniptale-disclosure-trigger {
   width: 100%;
   border: 0;
-  font: inherit;
   text-align: start;
 }
 
@@ -144,7 +149,7 @@ details.sniptale-disclosure > summary:hover,
   text-overflow: ellipsis;
   white-space: nowrap;
   color: inherit;
-  font-weight: 600;
+  font-weight: inherit;
 }
 
 .sniptale-disclosure[data-summary-layout='inline'] .sniptale-disclosure-value {
@@ -183,10 +188,25 @@ details.sniptale-disclosure > summary:hover,
   display: none;
 }
 .sniptale-disclosure-header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  padding-inline-end: 28px;
+}
+/* Keep the chevron on the summary's usual axis, even beside multiple independent actions. */
+.sniptale-disclosure-header > details > summary > svg:last-child {
+  position: absolute;
+  inset-inline-end: 8px;
+  inset-block-start: calc(50% - 8px);
+}
+.sniptale-disclosure-header > details > summary::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 28px;
 }
 .sniptale-disclosure-header > details {
   flex: 1;
@@ -197,7 +217,6 @@ details.sniptale-disclosure > summary:hover,
   flex: none;
   align-items: center;
   gap: 2px;
-  padding-inline-end: 4px;
 }
 
 /* Nested disclosures stay on the parent surface without double horizontal inset. */
@@ -214,7 +233,7 @@ details.sniptale-disclosure > summary:hover,
 .sniptale-disclosure > :not(.sniptale-disclosure-header) .sniptale-disclosure > summary {
   min-height: 30px;
   gap: 6px;
-  padding: 4px 6px 4px 4px;
+  padding: 4px 6px 4px 0;
 }
 .sniptale-disclosure > :not(.sniptale-disclosure-header) .sniptale-disclosure > summary:hover {
   background: var(--sniptale-color-surface-hover);
@@ -227,8 +246,13 @@ details.sniptale-disclosure > summary:hover,
   overflow-wrap: break-word;
   hyphens: auto;
 }
-.sniptale-disclosure > :not(.sniptale-disclosure-header) .sniptale-disclosure-actions {
-  padding-inline-end: 0;
+.sniptale-disclosure
+  > :not(.sniptale-disclosure-header)
+  .sniptale-disclosure-header
+  > details
+  > summary
+  > svg:last-child {
+  inset-inline-end: 6px;
 }
 .sniptale-disclosure
   > :not(.sniptale-disclosure-header)

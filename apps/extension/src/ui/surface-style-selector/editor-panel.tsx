@@ -4,12 +4,13 @@ import { translate } from '../../platform/i18n';
 import { CompactPaintSelector } from '../paint-selector';
 import type { SurfaceStyleSelectorProps } from './types';
 
+const BUTTON_BASE =
+  'min-h-8 rounded-[8px] border px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45';
 const BUTTON_CLASS_NAME = [
-  'min-h-8 rounded-[8px] border px-3 text-xs font-semibold transition',
+  BUTTON_BASE,
   'border-[var(--sniptale-color-border-soft)]',
   'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_88%,var(--sniptale-color-surface-canvas)_12%)]',
   'text-[var(--sniptale-color-text-secondary)] hover:text-[var(--sniptale-color-text-primary)]',
-  'disabled:cursor-not-allowed disabled:opacity-45',
 ].join(' ');
 const EDITOR_CLASS_NAME = [
   'grid gap-3 rounded-[11px] border p-2.5',
@@ -18,11 +19,12 @@ const EDITOR_CLASS_NAME = [
 ].join(' ');
 const ALERT_CLASS_NAME = [
   'rounded-[8px] px-2.5 py-2 text-xs',
-  'bg-[var(--sniptale-color-danger-soft)] text-[var(--sniptale-color-danger)]',
+  'bg-[var(--sniptale-color-danger-soft)] text-[color:var(--sniptale-color-text-danger)]',
 ].join(' ');
 const APPLY_BUTTON_CLASS_NAME = [
-  BUTTON_CLASS_NAME,
-  'bg-[var(--sniptale-color-accent)] text-white hover:text-white',
+  BUTTON_BASE,
+  'bg-[var(--sniptale-color-accent-fill)] text-[color:var(--sniptale-color-text-on-accent)]',
+  'enabled:hover:shadow-[inset_0_0_0_1px_currentColor]',
   'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_55%,var(--sniptale-color-border-soft))]',
 ].join(' ');
 

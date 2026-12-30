@@ -13,6 +13,7 @@ const { buildDesignSystemVariantPreviewMapMock } = vi.hoisted(() => ({
 const { useDesignSystemThemeSurfaceMock } = vi.hoisted(() => ({
   useDesignSystemThemeSurfaceMock: vi.fn(() => ({
     previewTheme: 'dark',
+    palette: { profile: { selected: 'neutral' } },
     setPreviewTheme: vi.fn(),
   })),
 }));
@@ -46,7 +47,9 @@ vi.mock('./state', async (importOriginal) => ({
 }));
 
 vi.mock('./app-shell', () => ({
-  DesignSystemAppShell: () => <div data-testid="app-shell" />,
+  DesignSystemAppShell: ({ palette }: { palette: { profile: { selected: string } } }) => (
+    <div data-testid="app-shell">{palette.profile.selected}</div>
+  ),
 }));
 
 vi.mock('../command-palette', () => ({
@@ -84,7 +87,7 @@ describe('DesignSystemPage', () => {
     expect(buildDesignSystemVariantPreviewMapMock).toHaveBeenCalledWith('en');
     expect(useDesignSystemPageStateMock).toHaveBeenCalledWith('en');
     expect(useCommandPaletteHotkeyMock).toHaveBeenCalledOnce();
-    expect(container?.querySelector('[data-testid="app-shell"]')).not.toBeNull();
+    expect(container?.querySelector('[data-testid="app-shell"]')?.textContent).toBe('neutral');
     expect(container?.querySelector('[data-testid="command-palette"]')).not.toBeNull();
   });
 });

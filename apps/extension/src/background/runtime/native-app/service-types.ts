@@ -1,3 +1,7 @@
+import type {
+  NativeRenderAction,
+  NativeRenderResponse,
+} from '../../../contracts/native-app/render';
 import type { browserNativeMessaging } from '@sniptale/platform/browser/native-messaging';
 import type { BrowserStorageAdapter } from '@sniptale/platform/browser/storage-types';
 import type { NativeAppRuntimeStatus } from '../../../contracts/native-app/runtime';
@@ -21,6 +25,8 @@ export interface NativeAppRuntimeService {
   connect(reason?: NativeControllerAcquireReason): void;
   disconnectForPermissionRevocation(): void;
   getStatus(): Promise<NativeAppRuntimeStatus>;
+  render(action: NativeRenderAction): Promise<NativeRenderResponse>;
+  revokeRenderPermission(): void;
   quiesceForPrivacyErasure(): void;
   reconnect(): Promise<void>;
   trustClient(clientId: string): Promise<void>;

@@ -148,6 +148,7 @@ export function TourHotspotSettings({
           >
             <TourTextPresentation
               kind="hotspot"
+              text={value.text || value.label}
               value={value.appearance}
               defaults={tourTextDefaults(tour.style, 'hotspot')}
               disabled={disabled}
@@ -404,6 +405,7 @@ export function TourAnnotationSettings({
           >
             <TourTextPresentation
               kind="annotation"
+              text={value.text}
               value={value.appearance}
               defaults={tour.style.textAppearance}
               disabled={disabled}

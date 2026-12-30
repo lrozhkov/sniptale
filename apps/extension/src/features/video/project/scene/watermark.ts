@@ -1,10 +1,17 @@
 import type { VideoProject, VideoProjectAsset } from '../types/model';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isLibraryFont, libraryFontFamily } from '@sniptale/runtime-contracts/validation/text';
 import { isBoundedNumber } from '../validation/primitives';
 
 import { watermarkAnchors as anchors, type QuickEditWatermarkSettings } from './watermark-types';
 export type { QuickEditWatermarkSettings } from './watermark-types';
+
+/** Text entry and canvas wrapping use the same authored stack. */
+export function watermarkFontFamily(font: QuickEditWatermarkSettings['text']['font']) {
+  if (isLibraryFont(font)) return `${libraryFontFamily(font)}, "Sniptale Text", sans-serif`;
+  return font === 'sans' ? '"Sniptale Text"' : font === 'serif' ? 'serif' : 'monospace';
+}
 
 /** The caller supplies localized authored text once; this owner never reads UI locale state. */
 export function createQuickEditWatermark(textSeed: string): QuickEditWatermarkSettings {
@@ -107,7 +114,7 @@ function parseText(value: unknown): QuickEditWatermarkSettings['text'] | null {
     return null;
   if (
     !validWatermarkText(value['value']) ||
-    !oneOf(value['font'], ['sans', 'serif', 'mono']) ||
+    (!oneOf(value['font'], ['sans', 'serif', 'mono']) && !isLibraryFont(value['font'])) ||
     !oneOf(value['weight'], ['normal', 'bold']) ||
     !oneOf(value['align'], ['left', 'center', 'right'])
   )

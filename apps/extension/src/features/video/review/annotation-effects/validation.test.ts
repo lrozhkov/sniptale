@@ -1,5 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  bundledAnimationSource as source,
+  createBundledAnimationReader,
+} from './bundled-animation.test-support';
 import { describe, expect, it, vi } from 'vitest';
 import { validateAnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import { sha256 as hashSha256 } from '@noble/hashes/sha2.js';
@@ -19,24 +23,19 @@ import {
 import { buildReviewTimeMap } from '../timeline';
 import type { ReviewAnnotationEffect } from './types';
 import { createReviewAnnotationTextClip } from './text-animation';
+import {
+  createReviewPrivacy,
+  createReviewRectangle,
+  parseReviewShape,
+  switchReviewShape,
+} from './shape';
 import { projectReviewAnnotationTextClip, resolveReviewAnnotationTextTime } from './timing';
 import { createQuickEditAdvancedContent } from '../advanced/defaults';
 import { loadQuickEditAdvancedContentState } from '../advanced/validation';
 
 const hash = 'a'.repeat(64);
-function source(name: string) {
-  return readFileSync(
-    name === 'callout'
-      ? 'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json'
-      : resolve(
-          'apps/extension/public/video-effects/animations',
-          `${name}.sniptale-animation.json`
-        ),
-    'utf8'
-  );
-}
-function snapshot(text: string) {
-  const document = readReviewAnnotationEffectDocument(text);
+const readAnimation = createBundledAnimationReader();
+function snapshot(text: string, document = readReviewAnnotationEffectDocument(text)) {
   if (!document)
     throw new Error(JSON.stringify(validateAnimationTemplate(JSON.parse(text)).diagnostics));
   return {
@@ -65,6 +64,135 @@ function instance(): ReviewAnnotationEffect {
 }
 
 describe('annotation JSON admission', () => {
+  it('only accepts opaque, local privacy rectangles with geometric motion and no matte links', () => {
+    const cover = createReviewPrivacy(1, 3, 0, 'cover');
+    const layer = createReviewRectangle(0, 3, 1);
+    expect(parseReviewShape(cover)).toEqual(cover);
+    expect(switchReviewShape(cover, 'ellipse')).toBe(cover);
+    const lane = { enabled: true, instances: [], shapeClips: [cover, layer] };
+    expect(parseReviewAnnotationEffects(lane)).toEqual(lane);
+    for (const patch of [
+      { opacity: 0.99 },
+      { fill: '#000000fe' },
+      { radius: 1 },
+      { fullFrame: true },
+      { graphicTrack: null },
+      { kind: 'ellipse' },
+      { layerStyle: { blend: 'multiply' } },
+      { ...createReviewRectangle(1, 3, 0, true), radius: 0 },
+      { privacy: null },
+      { privacy: { mode: 'blur', blurRadius: 2, extra: true } },
+      { privacy: { mode: 'pixel', blurRadius: 12 } },
+      ...[0, 1.5, 41, NaN, Infinity].map((blurRadius) => ({
+        privacy: { mode: 'cover', blurRadius },
+      })),
+    ]) {
+      expect(
+        parseReviewAnnotationEffects({ ...lane, shapeClips: [{ ...cover, ...patch }, layer] })
+      ).toBeNull();
+    }
+    for (const layerStyle of [
+      { mask: { sourceId: cover.id, inverted: false, feather: 0 } },
+      { combine: { sourceId: cover.id, operation: 'subtract' } },
+    ]) {
+      expect(
+        parseReviewAnnotationEffects({ ...lane, shapeClips: [cover, { ...layer, layerStyle }] })
+      ).toBeNull();
+    }
+  });
+
+  it('refuses malformed graphic groups and dependencies without silently dropping membership', () => {
+    const shape = createReviewRectangle(0, 3, 1);
+    const effect = { ...instance(), attachment: 'viewport' };
+    const text = createReviewAnnotationTextClip('text', 'Other', 1, 2, 2);
+    const matte = createReviewRectangle(0, 3, 3);
+    const lane = {
+      enabled: true,
+      instances: [effect],
+      shapeClips: [shape, matte],
+      textClips: [text],
+    };
+    const group = {
+      id: 'group',
+      name: 'Group',
+      members: [shape.id, effect.id],
+      x: 0.4,
+      y: 0.55,
+      width: 0.4,
+      height: 0.2,
+      rotation: -45,
+      scale: 1.1,
+    };
+    const second = { ...group, id: 'second', members: [text.id, matte.id] };
+    const read = (graphicGroups: unknown) =>
+      parseReviewAnnotationEffects({ ...lane, graphicGroups });
+    expect(read([group, second])?.graphicGroups).toEqual([group, second]);
+    for (const raw of [
+      null,
+      {},
+      [null],
+      [group, second, group],
+      [group, { ...second, id: group.id }],
+      [group, { ...second, members: [shape.id, matte.id] }],
+      [group, { ...second, members: [text.id, group.id] }],
+      [group, { ...second, members: [text.id, matte.id, shape.id] }],
+    ])
+      expect(read(raw)).toBeNull();
+    for (const change of [
+      { id: shape.id },
+      { id: '__proto__' },
+      { id: '' },
+      { name: ' ' },
+      { name: 7 },
+      { name: 'x'.repeat(257) },
+      { nested: true },
+      { members: 'shape' },
+      { members: [shape.id] },
+      { members: [shape.id, 4] },
+      { members: [shape.id, 'missing'] },
+      { members: [shape.id, shape.id] },
+      { members: [shape.id, group.id] },
+      { x: Infinity },
+      { y: NaN },
+      { width: 0 },
+      { height: -1 },
+      { rotation: 361 },
+      { scale: 0 },
+      { scale: Number.MAX_VALUE },
+    ])
+      expect(read([{ ...group, ...change }])).toBeNull();
+    effect.attachment = 'content';
+    expect(read([group])).toBeNull();
+    effect.attachment = 'viewport';
+    shape.layerStyle = { mask: { sourceId: matte.id, inverted: false, feather: 1 } };
+    expect(read([group])).not.toBeNull();
+    matte.layerStyle = { combine: { sourceId: shape.id, operation: 'union' } };
+    expect(read([group])).toBeNull();
+    shape.layerStyle.mask!.sourceId = 'missing';
+    expect(read([group])).toBeNull();
+  });
+
+  it('bounds scaled arrowheads and validates the whole animation under the stored outer transform', () => {
+    const shape = createReviewRectangle(0, 3, 0);
+    const arrow = switchReviewShape(shape, 'arrow');
+    const outer = { x: 0.1, y: 0, rotation: 15, scale: 1.1, aspect: 16 / 9 };
+    const clip = { ...arrow, outer, headSize: 12 };
+    expect(parseReviewShape(clip)).toEqual(clip);
+    expect(switchReviewShape(clip, 'line')).not.toHaveProperty('headSize');
+    expect(parseReviewShape({ ...shape, headSize: 12 })).toBeNull();
+    for (const headSize of [0, -1, 321, Infinity])
+      expect(parseReviewShape({ ...clip, headSize })).toBeNull();
+    for (const change of [{ scale: 0 }, { aspect: NaN }, { rotation: 360.1 }, { y: 7 }, { z: 0 }])
+      expect(parseReviewShape({ ...clip, outer: { ...outer, ...change } })).toBeNull();
+    expect(
+      parseReviewShape({
+        ...clip,
+        outer: { ...outer, rotation: 0 },
+        keys: { x: [{ id: 'far', value: 4, at: 1, transition: 'linear' }] },
+      })
+    ).toBeNull();
+  });
+
   it('reuses identical immutable values regardless of caller key order and still rejects a rewrite', () => {
     const first = parseReviewAnnotationEffectSnapshots([snapshot(source('title'))])![0]!;
     const { source: text, ...rest } = first;
@@ -81,8 +209,10 @@ describe('annotation JSON admission', () => {
   it.each(['lower-third', 'title', 'chapters', 'callout', 'frame', 'corners', 'arrow'])(
     'retains every declared control and geometry of %s independently from the catalog',
     (name) => {
-      const text = source(name);
-      const document = readReviewAnnotationEffectDocument(text)!;
+      const {
+        document,
+        snapshot: { source: text },
+      } = readAnimation(name);
       const controls = Object.fromEntries(
         document.controls.map((c) => [c.id, resolveEffectControlDefault(c, 'ru')])
       );
@@ -104,7 +234,7 @@ describe('annotation JSON admission', () => {
       const admitted = parseReviewAnnotationEffects(raw)!;
       expect(reviewAnnotationEffectMatchesDocument(admitted.instances[0]!, document)).toBe(true);
       expect(parseReviewAnnotationEffects(admitted)).toEqual(admitted);
-      const retained = parseReviewAnnotationEffectSnapshots([snapshot(text)]);
+      const retained = parseReviewAnnotationEffectSnapshots([snapshot(text, document)]);
       expect(retained).not.toBeNull();
       expect(parseReviewAnnotationEffectSnapshots(retained)).toEqual(retained);
       expect(raw.instances[0]?.enabled).toBe(false);
@@ -239,7 +369,7 @@ describe('immutable byte verification', () => {
   it.each(['lower-third', 'title', 'chapters', 'callout', 'frame', 'corners', 'arrow'])(
     'verifies %s source without a catalog or resource acquisition',
     async (name) => {
-      const retained = await byteSnapshot(source(name));
+      const { snapshot: retained } = readAnimation(name);
       const read = vi.fn();
       const verified = await verifyReviewAnnotationEffectSnapshot(
         retained,
@@ -974,9 +1104,7 @@ it('exposes real phases for bundled and legacy snapshots without trusting id alo
     'arrow',
     'leader-labels',
   ]) {
-    const text = source(name);
-    const retained = await byteSnapshot(text);
-    const document = readReviewAnnotationEffectDocument(text)!;
+    const { document, snapshot: retained } = readAnimation(name);
     const phases = resolvePhases!(document, retained.sha256);
     expect(phases, name).not.toBeNull();
     expect(phases!.enterEnd).toBeGreaterThanOrEqual(document.animation.ip);

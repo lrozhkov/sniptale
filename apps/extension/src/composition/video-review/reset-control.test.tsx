@@ -110,6 +110,7 @@ it('requires confirmation, isolates shortcuts, cancels with Escape and restores 
     );
     const cancel = host.querySelector<HTMLButtonElement>('.sniptale-confirm-actions button')!;
     await act(async () => cancel.click());
+    expect(document.activeElement).toBe(host.querySelector('[data-history-original]'));
     expect(reset).not.toHaveBeenCalled();
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-history-original]')!.click()

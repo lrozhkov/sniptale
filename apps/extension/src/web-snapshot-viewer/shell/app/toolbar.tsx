@@ -18,6 +18,7 @@ import { WebSnapshotZoomControls, type ViewerZoomControls } from './viewport-zoo
 import { useViewerHtmlExport } from './asset-actions';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { LibraryPageNavigation } from '../../../ui/library-page-navigation';
 
 const toolbarButtonClassName = [
   'inline-flex h-8 min-h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5',
@@ -248,6 +249,7 @@ export function SnapshotViewerToolbar(props: {
         >
           <PanelTopClose aria-hidden="true" size={16} strokeWidth={2} />
         </ContentToolbarButton>
+        <LibraryPageNavigation />
       </div>
     </header>
   );
@@ -257,7 +259,7 @@ export function CollapsedToolbarButton(props: { locale: AppLocale; onExpand: () 
   const label = translate('webSnapshotViewer.app.expandToolbar', props.locale);
   return (
     <div
-      className="fixed right-6 top-3 z-20 rounded-[var(--sniptale-control-radius)] border
+      className="fixed right-6 top-3 z-20 flex items-center rounded-[var(--sniptale-control-radius)] border
       border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)] shadow-md"
     >
       <ContentToolbarButton
@@ -270,6 +272,7 @@ export function CollapsedToolbarButton(props: { locale: AppLocale; onExpand: () 
       >
         <PanelTopOpen aria-hidden="true" size={16} />
       </ContentToolbarButton>
+      <LibraryPageNavigation />
     </div>
   );
 }

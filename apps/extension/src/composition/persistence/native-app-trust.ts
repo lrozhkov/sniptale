@@ -1,3 +1,7 @@
+import {
+  isNativeCompatibilityFailure,
+  type NativeCompatibilityFailure,
+} from '@sniptale/runtime-contracts/native-app/constants';
 import type { browserStorage } from './infrastructure/browser-storage';
 type NativeAppTrustStorage = typeof browserStorage.local;
 import { runWithAtomicPersistenceMutationPermit } from './infrastructure/mutation-barrier';
@@ -50,23 +54,24 @@ export function forgetNativeAppClient(storage: NativeAppTrustStorage): Promise<v
 
 const AUTO_CONNECT_PAUSE_KEY = 'sniptale.nativeApp.autoConnectPaused';
 
-/** Reads the intentional-exit state for the current browser session. */
-export async function isNativeAppAutoConnectPaused(
+/** A boolean true is the original Quit marker. Only fixed refusal codes survive worker restart. */
+export async function readNativeAppAutoConnectPause(
   storage: NativeAppTrustStorage
-): Promise<boolean> {
+): Promise<boolean | NativeCompatibilityFailure> {
   const values = await storage.get(AUTO_CONNECT_PAUSE_KEY);
-  return values[AUTO_CONNECT_PAUSE_KEY] === true;
+  const reason: unknown = values[AUTO_CONNECT_PAUSE_KEY];
+  return isNativeCompatibilityFailure(reason) ? reason : reason === true;
 }
 
-/** Serializes Quit and explicit reconnect without restoring an invalidated intent. */
+/** Serialize Quit, refusal and explicit reconnect with privacy erasure. */
 export function setNativeAppAutoConnectPaused(
   storage: NativeAppTrustStorage,
-  paused: boolean,
+  paused: boolean | NativeCompatibilityFailure,
   isCurrent: () => boolean
 ): Promise<boolean> {
   return runWithAtomicPersistenceMutationPermit(async (permit) => {
     if (!isCurrent()) return false;
-    if (paused) await storage.set({ [AUTO_CONNECT_PAUSE_KEY]: true }, permit);
+    if (paused) await storage.set({ [AUTO_CONNECT_PAUSE_KEY]: paused }, permit);
     else await storage.remove(AUTO_CONNECT_PAUSE_KEY, permit);
     return isCurrent();
   });

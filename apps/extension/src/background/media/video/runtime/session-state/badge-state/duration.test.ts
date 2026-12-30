@@ -1,58 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
+import { DEFAULT_COLOR_WARNING_STRONG } from '@sniptale/ui/default-colors/constants';
+import { translate } from '../../../../../../platform/i18n';
+import { durationCaption } from './duration';
+import { badgePalette } from './colors';
 
-const mocks = vi.hoisted(() => ({
-  setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
-  setBadgeText: vi.fn().mockResolvedValue(undefined),
-  setTitle: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock('@sniptale/platform/browser/action', () => ({
-  browserAction: {
-    setBadgeBackgroundColor: mocks.setBadgeBackgroundColor,
-    setBadgeText: mocks.setBadgeText,
-    setTitle: mocks.setTitle,
-  },
-}));
-
-import { applyDurationBadgeState } from './duration';
-import { DEFAULT_COLOR_RECORDING, DEFAULT_COLOR_WARNING_STRONG } from './colors';
-import {
-  VideoRecordingStatus,
-  type VideoRecordingRuntimeState,
-} from '@sniptale/runtime-contracts/video/types/types';
-
-function createState(duration: number): VideoRecordingRuntimeState {
-  return {
-    status: VideoRecordingStatus.RECORDING,
-    duration,
-    countdownEndsAt: null,
-    captureMode: null,
-    captureSource: null,
-    viewportPresetId: null,
-    error: null,
-  };
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
+it('keeps the plain full duration in the recording tooltip and the compact digits on purple', () => {
+  expect(durationCaption(125, 'recording')).toEqual({
+    title: translate('background.runtime.actionRecordingPrefix') + ' 0:02:05',
+    text: '𝟐:𝟎𝟓',
+    background: '#4D49C5',
+    foreground: '#FFFFFF',
+  });
 });
 
-describe('applyDurationBadgeState', () => {
-  it('renders recording durations', () => {
-    applyDurationBadgeState(createState(125), DEFAULT_COLOR_RECORDING, 'recording-prefix');
-
-    expect(mocks.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: DEFAULT_COLOR_RECORDING });
-    expect(mocks.setBadgeText).toHaveBeenCalledWith({ text: '2:05' });
-    expect(mocks.setTitle).toHaveBeenCalledWith({ title: 'recording-prefix 02:05' });
+it('restores the brand color for pause and keeps the warning readable on yellow', () => {
+  expect(durationCaption(901, 'paused', true)).toEqual({
+    title: translate('background.runtime.actionPausedPrefix') + ' 0:15:01',
+    text: '𝟏𝟓m',
+    background: badgePalette.accent,
+    foreground: badgePalette.onAccent,
   });
-
-  it('renders paused durations with the warning color', () => {
-    applyDurationBadgeState(createState(901), DEFAULT_COLOR_WARNING_STRONG, 'paused-prefix');
-
-    expect(mocks.setBadgeBackgroundColor).toHaveBeenCalledWith({
-      color: DEFAULT_COLOR_WARNING_STRONG,
-    });
-    expect(mocks.setBadgeText).toHaveBeenCalledWith({ text: '15m' });
-    expect(mocks.setTitle).toHaveBeenCalledWith({ title: 'paused-prefix 15:01' });
+  expect(durationCaption(125, 'recording', true)).toMatchObject({
+    title: translate('background.runtime.actionMicrophoneQuiet') + ' 0:02:05',
+    background: DEFAULT_COLOR_WARNING_STRONG,
+    foreground: badgePalette.text,
   });
 });

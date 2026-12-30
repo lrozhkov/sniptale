@@ -4,15 +4,26 @@ import {
   VIDEO_WORKSPACES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
 } from '../infrastructure/indexed-db/core.stores';
-import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
+import {
+  reviewWorkspaceUsageKeys,
+  withReviewWorkspaceUsage,
+} from '../media-library/usage-index-keys';
+import { readSpeedRamps, type RampFormat } from '../../../features/video/review/speed-ramp-storage';
+import {
+  isRampStorageVersion,
+  isRampWorkspace,
+  isSequenceWorkspace,
+  VideoWorkspaceError,
+} from './contracts';
 import type {
+  RampWorkspace,
   VideoWorkspace,
   VideoWorkspaceLastDeltaReceipt,
   VideoWorkspaceStorageFormatVersion,
 } from './contracts';
 import type { ReviewDocument } from '../../../features/video/review/types';
 import type { ReviewOperationLifetime } from '../../../features/video/review/validation';
-import { parseVideoWorkspace } from './parser';
+import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
 import { parseReviewAnnotationEffectSnapshots } from '../../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import {
@@ -20,6 +31,7 @@ import {
   WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
   materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
+  prepareRampWorkspaceStorage,
   workspaceStorageHead,
   workspaceStorageRows,
   workspaceStorageBaselineRow,
@@ -90,6 +102,7 @@ export async function readWorkspaceEffectSnapshots(
   const head = await tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId);
   if (head === undefined && options?.allowMissingHead) return [];
   if (!isRecord(head) || head['aggregateId'] !== aggregateId) return null;
+  if (isRampStorageVersion(head['formatVersion'])) return null;
   let registry = head['effectSnapshots'];
   if ('historyLength' in head) {
     const version = head['formatVersion'];
@@ -137,16 +150,32 @@ export async function readWorkspaceEffectSnapshots(
   return registry === undefined ? [] : parseReviewAnnotationEffectSnapshots(registry);
 }
 
+// An in-memory result of a complete physical read. A raw physical 6/7 header cannot claim it.
+class RampUsageSnapshot {
+  constructor(readonly workspace: RampWorkspace) {}
+}
+
+/** Legacy logical input and fully inspected ramp snapshots share the relationship queries only. */
+export function parseWorkspaceUsage(value: unknown): VideoWorkspace | RampWorkspace | null {
+  return value instanceof RampUsageSnapshot ? value.workspace : parseVideoWorkspace(value);
+}
+
 /** Materializes an already selected indexed head in the same native readonly transaction. */
 export async function materializeWorkspaceHead(
   tx: WorkspaceStorageReadTransaction,
-  head: unknown
+  head: unknown,
+  reader?: RampFormat
 ): Promise<unknown> {
   if (!isRecord(head) || typeof head['aggregateId'] !== 'string') return head;
   const rows = await tx
     .objectStore(VIDEO_WORKSPACE_HISTORY_STORE)
     .index('aggregateId')
     .getAll(head['aggregateId']);
+  if (reader === readSpeedRamps && isRampStorageVersion(head['formatVersion'])) {
+    const { inspected } = materializeAndInspectWorkspaceStorage(head, rows, reader);
+    if (!inspected?.workspace) throw new VideoWorkspaceError('invalid');
+    return new RampUsageSnapshot(inspected.workspace);
+  }
   return materializeWorkspaceStorage(head, rows);
 }
 
@@ -162,6 +191,21 @@ export async function readWorkspaceStorage(
     tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).index('aggregateId').getAll(aggregateId),
   ]);
   return { head, rows, logical: materializeWorkspaceStorage(head, rows) };
+}
+
+/** Full readers must validate the current row and every retained operation before using a profile. */
+export function inspectStoredWorkspace(
+  storage: WorkspaceStorageRead,
+  lifetime: ReviewOperationLifetime = 'retained',
+  alignWith?: unknown
+) {
+  const { head, rows, logical } = storage;
+  if (isRecord(head) && isRampStorageVersion(head['formatVersion'])) {
+    const { inspected } = materializeAndInspectWorkspaceStorage(head, rows, readSpeedRamps);
+    if (!inspected) throw new VideoWorkspaceError('invalid');
+    return inspected;
+  }
+  return inspectVideoWorkspace(logical, lifetime, alignWith);
 }
 
 /** Reads and inspects workspace storage through the confined transaction admission when present. */
@@ -222,6 +266,7 @@ export async function commitWorkspacePointDelta(
   handle: AdmittedWorkspacePointHead,
   delta: WorkspacePointDelta
 ): Promise<boolean> {
+  if (isRecord(handle.head) && isRampStorageVersion(handle.head['formatVersion'])) return false;
   const committed = commitAdmittedWorkspacePointDelta(tx, handle, delta);
   if (committed) return committed;
   const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
@@ -254,11 +299,33 @@ export async function replaceWorkspaceStorage(
     lastDelta !== undefined && (head.formatVersion === 7 || head.formatVersion === 8)
       ? { ...head, lastDelta }
       : head;
-  await deleteWorkspaceRows(tx, workspace.aggregateId);
+  await replaceWorkspaceRows(tx, storedHead, rows);
+  return head.formatVersion;
+}
+
+async function replaceWorkspaceRows(
+  tx: WorkspaceStorageWriteTransaction,
+  head: { aggregateId: string },
+  rows: readonly VideoWorkspaceHistoryRow[]
+) {
+  await deleteWorkspaceRows(tx, head.aggregateId);
   const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
   for (const row of rows) await store.put(row);
-  await tx.objectStore(VIDEO_WORKSPACES_STORE).put(storedHead);
-  return head.formatVersion;
+  await tx.objectStore(VIDEO_WORKSPACES_STORE).put(head);
+}
+
+/** The enclosing transaction owns admission, rollback and acknowledgement of this full rewrite. */
+export async function replaceRampWorkspaceStorage(
+  tx: WorkspaceStorageWriteTransaction,
+  workspace: RampWorkspace
+): Promise<RampWorkspace> {
+  const snapshot = prepareRampWorkspaceStorage(workspace, reviewWorkspaceUsageKeys);
+  if (!snapshot) throw new VideoWorkspaceError('invalid');
+  await replaceWorkspaceRows(tx, snapshot.head, snapshot.rows);
+  const { head, rows } = await readWorkspaceStorage(tx, snapshot.head.aggregateId);
+  const { inspected } = materializeAndInspectWorkspaceStorage(head, rows, readSpeedRamps);
+  if (!inspected?.workspace) throw new VideoWorkspaceError('invalid');
+  return inspected.workspace;
 }
 
 function unchangedStoredHistory(storage: WorkspaceStorageRead, previous: VideoWorkspace) {
@@ -387,7 +454,10 @@ async function writeCompleteWorkspaceDelta(
 
 /** Legacy metadata and retention upgrades never change the project's clock. */
 function requireSameWorkspaceClock(previous: VideoWorkspace, next: VideoWorkspace) {
-  if ((previous.formatVersion === 5) !== (next.formatVersion === 5))
+  if (
+    isSequenceWorkspace(previous) !== isSequenceWorkspace(next) ||
+    (isRampWorkspace(previous) && !isRampWorkspace(next))
+  )
     throw new Error('Unsupported workspace clock replacement.');
 }
 
@@ -405,6 +475,8 @@ export async function writeWorkspaceStorage(
   }
 ): Promise<VideoWorkspaceStorageFormatVersion> {
   const { storage, previous, workspace, usageReferenceKeys, mode } = args;
+  if (isRecord(storage.head) && isRampStorageVersion(storage.head['formatVersion']))
+    throw new VideoWorkspaceError('invalid');
   requireSameWorkspaceClock(previous, workspace);
   if (mode === 'cursor' && !storageValueEqual(previous.effectSnapshots, workspace.effectSnapshots))
     throw new Error('Invalid workspace cursor registry change.');
@@ -510,13 +582,20 @@ export function createVideoWorkspaceStore(tx: WorkspaceStorageWriteTransaction) 
     },
     getAll: () => readAllWorkspaceStorage(tx),
     async put(value: unknown): Promise<void> {
-      const workspace = parseVideoWorkspace(value);
+      const workspace =
+        isRecord(value) && (value['formatVersion'] === 6 || value['formatVersion'] === 7)
+          ? inspectVideoWorkspace(value, readSpeedRamps).workspace
+          : parseVideoWorkspace(value);
       if (!workspace) throw new Error('Invalid workspace replacement.');
       const stored = await readWorkspaceStorage(tx, workspace.aggregateId);
       if (stored.logical !== undefined) {
-        const previous = parseVideoWorkspace(stored.logical);
+        const previous = inspectStoredWorkspace(stored).workspace;
         if (!previous) throw new Error('Invalid existing workspace replacement.');
         requireSameWorkspaceClock(previous, workspace);
+      }
+      if (isRampWorkspace(workspace)) {
+        await replaceRampWorkspaceStorage(tx, workspace);
+        return;
       }
       const indexed = withReviewWorkspaceUsage(workspace);
       await replaceWorkspaceStorage(tx, workspace, indexed.usageReferenceKeys);

@@ -25,7 +25,7 @@ it('replaces the previous cursor-style cleanup on repeated mounts and clears it 
     /\.sniptale-extension-surface[\s\S]*?cursor:\s*default\s*!important;/
   );
   expect(mountStyle.mock.calls[0]?.[0]?.textContent).toMatch(
-    /\.sniptale-extension-surface[\s\S]*?button:not\(:disabled\)[\s\S]*?cursor:\s*pointer\s*!important;/
+    /\.sniptale-extension-surface[\s\S]*?button:not\(:disabled\)[\s\S]*?cursor:\s*var\(--sniptale-action-cursor, pointer\);/
   );
 
   controller.remove();

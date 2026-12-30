@@ -1,5 +1,7 @@
+import { readSpeedRamps } from '../../features/video/review/speed-ramp-storage';
 import { durationOf } from '../../features/video/review/document';
 import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { withVoiceoverAttachmentLock } from '../../composition/persistence/projects/voiceover-publication-lock';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { parseReviewOperation } from '../../features/video/review/validation';
@@ -36,10 +38,12 @@ type Attempt = {
 const attempts = new WeakMap<ReviewTextTakePreview, Attempt>();
 
 function identity(entries: readonly Entry[], options?: ReviewTextTakeOptions) {
+  const direct = options?.direct;
   return JSON.stringify([
     entries.map(({ preview }) => preview.clipId),
     !!options?.muteSource,
     options?.volume,
+    direct && [direct.at, direct.end, direct.subtitles],
   ]);
 }
 
@@ -81,6 +85,7 @@ export async function applyReviewTextTakeBatch(args: {
   signal.throwIfAborted();
   if (
     !entries.length ||
+    entries.some(({ preview }) => !!preview.draft !== !!args.options?.direct) ||
     new Set(entries.map(({ preview }) => preview.clipId)).size !== entries.length
   )
     throw new Error('invalid-request');
@@ -95,7 +100,8 @@ export async function applyReviewTextTakeBatch(args: {
   const reusable =
     previous &&
     entries.every(({ preview }) => attempts.get(preview) === previous) &&
-    (previous.accepted || previous.identity === identity(entries, args.options));
+    ((previous.accepted && !previous.options.direct) ||
+      previous.identity === identity(entries, args.options));
   if (
     known.some((attempt) => attempt.session !== session) ||
     (!reusable && known.some((attempt) => attempt.accepted || pending(attempt)))
@@ -113,10 +119,14 @@ export async function applyReviewTextTakeBatch(args: {
         ...entry,
         preview: {
           ...entry.preview,
+          ...(entry.preview.draft ? { draft: { ...entry.preview.draft } } : {}),
           textSnapshot: structuredClone(entry.preview.textSnapshot),
         },
       })),
-      options: { ...args.options },
+      options: {
+        ...args.options,
+        ...(args.options?.direct ? { direct: { ...args.options.direct } } : {}),
+      },
       id: crypto.randomUUID(),
       at: Date.now(),
       prepared: [],
@@ -146,15 +156,21 @@ async function withAttachments<T>(prepared: readonly Prepared[], operation: () =
 }
 
 function assertBases(attempt: Attempt) {
-  for (const { preview } of attempt.entries) assertReviewTextTakeBasis(attempt.session, preview);
-  assertReviewTakeCapacity(attempt.session, attempt.entries.length, attempt.options);
+  let textUnits = 0;
+  for (const { preview } of attempt.entries) {
+    assertReviewTextTakeBasis(attempt.session, preview);
+    if (preview.draft && preview.textSnapshot.end !== preview.duration) throw new Error('stale');
+    textUnits += preview.textSnapshot.text.length;
+  }
+  assertReviewTakeCapacity(attempt.session, attempt.entries.length, attempt.options, textUnits);
 }
 
 /** Check known track constraints before preparing external audio and again before commit. */
 export function assertReviewTakeCapacity(
   session: Session,
   count: number,
-  options?: ReviewTextTakeOptions
+  options?: ReviewTextTakeOptions,
+  textUnits = 0
 ) {
   const { snapshot, document } = session.getSnapshot();
   const locks = snapshot.workspace.advanced.ui.lockedTracks;
@@ -167,6 +183,28 @@ export function assertReviewTakeCapacity(
       (!options.sourceAudioAvailable?.() || (audio.original.mutes?.length ?? 0) + count > 512))
   )
     throw new Error('invalid-request');
+  const direct = options?.direct;
+  if (!direct) return;
+  if (!Number.isInteger(count) || count < 1 || count > 128) throw new Error('invalid-request');
+  const map = buildReviewTimeMap(durationOf(document, snapshot.workspace.source), document.edits);
+  const resultEnd = map.at(-1)?.resultEnd ?? 0;
+  const limit = direct.end ?? resultEnd;
+  // Every imported take needs 50 ms. Allow for subtraction of absolute timestamps.
+  if (
+    !Number.isFinite(direct.at) ||
+    direct.at < 0 ||
+    !Number.isFinite(limit) ||
+    limit > resultEnd + 1e-9 ||
+    Math.min(limit, 86_400) - direct.at + 1e-9 < count * 0.05
+  )
+    throw new Error('duration');
+  if (direct.subtitles) {
+    if (locks?.text) throw new ReviewTrackLocked('text');
+    const fragments = document.advancedContent.text?.fragments ?? [];
+    const units = fragments.reduce((total, f) => total + f.text.length + f.originalText.length, 0);
+    if (fragments.length + count > 2_000 || units + textUnits > 2_000_000)
+      throw new Error('invalid-request');
+  }
 }
 
 async function recover(attempt: Attempt) {
@@ -174,7 +212,7 @@ async function recover(attempt: Attempt) {
   const accepted = await attempt.session.recoverDurableOperation(
     attempt.operation,
     attempt.baseRevision,
-    { kind: 'voiceover-takes' }
+    { kind: 'voiceover-takes', subtitles: !!attempt.options.direct?.subtitles }
   );
   if (accepted) attempt.accepted = true;
   return accepted;
@@ -227,13 +265,20 @@ async function prepareAndCommit(attempt: Attempt, signal: AbortSignal) {
             attempt.options
           ),
         },
-        durationOf(state.document, state.snapshot.workspace.source)
+        durationOf(state.document, state.snapshot.workspace.source),
+        'retained',
+        readSpeedRamps
       );
       if (!operation || operation.target !== 'advancedContent') throw new Error('invalid-request');
       attempt.operation = operation;
     }
     await attempt.session.commitDurable(attempt.operation, (revision) => {
       attempt.baseRevision = revision;
+      if (attempt.options.direct) {
+        // A buffered save can outlive Cancel while this operation waits in the session queue.
+        signal.throwIfAborted();
+        assertBases(attempt);
+      }
     });
     attempt.accepted = true;
   });

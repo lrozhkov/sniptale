@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import {
   quickEditProjectionCss,
   multiplyQuickEditProjections,
@@ -118,7 +120,13 @@ export function LiveRegionArea({
   binding: {
     editor: Pick<
       ReturnType<typeof useReviewAnnotationEffects>,
-      'changeShape' | 'pending' | 'previewLane'
+      | 'changeShape'
+      | 'pending'
+      | 'previewLane'
+      | 'beginGesture'
+      | 'previewGesture'
+      | 'cancelGesture'
+      | 'commitGesture'
     >;
     liveView?: LiveAreaView;
     selectedId: string | null;
@@ -130,6 +138,7 @@ export function LiveRegionArea({
   size: Size;
   splitScreen?: CameraScreenPanel | null | undefined;
 }) {
+  const drag = useRef<ReviewShapeClip | null>(null);
   const view = binding.liveView;
   if (!view) return null;
   const { source } = view;
@@ -151,8 +160,33 @@ export function LiveRegionArea({
   const box = { x: frame.x, y: frame.y, width: frame.width, height: frame.height };
   const ratio = (layout.aspect * original.width) / original.height;
   const locked = view.locked !== false;
+  const capture = (cancel: () => void) => {
+    if (
+      !binding.editor.beginGesture(clip.id, 'placement', () => {
+        if (drag.current === clip) cancel();
+      })
+    )
+      return false;
+    drag.current = clip;
+    return true;
+  };
+  const preview = (area: Area | null) => {
+    const current = drag.current;
+    if (!current) return;
+    if (!area) {
+      drag.current = null;
+      binding.editor.cancelGesture();
+      return;
+    }
+    binding.editor.previewGesture(applyLiveArea(current, at, area, false, layout, locked));
+  };
   function commit(area: Area) {
     if (!clip) return;
+    if (drag.current) {
+      drag.current = null;
+      void binding.editor.commitGesture();
+      return;
+    }
     void binding.editor.changeShape(clip.id, (current) =>
       current !== clip && JSON.stringify(current) !== JSON.stringify(clip)
         ? current
@@ -212,6 +246,9 @@ export function LiveRegionArea({
           video={{ x: 0, y: 0, width: size.width, height: size.height }}
           alwaysVisible
           disabled={binding.busy || binding.editor.pending || (!source && clip.fullFrame)}
+          onCapture={source ? undefined : capture}
+          previewOnPointerMove={!source}
+          onPreview={source ? undefined : preview}
           onChange={commit}
         />
       )}

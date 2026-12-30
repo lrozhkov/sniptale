@@ -2,7 +2,10 @@ import {
   createFailureStep,
   createOkStep,
 } from '../../../composition/checkpoint/focused-qa-results.mjs';
-import { collectFullCoverageAuditStep } from '../../../proof/coverage/audit-coverage-step.mjs';
+import {
+  collectDiagnosticProductCoverage,
+  collectFullCoverageAuditStep,
+} from '../../../proof/coverage/audit-coverage-step.mjs';
 import { filterAstGrepAuditFiles, runAstGrepCheck } from '../../../audits/ast-grep/ast-grep.mjs';
 import { runCodeqlCheck } from '../../../audits/codeql/codeql.mjs';
 import { runGitleaksCheck } from '../../../audits/gitleaks/gitleaks.mjs';
@@ -116,7 +119,9 @@ async function collectAsyncAuditToolSteps(profile, onProgress) {
     profile,
     'full-product-coverage',
     'Full product coverage',
-    collectFullCoverageAuditStep,
+    profile.diagnostic
+      ? async () => (await collectDiagnosticProductCoverage()).step
+      : collectFullCoverageAuditStep,
     (step) => step,
     onProgress
   );

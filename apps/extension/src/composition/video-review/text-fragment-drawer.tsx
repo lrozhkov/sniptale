@@ -17,7 +17,7 @@ const voiceStatusKeys = {
 
 interface TextFragmentEditorProps {
   fragment: ReviewTextFragment;
-  next: ReviewTextFragment | undefined;
+  next: React.ComponentProps<typeof ReviewTextPhrase>['next'];
   editor: ReturnType<typeof useReviewText>;
   busy: boolean;
   voice: ReviewTextVoiceAccess | undefined;

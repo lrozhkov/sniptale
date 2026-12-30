@@ -1,4 +1,5 @@
 import { subscribeToChromeEvent } from '@sniptale/platform/browser/callback';
+import { cleanupRetiredFonts } from '../../../../composition/persistence/font-library/cleanup';
 import {
   cleanupDrafts,
   DraftCleanupError,
@@ -25,6 +26,8 @@ async function runDraftMaintenance(): Promise<void> {
       if (error instanceof DraftCleanupError) publishMovedDrafts(error.result);
       throw error;
     }
+    // Retry even if Gallery is closed and draft expiry is disabled.
+    await cleanupRetiredFonts().catch(() => undefined);
   });
 }
 

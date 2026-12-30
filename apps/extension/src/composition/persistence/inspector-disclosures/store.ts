@@ -1,18 +1,25 @@
-import type { BrowserStorageAreaAdapter } from '@sniptale/platform/browser/storage-types';
+import { tryRunWithPersistenceMutationPermit } from '../infrastructure/mutation-barrier';
 import { browserStorage } from '../infrastructure/browser-storage';
 
-const PREFIX = 'sniptale_inspector_disclosure_v1:';
+export const INSPECTOR_DISCLOSURE_KEY_PREFIX = 'sniptale_inspector_disclosure_v1:';
 type Entry = { value: boolean | undefined; version: number };
 
 /** Advisory interface choices: per-type keys, never project content or object identifiers. */
 export function createInspectorDisclosureStore(
-  storage: Pick<BrowserStorageAreaAdapter, 'get' | 'set'> = browserStorage.local
+  storage: Pick<typeof browserStorage.local, 'get' | 'set'> = browserStorage.local
 ) {
   const entries = new Map<string, Entry>();
   const listeners = new Set<() => void>();
   let writes = Promise.resolve();
   const notify = () => listeners.forEach((listener) => listener());
-  const storageKey = (key: string) => PREFIX + key;
+  const storageKey = (key: string) => INSPECTOR_DISCLOSURE_KEY_PREFIX + key;
+  async function persist(previous: Promise<void>, key: string, value: boolean) {
+    // Reserve a shared permit before queuing. A reset drains accepted writes and refuses late ones.
+    await tryRunWithPersistenceMutationPermit(async (permit) => {
+      await previous;
+      await storage.set({ [storageKey(key)]: value }, permit);
+    });
+  }
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -45,11 +52,9 @@ export function createInspectorDisclosureStore(
       entries.set(key, entry);
       notify();
       // Preserve user click order; separate keys cannot overwrite another group's choice.
-      writes = writes
-        .then(() => storage.set({ [storageKey(key)]: value }))
-        .catch(() => {
-          // On failure the current inspector retains its choice; restart may use the stored value.
-        });
+      writes = persist(writes, key, value).catch(() => {
+        // On failure the current inspector retains its choice; restart may use the stored value.
+      });
       return writes;
     },
   };

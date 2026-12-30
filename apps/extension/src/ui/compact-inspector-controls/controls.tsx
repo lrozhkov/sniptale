@@ -15,7 +15,7 @@ import {
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CompactColorSelector, type CompactColorSelectorProps } from '../color-selector';
 import { CompactSelect, type CompactSelectOption } from './primitives';
-import { CompactSegmentedSelector } from './control-renderers';
+import { CompactSegmentedSelector, type SegmentedChoiceProps } from './control-renderers';
 import { cx } from './shared';
 import { InspectorParameterRow, useInspectorLayout } from './layout';
 import { TextWithOverflowHint, useOverflowHintScope, useOverflowTitle } from './overflow-hint';
@@ -223,10 +223,12 @@ export function ColorField({
   className,
   layout = 'inline',
   labelAccessory,
+  valueAccessory,
   ...props
 }: CompactColorSelectorProps & {
   layout?: 'inline' | 'stacked';
   labelAccessory?: React.ReactNode;
+  valueAccessory?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const inspector = useInspectorLayout();
@@ -252,12 +254,13 @@ export function ColorField({
         dataUi="shared.ui.compact-inspector.color-field"
         className={className}
       >
-        <div className="w-full min-w-0">
+        <div className={cx('w-full min-w-0', !!valueAccessory && 'flex items-center gap-1')}>
           <CompactColorSelector
             {...props}
             className="w-full min-w-0"
             onOpenChange={handleOpenChange}
           />
+          {valueAccessory}
         </div>
       </InspectorParameterRow>
     );
@@ -291,12 +294,14 @@ export function ColorField({
         className={layout === 'stacked' ? 'w-full min-w-0' : COLOR_TRIGGER_CLASS_NAME}
         onOpenChange={handleOpenChange}
       />
+      {valueAccessory}
     </div>
   );
 }
 
 export function SelectField<T extends string>(props: {
   label: string;
+  labelAccessory?: React.ReactNode;
   hideLabel?: boolean;
   placeholder?: string | undefined;
   value: T | '';
@@ -328,6 +333,7 @@ export function SelectField<T extends string>(props: {
         label={props.label}
         hideLabel={props.hideLabel}
         stacked={Boolean(props.hideLabel)}
+        labelAccessory={props.labelAccessory}
         dataUi="shared.ui.compact-inspector.select-field"
         className={props.className}
       >
@@ -361,6 +367,7 @@ export function SelectField<T extends string>(props: {
           {props.label}
         </span>
       )}
+      {props.labelAccessory}
       <CompactSelect
         {...selectProps}
         className={props.selectClassName}
@@ -370,22 +377,13 @@ export function SelectField<T extends string>(props: {
   );
 }
 
-export function SegmentedRow<T extends string>(props: {
-  ariaLabel: string;
-  columns?: 2 | 3 | 4 | 5;
-  label?: React.ReactNode | undefined;
-  layout?: 'inline' | 'stacked';
-  showOptionLabels?: boolean | undefined;
-  options: Array<{
-    disabled?: boolean;
-    description?: string;
-    icon?: React.ReactNode;
-    label: string;
-    value: T;
-  }>;
-  value: T;
-  onChange: (value: T) => void;
-}) {
+export function SegmentedRow<T extends string>(
+  props: SegmentedChoiceProps<T> & {
+    columns?: 2 | 3 | 4 | 5;
+    label?: React.ReactNode | undefined;
+    layout?: 'inline' | 'stacked';
+  }
+) {
   const columns = props.columns ?? 3;
   const inspector = useInspectorLayout();
   const useOverflow = useOverflowHintScope();
@@ -393,6 +391,7 @@ export function SegmentedRow<T extends string>(props: {
   const selector = (
     <CompactSegmentedSelector
       ariaLabel={props.ariaLabel}
+      placeholder={props.placeholder}
       columns={columns}
       onChange={props.onChange}
       options={props.options}
@@ -471,13 +470,13 @@ export function AnchorGridField(props: {
         aria-label={props.label}
         data-ui={props.dataUi}
         data-inspector-choices=""
-        className="ml-auto grid w-max grid-cols-3 gap-1"
+        className="grid w-max grid-cols-3 gap-1"
       >
         {ANCHOR_GRID_OPTIONS.map(([anchor, Icon]) => (
           <ContentToolbarButton
             key={anchor}
             tone="property"
-            aria-label={translate(`gallery.videoReview.watermarkAnchor_${anchor}`)}
+            title={translate(`gallery.videoReview.watermarkAnchor_${anchor}`)}
             aria-pressed={anchor === props.value}
             onClick={() => props.onChange(anchor)}
           >

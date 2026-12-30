@@ -9,6 +9,7 @@ import { isImageCaptureSource } from '../sync-capture/image-snapshot';
 import {
   readStoredVideoWorkspaceProject,
   writeVideoWorkspaceProject,
+  type RampProjectGuard,
 } from '../review-workspaces/project-commands';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
@@ -44,6 +45,7 @@ import {
   SCENARIO_EXPORTS_STORE,
   VIDEO_PROJECTS_STORE,
 } from '../infrastructure/indexed-db/core';
+import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseVideoProjectEntry } from '../projects/read-guards';
@@ -60,7 +62,12 @@ export type LibraryTrashTarget =
       expectedRevision: number;
       expectedLifecycleUpdatedAt: number;
     }
-  | { kind: 'quick-edit-project'; id: string; expectedRevision: number };
+  | { kind: 'quick-edit-project'; id: string; expectedRevision: number; ramp?: RampProjectGuard };
+
+function captureTrashTarget(target: LibraryTrashTarget): LibraryTrashTarget {
+  if (target.kind !== 'quick-edit-project') return target;
+  return target.ramp ? { ...target, ramp: { ...target.ramp } } : { ...target };
+}
 
 const TRASH_LOCK = 'sniptale:library-trash';
 let testQueue: Promise<unknown> = Promise.resolve();
@@ -157,41 +164,45 @@ async function mutateTrash(
 ): Promise<void> {
   if (!Number.isFinite(now) || now < 0) throw new Error('Invalid Trash mutation time.');
   if (targets.length === 0) return;
+  const selection = targets.map(captureTrashTarget);
+  const fullSnapshot = selection.some(
+    (item) => item.kind === 'quick-edit-project' && item.ramp !== undefined
+  );
   await runWithLibraryTrashMutation(() =>
     runWithIndexedDbMutation(async (db) => {
-      const tx = db.transaction(
-        [
-          ...SCENARIO_CAPTURE_STORES,
-          STORE_NAME,
-          RECORDING_TELEMETRY_STORE,
-          SYNC_CAPTURE_STORE,
-          SYNC_OUTBOX_STORE,
-          ASSET_RESIDENCY_STORE,
-          PROJECT_ASSETS_STORE,
-          PROJECT_EXPORTS_STORE,
-          WEB_SNAPSHOTS_STORE,
-          ASSET_REFS_STORE,
-          ASSET_OWNERS_STORE,
-          IMAGE_WORKSPACE_IDENTITIES_STORE,
-          IMAGE_WORKSPACES_STORE,
-          VIDEO_WORKSPACE_DRAFTS_STORE,
-          THUMBNAILS_STORE,
-          AGGREGATE_PRESENTATIONS_STORE,
-          MEDIA_LIBRARY_STORE,
-          VIDEO_WORKSPACES_STORE,
-          VIDEO_REVIEW_IDENTITIES_STORE,
-          VIDEO_WORKSPACE_HISTORY_STORE,
-          SCENARIO_PROJECTS_STORE,
-          SCENARIO_PROJECT_HISTORY_STORE,
-          SCENARIO_PROJECT_UNITS_STORE,
-          VIDEO_PROJECTS_STORE,
-          SCENARIO_EXPORTS_STORE,
-        ],
-        'readwrite'
-      );
+      const stores = [
+        ...SCENARIO_CAPTURE_STORES,
+        STORE_NAME,
+        RECORDING_TELEMETRY_STORE,
+        SYNC_CAPTURE_STORE,
+        SYNC_OUTBOX_STORE,
+        ASSET_RESIDENCY_STORE,
+        PROJECT_ASSETS_STORE,
+        PROJECT_EXPORTS_STORE,
+        WEB_SNAPSHOTS_STORE,
+        ASSET_REFS_STORE,
+        ASSET_OWNERS_STORE,
+        IMAGE_WORKSPACE_IDENTITIES_STORE,
+        IMAGE_WORKSPACES_STORE,
+        VIDEO_WORKSPACE_DRAFTS_STORE,
+        THUMBNAILS_STORE,
+        AGGREGATE_PRESENTATIONS_STORE,
+        MEDIA_LIBRARY_STORE,
+        VIDEO_WORKSPACES_STORE,
+        VIDEO_REVIEW_IDENTITIES_STORE,
+        VIDEO_WORKSPACE_HISTORY_STORE,
+        SCENARIO_PROJECTS_STORE,
+        SCENARIO_PROJECT_HISTORY_STORE,
+        SCENARIO_PROJECT_UNITS_STORE,
+        VIDEO_PROJECTS_STORE,
+        SCENARIO_EXPORTS_STORE,
+      ];
+      const tx = fullSnapshot
+        ? db.transaction(stores, 'readwrite', { durability: 'strict' })
+        : db.transaction(stores, 'readwrite');
       try {
         const changed: LibraryTrashTarget[] = [];
-        for (const target of targets) {
+        for (const target of selection) {
           if (target.kind === 'image-project') {
             const store = tx.objectStore(IMAGE_WORKSPACES_STORE);
             const project = parseImageWorkspaceEntry(await store.get(target.id));
@@ -218,12 +229,13 @@ async function mutateTrash(
             continue;
           }
           if (target.kind === 'quick-edit-project') {
-            const { workspace } = await readStoredVideoWorkspaceProject(tx, target.id);
+            const { workspace } = await readStoredVideoWorkspaceProject(tx, target.id, target.ramp);
             if (workspace.revision !== target.expectedRevision) throw new StaleTrashItemError();
             const lifecycle = workspace.project.lifecycle;
             if (restore ? lifecycle.trashedAt === undefined : lifecycle.trashedAt !== undefined)
               continue;
             const { trashedAt, ...active } = lifecycle;
+            if (restore) await fenceVideoReviewIdentity(tx, 'restored-project', target.id);
             await writeVideoWorkspaceProject(
               tx,
               target.id,
@@ -235,7 +247,7 @@ async function mutateTrash(
                   : { ...lifecycle, trashedAt: Math.max(now, lifecycle.updatedAt + 1) },
               },
               now,
-              { checkpoint: 'lifecycle' }
+              { checkpoint: 'lifecycle', ramp: target.ramp }
             );
             continue;
           }
@@ -340,13 +352,32 @@ export function restoreStoredItemsFromTrash(
 async function readTrashTarget(
   db: Awaited<ReturnType<typeof import('../infrastructure/indexed-db/core').initDB>>,
   target: LibraryTrashTarget
-): Promise<unknown> {
-  if (target.kind === 'scenario-project') return getScenarioStoredProject(db, target.id);
-  if (target.kind !== 'quick-edit-project') return db.get(targetStore(target), target.id);
+) {
+  if (target.kind === 'scenario-project')
+    return parseTarget(target, await getScenarioStoredProject(db, target.id));
+  if (target.kind !== 'quick-edit-project')
+    return parseTarget(target, await db.get(targetStore(target), target.id));
+  if (target.ramp) {
+    const tx = db.transaction(
+      [
+        VIDEO_WORKSPACES_STORE,
+        VIDEO_WORKSPACE_HISTORY_STORE,
+        VIDEO_WORKSPACE_DRAFTS_STORE,
+        SYNC_CAPTURE_STORE,
+      ],
+      'readonly'
+    );
+    const { workspace } = await readUntilIndexedDbTransactionEnds(tx, () =>
+      readStoredVideoWorkspaceProject(tx, target.id, target.ramp)
+    );
+    return workspace.revision === target.expectedRevision
+      ? { ...workspace, lifecycle: workspace.project.lifecycle }
+      : null;
+  }
   const tx = db.transaction([VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE], 'readonly');
   const value = (await readWorkspaceStorage(tx, target.id)).logical;
   await tx.done;
-  return value;
+  return parseTarget(target, value);
 }
 
 /**
@@ -359,9 +390,10 @@ export function runWithTrashedStoredItem<T>(
   expectedTrashedAt: number,
   operation: () => Promise<T>
 ): Promise<T> {
+  const selected = captureTrashTarget(target);
   return runWithLibraryTrashMutation(async () => {
     await runWithIndexedDbMutation(async (db) => {
-      const entry = parseTarget(target, await readTrashTarget(db, target));
+      const entry = await readTrashTarget(db, selected);
       if (!entry || entry.lifecycle?.trashedAt !== expectedTrashedAt)
         throw new StaleTrashItemError();
     });
@@ -375,6 +407,7 @@ export function runWithStoredItemLifecycle<T>(
   expected: Pick<LibraryLifecycle, 'updatedAt' | 'trashedAt'>,
   operation: () => Promise<T>
 ): Promise<T> {
+  const selected = captureTrashTarget(target);
   return runWithLibraryTrashMutation(async () => {
     if (
       !Number.isFinite(expected.updatedAt) ||
@@ -384,7 +417,7 @@ export function runWithStoredItemLifecycle<T>(
     )
       throw new StaleTrashItemError();
     await runWithIndexedDbMutation(async (db) => {
-      const entry = parseTarget(target, await readTrashTarget(db, target));
+      const entry = await readTrashTarget(db, selected);
       if (!entry) throw new StaleTrashItemError();
       const lifecycle = entry.lifecycle ?? createLibraryLifecycle('library', entry.updatedAt);
       if (lifecycle.updatedAt !== expected.updatedAt || lifecycle.trashedAt !== expected.trashedAt)

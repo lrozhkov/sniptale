@@ -47,12 +47,21 @@ import { projectReviewTelemetry } from '../../../../apps/extension/src/features/
 import { createReviewCaptionSettings } from '../../../../apps/extension/src/features/video/review/text-document';
 import type {
   CanvasComment,
+  ReviewDocument,
   ReviewEdit,
   ReviewOperation,
   ReviewTransitionSettings,
 } from '../../../../apps/extension/src/features/video/review/types';
 import { createCanvasComment } from '../../../../apps/extension/src/features/video/review/comments';
 import { createQuickEditWatermark } from '../../../../apps/extension/src/features/video/project/scene/watermark';
+import { SpeedRamp } from '../../../../apps/extension/src/features/video/review/speed-ramp';
+import { readSpeedRamps } from '../../../../apps/extension/src/features/video/review/speed-ramp-storage';
+import {
+  sequenceDuration,
+  spanSegments,
+} from '../../../../apps/extension/src/features/video/review/montage/clock';
+import type { SequenceCommand } from '../../../../apps/extension/src/features/video/review/montage/commands';
+import { planSequenceEdit } from '../../../../apps/extension/src/features/video/review/montage/history';
 import type { ReviewSpeedRate } from '../../../../apps/extension/src/features/video/review/speed';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -165,6 +174,7 @@ interface PerformanceScenario {
   crop?: boolean;
   watermark?: 'text-single' | 'text-tiled' | 'image-single' | 'image-tiled';
   operation?: 'playback' | 'drag';
+  graphicsDrag?: 'shape' | 'text' | 'mixed' | 'dense' | 'copy';
   cameraVariant?: 'layout' | 'crop' | 'mirror' | 'shadow' | QuickEditWebcam['appearance']['shape'];
   cameraShadowDirection?: NonNullable<QuickEditWebcam['shadowDirection']>['mode'];
 }
@@ -479,6 +489,7 @@ const authoredScenarios = [
   { id: 'join-video-overlay', release: true, textRange: { start: 8, end: 14 }, annotations: 1 },
   { id: 'join-builtins', release: true },
   { id: 'join-eased-gl', release: true, glTransitions: ['Accordion'] },
+  { id: 'speed-ramp', release: true },
   { id: 'speed-slow', release: true, textRange: { start: 2, end: 24 } },
   { id: 'speed-moderate', release: true, textRange: { start: 0.5, end: 29 } },
   { id: 'speed-eight', release: true, textRange: { start: 0.5, end: 26 } },
@@ -541,6 +552,11 @@ const authoredScenarios = [
   },
   { id: 'pulse-borders', borders: 3, moving: true, motion: 'pulse' },
   { id: 'ripple-borders', borders: 3, moving: true, motion: 'ripple' },
+  { id: 'shape-drag', graphicsDrag: 'shape', operation: 'drag' },
+  { id: 'text-drag', graphicsDrag: 'text', operation: 'drag' },
+  { id: 'five-graphics-drag', graphicsDrag: 'mixed', operation: 'drag' },
+  { id: 'twenty-graphics-drag', graphicsDrag: 'dense', operation: 'drag' },
+  { id: 'shape-copy-drag', graphicsDrag: 'copy', operation: 'drag' },
   { id: 'annotation-drag', annotations: 1, operation: 'drag' },
   { id: 'annotation-border-drag', annotations: 1, borders: 1, operation: 'drag' },
   { id: 'border-drag', borders: 1, operation: 'drag' },
@@ -900,6 +916,101 @@ const builtinJoins: readonly {
 ];
 
 const wideBloomDissolve = { spread: 0.6, intensity: 4 };
+
+function performanceRamp() {
+  return SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+}
+
+/** Use the same result-clock commands as a new Gallery project, including a focused tail cut. */
+export function performanceRampOperations(document: ReviewDocument, focusedEnd?: number) {
+  const initial = document.sequence;
+  const track = initial?.tracks[0];
+  if (!initial || !track || initial.tracks.length !== 1 || track.clips.length !== 1)
+    throw new Error('Speed ramp measurement requires the initial Gallery video track.');
+  let sequence = initial;
+  let content = document.advancedContent;
+  let ordinal = 0;
+  const nextId = () => 'performance-ramp-' + ++ordinal;
+  const operations: ReviewOperation[] = [];
+  function commit(command: Extract<SequenceCommand, { kind: 'speed' | 'cut' }>) {
+    const plan = planSequenceEdit(
+      sequence,
+      command,
+      nextId,
+      undefined,
+      content,
+      undefined,
+      readSpeedRamps
+    );
+    if (!plan) throw new Error('The performance command had no effect: ' + command.kind);
+    operations.push({
+      id: nextId(),
+      at: Date.now(),
+      target: 'sequence',
+      action: command.kind,
+      change: plan.change,
+      ...(plan.content && { content: plan.content }),
+    });
+    sequence = plan.after;
+    content = plan.content?.after ?? content;
+  }
+  const motion = performanceRamp();
+  const { sourceStart: start, sourceEnd: end, rate } = motion.profile;
+  commit({
+    kind: 'speed',
+    trackIds: [track.id],
+    range: { start, end },
+    rate,
+    ramp: motion.store(),
+    spacing: 'ripple',
+    audio: 'speed',
+  });
+  if (focusedEnd !== undefined) {
+    if (focusedEnd - 1 < start + motion.profile.seconds)
+      throw new Error('The focused sample must include both speed transitions.');
+    commit({
+      kind: 'cut',
+      trackId: track.id,
+      mode: 'ripple',
+      discard: true,
+      range: { start: focusedEnd, end: sequenceDuration(sequence, content.audio) },
+    });
+  }
+  return operations;
+}
+
+/** Observe the two transitions separately on the replayed clip, without a second speed conversion. */
+export function performanceRampEvidence(document: ReviewDocument) {
+  const { sequence, advancedContent } = document;
+  const clip = sequence?.tracks[0]?.clips[1];
+  const expected = performanceRamp();
+  if (
+    !sequence ||
+    !clip ||
+    clip.start !== expected.profile.sourceStart ||
+    clip.rate !== expected.profile.rate ||
+    !isDeepStrictEqual(clip.ramp, expected.store())
+  )
+    throw new Error('The saved Gallery sequence lost its speed profile.');
+  const segment = spanSegments(clip)[0];
+  if (!segment?.ramp || segment.ramp.duration !== expected.profile.seconds)
+    throw new Error('The saved speed profile is not continuous.');
+  const { resultStart, resultEnd } = segment;
+  const { inSeconds, outSeconds } = segment.ramp.profile;
+  const windows: PreviewEffectWindow[] = [
+    { name: 'speed-ramp-ease-in', start: resultStart, end: resultStart + inSeconds },
+    { name: 'speed-ramp-ease-out', start: resultEnd - outSeconds, end: resultEnd },
+  ];
+  return {
+    resultDuration: sequenceDuration(sequence, advancedContent.audio),
+    rate: clip.rate,
+    ramp: clip.ramp,
+    windows,
+  };
+}
 
 const speedMontages: Partial<
   Record<Recipe, readonly [rate: ReviewSpeedRate, start: number, duration: number][]>

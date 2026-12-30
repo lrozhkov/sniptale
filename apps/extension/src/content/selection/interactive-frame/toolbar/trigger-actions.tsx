@@ -41,7 +41,7 @@ export const frameTriggerControlStyle: React.CSSProperties = {
   background: 'var(--sniptale-color-surface-panel)',
   color: 'var(--sniptale-color-text-primary)',
   boxShadow: '0 4px 12px color-mix(in srgb, var(--sniptale-color-shadow-strong) 22%, transparent)',
-  cursor: 'pointer',
+  cursor: 'var(--sniptale-action-cursor, pointer)',
   pointerEvents: 'auto',
 };
 

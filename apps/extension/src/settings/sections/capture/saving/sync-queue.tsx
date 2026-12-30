@@ -481,8 +481,9 @@ export function SyncQueueSection(
   );
   const count = data?.kind === 'ready' ? data.problemCount : null;
   const pending = data?.kind === 'ready' ? data.pending : null;
+  const hasPendingResults = Boolean(pending?.failures?.length || pending?.nextCursor);
   const problemCountLabel =
-    count === null || count === undefined
+    count === null || count === undefined || (count === 0 && hasPendingResults)
       ? null
       : `${translate('settings.syncQueue.operationsUnit')}: ${formatNumber(count, {}, locale)}`;
   const problemsLabel = [translate('settings.syncQueue.filters.problems'), problemCountLabel]
@@ -628,6 +629,34 @@ export function SyncQueueSection(
               <SettingsRouteLink route={{ section: 'saving', view: 'connection' }}>
                 {translate('settings.syncQueue.checkpointSettings')}
               </SettingsRouteLink>
+              {pending.failures?.length ? (
+                <div className={`${warningRepairsClassName} w-full min-w-0`}>
+                  <p>{translate('settings.syncQueue.initialFailure')}</p>
+                  <ul className="w-full space-y-1 [overflow-wrap:anywhere]">
+                    {pending.failures.map((item) => (
+                      <li key={JSON.stringify([item.rootKind, item.rootId])}>
+                        <bdi>{item.label}</bdi>
+                        {' · '}
+                        {translate(
+                          item.reason === 'unsupported-root'
+                            ? 'settings.syncQueue.initialUnsupported'
+                            : 'settings.syncQueue.initialCaptureFailed'
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {pending.nextCursor ? (
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  disabled={disabled}
+                  onClick={() => void refresh(pending.nextCursor)}
+                >
+                  {translate('settings.syncQueue.nextPending')}
+                </ProductActionButton>
+              ) : null}
             </div>
           ) : null}
           {repairConnection || repairSecurity ? (
@@ -656,7 +685,7 @@ export function SyncQueueSection(
               {renderRows(completed)}
             </QueueHistory>
           ) : null}
-          {!rows.length && phase === 'ready' ? (
+          {!rows.length && phase === 'ready' && !hasPendingResults ? (
             data.nextCursor ? (
               <div role="status" className={`${settingsEmptyStateClassName} space-y-2.5`}>
                 <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
@@ -710,7 +739,9 @@ export function SyncQueueSection(
               </div>
             ) : null
           ) : null}
-          {(rows.length || (Boolean(pending?.count) && !data.nextCursor && filter === 'all')) &&
+          {(rows.length ||
+            hasPendingResults ||
+            (Boolean(pending?.count) && !data.nextCursor && filter === 'all')) &&
           (data.nextCursor || hasPreviousPage) ? (
             <div className="flex flex-wrap gap-2">
               {data.nextCursor ? (

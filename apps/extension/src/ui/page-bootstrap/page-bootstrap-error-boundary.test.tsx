@@ -40,6 +40,12 @@ describe('PageBootstrapErrorBoundary', () => {
 
     expect(container.textContent).toContain('This page failed to load');
     expect(container.textContent).toContain('This Sniptale page hit an unexpected error');
+    const panel = container.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(panel.style.background).toBe('var(--sniptale-color-surface-panel, #fff)');
+    expect(panel.style.color).toBe('var(--sniptale-color-text-primary, #172033)');
+    expect(panel.querySelectorAll('p')[1]?.style.color).toBe(
+      'var(--sniptale-color-text-secondary, #43506a)'
+    );
     expect(onError).toHaveBeenCalledTimes(1);
     consoleErrorSpy.mockRestore();
   });

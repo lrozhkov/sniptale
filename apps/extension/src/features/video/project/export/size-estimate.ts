@@ -98,6 +98,26 @@ export function normalizeVideoExportSample(
   };
 }
 
+const muxRatio = 1.02;
+const muxHeaderBytes = 4096;
+
+/** Inverse of the container allowance below. A VBR target cannot guarantee a byte ceiling. */
+export function videoBitrateBudget(targetBytes: number, duration: number, audioBitrate: number) {
+  if (
+    !Number.isSafeInteger(targetBytes) ||
+    targetBytes <= muxHeaderBytes ||
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    !Number.isFinite(audioBitrate) ||
+    audioBitrate < 0
+  )
+    return null;
+  const available = Math.floor(
+    ((targetBytes - muxHeaderBytes) * 8) / muxRatio / duration - audioBitrate
+  );
+  return Number.isSafeInteger(available) && available > 0 ? available : null;
+}
+
 /** A content-dependent range, not a statistical guarantee; audio and mux overhead are allowances. */
 export function projectVideoExportSize(
   samples: readonly { bytes: number; seconds: number }[],
@@ -123,7 +143,8 @@ export function projectVideoExportSize(
   const rate = samples.reduce((sum, sample) => sum + sample.bytes, 0) / sampledSeconds;
   const rates = samples.map((sample) => sample.bytes / sample.seconds);
   const audio = (audioBitrate * duration) / 8;
-  const total = (videoRate: number) => Math.ceil((videoRate * duration + audio) * 1.02 + 4096);
+  const total = (videoRate: number) =>
+    Math.ceil((videoRate * duration + audio) * muxRatio + muxHeaderBytes);
   return {
     bytes: total(rate),
     lowerBytes: total(Math.min(...rates) * 0.75),

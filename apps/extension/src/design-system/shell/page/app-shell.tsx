@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft, Boxes, SwatchBook } from 'lucide-react';
 import { translate, type AppLocale } from '../../../platform/i18n';
+import type { PalettePreview } from '../../theme';
 import type { AppTheme } from '../../../ui/theme';
 import { DesignSystemCatalogExplorerSection } from './catalog-explorer';
 import { DesignSystemTokenGroupsSection } from './catalog-sections';
@@ -14,6 +15,7 @@ export function DesignSystemAppShell(props: {
   locale: AppLocale;
   previewMap: Map<string, ReactNode>;
   previewTheme: AppTheme;
+  palette: PalettePreview;
   setPreviewTheme: (theme: AppTheme) => void;
   state: DesignSystemPageState;
 }) {
@@ -62,7 +64,11 @@ export function DesignSystemAppShell(props: {
         <div className="component-stage">
           <div className="reference-page">
             <DesignSystemOverviewSection title={reference} locale={locale} />
-            <DesignSystemTokenGroupsSection locale={locale} theme={previewTheme} />
+            <DesignSystemTokenGroupsSection
+              locale={locale}
+              theme={previewTheme}
+              palette={props.palette}
+            />
           </div>
         </div>
       ) : (

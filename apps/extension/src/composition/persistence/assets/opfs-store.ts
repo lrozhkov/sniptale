@@ -660,6 +660,23 @@ export async function listReadyJournals(
   return ready ? readReadyJournalDirectory(ready) : [];
 }
 
+/** An unrecognized document can own references even if the replay parser skips it. */
+export function hasReadyJournalData(
+  permit: DurableAssetLifecyclePermit,
+  options: AssetOpfsOptions = {}
+): Promise<boolean> {
+  return runWithDurableAssetLifecycleLock(async () => {
+    const ready = await getAssetDirectory(options, READY_DIRECTORY_NAME, false);
+    if (!ready) return false;
+    for await (const [, handle] of ready.entries()) {
+      // An empty handle has no committed payload. Never parse (or discard) ambiguous data here.
+      if (handle.kind !== 'file' || (await (handle as FileSystemFileHandle).getFile()).size > 0)
+        return true;
+    }
+    return false;
+  }, permit);
+}
+
 /** Prepare standalone replay without discarding malformed claim evidence. */
 export function prepareReadyJournalReplay(
   permit: DurableAssetLifecyclePermit,
@@ -726,7 +743,7 @@ async function readReadyJournalDirectory(
 }
 
 export async function readAssetFile(
-  ref: AssetRef,
+  ref: Pick<AssetRef, 'assetId' | 'size' | 'mimeType'> | AssetRef,
   filename: string,
   options: AssetOpfsOptions = {}
 ): Promise<File> {

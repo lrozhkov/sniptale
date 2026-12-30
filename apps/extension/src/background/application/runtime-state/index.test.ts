@@ -67,7 +67,7 @@ it('clears reconstructible tab state and delegates durable tab cleanup', async (
   });
   state.webSnapshotViewerPorts?.set(7, createViewerPortRegistration({}));
 
-  await clearBackgroundRuntimeTabState(state, 7);
+  await clearBackgroundRuntimeTabState(state, 7, true);
 
   expect(state.screenshotModeState.has(7)).toBe(false);
   expect(state.highlighterModeState.has(7)).toBe(false);
@@ -76,6 +76,26 @@ it('clears reconstructible tab state and delegates durable tab cleanup', async (
   expect(state.viewportState.has(7)).toBe(false);
   expect(state.webSnapshotViewerPorts?.has(7)).toBe(false);
   expect(state.scenarioSessionService.clearTab).toHaveBeenCalledWith(7);
+});
+
+it('preserves pending screenshot recovery when Scenario cleanup fails', async () => {
+  const state = createBackgroundRuntimeState();
+  state.screenshotModeState.set(7, true);
+  state.viewportOwnerState.set(7, 'capture-surface');
+  state.viewportState.set(7, null);
+  state.highlighterModeState.set(7, true);
+  state.quickEditModeState.set(7, true);
+  const failure = new Error('session unavailable');
+  vi.mocked(state.scenarioSessionService.clearTab).mockRejectedValueOnce(failure);
+
+  await expect(clearBackgroundRuntimeTabState(state, 7, false)).rejects.toBe(failure);
+
+  expect(state.screenshotModeState.get(7)).toBe(true);
+  expect(state.viewportOwnerState.get(7)).toBe('capture-surface');
+  expect(state.viewportState.has(7)).toBe(true);
+  expect(state.highlighterModeState.has(7)).toBe(false);
+  expect(state.quickEditModeState.has(7)).toBe(false);
+  expect(state.scenarioSessionService.clearTab).toHaveBeenCalledExactlyOnceWith(7);
 });
 
 it('clears navigation-scoped tab mode state without durable tab cleanup', () => {

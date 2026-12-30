@@ -40,6 +40,7 @@ export const PHYSICAL_DELETE_IDB_STORES = [
   'asset_refs',
   'asset_owners',
   'editor_vector_library',
+  'font_library',
   'video_projects',
   'recordings',
   'project_assets',

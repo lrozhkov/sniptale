@@ -18,7 +18,9 @@ import {
   type RecordingGroupMember,
 } from '../../../features/media-hub/recording-groups';
 import {
+  publishDesktopRecording,
   publishRecordingAssetJournal,
+  type DesktopRecordingPublication,
   RECORDING_ASSET_PUBLICATION_DOMAIN,
   recoverRecordingAssetPublications,
   type RecordingPublicationPayload,
@@ -27,6 +29,8 @@ import { initDB, STORE_NAME } from '../infrastructure/indexed-db/core';
 import { parseRecordingEntry } from './index.guards';
 
 export interface SaveRecordingBatchInput {
+  /** Live confirmation only. A Desktop result must never become a replayable journal. */
+  desktopPublication?: DesktopRecordingPublication;
   recoverySource?: RecordingRecoverySource;
   blob?: Blob;
   createdAt?: number;
@@ -134,6 +138,24 @@ async function saveRecordingEntries(
 ): Promise<StoredRecordingEntry[]> {
   validateInputs(inputs);
   if (inputs.length === 0) return [];
+  const desktop = inputs.find((input) => input.desktopPublication !== undefined);
+  if (desktop) {
+    if (
+      inputs.length !== 1 ||
+      !desktop.desktopPublication ||
+      !desktop.preparedAsset ||
+      desktop.recoverySource ||
+      completion
+    )
+      throw new Error('Invalid Desktop recording batch.');
+    const entries = createEntries([{ input: desktop, prepared: desktop.preparedAsset }]);
+    await publishDesktopRecording(
+      entries[0]!,
+      desktop.preparedAsset.ref,
+      desktop.desktopPublication
+    );
+    return entries;
+  }
   if (completion && !inputs.some((input) => input.id === completion.primaryRecordingId)) {
     throw new Error('The primary completed recording is not present in the media batch.');
   }

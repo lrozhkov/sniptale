@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ScenarioRecorderSidebarHeader } from './header';
+import { dispatchBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 
 vi.mock('../../../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../platform/i18n')>()),
@@ -14,7 +15,7 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function renderHeader(onClose = vi.fn(), onCollapse = vi.fn()) {
+function renderHeader(onClose = vi.fn(), onCollapse = vi.fn(), toggle = vi.fn()) {
   if (!container) {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -28,7 +29,7 @@ function renderHeader(onClose = vi.fn(), onCollapse = vi.fn()) {
         onCollapse={onCollapse}
         onClose={onClose}
         onMouseDown={vi.fn()}
-        onProjectMenuToggle={vi.fn()}
+        onProjectMenuToggle={toggle}
         projectMenuOpen={false}
         projectName="Scenario"
       />
@@ -94,4 +95,20 @@ it('exposes separate labelled close and collapse commands', () => {
     ?.querySelector<HTMLButtonElement>('[data-ui="content.scenario.sidebar.collapse"]')
     ?.click();
   expect(collapse).toHaveBeenCalledOnce();
+});
+
+it('accepts a private project-button activation only for the original dispatch', () => {
+  const toggle = vi.fn();
+  renderHeader(vi.fn(), vi.fn(), toggle);
+  const button = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="content.scenario.sidebar.project-button"]'
+  )!;
+  const clicks: MouseEvent[] = [];
+  button.addEventListener('click', (event) => clicks.push(event));
+  button.click();
+  expect(toggle).not.toHaveBeenCalled();
+  dispatchBridgedMouseEvent(button, 'click', new MouseEvent('pointerdown'));
+  expect(toggle).toHaveBeenCalledOnce();
+  button.dispatchEvent(clicks[1]!);
+  expect(toggle).toHaveBeenCalledOnce();
 });

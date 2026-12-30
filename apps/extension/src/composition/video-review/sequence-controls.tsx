@@ -2,6 +2,7 @@ import { sameSequenceLayout } from './use-sequence';
 import { OriginalClipFades } from './sequence-audio';
 import { useInsertPosition } from './sequence-placement';
 import { mediaDisplayName } from '../../ui/media-library-list';
+import { preparePickerMedia } from '../library-preview/catalog';
 import { SequenceInsertPreview } from './sequence-insert-preview';
 import { STILL_CLIP_SECONDS } from '../../features/video/review/montage/model';
 import { importSequenceImage, type StillInput } from './sequence-image';
@@ -9,11 +10,13 @@ import { ReviewPresentationContext } from './review-resources';
 import {
   useContext,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useMemo,
   useLayoutEffect,
   useRef,
   useState,
+  type DragEvent,
   type ReactNode,
 } from 'react';
 import {
@@ -76,7 +79,29 @@ import { reviewTrackMetrics, ReviewTrackRow } from './track-row';
 import { SequenceJoinMarkers } from './sequence-join';
 import { previewSync, syncMessage } from './sequence-sync';
 import { conflictInfo } from './sequence-conflict';
-import { ClipSelectionPreview } from './sequence-drag-preview';
+import { useTimelineMediaDrop, ClipSelectionPreview } from './sequence-drag-preview';
+import {
+  consumePendingStartBatchFiles,
+  peekPendingStartBatchFiles,
+  createBatchEntries,
+  dispatchTimelineDrop,
+  moveBatchEntry,
+  prepareBatchEntry,
+  removeBatchEntry,
+  subscribeTimelineDrop,
+  updateBatchEntryAudioLane,
+  updateBatchEntryDuration,
+  type BatchAudioLane,
+  type BatchDuplicateResolution,
+  type BatchEntry,
+  type BatchPlacementPlan,
+  type BatchSourceInput,
+  type TimelineDropRequest,
+  type SequenceBatchCommand,
+} from './batch-import';
+import { SequenceBatchPanel } from './sequence-batch';
+import { useReviewTimelineMagnet } from './timeline-magnets';
+import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { gestureTime, ReviewSequenceClip, ReviewVideoTrackSettings } from './sequence-clip';
 import { useSourceNames } from './project-sources';
 import { compositionOf, compositionTrack } from '../../features/video/review/montage/composition';
@@ -299,6 +324,63 @@ function OtherTrackStyles({ controls, track }: { controls: Controls; track: Sequ
   );
 }
 
+function useVideoTrackDrop(controls: Controls, track: SequenceTrack) {
+  const magnet = useReviewTimelineMagnet({ domain: 'result' });
+  const edges = useMemo(
+    () => [
+      0,
+      controls.duration,
+      controls.time,
+      ...track.clips.flatMap((clip) => [clip.start, clipEnd(clip)]),
+    ],
+    [controls.duration, controls.time, track.clips]
+  );
+
+  const computeTime = (
+    event: Pick<DragEvent<HTMLDivElement>, 'currentTarget' | 'clientX' | 'altKey'>
+  ) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (!(bounds.width > 0) || !(controls.duration > 0)) return 0;
+    const raw = Math.max(
+      0,
+      Math.min(
+        controls.duration,
+        ((event.clientX - bounds.left) / bounds.width) * controls.duration
+      )
+    );
+
+    const threshold = (SNAP_THRESHOLD_PX * controls.duration) / bounds.width;
+    return magnet.point({ time: raw, candidates: edges, threshold, bypass: event.altKey }).time;
+  };
+
+  const { handlers, overlay, reset } = useTimelineMediaDrop({
+    duration: controls.duration,
+    blocked: controls.blocked || !!track.locked,
+    computeTime,
+    inspect(items) {
+      const hasVisual = items.some((item) => item.kind === 'file' || item.mediaKind !== 'audio');
+      if (!hasVisual) {
+        return { blocked: translate('gallery.videoReview.batchDropAudioOnVideoBlocked') };
+      }
+      const spanDuration = items.reduce(
+        (sum, item) =>
+          item.kind === 'library' && item.mediaKind !== 'audio'
+            ? sum + (item.mediaKind === 'image' ? STILL_CLIP_SECONDS : (item.duration ?? 0))
+            : sum,
+        0
+      );
+      return { spanDuration: spanDuration > 0 ? spanDuration : undefined };
+    },
+    onDrop(request) {
+      dispatchTimelineDrop({ ...request, trackId: track.id });
+    },
+  });
+  useEffect(() => {
+    reset();
+  }, [reset, controls.resource.session, track.id]);
+  return { handlers, overlay };
+}
+
 function VideoGroup({
   controls,
   track,
@@ -311,6 +393,7 @@ function VideoGroup({
 }: RowProps & { controls: Controls; track: SequenceTrack; single: boolean; index: number }) {
   const nested = useContext(VideoRowsContext);
   const current = controls.track?.id === track.id;
+  const trackDrop = useVideoTrackDrop(controls, track);
   // The inactive strip and its expanded audio row share a single window reader.
   const wave = useVideoWave(controls, current ? undefined : track);
   const currentControls = useRef(controls);
@@ -565,20 +648,23 @@ function VideoGroup({
           label={label}
           icon={track.webcam?.enabled ? Video : Film}
         >
-          {current ? (
-            children
-          ) : (
-            <div
-              data-review-clip-row=""
-              data-ui="gallery.videoReview.sourceLane"
-              className={
-                'relative rounded-[var(--sniptale-radius-sm)] bg-[var(--sniptale-color-surface-hover)] ' +
-                (compact ? 'h-8' : 'h-12')
-              }
-            >
-              <ReviewSequenceClips track={track} waveform={wave} />
-            </div>
-          )}
+          <div className="relative" {...trackDrop.handlers}>
+            {current ? (
+              children
+            ) : (
+              <div
+                data-review-clip-row=""
+                data-ui="gallery.videoReview.sourceLane"
+                className={
+                  'relative rounded-[var(--sniptale-radius-sm)] bg-[var(--sniptale-color-surface-hover)] ' +
+                  (compact ? 'h-8' : 'h-12')
+                }
+              >
+                <ReviewSequenceClips track={track} waveform={wave} />
+              </div>
+            )}
+            {trackDrop.overlay}
+          </div>
         </ReviewTrackRow>
       </VideoOwnerContext.Provider>
       {open &&
@@ -783,7 +869,7 @@ type Insertion = {
   trackId: string;
   time: number;
   newTrack: boolean;
-  camera?: boolean;
+  camera?: boolean | undefined;
   current(): boolean;
 };
 
@@ -1081,10 +1167,31 @@ export function ReviewSequenceInsertButton({
     savedId?: string;
     file?: File | undefined;
   } | null>(null);
+  const [batch, setBatch] = useState<{
+    entries: BatchEntry[];
+    processing: boolean;
+    committing: boolean;
+    commitFailed: boolean;
+    defaultAudioLane: BatchAudioLane;
+  } | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), [resource.session]);
+  const batchRequest = useRef<AbortController | null>(null);
+  const batchEntriesRef = useRef<BatchEntry[]>([]);
+  const resolveAnchor = () =>
+    document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sequenceInsert"]') ??
+    document.body;
+  useEffect(() => {
+    batchEntriesRef.current = batch?.entries ?? [];
+  }, [batch]);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      batchRequest.current?.abort();
+    },
+    [resource.session]
+  );
   useImperativeHandle(
     controls?.openInsert,
     () => (anchor: HTMLElement, trackId: string, camera?: boolean) => {
@@ -1136,18 +1243,331 @@ export function ReviewSequenceInsertButton({
     );
   }
   function back() {
-    if (busy && chosen?.preview) return;
+    if ((busy && chosen?.preview) || batch?.committing) return;
     request.current?.abort();
     request.current = null;
+    batchRequest.current?.abort();
+    batchRequest.current = null;
     setBusy(false);
     setChosen(null);
+    setBatch(null);
     setFailed(false);
   }
   function close() {
-    if (busy && chosen?.preview) return;
+    if ((busy && chosen?.preview) || batch?.committing) return;
     back();
     setPicker(null);
   }
+
+  function makeBatchAdmission(target: Insertion, signal: AbortSignal) {
+    const media = resource.sequenceMedia;
+    return {
+      signal,
+      available: target.current,
+      ...(media ? { prepareInsert: media.prepareInsert } : {}),
+    };
+  }
+
+  function buildTarget(
+    anchor: HTMLElement,
+    requestedTrackId?: string,
+    requestedTime?: number
+  ): Insertion | null {
+    const read = () => resource.session.getSnapshot().document.sequence;
+    const sequence = read();
+    if (!sequence) return null;
+    const matched = requestedTrackId
+      ? sequence.tracks.find((track) => track.id === requestedTrackId && !track.locked)
+      : undefined;
+    if (requestedTrackId && !matched) return null;
+    const existing =
+      matched ??
+      (controls?.track?.locked ? undefined : controls?.track) ??
+      sequence.tracks.find((track) => !track.locked);
+    const create = !existing;
+    const trackId = create ? crypto.randomUUID() : existing.id;
+    if (!controls) {
+      return {
+        anchor,
+        trackId,
+        time: requestedTime ?? 0,
+        newTrack: create,
+        sequence,
+        current: () => sameReviewValue(sequence, read()),
+      };
+    }
+    const { commands } = controls;
+    const context = commands.capture();
+    if (!context || !sameSequenceLayout(context.document.sequence, controls.sequence)) return null;
+    const baseTime = requestedTime ?? context.position.resultTime ?? controls.time;
+    const time = gestureTime(existing, baseTime, controls.focus.frameRate);
+    return {
+      anchor,
+      trackId,
+      time,
+      newTrack: create,
+      sequence,
+      current: () => commands.isCurrent(context, 'temporal'),
+    };
+  }
+
+  async function runBatchQueue(
+    initialEntries: BatchEntry[],
+    target: Insertion,
+    defaultAudioLane: BatchAudioLane
+  ) {
+    batchRequest.current?.abort();
+    const controller = new AbortController();
+    batchRequest.current = controller;
+    const { signal } = controller;
+    let working = [...initialEntries];
+    batchEntriesRef.current = working;
+    setBatch({
+      entries: working,
+      processing: true,
+      committing: false,
+      commitFailed: false,
+      defaultAudioLane,
+    });
+    const deps = {
+      connection,
+      previewSequenceInsert: resource.session.previewSequenceInsert,
+      admission: makeBatchAdmission(target, signal),
+    };
+    try {
+      for (let index = 0; index < working.length; index++) {
+        if (signal.aborted || !target.current()) break;
+        const current = working[index];
+        if (!current || current.status !== 'queued') continue;
+        working = working.map((item) =>
+          item.id === current.id ? { ...item, status: 'processing' } : item
+        );
+        batchEntriesRef.current = working;
+        setBatch((state) => (state ? { ...state, entries: working } : state));
+        const updated = await prepareBatchEntry(current, working, deps);
+        if (signal.aborted || !target.current()) break;
+        working = working.map((item) => (item.id === updated.id ? updated : item));
+        batchEntriesRef.current = working;
+        setBatch((state) => (state ? { ...state, entries: working } : state));
+      }
+    } catch {
+      // Aborted or stale; leave state cleanup to finally.
+    } finally {
+      if (batchRequest.current === controller) {
+        batchRequest.current = null;
+        if (!signal.aborted) {
+          setBatch((state) => (state ? { ...state, processing: false } : state));
+        }
+      }
+    }
+  }
+
+  function startBatch(
+    inputs: readonly BatchSourceInput[],
+    target: Insertion,
+    defaultAudioLane: BatchAudioLane = 'music'
+  ) {
+    if (!inputs.length) return;
+    setFailed(false);
+    setChosen(null);
+    setPicker(target);
+    const entries = createBatchEntries(inputs, defaultAudioLane);
+    void runBatchQueue(entries, target, defaultAudioLane);
+  }
+
+  async function updateSingleBatchEntry(
+    id: string,
+    target: Insertion,
+    options: { copy?: boolean; existingId?: string } = {}
+  ) {
+    const existing = batchEntriesRef.current.find((entry) => entry.id === id);
+    if (!existing) return;
+    const controller = new AbortController();
+    batchRequest.current?.abort();
+    batchRequest.current = controller;
+    const { signal } = controller;
+    const nextAttempt: BatchEntry = options.copy
+      ? { ...existing, attemptId: crypto.randomUUID(), status: 'processing', error: undefined }
+      : { ...existing, status: 'processing', error: undefined };
+    const working = batchEntriesRef.current.map((entry) => (entry.id === id ? nextAttempt : entry));
+    batchEntriesRef.current = working;
+    setBatch((state) => (state ? { ...state, entries: working, processing: true } : state));
+    try {
+      const updated = await prepareBatchEntry(
+        nextAttempt,
+        working,
+        {
+          connection,
+          previewSequenceInsert: resource.session.previewSequenceInsert,
+          admission: makeBatchAdmission(target, signal),
+        },
+        options
+      );
+      if (signal.aborted || !target.current()) return;
+      const next = batchEntriesRef.current.map((entry) => (entry.id === id ? updated : entry));
+      batchEntriesRef.current = next;
+      setBatch((state) => (state ? { ...state, entries: next, processing: false } : state));
+    } catch {
+      if (!signal.aborted) {
+        setBatch((state) => (state ? { ...state, processing: false } : state));
+      }
+    } finally {
+      if (batchRequest.current === controller) batchRequest.current = null;
+    }
+  }
+
+  function handleResolveBatchDuplicate(id: string, resolution: BatchDuplicateResolution) {
+    if (!picker) return;
+    if (resolution === 'skip') {
+      const next = batchEntriesRef.current.map((entry) =>
+        entry.id === id ? { ...entry, status: 'skipped' as const, duplicate: undefined } : entry
+      );
+      batchEntriesRef.current = next;
+      setBatch((state) => (state ? { ...state, entries: next } : state));
+      return;
+    }
+    const entry = batchEntriesRef.current.find((item) => item.id === id);
+    if (!entry) return;
+    if (resolution === 'existing' && entry.duplicate?.existingId) {
+      void updateSingleBatchEntry(id, picker, { existingId: entry.duplicate.existingId });
+      return;
+    }
+    void updateSingleBatchEntry(id, picker, { copy: true });
+  }
+
+  async function commitBatch(target: Insertion, plan: BatchPlacementPlan, time: number) {
+    if (batchRequest.current || request.current) return;
+    const controller = new AbortController();
+    batchRequest.current = controller;
+    setBatch((state) => (state ? { ...state, committing: true, commitFailed: false } : state));
+    try {
+      if (!target.current()) throw new Error('stale');
+      const admission = makeBatchAdmission(target, controller.signal);
+      const version = batchEntriesRef.current.find(
+        (entry) => entry.status === 'ready' && entry.preview?.version
+      )?.preview?.version;
+      const command: SequenceBatchCommand = {
+        kind: 'insert-batch',
+        items: plan.visualItems,
+        audio: plan.audioItems,
+      };
+      await resource.session.commitSequence(command, { ...admission, version });
+      if (controller.signal.aborted) return;
+      const remaining = batchEntriesRef.current.filter(
+        (entry) => entry.status === 'error' || entry.status === 'duplicate'
+      );
+      if (remaining.length > 0) {
+        batchEntriesRef.current = remaining;
+        const sequence = resource.session.getSnapshot().document.sequence;
+        if (sequence) {
+          setPicker({
+            ...target,
+            sequence,
+            newTrack: !sequence.tracks.some((track) => track.id === target.trackId),
+            current: () =>
+              sameReviewValue(sequence, resource.session.getSnapshot().document.sequence),
+          });
+        }
+        setBatch((state) =>
+          state ? { ...state, entries: remaining, committing: false, commitFailed: false } : state
+        );
+      } else {
+        setPicker(null);
+        setBatch(null);
+      }
+      if (plan.visualItems.length > 0) {
+        controls?.accepted(target.trackId, time);
+      }
+      if (controls && controls.time !== time) controls.seek(time);
+    } catch {
+      if (!controller.signal.aborted) {
+        setBatch((state) => (state ? { ...state, committing: false, commitFailed: true } : state));
+      }
+    } finally {
+      if (batchRequest.current === controller) batchRequest.current = null;
+    }
+  }
+
+  const startPending = useEffectEvent(() => {
+    if (disabled || !peekPendingStartBatchFiles().length) return;
+    const anchor = resolveAnchor();
+    const target = buildTarget(anchor, undefined, controls?.duration);
+    if (!target) return;
+    const pending = consumePendingStartBatchFiles();
+    startBatch(
+      pending.map((file) => ({ kind: 'file', file })),
+      target
+    );
+  });
+  useEffect(() => {
+    startPending();
+  }, [resource.session, disabled, controls?.duration]);
+
+  const onTimelineDrop = useEffectEvent((drop: TimelineDropRequest) => {
+    if (disabled) return;
+    const anchor = resolveAnchor();
+    const target = buildTarget(anchor, drop.trackId, drop.time);
+    if (!target) return;
+    const audioLane = drop.audioLane ?? 'music';
+    if (drop.kind === 'files') {
+      startBatch(
+        drop.files.map((file) => ({ kind: 'file', file })),
+        target,
+        audioLane
+      );
+      return;
+    }
+    if (
+      drop.items.length === 1 &&
+      drop.items[0]?.kind === 'library' &&
+      drop.items[0].mediaKind === 'video'
+    ) {
+      const only = drop.items[0];
+      const track = target.sequence.tracks.find((row) => row.id === target.trackId);
+      const estDuration = only.duration ?? 0;
+      const freePlan =
+        track && estDuration > 0
+          ? planClipPlacement(track, target.time, estDuration, 'free')
+          : undefined;
+      if (freePlan && !freePlan.conflict) {
+        void (async () => {
+          const controller = new AbortController();
+          const admission = makeBatchAdmission(target, controller.signal);
+          try {
+            const mediaId = only.choice
+              ? await preparePickerMedia(only.choice, controller.signal)
+              : only.mediaId;
+            const preview = await resource.session.previewSequenceInsert(mediaId, admission);
+            const verified = planClipPlacement(track!, target.time, preview.duration, 'free');
+            if (verified.conflict) {
+              startBatch(drop.items, target, audioLane);
+              return;
+            }
+            await resource.session.commitSequence(
+              {
+                kind: 'insert',
+                trackId: target.trackId,
+                mediaId,
+                time: target.time,
+                newTrack: target.newTrack,
+                ripple: false,
+                mute: false,
+                expected: { id: preview.id, duration: preview.duration },
+              },
+              { ...admission, version: preview.version }
+            );
+            controls?.accepted(target.trackId, target.time);
+            if (controls && controls.time !== target.time) controls.seek(target.time);
+          } catch {
+            startBatch(drop.items, target, audioLane);
+          }
+        })();
+        return;
+      }
+    }
+    startBatch(drop.items, target, audioLane);
+  });
+  useEffect(() => subscribeTimelineDrop((drop) => onTimelineDrop(drop)), [resource.session]);
   async function insert(
     target: Insertion,
     mediaId: string,
@@ -1256,7 +1676,17 @@ export function ReviewSequenceInsertButton({
           anchor={picker.anchor}
           kind="sequence"
           inspectorTitle={controls ? translate('gallery.app.library') : undefined}
-          busy={busy}
+          busy={busy || !!batch?.committing}
+          onBatchFiles={
+            picker.camera
+              ? undefined
+              : (files) =>
+                  startBatch(
+                    files.map((file) => ({ kind: 'file', file })),
+                    picker
+                  )
+          }
+          onBatchSelect={picker.camera ? undefined : (items) => startBatch(items, picker)}
           onStill={
             picker.camera
               ? undefined
@@ -1281,80 +1711,129 @@ export function ReviewSequenceInsertButton({
           onSelect={(id, file) => void insert(picker, id, undefined, undefined, file)}
           onClose={close}
           selection={
-            chosen
+            batch
               ? {
-                  id: chosen.mediaId,
-                  filename: chosen.filename,
+                  id: '__batch__',
+                  filename: '',
                   back,
-                  confirming: busy && !!chosen.preview,
-                  render: (item, inline = false) =>
-                    chosen.preview ? (
-                      <InsertionConfirmation
-                        inline={inline}
-                        mediaId={chosen.mediaId}
-                        still={chosen.still}
-                        file={chosen.file}
-                        filename={item.filename}
-                        target={picker}
-                        preview={chosen.preview}
-                        busy={busy}
-                        failed={failed}
-                        onChange={setPicker}
-                        onBack={back}
-                        onClose={close}
-                        onConfirm={(range, time, mode) =>
-                          void insert(
-                            { ...picker, time },
-                            chosen.mediaId,
-                            chosen.preview,
-                            range,
-                            undefined,
-                            mode
-                          )
-                        }
-                      />
-                    ) : (
-                      <div className="review-insert-settings min-h-0 flex-1 overflow-y-auto text-sm">
-                        <h3
-                          className="review-insert-title shrink-0 truncate font-medium"
-                          title={item.filename}
-                        >
-                          {item.filename}
-                        </h3>
-                        {failed ? (
-                          <p role="alert" className="review-inspector-notice">
-                            {translate('gallery.videoReview.sequenceFailed')}
-                          </p>
-                        ) : (
-                          <p role="status" className="review-inspector-notice">
-                            {translate('common.states.loading')}
-                          </p>
-                        )}
-                        <div className="flex items-center gap-2">
-                          {failed ? (
-                            <ProductActionButton
-                              compact
-                              onClick={() =>
-                                void insert(
-                                  picker,
-                                  chosen.mediaId,
-                                  undefined,
-                                  undefined,
-                                  chosen.file
-                                )
-                              }
-                            >
-                              {translate('settings.editor.backgrounds.retry')}
-                            </ProductActionButton>
-                          ) : null}
-                          <ProductActionButton compact tone="secondary" onClick={close}>
-                            {translate('common.actions.cancel')}
-                          </ProductActionButton>
-                        </div>
-                      </div>
-                    ),
+                  confirming: batch.committing,
+                  render: (_item, inline = false) => (
+                    <SequenceBatchPanel
+                      inline={inline}
+                      entries={batch.entries}
+                      target={picker}
+                      processing={batch.processing}
+                      committing={batch.committing}
+                      commitFailed={batch.commitFailed}
+                      basicMode={controls?.cuts?.mode === 'basic'}
+                      onChangeTarget={(next) => setPicker({ ...picker, ...next })}
+                      onMove={(from, to) => {
+                        const next = moveBatchEntry(batchEntriesRef.current, from, to);
+                        batchEntriesRef.current = next;
+                        setBatch((state) => (state ? { ...state, entries: next } : state));
+                      }}
+                      onRemove={(id) => {
+                        const next = removeBatchEntry(batchEntriesRef.current, id);
+                        batchEntriesRef.current = next;
+                        if (next.length === 0) back();
+                        else setBatch((state) => (state ? { ...state, entries: next } : state));
+                      }}
+                      onDurationChange={(id, duration) => {
+                        const next = updateBatchEntryDuration(
+                          batchEntriesRef.current,
+                          id,
+                          duration
+                        );
+                        batchEntriesRef.current = next;
+                        setBatch((state) => (state ? { ...state, entries: next } : state));
+                      }}
+                      onAudioLaneChange={(id, lane) => {
+                        const next = updateBatchEntryAudioLane(batchEntriesRef.current, id, lane);
+                        batchEntriesRef.current = next;
+                        setBatch((state) => (state ? { ...state, entries: next } : state));
+                      }}
+                      onResolveDuplicate={handleResolveBatchDuplicate}
+                      onRetry={(id) => void updateSingleBatchEntry(id, picker)}
+                      onBack={back}
+                      onClose={close}
+                      onConfirm={(plan, time) => void commitBatch({ ...picker, time }, plan, time)}
+                    />
+                  ),
                 }
-              : undefined
+              : chosen
+                ? {
+                    id: chosen.mediaId,
+                    filename: chosen.filename,
+                    back,
+                    confirming: busy && !!chosen.preview,
+                    render: (item, inline = false) =>
+                      chosen.preview ? (
+                        <InsertionConfirmation
+                          inline={inline}
+                          mediaId={chosen.mediaId}
+                          still={chosen.still}
+                          file={chosen.file}
+                          filename={item.filename}
+                          target={picker}
+                          preview={chosen.preview}
+                          busy={busy}
+                          failed={failed}
+                          onChange={setPicker}
+                          onBack={back}
+                          onClose={close}
+                          onConfirm={(range, time, mode) =>
+                            void insert(
+                              { ...picker, time },
+                              chosen.mediaId,
+                              chosen.preview,
+                              range,
+                              undefined,
+                              mode
+                            )
+                          }
+                        />
+                      ) : (
+                        <div className="review-insert-settings min-h-0 flex-1 overflow-y-auto text-sm">
+                          <h3
+                            className="review-insert-title shrink-0 truncate font-medium"
+                            title={item.filename}
+                          >
+                            {item.filename}
+                          </h3>
+                          {failed ? (
+                            <p role="alert" className="review-inspector-notice">
+                              {translate('gallery.videoReview.sequenceFailed')}
+                            </p>
+                          ) : (
+                            <p role="status" className="review-inspector-notice">
+                              {translate('common.states.loading')}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-2">
+                            {failed ? (
+                              <ProductActionButton
+                                compact
+                                onClick={() =>
+                                  void insert(
+                                    picker,
+                                    chosen.mediaId,
+                                    undefined,
+                                    undefined,
+                                    chosen.file
+                                  )
+                                }
+                              >
+                                {translate('settings.editor.backgrounds.retry')}
+                              </ProductActionButton>
+                            ) : null}
+                            <ProductActionButton compact tone="secondary" onClick={close}>
+                              {translate('common.actions.cancel')}
+                            </ProductActionButton>
+                          </div>
+                        </div>
+                      ),
+                  }
+                : undefined
           }
         />
       ) : null}

@@ -176,7 +176,10 @@ export function ReviewVoiceoverRecording(props: {
             <span id={titleId} className="sr-only">
               {translate('gallery.videoReview.recordVoiceover')}
             </span>
-            <span className="mr-auto text-xs tabular-nums text-[var(--sniptale-color-text-muted)]">
+            <span className="text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate('gallery.videoReview.position')}
+            </span>
+            <span className="shrink-0 text-xs tabular-nums">
               {formatDurationLabel(props.playhead)}
             </span>
           </header>
@@ -208,7 +211,7 @@ export function ReviewVoiceoverRecording(props: {
             <p role="status">{translate('videoEditor.app.recordAudioPreparing')}</p>
           ) : null}
           {saveError || transport.error ? (
-            <p role="alert" className="text-xs text-[var(--sniptale-color-danger-text)]">
+            <p role="alert" className="text-xs text-[var(--sniptale-color-text-danger)]">
               {saveError || transport.error}
             </p>
           ) : null}

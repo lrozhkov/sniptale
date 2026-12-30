@@ -1,3 +1,6 @@
+import { createReviewPrivacy } from '../../features/video/review/annotation-effects/shape';
+import { SpeedRamp } from '../../features/video/review/speed-ramp';
+import { linkSequenceContent } from '../../features/video/review/montage/links';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
 import '../../composition/persistence/infrastructure/indexed-db/fake-indexed-db.test-support';
@@ -361,6 +364,47 @@ it('preserves note identity and undo when deleting the final video yields an emp
   await reopened.session.dispose();
 });
 
+it('saves one framing group after a locked refusal, lost acknowledgement and retry', async () => {
+  const owner = mount(await open());
+  const { session, current, save } = owner;
+  await session.commitSequence({ kind: 'framing-default', fit: 'cover' });
+  await session.commitSequence({ ...insert, time: 0, newTrack: true, trackId: 'other' });
+  const clips = current().tracks.map((track) => track.clips[0]!);
+  expect(clips.map((clip) => clip.framing)).toEqual([undefined, { fit: 'cover' }]);
+  const crop = { x: 0, y: 0, width: 1, height: 0.2 };
+  const command = {
+    kind: 'clip-framing' as const,
+    changes: clips.map((clip) => ({ clipId: clip.id, value: { ...clip.framing, crop } })),
+  };
+  await session.commitSequence({ kind: 'lock', trackId: 'other', locked: true });
+  const locked = current();
+  await expect(session.commitSequence(command)).rejects.toThrow('track-locked');
+  expect(current()).toEqual(locked);
+  await session.commitSequence({ kind: 'lock', trackId: 'other', locked: false });
+  const before = current();
+  await session.commitSequence(command);
+  const after = current();
+  expect(after.tracks.map((track) => track.clips[0]?.framing)).toEqual([
+    { crop },
+    { crop, fit: 'cover' },
+  ]);
+  save.mockImplementationOnce(async (request) => {
+    await saveVideoWorkspaceSnapshot(request);
+    throw new Error('Acknowledgement lost');
+  });
+  await expect(session.saveBuffered()).rejects.toThrow('Acknowledgement lost');
+  await session.saveBuffered();
+  expect(save).toHaveBeenCalledOnce();
+  await session.dispose();
+  const next = await reopen();
+  expect(next.current()).toEqual(after);
+  await next.session.history('undo');
+  expect(next.current()).toEqual(before);
+  await next.session.history('redo');
+  expect(next.current()).toEqual(after);
+  await next.session.dispose();
+});
+
 it('a lost acknowledgement reuses the accepted sequence change without duplicating clips', async () => {
   const { session, save, onFirstSave, clips } = mount(await open());
   save.mockImplementationOnce(async (request) => {
@@ -418,12 +462,23 @@ it('retains the losing local sequence after a competing writer advances the dura
   await winner.session.saveBuffered();
   const delayed = await reopen();
   await delayed.session.commitSequence(removeA);
+  const clipId = delayed.clips()[0]!.id;
+  await delayed.session.commitSequence({
+    kind: 'clip-framing',
+    changes: [{ clipId, value: { scale: 2 } }],
+  });
   const local = delayed.current();
   await winner.session.commitSequence({ ...insert, source: a, time: 16 });
+  await winner.session.commitSequence({
+    kind: 'clip-framing',
+    changes: [{ clipId, value: { scale: 0.5 } }],
+  });
   await winner.session.saveBuffered();
   const durable = await readVideoWorkspace(aggregateId);
   await expect(delayed.session.saveBuffered()).rejects.toMatchObject({ code: 'conflict' });
   expect(delayed.current()).toEqual(local);
+  expect(delayed.clips()[0]?.framing).toEqual({ scale: 2 });
+  expect(winner.clips().find((item) => item.id === clipId)?.framing).toEqual({ scale: 0.5 });
   expect(await readVideoWorkspace(aggregateId)).toEqual(durable);
   await winner.session.dispose();
   await delayed.session.dispose();
@@ -671,4 +726,257 @@ it('uses the length of the edited soundtrack for new sequence drafts', async () 
   await expect(
     session.saveDraft({ ...note, anchor: { ...note.anchor, time: 23 } }, null)
   ).rejects.toThrow();
+});
+
+it('inserts a batch atomically, rejects a changed second file and retries', async () => {
+  const { session, clips } = mount(await open());
+  await session.commitSequence({ kind: 'framing-default', fit: 'contain' });
+  const items = [
+    { ...libraryInsert, time: 12 },
+    { ...libraryInsert, time: 16 },
+  ];
+  const command = { kind: 'insert-batch' as const, items, audio: [] };
+  await expect(
+    session.commitSequence(command, {
+      prepareInsert: vi
+        .fn()
+        .mockResolvedValueOnce(b)
+        .mockResolvedValueOnce({ ...b, duration: 9 }),
+    })
+  ).rejects.toThrow('changed-source');
+  expect(clips()).toHaveLength(1);
+  await session.commitSequence(command, { prepareInsert: async () => b });
+  expect(clips().map((c) => c.start)).toEqual([0, 12, 16]);
+  expect(clips().map((clip) => clip.framing)).toEqual([
+    undefined,
+    { fit: 'contain' },
+    { fit: 'contain' },
+  ]);
+  await session.history('undo');
+  expect(clips()).toHaveLength(1);
+  await session.history('redo');
+  expect(clips()).toHaveLength(3);
+  await session.dispose();
+});
+it('limits copied clips to one session, checks missing files and releases the read view', async () => {
+  const { session, clips } = mount(await open());
+  const other = mount(await open()).session;
+  const token = crypto.randomUUID();
+  await session.commitSequence({ kind: 'copy-clips', token, trackId, clipId: 'initial-clip' });
+  const command = {
+    kind: 'paste-clips' as const,
+    token,
+    time: 12,
+    toTrackId: trackId,
+    ripple: false,
+  };
+  const read = vi.fn().mockRejectedValueOnce(Error('missing-media')).mockResolvedValue({});
+  const release = vi.fn();
+  const admission = { bind: () => ({ generation: 1, read, release }) };
+  await expect(other.commitSequence(command, admission)).rejects.toThrow('stale');
+  await expect(session.commitSequence(command, admission)).rejects.toThrow('missing-media');
+  expect(clips()).toHaveLength(1);
+  await session.commitSequence(command, admission);
+  expect(clips()).toHaveLength(2);
+  expect(release).toHaveBeenCalledTimes(2);
+  await session.history('undo');
+  expect(clips()).toHaveLength(1);
+  await other.dispose();
+  await session.dispose();
+});
+
+it('pastes a frozen clip after removal and preserves its new identity on reopen', async () => {
+  const { session, clips } = mount(await open());
+  await session.commitSequence({
+    kind: 'clip-framing',
+    changes: [{ clipId: 'initial-clip', value: { scale: 1.5 } }],
+  });
+  const token = crypto.randomUUID();
+  await session.commitSequence({ kind: 'copy-clips', token, trackId, clipId: 'initial-clip' });
+  await session.commitSequence({ kind: 'framing-default', fit: 'cover' });
+  await session.commitSequence(insert);
+  await session.commitSequence(removeA);
+  expect(clips()).toHaveLength(1);
+  await session.commitSequence(
+    { kind: 'paste-clips', token, time: 4, toTrackId: trackId, ripple: false },
+    { bind: () => ({ generation: 1, read: vi.fn().mockResolvedValue({}), release: vi.fn() }) }
+  );
+  const pasted = clips()[1]!;
+  expect(pasted.start).toBe(4);
+  expect(pasted.framing).toEqual({ scale: 1.5 });
+  expect(pasted.id).not.toBe('initial-clip');
+  await session.saveBuffered();
+  await session.dispose();
+  const next = await reopen();
+  expect(next.clips()[1]).toEqual(pasted);
+  await next.session.history('undo');
+  expect(next.clips()).toHaveLength(1);
+  await next.session.history('redo');
+  expect(next.clips()[1]?.id).toBe(pasted.id);
+  await next.session.dispose();
+});
+
+it.each(['paste', 'batch'])(
+  'rejects a stale placement after a competing writer saves during %s preparation',
+  async (kind) => {
+    const winner = mount(await open());
+    await winner.session.commitSequence(insert);
+    await winner.session.saveBuffered();
+    const delayed = await reopen();
+    const token = crypto.randomUUID();
+    await delayed.session.commitSequence({
+      kind: 'copy-clips',
+      token,
+      trackId,
+      clipId: 'initial-clip',
+    });
+    const gate = Promise.withResolvers<SequenceSource>();
+    const started = Promise.withResolvers<void>();
+    const read = vi.fn(() => {
+      started.resolve();
+      return gate.promise;
+    });
+    const attempt =
+      kind === 'paste'
+        ? delayed.session.commitSequence(
+            { kind: 'paste-clips', token, time: 16, toTrackId: trackId, ripple: false },
+            {
+              bind: () => ({
+                generation: 1,
+                read: vi.fn().mockImplementation(read),
+                release: vi.fn(),
+              }),
+            }
+          )
+        : delayed.session.commitSequence(
+            { kind: 'insert-batch', items: [{ ...libraryInsert, time: 16 }], audio: [] },
+            { prepareInsert: read }
+          );
+    await started.promise;
+    await winner.session.commitSequence(removeA);
+    await winner.session.saveBuffered();
+    const durable = await readVideoWorkspace(aggregateId);
+    gate.resolve(b);
+    await attempt;
+    await expect(delayed.session.saveBuffered()).rejects.toMatchObject({ code: 'conflict' });
+    expect(await readVideoWorkspace(aggregateId)).toEqual(durable);
+    await delayed.session.dispose();
+    await winner.session.dispose();
+  }
+);
+
+it('edits and autosaves text and the inspector across a retained mask ramp without a speed edit', async () => {
+  const opening = await open();
+  const original = opening.snapshot.workspace;
+  const baseline = original.baseline!;
+  const motion = SpeedRamp.create(
+    { sourceStart: 2, sourceEnd: 10, curve: 'smooth', inSeconds: 0.4, outSeconds: 0.8 },
+    { mode: 'speed', rate: 4 }
+  );
+  const visualAnchor = [{ start: 2, end: 3, offset: 0, rate: 4, ramp: motion.store(2, 3) }];
+  const mask = { ...createReviewPrivacy(2, 2.4, 1, 'cover'), visualAnchor };
+  const content = structuredClone(baseline.advancedContent);
+  content.annotationEffects = { enabled: true, instances: [], shapeClips: [mask] };
+  content.text = {
+    version: 1,
+    fragments: [
+      {
+        id: 'phrase',
+        start: 0,
+        end: 1,
+        text: 'A',
+        originalText: '',
+        revision: 0,
+        timingRevision: 0,
+        alignment: 'manual',
+        timeDomain: 'result',
+        showInVideo: false,
+      },
+    ],
+  };
+  const sequence = linkSequenceContent(
+    baseline.sequence!,
+    baseline.advancedContent,
+    content,
+    trackId
+  );
+  const workspace = {
+    ...original,
+    formatVersion: 7 as const,
+    advanced: { ...content, ui: original.advanced.ui },
+    baseline: { ...baseline, sequence, advancedContent: content },
+  };
+  const { session } = mount({ ...opening, snapshot: { ...opening.snapshot, workspace } });
+  try {
+    const advanced = session.getSnapshot().snapshot.workspace.advanced;
+    const overlaysVisible = !advanced.ui.overlaysVisible;
+    await session.applyEditorChange(
+      {
+        kind: 'advanced',
+        advanced: { ...advanced, ui: { ...advanced.ui, overlaysVisible } },
+      },
+      () => true
+    );
+    const base = session.getSnapshot();
+    const before = base.document.advancedContent;
+    await session.applyEditorChange(
+      {
+        kind: 'content',
+        content: { ...before, actionsEnabled: false },
+      },
+      () => true
+    );
+    const muted = structuredClone(before);
+    muted.audio.original.muted = true;
+    await session.applyEditorChange({ kind: 'content', content: muted }, () => true, base);
+    const actionId = crypto.randomUUID();
+    for (const [index, text] of ['AB', 'ABC'].entries()) {
+      const after = structuredClone(session.getSnapshot().document.advancedContent);
+      const fragment = after.text!.fragments[0]!;
+      fragment.text = text;
+      fragment.revision++;
+      const acknowledge = vi.fn();
+      session.stageAutosave(
+        'content',
+        () => ({
+          change: {
+            kind: 'content',
+            content: after,
+            typing: {
+              actionId,
+              writeId: crypto.randomUUID(),
+              continuation: index > 0,
+              target: { kind: 'text', fragmentId: fragment.id, field: 'text' },
+            },
+          },
+          acknowledge,
+          fail: vi.fn(),
+        }),
+        { delay: 250 }
+      );
+      await session.flushAutosave(['content']);
+      expect(acknowledge).toHaveBeenCalledOnce();
+    }
+    await session.saveBuffered();
+    const saved = await readVideoWorkspace(aggregateId);
+    expect(saved).toMatchObject({
+      storageFormatVersion: 10,
+      workspace: { formatVersion: 7, advanced: { ui: { overlaysVisible } } },
+    });
+    const reopened = mount({ snapshot: saved! }).session;
+    try {
+      expect(reopened.getSnapshot().document.advancedContent).toMatchObject({
+        annotationEffects: { shapeClips: [{ visualAnchor }] },
+        actionsEnabled: false,
+        audio: { original: { muted: true } },
+        text: { fragments: [{ text: 'ABC' }] },
+      });
+      await reopened.history('undo');
+      expect(reopened.getSnapshot().document.advancedContent.text?.fragments[0]?.text).toBe('A');
+    } finally {
+      await reopened.dispose();
+    }
+  } finally {
+    await session.dispose();
+  }
 });

@@ -1,4 +1,8 @@
-import type { ReviewTimeSegment } from '../time-segment';
+import {
+  reviewSegmentResultTime,
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from '../time-segment';
 import type { ReviewTextFragment } from '../text-types';
 import type { ReviewSequence } from './model';
 import { sequenceSpeechClocks } from './audio';
@@ -12,11 +16,8 @@ export function speechPieces(fragment: SequenceRange, segments: readonly ReviewT
     const start = Math.max(fragment.start, part.sourceStart);
     const end = Math.min(fragment.end, part.sourceEnd);
     if (end <= start || part.rate <= 0) continue;
-    const left = part.resultStart + (start - part.sourceStart) / part.rate;
-    const right =
-      end === part.sourceEnd
-        ? part.resultEnd
-        : part.resultStart + (end - part.sourceStart) / part.rate;
+    const left = reviewSegmentResultTime(part, start);
+    const right = end === part.sourceEnd ? part.resultEnd : reviewSegmentResultTime(part, end);
     covered += end - start;
     const previous = ranges.at(-1);
     if (previous && left <= previous.end + 1e-7) previous.end = Math.max(previous.end, right);
@@ -47,7 +48,7 @@ export function speechSampleAt(
       : part.resultStart <= time && part.resultEnd > time
   );
   if (!segment) return;
-  return segment.sourceStart + (time - segment.resultStart) * segment.rate;
+  return reviewSegmentSourceTime(segment, time);
 }
 
 /** One recognition request per retained native interval, even if a split exposes the same audio twice. */
@@ -63,11 +64,8 @@ export function originalSpeechRanges(
       if (start >= end) return [];
       return [
         {
-          start: part.sourceStart + (start - part.resultStart) * part.rate,
-          end:
-            end === part.resultEnd
-              ? part.sourceEnd
-              : part.sourceStart + (end - part.resultStart) * part.rate,
+          start: reviewSegmentSourceTime(part, start),
+          end: end === part.resultEnd ? part.sourceEnd : reviewSegmentSourceTime(part, end),
         },
       ];
     })

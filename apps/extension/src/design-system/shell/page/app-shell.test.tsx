@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resolvePalette } from '../../../contracts/settings/palette-colors';
 import { DesignSystemAppShell } from './app-shell';
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
@@ -69,6 +70,12 @@ async function verifyCompactWorkspaceShell() {
       <DesignSystemAppShell
         locale="en"
         previewMap={new Map()}
+        palette={{
+          profile: { selected: 'neutral', overrides: {} },
+          colors: resolvePalette('dark', 'neutral'),
+          select: vi.fn(),
+          setAccent: vi.fn(),
+        }}
         previewTheme="dark"
         setPreviewTheme={vi.fn()}
         state={state}

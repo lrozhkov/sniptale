@@ -89,7 +89,7 @@ function runGridLayoutSuite() {
     expect(listNode.className).toContain('grid');
     expect(listNode.className).toContain('h-full');
     expect(listNode.className).toContain('gap-1');
-    expect(listNode.style.gridTemplateRows).toBe('repeat(6, minmax(0, 1fr))');
+    expect(listNode.style.gridTemplateRows).toBe('repeat(6, minmax(0px, 1fr))');
   });
 
   it('uses compact spacing and density for four-to-five quick actions', async () => {
@@ -101,7 +101,7 @@ function runGridLayoutSuite() {
 
     expect(listNode.className).toContain('grid');
     expect(listNode.className).toContain('gap-1.5');
-    expect(listNode.style.gridTemplateRows).toBe('repeat(5, minmax(0, 1fr))');
+    expect(listNode.style.gridTemplateRows).toBe('repeat(5, minmax(0px, 1fr))');
     expect(quickActionListItemSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         density: 'compact',
@@ -121,7 +121,7 @@ function runOverflowBoundarySuite() {
     expect(listNode.className).toContain('grid');
     expect(listNode.className).toContain('h-full');
     expect(listNode.className).toContain('gap-px');
-    expect(listNode.style.gridTemplateRows).toBe('repeat(10, minmax(0, 1fr))');
+    expect(listNode.style.gridTemplateRows).toBe('repeat(10, minmax(0px, 1fr))');
     expect(quickActionListItemSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         density: 'tight',

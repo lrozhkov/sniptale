@@ -41,7 +41,9 @@ type AdmittedPresentationSelection = {
     | { kind: 'video'; source: ReviewSource; muted: boolean; filename?: string };
 };
 
-export function presentationLibraryEntry(entry: MediaLibraryEntry) {
+export function presentationLibraryEntry(
+  entry: Pick<MediaLibraryEntry, 'savedIndependently' | 'lifecycle' | 'kind'>
+) {
   return (
     entry.savedIndependently !== false &&
     entry.lifecycle?.trashedAt === undefined &&

@@ -1,15 +1,24 @@
 import type {
   QuickEditAdvancedContent,
   QuickEditAudioClip,
+  QuickEditAudioState,
   QuickEditOriginalAudioMute,
 } from '../advanced/types';
+import {
+  parseSpeechEnhancements,
+  speechLevelsInRange,
+  withSpeechEnhancement,
+} from '../speech-enhancement';
 import type { ReviewDocument } from '../types';
 import { movedRectangle } from '../annotation-effects/shape';
-import { anchorReviewVisualSource } from '../visual-anchor';
+import { removeReviewGraphics } from '../annotation-effects/types';
+import { anchorReviewVisualSource, phaseAt, phaseEnd } from '../visual-anchor';
+import { SpeedRamp } from '../speed-ramp';
 import { indexSequenceOwners, sequenceBindingsFit } from './anchors';
 import { copyOwners } from './occurrences';
 import { parkRemovedTargets, type VisualItem, type VisualKind } from './links';
 import { retainValidJoins } from './appearance';
+import { sequenceSpeechClocks, soundAdvance } from './audio';
 import { divideClip, splitAt } from './clips';
 import { clipEnd, endsAt, sequenceDuration } from './clock';
 import { mapVisuals } from './materials';
@@ -122,15 +131,30 @@ function keyframes<
   });
   return { initial: ws[0]!.start ? state(ws[0]!.start) : initial, points: keys };
 }
-function retimeAudio(items: QuickEditAudioClip[], ws: Window[], ids: SequenceIds) {
+type SceneAudioParts<T> = { parts: T[]; split: boolean };
+
+function retimeAudio(
+  items: QuickEditAudioClip[],
+  ws: Window[],
+  ids: SequenceIds,
+  destinations?: Map<string, SceneAudioParts<QuickEditAudioClip>>
+) {
   const seen = new Set<string>();
+  function collect(id: string, clip: QuickEditAudioClip, split = false) {
+    if (destinations) {
+      const group = destinations.get(id);
+      if (group) group.parts.push(clip);
+      else destinations.set(id, { parts: [clip], split });
+    }
+    return [clip];
+  }
   return ws.flatMap((w) =>
     items.flatMap((item) => {
       const start = item.timelineStart,
         rate = item.tempo ?? 1;
       const part = slice({ start, end: start + item.duration / rate }, w);
       if (!part) return [];
-      if (!w.copy && !part.head && !part.tail && !w.shift) return [item];
+      if (!w.copy && !part.head && !part.tail && !w.shift) return collect(item.id, item);
       const value = {
         ...item,
         id: w.copy || seen.has(item.id) ? ids() : item.id,
@@ -148,10 +172,82 @@ function retimeAudio(items: QuickEditAudioClip[], ws: Window[], ids: SequenceIds
       value.fadeIn = part.head ? 0 : Math.min(value.fadeIn, value.duration / rate);
       value.fadeOut = Math.min(value.fadeOut, value.duration / rate);
       if (part.tail) value.fadeOut = 0;
-      return [value];
+      return collect(item.id, value, !!(part.head || part.tail));
     })
   );
 }
+
+function audioAdvance(sound: SequenceSound) {
+  return soundAdvance(sound, sound.audioAdvance ?? 0);
+}
+
+function speechFileRange(
+  part: SequenceSound | QuickEditAudioClip,
+  durations: ReadonlyMap<string, number>
+) {
+  if ('sourceOffset' in part)
+    return { start: part.sourceOffset, end: part.sourceOffset + part.duration };
+  const limit = Math.min(part.audioEnd ?? part.sourceEnd, part.sourceEnd + audioAdvance(part));
+  return {
+    start: Math.max(0, part.sourceStart + (part.audioAdvance ?? 0) - part.offset),
+    end: Math.min(durations.get(part.sourceId)!, limit - part.offset),
+  };
+}
+
+/** A partial copy needs only the phrases heard on the new occurrence, once across split clips. */
+function sceneCopySource(
+  content: QuickEditAdvancedContent,
+  sequence: ReviewSequence,
+  copies: ReadonlyMap<string, string>
+) {
+  const speech = content.audio.speechEnhancement;
+  if (!speech?.some((edit) => edit.kind === 'occurrence' && copies.has(edit.id))) return content;
+  const clocks = sequenceSpeechClocks(sequence);
+  const edits = speech.flatMap((edit) => {
+    const id = edit.kind === 'occurrence' && copies.get(edit.id);
+    if (!id) return [];
+    const spans = clocks.get(id)?.segments;
+    if (!spans) return [];
+    spans.sort((a, b) => a.sourceStart - b.sourceStart);
+    let index = 0;
+    const phrases = edit.phrases.filter(({ start, end }) => {
+      while (index < spans.length && spans[index]!.sourceEnd <= start) index++;
+      return index < spans.length && spans[index]!.sourceStart < end;
+    });
+    return phrases.length ? [{ ...edit, phrases }] : [];
+  });
+  return { ...content, audio: withSpeechEnhancement(content.audio, edits) };
+}
+
+function sceneSpeech(
+  audio: QuickEditAudioState,
+  sequence: ReviewSequence,
+  takes: ReadonlyMap<string, SceneAudioParts<SequenceSound>>,
+  voices: ReadonlyMap<string, SceneAudioParts<QuickEditAudioClip>>
+) {
+  if (!audio.speechEnhancement) return audio;
+  const attached = new Set<string>();
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) if (!clip.audio?.detached) attached.add(clip.occurrenceId);
+  const durations = new Map(sequence.sources.map((source) => [source.id, source.duration]));
+  const edits = audio.speechEnhancement.flatMap((edit) => {
+    if (edit.kind === 'original') return [edit];
+    if (edit.kind === 'occurrence') return attached.has(edit.id) ? [edit] : [];
+    const group = edit.kind === 'sound' ? takes.get(edit.id) : voices.get(edit.id);
+    if (!group) return [];
+    return group.parts.flatMap((part) => {
+      // An intact original can reveal phrases behind a temporary trim when its edge is extended.
+      if (!group.split && part.id === edit.id) return [edit];
+      const { start, end } = speechFileRange(part, durations);
+      const phrases = start < end ? speechLevelsInRange(edit.phrases, start, end) : [];
+      return phrases.length || edit.denoise ? [{ ...edit, id: part.id, phrases }] : [];
+    });
+  });
+  const checked = edits.length ? parseSpeechEnhancements(edits) : [];
+  if (!checked) throw new RangeError('invalid-speech-enhancement');
+  return withSpeechEnhancement(audio, checked);
+}
+
 export function editScenes(
   sequence: ReviewSequence,
   content: QuickEditAdvancedContent,
@@ -256,7 +352,7 @@ export function editScenes(
     return retainValidJoins(next);
   }
   const tracks = sequence.tracks.map(trackEdit);
-  const takes = new Map<string, string[]>();
+  const takes = new Map<string, SceneAudioParts<SequenceSound>>();
   const sounds: SequenceSound[] = sequence.sounds.flatMap((sound) => {
     if (!action.music && sound.lane === 'music') return [sound];
     let pieces = [sound];
@@ -264,10 +360,7 @@ export function editScenes(
       pieces = pieces.flatMap((s) => {
         if (!(s.start < t && clipEnd(s) > t && !endsAt(s, t))) return [s];
         const [first, last] = splitAt(s, t, ids);
-        const advance = first.holds.reduce(
-          (n, h) => (h.shiftAudio ? n : n + h.duration * s.rate),
-          s.audioAdvance ?? 0
-        );
+        const advance = audioAdvance(first);
         if (advance) {
           first.audioEnd = s.audioEnd ?? s.sourceEnd;
           last.audioAdvance = advance;
@@ -299,10 +392,7 @@ export function editScenes(
         }))
     );
     if (sound.lane === 'voiceover')
-      takes.set(
-        sound.id,
-        output.map((part) => part.id)
-      );
+      takes.set(sound.id, { parts: output, split: pieces.length > 1 });
     return output;
   });
   function relink<T extends SequenceTrack | SequenceSound>(owner: T): T {
@@ -310,7 +400,7 @@ export function editScenes(
     const mutes = owner.audio.mutes.flatMap<QuickEditOriginalAudioMute>((m) =>
       m.kind !== 'take'
         ? [m]
-        : (takes.get(m.clipId) ?? []).map((clipId) =>
+        : (takes.get(m.clipId)?.parts ?? []).map(({ id: clipId }) =>
             clipId === m.clipId ? m : { ...m, id: ids(), clipId }
           )
     );
@@ -359,7 +449,8 @@ export function editScenes(
           extra.push({ kind, itemId: item.id });
       return list;
     });
-  const owners = copyOwners(content, pairs, ids, extra);
+  const from = duplicate ? sceneCopySource(content, { ...sequence, tracks }, copies) : content;
+  const owners = copyOwners(content, pairs, ids, extra, from);
   const materialCopies = new Set<string>();
   const projectCopies = new Set(extra.map((e) => owners.lookup(e.kind, e.itemId)));
   for (const clip of owners.clips.values())
@@ -396,7 +487,8 @@ export function editScenes(
         ? extra.find((e) => e.kind === kind && owners.lookup(kind, e.itemId) === item.id)?.itemId
         : item.id;
       const link = original && shared.get(original);
-      const spans = (link && link.anchor) || item.visualAnchor || anchorReviewVisualSource(item);
+      const spans: readonly Anchor[number][] =
+        (link && link.anchor) || item.visualAnchor || anchorReviewVisualSource(item);
       const parts = ws
         .filter((w) => w.copy === duplicate)
         .flatMap((w) =>
@@ -408,7 +500,12 @@ export function editScenes(
                     ...span,
                     start: part.start,
                     end: part.end,
-                    offset: span.offset + part.head / span.rate,
+                    offset: phaseAt(span, Math.max(span.start, w.start)),
+                    ...(span.ramp && {
+                      ramp: SpeedRamp.restore(span.ramp, span.rate, span.start, span.end)
+                        .translate(w.shift)
+                        .store(part.start, part.end),
+                    }),
                   },
                 ]
               : [];
@@ -424,11 +521,7 @@ export function editScenes(
       const runs: Anchor[] = [];
       for (const part of parts) {
         const last = runs.at(-1)?.at(-1);
-        if (
-          item.binding === 'timeline' ||
-          !last ||
-          part.offset < last.offset + (last.end - last.start) / last.rate - 1e-7
-        )
+        if (item.binding === 'timeline' || !last || part.offset < phaseEnd(last) - 1e-7)
           runs.push([]);
         runs.at(-1)!.push(part);
       }
@@ -446,7 +539,7 @@ export function editScenes(
   });
   let expanded = owners.content;
   for (const split of splits) {
-    const cloned = copyOwners(expanded, [], ids, split);
+    const cloned = copyOwners(expanded, [], ids, split, expanded, 'split');
     expanded = cloned.content;
     for (const entry of split) {
       const id = cloned.lookup(entry.kind, entry.itemId)!;
@@ -454,11 +547,15 @@ export function editScenes(
       layers.get(entry.layer)!.push(id);
     }
   }
+  const removedGraphics = new Set<string>();
   let advanced = mapVisuals(expanded, (kind, list) =>
     list.flatMap((item) => {
       const anchor = anchors.get(item.id);
       if (!anchor) return [item];
-      if (!anchor.length) return [];
+      if (!anchor.length) {
+        if (kind === 'shape' || kind === 'label' || kind === 'effect') removedGraphics.add(item.id);
+        return [];
+      }
       // Timeline items own literal result ranges. A source anchor would invalidate history.
       if (item.binding === 'timeline') {
         const { start, end, offset } = anchor[0]!;
@@ -489,6 +586,9 @@ export function editScenes(
       return [{ ...item, visualAnchor: anchor }];
     })
   );
+  const lane = advanced.annotationEffects;
+  if (lane?.graphicGroups?.length && removedGraphics.size)
+    advanced = { ...advanced, annotationEffects: removeReviewGraphics(lane, removedGraphics) };
   const text = owners.content.text;
   if (text) {
     const fragments = text.fragments.flatMap((f) => {
@@ -518,15 +618,13 @@ export function editScenes(
     });
     advanced = { ...advanced, text: { ...text, fragments } };
   }
-  if (content.audio)
-    advanced = {
-      ...advanced,
-      audio: {
-        ...content.audio,
-        voiceover: retimeAudio(content.audio.voiceover, ws, ids),
-        music: action.music ? retimeAudio(content.audio.music, ws, ids) : content.audio.music,
-      },
-    };
+  const voices = new Map<string, SceneAudioParts<QuickEditAudioClip>>();
+  const audio = {
+    ...advanced.audio,
+    voiceover: retimeAudio(advanced.audio.voiceover, ws, ids, voices),
+    music: action.music ? retimeAudio(advanced.audio.music, ws, ids) : advanced.audio.music,
+  };
+  advanced = { ...advanced, audio: sceneSpeech(audio, next, takes, voices) };
   // Shared layer links can span gaps. Keep each surviving owner on its original layer.
   const findOwner = indexSequenceOwners(advanced);
   next.tracks = next.tracks.map((track) => {

@@ -1,8 +1,9 @@
+import { Check, RefreshCw, RotateCcw } from 'lucide-react';
 import { CANVAS_SELECTION_METRICS } from '../../ui/drawing-tools/selection-chrome';
 import { ReviewFocusFrame, type FocusCorner } from './focus-area-frame';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
 import { fitQuickEditSourceCrop } from '../../features/video/review/advanced/canvas';
 import type {
@@ -21,6 +22,8 @@ export function ReviewSourceCropEditor(props: {
   source: { width: number; height: number };
   sourceTime: number;
   canvas: QuickEditCanvasSize;
+  initialCrop?: QuickEditRect | undefined;
+  onDraftChange?(crop: QuickEditRect): void;
   onApply(crop: QuickEditRect): void;
   onCancel(): void;
 }) {
@@ -29,8 +32,8 @@ export function ReviewSourceCropEditor(props: {
   const [sourceTime] = useState(props.sourceTime);
   const { frame, status, retry } = useZoomPreviewFrame(loader, sourceTime);
   const maximum = fitQuickEditSourceCrop(props.source, props.canvas);
-  const [draft, setDraft] = useState(() =>
-    fitQuickEditSourceCrop(props.source, props.canvas, props.canvas.crop)
+  const [draft, setDraft] = useState(
+    () => props.initialCrop ?? fitQuickEditSourceCrop(props.source, props.canvas, props.canvas.crop)
   );
   const [sizePreview, setSizePreview] = useState<number | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -55,10 +58,22 @@ export function ReviewSourceCropEditor(props: {
     resize: FocusCorner | null;
   } | null>(null);
   const cancel = props.onCancel;
+  const { initialCrop, onDraftChange } = props;
+  useLayoutEffect(() => {
+    if (!initialCrop) canvas.current?.focus();
+  }, [initialCrop]);
+  useLayoutEffect(() => {
+    if (!drag.current) onDraftChange?.(draft);
+  }, [draft, onDraftChange]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (panel.current?.closest('[hidden], details:not([open])')) return;
       const target = getComposedEventTargetElement(event);
+      const owner = panel.current?.closest(
+        '[data-presentation="all"] [data-ui="gallery.videoReview.canvasSettings"]'
+      );
+      if (target && owner && !owner.contains(target)) return;
       if (target?.closest('[role="listbox"],[aria-haspopup="listbox"][aria-expanded="true"]'))
         return;
       if (
@@ -136,7 +151,8 @@ export function ReviewSourceCropEditor(props: {
             ref={canvas}
             width={480}
             height={Math.max(1, Math.round((480 * props.source.height) / props.source.width))}
-            className="block w-full touch-none rounded"
+            className="block w-full touch-none rounded focus-visible:outline focus-visible:outline-2
+              focus-visible:-outline-offset-2 focus-visible:outline-[var(--sniptale-color-focus-ring)]"
             role="application"
             tabIndex={0}
             aria-label={translate('gallery.videoReview.sourceCropArea')}
@@ -223,6 +239,7 @@ export function ReviewSourceCropEditor(props: {
               if (drag.current?.id !== event.pointerId) return;
               if (!drag.current.resize) event.currentTarget.style.cursor = 'grab';
               drag.current = null;
+              onDraftChange?.(draft);
               setActiveGrip(null);
               if (event.currentTarget.hasPointerCapture(event.pointerId))
                 event.currentTarget.releasePointerCapture(event.pointerId);
@@ -260,7 +277,11 @@ export function ReviewSourceCropEditor(props: {
             <p role="status" className="text-xs">
               {translate('gallery.videoReview.previewFailed')}
             </p>
-            <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+            <ReviewButton
+              leadingIcon={RefreshCw}
+              label={translate('gallery.videoReview.retry')}
+              onClick={retry}
+            />
           </>
         ) : null}
       </div>
@@ -277,12 +298,14 @@ export function ReviewSourceCropEditor(props: {
       />
       <div className="review-source-crop-actions">
         <ReviewButton
+          leadingIcon={RotateCcw}
           label={translate('gallery.videoReview.sourceCropReset')}
           onClick={() => setDraft(maximum)}
         />
         <div className="ml-auto flex flex-wrap gap-1">
           <ReviewButton label={translate('common.actions.cancel')} onClick={props.onCancel} />
           <ReviewButton
+            leadingIcon={Check}
             label={translate('gallery.videoReview.sourceCropApply')}
             primary
             onClick={() => props.onApply(draft)}

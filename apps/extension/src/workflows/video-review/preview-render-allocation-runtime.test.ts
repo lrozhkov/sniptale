@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { withSourceImageFilterCanvas } from '../../features/video/composition/canvas/source-image-filter';
+import { createPreviewRenderResources } from './preview-render-resources';
 import { calculateSpatialRenderAllocations } from './spatial-render-allocation';
 import { createGradientPaint } from '@sniptale/foundation/paint';
 import { createCanvasComment } from '../../features/video/review/comments';
@@ -39,6 +42,54 @@ function runtimeInput(): PreviewRuntimeAllocationInput {
     },
   };
 }
+
+it('admits a full-height blur with the previous legacy front, staging canvas and source still held', () => {
+  const runtime = runtimeInput();
+  const size = runtime.dimensions.backing;
+  const blur = createSourceImageFilter('blur', 'soft');
+  if (blur.kind !== 'blur') throw new Error('Expected blur');
+  blur.parameters.radius = 64;
+  const stack = { version: 1 as const, filters: [blur] };
+  runtime.scene = { ...runtime.scene, source: size, sourceFilters: stack };
+  runtime.dimensions = { canonical: size, backing: size };
+  runtime.previousFront = size;
+  runtime.outputKind = 'canvas2d';
+  runtime.sourceAllocationBytes = size.width * size.height * 4;
+  const plan = calculatePreviewRenderAllocation(resolvePreviewRenderAllocation(runtime));
+  const resources = createPreviewRenderResources(plan);
+  const front = resources.canvas('front', size);
+  const staging = resources.canvas('staging', size);
+  const source = resources.bytes('source', runtime.sourceAllocationBytes);
+  try {
+    for (const [destination, color] of [
+      [front, '#123456'],
+      [staging, '#224466'],
+    ] as const) {
+      withSourceImageFilterCanvas(
+        {
+          stack,
+          raster: size,
+          logical: size,
+          resources,
+          paint(context) {
+            context.fillStyle = color;
+            context.fillRect(0, 0, size.width, size.height);
+          },
+        },
+        (canvas) => destination.context.drawImage(canvas, 0, 0)
+      );
+    }
+    expect([...front.context.getImageData(100, 100, 1, 1).data]).toEqual([18, 52, 86, 255]);
+    expect([...staging.context.getImageData(100, 100, 1, 1).data]).toEqual([34, 68, 102, 255]);
+    expect(resources.counters.peakManagedBytes).toBe(4 * size.width * size.height * 4 + 12934400);
+    expect(resources.counters.peakManagedBytes).toBe(plan.maximumManagedBytes);
+  } finally {
+    source.release();
+    staging.release();
+    front.release();
+    resources.dispose();
+  }
+});
 
 it('forwards publication kinds and retired provider bytes from the runtime descriptor', () => {
   const size = { width: 10, height: 10 };

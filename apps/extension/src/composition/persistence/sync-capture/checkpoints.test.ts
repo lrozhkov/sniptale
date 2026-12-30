@@ -218,3 +218,28 @@ it('defaults a legacy profile to five minutes without changing persisted bytes',
   expect(pending?.dueAt).toBe(301000);
   expect(fixture.rows.get('sync_capture')!.get('profile')).toEqual(raw);
 });
+
+it('keeps a refused initial root due until the pending revision is superseded', async () => {
+  const failure = { reason: 'unsupported-root' as const, label: 'Recording' };
+  const pending = await transaction((tx) => deferCheckpointInTransaction(tx, root, 1000, failure));
+  expect(pending).toMatchObject({ dueAt: 1000, flushRequested: true, enrollmentFailure: failure });
+  const next = await transaction((tx) => deferCheckpointInTransaction(tx, root, 2000));
+  expect(next?.enrollmentFailure).toBeUndefined();
+  expect(next?.revision).not.toBe(pending?.revision);
+  expect(await transaction((tx) => deferCheckpointInTransaction(tx, root, 3000, failure))).toEqual(
+    next
+  );
+  expect(await transaction((tx) => readCheckpointInTransaction(tx, scope, root))).toEqual(next);
+});
+
+it.each([{ label: 'missing reason' }, { reason: 'unsupported-root', label: 7 }, null])(
+  'refuses a malformed retained enrollment failure %j',
+  async (enrollmentFailure) => {
+    const row = await transaction((tx) => deferCheckpointInTransaction(tx, root, 1000));
+    if (!row) throw new Error('Pending checkpoint missing');
+    fixture.rows.get('sync_capture')!.set(row.key, { ...row, enrollmentFailure });
+    await expect(
+      transaction((tx) => readCheckpointInTransaction(tx, scope, root))
+    ).rejects.toThrow();
+  }
+);

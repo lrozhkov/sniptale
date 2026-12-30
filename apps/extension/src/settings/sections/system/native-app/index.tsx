@@ -65,7 +65,18 @@ export function NativeAppSection(_props: { onViewChange?: (view: string) => void
     return (
       <section className={settingsSectionClassName}>
         <NativeAppErrorPanel error={controller.error} />
-        <DelayedSettingsCenteredLoadingState />
+        {controller.loading ? (
+          <DelayedSettingsCenteredLoadingState />
+        ) : (
+          <ProductActionButton
+            type="button"
+            compact
+            tone="primary"
+            onClick={() => void controller.retryLoad()}
+          >
+            {translate('settings.nativeApp.reconnect')}
+          </ProductActionButton>
+        )}
       </section>
     );
   }

@@ -10,6 +10,7 @@ import {
   RemoteContentMismatch,
   readVerifiedRemoteObjectBlob,
   verifyRemoteObject as verifyRemote,
+  writeVerifiedRemoteFile,
 } from './remote-object-integrity';
 import { runWithAssetResourceRead } from '../../composition/persistence/assets/resource-sessions';
 import { releasePublishedOperationPins } from '../../composition/persistence/assets/operations';
@@ -49,15 +50,25 @@ import {
 } from '../../composition/persistence/sync-capture/outgoing-attempts';
 import { commitVerifiedOutgoingResult } from '../../composition/persistence/sync-capture/outgoing-results';
 import { digestBackupObject } from '../media-hub-backup/v6/shared-objects';
-import type { CapturedChange } from '../../composition/persistence/sync-capture/contracts';
+import {
+  captureAttemptProfile,
+  MAX_CAPTURE_ROWS,
+  type CapturedChange,
+} from '../../composition/persistence/sync-capture/contracts';
 import { stageRootObjects, type StagedArchiveObject } from '../media-hub-backup/v6/staging';
 import { encodeCapturedPortableRoot } from './captured-root';
-import type { scanSyncCatalog } from './catalog';
+import { SyncCatalogError, type scanSyncCatalog } from './catalog';
+import { syncCatalogRootKey, type CatalogAttempt } from './catalog-graph';
+import { expandCatalogAttempt } from './catalog-archive';
+import { assertCatalogAppend, type ScannedCatalog } from './catalog-history';
+import {
+  MAX_CATALOG_HISTORY_ENTRIES,
+  MAX_CATALOG_ROOTS,
+} from '../../composition/persistence/sync-catalog/limits';
 import { SyncRemoteError, type SyncRemoteStore } from './remote-store';
 import {
   createSyncAttempt,
   hashSyncText,
-  type parseSyncAttemptText,
   parseSyncOperationText,
   isSyncObjectRemoteKey,
   syncOperationVersionForRoot,
@@ -225,6 +236,13 @@ async function prepareNativeOutgoing(
       return { objectId: object.ref.objectId, ref, sha256, filename: object.ref.filename };
     });
     const draft = preparationDraft(capture, portable, objects);
+    if (
+      capture.change.kind === 'video-project' &&
+      capture.change.rows.exports.length > MAX_CAPTURE_ROWS
+    ) {
+      const operation = await parseSyncOperationText(draft.recordText);
+      check(operation.version === 5);
+    }
     accepted = portable?.retainedObjects?.length
       ? await commitPreparedOutgoingOperation(capture, draft, authorization)
       : await commitPreparedOutgoingOperation(capture, draft);
@@ -371,13 +389,11 @@ async function selectDeferredAssets(capture: CapturedChange, recovery?: Outgoing
       continue;
     } catch (error) {
       recovery?.signal.throwIfAborted();
-      if (
-        !(
-          error instanceof MissingAssetObjectError ||
-          (error instanceof AssetObjectSizeMismatchError && error.actualSize === 0) ||
-          (error instanceof DOMException && error.name === 'NotFoundError')
-        )
-      )
+      if (!(
+        error instanceof MissingAssetObjectError ||
+        (error instanceof AssetObjectSizeMismatchError && error.actualSize === 0) ||
+        (error instanceof DOMException && error.name === 'NotFoundError')
+      ))
         throw error;
     }
     const copy = await loadNativeOutgoingRecoveryCopy({
@@ -423,7 +439,27 @@ export async function prepareCapturedOutgoing(
   );
 }
 
-async function reserveAttempt(prepared: PreparedOutgoingOperation, retained: Map<string, string>) {
+function uploadSource(
+  prepared: PreparedOutgoingOperation,
+  source: { objectId: string; file: Blob; sha256: string }
+) {
+  return {
+    operationId: prepared.operationId,
+    preparedSha256: prepared.recordSha256,
+    objectId: source.objectId,
+    size: source.file.size,
+    sha256: source.sha256,
+  };
+}
+
+async function reserveAttempt(
+  prepared: PreparedOutgoingOperation,
+  remote: SyncRemoteStore,
+  files: Awaited<ReturnType<typeof readDispatchSources>>,
+  retained: Map<string, string>,
+  capacity: Pick<ScannedCatalog, 'metadataBytes' | 'coverage'> | undefined,
+  signal: AbortSignal
+) {
   const admit = async (physical: Awaited<ReturnType<typeof createSyncAttempt>>) =>
     commitOutgoingDispatchAttempt(prepared, {
       version: 1,
@@ -436,6 +472,18 @@ async function reserveAttempt(prepared: PreparedOutgoingOperation, retained: Map
       ...physical,
     });
   const fresh = await createSyncAttempt(prepared.recordText, crypto.randomUUID());
+  if (remote.resumeUploadKey) {
+    for (const item of fresh.objects) {
+      if (retained.has(item.objectId)) continue;
+      const source = files.find((file) => file.objectId === item.objectId);
+      check(source);
+      item.remoteKey = await remote.resumeUploadKey(
+        item.remoteKey,
+        uploadSource(prepared, source),
+        signal
+      );
+    }
+  }
   const physical = await createSyncAttempt(
     prepared.recordText,
     fresh.attemptId,
@@ -444,9 +492,14 @@ async function reserveAttempt(prepared: PreparedOutgoingOperation, retained: Map
       remoteKey: retained.get(item.objectId) ?? item.remoteKey,
     }))
   );
+  const manifest = new Blob([physical.recordText], { type: 'application/json' });
+  await assertCatalogAppend(capacity, physical);
+  signal.throwIfAborted();
   const next = await admit(physical);
   check(next.created);
-  return next.attempt;
+  const { attempt } = next;
+  check(physical.recordKey === attempt.recordKey && physical.recordSha256 === attempt.recordSha256);
+  return { attempt, manifest };
 }
 
 async function readDispatchSources(
@@ -484,7 +537,9 @@ async function readDispatchSources(
   return files;
 }
 
-type ParsedPhysicalAttempt = Awaited<ReturnType<typeof parseSyncAttemptText>>;
+type ParsedPhysicalAttempt = Awaited<ReturnType<typeof createSyncAttempt>> & {
+  operation: Awaited<ReturnType<typeof parseSyncOperationText>>;
+};
 
 async function canReuseRemoteFile(
   remote: SyncRemoteStore,
@@ -516,6 +571,7 @@ async function canReuseRemoteFile(
 
 type OutgoingCatalog = Awaited<ReturnType<typeof scanSyncCatalog>>;
 type CatalogCandidate = {
+  archived?: CatalogAttempt;
   operationId: string;
   operationText: string;
   recordKey: string;
@@ -537,17 +593,22 @@ function snapshotCatalogCandidates(catalog: OutgoingCatalog | undefined, spaceId
       excluded.has(id) ||
       entry.operation.operationId !== id ||
       entry.operation.spaceId !== spaceId ||
-      JSON.stringify(entry.operation) !== entry.operationText
+      (!entry.compact && JSON.stringify(entry.operation) !== entry.operationText)
     )
       continue;
     for (const attempt of entry.attempts) {
       if (
         invalidKeys.has(attempt.recordKey) ||
         attempt.operationText !== entry.operationText ||
-        JSON.stringify(attempt.operation) !== entry.operationText
+        (entry.compact
+          ? !attempt.compact ||
+            attempt.compact.operationSha256 !== entry.compact.operationSha256 ||
+            JSON.stringify(attempt.operation) !== JSON.stringify(entry.operation)
+          : attempt.compact || JSON.stringify(attempt.operation) !== entry.operationText)
       )
         continue;
       candidates.push({
+        ...(entry.compact ? { archived: structuredClone(attempt) } : {}),
         operationId: id,
         operationText: entry.operationText,
         recordKey: attempt.recordKey,
@@ -559,31 +620,40 @@ function snapshotCatalogCandidates(catalog: OutgoingCatalog | undefined, spaceId
   return candidates;
 }
 
-async function readCatalogCandidates(candidates: CatalogCandidate[], spaceId: string) {
-  const physical: ParsedPhysicalAttempt[] = [];
+async function* readCatalogCandidates(
+  candidates: CatalogCandidate[],
+  spaceId: string,
+  required?: ReadonlySet<string>,
+  signal?: AbortSignal
+): AsyncGenerator<ParsedPhysicalAttempt> {
   for (const candidate of candidates) {
-    // Only the wire owner can validate canonical physical mappings and exact logical bytes.
+    signal?.throwIfAborted();
+    if (
+      candidate.archived &&
+      required &&
+      !candidate.archived.operation.objects.some((item) => required.has(item.sha256))
+    )
+      continue;
     try {
-      const attempt = await createSyncAttempt(
-        candidate.operationText,
-        candidate.attemptId,
-        candidate.objects
-      );
+      // Keep at most one expanded historical operation while validating reuse.
+      const text = candidate.archived
+        ? (await expandCatalogAttempt(candidate.archived, spaceId)).operationText
+        : candidate.operationText;
+      const attempt = await createSyncAttempt(text, candidate.attemptId, candidate.objects);
       if (
         attempt.recordKey !== candidate.recordKey ||
         JSON.stringify(attempt.objects) !== JSON.stringify(candidate.objects)
       )
         continue;
-      const operation = await parseSyncOperationText(candidate.operationText);
+      const operation = await parseSyncOperationText(text);
       if (operation.spaceId !== spaceId || operation.operationId !== candidate.operationId)
         continue;
-      physical.push({ ...attempt, operation });
+      yield { ...attempt, operation };
     } catch {
       // A malformed catalog alternative cannot supply file references.
       continue;
     }
   }
-  return physical;
 }
 
 type RetainedFileCandidate = {
@@ -598,7 +668,9 @@ type RetainedFileCandidate = {
 async function readRetainedCandidates(
   spaceId: string,
   connectionGeneration: number,
-  catalog: CatalogCandidate[]
+  catalog: CatalogCandidate[],
+  required: ReadonlySet<string>,
+  signal: AbortSignal
 ) {
   const candidates: RetainedFileCandidate[] = [];
   for (const candidate of await loadCompletedOutgoingFiles(spaceId, connectionGeneration))
@@ -612,12 +684,12 @@ async function readRetainedCandidates(
       digest: { objectId: candidate.objectId, sha256: candidate.sha256 },
       binding: { objectId: candidate.objectId, remoteKey: candidate.remoteKey },
     });
-  for (const physical of await readCatalogCandidates(catalog, spaceId)) {
+  for await (const physical of readCatalogCandidates(catalog, spaceId, required, signal)) {
     for (const object of physical.operation.envelope?.objects ?? []) {
       const digest = physical.operation.objects.find((item) => item.objectId === object.objectId);
       const binding = physical.objects.find((item) => item.objectId === object.objectId);
       check(digest && binding);
-      candidates.push({ object, digest, binding });
+      if (required.has(digest.sha256)) candidates.push({ object, digest, binding });
     }
   }
   return candidates;
@@ -634,7 +706,13 @@ async function selectRetainedFiles(
   checkReusedContents: boolean,
   reservedKeys: ReadonlySet<string>
 ) {
-  const candidates = await readRetainedCandidates(spaceId, connectionGeneration, catalog);
+  const candidates = await readRetainedCandidates(
+    spaceId,
+    connectionGeneration,
+    catalog,
+    new Set(files.map((item) => item.sha256)),
+    signal
+  );
   const defaultBindings = await createSyncAttempt(preparedText, crypto.randomUUID());
   const retained = new Map<string, string>();
   const checked = new Map<string, boolean>();
@@ -698,6 +776,19 @@ export async function dispatchPreparedOutgoing(
 ) {
   signal.throwIfAborted();
   const catalog = snapshotCatalogCandidates(options.catalog, spaceId);
+  if (catalog.length >= MAX_CATALOG_HISTORY_ENTRIES) throw new SyncCatalogError('metadata-limit');
+  const capacity = options.catalog
+    ? {
+        metadataBytes: options.catalog.metadataBytes,
+        ...(options.catalog.coverage
+          ? { coverage: structuredClone(options.catalog.coverage) }
+          : {}),
+      }
+    : undefined;
+  const fullRoots =
+    options.catalog && options.catalog.roots.size >= MAX_CATALOG_ROOTS
+      ? new Set(options.catalog.roots.keys())
+      : null;
   const checkReusedContents = options.checkReusedContents === true;
   const admitAttempt = options.admitAttempt;
   const prepared = await loadPreparedOutgoingOperation(spaceId, operationId);
@@ -746,24 +837,38 @@ export async function dispatchPreparedOutgoing(
     }
   }
   signal.throwIfAborted();
-  const attempt = await reserveAttempt(prepared, retained);
+  if (fullRoots) {
+    const operation = await parseSyncOperationText(prepared.recordText);
+    if (!fullRoots.has(syncCatalogRootKey(operation.rootKind, operation.rootId)))
+      throw new SyncCatalogError('metadata-limit');
+  }
+  const { attempt, manifest } = await reserveAttempt(
+    prepared,
+    remote,
+    files,
+    retained,
+    capacity,
+    signal
+  );
   await admitAttempt?.(attempt);
   for (const binding of attempt.objects) {
     signal.throwIfAborted();
     if (retained.get(binding.objectId) === binding.remoteKey) continue;
     const source = files.find((item) => item.objectId === binding.objectId);
     check(source);
-    await remote.write(binding.remoteKey, source.file, signal);
-    await verifyRemote(remote, binding.remoteKey, source.file.size, source.sha256, signal);
+    await writeVerifiedRemoteFile(
+      remote,
+      binding.remoteKey,
+      source.file,
+      signal,
+      uploadSource(prepared, source)
+    );
     signal.throwIfAborted();
     await commitCompletedOutgoingFile(prepared, attempt, binding.objectId);
   }
   signal.throwIfAborted();
-  const physical = await createSyncAttempt(prepared.recordText, attempt.attemptId, attempt.objects);
-  check(physical.recordKey === attempt.recordKey && physical.recordSha256 === attempt.recordSha256);
   await options.beforePublish?.();
   signal.throwIfAborted();
-  const manifest = new Blob([physical.recordText], { type: 'application/json' });
   await remote.write(attempt.recordKey, manifest, signal);
   await verifyRemote(remote, attempt.recordKey, manifest.size, attempt.recordSha256, signal);
   signal.throwIfAborted();
@@ -778,17 +883,23 @@ export async function findObservedOutgoingPublication(
 ): Promise<(OutgoingDispatchAttempt & { recordText: string }) | null> {
   const candidates = snapshotCatalogCandidates(catalog, prepared.spaceId).filter(
     (item) =>
-      item.operationId === prepared.operationId && item.operationText === prepared.recordText
+      item.operationId === prepared.operationId &&
+      (item.archived?.compact
+        ? item.archived.compact.operationSha256 === prepared.recordSha256
+        : item.operationText === prepared.recordText)
   );
-  const alternatives = await readCatalogCandidates(candidates, prepared.spaceId);
-  const physical = alternatives[0];
+  let physical: ParsedPhysicalAttempt | undefined;
+  for await (const alternative of readCatalogCandidates(candidates, prepared.spaceId)) {
+    if (JSON.stringify(alternative.operation) === prepared.recordText) {
+      physical = alternative;
+      break;
+    }
+  }
   if (!physical) return null;
   return {
     version: 1,
     kind: 'dispatch-attempt',
-    ...(physical.operation.rootKind === 'scenario-project'
-      ? { rootKind: 'scenario-project' as const }
-      : {}),
+    ...captureAttemptProfile(physical.operation.rootKind, physical.objects.length),
     key: JSON.stringify([
       'dispatch-attempt',
       prepared.spaceId,
